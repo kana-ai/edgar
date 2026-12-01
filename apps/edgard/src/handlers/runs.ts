@@ -6,7 +6,7 @@ import { sql } from 'kysely';
 import { z } from 'zod';
 import type { Handler } from '../http/pipeline';
 import { decodeCursor, encodeCursor } from './cursor';
-import { seesCosts, visibleProjects, type Visible } from './projects';
+import { liveProjects, seesCosts, visibleProjects, type Visible } from './projects';
 import { askedQuestions } from './questions';
 import { conditionsOf, type Counted, countsOf, noCounts } from './filters';
 import { factsOf } from './lookup';
@@ -38,15 +38,20 @@ export function createRunsList(dependencies: RunDependencies): Handler<'runsList
   return async (input, context) => {
     const after = input.cursor === undefined ? ok(undefined) : decodeCursor(input.cursor);
     if (!after.ok) return after;
-    const visible = await visibleProjects(database, context.scope);
+    const [visible, live] = await Promise.all([
+      visibleProjects(database, context.scope),
+      liveProjects(database, context.scope),
+    ]);
     if (!visible.ok) return visible;
+    if (!live.ok) return live;
+    const offered = projectsOf(live.value);
     const projects = [...visible.value]
       .filter(([, slug]) => input.project === undefined || input.project === slug)
       .map(([id]) => id);
     const { principal } = context.scope;
     const member = principal.kind === 'member' ? principal.member : null;
     if (projects.length === 0 || (input.startedBy === 'me' && member === null))
-      return ok({ runs: [], nextCursor: null, ...noCounts, projects: projectsOf(visible.value) });
+      return ok({ runs: [], nextCursor: null, ...noCounts, projects: offered });
     const filter = {
       input,
       projects,
@@ -69,7 +74,7 @@ export function createRunsList(dependencies: RunDependencies): Handler<'runsList
     ]);
     if (!rows.ok) return rows;
     if (!counted.ok) return counted;
-    const page = { limit: input.limit, costs: seesCosts(context.scope) };
+    const page = { limit: input.limit, costs: seesCosts(context.scope), projects: offered };
     return pageOf(database, rows.value, page, visible.value, counted.value);
   };
 }
@@ -78,7 +83,7 @@ export function createRunsList(dependencies: RunDependencies): Handler<'runsList
  * Turns the rows of one list query into a page and its next cursor.
  * @param database The typed database.
  * @param rows The rows, one more than the limit when a next page exists.
- * @param page The page size, and whether the reader may see costs.
+ * @param page The page size, whether the reader may see costs, and the projects a filter may offer.
  * @param visible The visible projects.
  * @param counted What the query and each tab match.
  * @returns The page, or the problem.
@@ -86,7 +91,7 @@ export function createRunsList(dependencies: RunDependencies): Handler<'runsList
 async function pageOf(
   database: Database,
   rows: readonly { readonly id: string }[],
-  page: { readonly limit: number; readonly costs: boolean },
+  page: { readonly limit: number; readonly costs: boolean; readonly projects: string[] },
   visible: Visible,
   counted: Counted,
 ): Promise<Result<OutputOf<'runsList'>, Problem>> {
@@ -103,13 +108,13 @@ async function pageOf(
     runs: facts.value.map((fact) => listItem(fact, now, page.costs)),
     nextCursor: more ? encodeCursor({ createdAt: last.created_at, id: last.id }) : null,
     ...counted,
-    projects: projectsOf(visible),
+    projects: page.projects,
   });
 }
 
 /**
- * Names the projects a filter may offer: every visible one, sorted, at most a page of them.
- * @param visible The visible projects.
+ * Names the projects a filter may offer: every live visible one, sorted, at most a page of them. An archived project, one no longer in the workspace such as the demo project, keeps its runs readable but is not offered.
+ * @param visible The live visible projects.
  * @returns Their slugs.
  */
 function projectsOf(visible: Visible): string[] {

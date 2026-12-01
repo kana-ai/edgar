@@ -116,7 +116,7 @@ const RunCounts = z.strictObject({
   failed: Count,
 });
 
-/** A page of runs; `nextCursor` is null on the last page, `total` counts every run the query matches, `counts` what each tab would match, and `projects` names every project the caller can see, so a filter can offer them. */
+/** A page of runs; `nextCursor` is null on the last page, `total` counts every run the query matches, `counts` what each tab would match, and `projects` names every live project the caller can see, so a filter can offer them; an archived project keeps its runs readable but is not named. */
 export const RunPage = z.strictObject({
   runs: z.array(RunListItem).max(200),
   nextCursor: Cursor.nullable(),

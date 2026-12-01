@@ -37,6 +37,8 @@ const kinds = [
   ['feeder', 'feeder'],
   ['logs', 'feeder'],
   ['authentication', 'signIn'],
+  ['channel', 'channel'],
+  ['notifier', 'channel'],
 ] as const satisfies readonly (readonly [string, ExtensionKind])[];
 
 const logos = [
@@ -56,6 +58,8 @@ const healths = {
 } as const satisfies Record<Mount['status'], Health>;
 
 const copyPrefix = 'copy ';
+/** The panel line that names a mount's extension, which Check looks a new mount up by. */
+const packageLabel = 'Package';
 
 /**
  * Finds the command a fix marks in backticks, the only way the doctor names one.
@@ -67,12 +71,12 @@ export function commandOf(fix: string | undefined): string | undefined {
 }
 
 /**
- * Groups a mount by the first thing it provides that the screen has a group for; the rest sit with the channels.
+ * Groups a mount by the first thing it provides that the screen has a group for; the rest, such as a secret store, sit under Other.
  * @param mount The mount.
  * @returns Its group.
  */
 function kindOf(mount: Mount): ExtensionKind {
-  return kinds.find(([capability]) => mount.capabilities.includes(capability))?.[1] ?? 'channel';
+  return kinds.find(([capability]) => mount.capabilities.includes(capability))?.[1] ?? 'other';
 }
 
 /**
@@ -135,7 +139,7 @@ function detailOf(mount: Mount): ExtensionDetail {
   return {
     health: healths[mount.status],
     properties: [
-      { label: 'Package', value: mount.name },
+      { label: packageLabel, value: mount.name },
       { label: 'Version', value: mount.version, mono: true },
       { label: 'Mount id', value: mount.mountId, mono: true },
       { label: 'Provides', value: mount.capabilities.join(', ') || 'Nothing listed' },
@@ -160,8 +164,8 @@ export function integrationsOf(
   return {
     extensions: extensions.mounts.map((mount) => ({
       id: mount.mountId,
-      name: mount.name,
-      sub: `${mount.capabilities.join(', ') || 'nothing listed'} · mount ${mount.mountId}`,
+      name: mount.mountId === mount.name ? mount.name : `${mount.name} · ${mount.mountId}`,
+      sub: mount.capabilities.join(', ') || 'nothing listed',
       logo: logos.find(([pattern]) => pattern.test(mount.name))?.[1] ?? 'inbox',
       kind: kindOf(mount),
       health: healths[mount.status],
@@ -212,8 +216,10 @@ export function addCheckOf(
 ): AddCheck {
   if (checking) return { kind: 'checking' };
   if (choices.some((choice) => choice.id === picked.id)) return { kind: 'missing' };
-  const row = data.extensions.find((extension) => extension.name === picked.id);
-  const lines = row === undefined ? [] : (data.details[row.id]?.checks ?? []);
+  const detail = Object.values(data.details).find((each) =>
+    each.properties.some((line) => line.label === packageLabel && line.value === picked.id),
+  );
+  const lines = detail?.checks ?? [];
   return { kind: 'mounted', checks: [{ name: `${picked.id} is mounted`, state: 'ok' }, ...lines] };
 }
 
