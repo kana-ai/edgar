@@ -28,10 +28,21 @@ export {
   type MountedRoute,
   type MountedTool,
   type Role,
+  type RouteCaller,
+  type RouteRequest,
   type ScreenDefinition,
   type SkillEntry,
   type ToolDefinition,
+  type WriteOrder,
+  type Writing,
 } from './extension/capabilities';
+export {
+  ScreenAction,
+  ScreenBlock,
+  ScreenCell,
+  ScreenDocument,
+  ScreenField,
+} from './extension/screen';
 export { BrokenDefinition, capabilityProblems, type DefinitionRule } from './extension/checks';
 export {
   type ExtensionState,

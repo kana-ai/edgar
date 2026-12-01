@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
-import { defineExtension, err, ok, problem, type MountContext } from '../../src/index';
+import {
+  defineExtension,
+  err,
+  ok,
+  problem,
+  type MountContext,
+  type RouteRequest,
+} from '../../src/index';
 import { errors } from '../../src/error';
 
 const board = defineExtension({
@@ -24,10 +31,12 @@ const board = defineExtension({
       role: 'viewer',
       input: z.strictObject({ cardId: z.string().max(10) }),
       output: z.strictObject({ title: z.string().max(50) }),
-      handle: async (input: { readonly cardId: string }) =>
-        input.cardId === 'gone'
-          ? err(problem(errors, 'error_extension_state_unavailable', { mount: 'board' }))
-          : ok(input.cardId === 'bad' ? { title: 7 } : { title: `card ${input.cardId}` }),
+      handle: async (input: { readonly cardId: string }, _context, request) => {
+        if (input.cardId === 'gone')
+          return err(problem(errors, 'error_extension_state_unavailable', { mount: 'board' }));
+        if (input.cardId === 'me') return ok({ title: `card of ${request.caller.name}` });
+        return ok(input.cardId === 'bad' ? { title: 7 } : { title: `card ${input.cardId}` });
+      },
     },
   ],
   skills: [{ name: 'triage', path: 'skills/triage' }],
@@ -35,6 +44,18 @@ const board = defineExtension({
 });
 
 const context: MountContext = { environment: {}, fetch: async () => new Response(null) };
+
+const refused = problem(errors, 'error_extension_state_unavailable', { mount: 'board' });
+
+/** A request from an Admin named Ada whose ports all refuse, since these routes never call them. */
+const request: RouteRequest = {
+  caller: { memberId: 'm1', name: 'Ada', role: 'admin' },
+  call: async () => err(refused),
+  write: async () => err(refused),
+  writing: async () => err(refused),
+  share: async () => err(refused),
+  unshare: async () => err(refused),
+};
 
 /**
  * Builds the mounted tools and routes of a board mount.
@@ -70,7 +91,18 @@ describe('a mounted tool', () => {
 describe('a mounted route', () => {
   test('answers its parsed output', async () => {
     const { route } = mounted('board');
-    expect(await route.handle({ cardId: 'a1' })).toEqual({ ok: true, value: { title: 'card a1' } });
+    expect(await route.handle({ cardId: 'a1' }, request)).toEqual({
+      ok: true,
+      value: { title: 'card a1' },
+    });
+  });
+
+  test('hands the handler its caller', async () => {
+    const { route } = mounted('board');
+    expect(await route.handle({ cardId: 'me' }, request)).toEqual({
+      ok: true,
+      value: { title: 'card of Ada' },
+    });
   });
 
   test.each([
@@ -79,7 +111,7 @@ describe('a mounted route', () => {
     [{ cardId: 'gone' }, 'error_extension_state_unavailable'],
   ])('refuses %o with %s', async (input, code) => {
     const { route } = mounted('board');
-    expect(await route.handle(input)).toMatchObject({ ok: false, error: { code } });
+    expect(await route.handle(input, request)).toMatchObject({ ok: false, error: { code } });
   });
 });
 
