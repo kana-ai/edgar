@@ -51,8 +51,8 @@ export const describeValue = (bar: Bar, format: (value: number) => string): stri
     : format(bar.value);
 
 /**
- * Names the marks the plot draws: today's bar, settled and estimated parts when a bar has an estimate, and the limit line.
- * @param props Which of the marks the plot draws.
+ * Names the marks the plot draws: today's bar, settled and estimated parts when a bar has an estimate, and the limit line with its value, kept here so no bar's note can cover it.
+ * @param props Which of the marks the plot draws, and the limit's label.
  * @returns The legend.
  */
 const Legend = ({
@@ -60,7 +60,7 @@ const Legend = ({
   today,
   estimate,
 }: {
-  limit: boolean;
+  limit: string | undefined;
   today: boolean;
   estimate: boolean;
 }) => (
@@ -83,12 +83,12 @@ const Legend = ({
         </span>
       </>
     ) : null}
-    {limit ? (
+    {limit === undefined ? null : (
       <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
         <i className="w-2.5 border-t-[1.5px] border-dashed border-ink/62" />
-        Limit
+        {limit}
       </span>
-    ) : null}
+    )}
   </span>
 );
 
@@ -120,7 +120,7 @@ const Column = ({ bar, max, selected }: { bar: Bar; max: number; selected: boole
   </>
 );
 
-/** A bar per period, one neutral hue: estimates hatched, a dashed limit line, tabular axes. */
+/** A bar per period, one neutral hue: estimates hatched, a dashed limit line, tabular axes; a bar's note may rise above the plot, so the caption leaves it room. */
 export const BarChart = ({
   caption,
   bars,
@@ -136,10 +136,15 @@ export const BarChart = ({
   className,
 }: BarChartProps) => (
   <figure className={cn('relative m-0 grid grid-cols-[44px_minmax(0,1fr)] gap-x-2', className)}>
-    <figcaption className="col-span-2 mb-2 flex flex-wrap justify-between gap-x-4 gap-y-1 text-meta">
+    <figcaption
+      className={cn(
+        'col-span-2 flex flex-wrap justify-between gap-x-4 gap-y-1 text-meta',
+        bars.some((bar) => bar.note !== undefined) ? 'mb-5' : 'mb-2',
+      )}
+    >
       <span className="font-medium text-text">{caption}</span>
       <Legend
-        limit={limit !== undefined}
+        limit={limit?.label}
         today={bars.some((bar) => bar.today === true)}
         estimate={bars.some((bar) => (bar.estimate ?? 0) > 0)}
       />
@@ -169,11 +174,7 @@ export const BarChart = ({
           aria-hidden="true"
           className="absolute inset-x-0 z-2 border-t-[1.5px] border-dashed border-ink/62"
           style={{ bottom: pct(limit.value, max) }}
-        >
-          <span className="absolute right-0 bottom-0.75 bg-panel ps-1.5 text-[11px] leading-3.5 font-medium text-text">
-            {limit.label}
-          </span>
-        </span>
+        />
       )}
       <div className="absolute inset-0 flex items-end gap-[clamp(2px,0.4%,5px)]">
         {bars.map((bar) =>

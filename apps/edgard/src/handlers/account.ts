@@ -150,7 +150,7 @@ function sharesAProject(roles: Roles, projects: readonly ProjectName[]): boolean
 }
 
 /**
- * Builds the handler that lists one page of the members who hold a role, by email, with the workspace roles they hold now. A workspace admin sees everyone; anyone else sees only the members who share a project they can see. No table records when a member was last seen, so that is null.
+ * Builds the handler that lists one page of the members who hold a role, by email, with the workspace roles they hold now. A workspace admin sees everyone; anyone else sees only the members who share a project they can see. Each member carries when they last used EDGAR, to five minutes, or null when they have not since it was first recorded.
  * shortcut: every member's email is read to filter and count the visible ones before the page is cut; page in SQL when workspaces hold thousands of members.
  * @param dependencies The database and `[access]`.
  * @returns The handler.
@@ -168,13 +168,14 @@ export function createMembers(dependencies: AccountDependencies): Handler<'membe
     const rows = await read(database, async (reader) => ({
       emails: await reader
         .selectFrom('members')
-        .select('email')
+        .select(['email', 'last_seen_at'])
         .where('archived_at', 'is', null)
         .execute(),
       now: await storedAccess(reader, access),
     }));
     if (!rows.ok) return rows;
     const roles = (email: string) => rolesOf(rows.value.now, email);
+    const seen = new Map(rows.value.emails.map((row) => [row.email, row.last_seen_at]));
     const shown = rows.value.emails
       .map((row) => row.email)
       .filter((email) => holdsAnyRole(roles(email)))
@@ -185,7 +186,7 @@ export function createMembers(dependencies: AccountDependencies): Handler<'membe
       members: page.rows.map((email) => ({
         email,
         role: roles(email).workspace,
-        lastSeenAt: null,
+        lastSeenAt: seen.get(email)?.toISOString() ?? null,
       })),
       count: page.count,
       nextCursor: page.nextCursor,

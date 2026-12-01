@@ -48,7 +48,7 @@ describe('BarChart', () => {
     expect(onSelect).toHaveBeenCalledWith('mon');
   });
 
-  test('draws the limit line with its label only when a limit is given', () => {
+  test('names the limit with its value in the legend only when a limit is given', () => {
     chart();
     expect(screen.queryByText('Daily limit $150')).toBeNull();
     chart({ limit: { value: 15000, label: 'Daily limit $150' } });

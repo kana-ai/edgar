@@ -231,6 +231,31 @@ export const NoMatch: Story = {
   },
 };
 
+/** An extension's details on a phone cover the page instead of running past the screen's edge. */
+export const PhoneDetails: Story = {
+  name: 'Phone, details open, 375',
+  args: { nav: storyNav({ collapsed: true }), selectedId: 'linear' },
+  decorators: [
+    (Story) => (
+      <div data-frame="" style={{ width: 375, height: 812 }}>
+        <Story />
+      </div>
+    ),
+  ],
+  play: async ({ canvasElement }) => {
+    const frame = canvasElement.querySelector('[data-frame]')?.getBoundingClientRect();
+    const panel = within(canvasElement).getByRole('complementary', { name: 'Linear details' });
+    await expect(frame).toBeDefined();
+    /* Waits out the panel's slide in, which starts it a few pixels to the right. */
+    await waitFor(async () => {
+      const box = panel.getBoundingClientRect();
+      await expect(box.left).toBeGreaterThanOrEqual(frame?.left ?? Number.NaN);
+      await expect(box.right).toBeLessThanOrEqual(frame?.right ?? Number.NaN);
+      await expect(box.width).toBeGreaterThan(280);
+    });
+  },
+};
+
 export const AllHealthyDark: Story = {
   name: 'All healthy, dark',
   globals: { colorScheme: 'dark' },
