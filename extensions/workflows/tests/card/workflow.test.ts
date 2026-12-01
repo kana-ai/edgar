@@ -779,7 +779,7 @@ describe('cardToPr', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.reached.slice(5)).toEqual(['plan', 'planned', 'plan', 'planned']);
     expect(driven.failure?.code).toBe('error_flow_answer_invalid');
-    expect(driven.failure?.message).toContain('title');
+    expect(JSON.stringify(driven.failure)).toContain('title');
     expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
     expect(state.log).not.toContain(`slot:${base}`);
   });

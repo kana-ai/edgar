@@ -48,7 +48,7 @@ const ChatToolCall = z.strictObject({
 
 /** What Edgar answered: the text, what it read, whether it is sure, how long the run worked until it answered, and its tool calls in order. */
 export const ChatAnswer = z.strictObject({
-  text: z.string().max(1500),
+  text: z.string().max(3000),
   sources: z.array(z.string().max(500)).max(50),
   sure: z.boolean(),
   tookMs: z.number().int().min(0).nullable(),
