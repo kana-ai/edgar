@@ -1,7 +1,13 @@
 import { operationId, type NoticePull } from '@edgar/core';
 import type { LocalContext } from '@edgar/engine';
 import { z } from 'zod';
-import { questionComment, questionNotice, recommended, type NoticeItem } from '../shared/messages';
+import {
+  questionComment,
+  questionNotice,
+  recommended,
+  type Asking,
+  type NoticeItem,
+} from '../shared/messages';
 import type { AskedQuestion, CardPorts, QuestionOption } from '../shared/ports';
 import { ApproveOption, AskOption, ParkOption, Slotted } from '../shared/state';
 import { moved } from './tracker';
@@ -18,25 +24,27 @@ export const answerLabels = {
   string
 >;
 
-/** The question a person wait shows: the wait, its text, its answers, and the answer Edgar recommends, which the text also says. */
+/** The question a person wait shows: the wait, its text, the one sentence a chat channel shows, its answers, and the answer Edgar recommends, which the text also says. */
 interface Question {
   readonly waitStep: z.infer<typeof Slotted>['asked'][number];
   readonly prompt: string;
+  readonly brief: string;
   readonly options: readonly QuestionOption[];
   readonly recommendation?: keyof typeof answerLabels;
 }
 
 /**
- * Says Edgar's recommended answer in a question, and keeps it beside the question, so the web app marks it.
- * @param prompt The question.
+ * Says Edgar's recommended answer in a question, and keeps it beside the question, so the web app marks it; the brief a chat channel shows stays as it was.
+ * @param question The question and its brief.
  * @param recommendation The answer Edgar recommends.
- * @returns The question that says the recommendation, and the recommendation.
+ * @returns The question that says the recommendation, its brief, and the recommendation.
  */
 export function advised(
-  prompt: string,
+  question: Asking,
   recommendation: keyof typeof answerLabels,
-): Required<Pick<Question, 'prompt' | 'recommendation'>> {
-  return { prompt: recommended(prompt, answerLabels[recommendation]), recommendation };
+): Required<Pick<Question, 'prompt' | 'brief' | 'recommendation'>> {
+  const prompt = recommended(question.prompt, answerLabels[recommendation]);
+  return { prompt, brief: question.brief, recommendation };
 }
 
 /**
@@ -62,9 +70,13 @@ export async function raise(
   ports: Pick<CardPorts, 'ask' | 'owe' | 'notify' | 'now'>,
   context: LocalContext,
   item: NoticeItem,
-  question: AskedQuestion & { readonly count: number; readonly pulls?: readonly NoticePull[] },
+  question: AskedQuestion & {
+    readonly brief: string;
+    readonly count: number;
+    readonly pulls?: readonly NoticePull[];
+  },
 ): Promise<void> {
-  const { count, pulls, ...asked } = question;
+  const { count, pulls, brief, ...asked } = question;
   await ports.ask(context, asked);
   await ports.owe(
     context,
@@ -77,7 +89,8 @@ export async function raise(
     },
     'source',
   );
-  const { notice, key } = questionNotice(item, asked.waitStep, count, asked.prompt, pulls);
+  const shown = { prompt: asked.prompt, brief };
+  const { notice, key } = questionNotice(item, asked.waitStep, count, shown, pulls);
   await ports.notify(context, notice, key);
 }
 

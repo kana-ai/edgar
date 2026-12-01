@@ -216,7 +216,6 @@ describe('the notifier subscriber', () => {
           url: 'https://tracker.example.com/issue/ENG-700',
           title: 'Old lodash',
           source: 'scanner',
-          sourceUrl: 'https://scanner.example.com/findings/41',
         },
         source: 'scanner',
       },

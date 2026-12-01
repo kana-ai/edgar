@@ -90,7 +90,6 @@ export function filedNotice(settings: unknown, notice: Notice): Notice {
     ...item,
     ...(filed === undefined ? {} : { id: filed.key, url: filed.url }),
     source: source ?? item.source,
-    ...(item.url === undefined ? {} : { sourceUrl: item.url }),
   };
   if (notice.kind === 'pulls_ready') return { ...notice, card, source: source ?? notice.source };
   return { ...notice, card };

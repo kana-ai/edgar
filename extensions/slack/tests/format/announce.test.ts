@@ -56,7 +56,7 @@ describe('announcement of pulls ready (A7)', () => {
     );
   });
 
-  test('links the key to the card filed for a finding, and the source to the finding', () => {
+  test('links the key to the card filed for a finding, and names the source in plain words', () => {
     const filed: Announced = {
       ...ready,
       card: {
@@ -64,7 +64,6 @@ describe('announcement of pulls ready (A7)', () => {
         url: 'https://tracker.example.com/issue/ENG-700',
         title: 'unused',
         source: 'scanner',
-        sourceUrl: 'https://scanner.example.com/findings/41',
       },
       source: 'scanner',
       behalf: undefined,
@@ -72,7 +71,7 @@ describe('announcement of pulls ready (A7)', () => {
     };
     expect(announcement(filed, undefined)).toBe(
       [
-        '<https://tracker.example.com/issue/ENG-700|ENG-700> - Security-fix: Check the payload length before slicing it (<https://scanner.example.com/findings/41|scanner>)',
+        '<https://tracker.example.com/issue/ENG-700|ENG-700> - Security-fix: Check the payload length before slicing it (scanner)',
         '• <https://github.com/octo/example/pull/7|PR example/pull/7>',
         'Merge risk - Moderate:',
         '• Developers might actually want X instead of Y',

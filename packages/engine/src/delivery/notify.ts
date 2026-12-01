@@ -88,6 +88,7 @@ const risk = z.strictObject({
 const context = z
   .strictObject({ run: z.string().exactOptional(), pulls: z.array(pull).exactOptional() })
   .exactOptional();
+const brief = z.string().optional().transform(same);
 const announced = {
   card: card.optional().transform(same),
   summary: z.string(),
@@ -99,6 +100,7 @@ const update = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('asked_again'),
     question: z.string(),
+    brief,
     by: person.optional().transform(same),
   }),
   z.strictObject({
@@ -112,6 +114,7 @@ const update = z.discriminatedUnion('kind', [
     outcome: z.enum(['closed', 'cancelled', 'duplicate', 'deleted', 'failed', 'timed_out']),
     said: z.string().optional().transform(same),
     link: z.string().optional().transform(same),
+    brief,
   }),
 ]);
 const queuedNotice: z.ZodType<QueuedNotice> = z.discriminatedUnion('kind', [
@@ -126,13 +129,14 @@ const queuedNotice: z.ZodType<QueuedNotice> = z.discriminatedUnion('kind', [
     context,
   }),
   z.strictObject({ kind: z.literal('review_done'), ...announced, context }),
-  z.strictObject({ kind: z.literal('question'), card, question: z.string(), context }),
-  z.strictObject({ kind: z.literal('declined'), card, reason: z.string(), context }),
+  z.strictObject({ kind: z.literal('question'), card, question: z.string(), brief, context }),
+  z.strictObject({ kind: z.literal('declined'), card, reason: z.string(), brief, context }),
   z.strictObject({
     kind: z.literal('ended'),
     card,
     text: z.string(),
     link: z.string().optional().transform(same),
+    brief,
     context,
   }),
   z.strictObject({
@@ -146,6 +150,7 @@ const queuedNotice: z.ZodType<QueuedNotice> = z.discriminatedUnion('kind', [
     follows: z.string(),
     card,
     question: z.string(),
+    brief,
     ask: z.strictObject({
       kind: z.literal('question'),
       questionId: z.string(),
@@ -296,7 +301,12 @@ export async function enqueueQuestion(
     notice: {
       kind: 'question_update',
       question: thread,
-      update: { kind: 'asked_again', question: queued.notice.question, by },
+      update: {
+        kind: 'asked_again',
+        question: queued.notice.question,
+        brief: queued.notice.brief,
+        by,
+      },
       ...(context === undefined ? {} : { context }),
     },
   });
@@ -352,6 +362,7 @@ export async function enqueueAsk(
       follows: posted.dedupe_key,
       card,
       question: asked.prompt,
+      brief: question.data.brief,
       ask,
       people: [],
     },
