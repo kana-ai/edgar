@@ -181,6 +181,28 @@ describe('members', () => {
     });
   });
 
+  test('answers when each member was last seen, and null for one never seen', async () => {
+    const seen = new Date('2026-12-01T13:45:00.123Z');
+    await database
+      .updateTable('members')
+      .set({ last_seen_at: seen })
+      .where('email', '=', 'bob@example.com')
+      .execute();
+    try {
+      const answer = await members({ limit: 50 }, await contextOf('amy@example.com', access));
+      if (!answer.ok) throw new Error(`the members failed: ${answer.error.code}`);
+      expect(
+        routes.members.output.parse(answer.value).members.map((member) => member.lastSeenAt),
+      ).toEqual([null, '2026-12-01T13:45:00.123Z', null]);
+    } finally {
+      await database
+        .updateTable('members')
+        .set({ last_seen_at: null })
+        .where('email', '=', 'bob@example.com')
+        .execute();
+    }
+  });
+
   test('pages the members by email, the second page starting after the first and ending the list', async () => {
     const context = await contextOf('amy@example.com', access);
     const first = await members({ limit: 2 }, context);

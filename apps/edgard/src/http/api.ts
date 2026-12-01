@@ -1,4 +1,4 @@
-import { resolveMember } from '@edgar/access';
+import { markSeen, resolveMember } from '@edgar/access';
 import { loadRegistry } from '@edgar/agents';
 import { loadConfiguration, type Workspace } from '@edgar/configuration';
 import { WorkspaceVariable } from '@edgar/contracts';
@@ -177,6 +177,29 @@ function workspaceDependencies(
 }
 
 /**
+ * Resolves the member of each signed-in request and records that they used EDGAR; a failed record is logged and never fails the request.
+ * @param database The typed database.
+ * @param access The parsed `[access]` section.
+ * @param gate The workspace's membership gate, when an extension provides one.
+ * @param logger The logger.
+ * @returns The pipeline's member lookup.
+ */
+function membersOf(
+  database: Database,
+  access: Parameters<typeof resolveMember>[2],
+  gate: MembershipGate | undefined,
+  logger: Logger,
+) {
+  return async (identity: Parameters<typeof resolveMember>[1]) => {
+    const found = await resolveMember(database, identity, access, gate);
+    if (!found.ok) return found;
+    const seen = await markSeen(database, found.value.id);
+    if (!seen.ok) logger.log('warn', 'member_seen_failed', { code: seen.error.code });
+    return found;
+  };
+}
+
+/**
  * Builds the API and tool endpoints of one listener.
  * @param options The pipeline's options.
  * @returns The endpoints.
@@ -232,8 +255,7 @@ export async function startApi(
   const options = {
     access: {
       authentications: signIn.value.authentications,
-      members: (identity: Parameters<typeof resolveMember>[1]) =>
-        resolveMember(database, identity, access, signIn.value.gate),
+      members: membersOf(database, access, signIn.value.gate, logger),
       refused: (refusal: Problem) => {
         logger.log('warn', 'refused', { code: refusal.code });
       },
