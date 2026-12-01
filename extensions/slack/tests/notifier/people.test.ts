@@ -22,11 +22,21 @@ describe('lookup', () => {
     expect(fake.sent[0]?.url).toContain('email=ada%40example.com');
   });
 
-  test('falls back on the user name when the person shows no handle', async () => {
-    const user = { id: 'U0ADA00001', name: 'ada.l', profile: { display_name: '' } };
-    const fake = replay([answer(200, { ok: true, user })]);
-    const found = await lookup(accessOf(fake.fetch), 'ada@example.com', signal);
-    expect(found).toEqual(ok({ user: 'U0ADA00001', handle: 'ada.l' }));
+  test('falls back on the real name, then the user name, when the person shows no display name', async () => {
+    const named = { display_name: '', real_name: 'Ada Lovelace' };
+    const users = [
+      { id: 'U0ADA00001', name: 'ada.l', profile: named },
+      { id: 'U0ADA00001', name: 'ada.l', profile: { display_name: '', real_name: '' } },
+    ];
+    const fake = replay(users.map((user) => answer(200, { ok: true, user })));
+    const found = [
+      await lookup(accessOf(fake.fetch), 'ada@example.com', signal),
+      await lookup(accessOf(fake.fetch), 'ada@example.com', signal),
+    ];
+    expect(found).toEqual([
+      ok({ user: 'U0ADA00001', handle: 'Ada Lovelace' }),
+      ok({ user: 'U0ADA00001', handle: 'ada.l' }),
+    ]);
   });
 
   test('finds nobody when Slack knows no such address', async () => {
