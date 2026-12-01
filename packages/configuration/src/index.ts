@@ -32,7 +32,6 @@ export {
 } from './schema/names';
 export { readWorkspaceEnvironment } from './workspace/environment';
 export { forgeProblems, repositoryForge, repositoryPrivate } from './workspace/forges';
-export { withGrant } from './workspace/grants';
 export { loadWorkspace, type Project, type Workspace } from './workspace/load';
 export { routesOf, routingProblems, type MountRouting } from './workspace/routing';
 export { parseTomlFile } from './workspace/toml';

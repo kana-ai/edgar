@@ -35,7 +35,7 @@ export interface ChannelAsk {
 
 /** What a chat ask is taken with: who may ask, the start of its chat answer as the member an email names, which refuses with a code (not_member when no member has the email), a reply in the ask's thread, and the logger. */
 export interface AskDependencies {
-  readonly mayAsk: (email: string) => boolean;
+  readonly mayAsk: (email: string) => Promise<boolean>;
   readonly start: (email: string, ask: ChannelAsk) => Promise<Result<void, string>>;
   readonly reply: (thread: string, text: string) => Promise<void>;
   readonly logger: Logger;
@@ -85,14 +85,14 @@ type Refusal = 'outside' | 'role' | 'empty';
  * @param title The card title the ask gives.
  * @returns Why it is refused, or undefined when it may be taken.
  */
-function refusalOf(
+async function refusalOf(
   dependencies: AskDependencies,
   event: ChatMessage,
   title: string,
-): Refusal | undefined {
+): Promise<Refusal | undefined> {
   const email = event.actor.email;
   if (event.actor.trust !== 'team' || email === undefined) return 'outside';
-  if (!dependencies.mayAsk(email)) return 'role';
+  if (!(await dependencies.mayAsk(email))) return 'role';
   return title === '' ? 'empty' : undefined;
 }
 
@@ -121,7 +121,7 @@ export async function takeAsk(
   if (!event.opens) return 'refused';
   const email = event.actor.email;
   const title = titleOf(event.text);
-  const refusal = refusalOf(dependencies, event, title);
+  const refusal = await refusalOf(dependencies, event, title);
   if (refusal !== undefined || email === undefined) {
     logger.log('info', 'chat ask refused', { reason: refusal ?? 'outside' });
     await reply(event.thread, askLines[refusal ?? 'outside']);

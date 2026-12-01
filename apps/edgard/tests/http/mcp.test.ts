@@ -1,4 +1,3 @@
-import { AccessSection } from '@edgar/configuration';
 import { routeOfTool, routes } from '@edgar/contracts';
 import { err, memberId, ok, type Authentication } from '@edgar/core';
 import { describe, expect, it } from 'bun:test';
@@ -28,8 +27,7 @@ function setup(authentication: Authentication = accepting) {
   return createMcp({
     access: {
       authentications: [authentication],
-      members: async () => ok(member),
-      access: AccessSection.parse({ default_role: 'viewer' }),
+      members: async () => ok({ id: member, roles: { workspace: 'viewer', projects: new Map() } }),
       refused: () => undefined,
     },
     handlers: {

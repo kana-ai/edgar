@@ -1,5 +1,7 @@
 import { err, ok, type Problems, type Result, type Schedule } from '@edgar/core';
-import type { Database } from '@edgar/database';
+import { storedAccess } from '@edgar/access';
+import type { AccessSection } from '@edgar/configuration';
+import { read, type Database, type DatabaseFailure } from '@edgar/database';
 import type { Check } from '@edgar/doctor';
 import {
   pollFeed,
@@ -80,21 +82,50 @@ function engineCheck(engine: Pick<Engine, 'lagging'>, replies: ReplyState, disk:
 const cardMilliseconds = 2_000;
 
 /**
- * Starts the feed poll loop and the loop that serves the cards an Admin asked runs for, on the same options.
+ * Runs one pass of intake with the grants as they stand now, so a role an Admin changed applies at the next pass.
+ * @param database The worker's database.
+ * @param access `[access]`, the seed of roles the database does not hold yet.
+ * @param polled The poll's options.
+ * @param pass The pass.
+ * @returns The pass's tally, or the database failure.
+ */
+async function withGrantsNow<Tally>(
+  database: Database,
+  access: AccessSection,
+  polled: PollOptions,
+  pass: (options: PollOptions) => Promise<Result<Tally, DatabaseFailure>>,
+): Promise<Result<Tally, DatabaseFailure>> {
+  const now = await read(database, (reader) => storedAccess(reader, access));
+  if (!now.ok) return now;
+  return pass({ ...polled, access: { ...polled.access, grants: now.value.grants } });
+}
+
+/**
+ * Starts the feed poll loop and the loop that serves the cards an Admin asked runs for, on the same options and the grants as they stand at each pass.
  * @param database The worker's database.
  * @param polled The poll's options, whose signal stops both loops.
+ * @param access `[access]`, the seed of roles the database does not hold yet.
  * @param logger Where both loops log.
  * @returns The two loops, settled once the signal aborted.
  */
 function feedLoops(
   database: Database,
   polled: PollOptions,
+  access: AccessSection,
   logger: Logger,
 ): readonly [Promise<void>, Promise<void>] {
   const { signal } = polled;
+  const poll = (options: PollOptions) => pollFeed(database, options);
+  const serve = (options: PollOptions) => serveCards(database, options);
   return [
-    pollLoop(() => pollFeed(database, polled), signal, logger),
-    watchLoop('card', () => serveCards(database, polled), signal, logger, cardMilliseconds),
+    pollLoop(() => withGrantsNow(database, access, polled, poll), signal, logger),
+    watchLoop(
+      'card',
+      () => withGrantsNow(database, access, polled, serve),
+      signal,
+      logger,
+      cardMilliseconds,
+    ),
   ];
 }
 
@@ -168,7 +199,7 @@ export async function run(
     routes,
     fixes,
   };
-  const feeding = feedLoops(database, polled, logger);
+  const feeding = feedLoops(database, polled, access, logger);
   const watch = {
     ...watchOf(sources, polled, release, signal),
     streaks: new Map<string, number>(),

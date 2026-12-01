@@ -1,60 +1,111 @@
-import { rolesOf } from '@edgar/access';
-import { withGrant, type AccessSection } from '@edgar/configuration';
+import { rolesOf, seedRoles, storedRoles, type Standing, type StoredMember } from '@edgar/access';
+import type { AccessSection } from '@edgar/configuration';
 import { err, ok, problem, type MemberId, type Problem, type Result } from '@edgar/core';
-import { read, type Database } from '@edgar/database';
+import {
+  memberRow,
+  parseRow,
+  transaction,
+  type Database,
+  type DatabaseTransaction,
+} from '@edgar/database';
+import { recordAudit } from '@edgar/engine';
 import { listCredentials, retireCredential } from '@edgar/runtime';
 import { errors } from '../error';
 import type { Handler } from '../http/pipeline';
 import { memberOf } from './access';
-import { editSettings, parseSettings } from './settings';
 
-/** What leaving the workspace needs: the database the members and their keys live in, and the workspace root edgar.toml lives in. */
+/** What changing who is in the workspace needs: the database the members, their roles and their keys live in, and `[access]`, the seed of roles the database does not hold yet. */
 export interface MembershipDependencies {
   readonly database: Database;
-  readonly root: string;
+  readonly access: AccessSection;
 }
 
 /**
- * Counts the people other than one email that a workspace's `[access]` makes admins: every email with a grant and every member not archived. People are counted by email, since a grant names an email and a member row holds one.
- * @param database The database.
- * @param access The `[access]` section.
- * @param email The email to leave out.
- * @returns The count, or the database failure.
+ * Locks every active member row, in id order so two changes never wait on each other, and counts the admins among them other than one member.
+ * @param open The open transaction.
+ * @param access `[access]`, for members whose roles are not stored yet.
+ * @param member The member left out.
+ * @returns How many other admins the workspace has.
  */
 async function adminsBesides(
-  database: Database,
+  open: DatabaseTransaction,
   access: AccessSection,
-  email: string,
-): Promise<Result<number, Problem>> {
-  const rows = await read(database, (reader) =>
-    reader.selectFrom('members').select('email').where('archived_at', 'is', null).execute(),
-  );
-  if (!rows.ok) return rows;
-  const emails = new Set([...access.grants, ...rows.value].map((row) => row.email));
-  emails.delete(email);
-  return ok([...emails].filter((other) => rolesOf(access, other).workspace === 'admin').length);
+  member: string,
+): Promise<number> {
+  const rows = await open
+    .selectFrom('members')
+    .select(['id', 'email', 'role'])
+    .where('archived_at', 'is', null)
+    .orderBy('id')
+    .forUpdate()
+    .execute();
+  return rows.filter(
+    (row) => row.id !== member && (row.role ?? rolesOf(access, row.email).workspace) === 'admin',
+  ).length;
 }
 
 /**
- * Sets every grant of an email to none in edgar.toml, as removing a member does, unless it is a workspace admin and no other admin would be left.
- * @param database The database.
- * @param content edgar.toml as it is now.
- * @param email The leaving email.
- * @returns The new text, `error_last_admin`, `error_settings_invalid`, or the database failure.
+ * Finds the active member an email names.
+ * @param open The open transaction.
+ * @param email The email, lower-cased.
+ * @returns The member, also one whose role is none, `error_member_not_found`, or a corrupt row.
  */
-async function withoutGrant(
-  database: Database,
-  content: string,
+async function memberByEmail(
+  open: DatabaseTransaction,
   email: string,
-): Promise<Result<string, Problem>> {
-  const after = withGrant(content, email, 'none');
-  const [before, next] = [parseSettings(content), parseSettings(after)];
-  if (!before.ok) return before;
-  if (!next.ok) return next;
-  if (rolesOf(before.value.access, email).workspace !== 'admin') return ok(after);
-  const others = await adminsBesides(database, next.value.access, email);
-  if (!others.ok) return others;
-  return others.value > 0 ? ok(after) : err(problem(errors, 'error_last_admin', { email }));
+): Promise<Result<StoredMember & { readonly id: MemberId }, Problem>> {
+  const row = await open
+    .selectFrom('members')
+    .selectAll()
+    .where('email', '=', email)
+    .where('archived_at', 'is', null)
+    .executeTakeFirst();
+  if (row === undefined) return err(problem(errors, 'error_member_not_found', { email }));
+  return parseRow(memberRow, 'members', email, row);
+}
+
+/**
+ * Sets a member's workspace role in the database, after storing what edgar.toml gave them, and writes it to the audit log; none also takes every project grant away. The last admin keeps their role.
+ * @param open The open transaction.
+ * @param access `[access]`, the seed.
+ * @param member The member.
+ * @param change The new workspace role, or none to take them out, and who changes it, null for the server's command line.
+ * @returns Nothing, or `error_last_admin`.
+ */
+async function setRole(
+  open: DatabaseTransaction,
+  access: AccessSection,
+  member: StoredMember,
+  change: { readonly role: Standing; readonly actor: MemberId | null },
+): Promise<Result<undefined, Problem>> {
+  const { role, actor } = change;
+  const others = await adminsBesides(open, access, member.id);
+  const current = await storedRoles(open, member, access);
+  if (current.workspace === 'admin' && role !== 'admin' && others === 0) {
+    return err(problem(errors, 'error_last_admin', { email: member.email }));
+  }
+  await seedRoles(open, member, access);
+  await open.updateTable('members').set({ role }).where('id', '=', member.id).execute();
+  if (role === 'none') {
+    await open.deleteFrom('member_grants').where('member_id', '=', member.id).execute();
+  }
+  await recordAudit(
+    open,
+    role === 'none'
+      ? {
+          actor,
+          action: 'member.removed',
+          target: member.email,
+          detail: { role: current.workspace },
+        }
+      : {
+          actor,
+          action: 'member.role_changed',
+          target: member.email,
+          detail: { before: current.workspace, after: role },
+        },
+  );
+  return ok(undefined);
 }
 
 /**
@@ -76,21 +127,82 @@ async function retireKeys(database: Database, member: MemberId): Promise<Result<
 }
 
 /**
- * Builds the handler that takes the caller out of the workspace: their grants in edgar.toml become none through the one writer of that file, then their stored model keys are retired. Runs they started keep going and stay in history; a run that paid with their key finds no key at its next model call. edgard reads edgar.toml when it starts, so the grant takes effect at its next restart, as removing a member does.
- * @param dependencies The database and the workspace root.
+ * Takes a member out of the workspace: their roles become none, then their stored model keys are retired. Runs they started keep going and stay in history; a run that paid with their key finds no key at its next model call.
+ * @param dependencies The database and `[access]`.
+ * @param email The member's email.
+ * @param actor Who takes them out, null for the server's command line.
+ * @returns How many keys were retired, `error_member_not_found`, `error_last_admin`, or the database failure.
+ */
+async function removeMember(
+  dependencies: MembershipDependencies,
+  email: string,
+  actor: MemberId | null,
+): Promise<Result<number, Problem>> {
+  const { database, access } = dependencies;
+  const removed = await transaction(database, async (open) => {
+    const member = await memberByEmail(open, email);
+    if (!member.ok) return member;
+    if (member.value.role === 'none') {
+      return err(problem(errors, 'error_member_not_found', { email }));
+    }
+    const set = await setRole(open, access, member.value, { role: 'none', actor });
+    return set.ok ? ok(member.value.id) : set;
+  });
+  return removed.ok ? retireKeys(database, removed.value) : removed;
+}
+
+/**
+ * Builds the handler that takes the caller out of the workspace, as an Admin removing them would; it applies at their next request.
+ * @param dependencies The database and `[access]`.
  * @returns The handler.
  */
 export function createAccountLeave(dependencies: MembershipDependencies): Handler<'accountLeave'> {
-  const { database, root } = dependencies;
   return async (_input, context) => {
-    const member = memberOf(context.scope);
-    if (member === undefined) return err(problem(errors, 'error_account_member_only'));
-    const email = context.scope.email;
-    const written = await editSettings(root, (saved) =>
-      withoutGrant(database, saved.content, email),
+    if (memberOf(context.scope) === undefined)
+      return err(problem(errors, 'error_account_member_only'));
+    const removed = await removeMember(
+      dependencies,
+      context.scope.email,
+      memberOf(context.scope) ?? null,
     );
-    if (!written.ok) return written;
-    const removed = await retireKeys(database, member);
     return removed.ok ? ok({ left: true, keysRemoved: removed.value }) : removed;
+  };
+}
+
+/**
+ * Builds the handler with which an Admin takes another member out of the workspace; leaving is how one takes oneself out.
+ * @param dependencies The database and `[access]`.
+ * @returns The handler.
+ */
+export function createMemberRemove(dependencies: MembershipDependencies): Handler<'memberRemove'> {
+  return async (input, context) => {
+    if (input.email === context.scope.email) {
+      return err(problem(errors, 'error_member_own_role'));
+    }
+    const removed = await removeMember(dependencies, input.email, memberOf(context.scope) ?? null);
+    return removed.ok ? ok({ removed: true, keysRemoved: removed.value }) : removed;
+  };
+}
+
+/**
+ * Builds the handler with which an Admin gives another member a workspace role; it applies at that member's next request. A member taken out before can be given a role again.
+ * @param dependencies The database and `[access]`.
+ * @returns The handler.
+ */
+export function createMemberRole(dependencies: MembershipDependencies): Handler<'memberRole'> {
+  const { database, access } = dependencies;
+  return async (input, context) => {
+    if (input.email === context.scope.email) {
+      return err(problem(errors, 'error_member_own_role'));
+    }
+    const changed = await transaction(database, async (open) => {
+      const member = await memberByEmail(open, input.email);
+      if (!member.ok) return member;
+      return setRole(open, access, member.value, {
+        role: input.role,
+        actor: memberOf(context.scope) ?? null,
+      });
+    });
+    return changed.ok ? ok({ email: input.email, role: input.role, lastSeenAt: null }) : changed;
   };
 }

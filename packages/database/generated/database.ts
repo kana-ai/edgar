@@ -194,6 +194,12 @@ export interface Leases {
   worker_id: string;
 }
 
+export interface MemberGrants {
+  member_id: string;
+  project: string;
+  role: string;
+}
+
 export interface MemberNotifications {
   channel: string;
   enabled: boolean;
@@ -210,6 +216,7 @@ export interface Members {
   id: Generated<string>;
   identity: string;
   name: string | null;
+  role: string | null;
   slack_handle: string | null;
   slack_user: string | null;
 }
@@ -504,6 +511,7 @@ export interface DB {
   feed_items: FeedItems;
   feeds: Feeds;
   leases: Leases;
+  member_grants: MemberGrants;
   member_notifications: MemberNotifications;
   members: Members;
   memories: Memories;

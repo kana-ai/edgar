@@ -1,4 +1,4 @@
-import { localScope, resolveScope } from '@edgar/access';
+import { localScope, resolveScope, rolesOf } from '@edgar/access';
 import { AccessSection } from '@edgar/configuration';
 import { routes } from '@edgar/contracts';
 import { memberId, ok } from '@edgar/core';
@@ -62,8 +62,7 @@ async function signedIn(email: string, name: string) {
   const scope = await resolveScope(
     {
       authentications: [async () => ok({ subject: email, email })],
-      members: async () => ok(id),
-      access,
+      members: async () => ok({ id, roles: rolesOf(access, email) }),
       refused: () => undefined,
     },
     new Request('http://localhost/v1/chat/threads'),

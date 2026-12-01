@@ -1,4 +1,4 @@
-import { resolveScope } from '@edgar/access';
+import { resolveScope, rolesOf } from '@edgar/access';
 import { AccessSection } from '@edgar/configuration';
 import { memberId, ok, type MemberId } from '@edgar/core';
 import {
@@ -32,8 +32,7 @@ export async function contextOf(
   const scope = await resolveScope(
     {
       authentications: [async () => ok({ subject: email, email })],
-      members: async () => ok(member),
-      access: AccessSection.parse(access),
+      members: async () => ok({ id: member, roles: rolesOf(AccessSection.parse(access), email) }),
       refused: () => undefined,
     },
     new Request('http://localhost/v1/account'),

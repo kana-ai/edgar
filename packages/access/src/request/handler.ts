@@ -1,23 +1,20 @@
-import type { AccessSection } from '@edgar/configuration';
 import {
   err,
   problem,
   type Authentication,
   type ErrorKind,
-  type MemberId,
   type Problem,
   type Result,
   type VerifiedIdentity,
 } from '@edgar/core';
 import { errors } from '../error';
 import { openScope, type Scope } from '../scope/authorize';
-import { holdsAnyRole, rolesOf } from '../scope/grants';
+import type { ResolvedMember } from './member';
 
-/** What the access check of a request needs: the mounted authentications, member resolution, `[access]`, and where refusals are logged. */
+/** What the access check of a request needs: the mounted authentications, member resolution with the roles the member holds now, and where refusals are logged. */
 export interface AccessDependencies {
   readonly authentications: readonly Authentication[];
-  readonly members: (identity: VerifiedIdentity) => Promise<Result<MemberId, Problem>>;
-  readonly access: AccessSection;
+  readonly members: (identity: VerifiedIdentity) => Promise<Result<ResolvedMember, Problem>>;
   readonly refused: (refusal: Problem) => void;
 }
 
@@ -61,7 +58,7 @@ async function identify(
 }
 
 /**
- * Resolves the scope of a request: who sent it, their roles, and their member row, which is found or created only for someone with a role.
+ * Resolves the scope of a request: who sent it, their member row and the roles they hold now; someone with no role is refused before any row is written.
  * @param dependencies What the check needs.
  * @param request The request.
  * @returns The scope, or why the request is refused.
@@ -75,12 +72,9 @@ export async function resolveScope(
   if (identity.value.email.endsWith('.invalid')) {
     return err(problem(errors, 'error_access_reserved_email', { email: identity.value.email }));
   }
-  const { email } = identity.value;
-  const roles = rolesOf(dependencies.access, email);
-  if (!holdsAnyRole(roles)) return err(problem(errors, 'error_access_no_role', { email }));
   const member = await dependencies.members(identity.value);
   if (!member.ok) return member;
-  return openScope(member.value, email, roles);
+  return openScope(member.value.id, identity.value.email, member.value.roles);
 }
 
 /**

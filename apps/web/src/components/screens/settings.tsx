@@ -19,6 +19,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { applySettings } from '#web/library/actions/settings/apply';
 import { pauseNewWork, resumeNewWork } from '#web/library/actions/settings/pause';
 import { leaveWorkspace, nameAccount } from '#web/library/actions/settings/account';
+import { removeMember, setMemberRole } from '#web/library/actions/settings/members';
 import { addKey, removeKey, testKey, testWorkspaceKey } from '#web/library/actions/settings/keys';
 import {
   linkSlack,
@@ -85,6 +86,7 @@ const whereOf = {
 } as const satisfies Record<ShownPage, string>;
 
 const restartNote = 'Saved to edgar.toml. edgard uses it after a restart.';
+const savedNote = 'Saved. It applies at their next request.';
 
 /** A save refused because edgar.toml changed first: the dialog, the text to write over theirs, and what to do with your change after. */
 type Pending = {
@@ -180,7 +182,7 @@ function usePause(): Pick<SettingsScreenProps, 'onPause' | 'onResume'> {
 }
 
 /**
- * Writes members' grants to edgar.toml through the change action, one change at a time against the hash Settings read, so a second writer is refused as stale; the server lets only admins write.
+ * Changes members' roles and takes members out through the members routes, which apply at their next request; invites someone who never signed in by a grant in edgar.toml through the change action, one change at a time against the hash Settings read, so a second writer is refused as stale. The server lets only admins do either.
  * @param saved The saved file.
  * @returns The Members page's handlers.
  */
@@ -197,25 +199,42 @@ function useGrants(saved: SavedSettings | undefined) {
     router.refresh();
     return { ok: true };
   };
-  const saySaved = (outcome: ConfirmationOutcome) => {
-    say(outcome.ok ? restartNote : outcome.message, !outcome.ok);
+  const invite = async (emails: readonly string[], role: Role): Promise<ConfirmationOutcome> => {
+    const unknown: string[] = [];
+    for (const email of emails) {
+      const outcome = await setMemberRole(email, role);
+      if (!outcome.ok && outcome.error.code !== 'not_found') return confirmationOf(outcome);
+      if (!outcome.ok) unknown.push(email);
+    }
+    if (unknown.length === 0) {
+      say(savedNote, false);
+      return { ok: true };
+    }
+    const granted = await grant(unknown, role);
+    if (granted.ok) say(restartNote, false);
+    return granted;
+  };
+  const sayDone = (outcome: ConfirmationOutcome) => {
+    say(outcome.ok ? savedNote : outcome.message, !outcome.ok);
   };
   return {
-    onInvite: (emails: readonly string[], role: Role) =>
-      grant(emails, role).then((outcome) => {
-        if (outcome.ok) saySaved(outcome);
-        return outcome;
-      }),
+    onInvite: invite,
     onRemove: (memberId: string) =>
-      grant([memberId], 'none').then((outcome) => {
-        if (outcome.ok) saySaved(outcome);
-        return outcome;
+      removeMember(memberId).then((outcome) => {
+        const done = confirmationOf(outcome);
+        if (done.ok) sayDone(done);
+        return done;
       }),
     onRoleChange: (memberId: string, role: Role) => {
-      grant([memberId], role).then(saySaved, reportError);
+      setMemberRole(memberId, role).then(
+        (outcome) => sayDone(confirmationOf(outcome)),
+        reportError,
+      );
     },
     onCancelInvite: (email: string) => {
-      grant([email], 'none').then(saySaved, reportError);
+      grant([email], 'none').then((outcome) => {
+        say(outcome.ok ? restartNote : outcome.message, !outcome.ok);
+      }, reportError);
     },
   };
 }

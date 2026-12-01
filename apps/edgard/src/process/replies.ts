@@ -1,4 +1,4 @@
-import { openScope, rolesOf, type Scope } from '@edgar/access';
+import { openScope, rolesOf, storedAccess, type Scope } from '@edgar/access';
 import type { AccessSection } from '@edgar/configuration';
 import { routes } from '@edgar/contracts';
 import {
@@ -25,7 +25,7 @@ import type { Logger } from './logger';
 
 /** What a reply from a chat is answered with: who may answer, the member an email names, the web answer route's own handler, the web app's chat send an ask starts, how an ask is taken, and where refusals are logged. */
 export interface ReplyDependencies {
-  readonly access: AccessSection;
+  readonly access: () => Promise<Result<AccessSection, Problem>>;
   readonly memberOf: (email: string) => Promise<Result<MemberId | undefined, Problem>>;
   readonly answer: Handler<'questionsAnswer'>;
   readonly ask: ChatAsk;
@@ -34,8 +34,8 @@ export interface ReplyDependencies {
 }
 
 /**
- * Opens the scope of the member an email names, with the roles `[access]` gives them.
- * @param dependencies `[access]` and the member lookup.
+ * Opens the scope of the member an email names, with the roles they hold now.
+ * @param dependencies `[access]` as it stands now, and the member lookup.
  * @param email Their address.
  * @returns The scope, or why not, as a code: not_member when no active member has the email.
  */
@@ -46,7 +46,9 @@ async function scopeOf(
   const member = await dependencies.memberOf(email);
   if (!member.ok) return err(member.error.code);
   if (member.value === undefined) return err('not_member');
-  const scope = openScope(member.value, email, rolesOf(dependencies.access, email));
+  const access = await dependencies.access();
+  if (!access.ok) return err(access.error.code);
+  const scope = openScope(member.value, email, rolesOf(access.value, email));
   return scope.ok ? ok(scope.value) : err(scope.error.code);
 }
 
@@ -262,9 +264,14 @@ export function startReplies(
     const sent = await channel?.reply(thread, text, signal);
     if (sent?.ok === false) logger.log('warn', 'chat reply not posted', { code: sent.error.code });
   };
-  const asks = { mayAsk: (email: string) => mayAsk(access, email), reply, logger };
+  const now = () => read(database, (reader) => storedAccess(reader, access));
+  const asking = async (email: string) => {
+    const current = await now();
+    return current.ok && mayAsk(current.value, email);
+  };
+  const asks = { mayAsk: asking, reply, logger };
   const memberOf = membersOf(database);
-  const handler = replyHandler({ access, memberOf, answer, ask, asks, logger }, signal);
+  const handler = replyHandler({ access: now, memberOf, answer, ask, asks, logger }, signal);
   const pause = async (milliseconds: number, stop: AbortSignal): Promise<void> => {
     const slept = await fromPromise(
       () => sleep(milliseconds, undefined, { signal: stop }),
