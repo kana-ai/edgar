@@ -80,7 +80,7 @@ describe('tellRefused', () => {
     );
   });
 
-  test('says until when a limited key rests, on Slack too when the person chose it', async () => {
+  test('says until when a limited key rests, by chat too when the person chose it', async () => {
     const grace = await member('grace');
     await database
       .insertInto('member_notifications')
@@ -95,7 +95,7 @@ describe('tellRefused', () => {
     const summary =
       'Your ChatGPT login reached its limit, so EDGAR rests it until 2026-12-01 14:05 UTC and then uses it again for your runs. Settings › Model keys shows its state.';
     expect(await queuedFor(grace)).toEqual(
-      ['email', 'chat'].map((channel) => ({
+      ['chat', 'email'].map((channel) => ({
         subscriber: `person:${grace}:${channel}`,
         dedupe_key: `key:${grace}:openai:limited:2026-12-01`,
         payload: { kind: 'health', state: 'key', summary },

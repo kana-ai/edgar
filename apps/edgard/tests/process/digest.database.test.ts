@@ -124,7 +124,7 @@ describe('watchDigests', () => {
     const summary =
       'In the last 24 hours, 1 run you started finished and 1 failed. 1 run waits on you now.';
     expect(await digestsOf(ada)).toEqual(
-      ['email', 'chat'].map((channel) => ({
+      ['chat', 'email'].map((channel) => ({
         subscriber: `person:${ada}:${channel}`,
         dedupe_key: `daily:${ada}:2026-12-01`,
         payload: { kind: 'health', state: 'daily', summary },

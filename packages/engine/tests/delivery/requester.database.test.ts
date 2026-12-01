@@ -89,7 +89,7 @@ async function personalRows(run: RunId) {
 }
 
 describe('notices for the person who started a run', () => {
-  test('a finished run tells them on Slack, as the defaults say, naming its card', async () => {
+  test('a finished run tells them by chat, as the defaults say, naming its card', async () => {
     const ada = await personNamed('ada');
     const run = await runOf(ada);
     await end(run, 'succeeded');
@@ -107,13 +107,13 @@ describe('notices for the person who started a run', () => {
     ]);
   });
 
-  test('a failed run tells them on Slack and by email', async () => {
+  test('a failed run tells them by chat and by email', async () => {
     const bo = await personNamed('bo');
     const run = await runOf(bo);
     await end(run, 'failed');
     expect((await personalRows(run)).map((row) => row.subscriber)).toEqual([
-      `person:${bo}:email`,
       `person:${bo}:chat`,
+      `person:${bo}:email`,
     ]);
   });
 
