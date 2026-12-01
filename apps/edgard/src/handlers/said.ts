@@ -274,7 +274,7 @@ const stateReaders: ReadonlyMap<string, (output: unknown) => Summary | undefined
 ]);
 
 /**
- * Says what a step produced in plain sentences, read from its stored output, as v1's history did.
+ * Says what a step produced in plain sentences, read from its stored output.
  * @param step The step.
  * @returns The summary, or undefined for a step with none or an output that does not read as one.
  */

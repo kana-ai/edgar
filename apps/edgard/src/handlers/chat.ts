@@ -111,7 +111,7 @@ async function briefOf(
 }
 
 /**
- * The input of a chat message's card.answer run (D117): the message as a comment from source ui, its text fenced as untrusted, the run it is about, its in-app thread as the item, the facts and thread so far the answerer reads, whether it is a workspace question, and the chat channel an ask was heard on.
+ * The input of a chat message's card.answer run: the message as a comment from source ui, its text fenced as untrusted, the run it is about, its in-app thread as the item, the facts and thread so far the answerer reads, whether it is a workspace question, and the chat channel an ask was heard on.
  * @param sending The send.
  * @param threadId The thread it went to.
  * @returns The run input.

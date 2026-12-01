@@ -15,7 +15,7 @@ function fenced(comment: FeedComment): string {
 }
 
 /**
- * The comment as card.revise and card.answer read it (D117): its id, author, fenced text, where it was written and the thread it sits in, and the question or run it is about, when there is one.
+ * The comment as card.revise and card.answer read it: its id, author, fenced text, where it was written and the thread it sits in, and the question or run it is about, when there is one.
  * @param feed The comment's feed, whose mount the reply goes to.
  * @param comment The comment, its text cleaned and clipped.
  * @param trust Whether its author is on the team.
