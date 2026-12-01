@@ -5,27 +5,28 @@ import { usePaged } from '#ui/navigation/index';
 import { useWidth } from '#ui/screens/frame/index';
 import { cn } from '#ui/styling/index';
 import { AgentTile } from './agent-tile';
-import { agentsSummary, inGroup } from './agents-logic';
-import type { AgentGroup, AgentRow } from './types';
+import { inGroup, successOf } from './agents-logic';
+import type { AgentGroup, AgentRow, AgentWeek } from './types';
 
 const GROUPS = [
-  ['standing', 'Standing', 'from .edgar/agents in the repository'],
-  ['temporary', 'Temporary', 'made by a run for one task; ends with its run'],
-  ['retired', 'Retired', 'kept 30 days for the record'],
-] as const satisfies readonly (readonly [AgentGroup, string, string])[];
+  ['standing', 'Standing'],
+  ['temporary', 'Temporary'],
+  ['retired', 'Retired'],
+] as const satisfies readonly (readonly [AgentGroup, string])[];
 
-/** Below this Runs on, Success and Last run give way, so the role keeps its room. */
+/** Below this the week's bar, Success and Last run give way, so the role keeps its room. */
 const NARROW_PX = 768;
 
-/** Each column's name, its width when wide and when narrow (null: left out), and its alignment; Role takes the rest. */
+/** The bar of the busiest agent is this wide; the others are drawn to its scale. */
+const BAR_PX = 96;
+
+/** Each column's name, its width when wide and when narrow (null: left out), and its alignment; Agent takes the rest. */
 const COLUMNS = [
-  ['Agent', '226px', '180px', 'start'],
-  ['Role', undefined, undefined, 'start'],
-  ['Runs on', '162px', null, 'start'],
-  ['Last 7 days', '104px', '88px', 'end'],
-  ['Success', '88px', null, 'end'],
-  ['Est. cost', '108px', '88px', 'end'],
-  ['Last run', '80px', null, 'end'],
+  ['Agent', undefined, undefined, 'start'],
+  ['Last 7 days', '156px', '64px', 'start'],
+  ['Success', '76px', null, 'end'],
+  ['Est. cost', '100px', '84px', 'end'],
+  ['Last run', '88px', null, 'end'],
 ] as const satisfies readonly (readonly [
   string,
   string | undefined,
@@ -38,76 +39,191 @@ type Shown = readonly [string, string | undefined, 'start' | 'end'];
 
 const PAD = 'px-1.5 first:ps-2.5 last:pe-2.5';
 
-const Row = ({
+/**
+ * The words a screen reader hears for the week's bar.
+ * @param week The agent's last seven days.
+ * @returns "22 completed, 5 failed, 1 still working".
+ */
+const weekWords = (week: AgentWeek): string =>
+  [
+    `${week.completed} completed`,
+    `${week.finished - week.completed} failed`,
+    `${week.sessions - week.finished} still working`,
+  ].join(', ');
+
+/**
+ * The week as one bar: its length is the sessions against the busiest agent's, split into completed, failed and still working.
+ * @param props The agent's week and the busiest agent's sessions.
+ * @returns The bar, or nothing for an idle week.
+ */
+const WeekBar = ({ week, busiest }: { week: AgentWeek; busiest: number }) => {
+  if (week.sessions === 0 || busiest === 0) return null;
+  const parts = [
+    [week.completed, 'bg-muted'],
+    [week.finished - week.completed, 'bg-bad'],
+    [week.sessions - week.finished, 'bg-run'],
+  ] as const;
+  return (
+    <span
+      aria-hidden="true"
+      className="flex h-1.5 min-w-1 gap-px overflow-hidden rounded-[2px]"
+      style={{ width: `${Math.max(4, Math.round((week.sessions / busiest) * BAR_PX))}px` }}
+    >
+      {parts.map(([count, tone]) =>
+        count === 0 ? null : <span key={tone} className={tone} style={{ flexGrow: count }} />,
+      )}
+    </span>
+  );
+};
+
+/**
+ * Success in the ink, amber under 90% and red under 70%, a dash before any session ended.
+ * @param props The agent's week.
+ * @returns The share.
+ */
+const Success = ({ week }: { week: AgentWeek }) => {
+  const share = successOf(week);
+  if (share === null) return <span className="text-faint">—</span>;
+  return (
+    <span className={cn(share < 70 ? 'text-bad' : share < 90 ? 'text-wait' : undefined)}>
+      {share}%
+    </span>
+  );
+};
+
+/**
+ * The row's button: the agent's tile, its name with what it runs on (only the model when narrow), and what it does under them.
+ * @param props The agent, whether it reads quieter (idle or retired), whether the table is narrow, and the open handler.
+ * @returns The button that opens the agent.
+ */
+const AgentButton = ({
   agent,
-  ruled,
+  quiet,
   narrow,
-  costs,
   onOpen,
 }: {
+  agent: AgentRow;
+  quiet: boolean;
+  narrow: boolean;
+  onOpen: (id: string) => void;
+}) => (
+  <button
+    type="button"
+    data-row-target
+    onClick={() => {
+      onOpen(agent.id);
+    }}
+    className={cn(ROW_TARGET, 'flex items-center gap-2.5')}
+  >
+    <AgentTile icon={agent.icon} className="size-6 [&_svg]:size-3.5" />
+    <span className="flex min-w-0 flex-col">
+      <span className="flex min-w-0 items-baseline gap-2">
+        <span className={cn('min-w-12 truncate font-medium', quiet ? 'text-muted' : 'text-ink')}>
+          {agent.name}
+        </span>
+        <span className="min-w-0 shrink-[2] truncate font-mono text-[11px] text-muted">
+          {narrow ? agent.model : `${agent.runtime} · ${agent.model}`}
+        </span>
+      </span>
+      <span className="truncate text-meta text-muted">{agent.role}</span>
+    </span>
+  </button>
+);
+
+type RowProps = {
   agent: AgentRow;
   ruled: boolean;
   narrow: boolean;
   costs: boolean;
+  busiest: number;
   onOpen: (id: string) => void;
+};
+
+const Row = ({ agent, ruled, narrow, costs, busiest, onOpen }: RowProps) => {
+  const quiet = agent.group === 'retired' || agent.week.sessions === 0;
+  const cell = cn(ruled && CELL_RULE, PAD);
+  return (
+    <tr className="relative h-13 hover-fine:hover:*:bg-hover">
+      <td className={cn('rounded-s-control', cell)}>
+        <AgentButton agent={agent} quiet={quiet} narrow={narrow} onOpen={onOpen} />
+      </td>
+      <td className={cell}>
+        <span className="flex items-center gap-2.5">
+          <span className={cn('w-6 shrink-0 text-end', quiet && 'text-faint')}>
+            {agent.week.sessions}
+          </span>
+          {narrow ? null : <WeekBar week={agent.week} busiest={busiest} />}
+          <span className="sr-only">{weekWords(agent.week)}</span>
+        </span>
+      </td>
+      {narrow ? null : (
+        <td className={cn('text-end', cell)}>
+          <Success week={agent.week} />
+        </td>
+      )}
+      {costs ? (
+        <td className={cn('text-end', narrow && 'rounded-e-control', cell)}>
+          {agent.costCents === undefined ? null : formatCents(agent.costCents)}
+        </td>
+      ) : null}
+      {narrow ? null : (
+        <td className={cn('rounded-e-control text-end text-meta text-muted', cell)}>
+          {agent.lastRun}
+        </td>
+      )}
+    </tr>
+  );
+};
+
+/**
+ * A group's label row, shown only when the list holds more than one group; it folds the group.
+ * @param props The group's label, its count, whether it is open, the toggle and the columns it spans.
+ * @returns The label row.
+ */
+const GroupHead = ({
+  label,
+  count,
+  open,
+  span,
+  onToggle,
+}: {
+  label: string;
+  count: number;
+  open: boolean;
+  span: number;
+  onToggle: () => void;
 }) => (
-  <tr
-    className={cn(
-      'relative h-8.5 hover-fine:hover:*:bg-hover',
-      agent.group === 'retired' && 'text-muted',
-    )}
-  >
-    <td className={cn('truncate rounded-s-control', ruled && CELL_RULE, PAD)}>
-      <button
-        type="button"
-        data-row-target
-        onClick={() => {
-          onOpen(agent.id);
-        }}
-        className={cn(
-          ROW_TARGET,
-          'flex items-center gap-2.5 font-medium',
-          agent.group === 'retired' ? 'text-muted' : 'text-ink',
-        )}
-      >
-        <AgentTile icon={agent.icon} />
-        <span className="truncate">{agent.name}</span>
-      </button>
-    </td>
-    <td className={cn('truncate text-meta text-muted', ruled && CELL_RULE, PAD)}>{agent.role}</td>
-    {narrow ? null : (
-      <td className={cn('truncate text-meta text-muted', ruled && CELL_RULE, PAD)}>
-        {agent.runsOn}
-      </td>
-    )}
-    <td
-      className={cn('text-end', narrow && !costs && 'rounded-e-control', ruled && CELL_RULE, PAD)}
-    >
-      {agent.runsThisWeek}
-    </td>
-    {narrow ? null : <td className={cn('text-end', ruled && CELL_RULE, PAD)}>{agent.success}</td>}
-    {costs ? (
-      <td className={cn('text-end', narrow && 'rounded-e-control', ruled && CELL_RULE, PAD)}>
-        {agent.costCents === undefined ? null : formatCents(agent.costCents)}
-      </td>
-    ) : null}
-    {narrow ? null : (
-      <td
-        className={cn('rounded-e-control text-end text-meta text-muted', ruled && CELL_RULE, PAD)}
-      >
-        {agent.lastRun}
-      </td>
-    )}
-  </tr>
+  <tbody>
+    <tr className="h-8">
+      <th scope="rowgroup" colSpan={span} className="px-2.5 text-start font-normal">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-label={`${label} ${count}`}
+          onClick={onToggle}
+          className="flex cursor-pointer items-center gap-1.5 rounded-[4px] border-0 bg-transparent p-0 text-label font-medium tracking-[0.5px] text-muted uppercase outline-none hover-fine:hover:text-ink focus-visible:ring-2 focus-visible:ring-focus"
+        >
+          <Icon
+            icon={ArrowDown01Icon}
+            size={14}
+            className={cn('size-3 transition-transform duration-140', !open && '-rotate-90')}
+          />
+          {label} <span className="tabular-nums">{count}</span>
+        </button>
+      </th>
+    </tr>
+  </tbody>
 );
 
 export type AgentsTableProps = {
   agents: readonly AgentRow[];
+  /** The most sessions any agent ran this week, filtered out or not, so the bars keep one scale while you filter. */
+  busiest: number;
   onOpen: (id: string) => void;
 };
 
-/** Agents grouped as standing, temporary and retired; each group folds; the total matches Usage. */
-export const AgentsTable = ({ agents, onOpen }: AgentsTableProps) => {
+/** Agents as a roster: who they are and what they do, then their week drawn and written; grouped when more than one kind is listed; paged. */
+export const AgentsTable = ({ agents, busiest, onOpen }: AgentsTableProps) => {
   const [folded, setFolded] = useState<ReadonlySet<AgentGroup>>(new Set());
   const [box, width] = useWidth();
   const narrow = width < NARROW_PX;
@@ -117,22 +233,23 @@ export const AgentsTable = ({ agents, onOpen }: AgentsTableProps) => {
     if (!narrow) return [[label, wide, align]];
     return slim === null ? [] : [[label, slim, align]];
   });
+  const grouped = GROUPS.filter(([group]) => inGroup(agents, group).length > 0).length > 1;
   const ordered = GROUPS.flatMap(([group]) => inGroup(agents, group));
   const [page, pager] = usePaged(ordered, ordered.length === 1 ? 'agent' : 'agents', 'ps-5 pe-3');
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div ref={box} className="min-h-0 flex-1 overflow-y-auto px-2.5 pt-1">
+      <div ref={box} className="min-h-0 flex-1 overflow-y-auto px-2.5">
         <table
           aria-label="Agents"
           className="w-full table-fixed border-collapse text-body text-ink tabular-nums"
         >
-          <thead>
+          <thead className="sticky top-0 z-1 bg-panel">
             <tr className="h-7">
-              {columns.map(([label, width, align]) => (
+              {columns.map(([label, size, align]) => (
                 <th
                   key={label}
                   scope="col"
-                  style={width === undefined ? undefined : { width }}
+                  style={size === undefined ? undefined : { width: size }}
                   className={cn(
                     'text-label font-medium tracking-[0.5px] whitespace-nowrap text-muted uppercase',
                     PAD,
@@ -144,50 +261,26 @@ export const AgentsTable = ({ agents, onOpen }: AgentsTableProps) => {
               ))}
             </tr>
           </thead>
-          {GROUPS.map(([group, label, note]) => {
+          {GROUPS.map(([group, label]) => {
             const rows = inGroup(page, group);
-            const all = inGroup(agents, group).length;
             if (rows.length === 0) return null;
-            const open = !folded.has(group);
+            const open = !grouped || !folded.has(group);
             return (
               <Fragment key={group}>
-                <tbody>
-                  <tr className="h-9">
-                    <th
-                      scope="rowgroup"
-                      colSpan={columns.length}
-                      className="px-1.5 text-start font-normal"
-                    >
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          aria-expanded={open}
-                          aria-label={`${label} ${all}`}
-                          onClick={() => {
-                            const next = new Set(folded);
-                            if (open) next.add(group);
-                            else next.delete(group);
-                            setFolded(next);
-                          }}
-                          className="flex cursor-pointer items-center gap-1.5 rounded-[4px] border-0 bg-transparent p-0 text-body font-medium text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                        >
-                          <Icon
-                            icon={ArrowDown01Icon}
-                            size={14}
-                            className={cn(
-                              'text-muted transition-transform duration-140',
-                              !open && '-rotate-90',
-                            )}
-                          />
-                          {label} <span className="text-meta font-normal text-muted">{all}</span>
-                        </button>
-                        {narrow ? null : (
-                          <span className="ms-auto truncate text-meta text-muted">{note}</span>
-                        )}
-                      </div>
-                    </th>
-                  </tr>
-                </tbody>
+                {grouped ? (
+                  <GroupHead
+                    label={label}
+                    count={inGroup(agents, group).length}
+                    open={open}
+                    span={columns.length}
+                    onToggle={() => {
+                      const next = new Set(folded);
+                      if (open) next.add(group);
+                      else next.delete(group);
+                      setFolded(next);
+                    }}
+                  />
+                ) : null}
                 {open ? (
                   <tbody>
                     {rows.map((agent, i) => (
@@ -197,6 +290,7 @@ export const AgentsTable = ({ agents, onOpen }: AgentsTableProps) => {
                         ruled={i > 0}
                         narrow={narrow}
                         costs={costs}
+                        busiest={busiest}
                         onOpen={onOpen}
                       />
                     ))}
@@ -208,7 +302,6 @@ export const AgentsTable = ({ agents, onOpen }: AgentsTableProps) => {
         </table>
       </div>
       {pager}
-      <p className="m-0 shrink-0 px-5 pb-3 text-meta text-muted">{agentsSummary(agents)}</p>
     </div>
   );
 };

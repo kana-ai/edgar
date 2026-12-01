@@ -15,9 +15,11 @@ const pages = [
 ];
 
 describe('commandGroupsOf', () => {
-  test('leaves Usage out for a person who may not see costs', () => {
+  test('leaves Agents and Usage out for a person who may not see costs', () => {
     const [goTo] = commandGroupsOf([], false);
-    expect(goTo?.items.map((item) => item.id)).toEqual(pages.filter((page) => page !== '/usage'));
+    expect(goTo?.items.map((item) => item.id)).toEqual(
+      pages.filter((page) => page !== '/usage' && page !== '/agents'),
+    );
   });
 
   test('lists every page, each opening its address', () => {

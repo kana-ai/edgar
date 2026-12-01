@@ -187,6 +187,8 @@ Skip this section unless a project has [`[stack]`](../reference/configuration.md
    | `STACK_POOL_SIZE` | The highest slot number any project's `[stack]` pool may use. The helper refuses a slot above it.  |
    | `STACK_USER`      | The stack user. The helper refuses to run as anyone else.                                          |
 
+   `edgar doctor` checks, when a project sets `[stack]`, that the helper can be run and that the file sets all three keys.
+
 4. **Keep stack containers away from the cloud metadata address.** A stack runs code from the run's checkout, which an agent wrote, and can reach the internet. Session and check units reach only loopback (`IPAddressDeny=any`), but a container is not a unit. On a cloud VM, the metadata address `169.254.169.254` hands out a token for the VM's service account. Rootless Docker does not use the `DOCKER-USER` chain: a container's outbound connections are opened on the host by the stack user's network process (slirp4netns or pasta), so an nftables rule on the stack user's uid drops them, whichever of the two the daemon uses. On some clouds, Google Compute Engine among them, the same address is also the VM's DNS resolver, so the rule lets DNS through before it drops the rest. Keep the rule in its own file and load it with its own unit before the stack user's session starts. Do not add it to `/etc/nftables.conf`: on Ubuntu that file starts with `flush ruleset`, which would remove Docker's rules once `nftables.service` runs.
 
    ```bash
@@ -381,7 +383,7 @@ curl -s https://edgar.example.com/health
 
 The console in `apps/web` is optional. It reads `EDGAR_API_ORIGIN` (where `edgard serve` listens) and `EDGAR_TIME_ZONE`, and forwards only the IAP header to the API. Give `edgard work` the same `EDGAR_TIME_ZONE`, since reminders keep their quiet hours in it. Build and run it as a Next.js app under the service user, behind the same proxy.
 
-Its sidebar holds Home, Runs, Releases and Chat, then Agents, Integrations, Usage and Settings. Under them, Projects lists the projects you can see; its heading shows or hides them, and the console remembers your choice. A long project list scrolls on its own, so your account stays at the foot of the sidebar. The account row opens a menu with Settings (⌘,), the appearance and Sign out. Releases shows a project's release notes: each commit seen running in an environment, with the cards it shipped, breaking changes first.
+Its sidebar holds Home, Runs, Releases and Chat, then Agents, Integrations, Usage and Settings. Agents and Usage show only to a workspace Admin; anyone else who opens them is told only an Admin sees them. Under them, Projects lists the projects you can see; its heading shows or hides them, and the console remembers your choice. A long project list scrolls on its own, so your account stays at the foot of the sidebar. The account row opens a menu with Settings (⌘,), the appearance and Sign out. Releases shows a project's release notes: each commit seen running in an environment, with the cards it shipped, breaking changes first.
 
 ## 8. Backups
 

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checksOf, type ChecksContext } from '../../src/cards/checks';
 import { releaseBefore, runEnvironments } from '../../src/cards/environments';
-import { stackHelper } from '../../src/stacks/helper';
+import { stackHelper } from '@edgar/runtime';
 import { heldLease } from '../../src/stacks/leases';
 import { stackEnvironments, type HostRoom, type Stacks } from '../../src/stacks/provider';
 import { seedProject, seedRun } from '../handlers/seed';

@@ -36,7 +36,7 @@ export type AgentViewProps = {
 
 /**
  * Holds the memory search: a new search replaces the results.
- * @returns The last search and the search handler.
+ * @returns The last search, the search handler, and the handler that forgets it.
  */
 function useMemorySearch() {
   const [searched, setSearched] = useState<Searched | undefined>(undefined);
@@ -47,7 +47,13 @@ function useMemorySearch() {
       setSearched(searchedOf(await searchMemory(query)));
     });
   };
-  return { memory: searched, search };
+  return {
+    memory: searched,
+    search,
+    clear: () => {
+      setSearched(undefined);
+    },
+  };
 }
 
 /**
@@ -78,6 +84,7 @@ export function AgentsView(props: AgentsViewProps) {
       agents={props.agents}
       memory={memory.memory}
       onSearchMemory={memory.search}
+      onClearMemory={memory.clear}
       projects={props.projects}
       onProposeMemory={async (draft) => {
         const outcome = await proposeMemory(draft);
