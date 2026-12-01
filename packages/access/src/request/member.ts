@@ -18,6 +18,7 @@ import {
   type Database,
   type DatabaseTransaction,
 } from '@edgar/database';
+import { recordAudit } from '@edgar/engine';
 import { errors } from '../error';
 import { holdsAnyRole, rolesOf, type Roles } from '../scope/grants';
 import { seedRoles, storedRoles } from '../scope/stored';
@@ -49,15 +50,14 @@ async function waitingInvitation(
 }
 
 /**
- * Accepts the invitation waiting for a member's email, guarded so two sign-ins never both accept it, and gives the member its role.
- * shortcut: the audit log is not on main yet; record `invitation.accepted` here, in this transaction, once it is.
+ * Accepts the invitation waiting for a member's email, guarded so two sign-ins never both accept it, gives the member its role, and writes it to the audit log.
  * @param open The open transaction.
  * @param member The member, whose roles edgar.toml already seeded.
  * @returns The role the invitation gave, or undefined when none waited.
  */
 async function acceptInvitation(
   open: DatabaseTransaction,
-  member: { readonly id: string; readonly email: string },
+  member: { readonly id: MemberId; readonly email: string },
 ): Promise<'viewer' | 'operator' | 'admin' | undefined> {
   const accepted = await open
     .updateTable('invitations')
@@ -73,6 +73,12 @@ async function acceptInvitation(
     .set({ role: accepted.role })
     .where('id', '=', member.id)
     .execute();
+  await recordAudit(open, {
+    actor: member.id,
+    action: 'invitation.accepted',
+    target: member.email,
+    detail: { role: accepted.role },
+  });
   return accepted.role;
 }
 

@@ -118,6 +118,13 @@ describe('invitations', () => {
     const again = await revoke({ email: 'drop@example.com' }, admin);
     const listed = await createInvitations(dependencies)({ limit: 200 }, admin);
     const rows = listed.ok ? routes.invitations.output.parse(listed.value).invitations : [];
+    const audited = await database
+      .selectFrom('audit_log')
+      .select('action')
+      .where('target', '=', 'drop@example.com')
+      .orderBy('id')
+      .execute();
+    expect(audited.map((row) => row.action)).toEqual(['invitation.sent', 'invitation.revoked']);
     expect([
       first.ok && first.value,
       again.ok ? 'revoked' : again.error.code,

@@ -259,7 +259,7 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     ...recurrenceNote(state.input),
     'This card was assigned to Edgar, so Edgar works on it: "work" is the default, and no person is asked first. Decide "nothing" only when the card asks for no code change at all, and "person" when no code change can resolve it and a person must act instead, such as recording a justification or changing a setting outside the code. Say why, and for "person" say what the person must do.',
     voice,
-    'Reply with one JSON object: {"decision": "work" | "nothing" | "person", "reason": string, "facts": []}. When you decide "nothing" because the change is already made, list in "facts" each commit that made it, as {"kind": "commit", "repository": "owner/name", "sha": its full 40-character id}. Edgar checks that each is on the default branch, and works the card when one is not, or when a decline rests on a fact it cannot check. A reply that cannot be read counts as "person".',
+    'Reply with one JSON object: {"decision": "work" | "nothing" | "person", "reason": string, "facts": []}. When you decide "nothing" because the change is already made, list in "facts" each commit that made it, as {"kind": "commit", "repository": "owner/name", "sha": its full 40-character id}. Only commits can be checked here: Edgar checks that each is on the default branch, and works the card when one is not, or when a decline rests on any other fact, which it cannot check. A reply that cannot be read counts as "person".',
     card(state),
     ...discussion(state),
     ...otherCards(

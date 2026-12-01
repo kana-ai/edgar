@@ -192,17 +192,25 @@ describe('an Admin changing roles', () => {
     const access = accessWith({ 'root@example.com': 'admin', 'fay@example.com': 'viewer' });
     const fay = await memberWith('fay@example.com');
     await database.updateTable('members').set({ role: 'none' }).where('id', '=', fay).execute();
-    const admin = await contextOf('root@example.com', access, await memberWith('root@example.com'));
+    const root = await memberWith('root@example.com');
+    const admin = await contextOf('root@example.com', access, root);
     const answer = await createMemberRole({ database, access })(
       { email: 'fay@example.com', role: 'operator' },
       admin,
     );
+    const audited = await database
+      .selectFrom('audit_log')
+      .select(['actor', 'action', 'detail'])
+      .where('target', '=', 'fay@example.com')
+      .execute();
     expect([
       answer.ok && routes.memberRole.output.parse(answer.value),
       await rolesNow(access, ['fay@example.com', 'root@example.com']),
+      audited,
     ]).toEqual([
       { email: 'fay@example.com', role: 'operator', lastSeenAt: null },
       ['operator', 'admin'],
+      [{ actor: root, action: 'member.role_changed', detail: { from: 'none', to: 'operator' } }],
     ]);
   });
 

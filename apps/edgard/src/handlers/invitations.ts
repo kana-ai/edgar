@@ -1,6 +1,7 @@
 import { holdsAnyRole, storedRoles } from '@edgar/access';
 import type { AccessSection } from '@edgar/configuration';
-import { err, ok, problem, type Problem, type Result } from '@edgar/core';
+import { err, ok, problem, type MemberId, type Problem, type Result } from '@edgar/core';
+import { recordAudit } from '@edgar/engine';
 import { read, transaction, type Database, type DatabaseTransaction } from '@edgar/database';
 import { errors } from '../error';
 import type { Handler } from '../http/pipeline';
@@ -37,8 +38,7 @@ async function holdsRole(
 }
 
 /**
- * Replaces the invitation waiting for an email with a new one, so sending again is a resend with a fresh expiry.
- * shortcut: the audit log is not on main yet; record `invitation.created` here, in this transaction, once it is.
+ * Replaces the invitation waiting for an email with a new one, so sending again is a resend with a fresh expiry, and writes it to the audit log.
  * @param open The open transaction.
  * @param invitation The email, the role, who sends it and when it expires.
  * @param access `[access]`, for a member whose roles are not stored yet.
@@ -49,7 +49,7 @@ async function replaceInvitation(
   invitation: {
     readonly email: string;
     readonly role: 'viewer' | 'operator' | 'admin';
-    readonly invitedBy: string | null;
+    readonly invitedBy: MemberId | null;
     readonly expiresAt: Date;
   },
   access: AccessSection,
@@ -75,9 +75,14 @@ async function replaceInvitation(
     .onConflict((conflict) => conflict.column('email').where('status', '=', 'pending').doNothing())
     .returning('created_at')
     .executeTakeFirst();
-  return row === undefined
-    ? err(problem(errors, 'error_invitation_changed', { email }))
-    : ok(row.created_at);
+  if (row === undefined) return err(problem(errors, 'error_invitation_changed', { email }));
+  await recordAudit(open, {
+    actor: invitation.invitedBy,
+    action: 'invitation.sent',
+    target: email,
+    detail: { role: invitation.role, expiresAt: invitation.expiresAt.toISOString() },
+  });
+  return ok(row.created_at);
 }
 
 /**
@@ -108,8 +113,7 @@ export function createInvitationCreate(
 }
 
 /**
- * Builds the handler with which an Admin revokes the invitation waiting for an email.
- * shortcut: the audit log is not on main yet; record `invitation.revoked` in this transaction once it is.
+ * Builds the handler with which an Admin revokes the invitation waiting for an email, and writes it to the audit log.
  * @param dependencies The database.
  * @returns The handler.
  */
@@ -117,23 +121,26 @@ export function createInvitationRevoke(
   dependencies: Pick<InvitationDependencies, 'database'>,
 ): Handler<'invitationRevoke'> {
   const { database } = dependencies;
-  return async (input) => {
-    const revoked = await transaction(database, async (open) =>
-      ok(
-        await open
-          .updateTable('invitations')
-          .set({ status: 'revoked', answered_at: new Date() })
-          .where('email', '=', input.email)
-          .where('status', '=', 'pending')
-          .returning('id')
-          .executeTakeFirst(),
-      ),
-    );
-    if (!revoked.ok) return revoked;
-    return revoked.value === undefined
-      ? err(problem(errors, 'error_invitation_not_found', { email: input.email }))
-      : ok({ revoked: true });
-  };
+  return async (input, context) =>
+    transaction(database, async (open) => {
+      const { email } = input;
+      const revoked = await open
+        .updateTable('invitations')
+        .set({ status: 'revoked', answered_at: new Date() })
+        .where('email', '=', email)
+        .where('status', '=', 'pending')
+        .returning('role')
+        .executeTakeFirst();
+      if (revoked === undefined)
+        return err(problem(errors, 'error_invitation_not_found', { email }));
+      await recordAudit(open, {
+        actor: memberOf(context.scope) ?? null,
+        action: 'invitation.revoked',
+        target: email,
+        detail: { role: revoked.role },
+      });
+      return ok({ revoked: true });
+    });
 }
 
 /**

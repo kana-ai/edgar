@@ -40,6 +40,7 @@ import { Changes, Checks, Diff, StepDetail, Timeline, Transcript } from '../wire
 import {
   Account,
   AccountLeft,
+  AuditLog,
   AccountNameInput,
   DoctorPage,
   Extensions,
@@ -390,6 +391,16 @@ export const routes = {
     refusals: actRefusals,
     mcp: false,
     cli: { command: ['resume'] },
+  },
+  audit: {
+    method: 'GET',
+    path: '/v1/audit',
+    role: 'admin',
+    input: PageQuery,
+    output: AuditLog,
+    refusals: readRefusals,
+    mcp: false,
+    cli: false,
   },
   claims: {
     method: 'GET',

@@ -50,6 +50,15 @@ export interface Artifacts {
   step_id: string | null;
 }
 
+export interface AuditLog {
+  action: string;
+  actor: string | null;
+  at: Generated<Timestamp>;
+  detail: Generated<Json>;
+  id: Generated<string>;
+  target: string;
+}
+
 export interface CardRequests {
   due_at: Generated<Timestamp>;
   failure: Json | null;
@@ -499,6 +508,7 @@ export interface Workers {
 export interface DB {
   agents: Agents;
   artifacts: Artifacts;
+  audit_log: AuditLog;
   card_requests: CardRequests;
   chat_messages: ChatMessages;
   chat_threads: ChatThreads;

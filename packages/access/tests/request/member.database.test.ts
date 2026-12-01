@@ -131,11 +131,22 @@ describe('resolveMember', () => {
     const identity = { subject: 'subject-invited', email };
     const first = await resolveMember(database, identity, nobody);
     const again = await resolveMember(database, identity, nobody);
+    const audited = await database
+      .selectFrom('audit_log')
+      .select(['action', 'detail'])
+      .where('target', '=', email)
+      .execute();
     expect([
       first.ok && first.value.roles.workspace,
       again.ok && again.value.roles.workspace,
       await invitationsOf(email),
-    ]).toEqual(['operator', 'operator', ['accepted']]);
+      audited,
+    ]).toEqual([
+      'operator',
+      'operator',
+      ['accepted'],
+      [{ action: 'invitation.accepted', detail: { role: 'operator' } }],
+    ]);
   });
 
   test('never accepts an invitation under another email, nor one that expired', async () => {

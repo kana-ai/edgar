@@ -45,6 +45,7 @@ import * as memberNames from '../../migrations/0043_member_names';
 import * as costlessFailures from '../../migrations/0044_costless_failures';
 import * as credentialHints from '../../migrations/0045_credential_hints';
 import * as memberNotifications from '../../migrations/0046_member_notifications';
+import * as auditLog from '../../migrations/0047_audit_log';
 import * as memberRoles from '../../migrations/0048_member_roles';
 import * as invitations from '../../migrations/0049_invitations';
 
@@ -96,6 +97,7 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0044_costless_failures': costlessFailures,
   '0045_credential_hints': credentialHints,
   '0046_member_notifications': memberNotifications,
+  '0047_audit_log': auditLog,
   '0048_member_roles': memberRoles,
   '0049_invitations': invitations,
 };
