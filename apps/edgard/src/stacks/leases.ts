@@ -1,4 +1,4 @@
-import { ok, type Result, type RunId } from '@edgar/core';
+import { ok, runId, type Result, type RunId } from '@edgar/core';
 import { read, transaction, type Database, type DatabaseFailure } from '@edgar/database';
 import { sql } from 'kysely';
 import { z } from 'zod';
@@ -108,4 +108,32 @@ export function freeSlot(database: Database, run: RunId): Promise<Result<void, D
     await open.deleteFrom('stack_leases').where('run_id', '=', run).execute();
     return ok(undefined);
   });
+}
+
+/** The most stacks of ended runs one pass takes down, so a backlog drains over a few passes. */
+const endedLimit = 50;
+
+/**
+ * Takes down the stack of each run that ended while it still held a slot, as when its worker restarted before it could, and frees the slot; a running run's stack stays up.
+ * @param database The database.
+ * @param release Takes a run's stack down and frees its slot, from the lease the database holds.
+ * @returns How many stacks it released, or the database failure.
+ */
+export async function releaseEnded(
+  database: Database,
+  release: (run: RunId) => Promise<void>,
+): Promise<Result<number, DatabaseFailure>> {
+  const ended = await read(database, (open) =>
+    open
+      .selectFrom('stack_leases')
+      .innerJoin('runs', 'runs.id', 'stack_leases.run_id')
+      .select('stack_leases.run_id')
+      .where('runs.status', 'in', ['succeeded', 'failed', 'cancelled'])
+      .orderBy('stack_leases.run_id')
+      .limit(endedLimit)
+      .execute(),
+  );
+  if (!ended.ok) return ended;
+  for (const { run_id } of ended.value) await release(runId.parse(run_id));
+  return ok(ended.value.length);
 }
