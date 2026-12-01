@@ -48,6 +48,7 @@ describe('outboxLane', () => {
       test(`hands the ${port} notifier an ended notice with its ${shape} redacted`, async () => {
         const notice = {
           kind: 'ended',
+          outcome: 'stopped',
           card: { id: 'ACME-1', title: 'Fix the build' },
           text: `The run failed: the check printed ${secret} and stopped.`,
           link: 'https://edgar.example.com/runs/1',
