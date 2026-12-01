@@ -2,11 +2,11 @@
 
 A workspace has three kinds of settings files:
 
-| File                         | Format     | What it holds                                                                                                                                                                                                         |
-| ---------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `edgar.toml`                 | TOML       | The workspace: its name, projects, database variables, server port, access, workers, retention, run limits, the skills every agent loads, how a shared feeder mount routes items and the scripts project checks call. |
-| `projects/<name>/edgar.toml` | TOML       | One project: its repositories, its feeders, its setup steps, its checks and the aliases items name it by.                                                                                                             |
-| `edgar.config.ts`            | TypeScript | The extensions the workspace mounts, with their options.                                                                                                                                                              |
+| File                         | Format     | What it holds                                                                                                                                                                                                                                                         |
+| ---------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `edgar.toml`                 | TOML       | The workspace: its name and title, projects, database variables, server port, access, workers, retention, run limits, reminders, the skills every agent loads, how a shared feeder mount routes items, the scripts project checks call, workflow knobs and run modes. |
+| `projects/<name>/edgar.toml` | TOML       | One project: its repositories, its feeders, its setup steps, its checks, the aliases items name it by, and its notices, stages, approvals, investigations, releases and dev stack.                                                                                    |
+| `edgar.config.ts`            | TypeScript | The extensions the workspace mounts, with their options.                                                                                                                                                                                                              |
 
 Agents and skills are Markdown files: `agents/<name>/AGENT.md` and `skills/<name>/SKILL.md`. See [Agents and skills](#agents-and-skills).
 
@@ -312,7 +312,7 @@ At least one.
 | `ci`       | boolean      | `true`                 | `false` says the repository has no CI: a card run does not wait for CI checks, is marked ready on EDGAR's own checks alone, and the pull request says so. `edgar doctor` names such projects, and warns when one also has no `[[checks]]`, because then nothing proves a change and its pull requests stay drafts.                       |
 | `forge`    | mount id     | the only forge mounted | The forge mount the repository is pushed through, such as `github-public`. Needed when the workspace mounts two forges, for example the github extension twice with two installations. `edgard` and `edgar doctor` refuse a name that is no mounted forge, and a repository with none named while two forges are mounted.                |
 | `sign_off` | boolean      | `false`                | `true` ends every commit EDGAR makes in the repository with a `Signed-off-by:` line for the account it commits as, for a repository that requires a sign-off. On github that is the token's user or the App's bot, with its no-reply email.                                                                                              |
-| `labels`   | list of text | none                   | Up to 10 labels, each at most 50 characters, that EDGAR adds to every draft pull request it opens in the repository, such as `["agent-authored", "needs-review"]`. The forge creates a label the repository does not have yet. A forge that cannot label pull requests skips them. On github the token or the App needs to write issues. |
+| `labels`   | list of text | `[]`                   | Up to 10 labels, each at most 50 characters, that EDGAR adds to every draft pull request it opens in the repository, such as `["agent-authored", "needs-review"]`. The forge creates a label the repository does not have yet. A forge that cannot label pull requests skips them. On github the token or the App needs to write issues. |
 | `private`  | boolean      | `false`                | `true` says the repository is private, so the pull requests EDGAR opens there link the card they answer, when the forge also says the repository is private. The link is added when the body is updated after CI. A public repository's pull requests never link the card.                                                               |
 
 Agent sessions work on the first repository of the project.
@@ -382,7 +382,7 @@ It is safe for these feeders because the workspace chose the machines that write
 
 Two projects may name the same mount when `edgar.toml` has a [`[routing]`](#routing) section; each item then starts one run in one project.
 
-The engine polls only feeders whose workflow the worker loads. Every worker loads `edgar.demo`. A worker with the session variables also loads `card.to-pr`. See [Workflows](../concepts/workflows.md#the-workflows-that-exist).
+The engine polls only feeders whose workflow the worker loads. Every worker loads `edgar.demo`. A worker with the session variables also loads `card.to-pr`, `card.revise`, `card.answer`, `pr.review`, `document.write` and `window.investigate`. See [Workflows](../concepts/workflows.md#the-workflows-that-exist).
 
 ### [routing] of a project
 
@@ -654,7 +654,7 @@ Rules the loader checks:
 
 At most one mount may have a `secrets` capability: it holds the workspace's secrets, and `edgard` refuses to start with two. With none, the secrets are the variables named `EDGAR_SECRET_<NAME>`, such as `EDGAR_SECRET_ACME_TOKEN` for the secret `ACME_TOKEN`; no other variable is readable as a secret. A remote store reads whatever its own credential allows, so scope that credential. See [Secrets](../concepts/extensions.md#secrets).
 
-EDGAR bundles `edgar.config.ts` with Bun. Every `@edgar/*` import points at the modules of the running EDGAR, so the workspace does not install them. Today those are `@edgar/core` and the fifteen built-in extensions: `@edgar/extension-github`, `-linear`, `-slack`, `-claude-code`, `-claude-sdk`, `-codex`, `-google-iap`, `-edgar-self`, `-email`, `-aikido`, `-vanta`, `-uptimerobot`, `-google-cloud-logging`, `-google-cloud-secret-manager` and `-docker`. Any other import must be installed in the workspace folder.
+EDGAR bundles `edgar.config.ts` with Bun. Every `@edgar/*` import points at the modules of the running EDGAR, so the workspace does not need them installed to run. A workspace that wants its editor and tests to check those imports installs them from npm, as [Use the SDK from npm](../operating/releasing.md#use-the-sdk-from-npm) shows; EDGAR still runs its own copy. Today those are `@edgar/core` and the fifteen built-in extensions: `@edgar/extension-github`, `-linear`, `-slack`, `-claude-code`, `-claude-sdk`, `-codex`, `-google-iap`, `-edgar-self`, `-email`, `-aikido`, `-vanta`, `-uptimerobot`, `-google-cloud-logging`, `-google-cloud-secret-manager` and `-docker`. Any other import must be installed in the workspace folder.
 
 `edgar.config.ts` is code that EDGAR runs. Treat it as trusted. See [Security model](../concepts/security-model.md).
 
@@ -707,7 +707,7 @@ When a session fails to start, or its first turn fails before the model wrote an
 
 The instructions after the front matter hold at most 32 KB. The front matter must be plain YAML: a fence such as `---js` is refused.
 
-The `card.to-pr` workflow runs eight agents by role: `triage`, `planner`, `implementer`, `reviewer`, `bouncer`, `fixer`, `verifier`, and `merger`, which resolves the conflicts of a ready pull request that no longer merges into its base. `card.revise` runs `reviser`, `card.answer` runs `answerer`, and `window.investigate` runs `investigator`. A workspace needs an `AGENT.md` for each agent its workflows run, and `edgar init` writes them all.
+The `card.to-pr` workflow runs nine agents by role: `triage`, `analyst`, `planner`, `implementer`, `reviewer`, `bouncer`, `fixer`, `verifier`, and `merger`, which resolves the conflicts of a ready pull request that no longer merges into its base. `card.revise` runs `reviser`, `card.answer` runs `answerer`, and `window.investigate` runs `investigator`. A workspace needs an `AGENT.md` for each agent its workflows run, and `edgar init` writes them all.
 
 ### skills/<name>/SKILL.md
 

@@ -19,11 +19,12 @@ There is no installer yet. Each step below is done by hand.
 ## 1. The machine
 
 - A recent Linux with systemd and cgroup v2, `sudo`, `setfacl` and `flock`.
-- Bun 1.4.5 and Git.
+- Bun 1.4.5 and Git, or a [release](../get-started/install.md#from-a-release), whose binaries need no Bun.
+- Node.js 24.11 or later, below 25, if you run the web console.
 - Docker, if you run the database from `compose.yaml`.
 - The coding-agent command line your agents use (`claude` or `codex`), in a folder on `EDGAR_SESSION_PATH` (by default `/usr/local/bin:/usr/bin:/bin`).
 
-Make a service user, here `edgar`, with a home folder. Clone EDGAR into a folder it owns, and run `bun install --frozen-lockfile`.
+Make a service user, here `edgar`, with a home folder. Clone EDGAR into a folder it owns, and run `bun install --frozen-lockfile`. From a release, unpack it instead, and use `bin/edgard serve` and `bin/edgard work` as the units' `ExecStart`, and the files in its `host/` folder where this page names `packages/runtime/host/`. A release finds `edgar` beside `edgard`, so it needs no `EDGAR_CLI`.
 
 ## 2. The database
 
@@ -381,7 +382,7 @@ curl -s https://edgar.example.com/health
 
 ## 7. The web console
 
-The console in `apps/web` is optional. It reads `EDGAR_API_ORIGIN` (where `edgard serve` listens) and `EDGAR_TIME_ZONE`, and forwards only the IAP header to the API. Give `edgard work` the same `EDGAR_TIME_ZONE`, since reminders keep their quiet hours in it. Build and run it as a Next.js app under the service user, behind the same proxy.
+The console in `apps/web` is optional. It reads `EDGAR_API_ORIGIN` (where `edgard serve` listens) and `EDGAR_TIME_ZONE`, and forwards only the IAP header to the API. Give `edgard work` the same `EDGAR_TIME_ZONE`, since reminders keep their quiet hours in it. Run it under the service user, behind the same proxy. From a clone, build it with `bun run --cwd apps/web build` and start it with `bun run --cwd apps/web start`. From a release, run `node web/apps/web/server.js`; set `PORT` and `HOSTNAME` for where it listens.
 
 Its sidebar holds Home, Runs, Releases and Chat, then Agents, Integrations, Usage and Settings. Agents, Integrations and Usage show only to a workspace Admin; anyone else who opens them is told only an Admin sees them. In Integrations, an extension that feeds work opens its own page: what it brought in over the last 7 days, what came of each item, and a switch that pauses it with an optional reason. A paused feeder says who paused it, when and why. Under them, Projects lists the projects you can see; its heading shows or hides them, and the console remembers your choice. A long project list scrolls on its own, so your account stays at the foot of the sidebar. The account row opens a menu with Settings (⌘,), the appearance and Sign out. Releases shows a project's release notes: each commit seen running in an environment, with the cards it shipped, breaking changes first.
 

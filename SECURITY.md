@@ -21,7 +21,7 @@ We aim to publish a fix within 90 days of your report. If we need longer, we tel
 
 ## Supported versions
 
-We fix security problems on the default branch and publish the fix in the next release. No version has been published yet; once one is, only the latest release gets fixes, so upgrade to it.
+We fix security problems on the default branch and publish the fix in the next release. Only the latest release gets fixes, so upgrade to it.
 
 ## Verify a release
 

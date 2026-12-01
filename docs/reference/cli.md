@@ -5,16 +5,16 @@ The command line is `edgar`, in `apps/cli`. From the root of the repository, run
 There are two kinds of commands:
 
 - **Local commands** read a workspace folder and its database directly. They do not need `edgard` to run.
-- **API commands** call a running `edgard`. There is one for each API route.
+- **API commands** call a running `edgard`. Nearly every API route has one. The few that only the web console and `/mcp` use are listed in [Routes with no command](#routes-with-no-command).
 
 ## Exit codes
 
-| Code | Meaning                                                                                                   |
-| ---- | --------------------------------------------------------------------------------------------------------- |
-| 0    | It worked.                                                                                                |
-| 1    | It failed, or the API refused the request. The problem, its fix and its code are on stderr.               |
-| 2    | The command line is wrong. The usage is on stderr. For `edgar guard`, 2 also means "block the tool call". |
-| 130  | You stopped an API command with Ctrl-C.                                                                   |
+| Code | Meaning                                                                                                                     |
+| ---- | --------------------------------------------------------------------------------------------------------------------------- |
+| 0    | It worked.                                                                                                                  |
+| 1    | It failed, or the API refused the request. The problem and its fix are on stderr, and a local command also prints its code. |
+| 2    | The command line is wrong. The usage is on stderr. For `edgar guard`, 2 also means "block the tool call".                   |
+| 130  | You stopped an API command with Ctrl-C.                                                                                     |
 
 ## Local commands
 
@@ -42,7 +42,10 @@ Checks a workspace (the current folder by default) and prints one line per check
 
 - the workspace files and each project, and warns about a project with no `[[checks]]`;
 - that the folder `[checks] scripts` names is a real folder of the workspace, when it is set;
-- the agents in `agents/` and the skills in `skills/`;
+- the agents in `agents/`, the skills in `skills/`, and the skills each project carries (`project skills`);
+- that each repository can be pushed through one code host: the mount it names, or the only one mounted;
+- `slack replies`, when `slack` is mounted: on when the mount has its app token, a warning (`error_slack_replies_off`) when it has none;
+- `dev stack helper`, when a project has a `[stack]`: that the stack helper runs and its settings file names every setting it needs;
 - `edgar.config.ts`: each extension's options, its variables and its capabilities;
 - `secrets`: which secret store the workspace uses, `environment` or the provider and the mount that gives it; two mounts with a store fail with `error_secret_providers_many`;
 - `membership`: the mounts whose `membership` gate decides who becomes a member, or that anyone who signs in does; a gate that cannot be built fails;
@@ -167,9 +170,9 @@ linear(undefined, {"id":"linear-stage","environment":{"LINEAR_API_KEY":"LINEAR_A
 
 A project's `feeders`, `tracker`, `investigate` and `releases` name a mount by its id, such as `mount = "status-stage"`. `.env.example` lists the variables of each built-in mount under their new names, and for a file of the workspace the names its `environment` gives. `edgar init` does not copy the file: put it at its `from` path, then run `edgar doctor`, which names every variable it still needs.
 
-`[access]`, `[workers]`, `[limits]`, `[routing]`, `[checks]`, `[workflows]` and `[modes]` have the same keys and checks as in the [root edgar.toml](configuration.md#edgartoml), and `edgar init` writes them there. `workspace.default_role` is a short form of `[access] default_role`; set it in one place only. `[agents] skills` lists the workspace skills, up to 32.
+`[access]`, `[workers]`, `[limits]`, `[reminders]`, `[routing]`, `[checks]`, `[workflows]` and `[modes]` have the same keys and checks as in the [root edgar.toml](configuration.md#edgartoml), and `edgar init` writes them there. `workspace.default_role` is a short form of `[access] default_role`; set it in one place only. `[agents] skills` lists the workspace skills, up to 32.
 
-A project can also carry `protected`, `analyze`, `bug_labels`, `branch`, `ci`, `labels`, `private`, `sign_off`, `forge`, `feeders`, `workflows`, `setup`, `checks`, `[projects.routing] aliases`, `[[projects.investigate]]`, `[projects.releases]`, `[projects.stages.<step>]`, `[projects.approvals]`, and `[projects.slot_environment]` or `[projects.stack]` (not both), in the same shape as a [project edgar.toml](configuration.md). `edgar init` writes them into `projects/<name>/edgar.toml`, with `protected`, `analyze` and `bug_labels` under its `[project]`. `branch`, `ci`, `labels`, `private`, `sign_off` and `forge` go on each of the project's repositories: `labels` is the list of up to 10 labels EDGAR adds to every pull request it opens there, written into each `[[repositories]]` entry. Routing is checked across the projects as a hand-written workspace is: two projects on one mount need `[routing]` (`error_routing_missing`), the default project must be a project of the preset (`error_routing_project_unknown`), and no name may belong to two projects (`error_routing_alias_duplicate`).
+A project can also carry `protected`, `analyze`, `bug_labels`, `notices`, `branch`, `ci`, `labels`, `private`, `sign_off`, `forge`, `feeders`, `workflows`, `setup`, `checks`, `[projects.routing] aliases`, `[[projects.investigate]]`, `[projects.releases]`, `[projects.stages.<step>]`, `[projects.approvals]`, and `[projects.slot_environment]` or `[projects.stack]` (not both), in the same shape as a [project edgar.toml](configuration.md). `edgar init` writes them into `projects/<name>/edgar.toml`, with `protected`, `analyze` and `bug_labels` under its `[project]`. `branch`, `ci`, `labels`, `private`, `sign_off` and `forge` go on each of the project's repositories: `labels` is the list of up to 10 labels EDGAR adds to every pull request it opens there, written into each `[[repositories]]` entry. Routing is checked across the projects as a hand-written workspace is: two projects on one mount need `[routing]` (`error_routing_missing`), the default project must be a project of the preset (`error_routing_project_unknown`), and no name may belong to two projects (`error_routing_alias_duplicate`).
 
 ## API commands
 
@@ -182,68 +185,630 @@ Without either, every API command fails and says how to set one.
 
 Every API command takes `--json` (print the answer as it came) and `--help` (print the usage). Words in angle brackets are positional. Flags take `--name value` or `--name=value`.
 
-| Command                                                                                                                                                                                                                                                                           | Role     | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `edgar whoami`                                                                                                                                                                                                                                                                    | viewer   | Shows who you are signed in as, and the name you set.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `edgar account name --name <text>`                                                                                                                                                                                                                                                | viewer   | Sets the name you go by: 1 to 120 characters once trimmed, with no control characters. It changes only your own account. API: `PATCH /v1/account`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `edgar account leave`                                                                                                                                                                                                                                                             | viewer   | Takes you out of the workspace. Your role becomes `none` and the model keys you stored are retired. Runs you started keep going and stay in history; a run that paid with one of your keys finds none at its next model call, and goes on only if the workspace has a key of its own. The last admin is refused with `conflict`. It applies at your next request. API: `DELETE /v1/account/membership`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `edgar account notifications`                                                                                                                                                                                                                                                     | viewer   | Shows where EDGAR tells you things and which events go to each place: your linked chat handle, or none, and the chat service the chat extension names, your sign-in address, and a chat and an email choice for each event (`waiting`, `finished`, `failed`, `keyRefused`, `dailySummary`). An event you never changed shows its default. API: `GET /v1/account/notifications`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `edgar account notifications when --event <event> --channel chat\|email --on true\|false`                                                                                                                                                                                         | viewer   | Turns one event on or off in one place, for you only. API: `PUT /v1/account/notifications/when`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `edgar account notifications chat link`                                                                                                                                                                                                                                           | viewer   | Links your chat account: the chat extension looks up the address you signed in with, and its direct messages from the EDGAR app then reach you. No chat account with that address is refused with `error_chat_user_not_found`; no chat extension, or a chat service failure, with `error_notifier_unavailable`. API: `POST /v1/account/notifications/chat`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `edgar account notifications chat unlink`                                                                                                                                                                                                                                         | viewer   | Unlinks your chat account. Your chat choices are kept for a later link. API: `DELETE /v1/account/notifications/chat`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `edgar account notifications test`                                                                                                                                                                                                                                                | viewer   | Sends you one test email at the address you signed in with, at once and not through the outbox. No email extension, or a refused send, is refused with `error_email_unavailable`. API: `POST /v1/account/notifications/test`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `edgar runs list [--state <state>] [--phase <phase>] [--project <slug>] [--ticket <id>] [--started-by me\|<email>] [--repository <owner/name>] [--search <text>] [--since <time>] [--finished-since <time>] [--ids <id,id>] [--cursor <cursor>] [--offset <n>] [--limit <1-200>]` | viewer   | Lists runs, newest first. `--state` is one of `pending`, `claimed`, `running`, `waiting`, `succeeded`, `failed`, `cancelled`, `parked`. `--phase` is one of `waiting`, `running`, `queued`, `finished` (succeeded, failed or cancelled, or merged and waiting for the deploy). `--search` keeps runs whose ticket, card key or title holds the text, in any case. `--finished-since` keeps runs that finished at or after an ISO time. Each run says when it finished and, when they are known, what it came to beyond its state (`review`, `deploying` once merged and waiting for the deploy, `merged`, `closed`, `declined` or `replaced` by a newer revision), the step a failed run stopped at, since when it waits on a person, whose request its card is, and the pull request it opened; a retry that drafts none shows the one of the run it retries. Which person a wait is on is not yet built. `--ids` keeps only the runs named, up to 100, Chat runs included. The default limit is 50. |
-| `edgar runs show <runId>`                                                                                                                                                                                                                                                         | viewer   | Shows one run, with its open question or approval, and each question it asked, with the answer it got.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `edgar runs timeline <runId>`                                                                                                                                                                                                                                                     | viewer   | Shows a run's stages and steps.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `edgar runs checks <runId>`                                                                                                                                                                                                                                                       | viewer   | Shows a run's checks, failed first.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `edgar runs changes <runId>`                                                                                                                                                                                                                                                      | viewer   | Lists the files a run changed, with the lines each added and removed while the run's checkout is there.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `edgar runs diff <runId> --path <file>`                                                                                                                                                                                                                                           | viewer   | Shows the diff of one file.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `edgar runs transcript <runId> [--cursor <cursor>]`                                                                                                                                                                                                                               | viewer   | Shows a run's model and tool turns, oldest first.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `edgar runs watch [--after <cursor>] [--wait <seconds>]`                                                                                                                                                                                                                          | viewer   | Waits for changes after a position. The wait is at most 25 seconds.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `edgar usage --from <date> --to <date> [--by day\|project\|agent\|runtime\|run\|step\|model] [--project <slug>] [--zone <zone>] [--cursor <cursor>] [--limit <1-200>]`                                                                                                            | admin    | Shows spend and tokens. Spend is an estimate at API list prices. Dates are `YYYY-MM-DD` calendar days in `--zone` (an IANA zone, UTC by default); the window is 92 days at most. `--project` reads one project. Each row names the step that spent the most in it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `edgar releases --project <slug> [--environment <name>] [--cursor <cursor>] [--limit <1-50>]`                                                                                                                                                                                     | viewer   | Shows a project's release notes, newest release first: the cards each release shipped, breaking changes first. The default limit is 10.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `edgar runs retry <runId> --expected-version <n> [--from-stage <n>]`                                                                                                                                                                                                              | operator | Starts a new run that retries this one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `edgar runs return <runId> --expected-version <n> --to-stage <n>`                                                                                                                                                                                                                 | operator | Sends a run back to an earlier stage.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `edgar runs stop <runId> --expected-version <n> [--reason <text>]`                                                                                                                                                                                                                | operator | Stops a run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `edgar runs delete <runId> --expected-version <n>`                                                                                                                                                                                                                                | admin    | Deletes a finished run with everything it recorded, its usage and cost included. A run still going is refused: stop it first. A run that another run retries is refused too, naming the retries, so a kept retry stays with its card and its pull request: delete the retries first, from the newest back.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `edgar agents [--cursor <name>] [--limit <1-200>]`                                                                                                                                                                                                                                | admin    | Lists the workspace's agents, sorted by name. The default limit is 50.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `edgar agents show --name <name> [--cursor <cursor>] [--limit <1-200>]`                                                                                                                                                                                                           | admin    | Shows one agent, with a page of the sessions it ran in runs you can see, newest first.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `edgar writes resend <writeId>`                                                                                                                                                                                                                                                   | operator | Sends a failed card write-back again. Edgar first looks on the tracker for one that already landed, so it is never posted twice.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `edgar answer <questionId> --option-id <id>` or `--text <text>`                                                                                                                                                                                                                   | operator | Answers a question a run asked. Give an option, an instruction, or both.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `edgar approve <approvalId> --expected-version <n> --decision approve\|deny [--reason <text>]`                                                                                                                                                                                    | operator | Approves or denies a side effect.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `edgar members [--cursor <cursor>] [--limit <1-200>]`                                                                                                                                                                                                                             | viewer   | Lists the members.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `edgar members role --email <email> --role <viewer\|operator\|admin>`                                                                                                                                                                                                             | admin    | Gives a member a workspace role. It applies at their next request. An admin cannot change their own role, the last admin keeps theirs (`conflict`), and an email that never signed in is `not_found`. API: `PATCH /v1/members`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `edgar members remove --email <email>`                                                                                                                                                                                                                                            | admin    | Takes a member out: their role becomes `none`, their project grants go, and the model keys they stored are retired. It applies at their next request. Leave with `edgar account leave` instead of removing yourself. API: `DELETE /v1/members`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `edgar invitations [--cursor <cursor>] [--limit <1-200>]`                                                                                                                                                                                                                         | admin    | Lists the invitations still waiting, oldest first, with who sent each and whether it expired. API: `GET /v1/invitations`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `edgar invitations send --email <email> --role <viewer\|operator\|admin>`                                                                                                                                                                                                         | admin    | Invites an email for `[access] invitation_days`. Sending again replaces the waiting invitation with a fresh expiry. Someone who is already a member is refused with `conflict`; change their role instead. API: `POST /v1/invitations`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `edgar invitations revoke --email <email>`                                                                                                                                                                                                                                        | admin    | Revokes the invitation waiting for an email. API: `DELETE /v1/invitations`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `edgar extensions [--cursor <cursor>] [--limit <1-200>]`                                                                                                                                                                                                                          | admin    | Lists the mounted extensions.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `edgar memories search --q <text> [--project <slug>] [--cursor <cursor>] [--limit <n>]`                                                                                                                                                                                           | viewer   | Searches project and agent memory.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `edgar memories capture --project <slug> --content <text> [--tags <tag,tag>]`                                                                                                                                                                                                     | operator | Proposes a memory for a project. `--tags` takes a comma-separated list, or the flag again for each tag.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `edgar memories accept <memoryId>`                                                                                                                                                                                                                                                | operator | Accepts a proposed memory.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `edgar config show`                                                                                                                                                                                                                                                               | admin    | Shows the workspace settings.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `edgar config preview --file edgar.toml\|edgar.config.ts --base-sha256 <hash> --content <text>`                                                                                                                                                                                   | admin    | Shows what a change to a settings file would do.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `edgar config apply --file edgar.toml\|edgar.config.ts --base-sha256 <hash> --content <text>`                                                                                                                                                                                     | admin    | Applies a change to a settings file.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `edgar pause show`                                                                                                                                                                                                                                                                | viewer   | Shows whether new work is paused, by whom and why, how many new runs wait, and the last pauses.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `edgar pause --reason <text>`                                                                                                                                                                                                                                                     | admin    | Pauses new work: runs that never started wait, runs under way carry on, nothing is dropped.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `edgar resume`                                                                                                                                                                                                                                                                    | admin    | Resumes new work; the runs that waited start in order.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `edgar claims status`                                                                                                                                                                                                                                                             | viewer   | Shows whether claims are held, by whom, since when and why, and how many runs are still claimed or running.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `edgar claims hold [--reason <text>]`                                                                                                                                                                                                                                             | admin    | Holds claims, as before a deploy: no worker claims a run, not even one under way, and runs already claimed or running carry on until they stop or wait. The hold is kept in the database, so it lasts across worker restarts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `edgar claims release`                                                                                                                                                                                                                                                            | admin    | Releases the claim hold, so workers claim runs again.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `edgar health`                                                                                                                                                                                                                                                                    | admin    | Shows the counters that point to trouble without reading the logs: each feeder's last failure with its code and time, the notices that died and the card write-backs that failed in the last 24 hours, the stranded runs whose worker's lease expired, the parked runs, whether claims are held, and the free disk of the runs folder. The public `/health` stays as it is.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `edgar feeds pause <project> <mount> [--reason <text>]`                                                                                                                                                                                                                           | admin    | Turns off the feeders of one mount of a project. They are not polled and keep their place, so nothing they would have read is lost. Who paused them, when and why show on the feeder's page in Integrations, and the pause goes in the audit log. API: `POST /v1/projects/<project>/feeds/<mount>/pauses`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `edgar feeds resume <project> <mount>`                                                                                                                                                                                                                                            | admin    | Turns them on again. They are polled at once, from where they stopped. The resume goes in the audit log. API: `POST /v1/projects/<project>/feeds/<mount>/resumptions`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `edgar run card <project> <card> [--mount <mount>]`                                                                                                                                                                                                                               | admin    | Starts a run for one card now, without waiting for the next poll. `<card>` is the card's id, key (such as `ENG-412` or `acme/web#12`) or link. The project's feeder for that mount reads the card and starts its run as a poll would, so a later poll starts no second run, and a card that has a run already answers with that run's id. `--mount` is needed when the project has feeders on several mounts. The answer waits a few seconds for a worker; when none has read the card yet, it names the request, and the run starts on the worker's next pass. A missing, closed or paused card is refused with its code. The linear and github feeders can read one card; others cannot yet. API: `POST /v1/projects/<project>/cards/<card>/runs`.                                                                                                                                                                                                                                                  |
-| `edgar credentials add --provider anthropic\|openai --kind subscription\|api_key`                                                                                                                                                                                                 | viewer   | Stores one of your own model credentials, read from stdin. See [Member credentials](#member-credentials).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `edgar credentials list`                                                                                                                                                                                                                                                          | viewer   | Lists your own credentials, never their values, with an API key's last four characters. An admin sees only their own too.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `edgar credentials remove <credentialId>`                                                                                                                                                                                                                                         | viewer   | Retires one of your own credentials.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `edgar credentials test <credentialId>`                                                                                                                                                                                                                                           | viewer   | Checks one of your own credentials with one tiny model call, or renews a ChatGPT login, and records what it found.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `edgar workspace keys`                                                                                                                                                                                                                                                            | admin    | Lists the workspace's model keys, one per variable the model proxy reads, with whether `.env` sets each and its last test. Never a value or any part of one. API: `GET /v1/workspace/keys`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `edgar workspace keys test <keyId>`                                                                                                                                                                                                                                               | admin    | Checks one workspace key, named by its variable such as `OPENAI_API_KEY`, with one tiny model call per value, and keeps what it found until edgard restarts. A key `.env` does not set is refused with `error_workspace_key_unset`. API: `POST /v1/workspace/keys/<keyId>/checks`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+### whoami
+
+#### edgar whoami
+
+```text
+edgar whoami
+```
+
+Role: viewer.
+
+Shows who you are signed in as, and the name you set.
+
+### account
+
+#### edgar account name
+
+```text
+edgar account name --name <text>
+```
+
+Role: viewer.
+
+Sets the name you go by: 1 to 120 characters once trimmed, with no control characters. It changes only your own account. API: `PATCH /v1/account`.
+
+#### edgar account leave
+
+```text
+edgar account leave
+```
+
+Role: viewer.
+
+Takes you out of the workspace. Your role becomes `none` and the model keys you stored are retired. Runs you started keep going and stay in history; a run that paid with one of your keys finds none at its next model call, and goes on only if the workspace has a key of its own. The last admin is refused with `conflict`. It applies at your next request. API: `DELETE /v1/account/membership`.
+
+#### edgar account notifications
+
+```text
+edgar account notifications
+```
+
+Role: viewer.
+
+Shows where EDGAR tells you things and which events go to each place: your linked chat handle, or none, and the chat service the chat extension names, your sign-in address, and a chat and an email choice for each event (`waiting`, `finished`, `failed`, `keyRefused`, `dailySummary`). An event you never changed shows its default. API: `GET /v1/account/notifications`.
+
+#### edgar account notifications when
+
+```text
+edgar account notifications when --event <event> --channel chat|email --on true|false
+```
+
+Role: viewer.
+
+Turns one event on or off in one place, for you only. API: `PUT /v1/account/notifications/when`.
+
+#### edgar account notifications chat link
+
+```text
+edgar account notifications chat link
+```
+
+Role: viewer.
+
+Links your chat account: the chat extension looks up the address you signed in with, and its direct messages from the EDGAR app then reach you. No chat account with that address is refused with `error_chat_user_not_found`; no chat extension, or a chat service failure, with `error_notifier_unavailable`. API: `POST /v1/account/notifications/chat`.
+
+#### edgar account notifications chat unlink
+
+```text
+edgar account notifications chat unlink
+```
+
+Role: viewer.
+
+Unlinks your chat account. Your chat choices are kept for a later link. API: `DELETE /v1/account/notifications/chat`.
+
+#### edgar account notifications test
+
+```text
+edgar account notifications test
+```
+
+Role: viewer.
+
+Sends you one test email at the address you signed in with, at once and not through the outbox. No email extension, or a refused send, is refused with `error_email_unavailable`. API: `POST /v1/account/notifications/test`.
+
+### runs
+
+#### edgar runs list
+
+```text
+edgar runs list [--state <state>] [--phase <phase>] [--project <slug>] [--ticket <id>] [--ticket-owner <text>] [--started-by me|<email>] [--repository <owner/name>] [--search <text>] [--since <time>] [--finished-since <time>] [--ids <id,id>] [--cursor <cursor>] [--offset <n>] [--limit <1-200>]
+```
+
+Role: viewer.
+
+Lists runs, newest first. `--state` is one of `pending`, `claimed`, `running`, `waiting`, `succeeded`, `failed`, `cancelled`, `parked`. `--phase` is one of `waiting`, `running`, `queued`, `finished` (succeeded, failed or cancelled, or merged and waiting for the deploy). `--ticket-owner` keeps runs whose card owner has exactly that name in the tracker. `--search` keeps runs whose ticket, card key or title holds the text, in any case. `--finished-since` keeps runs that finished at or after an ISO time. Each run says when it finished and, when they are known, what it came to beyond its state (`review`, `deploying` once merged and waiting for the deploy, `merged`, `closed`, `declined` or `replaced` by a newer revision), the step a failed run stopped at, since when it waits on a person, whose request its card is, and the pull request it opened; a retry that drafts none shows the one of the run it retries. Which person a wait is on is not yet built. `--ids` keeps only the runs named, up to 100, Chat runs included. The default limit is 50.
+
+#### edgar runs show
+
+```text
+edgar runs show <runId>
+```
+
+Role: viewer.
+
+Shows one run, with its open question or approval, and each question it asked, with the answer it got.
+
+#### edgar runs timeline
+
+```text
+edgar runs timeline <runId>
+```
+
+Role: viewer.
+
+Shows a run's stages and steps.
+
+#### edgar runs checks
+
+```text
+edgar runs checks <runId>
+```
+
+Role: viewer.
+
+Shows a run's checks, failed first.
+
+#### edgar runs changes
+
+```text
+edgar runs changes <runId>
+```
+
+Role: viewer.
+
+Lists the files a run changed, with the lines each added and removed while the run's checkout is there.
+
+#### edgar runs diff
+
+```text
+edgar runs diff <runId> --path <file>
+```
+
+Role: viewer.
+
+Shows the diff of one file.
+
+#### edgar runs transcript
+
+```text
+edgar runs transcript <runId> [--cursor <cursor>]
+```
+
+Role: viewer.
+
+Shows a run's model and tool turns, oldest first.
+
+#### edgar runs watch
+
+```text
+edgar runs watch [--after <cursor>] [--wait <seconds>]
+```
+
+Role: viewer.
+
+Waits for changes after a position. The wait is at most 25 seconds.
+
+#### edgar runs retry
+
+```text
+edgar runs retry <runId> --expected-version <n> [--from-stage <n>]
+```
+
+Role: operator.
+
+Starts a new run that retries this one.
+
+#### edgar runs return
+
+```text
+edgar runs return <runId> --expected-version <n> --to-stage <n>
+```
+
+Role: operator.
+
+Sends a run back to an earlier stage.
+
+#### edgar runs stop
+
+```text
+edgar runs stop <runId> --expected-version <n> [--reason <text>]
+```
+
+Role: operator.
+
+Stops a run.
+
+#### edgar runs delete
+
+```text
+edgar runs delete <runId> --expected-version <n>
+```
+
+Role: admin.
+
+Deletes a finished run with everything it recorded, its usage and cost included. A run still going is refused: stop it first. A run that another run retries is refused too, naming the retries, so a kept retry stays with its card and its pull request: delete the retries first, from the newest back.
+
+### usage
+
+#### edgar usage
+
+```text
+edgar usage --from <date> --to <date> [--by day|project|agent|runtime|run|step|model] [--project <slug>] [--zone <zone>] [--cursor <cursor>] [--limit <1-200>]
+```
+
+Role: admin.
+
+Shows spend and tokens. Spend is an estimate at API list prices. Dates are `YYYY-MM-DD` calendar days in `--zone` (an IANA zone, UTC by default); the window is 92 days at most. `--project` reads one project. Each row names the step that spent the most in it.
+
+### releases
+
+#### edgar releases
+
+```text
+edgar releases --project <slug> [--environment <name>] [--cursor <cursor>] [--limit <1-50>]
+```
+
+Role: viewer.
+
+Shows a project's release notes, newest release first: the cards each release shipped, breaking changes first. The default limit is 10.
+
+### agents
+
+#### edgar agents
+
+```text
+edgar agents [--cursor <name>] [--limit <1-200>]
+```
+
+Role: admin.
+
+Lists the workspace's agents, sorted by name. The default limit is 50.
+
+#### edgar agents show
+
+```text
+edgar agents show --name <name> [--cursor <cursor>] [--limit <1-200>]
+```
+
+Role: admin.
+
+Shows one agent, with a page of the sessions it ran in runs you can see, newest first.
+
+### writes
+
+#### edgar writes resend
+
+```text
+edgar writes resend <writeId>
+```
+
+Role: operator.
+
+Sends a failed card write-back again. Edgar first looks on the tracker for one that already landed, so it is never posted twice.
+
+### answer
+
+#### edgar answer or `--text
+
+```text
+edgar answer <questionId> --option-id <id>` or `--text <text>
+```
+
+Role: operator.
+
+Answers a question a run asked. Give an option, an instruction, or both.
+
+### approve
+
+#### edgar approve
+
+```text
+edgar approve <approvalId> --expected-version <n> --decision approve|deny [--reason <text>]
+```
+
+Role: operator.
+
+Approves or denies a side effect.
+
+### members
+
+#### edgar members
+
+```text
+edgar members [--cursor <cursor>] [--limit <1-200>]
+```
+
+Role: viewer.
+
+Lists the members.
+
+#### edgar members role
+
+```text
+edgar members role --email <email> --role <viewer|operator|admin>
+```
+
+Role: admin.
+
+Gives a member a workspace role. It applies at their next request. An admin cannot change their own role, the last admin keeps theirs (`conflict`), and an email that never signed in is `not_found`. API: `PATCH /v1/members`.
+
+#### edgar members remove
+
+```text
+edgar members remove --email <email>
+```
+
+Role: admin.
+
+Takes a member out: their role becomes `none`, their project grants go, and the model keys they stored are retired. It applies at their next request. Leave with `edgar account leave` instead of removing yourself. API: `DELETE /v1/members`.
+
+### invitations
+
+#### edgar invitations
+
+```text
+edgar invitations [--cursor <cursor>] [--limit <1-200>]
+```
+
+Role: admin.
+
+Lists the invitations still waiting, oldest first, with who sent each and whether it expired. API: `GET /v1/invitations`.
+
+#### edgar invitations send
+
+```text
+edgar invitations send --email <email> --role <viewer|operator|admin>
+```
+
+Role: admin.
+
+Invites an email for `[access] invitation_days`. Sending again replaces the waiting invitation with a fresh expiry. Someone who is already a member is refused with `conflict`; change their role instead. API: `POST /v1/invitations`.
+
+#### edgar invitations revoke
+
+```text
+edgar invitations revoke --email <email>
+```
+
+Role: admin.
+
+Revokes the invitation waiting for an email. API: `DELETE /v1/invitations`.
+
+### extensions
+
+#### edgar extensions
+
+```text
+edgar extensions [--cursor <cursor>] [--limit <1-200>]
+```
+
+Role: admin.
+
+Lists the mounted extensions.
+
+### memories
+
+#### edgar memories search
+
+```text
+edgar memories search --q <text> [--project <slug>] [--cursor <cursor>] [--limit <n>]
+```
+
+Role: viewer.
+
+Searches project and agent memory.
+
+#### edgar memories capture
+
+```text
+edgar memories capture --project <slug> --content <text> [--tags <tag,tag>]
+```
+
+Role: operator.
+
+Proposes a memory for a project. `--tags` takes a comma-separated list, or the flag again for each tag.
+
+#### edgar memories accept
+
+```text
+edgar memories accept <memoryId>
+```
+
+Role: operator.
+
+Accepts a proposed memory.
+
+### config
+
+#### edgar config show
+
+```text
+edgar config show
+```
+
+Role: admin.
+
+Shows the workspace settings.
+
+#### edgar config preview
+
+```text
+edgar config preview --file edgar.toml|edgar.config.ts --base-sha256 <hash> --content <text>
+```
+
+Role: admin.
+
+Shows what a change to a settings file would do.
+
+#### edgar config apply
+
+```text
+edgar config apply --file edgar.toml|edgar.config.ts --base-sha256 <hash> --content <text>
+```
+
+Role: admin.
+
+Applies a change to a settings file.
+
+### pause
+
+#### edgar pause show
+
+```text
+edgar pause show
+```
+
+Role: viewer.
+
+Shows whether new work is paused, by whom and why, how many new runs wait, and the last pauses.
+
+#### edgar pause
+
+```text
+edgar pause --reason <text>
+```
+
+Role: admin.
+
+Pauses new work: runs that never started wait, runs under way carry on, nothing is dropped.
+
+### resume
+
+#### edgar resume
+
+```text
+edgar resume
+```
+
+Role: admin.
+
+Resumes new work; the runs that waited start in order.
+
+### claims
+
+#### edgar claims status
+
+```text
+edgar claims status
+```
+
+Role: viewer.
+
+Shows whether claims are held, by whom, since when and why, and how many runs are still claimed or running.
+
+#### edgar claims hold
+
+```text
+edgar claims hold [--reason <text>]
+```
+
+Role: admin.
+
+Holds claims, as before a deploy: no worker claims a run, not even one under way, and runs already claimed or running carry on until they stop or wait. The hold is kept in the database, so it lasts across worker restarts.
+
+#### edgar claims release
+
+```text
+edgar claims release
+```
+
+Role: admin.
+
+Releases the claim hold, so workers claim runs again.
+
+### health
+
+#### edgar health
+
+```text
+edgar health
+```
+
+Role: admin.
+
+Shows the counters that point to trouble without reading the logs: each feeder's last failure with its code and time, the notices that died and the card write-backs that failed in the last 24 hours, the stranded runs whose worker's lease expired, the parked runs, whether claims are held, and the free disk of the runs folder. The public `/health` stays as it is.
+
+### feeds
+
+#### edgar feeds pause
+
+```text
+edgar feeds pause <project> <mount> [--reason <text>]
+```
+
+Role: admin.
+
+Turns off the feeders of one mount of a project. They are not polled and keep their place, so nothing they would have read is lost. Who paused them, when and why show on the feeder's page in Integrations, and the pause goes in the audit log. API: `POST /v1/projects/<project>/feeds/<mount>/pauses`.
+
+#### edgar feeds resume
+
+```text
+edgar feeds resume <project> <mount>
+```
+
+Role: admin.
+
+Turns them on again. They are polled at once, from where they stopped. The resume goes in the audit log. API: `POST /v1/projects/<project>/feeds/<mount>/resumptions`.
+
+### run
+
+#### edgar run card
+
+```text
+edgar run card <project> <card> [--mount <mount>]
+```
+
+Role: admin.
+
+Starts a run for one card now, without waiting for the next poll. `<card>` is the card's id, key (such as `ENG-412` or `acme/web#12`) or link. The project's feeder for that mount reads the card and starts its run as a poll would, so a later poll starts no second run, and a card that has a run already answers with that run's id. `--mount` is needed when the project has feeders on several mounts. The answer waits a few seconds for a worker; when none has read the card yet, it names the request, and the run starts on the worker's next pass. A missing, closed or paused card is refused with its code. The linear and github feeders can read one card; others cannot yet. API: `POST /v1/projects/<project>/cards/<card>/runs`.
+
+### credentials
+
+#### edgar credentials add
+
+```text
+edgar credentials add --provider anthropic|openai --kind subscription|api_key
+```
+
+Role: viewer.
+
+Stores one of your own model credentials, read from stdin. See [Member credentials](#member-credentials).
+
+#### edgar credentials list
+
+```text
+edgar credentials list
+```
+
+Role: viewer.
+
+Lists your own credentials, never their values, with an API key's last four characters. An admin sees only their own too.
+
+#### edgar credentials remove
+
+```text
+edgar credentials remove <credentialId>
+```
+
+Role: viewer.
+
+Retires one of your own credentials.
+
+#### edgar credentials test
+
+```text
+edgar credentials test <credentialId>
+```
+
+Role: viewer.
+
+Checks one of your own credentials with one tiny model call, or renews a ChatGPT login, and records what it found.
+
+### workspace
+
+#### edgar workspace keys
+
+```text
+edgar workspace keys
+```
+
+Role: admin.
+
+Lists the workspace's model keys, one per variable the model proxy reads, with whether `.env` sets each and its last test. Never a value or any part of one. API: `GET /v1/workspace/keys`.
+
+#### edgar workspace keys test
+
+```text
+edgar workspace keys test <keyId>
+```
+
+Role: admin.
+
+Checks one workspace key, named by its variable such as `OPENAI_API_KEY`, with one tiny model call per value, and keeps what it found until edgard restarts. A key `.env` does not set is refused with `error_workspace_key_unset`. API: `POST /v1/workspace/keys/<keyId>/checks`.
 
 `--expected-version` is the run's version as you last saw it. A stale version is refused, so two people cannot act on the same run at once.
 
 On the local socket, the request comes from the local service account, not a person. It may not answer questions or decide approvals, it may not list, store, test or remove credentials, and it has no account to name, leave or choose notices for.
+
+### Routes with no command
+
+These routes serve the web console. They have no `edgar` command; call them over HTTP. `GET /v1/doctor` is also the `doctor` tool on `/mcp`.
+
+| Route                                     | Role     | What it does                                                              |
+| ----------------------------------------- | -------- | ------------------------------------------------------------------------- |
+| `GET /v1/runs/:runId/steps/:stepId`       | viewer   | One step of a run, with its latest model requests and its estimated cost. |
+| `GET /v1/runs/:runId/screenshots`         | viewer   | The images a run kept as evidence, such as screenshots of its dev stack.  |
+| `GET /v1/doctor`                          | viewer   | The doctor's checks on the running workspace.                             |
+| `GET /v1/chat/threads`                    | viewer   | A page of your chat threads, newest activity first.                       |
+| `GET /v1/chat/threads/:threadId/messages` | viewer   | The messages of one chat thread.                                          |
+| `POST /v1/chat/messages`                  | operator | Sends a chat message.                                                     |
+| `GET /v1/audit`                           | admin    | A page of the audit log, newest first: who did what, and when.            |
+| `GET /v1/feeders/:mountId`                | admin    | One feeder mount and the projects it feeds.                               |
+| `GET /v1/feeders/:mountId/items`          | admin    | A page of the items one feeder mount brought in.                          |
+| `GET /v1/errors`                          | admin    | A page of the kinds of error the log feeders brought in.                  |
 
 ### Member credentials
 
