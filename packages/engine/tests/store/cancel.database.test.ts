@@ -169,7 +169,7 @@ describe('cancelRun', () => {
     expect(row.status).toBe('cancelled');
   });
 
-  test("tells a waiting run's thread once that it was cancelled, and owes its card nothing", async () => {
+  test("tells a waiting run's thread and its card once that a member cancelled it", async () => {
     const fence = await runningRun(database());
     await seedCardThread(database(), fence.runId);
     await database()
@@ -181,7 +181,7 @@ describe('cancelRun', () => {
     await transaction(database(), (open) => cancelRun(open, fence.runId, by, release));
     await transaction(database(), (open) => cancelRun(open, fence.runId, by, release));
     expect(await toldOf(database(), fence.runId)).toEqual({
-      comments: [],
+      comments: [1],
       notices: [endedNotice(fence.runId, 'cancelled')],
     });
   });

@@ -56,33 +56,18 @@ export async function tellRequester(
 }
 
 /**
- * Names the member who cancelled a run, from its journal; none when the engine or a feeder did.
- * @param open The caller's transaction.
- * @param run The run.
- * @returns The member's id, or undefined.
- */
-async function cancellerOf(open: DatabaseTransaction, run: RunId): Promise<string | undefined> {
-  const row = await open
-    .selectFrom('step_events')
-    .select(['actor_kind', 'actor_id'])
-    .where('run_id', '=', run)
-    .where('type', 'in', ['run_cancel_requested', 'run_cancelled'])
-    .orderBy('n', 'desc')
-    .executeTakeFirst();
-  return row?.actor_kind === 'member' ? row.actor_id : undefined;
-}
-
-/**
- * Tells the person who started a run, once, that it finished, failed or was cancelled, naming its card by its key and title; a cancel they made themselves tells them nothing.
+ * Tells the person who started a run, once, that it finished, failed or was cancelled, naming its card by its key and title, and why when the caller knows; a cancel they made themselves tells them nothing.
  * @param open The transaction that ends the run.
  * @param run The run.
  * @param to The state it ended in.
+ * @param why What they hear in place of the plain ending, such as the cause a failed run stopped on, and the member who cancelled it.
  * @returns Once the notice is queued or skipped.
  */
 export async function tellRequesterEnded(
   open: DatabaseTransaction,
   run: RunId,
   to: keyof typeof endedText,
+  why?: { readonly text: string; readonly by?: string | undefined },
 ): Promise<void> {
   const row = await open
     .selectFrom('runs')
@@ -99,8 +84,8 @@ export async function tellRequesterEnded(
   const { event, text } = endedText[to];
   await tellRequester(open, run, {
     event,
-    notice: { kind: 'ended', card, text, link: 'Open run' },
+    notice: { kind: 'ended', card, text: why?.text ?? text, link: 'Open run' },
     dedupeKey: `${run}:requester-ended`,
-    by: to === 'cancelled' ? await cancellerOf(open, run) : undefined,
+    by: why?.by,
   });
 }
