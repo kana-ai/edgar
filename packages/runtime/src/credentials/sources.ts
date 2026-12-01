@@ -50,7 +50,7 @@ function candidateOf(
 }
 
 /**
- * Reads the stored credentials a run may use for one provider, in order: subscriptions (Claude tokens or ChatGPT logins), then API keys; a run uses only those of the member who started it, oldest first within each kind. A limited one counts again once its reset passed, and one that cannot be decrypted or read is reported and skipped.
+ * Reads the stored credentials a run may use for one provider, in one query and in order: the requester's own subscriptions (Claude tokens or ChatGPT logins), then every other subscription of a member who is not archived, then the requester's own API keys, oldest first within each group; another member's API key is never read. A limited one counts again once its reset passed, and one that cannot be decrypted or read is reported and skipped.
  * @param source The session's source.
  * @param provider The provider.
  * @returns The candidates, or the database failure.
@@ -64,6 +64,7 @@ async function candidatesOf(
     reader
       .selectFrom('credentials')
       .innerJoin('runs', (join) => join.onTrue())
+      .innerJoin('members', 'members.id', 'credentials.member_id')
       .select(['credentials.id', 'credentials.kind', 'credentials.sealed', 'credentials.state'])
       .where('runs.id', '=', source.runId)
       .where('credentials.provider', '=', provider)
@@ -76,8 +77,17 @@ async function candidatesOf(
           ]),
         ]),
       )
-      .whereRef('credentials.member_id', '=', 'runs.requested_by')
+      .where((where) =>
+        where.or([
+          where('credentials.member_id', '=', where.ref('runs.requested_by')),
+          where.and([
+            where('credentials.kind', '=', 'subscription'),
+            where('members.archived_at', 'is', null),
+          ]),
+        ]),
+      )
       .orderBy(sql`credentials.kind = 'subscription'`, 'desc')
+      .orderBy(sql`(credentials.member_id = runs.requested_by) is true`, 'desc')
       .orderBy('credentials.created_at')
       .orderBy('credentials.id')
       .execute(),
@@ -94,7 +104,7 @@ async function candidatesOf(
 }
 
 /**
- * Builds the credential store of one session: stored subscriptions, then the workspace's tokens, then API keys, the workspace key last; each stored credential that answers is recorded as the payer of its request, and a ChatGPT login is renewed through the upstream and saved before it is used.
+ * Builds the credential store of one session: the requester's subscriptions, then every other member's, then the workspace's tokens, then the requester's API keys, the workspace key last; each stored credential that answers is recorded as the payer of its request, and a ChatGPT login is renewed through the upstream and saved before it is used.
  * @param source The session's source.
  * @returns The store.
  */

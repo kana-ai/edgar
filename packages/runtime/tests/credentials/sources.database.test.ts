@@ -47,6 +47,7 @@ async function member(name: string): Promise<MemberId> {
 const ada = await member('ada');
 const grace = await member('grace');
 const linus = await member('linus');
+const hopper = await member('hopper');
 const project = await database
   .insertInto('projects')
   .values({ slug: 'web', name: 'Web', path: 'projects/web', config_digest: 'd' })
@@ -136,6 +137,18 @@ await stored(grace, 'sentinel-grace-subscription', 'subscription');
 const adaSubscription = await stored(ada, 'sentinel-ada-subscription', 'subscription');
 const linusSubscription = await stored(linus, 'sentinel-linus-subscription', 'subscription');
 await retireCredential(database, linus, linusSubscription);
+const graceSubscription = await database
+  .selectFrom('credentials')
+  .select('id')
+  .where('member_id', '=', grace)
+  .where('kind', '=', 'subscription')
+  .executeTakeFirstOrThrow();
+await stored(hopper, 'sentinel-hopper-subscription', 'subscription');
+await database
+  .updateTable('members')
+  .set((update) => ({ archived_at: update.ref('created_at') }))
+  .where('id', '=', hopper)
+  .execute();
 
 const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
 
@@ -198,6 +211,7 @@ const linusTokens = new Set([
 const allLimited: Readonly<Record<string, number>> = {
   'sentinel-ada-subscription': 429,
   'sentinel-grace-subscription': 429,
+  'sentinel-hopper-subscription': 429,
   'sentinel-workspace-token': 429,
   'sentinel-ada-own': 429,
 };
@@ -276,13 +290,14 @@ function upstream(statuses: Readonly<Record<string, number>> = {}) {
 }
 
 describe('memberCredentials', () => {
-  test("sends the requester's own subscription, then the workspace token, then their own key, then the workspace key; never a teammate's key or subscription", async () => {
+  test("sends the requester's own subscription first, though a teammate's is older, then the teammate's, then the workspace token, then their own key, then the workspace key", async () => {
     const ids = await session(ada);
     const { store, lost } = storeOf(ids);
     const first = upstream(allLimited);
     await store.use('api.anthropic.com', first.send, 'request-1');
     expect(first.seen).toEqual([
       'sentinel-ada-subscription',
+      'sentinel-grace-subscription',
       'sentinel-workspace-token',
       'sentinel-ada-own',
       'sentinel-workspace',
@@ -342,22 +357,72 @@ describe('memberCredentials', () => {
       .execute();
   });
 
-  test("a run nobody started uses only the workspace credentials, never a member's key, subscription or retired one", async () => {
+  test("a run nobody started uses every member's subscription, oldest first, before the workspace token and key; never a member's key, a retired one or an archived member's", async () => {
     const { store } = storeOf(await session(null));
     const answers = upstream(allLimited);
     await store.use('api.anthropic.com', answers.send, 'request-1');
-    expect(answers.seen).toEqual(['sentinel-workspace-token', 'sentinel-workspace']);
-    expect(store.secrets()).toEqual(['sentinel-workspace-token', 'sentinel-workspace']);
+    expect(answers.seen).toEqual([
+      'sentinel-grace-subscription',
+      'sentinel-ada-subscription',
+      'sentinel-workspace-token',
+      'sentinel-workspace',
+    ]);
+    expect(store.secrets()).toEqual([
+      'sentinel-grace-subscription',
+      'sentinel-ada-subscription',
+      'sentinel-workspace-token',
+      'sentinel-workspace',
+    ]);
     await rested();
   });
 
-  test("a teammate's run uses their own keys and never the other member's", async () => {
+  test("an archived member's subscription is skipped, though it is active", async () => {
+    const { store } = storeOf(await session(ada));
+    const answers = upstream({ ...allLimited, 'sentinel-workspace-token': 200 });
+    await store.use('api.anthropic.com', answers.send, 'request-1');
+    expect(answers.seen).toEqual([
+      'sentinel-ada-subscription',
+      'sentinel-grace-subscription',
+      'sentinel-workspace-token',
+    ]);
+    await rested();
+  });
+
+  test("a teammate's limited subscription is marked on its owner's row, the next one answers and is recorded as the payer", async () => {
+    const ids = await session(null);
+    const { store, told, lost } = storeOf(ids);
+    const answers = upstream({ 'sentinel-grace-subscription': 429 });
+    await store.use('api.anthropic.com', answers.send, 'request-1');
+    const row = await database
+      .selectFrom('credentials')
+      .select(['state', 'member_id'])
+      .where('id', '=', graceSubscription.id)
+      .executeTakeFirstOrThrow();
+    const payers = await database
+      .selectFrom('credential_usage')
+      .select('credential_id')
+      .where('session_id', '=', ids.sessionId)
+      .execute();
+    expect([answers.seen, row, payers, lost]).toEqual([
+      ['sentinel-grace-subscription', 'sentinel-ada-subscription'],
+      { state: 'limited', member_id: grace },
+      [{ credential_id: adaSubscription }],
+      [],
+    ]);
+    expect(told).toMatchObject([
+      { member: grace, provider: 'anthropic', kind: 'subscription', mark: { state: 'limited' } },
+    ]);
+    await rested();
+  });
+
+  test("a teammate's run uses every subscription, its own first, then its own key; never another member's API key", async () => {
     const { store, lost } = storeOf(await session(grace));
     const sent = upstream({ ...allLimited, 'sentinel-grace-private': 429 });
     await store.use('api.anthropic.com', sent.send, 'request-1');
     expect([sent.seen, lost]).toEqual([
       [
         'sentinel-grace-subscription',
+        'sentinel-ada-subscription',
         'sentinel-workspace-token',
         'sentinel-grace-private',
         'sentinel-workspace',
@@ -369,7 +434,7 @@ describe('memberCredentials', () => {
 });
 
 describe('memberCredentials with ChatGPT logins', () => {
-  test("sends the requester's own ChatGPT login with its account, then the API keys, the workspace key last; never a teammate's login", async () => {
+  test("sends the requester's own ChatGPT login with its account, then a teammate's, then the requester's API key, the workspace key last", async () => {
     const { store, lost } = storeOf(await session(ada));
     const answers = upstream({
       'sentinel-ada-access': 429,
@@ -380,6 +445,7 @@ describe('memberCredentials with ChatGPT logins', () => {
     await store.use('api.openai.com', answers.send, 'request-1');
     expect(answers.seen).toEqual([
       'sentinel-ada-access@account-ada',
+      'sentinel-grace-access@account-grace',
       'sentinel-ada-openai-key',
       'sentinel-openai-workspace',
     ]);
@@ -419,6 +485,7 @@ describe('memberCredentials with ChatGPT logins', () => {
         (value) => !secrets.has(value),
       ),
     ).toEqual([]);
+    await retireCredential(database, linus, linusLogin);
   });
 });
 
@@ -439,6 +506,7 @@ describe('credentialSecrets', () => {
         'sentinel-grace-private',
         'sentinel-grace-refresh',
         'sentinel-grace-subscription',
+        'sentinel-hopper-subscription',
         'sentinel-linus-retired',
         'sentinel-linus-subscription',
       ].toSorted(),

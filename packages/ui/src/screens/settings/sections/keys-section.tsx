@@ -49,7 +49,7 @@ export const KeyState = ({
 };
 
 const helpOf = (modelKey: ModelKey): string => {
-  if (modelKey.kind === 'subscription') return 'Subscription · pays only for runs you start';
+  if (modelKey.kind === 'subscription') return 'Subscription · serves every run, yours first';
   return modelKey.hint === undefined ? 'API key' : `API key · ends in ${modelKey.hint}`;
 };
 
@@ -161,7 +161,7 @@ const KeyList = ({
   );
 };
 
-/** Your own model keys, for every member, Admins included: a key is personal and pays only for the runs you start. */
+/** Your own model keys, for every member, Admins included: a subscription serves every run of the workspace, yours first, and an API key pays only for the runs you start. */
 export const KeysSection = ({
   keys,
   editing,
@@ -172,7 +172,8 @@ export const KeysSection = ({
 }: KeysSectionProps) => (
   <>
     <PageTitle title="Model keys" editing={{ ...editing, readOnly: false }}>
-      Keys you add pay for the model calls in your runs. Only you see them here, Admins included.
+      Your subscriptions serve every run of the workspace, yours first. Your API keys pay only for
+      your runs. Only you see them here, Admins included.
     </PageTitle>
     <Section
       title="Your keys"
@@ -202,8 +203,8 @@ export const KeysSection = ({
           title="No model keys yet"
           action={<AddButton onAdd={onAdd} />}
         >
-          Your runs use the workspace’s keys. Add your own subscription or API key to pay for your
-          runs yourself.
+          Your runs use the members’ subscriptions, then the workspace’s keys. Add a subscription to
+          serve every run, yours first, or an API key to pay for your own runs.
         </StatePage>
       ) : null}
       {keys === undefined || keys.length === 0 ? null : (

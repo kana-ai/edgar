@@ -11,7 +11,7 @@ describe('StepRequests', () => {
     expect(rows).toHaveLength(5);
     expect(rows[1]).toHaveTextContent('Workspace');
     expect(rows[2]).toHaveTextContent('Own key');
-    expect(rows[3]).toHaveTextContent('Lent · grace');
+    expect(rows[3]).toHaveTextContent('Shared · grace');
     expect(rows[1]).toHaveTextContent('09:41 · 14.4K cache');
     expect(rows[3]).toHaveTextContent(/09:44(?! ·)/);
     expect(rows[3]).toHaveTextContent('incomplete');
@@ -21,7 +21,7 @@ describe('StepRequests', () => {
 
   test('shows the full token counts and the paying member on hover', () => {
     render(<StepRequests requests={STEP_REQUESTS} />);
-    expect(screen.getByTitle('Lent, grace@example.com')).toBeInTheDocument();
+    expect(screen.getByTitle('Shared, grace@example.com')).toBeInTheDocument();
     expect(screen.getByTitle('900 in, 330 out, 0 cache read, 0 cache written')).toBeInTheDocument();
   });
 
