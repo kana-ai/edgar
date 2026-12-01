@@ -885,6 +885,56 @@ export const NotesEmpty: Story = {
 
 export const Notes: Story = { args: { document: NOTES, query: 'view=notes&draft=2' } };
 
+/** Notes longer than the window: only the text scrolls, under the title and the tabs, above the buttons and beside the rail. */
+export const NotesTextScrolls: Story = {
+  name: 'Notes, only the text scrolls',
+  parameters: {
+    layout: 'fullscreen',
+    viewport: {
+      options: {
+        laptop: {
+          name: 'Laptop, 1280',
+          styles: { width: '1280px', height: '720px' },
+          type: 'desktop',
+        },
+      },
+    },
+  },
+  globals: { viewport: { value: 'laptop' } },
+  args: {
+    document: notesPage([
+      {
+        ...NOTES_MARKDOWN,
+        caption: undefined,
+        sets: [
+          {
+            label: 'Summary',
+            text: Array.from({ length: 80 }, (_, at) => `- Change ${at + 1} of the notes.`).join(
+              '\n',
+            ),
+          },
+          { label: 'Full notes', text: FULL },
+        ],
+      },
+    ]),
+    query: 'view=notes&draft=2',
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const still = [
+      canvas.getByRole('heading', { name: 'Release notes', level: 2 }),
+      canvas.getByRole('tablist', { name: 'Texts' }),
+      canvas.getByText('Compare with what was written'),
+      canvas.getByRole('complementary', { name: 'Details' }),
+    ];
+    const before = still.map((part) => part.getBoundingClientRect().top);
+    const late = canvas.getByText('Change 70 of the notes.');
+    late.scrollIntoView({ block: 'center' });
+    await waitFor(() => expect(late.getBoundingClientRect().top).toBeLessThan(window.innerHeight));
+    await expect(still.map((part) => part.getBoundingClientRect().top)).toEqual(before);
+  },
+};
+
 export const DraftWriting: Story = { args: { document: WRITING, query: 'view=notes&draft=1' } };
 
 export const DraftEdit: Story = { args: { document: EDITING, query: 'view=notes&mode=edit' } };

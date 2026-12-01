@@ -1,5 +1,6 @@
 import type { StatePageSize } from '#ui/feedback/index';
 import { Crumb, PageHeader, ScreenFrame, type ScreenFrameProps } from '#ui/screens/frame/index';
+import { cn } from '#ui/styling/index';
 import { ActionButton } from './actions/button';
 import { ActionMenu } from './actions/menu';
 import { CompareBlock } from './blocks/compare';
@@ -176,7 +177,7 @@ const DocumentHeader = ({
 );
 
 /**
- * The body: the blocks top to bottom, a state alone at a page's size; under a way back the title and its line come first, inside a split's main column when the body opens with one.
+ * The body: the blocks top to bottom, a state alone at a page's size; under a way back the title and its line come first, inside a split's main column when the body opens with one. A page that is one split fills the window on a wide screen, so its title and rail stay put while its main blocks scroll.
  * @param props The document and the page's context.
  * @returns The body, which scrolls on its own.
  */
@@ -190,13 +191,24 @@ const DocumentBody = ({
   const heading =
     document.back === undefined ? null : <Heading title={document.title} meta={document.meta} />;
   const opensWithSplit = document.blocks[0]?.kind === 'split';
+  const fill = opensWithSplit && document.blocks.length === 1;
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 pb-6 max-md:px-3 [&>*]:shrink-0">
+    <div
+      className={cn(
+        'flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 pb-6 max-md:px-3 [&>*]:shrink-0',
+        fill && 'md:overflow-hidden',
+      )}
+    >
       {opensWithSplit ? null : heading}
       {document.blocks.map((block, index) =>
         block.kind === 'split' ? (
-          <SplitBlock key={index} rail={block.rail} context={context}>
-            {index === 0 ? heading : null}
+          <SplitBlock
+            key={index}
+            heading={index === 0 ? heading : null}
+            rail={block.rail}
+            fill={fill}
+            context={context}
+          >
             {block.main.map((inner, place) => (
               <InnerBlock key={place} block={inner} size="section" context={context} />
             ))}
