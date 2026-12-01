@@ -138,6 +138,11 @@ export const LimitsSection = z
       .positive('set chat_answer_usd above 0')
       .max(1000, 'set chat_answer_usd to 1000 or less')
       .optional(),
+    write_usd: z
+      .number('set write_usd to a number of dollars')
+      .positive('set write_usd above 0')
+      .max(1000, 'set write_usd to 1000 or less')
+      .optional(),
     daily_usd: spendCap('daily_usd'),
     monthly_usd: spendCap('monthly_usd'),
     run_usd: spendCap('run_usd'),

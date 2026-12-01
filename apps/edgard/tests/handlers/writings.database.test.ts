@@ -116,6 +116,17 @@ describe('the writing ports', () => {
     expect(full.ok && full.value.started).toBe(true);
   });
 
+  test('cap a writing run at the writing cap, in micro-dollars', async () => {
+    const capped = createWrite({ database, release: 'test', writeUsd: 50 });
+    const started = await capped('releases', ada, { ...order, key: 'capped' });
+    const row = await database
+      .selectFrom('runs')
+      .select('budget_micro_usd')
+      .where('id', '=', started.ok ? started.value.runId : '')
+      .executeTakeFirstOrThrow();
+    expect(Number(row.budget_micro_usd)).toBe(50_000_000);
+  });
+
   test('let the local principal start one, requested by nobody', async () => {
     const started = await write('releases', localScope(), { ...order, key: 'local' });
     const row = await database
