@@ -164,6 +164,8 @@ export {
   retireCredential,
   storeCredential,
   type CredentialView,
+  type MarkedCredential,
+  type MarkTold,
   type NewCredential,
 } from './credentials/records';
 export {
@@ -205,6 +207,9 @@ export {
   defaultSessionPath,
   launcher,
   readOnlyPaths,
+  sessionSettings,
+  stackHelper,
+  stackSettings,
   sessionSlice,
   sessionUnit,
   unitPrefix,

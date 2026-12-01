@@ -11,6 +11,8 @@ import {
   renewStoredLogin,
   retireCredential,
   storeCredential,
+  type MarkedCredential,
+  type MarkTold,
   type NewCredential,
 } from '../../src/credentials/records';
 import { errors } from '../../src/error';
@@ -51,6 +53,17 @@ const ada = await member('ada');
 const grace = await member('grace');
 const at = new Date('2026-11-28T10:00:00Z');
 const adaKey = 'sentinel-ada-token-55e1';
+
+/**
+ * Builds a teller that keeps each mark it is told.
+ * @param told Where the marks go.
+ * @returns The teller.
+ */
+function tell(told: MarkedCredential[]): MarkTold {
+  return async (_open, marked) => {
+    told.push(marked);
+  };
+}
 
 /**
  * Builds a credential to store.
@@ -119,11 +132,40 @@ describe('stored credentials', () => {
     const id = await stored(credential(grace, 'sentinel-grace-key-1'));
     const retired = await retireCredential(database, grace, id);
     const again = await retireCredential(database, grace, id);
-    await markCredential(database, id, { state: 'active' });
+    const told: MarkedCredential[] = [];
+    await markCredential(database, id, { state: 'broken' }, { told: tell(told) });
     const listed = await listCredentials(database, grace);
+    expect(told).toEqual([]);
     expect(retired).toMatchObject({ ok: true, value: { id, state: 'retired' } });
     expect(again).toMatchObject({ ok: false, error: { code: 'error_credential_not_found' } });
     expect(listed.ok && listed.value.some((view) => view.id === id)).toBe(false);
+  });
+
+  test('a mark tells whose credential it marked, in the transaction that wrote it', async () => {
+    const id = await stored({ ...credential(ada, 'sentinel-ada-key-5'), kind: 'api_key' });
+    const told: MarkedCredential[] = [];
+    const seen: string[] = [];
+    const marked = await markCredential(
+      database,
+      id,
+      { state: 'broken' },
+      {
+        told: async (open, credential) => {
+          told.push(credential);
+          const row = await open
+            .selectFrom('credentials')
+            .select('state')
+            .where('id', '=', id)
+            .executeTakeFirstOrThrow();
+          seen.push(row.state);
+        },
+      },
+    );
+    expect(marked).toEqual({ ok: true, value: undefined });
+    expect(told).toEqual([
+      { member: ada, provider: 'anthropic', kind: 'api_key', mark: { state: 'broken' } },
+    ]);
+    expect(seen).toEqual(['broken']);
   });
 
   test("a member lists only their own credentials, never another member's", async () => {
@@ -175,7 +217,7 @@ describe('stored credentials', () => {
       .select(['state', 'limited_until'])
       .where('id', '=', id)
       .executeTakeFirstOrThrow();
-    await markCredential(database, id, { state: 'active' }, at);
+    await markCredential(database, id, { state: 'active' }, { checkedAt: at });
     const cleared = await database
       .selectFrom('credentials')
       .select(['state', 'limited_until', 'last_checked_at'])

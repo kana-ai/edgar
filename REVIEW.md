@@ -1,6 +1,6 @@
 # Review checklist
 
-Use this list when you review a pull request to EDGAR, as a person or as an agent. Each item names what to look for and where. A finding names its file, its line and why it matters.
+Use this list when you review a pull request to EDGAR, as a person or as an agent. Each item names what to look for and where. A finding names its file, the lines it is about, how much it matters (blocker, major or suggestion) and why.
 
 ## 1. It does what it says
 

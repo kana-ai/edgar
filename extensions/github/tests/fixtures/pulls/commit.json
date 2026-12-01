@@ -1,0 +1,56 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "etag": "W/\"3e173cb21ae196f34c28648d003eb469828adc2e58453902e37daad3a12a12ec\"",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4599",
+    "x-ratelimit-reset": "1796132866",
+    "x-ratelimit-resource": "core",
+    "x-github-api-version-selected": "2022-11-28"
+  },
+  "body": {
+    "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+    "node_id": "C_kwDOAAAAAA",
+    "commit": {
+      "author": {
+        "name": "Example User",
+        "email": "example-user@example.com",
+        "date": "2026-12-01T13:14:59Z"
+      },
+      "committer": {
+        "name": "GitHub",
+        "email": "noreply@github.com",
+        "date": "2026-12-01T13:14:59Z"
+      },
+      "message": "Update the greeting",
+      "comment_count": 0
+    },
+    "url": "https://api.github.com/repos/octocat/Hello-World/commits/a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+    "html_url": "https://github.com/octocat/Hello-World/commit/a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+    "author": {
+      "login": "example-user",
+      "id": 1000001,
+      "node_id": "U_kgDOAAAAAA",
+      "html_url": "https://github.com/example-user",
+      "url": "https://api.github.com/users/example-user",
+      "type": "User",
+      "site_admin": false
+    },
+    "committer": {
+      "login": "octocat",
+      "id": 583231,
+      "node_id": "U_kgDOAAAAAA",
+      "html_url": "https://github.com/octocat",
+      "url": "https://api.github.com/users/octocat",
+      "type": "User",
+      "site_admin": false
+    },
+    "parents": [
+      {
+        "sha": "b2c3d4e5f60718293a4b5c6d7e8f901234567890",
+        "url": "https://api.github.com/repos/octocat/Hello-World/commits/b2c3d4e5f60718293a4b5c6d7e8f901234567890"
+      }
+    ]
+  }
+}

@@ -1,12 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { ok } from '@edgar/core';
-import { stopped } from '@edgar/runtime';
+import { stackHelper, stopped } from '@edgar/runtime';
 import {
   callHelper,
   captureRoot,
   environmentText,
   helperArguments,
-  stackHelper,
   stackUser,
   stackVerbs,
 } from '../../src/stacks/helper';

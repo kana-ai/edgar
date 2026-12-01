@@ -1,0 +1,234 @@
+import {
+  marker,
+  ok,
+  type NoteReply,
+  type PostedReview,
+  type ProviderError,
+  type Result,
+  type ReviewNote,
+  type ReviewRequest,
+} from '@edgar/core';
+import { z } from 'zod';
+import { reviewOperation } from '../client/mapping';
+import { Review, ReviewComment } from '../feeder/reviews';
+import { send, validNames, type GithubForgeContext } from './request';
+
+/** The reviews or line comments asked for in one page. */
+const pageSize = 100;
+
+/** The most pages read in one lookup. */
+const pageLimit = 10;
+
+/** A line comment of a pull request as its own list gives it, with its line range, its review and the comment it replies to. */
+const Note = ReviewComment.extend({
+  id: z.int().min(1),
+  html_url: z.url().max(2048),
+  start_line: z.int().nullable().optional(),
+  in_reply_to_id: z.int().min(1).optional(),
+  pull_request_review_id: z.int().nullable().optional(),
+});
+
+type Note = z.output<typeof Note>;
+
+/** GitHub's review event for each verdict; there is none for approving. */
+const events: Readonly<Record<ReviewRequest['verdict'], 'COMMENT' | 'REQUEST_CHANGES'>> = {
+  comment: 'COMMENT',
+  changes: 'REQUEST_CHANGES',
+};
+
+/**
+ * Reads every page of a pull request list, up to the page limit.
+ * shortcut: stops after 1000 entries, so a lookup past them misses its marker and writes again; page by the Link header if a pull request ever gets there.
+ * @param context The token and the fetcher.
+ * @param call The repository, the list's path without its query, and the operation.
+ * @param item One entry's schema.
+ * @param signal Cancels the calls.
+ * @returns Every entry, in GitHub's order, or the failure.
+ */
+async function everyPage<T>(
+  context: GithubForgeContext,
+  call: { readonly repository: string; readonly path: string; readonly operation: string },
+  item: z.ZodType<T>,
+  signal: AbortSignal,
+): Promise<Result<readonly T[], ProviderError>> {
+  const entries: T[] = [];
+  for (let page = 1; page <= pageLimit; page += 1) {
+    const path = `${call.path}?per_page=${pageSize}&page=${page}`;
+    const read = await send(
+      context,
+      { method: 'GET', path, operation: call.operation, repository: call.repository },
+      z.array(item).max(pageSize),
+      signal,
+    );
+    if (!read.ok) return read;
+    entries.push(...read.value);
+    if (read.value.length < pageSize) break;
+  }
+  return ok(entries);
+}
+
+/**
+ * Builds a note's GitHub text: its body, then any suggestion in a fence longer than every run of backticks inside it, so the code cannot close the fence early.
+ * @param note The note.
+ * @returns The text.
+ */
+function noteText(note: ReviewNote): string {
+  if (note.suggestion === undefined) return note.body;
+  const longest = (note.suggestion.match(/`+/g) ?? []).reduce(
+    (most, run) => Math.max(most, run.length),
+    0,
+  );
+  const fence = '`'.repeat(Math.max(3, longest + 1));
+  const code =
+    note.suggestion === '' || note.suggestion.endsWith('\n')
+      ? note.suggestion
+      : `${note.suggestion}\n`;
+  return `${note.body}\n\n${fence}suggestion\n${code}${fence}`;
+}
+
+/**
+ * Builds one entry of a review's comments: on the new side, at the range's last line, with its first line only for a range.
+ * @param note The note.
+ * @returns GitHub's comment.
+ */
+function commentOf(note: ReviewNote) {
+  return {
+    path: note.path,
+    line: note.end,
+    side: 'RIGHT',
+    body: noteText(note),
+    ...(note.start < note.end ? { start_line: note.start, start_side: 'RIGHT' } : {}),
+  };
+}
+
+/**
+ * Pairs each requested note with the line comment GitHub placed for it, by path and range, each comment used once; a note GitHub did not place is left out.
+ * @param notes The requested notes.
+ * @param placed The review's line comments.
+ * @returns Each placed note's path, first line and id.
+ */
+function paired(notes: readonly ReviewNote[], placed: readonly Note[]): PostedReview['notes'] {
+  const left = [...placed];
+  return notes.flatMap((note) => {
+    const index = left.findIndex(
+      (comment) =>
+        comment.path === note.path &&
+        comment.line === note.end &&
+        (comment.start_line ?? comment.line) === note.start,
+    );
+    const [found] = index === -1 ? [] : left.splice(index, 1);
+    return found === undefined
+      ? []
+      : [{ path: note.path, start: note.start, id: String(found.id) }];
+  });
+}
+
+/**
+ * Finds the review that carries a marker, or posts it with the marker at the end of its text.
+ * @param context The token and the fetcher.
+ * @param request The review.
+ * @param signal Cancels the calls.
+ * @returns The review as GitHub holds it, or the failure.
+ */
+async function postOnce(
+  context: GithubForgeContext,
+  request: ReviewRequest,
+  signal: AbortSignal,
+): Promise<Result<z.output<typeof Review>, ProviderError>> {
+  const { repository, pull } = request;
+  const stamp = marker(request.operationId);
+  const path = `/repos/${repository}/pulls/${pull}/reviews`;
+  const listed = await everyPage(
+    context,
+    { repository, path, operation: 'pulls.reviews' },
+    Review,
+    signal,
+  );
+  if (!listed.ok) return listed;
+  const prior = listed.value.find((review) => review.body?.includes(stamp) === true);
+  if (prior !== undefined) return ok(prior);
+  const body = {
+    commit_id: request.commit,
+    event: events[request.verdict],
+    body: `${request.body}\n\n${stamp}`,
+    comments: request.notes.map(commentOf),
+  };
+  return send(
+    context,
+    { method: 'POST', path, body, operation: reviewOperation, repository },
+    Review,
+    signal,
+  );
+}
+
+/**
+ * Posts a review with notes on line ranges once per operation: a review on the pull request that already carries the operation's marker is read back, not posted again; it comments or asks for changes, never approves.
+ * @param context The token and the fetcher.
+ * @param request The repository, pull request, commit, verdict, text, notes and operation id.
+ * @param signal Cancels the calls.
+ * @returns The review's id and link, and each placed note's id, or the failure; a note outside the diff is `error_github_note_outside_diff`.
+ */
+export async function review(
+  context: GithubForgeContext,
+  request: ReviewRequest,
+  signal: AbortSignal,
+): Promise<Result<PostedReview, ProviderError>> {
+  const named = validNames(reviewOperation, [
+    ['repository', request.repository],
+    ['pull request', String(request.pull)],
+    ['commit', request.commit],
+  ]);
+  if (!named.ok) return named;
+  const posted = await postOnce(context, request, signal);
+  if (!posted.ok) return posted;
+  const path = `/repos/${request.repository}/pulls/${request.pull}/comments`;
+  const call = { repository: request.repository, path, operation: 'pulls.comments' };
+  const comments = await everyPage(context, call, Note, signal);
+  if (!comments.ok) return comments;
+  const own = comments.value.filter((note) => note.pull_request_review_id === posted.value.id);
+  return ok({
+    id: String(posted.value.id),
+    url: posted.value.html_url,
+    notes: paired(request.notes, own),
+  });
+}
+
+/**
+ * Replies in a review note's thread once per operation: a reply to that note that already carries the operation's marker is read back, not posted again.
+ * @param context The token and the fetcher.
+ * @param reply The repository, pull request, note id, text and operation id.
+ * @param signal Cancels the calls.
+ * @returns The reply's id and link, or the failure.
+ */
+export async function replyNote(
+  context: GithubForgeContext,
+  reply: NoteReply,
+  signal: AbortSignal,
+): Promise<Result<{ readonly id: string; readonly url: string }, ProviderError>> {
+  const { repository, pull, note } = reply;
+  const operation = 'pulls.comments.reply';
+  const named = validNames(operation, [
+    ['repository', repository],
+    ['pull request', String(pull)],
+    ['review note', note],
+  ]);
+  if (!named.ok) return named;
+  const stamp = marker(reply.operationId);
+  const base = `/repos/${repository}/pulls/${pull}/comments`;
+  const call = { repository, path: base, operation: 'pulls.comments' };
+  const listed = await everyPage(context, call, Note, signal);
+  if (!listed.ok) return listed;
+  const prior = listed.value.find(
+    (comment) => String(comment.in_reply_to_id) === note && comment.body.includes(stamp),
+  );
+  if (prior !== undefined) return ok({ id: String(prior.id), url: prior.html_url });
+  const body = { body: `${reply.body}\n\n${stamp}` };
+  const path = `${base}/${note}/replies`;
+  const sent = await send(
+    context,
+    { method: 'POST', path, body, operation, repository },
+    Note,
+    signal,
+  );
+  return sent.ok ? ok({ id: String(sent.value.id), url: sent.value.html_url }) : sent;
+}

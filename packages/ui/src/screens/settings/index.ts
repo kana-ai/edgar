@@ -2,6 +2,11 @@ export { BUDGET_KEYS, budgetProblemOf, dollarsWritten, REMINDER_KEYS } from './s
 export type { SettingsConflict, SettingsDialog, SettingsScreenProps } from './settings-props';
 export { SettingsScreen } from './settings-screen';
 export type {
+  AuditData,
+  AuditKind,
+  AuditQuery,
+  AuditRow,
+  AuditSince,
   BudgetsData,
   GeneralData,
   Invite,
@@ -19,5 +24,7 @@ export type {
   SettingsData,
   SettingsFile,
   SettingsPage,
+  SignInData,
+  SignInMethod,
   WorkspaceKey,
 } from './types';

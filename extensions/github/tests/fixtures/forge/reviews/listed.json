@@ -1,0 +1,46 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4980",
+    "x-ratelimit-reset": "1795840320",
+    "x-ratelimit-resource": "core",
+    "x-github-api-version-selected": "2022-11-28"
+  },
+  "body": [
+    {
+      "id": 80000001,
+      "node_id": "PRR_kwDOAAAAAA80000001",
+      "user": {
+        "login": "octocat",
+        "id": 1000002,
+        "node_id": "MDQ6VXNlcjEwMDAwMDI=",
+        "avatar_url": "https://avatars.githubusercontent.com/u/1000002?v=4",
+        "gravatar_id": "",
+        "url": "https://api.github.com/users/octocat",
+        "html_url": "https://github.com/octocat",
+        "type": "User",
+        "user_view_type": "public",
+        "site_admin": false
+      },
+      "body": "Looks fine overall.",
+      "state": "COMMENTED",
+      "html_url": "https://github.com/acme/app/pull/7#pullrequestreview-80000001",
+      "pull_request_url": "https://api.github.com/repos/acme/app/pulls/7",
+      "author_association": "MEMBER",
+      "is_copilot_code_review": false,
+      "copilot_code_review_effort": null,
+      "_links": {
+        "html": {
+          "href": "https://github.com/acme/app/pull/7#pullrequestreview-80000001"
+        },
+        "pull_request": {
+          "href": "https://api.github.com/repos/acme/app/pulls/7"
+        }
+      },
+      "submitted_at": "2026-11-29T03:41:11Z",
+      "commit_id": "6dcb09b5b57875f334f61aebed695e2e4193db5e"
+    }
+  ]
+}

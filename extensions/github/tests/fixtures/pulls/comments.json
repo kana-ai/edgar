@@ -1,0 +1,81 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "etag": "W/\"3e173cb21ae196f34c28648d003eb469828adc2e58453902e37daad3a12a12ec\"",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4599",
+    "x-ratelimit-reset": "1796132866",
+    "x-ratelimit-resource": "core",
+    "x-github-api-version-selected": "2022-11-28"
+  },
+  "body": [
+    {
+      "url": "https://api.github.com/repos/octocat/Hello-World/issues/comments/7000000003",
+      "html_url": "https://github.com/octocat/Hello-World/pull/1346#issuecomment-7000000003",
+      "issue_url": "https://api.github.com/repos/octocat/Hello-World/issues/1346",
+      "id": 7000000003,
+      "node_id": "IC_kwDOAAAAAA",
+      "user": {
+        "login": "example-bot[bot]",
+        "id": 4000002,
+        "node_id": "BOT_kgDOAAAAAA",
+        "html_url": "https://github.com/apps/example-bot",
+        "url": "https://api.github.com/users/example-bot%5Bbot%5D",
+        "type": "Bot",
+        "site_admin": false
+      },
+      "created_at": "2026-09-12T16:19:18Z",
+      "updated_at": "2026-09-12T16:19:18Z",
+      "body": "@example-bot review",
+      "author_association": "NONE",
+      "performed_via_github_app": {
+        "id": 4000001,
+        "slug": "example-bot",
+        "name": "example-bot"
+      }
+    },
+    {
+      "url": "https://api.github.com/repos/octocat/Hello-World/issues/comments/7000000001",
+      "html_url": "https://github.com/octocat/Hello-World/pull/1347#issuecomment-7000000001",
+      "issue_url": "https://api.github.com/repos/octocat/Hello-World/issues/1347",
+      "id": 7000000001,
+      "node_id": "IC_kwDOAAAAAA",
+      "user": {
+        "login": "example-user",
+        "id": 1000001,
+        "node_id": "U_kgDOAAAAAA",
+        "html_url": "https://github.com/example-user",
+        "url": "https://api.github.com/users/example-user",
+        "type": "User",
+        "site_admin": false
+      },
+      "created_at": "2026-11-30T23:48:28Z",
+      "updated_at": "2026-11-30T23:48:28Z",
+      "body": "@example-bot review",
+      "author_association": "MEMBER",
+      "performed_via_github_app": null
+    },
+    {
+      "url": "https://api.github.com/repos/octocat/Hello-World/issues/comments/7000000002",
+      "html_url": "https://github.com/octocat/Hello-World/issues/1340#issuecomment-7000000002",
+      "issue_url": "https://api.github.com/repos/octocat/Hello-World/issues/1340",
+      "id": 7000000002,
+      "node_id": "IC_kwDOAAAAAA",
+      "user": {
+        "login": "example-user",
+        "id": 1000001,
+        "node_id": "U_kgDOAAAAAA",
+        "html_url": "https://github.com/example-user",
+        "url": "https://api.github.com/users/example-user",
+        "type": "User",
+        "site_admin": false
+      },
+      "created_at": "2026-11-30T23:48:31Z",
+      "updated_at": "2026-11-30T23:48:31Z",
+      "body": "@example-bot review",
+      "author_association": "MEMBER",
+      "performed_via_github_app": null
+    }
+  ]
+}

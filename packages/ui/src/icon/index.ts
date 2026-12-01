@@ -100,5 +100,6 @@ export {
   ViewOffIcon,
   Wallet01Icon,
   WifiDisconnected01Icon,
+  WorkHistoryIcon,
   ZapIcon,
 } from '@hugeicons/core-free-icons';

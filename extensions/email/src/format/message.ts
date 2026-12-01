@@ -23,6 +23,7 @@ const healthWords = {
   budget: 'Run out of budget',
   daily: 'Daily summary',
   test: 'Test email',
+  key: 'A model key of yours is refused or limited',
 } as const satisfies Record<HealthState, string>;
 
 /**
