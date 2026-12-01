@@ -51,7 +51,7 @@ import * as invitations from '../../migrations/0049_invitations';
 import * as memberLastSeen from '../../migrations/0050_member_last_seen';
 import * as chatNotices from '../../migrations/0051_chat_notices';
 import * as feedPauses from '../../migrations/0052_feed_pauses';
-import * as feedItemSightings from '../../migrations/0054_feed_item_sightings';
+import * as feedItemSightings from '../../migrations/0053_feed_item_sightings';
 
 /** Every migration by name, imported statically so a bundled release carries them. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -107,5 +107,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0050_member_last_seen': memberLastSeen,
   '0051_chat_notices': chatNotices,
   '0052_feed_pauses': feedPauses,
-  '0054_feed_item_sightings': feedItemSightings,
+  '0053_feed_item_sightings': feedItemSightings,
 };
