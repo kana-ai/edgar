@@ -1,6 +1,6 @@
 import { localEmail } from '@edgar/access';
 import { err, memberId, ok, type Authentication, type Problem } from '@edgar/core';
-import type { OutputOf } from '@edgar/contracts';
+import { routes, type OutputOf, type RouteName } from '@edgar/contracts';
 import { describe, expect, it } from 'bun:test';
 import { createPipeline, type Handlers } from '../../src/http/pipeline';
 import { createLimiter } from '../../src/http/rate';
@@ -133,6 +133,49 @@ describe('the API pipeline', () => {
     expect(answer.status).toBe(403);
     expect(answer.body).toMatchObject({ error: { code: 'not_permitted' } });
     expect(ran).toBe(false);
+  });
+
+  it('keeps the audit log, budgets, settings, invitations and member roles to admins, refusing a viewer and an operator before any handler runs', async () => {
+    const adminOnly = [
+      'audit',
+      'usage',
+      'settings',
+      'settingsPreview',
+      'settingsChange',
+      'invitations',
+      'invitationCreate',
+      'invitationRevoke',
+      'memberRole',
+      'memberRemove',
+    ] as const satisfies readonly RouteName[];
+    const ran: string[] = [];
+    const unused: Problem = { code: 'error_test_unused', kind: 'internal', message: 'm', fix: 'f' };
+    const handlers: Handlers = Object.fromEntries(
+      adminOnly.map((name) => [
+        name,
+        async () => {
+          ran.push(name);
+          return err(unused);
+        },
+      ]),
+    );
+    const statuses = async (role: 'viewer' | 'operator' | 'admin') => {
+      const { pipeline } = setup({ role, handlers });
+      const answers = [];
+      for (const name of adminOnly) {
+        const { method, path } = routes[name];
+        const body = method === 'GET' ? {} : { body: '{}' };
+        answers.push((await send(pipeline, path, { method, ...body })).status);
+      }
+      return answers;
+    };
+    const refused = adminOnly.map(() => 403);
+    expect([await statuses('viewer'), await statuses('operator'), ran]).toEqual([
+      refused,
+      refused,
+      [],
+    ]);
+    expect((await statuses('admin')).filter((status) => status === 403)).toEqual([]);
   });
 
   it('refuses turning a feeder off or on and starting a card run to a viewer before any handler runs', async () => {

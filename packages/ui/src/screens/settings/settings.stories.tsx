@@ -380,6 +380,10 @@ export const GeneralPhone: Story = {
       }),
     );
     await expect(args.onPage).toHaveBeenCalledWith('members');
+    // The accessibility check runs after play; let the picker finish closing first.
+    await waitFor(() =>
+      expect(within(canvasElement.ownerDocument.body).queryByRole('listbox')).toBeNull(),
+    );
   },
 };
 
@@ -570,6 +574,25 @@ export const Members: Story = {
     await expect(canvas.getByText('Lena Roy')).toBeVisible();
     await userEvent.clear(canvas.getByRole('textbox', { name: 'Search members' }));
     await expect(canvas.queryByRole('heading', { name: 'Roles' })).toBeNull();
+  },
+};
+
+export const MembersPhone: Story = {
+  name: 'Members, on a phone',
+  args: { page: 'members' },
+  parameters: PHONE,
+  globals: { viewport: { value: 'phone' } },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    // The width is measured after the first frame.
+    await waitFor(() =>
+      expect(canvas.queryByRole('columnheader', { name: 'Last active' })).toBeNull(),
+    );
+    await expect(canvas.getByText('ada@acme.dev')).toBeVisible();
+    const invite = canvas.getByRole('button', { name: 'Invite' });
+    await expect(invite.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+    const name = canvas.getByText('ada@acme.dev').getBoundingClientRect();
+    await expect(name.width).toBeGreaterThan(80);
   },
 };
 

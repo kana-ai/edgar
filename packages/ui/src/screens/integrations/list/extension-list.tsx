@@ -39,7 +39,8 @@ export type ExtensionListProps = {
   onFeeder?: ((id: string, on: boolean) => void) | undefined;
 };
 
-const COLS = 'grid-cols-[28px_minmax(0,1fr)_168px_120px_104px]';
+const COLS =
+  'grid-cols-[28px_minmax(0,1fr)_168px_120px_104px] @max-lg:grid-cols-[28px_minmax(0,1fr)_auto_auto]';
 
 const Row = ({
   extension,
@@ -77,7 +78,7 @@ const Row = ({
     <span className={cn('min-w-0')}>
       <HealthMark health={extension.health} />
     </span>
-    <span className={cn('truncate text-meta text-muted')}>{extension.lastSignal}</span>
+    <span className="truncate text-meta text-muted @max-lg:hidden">{extension.lastSignal}</span>
     <span className="relative z-1 flex items-center justify-end gap-1.5">
       <RowEnd extension={extension} {...props} />
     </span>
@@ -93,7 +94,7 @@ export const ExtensionList = ({
 }: ExtensionListProps) => {
   const [closed, setClosed] = useState<ReadonlySet<ExtensionKind>>(new Set());
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-6">
+    <div className="@container min-h-0 flex-1 overflow-y-auto px-2 pb-6">
       {ORDER.map((kind) => {
         const rows = extensions.filter((extension) => extension.kind === kind);
         if (rows.length === 0) return null;

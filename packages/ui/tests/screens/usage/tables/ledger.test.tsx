@@ -16,7 +16,7 @@ const day = (key: string) => ({ key, label: key, long: key, cents: 1, estimateCe
 
 describe('the By stage and By day totals', () => {
   test('read the ledger total the server summed once, never the rounded rows added up', () => {
-    render(<StagesTable rows={[stage('plan'), stage('review')]} totalCents={3} narrow={false} />);
+    render(<StagesTable rows={[stage('plan'), stage('review')]} totalCents={3} fit="wide" />);
     render(
       <DaysTable
         rows={[day('2026-11-28'), day('2026-11-29')]}

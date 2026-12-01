@@ -2,9 +2,9 @@ import type { ReactNode } from 'react';
 import { Button, type ButtonVariant } from '#ui/button/index';
 import { StatusChip } from '#ui/data-display/index';
 import {
+  HistoryIcon,
   Icon,
   type IconSvgElement,
-  MoreHorizontalIcon,
   RefreshIcon,
   RepeatIcon,
   Share08Icon,
@@ -22,7 +22,8 @@ type RunHandlers = {
   onRetry: (stage: number) => void;
   onResume: () => void;
   onCancel: () => void;
-  onMore: () => void;
+  /** Opens the panel that lists every run of this ticket. */
+  onHistory: () => void;
 };
 
 type Look = { label: string; variant: ButtonVariant; icon?: IconSvgElement | undefined };
@@ -120,9 +121,9 @@ export const RunHeader = ({ run, on, onOpenPanel }: RunHeaderProps) => (
         )}
         <Button
           variant="quiet"
-          iconOnly={{ label: 'More actions' }}
-          startIcon={<Icon icon={MoreHorizontalIcon} className="text-muted" />}
-          onClick={on.onMore}
+          iconOnly={{ label: 'Every run of this ticket' }}
+          startIcon={<Icon icon={HistoryIcon} className="text-muted" />}
+          onClick={on.onHistory}
         />
       </>
     }

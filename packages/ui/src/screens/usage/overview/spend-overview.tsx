@@ -1,4 +1,5 @@
 import { BarChart, formatCents } from '#ui/data-display/index';
+import type { Fit } from '#ui/screens/frame/index';
 import { wholeDollars } from '#ui/screens/usage/budget';
 import type { UsageData, UsagePanel, UsageTab } from '#ui/screens/usage/types';
 import { Breakdown } from './breakdown';
@@ -9,7 +10,8 @@ export type SpendOverviewProps = {
   data: UsageData;
   tab: UsageTab;
   panel?: UsagePanel | undefined;
-  narrow: boolean;
+  /** How much room the tables have. */
+  fit: Fit;
   canChangeLimits: boolean;
   onTabChange: (tab: UsageTab) => void;
   onPanel: (panel: UsagePanel) => void;
@@ -25,7 +27,7 @@ export const SpendOverview = ({
   data,
   tab,
   panel,
-  narrow,
+  fit,
   canChangeLimits,
   onTabChange,
   onPanel,
@@ -88,7 +90,7 @@ export const SpendOverview = ({
         data={data}
         tab={tab}
         panel={panel}
-        narrow={narrow}
+        fit={fit}
         onTabChange={onTabChange}
         onPanel={onPanel}
         onOpenRun={openRun}

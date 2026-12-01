@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Button } from '#ui/button/index';
-import { Changes, ChecksList, Transcript } from '#ui/data-display/index';
+import { Changes, ChecksList, type ShownState, Transcript } from '#ui/data-display/index';
 import { StatePage } from '#ui/feedback/index';
 import { Tab, TabList, TabPanel, Tabs, usePaged } from '#ui/navigation/index';
 import { RunTimeline } from '#ui/timeline/index';
@@ -16,6 +16,18 @@ const TABS = [
 ] as const satisfies readonly (readonly [RunTab, string])[];
 
 const isTab = (value: string): value is RunTab => TABS.some(([tab]) => tab === value);
+
+const ENDED: ReadonlySet<ShownState> = new Set(['succeeded', 'failed', 'cancelled', 'declined']);
+
+/**
+ * Picks the empty line of a tab: "yet" only while the run can still fill it.
+ * @param run The run.
+ * @param open The words while the run is queued or going.
+ * @param ended The words once it ended.
+ * @returns The words that fit the run.
+ */
+const emptyLine = (run: RunPage, open: string, ended: string): string =>
+  ENDED.has(run.status.state) ? ended : open;
 
 const countOf = (run: RunPage, tab: RunTab): string | undefined => {
   switch (tab) {
@@ -92,6 +104,8 @@ const ChangesPanel = ({ changes, selectedFile, onSelectFile }: ChangesPanelProps
 
 type TranscriptPanelProps = {
   transcript: RunPage['transcript'];
+  /** What the tab says while the run has no transcript. */
+  empty: string;
   live: boolean;
   moreTurns: MoreTurns | undefined;
   onDownload: () => void;
@@ -101,12 +115,13 @@ type TranscriptPanelProps = {
 /** The run's log under the secrets note and its toolbar, the transcript's note under it; later pages load in the background. */
 const TranscriptPanel = ({
   transcript,
+  empty,
   live,
   moreTurns,
   onDownload,
   onCopy,
 }: TranscriptPanelProps) => {
-  if (transcript === undefined) return <Quiet>Nothing has run yet.</Quiet>;
+  if (transcript === undefined) return <Quiet>{empty}</Quiet>;
   return (
     <>
       <Transcript
@@ -183,7 +198,7 @@ export const RunTabs = ({
     <TabPanel value="changes" className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <Loaded run={run} tab="changes" onReload={onReload}>
         {run.changes === undefined ? (
-          <Quiet>No changes yet.</Quiet>
+          <Quiet>{emptyLine(run, 'No changes yet.', 'No changes.')}</Quiet>
         ) : (
           <ChangesPanel
             changes={run.changes}
@@ -196,7 +211,7 @@ export const RunTabs = ({
     <TabPanel value="checks" className="min-h-0 flex-1 overflow-y-auto">
       <Loaded run={run} tab="checks" onReload={onReload}>
         {run.checks === undefined ? (
-          <Quiet>No checks have run yet.</Quiet>
+          <Quiet>{emptyLine(run, 'No checks have run yet.', 'No checks ran.')}</Quiet>
         ) : run.checks.listed === false ? (
           <Quiet>This project lists no checks.</Quiet>
         ) : (
@@ -216,6 +231,7 @@ export const RunTabs = ({
       <Loaded run={run} tab="transcript" onReload={onReload}>
         <TranscriptPanel
           transcript={run.transcript}
+          empty={emptyLine(run, 'Nothing has run yet.', 'Nothing ran.')}
           live={run.now !== undefined}
           moreTurns={moreTurns}
           onDownload={onDownloadTranscript}

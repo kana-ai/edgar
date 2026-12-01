@@ -9,6 +9,7 @@ import {
   Ticket,
 } from '#ui/data-display/index';
 import { Pagination } from '#ui/navigation/index';
+import type { Fit } from '#ui/screens/frame/index';
 import { FooterToggle, type RunActions, RunFooter, useRunShortcuts } from './run-footer';
 
 /** One run in the Runs table. */
@@ -55,9 +56,6 @@ export type RunsPage = {
 
 const DASH = '—';
 const META = 'text-meta text-muted';
-
-/** How much room the table has: every column, Started by left out, or a phone's title, status and cost. */
-export type Fit = 'wide' | 'narrow' | 'phone';
 
 /** The estimated cost at API list prices, shown only to a person who may see costs. */
 const costColumns = (costs: boolean, width: string): readonly Column<RunRow>[] =>
@@ -210,6 +208,7 @@ export const RunsTable = ({
           rows={rows}
           rowKey={(r) => r.id}
           onSelect={onOpen}
+          stickyHeader
           detail={
             fit === 'phone'
               ? undefined

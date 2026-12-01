@@ -2,7 +2,13 @@ import { Button } from '#ui/button/index';
 import { StatePage } from '#ui/feedback/index';
 import { WifiDisconnected01Icon } from '#ui/icon/index';
 import { Figure } from '#ui/screens/figures/index';
-import { type Remote, ScreenFrame, type ScreenNav, useWidth } from '#ui/screens/frame/index';
+import {
+  type Fit,
+  type Remote,
+  ScreenFrame,
+  type ScreenNav,
+  useFit,
+} from '#ui/screens/frame/index';
 import { type ExportGrain, ExportDialog } from './export-dialog';
 import { BreakdownTabs } from './overview/breakdown';
 import { BudgetRow } from './overview/budget-row';
@@ -11,9 +17,6 @@ import { OpenPanel } from './panels/open-panel';
 import type { CostLine, UsageData, UsagePanel, UsageTab } from './types';
 import { UsageHeader, UsageRange } from './usage-header';
 import { UsageSkeleton } from './usage-skeleton';
-
-/** Below this the tables drop their side columns, as when a panel is open or the window is narrow. */
-const NARROW_PX = 1000;
 
 export type UsageScreenProps = {
   nav: ScreenNav;
@@ -47,7 +50,7 @@ export type UsageScreenProps = {
   onRaiseLimit: () => void;
 };
 
-const Body = ({ props, narrow }: { props: UsageScreenProps; narrow: boolean }) => {
+const Body = ({ props, fit }: { props: UsageScreenProps; fit: Fit }) => {
   const { usage } = props;
   const openExport = () => {
     props.onExportingChange(true);
@@ -119,7 +122,7 @@ const Body = ({ props, narrow }: { props: UsageScreenProps; narrow: boolean }) =
         data={data}
         tab={props.tab}
         panel={props.panel}
-        narrow={narrow}
+        fit={fit}
         canChangeLimits={props.canChangeLimits}
         onTabChange={props.onTabChange}
         onPanel={props.onPanel}
@@ -141,8 +144,7 @@ const Body = ({ props, narrow }: { props: UsageScreenProps; narrow: boolean }) =
 
 /** Budget first, then spend by day against the daily limit, then by run, stage, model or day. */
 export const UsageScreen = (props: UsageScreenProps) => {
-  const [box, width] = useWidth();
-  const narrow = width < NARROW_PX;
+  const [box, fit] = useFit();
   const loaded =
     props.usage.state === 'loaded' && props.usage.result.ok ? props.usage.result.value : undefined;
   return (
@@ -180,8 +182,8 @@ export const UsageScreen = (props: UsageScreenProps) => {
         )
       }
     >
-      <div ref={box} className="flex min-h-0 flex-1 flex-col">
-        <Body props={props} narrow={narrow} />
+      <div ref={box} className="@container flex min-h-0 flex-1 flex-col">
+        <Body props={props} fit={fit} />
       </div>
     </ScreenFrame>
   );

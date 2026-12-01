@@ -1,3 +1,4 @@
+import type { Fit } from '#ui/screens/frame/index';
 import { Tab, TabList, Tabs } from '#ui/navigation/index';
 import { DaysTable } from '#ui/screens/usage/tables/days-table';
 import { ModelsTable } from '#ui/screens/usage/tables/models-table';
@@ -28,7 +29,7 @@ export const BreakdownTabs = ({ tab, counts, onTabChange }: BreakdownTabsProps) 
     onValueChange={(next) => {
       if (isTab(next)) onTabChange(next);
     }}
-    className="-ms-2 mb-1.5 flex-row items-center"
+    className="-ms-2 -mt-1 mb-0.5 min-w-0 py-1 flex-row items-center overflow-x-auto [scrollbar-width:none]"
   >
     <TabList label="Break spend down">
       {(['run', 'day', 'stage', 'model'] as const).map((t) => (
@@ -44,8 +45,8 @@ export type BreakdownProps = {
   data: UsageData;
   tab: UsageTab;
   panel?: UsagePanel | undefined;
-  /** Drops the side columns, as when a panel is open or the window is narrow. */
-  narrow: boolean;
+  /** How much room the tables have: side columns drop when narrow, and a phone keeps a few. */
+  fit: Fit;
   onTabChange: (tab: UsageTab) => void;
   onPanel: (panel: UsagePanel) => void;
   onOpenRun: (ticket: string) => void;
@@ -58,7 +59,7 @@ export const Breakdown = ({
   data,
   tab,
   panel,
-  narrow,
+  fit,
   onTabChange,
   onPanel,
   onOpenRun,
@@ -70,7 +71,7 @@ export const Breakdown = ({
         return (
           <RunsCostTable
             view={data.runs}
-            narrow={narrow}
+            fit={fit}
             todayCents={data.budget.todayCents}
             todayEstimateCents={data.budget.todayEstimateCents}
             selectedTicket={panel?.kind === 'run' ? panel.ticket : undefined}
@@ -79,9 +80,9 @@ export const Breakdown = ({
           />
         );
       case 'stage':
-        return <StagesTable rows={data.stages} totalCents={data.totalCents} narrow={narrow} />;
+        return <StagesTable rows={data.stages} totalCents={data.totalCents} fit={fit} />;
       case 'model':
-        return <ModelsTable rows={data.models} />;
+        return <ModelsTable rows={data.models} fit={fit} />;
       case 'day':
         return (
           <DaysTable
