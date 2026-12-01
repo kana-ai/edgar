@@ -531,15 +531,24 @@ export const AskAnswer = z.union([picked(AskOption), instructed(AskOption.enum.w
 /** The options of the question after a review of a person's pull request: apply every finding, apply the ones named, or apply none. */
 export const ApplyOption = z.enum(['apply_all', 'apply', 'skip']);
 
-/** A reply to the question after a review that names no option: a discussion, with who wrote it. */
+/** The forge id of the comment a reply in a thread answers, such as a review note, absent for a reply outside any thread. */
+const thread = z.string().min(1).max(100).exactOptional();
+
+/** A reply to the question after a review that names no option: a discussion, with who wrote it and the thread it is in. */
 const Discussing = z.strictObject({
   answer: z.literal('discuss'),
   text: instruction,
   by: answeredBy,
+  thread,
 });
 
-/** What a person answers the question after a review of a pull request: one of its options, `apply` with the finding ids as its text, or words alone, which are a discussion; each with who answered, when a comment carried it. */
-export const ApplyAnswer = z.union([picked(ApplyOption), Discussing, instructed('discuss')]);
+/** Words alone in reply to the question after a review, read as a discussion, with who wrote them and the thread they are in. */
+const Talking = z
+  .strictObject({ text: instruction, by: answeredBy, thread })
+  .transform((said) => ({ answer: Discussing.shape.answer.value, ...said }));
+
+/** What a person answers the question after a review of a pull request: one of its options, `apply` with the finding ids as its text, or words alone, which are a discussion; each with who answered, when a comment carried it, and the thread it came in, when it is a reply under a note. */
+export const ApplyAnswer = z.union([picked(ApplyOption).extend({ thread }), Discussing, Talking]);
 
 /** What the merge wait ends with: the forge's word on the pull request, and the commit a merge put on the base branch when the forge names it. */
 export const PullClosed = z.object({

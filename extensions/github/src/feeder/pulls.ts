@@ -29,6 +29,7 @@ import {
   type GithubFeedContext,
   type Viewer,
 } from './poll';
+import { readReplies } from './reviews';
 
 /** The pull requests one poll reads of a repository, newest change first. */
 const reviewPageSize = 30;
@@ -168,7 +169,7 @@ function asksForReview(comment: Comment, viewer: Viewer): boolean {
 }
 
 /**
- * Reads one page of a repository's comments since its sweep stands: with mentions on, it keeps the newest mention asking EDGAR for a review on each pull request, and it hands on every other comment on a pull request, so a person's reply reaches the review that waits on it; a first sweep starts at the overlap before now, so a new mount acts on no old comment.
+ * Reads one page of a repository's comments since its sweep stands: with mentions on, it keeps the newest mention asking EDGAR for a review on each pull request, and it hands on every other comment on a pull request, and each reply in a line comment's thread read since the same time, so a person's reply reaches the review that waits on it; a first sweep starts at the overlap before now, so a new mount acts on no old comment.
  * @param context The token, the fetcher and the mount's options.
  * @param repository The repository.
  * @param saved The repository's sweep, if one was kept.
@@ -195,6 +196,8 @@ async function sweepComments(
   const since = saved?.since ?? new Date(Date.now() - overlapMilliseconds).toISOString();
   const read = await readComments(context, repository, since, signal);
   if (!read.ok) return read;
+  const replies = await readReplies(context, repository, since, signal);
+  if (!replies.ok) return replies;
   const mentioning = (comment: Comment) =>
     viewer !== undefined &&
     context.options.review_mentions === true &&
@@ -218,7 +221,7 @@ async function sweepComments(
     since: read.value.since ?? since,
     asked: asked.slice(-maximumMentions),
   };
-  return ok({ mentions, comments, done: read.value.done });
+  return ok({ mentions, comments: [...comments, ...replies.value], done: read.value.done });
 }
 
 /**

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { feedPosition, Secret, type FeedItem } from '@edgar/core';
+import { feedPosition, Secret, untrusted, upstreamId, type FeedItem } from '@edgar/core';
 import { z } from 'zod';
 import { reviewFeeder } from '../../src/feeder/pulls';
 import { answer, captured, fixture, replay } from '../fixtures/replay';
@@ -96,6 +96,7 @@ describe('reviewFeeder', () => {
       answer(200, [pull]),
       answer(200, edgar),
       answer(200, []),
+      answer(200, []),
       await fixture('pulls/commit'),
     ]);
     expect(page.ok && page.value.items).toMatchObject([
@@ -113,6 +114,7 @@ describe('reviewFeeder', () => {
       `/repos/${repository}/pulls`,
       '/user',
       `/repos/${repository}/issues/comments`,
+      `/repos/${repository}/pulls/comments`,
       `/repos/${repository}/commits/${head}`,
     ]);
     expect(sent[0]?.searchParams.get('state')).toBe('all');
@@ -126,6 +128,7 @@ describe('reviewFeeder', () => {
         answer(200, [open, other]),
         answer(200, { id: 583231, login: 'octocat' }),
         answer(200, []),
+        answer(200, []),
         await fixture('pulls/commit'),
       ],
       { review_requests: true },
@@ -138,16 +141,23 @@ describe('reviewFeeder', () => {
     const asked = { ...merged, state: 'open', merged_at: null };
     const commit = (await captured('pulls/commit')).body;
     const poll = (teams: readonly string[]) =>
-      review([answer(200, [asked]), answer(200, edgar), answer(200, []), answer(200, commit)], {
-        review_teams: teams,
-      });
+      review(
+        [
+          answer(200, [asked]),
+          answer(200, edgar),
+          answer(200, []),
+          answer(200, []),
+          answer(200, commit),
+        ],
+        { review_teams: teams },
+      );
     expect(requests((await poll(['reviewers'])).page)).toEqual([
       [`${repository}#1346`, 'b2c3d4e5f60718293a4b5c6d7e8f901234567890'],
     ]);
-    const other = await review([answer(200, [asked]), answer(200, [])], {
+    const other = await review([answer(200, [asked]), answer(200, []), answer(200, [])], {
       review_teams: ['security'],
     });
-    expect([requests(other.page), other.paths.length]).toEqual([[], 2]);
+    expect([requests(other.page), other.paths.length]).toEqual([[], 3]);
   });
 
   test("offers a pull request whose comment mentions EDGAR's account asking for a review, the comment as its request, and ignores a mention on a plain issue and a bot's", async () => {
@@ -159,6 +169,7 @@ describe('reviewFeeder', () => {
           200,
           await comments(['@example-bot review', '@example-bot review', '@example-bot review']),
         ),
+        answer(200, []),
       ],
       { review_mentions: true },
     );
@@ -167,6 +178,7 @@ describe('reviewFeeder', () => {
       `/repos/${repository}/pulls`,
       '/user',
       `/repos/${repository}/issues/comments`,
+      `/repos/${repository}/pulls/comments`,
     ]);
     expect(sent[2]?.searchParams.get('since')).not.toBeNull();
   });
@@ -180,6 +192,7 @@ describe('reviewFeeder', () => {
               answer(200, [await openPull()]),
               answer(200, edgar),
               answer(200, await comments([body])),
+              answer(200, []),
             ],
             { review_mentions: true },
           )
@@ -203,6 +216,7 @@ describe('reviewFeeder', () => {
               answer(200, [await openPull()]),
               answer(200, edgar),
               answer(200, await comments(['@example-bot review'], user)),
+              answer(200, []),
             ],
             { review_mentions: true },
           )
@@ -221,12 +235,13 @@ describe('reviewFeeder', () => {
         answer(200, [pull]),
         answer(200, edgar),
         answer(200, await comments(['@example-bot review'])),
+        answer(200, []),
       ],
       { review_mentions: true },
     );
     if (!first.page.ok) throw new Error(first.page.error.code);
     const second = await review(
-      [answer(200, [pull]), answer(200, edgar), answer(200, [])],
+      [answer(200, [pull]), answer(200, edgar), answer(200, []), answer(200, [])],
       { review_mentions: true },
       first.page.value.next,
     );
@@ -238,12 +253,19 @@ describe('reviewFeeder', () => {
     const pull = await openPull(labelled);
     const commit = z.looseObject({}).parse((await captured('pulls/commit')).body);
     const pushed = { ...commit, author: { id: edgar.id } };
-    const quiet = await review([answer(200, [pull]), answer(200, edgar), answer(200, pushed)]);
+    const quiet = await review([
+      answer(200, [pull]),
+      answer(200, edgar),
+      answer(200, []),
+      answer(200, []),
+      answer(200, pushed),
+    ]);
     const asked = await review(
       [
         answer(200, [pull]),
         answer(200, edgar),
         answer(200, await comments(['@example-bot review'])),
+        answer(200, []),
         answer(200, pushed),
       ],
       { review_label: 'edgar-review', review_mentions: true },
@@ -265,11 +287,15 @@ describe('reviewFeeder', () => {
       }),
       await openPull({ ...labelled, number: 4, head: { ref: 'x', sha: head, repo: null } }),
     ];
-    const { page, paths } = await review([answer(200, pulls), answer(200, [])]);
+    const { page, paths } = await review([answer(200, pulls), answer(200, []), answer(200, [])]);
     expect(page.ok && page.value.items.map((item) => [item.key, item.state])).toEqual([
       [`${repository}#2`, 'closed'],
     ]);
-    expect(paths).toEqual([`/repos/${repository}/pulls`, `/repos/${repository}/issues/comments`]);
+    expect(paths).toEqual([
+      `/repos/${repository}/pulls`,
+      `/repos/${repository}/issues/comments`,
+      `/repos/${repository}/pulls/comments`,
+    ]);
   });
 
   test('closes the item of a merged or closed pull request', async () => {
@@ -277,7 +303,7 @@ describe('reviewFeeder', () => {
       await openPull({ ...labelled, state: 'closed', merged_at: '2026-01-02T03:00:00Z' }),
       await openPull({ ...labelled, number: 2, state: 'closed' }),
     ];
-    const { page } = await review([answer(200, pulls), answer(200, [])]);
+    const { page } = await review([answer(200, pulls), answer(200, []), answer(200, [])]);
     expect(page.ok && page.value.items.map((item) => item.state)).toEqual(['merged', 'closed']);
   });
 
@@ -286,6 +312,7 @@ describe('reviewFeeder', () => {
     const first = await review([
       answer(200, [await openPull(labelled)]),
       answer(200, edgar),
+      answer(200, []),
       answer(200, []),
       answer(200, commit),
     ]);
@@ -297,6 +324,7 @@ describe('reviewFeeder', () => {
     const pushed = await review([
       answer(200, [moved]),
       answer(200, edgar),
+      answer(200, []),
       answer(200, []),
       answer(200, commit),
     ]);
@@ -316,6 +344,7 @@ describe('reviewFeeder', () => {
         answer(200, []),
         answer(200, edgar),
         answer(200, await comments(['Apply F1 F3', 'On an issue', 'Thanks'])),
+        answer(200, []),
       ],
       { review_mentions: true },
     );
@@ -324,12 +353,53 @@ describe('reviewFeeder', () => {
       [`${repository}#1346`, 'pull'],
     ]);
     const mentioned = await review(
-      [answer(200, []), answer(200, edgar), answer(200, await comments(['@example-bot review']))],
+      [
+        answer(200, []),
+        answer(200, edgar),
+        answer(200, await comments(['@example-bot review'])),
+        answer(200, []),
+      ],
       { review_mentions: true },
     );
     expect(
       mentioned.page.ok && mentioned.page.value.comments?.map((each) => String(each.on)),
     ).toEqual([`${repository}#1346`]);
+  });
+
+  test("hands on a reply in a line comment's thread with the comment it answers, on its pull request, and not a comment that starts a thread", async () => {
+    const [started] = z
+      .array(z.looseObject({}))
+      .parse((await captured('forge/reviews/comments')).body);
+    const reply = z.looseObject({}).parse((await captured('forge/reviews/reply')).body);
+    const moved = (comment: Record<string, unknown> | undefined, id: number) => ({
+      ...comment,
+      html_url: `https://github.com/${repository}/pull/1347#discussion_r${id}`,
+      pull_request_url: `https://api.github.com/repos/${repository}/pulls/1347`,
+    });
+    const { page, sent } = await review(
+      [
+        answer(200, []),
+        answer(200, edgar),
+        answer(200, []),
+        answer(200, [moved(started, 90000001), moved(reply, 90000003)]),
+      ],
+      { review_mentions: true },
+    );
+    expect(page.ok && page.value.comments).toEqual([
+      {
+        commentId: 'reply:90000003',
+        on: upstreamId.parse(`${repository}#1347`),
+        onUrl: `https://github.com/${repository}/pull/1347`,
+        author: { id: '1000002', email: undefined },
+        body: untrusted('Done in the next commit.'),
+        url: `https://github.com/${repository}/pull/1347#discussion_r90000003`,
+        createdAt: '2026-11-29T03:41:10Z',
+        source: 'pull',
+        replyTo: '90000001',
+      },
+    ]);
+    expect(sent[3]?.searchParams.get('since')).toBe(sent[2]?.searchParams.get('since') ?? '');
+    expect(sent[3]?.searchParams.get('direction')).toBe('asc');
   });
 
   test('stays on a repository while its comments page on, and moves on once they are read', async () => {
@@ -339,6 +409,7 @@ describe('reviewFeeder', () => {
       answer(200, []),
       answer(200, edgar),
       answer(200, full),
+      answer(200, []),
       answer(200, []),
       answer(200, []),
       answer(200, []),
@@ -358,13 +429,15 @@ describe('reviewFeeder', () => {
       `/repos/${repository}/pulls`,
       '/user',
       `/repos/${repository}/issues/comments`,
+      `/repos/${repository}/pulls/comments`,
       `/repos/${repository}/pulls`,
       `/repos/${repository}/issues/comments`,
+      `/repos/${repository}/pulls/comments`,
     ]);
   });
 
   test('visits the repositories in turn and is complete after the last, from a position written before mentions too', async () => {
-    const fake = replay([answer(200, []), answer(200, []), answer(200, []), answer(200, [])]);
+    const fake = replay(Array.from({ length: 6 }, () => answer(200, [])));
     const feeder = reviewFeeder({
       options: { repos: [repository, 'octocat/Spoon-Knife'], review_label: 'edgar-review' },
       environment: { GITHUB_TOKEN: new Secret('ghp_token') },
@@ -379,8 +452,10 @@ describe('reviewFeeder', () => {
     expect(fake.sent.map((each) => new URL(each.url).pathname)).toEqual([
       `/repos/${repository}/pulls`,
       `/repos/${repository}/issues/comments`,
+      `/repos/${repository}/pulls/comments`,
       '/repos/octocat/Spoon-Knife/pulls',
       '/repos/octocat/Spoon-Knife/issues/comments',
+      '/repos/octocat/Spoon-Knife/pulls/comments',
     ]);
   });
 
@@ -389,6 +464,7 @@ describe('reviewFeeder', () => {
     const commit = await review([
       answer(200, [await openPull(labelled)]),
       answer(200, edgar),
+      answer(200, []),
       answer(200, []),
       answer(200, { author: 'someone' }),
     ]);

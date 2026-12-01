@@ -1,0 +1,3 @@
+### Changed
+
+- A reply under a finding's note now answers a pull request review. A reply whose first line reads `Apply` applies that finding, and only that one, with the lines after it as the author's words for the fix. When the author replies `Apply` under several notes, EDGAR applies all of them together, with any `Apply` in the conversation. Any other reply under a note is a question about its finding, which EDGAR answers on the pull request. Only the pull request's author can approve, as before. EDGAR's question after the review now says so. See [review people's pull requests](docs/guides/github.md#review-peoples-pull-requests).

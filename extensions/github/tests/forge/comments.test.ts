@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { Secret } from '@edgar/core';
+import { Secret, untrusted, upstreamId } from '@edgar/core';
 import { comments } from '../../src/forge/comments';
 import { answer, replay } from '../fixtures/replay';
 
@@ -42,6 +42,7 @@ describe('comments', () => {
     };
     const { read, asked } = await readWith([
       answer(200, [conversation]),
+      answer(200, []),
       answer(200, [review, { ...review, id: 6, state: 'COMMENTED' }]),
       answer(200, []),
     ]);
@@ -55,6 +56,44 @@ describe('comments', () => {
     expect(read.ok && read.value.length).toBe(2);
     expect(asked[0]?.pathname).toBe(`/repos/${repo}/issues/9/comments`);
     expect(asked[0]?.searchParams.get('since')).toBe(since.toISOString());
+  });
+
+  test("reads the replies in the pull request's line comment threads since the time, each with the comment it answers, and not a comment that starts a thread", async () => {
+    const line = {
+      id: 90,
+      html_url: `https://github.com/${repo}/pull/9#discussion_r90`,
+      pull_request_url: `https://api.github.com/repos/${repo}/pulls/9`,
+      body: 'Name the parameter.',
+      user: { id: 4242 },
+      created_at: '2026-11-29T16:35:00Z',
+    };
+    const reply = { ...line, id: 91, body: 'Apply', in_reply_to_id: 90 };
+    const { read, asked } = await readWith([
+      answer(200, []),
+      answer(200, [
+        line,
+        { ...reply, html_url: `https://github.com/${repo}/pull/9#discussion_r91` },
+      ]),
+      answer(200, []),
+    ]);
+    expect(read).toEqual({
+      ok: true,
+      value: [
+        {
+          commentId: 'reply:91',
+          on: upstreamId.parse(`${repo}#9`),
+          onUrl: `https://github.com/${repo}/pull/9`,
+          author: { id: '4242', email: undefined },
+          body: untrusted('Apply'),
+          url: `https://github.com/${repo}/pull/9#discussion_r91`,
+          createdAt: '2026-11-29T16:35:00Z',
+          source: 'pull',
+          replyTo: '90',
+        },
+      ],
+    });
+    expect(asked[1]?.pathname).toBe(`/repos/${repo}/pulls/9/comments`);
+    expect(asked[1]?.searchParams.get('since')).toBe(since.toISOString());
   });
 
   test('sends nothing for a repository name GitHub could not hold', async () => {
