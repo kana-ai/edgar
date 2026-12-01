@@ -7,6 +7,8 @@ import {
   SaveSteps,
 } from '#ui/screens/config-edit/index';
 import type { InstructionsEdit, StandingAgent } from '#ui/screens/agents/types';
+import { cn } from '#ui/styling/index';
+import { SIDE_PANEL } from '#ui/surfaces/index';
 
 const stepsOf = (file: string, state: InstructionsEdit['state']): readonly SaveStep[] => {
   const names = [`Write ${file}`, 'Run edgar doctor', 'Reload agents'];
@@ -39,12 +41,9 @@ const LEAD = {
   ),
 } as const satisfies Record<InstructionsEdit['state'], ReactNode>;
 
-/** Beside the editor: the diff, what saving does, and what edgar doctor said. */
+/** Beside the editor: the diff, what saving does, and what edgar doctor said. It cannot be closed, so where the page is too narrow for both it steps aside and leaves the editor the screen. */
 export const ReviewPanel = ({ agent, edit }: { agent: StandingAgent; edit: InstructionsEdit }) => (
-  <aside
-    aria-label="Review the change"
-    className="flex w-105 min-h-0 shrink-0 flex-col overflow-hidden rounded-card bg-panel inset-ring inset-ring-line"
-  >
+  <aside aria-label="Review the change" className={cn(SIDE_PANEL, 'w-105 @max-xl:hidden')}>
     <header className="flex h-12 shrink-0 items-center ps-4">
       <h2 className="m-0 text-body font-medium text-ink">Review the change</h2>
     </header>
