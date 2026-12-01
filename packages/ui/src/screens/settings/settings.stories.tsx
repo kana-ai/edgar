@@ -735,10 +735,10 @@ export const Keys: Story = {
     await expect(canvas.getByRole('heading', { name: 'Your keys' })).toBeVisible();
     await expect(
       canvas.getByText(
-        'Keys you add pay for the model calls in your runs. Only you see them here, Admins included.',
+        'Your subscriptions serve every run of the workspace, yours first. Your API keys pay only for your runs. Only you see them here, Admins included.',
       ),
     ).toBeVisible();
-    await expect(canvas.getByText('Subscription · pays only for runs you start')).toBeVisible();
+    await expect(canvas.getByText('Subscription · serves every run, yours first')).toBeVisible();
     await expect(canvas.getByText('Works · checked 10:02')).toBeVisible();
     await expect(canvas.getByText('1–2 of 2 keys')).toBeVisible();
     await userEvent.click(canvas.getByRole('button', { name: 'Test: OpenAI API key' }));
@@ -762,7 +762,7 @@ export const KeysEmpty: Story = {
     const canvas = within(canvasElement);
     await expect(canvas.getByRole('heading', { name: 'No model keys yet' })).toBeVisible();
     await expect(canvas.getByRole('img', { name: 'A padlock with no key in it' })).toBeVisible();
-    await expect(canvas.getByText(/Your runs use the workspace’s keys/)).toBeVisible();
+    await expect(canvas.getByText(/Your runs use the members’ subscriptions/)).toBeVisible();
     await expect(canvas.getAllByRole('button', { name: 'Add a model key' })).toHaveLength(1);
     await userEvent.click(canvas.getByRole('button', { name: 'Add a model key' }));
     const dialog = await dialogOf(canvasElement);
@@ -870,7 +870,7 @@ export const KeysAdmin: Story = {
     await expect(canvas.getAllByRole('button', { name: /^Remove: / })).toHaveLength(4);
     await expect(canvas.getByText('1–4 of 4 keys')).toBeVisible();
     await expect(canvas.getByText('API key · ends in 4F2a')).toBeVisible();
-    await expect(canvas.getByText('Subscription · pays only for runs you start')).toBeVisible();
+    await expect(canvas.getByText('Subscription · serves every run, yours first')).toBeVisible();
   },
 };
 

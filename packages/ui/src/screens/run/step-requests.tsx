@@ -18,7 +18,7 @@ const USD = new Intl.NumberFormat('en-US', {
 /** Micro-dollars to dollars, down to a hundredth of a cent: 12_300 → "$0.0123", 2_500_000 → "$2.50". */
 export const formatMicroUsd = (micro: number): string => USD.format(micro / 1_000_000);
 
-const PAYER = { own: 'Own key', lent: 'Lent', workspace: 'Workspace' } as const satisfies Record<
+const PAYER = { own: 'Own key', lent: 'Shared', workspace: 'Workspace' } as const satisfies Record<
   RequestPayer['kind'],
   string
 >;
@@ -32,7 +32,7 @@ const Payer = ({ payer }: { payer: RequestPayer }) => (
     className="inline-flex h-4 max-w-full items-center truncate rounded-chip bg-wash px-1.5 text-[11px] font-medium text-text"
   >
     {payer.kind === 'lent' && payer.owner !== undefined
-      ? `Lent · ${payer.owner.split('@')[0] ?? payer.owner}`
+      ? `Shared · ${payer.owner.split('@')[0] ?? payer.owner}`
       : PAYER[payer.kind]}
   </span>
 );

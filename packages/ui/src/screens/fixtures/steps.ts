@@ -1,6 +1,6 @@
 import type { StepDetail, StepRequest } from '#ui/screens/run/index';
 
-/** A review step's model requests: one on the workspace key, one on the requester's own key, one on a lent key that was cut short. */
+/** A review step's model requests: one on the workspace key, one on the requester's own key, one on another member's subscription that was cut short. */
 export const STEP_REQUESTS: readonly StepRequest[] = [
   {
     time: '09:41',

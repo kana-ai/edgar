@@ -91,7 +91,7 @@ export type StepBlock =
       }[];
     };
 
-/** Who paid for one model request; `owner` is the email of the member whose key paid. */
+/** Who paid for one model request: the requester's own key, another member's subscription (`lent`), or the workspace; `owner` is the email of the member whose key paid. */
 export type RequestPayer = {
   readonly kind: 'own' | 'lent' | 'workspace';
   readonly owner?: string | undefined;
