@@ -180,13 +180,13 @@ describe('notices for the person who started a run', () => {
       {
         kind: 'ended',
         card: { title: 'Fix the login page' },
-        text: 'It was cancelled.',
+        text: 'ed cancelled it.',
         link: 'Open run',
       },
       {
         kind: 'ended',
         card: { title: 'Fix the login page' },
-        text: 'It was cancelled.',
+        text: 'ed cancelled it.',
         link: 'Open run',
       },
     ]);
