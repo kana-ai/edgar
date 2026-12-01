@@ -37,8 +37,8 @@ export const Playground: Story = {
   ),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByText('Waiting on you', { selector: '.sr-only' })).toBeInTheDocument();
-    await expect(canvas.getByText('Waiting on you', { selector: ':not(.sr-only)' })).toBeVisible();
+    await expect(canvas.getByText('Waiting', { selector: '.sr-only' })).toBeInTheDocument();
+    await expect(canvas.getByText('Waiting', { selector: ':not(.sr-only)' })).toBeVisible();
   },
 };
 

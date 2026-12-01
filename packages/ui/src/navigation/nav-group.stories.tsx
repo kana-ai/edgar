@@ -20,7 +20,7 @@ const MAIN: NavGroup = {
       label: 'Home',
       href: '#home',
       icon: Home01Icon,
-      count: { value: 4, meaning: 'waiting on you' },
+      count: { value: 4, meaning: 'waiting' },
     },
     { id: 'runs', label: 'Runs', href: '#runs', icon: PlayListIcon },
     { id: 'chat', label: 'Chat', href: '#chat', icon: BubbleChatIcon },
@@ -107,7 +107,7 @@ export const MainWithHiddenLabel: Story = {
     await expect(canvas.getByRole('navigation', { name: 'Main' })).toBeVisible();
     await expect(canvas.queryByText('Main')).toBeNull();
     await expect(canvas.getByRole('link', { current: 'page' })).toHaveAccessibleName(
-      /Home\s*4 waiting on you/,
+      /Home\s*4 waiting/,
     );
   },
 };

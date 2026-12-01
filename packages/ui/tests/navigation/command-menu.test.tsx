@@ -6,7 +6,7 @@ import { type CommandGroup, type CommandItem, CommandMenu } from '#ui/navigation
 
 const GROUPS = [
   {
-    label: 'Waiting on you',
+    label: 'Waiting',
     items: [
       { id: 'r-2481', label: 'Which staging database should the migration use?' },
       { id: 'r-2477', label: 'Approve pull request #1182', detail: 'Checks passed' },

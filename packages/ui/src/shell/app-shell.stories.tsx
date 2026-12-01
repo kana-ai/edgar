@@ -26,7 +26,7 @@ const GROUPS: readonly NavGroup[] = [
         label: 'Home',
         href: '#home',
         icon: Home01Icon,
-        count: { value: 4, meaning: 'waiting on you' },
+        count: { value: 4, meaning: 'waiting' },
       },
       { id: 'runs', label: 'Runs', href: '#runs', icon: PlayListIcon },
       { id: 'chat', label: 'Chat', href: '#chat', icon: BubbleChatIcon },
