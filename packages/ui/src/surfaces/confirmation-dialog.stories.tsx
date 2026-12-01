@@ -17,6 +17,26 @@ const after = (ms: number, outcome: ConfirmationOutcome) =>
     }, ms);
   });
 
+/**
+ * A confirm that stays busy until the play settles it, so no story races a timer that runs late under load.
+ * @returns The confirm handler, and the way to settle its latest call.
+ */
+const held = () => {
+  let release: (outcome: ConfirmationOutcome) => void = () => undefined;
+  const onConfirm = fn(
+    () =>
+      new Promise<ConfirmationOutcome>((resolve) => {
+        release = resolve;
+      }),
+  );
+  return {
+    onConfirm,
+    settle: (outcome: ConfirmationOutcome) => {
+      release(outcome);
+    },
+  };
+};
+
 type DemoProps = Omit<ConfirmationDialogProps, 'open'> & { trigger: string };
 
 /** Owns `open` so confirming and cancelling really close it; calls still reach the Actions panel. */
@@ -66,7 +86,9 @@ type Story = StoryObj<typeof meta>;
 
 const page = () => within(document.body);
 
+const resolves = held();
 export const ConfirmResolvesAndCloses: Story = {
+  args: { onConfirm: resolves.onConfirm },
   play: async ({ args, canvasElement }) => {
     await userEvent.click(within(canvasElement).getByRole('button', { name: 'Stop R-2492' }));
     const dialog = await page().findByRole('alertdialog', { name: 'Stop R-2492?' });
@@ -74,21 +96,20 @@ export const ConfirmResolvesAndCloses: Story = {
     await userEvent.click(confirm);
     await expect(confirm).toHaveAttribute('aria-busy', 'true');
     await expect(args.onConfirm).toHaveBeenCalledOnce();
+    resolves.settle({ ok: true });
     await waitFor(() => expect(page().queryByRole('alertdialog')).toBeNull());
     await expect(args.onOpenChange).toHaveBeenLastCalledWith(false);
   },
 };
 
+const refuses = held();
 export const RefusalKeepsItOpen: Story = {
-  args: {
-    onConfirm: fn(() =>
-      after(600, { ok: false, message: 'R-2492 already finished, so there is nothing to stop.' }),
-    ),
-  },
+  args: { onConfirm: refuses.onConfirm },
   play: async ({ args, canvasElement }) => {
     await userEvent.click(within(canvasElement).getByRole('button', { name: 'Stop R-2492' }));
     const dialog = await page().findByRole('alertdialog');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Stop run' }));
+    refuses.settle({ ok: false, message: 'R-2492 already finished, so there is nothing to stop.' });
     await expect(await within(dialog).findByRole('alert')).toHaveTextContent(
       'R-2492 already finished',
     );
@@ -97,8 +118,9 @@ export const RefusalKeepsItOpen: Story = {
   },
 };
 
+const busy = held();
 export const BusyBlocksCancel: Story = {
-  args: { onConfirm: fn(() => after(1500, { ok: true })) },
+  args: { onConfirm: busy.onConfirm },
   play: async ({ args, canvasElement }) => {
     await userEvent.click(within(canvasElement).getByRole('button', { name: 'Stop R-2492' }));
     const dialog = await page().findByRole('alertdialog');
@@ -109,7 +131,8 @@ export const BusyBlocksCancel: Story = {
     await userEvent.keyboard('{Escape}');
     await expect(dialog).toBeInTheDocument();
     await expect(args.onOpenChange).not.toHaveBeenCalled();
-    await waitFor(() => expect(page().queryByRole('alertdialog')).toBeNull(), { timeout: 3000 });
+    busy.settle({ ok: true });
+    await waitFor(() => expect(page().queryByRole('alertdialog')).toBeNull());
   },
 };
 
