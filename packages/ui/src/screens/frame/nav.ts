@@ -2,6 +2,7 @@ import type { NavGroup, Theme } from '#ui/navigation/index';
 import {
   Analytics01Icon,
   BubbleChatIcon,
+  Bug01Icon,
   Home01Icon,
   PlayListIcon,
   PlugSocketIcon,
@@ -13,6 +14,7 @@ import {
 export type ScreenId =
   | 'home'
   | 'runs'
+  | 'errors'
   | 'releases'
   | 'chat'
   | 'agents'
@@ -39,13 +41,14 @@ export type ScreenNav = {
   readonly accountDetail?: string | undefined;
   /** Runs running across the projects the person can see; 0 or left out hides the Runs count. */
   readonly running?: number | undefined;
-  /** Whether the person may see costs, and so Usage, Agents and Integrations: only a workspace Admin; shown when left out. */
+  /** Whether the person may see costs, and so Usage, Agents, Integrations and Errors: only a workspace Admin; shown when left out. */
   readonly costs?: boolean | undefined;
 };
 
 export const HREF = {
   home: '/',
   runs: '/runs',
+  errors: '/errors',
   releases: '/releases',
   chat: '/chat',
   agents: '/agents',
@@ -61,13 +64,13 @@ export type NavCounts = {
   readonly attention?: number | undefined;
   /** Runs running; 0 hides the Runs count. */
   readonly running?: number | undefined;
-  /** Whether Usage, Agents and Integrations show: only to a person who may see costs, a workspace Admin; shown when left out. */
+  /** Whether Usage, Agents, Integrations and Errors show: only to a person who may see costs, a workspace Admin; shown when left out. */
   readonly costs?: boolean | undefined;
 };
 
 /**
- * The app's pages in the sidebar's three labelled groups, with their counts: Work (Home, Runs, Chat), Build (Agents, Integrations, Releases) and Workspace (Usage, Settings); what waits on you shows on Home, what runs on Runs, what needs attention on Integrations.
- * @param counts The counts, a 0 hiding its count, and whether the person may see costs, which hides Usage, Agents and Integrations when not.
+ * The app's pages in the sidebar's three labelled groups, with their counts: Work (Home, Runs, Errors, Chat), Build (Agents, Integrations, Releases) and Workspace (Usage, Settings); what waits on you shows on Home, what runs on Runs, what needs attention on Integrations.
+ * @param counts The counts, a 0 hiding its count, and whether the person may see costs, which hides Usage, Agents, Integrations and Errors when not.
  * @returns The groups, in order.
  */
 export const navGroups = ({
@@ -96,6 +99,7 @@ export const navGroups = ({
         icon: PlayListIcon,
         count: running > 0 ? { value: running, meaning: 'running' } : undefined,
       },
+      ...(costs ? [{ id: 'errors', label: 'Errors', href: HREF.errors, icon: Bug01Icon }] : []),
       { id: 'chat', label: 'Chat', href: HREF.chat, icon: BubbleChatIcon },
     ],
   },

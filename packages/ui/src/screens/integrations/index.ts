@@ -1,5 +1,4 @@
 export { splitCode } from './code-text';
-export { ErrorsScreen, type ErrorsScreenProps, sentryGroup } from './errors-screen';
 export { FeederScreen, type FeederScreenProps } from './feeder/feeder-screen';
 export {
   attentionOf,
@@ -12,8 +11,6 @@ export type {
   AddExtension,
   CheckState,
   DoctorCheck,
-  ErrorRow,
-  ErrorsData,
   Extension,
   ExtensionDetail,
   ExtensionKind,

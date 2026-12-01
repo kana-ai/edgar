@@ -204,7 +204,7 @@ describe('the API pipeline', () => {
     ]);
   });
 
-  it('answers a feeder and its items to an admin and refuses them to a viewer and an operator before any handler runs', async () => {
+  it('answers a feeder, its items and the errors log feeders brought in to an admin and refuses them to a viewer and an operator before any handler runs', async () => {
     const ran: string[] = [];
     const handlers: Handlers = {
       feeder: async (input) => {
@@ -215,18 +215,22 @@ describe('the API pipeline', () => {
         ran.push('feederItems');
         return ok({ items: [], count: 0 });
       },
+      errors: async () => {
+        ran.push('errors');
+        return ok({ errors: [], count: 0, sources: [], projects: [] });
+      },
     };
     const answers = await Promise.all(
       (['viewer', 'operator', 'admin'] as const).flatMap((role) =>
-        ['/v1/feeders/uptimerobot', '/v1/feeders/uptimerobot/items'].map((path) =>
+        ['/v1/feeders/uptimerobot', '/v1/feeders/uptimerobot/items', '/v1/errors'].map((path) =>
           send(setup({ role, handlers }).pipeline, path),
         ),
       ),
     );
     expect([answers.map((answer) => answer.status), answers[0]?.body, ran]).toMatchObject([
-      [403, 403, 403, 403, 200, 200],
+      [403, 403, 403, 403, 403, 403, 200, 200, 200],
       { error: { code: 'not_permitted' } },
-      ['feeder', 'feederItems'],
+      ['feeder', 'feederItems', 'errors'],
     ]);
   });
 

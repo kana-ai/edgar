@@ -16,13 +16,11 @@ import {
   INTEGRATIONS_RATE_LIMITED,
   INTEGRATIONS_TOKEN_EXPIRED,
   INTEGRATIONS_WITHOUT_SENTRY,
-  SENTRY_ERRORS,
   SETUP_STEPS,
   storyNav,
   UPTIME_FEEDER,
   UPTIME_FEEDER_PAUSED,
 } from '#ui/screens/fixtures/index';
-import { ErrorsScreen, type ErrorsScreenProps } from './errors-screen';
 import { FeederScreen, type FeederScreenProps } from './feeder/feeder-screen';
 import { IntegrationsScreen, type IntegrationsScreenProps } from './integrations-screen';
 import { RESTART } from './panels/add-steps';
@@ -645,30 +643,6 @@ export const AddStillMissing: Story = {
   play: async ({ canvasElement }) => {
     const panel = await panelOf(canvasElement, 'Add an extension');
     await expect(panel.getByText(/github is not mounted yet/)).toBeVisible();
-  },
-};
-
-const errors = {
-  nav: storyNav(),
-  onOpenError: fn<ErrorsScreenProps['onOpenError']>(),
-  onOpenInSentry: fn<ErrorsScreenProps['onOpenInSentry']>(),
-};
-export const ExtensionScreen: Story = {
-  name: 'A screen an extension adds',
-  globals: { colorScheme: 'dark' },
-  render: () => (
-    <ErrorsScreen {...errors} waitingCount={4} accountName="Ada Park" errors={SENTRY_ERRORS} />
-  ),
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await expect(canvas.getByRole('link', { name: /^Errors/ })).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
-    await userEvent.click(canvas.getByRole('button', { name: /Redis connection reset/ }));
-    await expect(errors.onOpenError).toHaveBeenCalledWith('ACME-API-3F6');
-    await userEvent.click(canvas.getByRole('button', { name: 'Open in Sentry' }));
-    await expect(errors.onOpenInSentry).toHaveBeenCalledOnce();
   },
 };
 
