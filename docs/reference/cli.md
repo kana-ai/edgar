@@ -451,10 +451,11 @@ Sends a failed card write-back again. Edgar first looks on the tracker for one t
 
 ### answer
 
-#### edgar answer or `--text
+#### edgar answer
 
 ```text
-edgar answer <questionId> --option-id <id>` or `--text <text>
+edgar answer <questionId> --option-id <id>
+edgar answer <questionId> --text <text>
 ```
 
 Role: operator.
