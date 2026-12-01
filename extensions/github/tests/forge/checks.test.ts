@@ -244,6 +244,15 @@ describe('rerun', () => {
     });
   });
 
+  test('names the refused operation in the fix, so a person grants the permission it needs', async () => {
+    const { context } = contextWith([
+      answer(200, { id: 4004, app: { id: 9, slug: 'example-ci' } }),
+      answer(403, { message: 'Resource not accessible by integration' }),
+    ]);
+    const refused = await rerun(context, 'octo/example', '4004', signal);
+    expect(refused.ok ? '' : refused.error.fix).toContain('checks.rerequest');
+  });
+
   test('refuses a rerun the App was granted no write for, with no call beyond its token, and logs its grants', async () => {
     const app = appContext([
       answer(201, {
