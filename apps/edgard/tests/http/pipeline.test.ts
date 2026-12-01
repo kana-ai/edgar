@@ -245,6 +245,39 @@ describe('the API pipeline', () => {
     ]);
   });
 
+  it('answers the agents to an admin and refuses them to a viewer and an operator before any handler runs', async () => {
+    const ran: string[] = [];
+    const agents: OutputOf<'agentsList'> = { agents: [], nextCursor: null };
+    const unknown: Problem = {
+      code: 'error_agent_unknown',
+      kind: 'not_found',
+      message: 'No such agent.',
+      fix: 'x',
+    };
+    const handlers = {
+      agentsList: async () => {
+        ran.push('agentsList');
+        return ok(agents);
+      },
+      agentsGet: async () => {
+        ran.push('agentsGet');
+        return err(unknown);
+      },
+    };
+    const answers = await Promise.all(
+      (['viewer', 'operator', 'admin'] as const).flatMap((role) =>
+        ['/v1/agents', '/v1/agent?name=reviewer'].map((path) =>
+          send(setup({ role, handlers }).pipeline, path),
+        ),
+      ),
+    );
+    expect([answers.map((answer) => answer.status), answers[0]?.body, ran]).toMatchObject([
+      [403, 403, 403, 403, 200, 404],
+      { error: { code: 'not_permitted' } },
+      ['agentsList', 'agentsGet'],
+    ]);
+  });
+
   it("hands an admin's card run its card link decoded from the path", async () => {
     const seen: unknown[] = [];
     const { pipeline } = setup({

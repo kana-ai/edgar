@@ -41,9 +41,16 @@ export type AgentLoad =
 
 const icons = [
   [/triage/, 'triage'],
-  [/plan/, 'plan'],
+  [/plan|orchestr|route/, 'plan'],
   [/review/, 'review'],
   [/migrat|database|schema/, 'db'],
+  [/analy|investig|search|research/, 'search'],
+  [/answer|question/, 'answer'],
+  [/bounc|guard|secur/, 'guard'],
+  [/fix/, 'fix'],
+  [/merg/, 'merge'],
+  [/verif|check|test/, 'verify'],
+  [/revis|edit|writ/, 'edit'],
 ] as const satisfies readonly (readonly [RegExp, AgentIcon])[];
 
 const roundStates = {
@@ -90,9 +97,13 @@ export function agentsOf(list: OutputOf<'agentsList'>, now: Date, zone: string):
       icon: icons.find(([pattern]) => pattern.test(agent.name))?.[1] ?? 'impl',
       group: 'standing',
       role: agent.description,
-      runsOn: `${agent.runtime} · ${agent.model}`,
-      runsThisWeek: agent.week.sessions,
-      success: successOf(agent.week),
+      runtime: agent.runtime,
+      model: agent.model,
+      week: {
+        sessions: agent.week.sessions,
+        finished: agent.week.finished,
+        completed: agent.week.completed,
+      },
       costCents: agent.week.costCents ?? undefined,
       lastRun: agent.week.lastAt === null ? '—' : startedOf(agent.week.lastAt, now, zone),
     })),
@@ -139,7 +150,7 @@ function weekCostOf(week: OutputOf<'agentsGet'>['week']) {
 }
 
 /**
- * Maps one agent onto its page: the definition in the meta line, its week, instructions, skills and sessions.
+ * Maps one agent onto its page: how it is set up, its week, instructions, skills and sessions.
  * @param detail The agent route's answer.
  * @param now The moment the page is drawn.
  * @param zone The zone clocks are shown in.
@@ -153,12 +164,15 @@ export function agentPageOf(detail: OutputOf<'agentsGet'>, now: Date, zone: stri
     id: detail.name,
     name: detail.name,
     file: detail.file,
-    meta: [
-      { text: detail.file, strong: true },
-      { text: ` · runs on ${detail.runtime}, ${detail.model}` },
-      { text: ` · tools ${detail.tools.join(', ') || 'none'}` },
-      { text: ` · memory: project ${detail.memory.project}, agent ${detail.memory.agent}` },
-      { text: ` · sha256 ${detail.definitionSha256.slice(0, 12)}` },
+    setup: [
+      { label: 'Runs on', value: `${detail.runtime} · ${detail.model}` },
+      { label: 'Tools', value: detail.tools.length === 0 ? 'None' : detail.tools },
+      {
+        label: 'Memory',
+        value: `Project: ${detail.memory.project} · agent: ${detail.memory.agent}`,
+      },
+      { label: 'Defined in', value: detail.file },
+      { label: 'Version', value: detail.definitionSha256.slice(0, 12) },
     ],
     description: detail.description,
     metrics: [

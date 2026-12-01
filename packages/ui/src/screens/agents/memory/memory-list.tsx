@@ -61,7 +61,7 @@ export const MemoryList = ({ results, selectedId, onSelect }: MemoryListProps) =
       </p>
       {results.degraded === null ? null : (
         <p className="m-0 px-3 pb-1 text-meta text-muted">
-          {`Matched on words only, since the meaning search did not answer (${results.degraded}).`}
+          Matched on words only, since the meaning search did not answer.
         </p>
       )}
       <ul aria-label="Memory entries" className="m-0 list-none p-0">

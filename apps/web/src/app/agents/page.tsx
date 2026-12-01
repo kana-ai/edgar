@@ -7,8 +7,7 @@ import { loadAgent, loadAgents } from '#web/library/services/agents';
 import { shellOf } from '#web/library/services/shell';
 
 /**
- * Agents: every agent the workspace defines with its week; `?agent=` opens one agent's page.
- * shortcut: the access is viewer or operator from the account, so admin-only edits stay hidden while no route backs them; read the role itself once an edit route exists.
+ * Agents: every agent the workspace defines with its week; `?agent=` opens one agent's page; only an Admin may read them, so anyone else sees the closed door.
  * @param props The address's query.
  * @returns The Agents page.
  */
@@ -27,14 +26,24 @@ export default async function Page(props: {
       />
     );
   }
-  const { waitingCount, viewer } = shell.value;
-  const access = viewer ? 'viewer' : 'operator';
+  const { waitingCount, admin } = shell.value;
+  if (!admin) {
+    return (
+      <Refused
+        current="agents"
+        title="Agents"
+        waitingCount={waitingCount}
+        state="denied"
+        sentence="Only an Admin sees the agents."
+      />
+    );
+  }
   const name = firstOf(query['agent']);
   const [now, zone] = [new Date(), await requestZone()];
   if (name === undefined) {
     const { agents, projects } = await loadAgents(client, now, zone);
     return (
-      <AgentsView agents={agents} projects={projects} access={access} waitingCount={waitingCount} />
+      <AgentsView agents={agents} projects={projects} access="admin" waitingCount={waitingCount} />
     );
   }
   const agent = await loadAgent(client, name, now, zone);
@@ -49,5 +58,5 @@ export default async function Page(props: {
       />
     );
   }
-  return <AgentView agent={agent.agent} access={access} waitingCount={waitingCount} />;
+  return <AgentView agent={agent.agent} access="admin" waitingCount={waitingCount} />;
 }

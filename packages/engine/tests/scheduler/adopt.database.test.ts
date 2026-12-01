@@ -328,12 +328,15 @@ describe('adoptRuns', () => {
     const current = flow([prepare, merge, pace]);
     const run = await waitingRun(current);
     const blocker = Promise.withResolvers<void>();
+    const locked = Promise.withResolvers<void>();
     const holding = database()
       .transaction()
       .execute(async (open) => {
         await sql`SELECT id FROM runs WHERE id = ${run} FOR UPDATE`.execute(open);
+        locked.resolve();
         await blocker.promise;
       });
+    await locked.promise;
     const passes = Promise.all([
       adoptRuns(database(), { release, workflows: [current] }),
       adoptRuns(database(), { release, workflows: [current] }),
