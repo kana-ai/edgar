@@ -10,7 +10,7 @@ EDGAR turns work items from your tools (issues, cards, incidents) into reviewed 
 
 1. This file.
 2. [docs/concepts/work-items-and-runs.md](docs/concepts/work-items-and-runs.md) and [docs/concepts/extensions.md](docs/concepts/extensions.md).
-3. The `README.md` of the package you change, if it has one, and its `src/error.ts`.
+3. The `README.md` of the package you change, and its `src/error.ts`.
 4. The tests next to the code you change, in the package's `tests/` folder.
 5. [REVIEW.md](REVIEW.md): review refuses a change that breaks any item there, so check your diff against it before you open a pull request.
 
