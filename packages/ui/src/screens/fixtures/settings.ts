@@ -16,11 +16,10 @@ export const SETTINGS_TOML = [
   'time_zone = "Europe/Berlin"',
   'working_hours = "Mon-Fri 09:00-18:00"',
   '',
-  '[budgets]',
-  'daily = 150',
-  'monthly = 3000',
-  'per_run = 12',
-  'warn_at = 0.8',
+  '[limits]',
+  'daily_usd = 150',
+  'monthly_usd = 3000',
+  'run_usd = 12',
   '',
   '[reminders]',
   'after = "2h"',
@@ -48,40 +47,11 @@ const CONFIG_TS = [
 ].join('\n');
 
 const BUDGETS: BudgetsData = {
-  daily: {
-    key: 'budgets.daily',
-    label: 'Daily limit',
-    help: 'Resets at midnight, Europe/Berlin',
-    limitCents: 15_000,
-    spentCents: 4_120,
-    spentLabel: 'Today',
-    share: true,
-  },
-  monthly: {
-    key: 'budgets.monthly',
-    label: 'Monthly limit',
-    help: 'Resets on the 1st',
-    limitCents: 300_000,
-    spentCents: 194_350,
-    spentLabel: 'November',
-    share: true,
-  },
-  perRun: {
-    key: 'budgets.per_run',
-    label: 'Per run',
-    help: 'A run that reaches it parks and asks',
-    limitCents: 1_200,
-    spentCents: 640,
-    spentLabel: 'Highest today',
-    share: false,
-  },
-  warnAt: '0.8',
-  warnOptions: [
-    { value: '0.5', label: 'At 50%' },
-    { value: '0.8', label: 'At 80%' },
-    { value: '0.9', label: 'At 90%' },
-  ],
-  parked: [],
+  zone: 'UTC',
+  daily: '150',
+  monthly: '3000',
+  perRun: '12',
+  spentCents: 8_420,
 };
 
 /** The workspace's four model keys as .env sets them on the board: the Claude subscription works, the rest are not set. */
@@ -225,54 +195,6 @@ export const SETTINGS: SettingsData = {
 
 const BUDGET_META = 'edgar.toml · last changed by Ada Park, 3 Nov';
 
-export const SETTINGS_NEAR_LIMIT: SettingsData = {
-  ...SETTINGS,
-  lastChanged: BUDGET_META,
-  budgets: {
-    ...BUDGETS,
-    daily: { ...BUDGETS.daily, spentCents: 13_840 },
-    notice: {
-      tone: 'wait',
-      lead: 'Today’s spend is $138.40 of $150.',
-      text: 'At $150, new runs park until midnight. Running work carries on.',
-    },
-  },
-};
-
-export const SETTINGS_AT_LIMIT: SettingsData = {
-  ...SETTINGS,
-  lastChanged: BUDGET_META,
-  budgets: {
-    ...BUDGETS,
-    daily: { ...BUDGETS.daily, spentCents: 15_000 },
-    notice: {
-      tone: 'bad',
-      lead: 'The daily limit was reached at 15:42.',
-      text: '3 new runs are parked: PLAT-420, API-36 and WEB-79. Running work carries on. They start at midnight, or as soon as the limit is higher.',
-    },
-    parked: [
-      {
-        ticket: 'PLAT-420',
-        title: 'Remove the unused billing exports',
-        source: 'From Linear, label added by Lena Roy',
-        at: '15:44',
-      },
-      {
-        ticket: 'API-36',
-        title: 'Add CSV import for invoices',
-        source: 'From Linear, by Sam Ortiz',
-        at: '15:58',
-      },
-      {
-        ticket: 'WEB-79',
-        title: 'Show the plan name in the header',
-        source: 'From the CLI, by Ada Park',
-        at: '16:10',
-      },
-    ],
-  },
-};
-
 export const SETTINGS_VIEWER: SettingsData = { ...SETTINGS, lastChanged: BUDGET_META };
 
 const KEYS = SETTINGS.keys ?? [];
@@ -392,7 +314,7 @@ export const SETTINGS_PAUSED: SettingsData = {
   },
 };
 
-const BAD_TOML = SETTINGS_TOML.replace('monthly = 3000', 'monthly = "3k"');
+const BAD_TOML = SETTINGS_TOML.replace('monthly_usd = 3000', 'monthly_usd = "3k"');
 
 export const SETTINGS_FILE_PROBLEM: SettingsData = {
   ...SETTINGS,
@@ -403,9 +325,10 @@ export const SETTINGS_FILE_PROBLEM: SettingsData = {
           draft: BAD_TOML,
           problem: {
             line: 9,
-            from: 10,
-            to: 14,
-            message: 'budgets.monthly must be a number, like 3000. Same message as edgar doctor.',
+            from: 14,
+            to: 18,
+            message:
+              'limits.monthly_usd must be a number, like 3000. Same message as edgar doctor.',
           },
         }
       : file,
@@ -433,6 +356,7 @@ export const settingsChange = (
   where: string,
   state: ConfigChange['state'] = { kind: 'editing' },
   effect?: string,
+  problem?: string,
 ): ConfigChange => {
   const edit = editConfig(SETTINGS_TOML, key, value);
   return {
@@ -443,6 +367,7 @@ export const settingsChange = (
     diff: edit.diff,
     command: edit.command,
     effect,
+    problem,
     state,
   };
 };
@@ -480,9 +405,9 @@ export const HOURS_SAVED = settingsChange('workspace.working_hours', HOURS, 'Gen
   ],
 });
 
-export const PER_RUN_REFUSED = settingsChange('budgets.per_run', '200', 'Budgets', {
+export const PER_RUN_REFUSED = settingsChange('limits.run_usd', '200', 'Budgets', {
   kind: 'refused',
-  reason: 'Can’t be more than the daily limit of $150. A single run could spend the whole day.',
+  reason: 'Can’t be more than the daily budget of $150. A single run could spend the whole day.',
   fixLabel: 'Use $12',
   steps: [
     { label: '1. Check the new value', mark: 'fail', note: 'refused' },
@@ -491,13 +416,13 @@ export const PER_RUN_REFUSED = settingsChange('budgets.per_run', '200', 'Budgets
     { label: '4. Reload settings', mark: 'skip', note: 'not run' },
   ],
   doctor: [
-    { text: '$ edgar config set budgets.per_run 200', tone: 'muted' },
-    { text: 'error: budgets.per_run (200) is more than', tone: 'bad' },
-    { text: '       budgets.daily (150)', tone: 'bad' },
+    { text: '$ edgar config set limits.run_usd 200', tone: 'muted' },
+    { text: 'error: limits.run_usd (200) is more than', tone: 'bad' },
+    { text: '       limits.daily_usd (150)', tone: 'bad' },
     { text: 'fix:   lower it, for example' },
-    { text: '       edgar config set budgets.per_run 12' },
-    { text: '   or  raise the daily limit first' },
-    { text: '       edgar config set budgets.daily 250' },
+    { text: '       edgar config set limits.run_usd 12' },
+    { text: '   or  raise the daily budget first' },
+    { text: '       edgar config set limits.daily_usd 250' },
   ],
 });
 

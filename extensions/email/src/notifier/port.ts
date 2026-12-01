@@ -102,10 +102,16 @@ async function sendBudget(
  * Builds the email notifier of one mount: each notice of a kind in `on` is one mail to every address in `to`, and its operation id is remembered once SendGrid accepted it or may have, so a retried notice is read back instead of sent again; a budget notice is sent at most once an hour.
  * shortcut: a crash between SendGrid's 202 and the record sends one mail twice, and a mail SendGrid dropped after a server fault is not sent again; fix both when SendGrid offers an idempotency key.
  * @param context The addresses, the kinds, the key, the sender, the fetcher, the state and the logger.
- * @returns The notifier; its thread is the operation id, since a mail opens no thread.
+ * @returns The notifier; its thread is the operation id, since a mail opens no thread; a person's notice is one mail to the address they signed in with, whatever `on` lists, since they chose it.
  */
 export function emailNotifier(context: EmailContext): Notifier {
   return {
+    personal: {
+      channel: 'email',
+      send: (delivery, to, signal) =>
+        send({ ...context, options: { ...context.options, to: [to.email] } }, delivery, signal),
+      find: (delivery) => wasSent(context.state, delivery.operationId),
+    },
     post: async (delivery, signal) => {
       const thread = { thread: delivery.operationId };
       const notice = delivery.notice;

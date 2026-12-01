@@ -11,6 +11,7 @@ import {
 } from '@edgar/core';
 import { changeAsks, closesAsks, openAskOf } from '../channel/asks';
 import { errors } from '../error';
+import { direct } from './direct';
 import { find } from './find';
 import { accounts } from './people';
 import { post, type SlackContext } from './post';
@@ -76,11 +77,15 @@ async function recorded(
 /**
  * Builds the Slack notifier of one mount; who is who is looked up once and kept for as long as the mount lives.
  * @param context The bot token, the host's fetcher, the mount's channels and, for asks, its state.
- * @returns The notifier; a posted or found ask is remembered so its answers and reminders find it, and an update that says its run stopped waiting closes it.
+ * @returns The notifier; a posted or found ask is remembered so its answers and reminders find it, and an update that says its run stopped waiting closes it; a person's notice goes to them as a direct message.
  */
 export function slackNotifier(context: NotifierContext): Notifier {
   const people = accounts(context);
   return {
+    personal: {
+      channel: 'slack',
+      send: (delivery, to, signal) => direct(context, people, delivery, to, signal),
+    },
     post: async (delivery, signal) => {
       const posted = await post(context, people, delivery, signal);
       return posted.ok ? recorded(context.state, delivery.notice, posted.value) : posted;
