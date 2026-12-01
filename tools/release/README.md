@@ -17,7 +17,7 @@ Nothing to import. `bun run release` at the root of the repository runs `src/mai
 
 ## Errors
 
-[`src/error.ts`](src/error.ts). Its codes are not in [docs/reference/errors.md](../../docs/reference/errors.md) yet.
+[`src/error.ts`](src/error.ts). Every code is in [docs/reference/errors.md](../../docs/reference/errors.md#release-tool-toolsrelease).
 
 ## Test it
 
