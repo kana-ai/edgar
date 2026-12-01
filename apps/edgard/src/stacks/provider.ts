@@ -274,8 +274,10 @@ export function stackEnvironments(
     });
   const release = async (run: RunId): Promise<void> => {
     const released = await releaseStack(context, stacks, run);
-    if (!released.ok)
-      context.logger.log('warn', 'stack release failed', { run, code: released.error.code });
+    if (!released.ok) {
+      const { code, message: reason } = released.error;
+      context.logger.log('warn', 'stack release failed', { run, code, reason });
+    }
   };
   const shooting = [...stacks.values()].some((stack) => stack.screenshots.length > 0);
   const screenshots = screenshotEvidence(stacks, {
@@ -283,6 +285,7 @@ export function stackEnvironments(
     callMilliseconds: context.callMilliseconds,
     held: (run) => heldLease(context.database, run),
     read: readCapture,
+    logger: context.logger,
   });
   const evidence = new Map(shooting ? [[screenshotMount, screenshots]] : []);
   return ok({ providers, release, evidence });
