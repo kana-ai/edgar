@@ -41,12 +41,13 @@ custom-extension/
 
 Nothing throws for an expected failure. Each failure is a `ProviderError`: a problem from the extension's own catalog (`error.ts`), plus a retry state and how far the request got. One table maps HTTP statuses to codes. Only the rows listed there are `temporary`. Every other status is `permanent`.
 
-| Status                     | Code                       | Retry     |
-| -------------------------- | -------------------------- | --------- |
-| 429, 500, 502, 503         | `error_status_unavailable` | temporary |
-| any other failure status   | `error_status_rejected`    | permanent |
-| no answer                  | `error_status_unavailable` | temporary |
-| a body that does not parse | `error_status_bad_answer`  | permanent |
+| Status                     | Code                         | Retry                 |
+| -------------------------- | ---------------------------- | --------------------- |
+| 429, 500, 502, 503         | `error_status_unavailable`   | temporary             |
+| any other failure status   | `error_status_rejected`      | permanent             |
+| no answer                  | `error_status_unavailable`   | temporary             |
+| a body that does not parse | `error_status_bad_answer`    | permanent             |
+| a host it did not declare  | `error_status_fetch_refused` | permanent, never sent |
 
 ### 4. Keep outside text untrusted
 

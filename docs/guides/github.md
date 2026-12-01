@@ -186,7 +186,7 @@ workflow = "pr.review"
 tracker = "github-reviews"
 ```
 
-The `pulls` mount is a forge too, so the workspace then mounts two forges. Set `forge = "github"` on each `[[repositories]]` entry, or `forge` on each project of a preset, so EDGAR knows which mount pushes each repository. Until then `edgard` and `edgar doctor` refuse the workspace with `error_repository_forge_unnamed`.
+Every `github` mount is a forge, whatever its `feed`. So with a second mount, for Dependabot alerts, for reviews or for a second token, the workspace mounts two forges. Set `forge = "github"` on each `[[repositories]]` entry, or `forge` on each project of a preset, so EDGAR knows which mount pushes each repository. Until then `edgard` and `edgar doctor` refuse the workspace with `error_repository_forge_unnamed`.
 
 To read two sets of repositories with two tokens, mount it twice:
 
