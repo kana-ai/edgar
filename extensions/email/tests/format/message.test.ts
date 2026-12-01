@@ -129,9 +129,24 @@ describe('mailOf', () => {
       'I stopped: the run ran out of time.',
     ],
     [
-      { kind: 'ended', card, text: 'I stopped: the run ran out of time.' },
+      { kind: 'ended', outcome: 'stopped', card, text: 'I stopped: the run ran out of time.' },
       'Stopped: ENG-1 - Fix the login',
       'I stopped: the run ran out of time.',
+    ],
+    [
+      {
+        kind: 'ended',
+        outcome: 'finished',
+        card,
+        text: 'It finished. Its page shows what it did.',
+      },
+      'Finished: ENG-1 - Fix the login',
+      'It finished. Its page shows what it did.',
+    ],
+    [
+      { kind: 'ended', outcome: 'cancelled', card, text: 'Cancelled: the card is out of scope.' },
+      'Cancelled: ENG-1 - Fix the login',
+      'Cancelled: the card is out of scope.',
     ],
   ] satisfies readonly (readonly [Notice, string, string])[])(
     'writes %#: %p',

@@ -26,6 +26,12 @@ const healthWords = {
   key: 'A model key of yours is refused or limited',
 } as const satisfies Record<HealthState, string>;
 
+const endedWords = {
+  finished: 'Finished',
+  stopped: 'Stopped',
+  cancelled: 'Cancelled',
+} as const satisfies Record<Extract<Notice, { readonly kind: 'ended' }>['outcome'], string>;
+
 /**
  * Names a card by its short key and title, or its title alone.
  * @param card The card, if any.
@@ -99,7 +105,7 @@ function contentOf(notice: Notice): Content {
       };
     case 'ended':
       return {
-        subject: `Stopped: ${cardName(notice.card)}`,
+        subject: `${endedWords[notice.outcome]}: ${cardName(notice.card)}`,
         paragraphs: [cardName(notice.card), notice.text],
       };
     case 'question_update':

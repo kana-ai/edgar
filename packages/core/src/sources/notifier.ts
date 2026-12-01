@@ -136,6 +136,8 @@ export type Notice = { readonly context?: NoticeContext } & (
     }
   | {
       readonly kind: 'ended';
+      /** How the run ended: it did its work, it hit a problem, or it was cancelled. */
+      readonly outcome: 'finished' | 'stopped' | 'cancelled';
       readonly card: NoticeCard;
       readonly text: string;
       readonly link?: string | undefined;
