@@ -7,9 +7,9 @@ const fence = /```[^\n]*\n([\s\S]*?)\n?```/g;
 
 const sentenceBreak = /(?<=[.?!])\s+(?=\S)/;
 
-/** The sentences a flow question ends with to say where to answer, today's, the one stored questions still carry, and today's as Slack links it to the run's page; on the answer screen they say nothing. */
+/** The sentences a flow question ends with to say where to answer, today's, the ones stored questions still carry, and an older one as Slack linked it to the run's page; on the answer screen they say nothing. */
 const answerHere =
-  /^(?:Reply on the card, or answer in (?:Edgar|EDGAR)'s web app\.|Answer in Edgar's web app\.|Reply on the card, or <[^|>]+\|answer in EDGAR's web app>\.)$/;
+  /^(?:Answer wherever I asked this; I use the first answer\.|Reply on the card, or answer in (?:Edgar|EDGAR)'s web app\.|Answer in Edgar's web app\.|Reply on the card, or <[^|>]+\|answer in EDGAR's web app>\.)$/;
 
 const paragraphsOf = (text: string) =>
   text

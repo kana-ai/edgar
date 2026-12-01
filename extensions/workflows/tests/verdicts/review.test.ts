@@ -225,7 +225,7 @@ describe('parkQuestion', () => {
   ])('says what stopped %o in one plain sentence, then the choice', (stop, left, situation) => {
     const { question } = parkQuestion(stop, left);
     expect(question.prompt).toBe(
-      `${situation} Should I try one more round, ship it as it is, or stop? Reply on the card, or answer in EDGAR's web app.`,
+      `${situation} Should I try one more round, ship it as it is, or stop? Answer wherever I asked this; I use the first answer.`,
     );
     expect(question.brief).toBe(
       `${situation.slice(0, -1)}; should I try one more round, ship it as it is, or stop?`,
@@ -239,7 +239,7 @@ describe('parkQuestion', () => {
       "I couldn't review my change, so nobody has checked it yet; should I try one more round, ship it as it is, or stop?",
     );
     expect(question.question.prompt).toBe(
-      "I couldn't review my change, so nobody has checked it yet. The shell failed. Another round would review it again. Should I try one more round, ship it as it is, or stop? Reply on the card, or answer in EDGAR's web app.",
+      "I couldn't review my change, so nobody has checked it yet. The shell failed. Another round would review it again. Should I try one more round, ship it as it is, or stop? Answer wherever I asked this; I use the first answer.",
     );
     expect(question.options.map((option) => option.id)).toEqual(['one_more_round', 'ship', 'stop']);
   });

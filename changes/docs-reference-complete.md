@@ -1,0 +1,3 @@
+### Fixed
+
+- The documentation now matches the code and leaves nothing out. [Error codes](docs/reference/errors.md) lists every code, read from each package's catalog, including the release tool. [Environment variables](docs/reference/environment.md) adds the secret, release and session variables. The [command line reference](docs/reference/cli.md) has one section per command, the `--ticket-owner` filter, every doctor check, and the routes that have no command. [Install](docs/get-started/install.md) shows how to run a release, and the examples for Dependabot alerts and Docker logs now mount what ships.
