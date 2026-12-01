@@ -39,7 +39,13 @@ const Turn = z.strictObject({
   text: z.string().min(1).max(4000),
 });
 
-/** The review Edgar posted and what came of it: its id and link, its findings, the exchanges so far with the discussion's turns, the revised suggestions still to post, when the pull request's comments were last read for an answer no question waited for, the findings the author applied by a reply under their notes until that read joins them with the author's other answers, and, once the author chose, the ids to apply with their words, whether the branch moved before the fix or the push, and the commit that applied them. */
+/** A finding a fix round applied: its id and the commit that applied it, absent when the fixer found nothing to change for it. */
+const Landed = z.strictObject({
+  id: z.string().min(1).max(100),
+  commit: commitId.exactOptional(),
+});
+
+/** The review Edgar posted and what came of it: its id and link, its findings, the exchanges so far with the discussion's turns, the revised suggestions still to post, when the pull request's comments were last read for an answer no question waited for, the findings the author applied by a reply under their notes until that read joins them with the author's other answers, and, once the author chose, the ids this round applies with their words and whether the branch moved before the fix or the push; across rounds, the findings applied so far, the newest commit Edgar pushed, which the next round goes onto and the moved check compares with, and the tree's fingerprint that push left. */
 const Discussion = z.strictObject({
   id: z.string().min(1).max(100),
   url: z.string().max(2048),
@@ -53,6 +59,8 @@ const Discussion = z.strictObject({
   text: z.string().min(1).max(4000).exactOptional(),
   moved: z.boolean().exactOptional(),
   pushed: commitId.exactOptional(),
+  done: z.array(Landed).max(70).exactOptional(),
+  tree: z.string().min(1).max(200).exactOptional(),
 });
 
 /** After the review was posted on the pull request: the reviewed state with the pull request, the change's diff the discussion reads, and the review. */
