@@ -68,7 +68,7 @@ describe('unanswered', () => {
     });
   });
 
-  test('names the installer in the fix of a missing proxy', () => {
-    expect(unanswered(call, socketError('ENOENT')).fix).toContain('edgar system install');
+  test('names the socket it tried in the fix of a missing proxy', () => {
+    expect(unanswered(call, socketError('ENOENT')).fix).toContain(call.socket);
   });
 });
