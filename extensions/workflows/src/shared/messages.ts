@@ -322,6 +322,26 @@ export function declinedText(step: 'triage' | 'plan', reason: string): string {
 }
 
 /**
+ * The comment a card gets when the planner declines after a person decided: nothing changes, by their decision.
+ * @param reason The planner's reason.
+ * @returns The comment.
+ */
+export function settledText(reason: string): string {
+  return `Nothing to change, as a person decided. ${sentence(reason)}`;
+}
+
+/**
+ * The question the planner asks a person before it plans, in its own words, cut to fit, then where to answer.
+ * @param question The planner's question.
+ * @returns The question, with where to answer, and its brief: the planner's own question when it fits.
+ */
+export function decisionQuestion(question: string): Asking {
+  const fallback =
+    'I need a person to decide before I plan this change; which option should I take?';
+  return { prompt: `${clip(question, 1600)} ${answerWhere}`, brief: ownBrief(question, fallback) };
+}
+
+/**
  * The comment a card gets when it asked only for a review of a pull request, and Edgar asked for that review on it.
  * @param link The pull request's link.
  * @returns The comment.

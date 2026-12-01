@@ -119,10 +119,11 @@ export async function implemented(
     return ok(new Jump('checked', { ...state, work, refusal, outputs: [] }));
   }
   const reason = named.replan;
-  const { input, project, others, plan, slot, asked, instructions } = state;
+  const { input, project, others, plan, slot, asked, instructions, decisions } = state;
   if (state.replan === null) {
     const replan = { reason, previous: plan.summary, slot, asked, instructions };
-    return ok(new Jump('plan', { input, project, others, reason: state.reason, replan }));
+    const kept = decisions === undefined ? {} : { decisions };
+    return ok(new Jump('plan', { input, project, others, reason: state.reason, replan, ...kept }));
   }
   const found = problem(errors, 'error_plan_rejected', { reason });
   return ok(await halted(ports, context, state, planRejectedText(reason), found));

@@ -40,6 +40,7 @@ import {
   ApproveAnswer,
   Asking,
   Bounced,
+  Deciding,
   Findings,
   Halt,
   Handed,
@@ -57,7 +58,7 @@ import {
 } from '../shared/state';
 import { verified } from './checks';
 import { implemented, proved, slotted } from './implement';
-import { analyzed, planned, seen } from './intake';
+import { analyzed, consulted, planned, seen } from './intake';
 import { bounced, judged, reviewed } from './review';
 import { Reply } from '../shared/reply';
 
@@ -99,7 +100,28 @@ function triageSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The steps from the card to the run's checkout: seen, triage, the question triage may ask a person first, the analysis a project may turn on, plan, slot.
+ * The wait for a person's decision the planner asked for, and the reading of it, which goes back to the planner.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function decisionSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    personWait('plan-ask', 1, Deciding, cardAnswers['plan-ask']),
+    defineLocalStep({
+      name: 'plan-answered',
+      stage: 1,
+      kind: 'local',
+      show: true,
+      jumps: ['plan'],
+      input: cardAnswers['plan-ask'],
+      output: Triaged,
+      run: (context, answer) => consulted(ports, context, answer),
+    }),
+  ];
+}
+
+/**
+ * The steps from the card to the run's checkout: seen, triage, the question triage may ask a person first, the decision the planner may ask a person for, the analysis a project may turn on, plan, slot.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -126,15 +148,16 @@ function changeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       output: z.union([Triaged, Halt]),
       run: (context, answer) => asked(ports, context, answer),
     }),
+    ...decisionSteps(ports),
     agentStep('analyze', 1, cardAgents.analyze, Triaged, analyzePrompt),
     carry('analyzed', 1, Triaged, (context, reply) => analyzed(ports, context, reply), ['analyze']),
     agentStep('plan', 1, cardAgents.plan, Triaged, planPrompt),
     carry(
       'planned',
       1,
-      z.union([Planned, Halt, Triaged]),
+      z.union([Planned, Halt, Triaged, Deciding]),
       (context, reply) => planned(ports, context, reply),
-      ['ended', 'plan'],
+      ['ended', 'plan', 'plan-ask'],
     ),
     idempotent(
       'slot',

@@ -1,5 +1,12 @@
 import { type StageCap } from '@edgar/engine';
-import { ApproveAnswer, AskAnswer, HoldAnswer, ParkAnswer, RetryAnswer } from '../shared/state';
+import {
+  ApproveAnswer,
+  AskAnswer,
+  DecideAnswer,
+  HoldAnswer,
+  ParkAnswer,
+  RetryAnswer,
+} from '../shared/state';
 
 /** The name card.to-pr runs under. */
 export const cardWorkflow = 'card.to-pr';
@@ -29,6 +36,7 @@ export const cardAgents = {
 /** The answer each person wait of card.to-pr reads, by wait step, so an answer is checked before it is kept. */
 export const cardAnswers = {
   ask: AskAnswer,
+  'plan-ask': DecideAnswer,
   blocked: RetryAnswer,
   park: ParkAnswer,
   hold: HoldAnswer,

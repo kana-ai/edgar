@@ -215,16 +215,28 @@ export const Analysis = z.strictObject({
 /** What the analyst found before the plan. */
 export type Analysis = z.infer<typeof Analysis>;
 
-/** After triage decided to work; `replan` is set when the implementer sent the plan back, which happens once; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage. */
+/** A decision a person made before the plan: the planner's question, and the person's answer in their words, the option's label first. */
+const Decision = z.strictObject({ question: z.string(), answer: z.string() });
+
+/** After triage decided to work; `replan` is set when the implementer sent the plan back, which happens once; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage; `decisions` are what people decided when the planner asked, oldest first, absent before the first. */
 export const Triaged = Seen.extend({
   reason: z.string(),
   replan: Replan.nullable(),
   analysis: Analysis.optional(),
   facts: z.array(FactRef).max(20).exactOptional(),
+  decisions: z.array(Decision).exactOptional(),
 });
 
 /** After triage asked a person first: its reason, which ends with the question. */
 export const Asking = Seen.extend({ question: z.string() });
+
+/** After the planner asked a person to decide before it plans: its question in its own words, and the options it offers. */
+export const Deciding = Triaged.extend({
+  question: z.strictObject({
+    text: z.string(),
+    options: z.array(z.strictObject({ optionId: z.string(), label: z.string() })),
+  }),
+});
 
 /** After the plan was saved and the input and configuration frozen. */
 export const Planned = Triaged.extend({
@@ -536,6 +548,12 @@ export const AskOption = z.enum(['work', 'stop']);
 
 /** What a person answers triage's question: work or stop with an optional instruction, or an instruction alone, which means work with it. */
 export const AskAnswer = z.union([picked(AskOption), instructed(AskOption.enum.work)]);
+
+/** What a person answers the planner's question: one of the options it offered, by id, with an optional instruction, or words alone. */
+export const DecideAnswer = z.union([
+  picked(z.string().min(1).max(40)),
+  z.strictObject({ text: instruction, by: answeredBy }),
+]);
 
 /** The options of the question after a review of a person's pull request: apply every finding, apply the ones named, or apply none. */
 export const ApplyOption = z.enum(['apply_all', 'apply', 'skip']);

@@ -107,6 +107,26 @@ describe('pageOf', () => {
     ]);
   });
 
+  test('a run a person decided needs no change reads stopped, never declined or failed, and says why', () => {
+    const failure = 'Nothing to change, as a person decided: the alert is dismissed.';
+    const page = pageOf(
+      {
+        ...parts,
+        detail: detail({ state: 'cancelled', failure, failureCode: 'error_flow_decided' }),
+        timeline: timeline('done'),
+      },
+      'UTC',
+    );
+    expect([page.status, page.steps['review']]).toMatchObject([
+      { state: 'cancelled' },
+      {
+        tile: { tone: 'wait' },
+        status: { state: 'cancelled' },
+        blocks: [{ kind: 'text', lead: 'Why it stopped:', text: failure }],
+      },
+    ]);
+  });
+
   test('a run declined early opens on the stage it stopped in and counts its stage there', () => {
     const page = pageOf(
       {

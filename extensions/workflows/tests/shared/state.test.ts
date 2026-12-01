@@ -54,6 +54,7 @@ describe('person answers', () => {
   test("every card.to-pr wait takes a comment's answer, which names who answered, and the web app's, which names nobody, and keeps who answered", () => {
     const options: Readonly<Record<string, string>> = {
       ask: 'work',
+      'plan-ask': 'wait-for-a-fix',
       blocked: 'stop',
       park: 'ship',
       hold: 'ship',

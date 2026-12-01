@@ -1,0 +1,3 @@
+### Fixed
+
+- When the planner of `card.to-pr` needs a person's decision, such as a trade-off or a risk only a person may accept, it now asks instead of declining the card. The question, with its options, shows on the run's page and in the chat notice for questions, and is posted on the card when the card's feed takes comments, so a card with no comments, such as a security alert, can still be answered. The person's choice and any words go back to the planner, which plans again with them. When the person decides to change nothing, the run ends with "Nothing to change, as a person decided" and shows as Stopped, not Declined. Before, the run ended Declined and the decision had no way back in. See [Workflows](docs/concepts/workflows.md).
