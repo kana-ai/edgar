@@ -24,7 +24,7 @@ function headline(card: NoticeCard | undefined, what: string): string {
 }
 
 /**
- * What a ready change is: its kind, its summary and where it came from, as `Bug-fix: summary (source)`, the source linked to the finding the card was filed for.
+ * What a ready change is: its kind, its summary and where it came from in plain words, as `Bug-fix: summary (source)`, as earlier versions wrote it.
  * @param notice The pulls ready notice.
  * @returns The words, escaped.
  */
@@ -33,7 +33,7 @@ function readyLine(notice: Extract<Announced, { readonly kind: 'pulls_ready' }>)
   const kind = notice.change === undefined ? '' : changeWords[notice.change];
   const said = escaped(notice.summary.trim());
   const what = kind !== '' && said !== '' ? `${kind}: ${said}` : kind || said;
-  return `${what}${where === '' ? '' : ` (${link(notice.card?.sourceUrl, where)})`}`.trim();
+  return `${what}${where === '' ? '' : ` (${where})`}`.trim();
 }
 
 /**
