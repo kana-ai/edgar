@@ -3,7 +3,9 @@ import {
   ok,
   problem,
   type NoticeDelivery,
+  type NoticePerson,
   type ProviderError,
+  type QuestionUpdate,
   type Result,
 } from '@edgar/core';
 import { z } from 'zod';
@@ -34,7 +36,58 @@ const Posted = z.object({
 });
 
 /**
- * Writes a notice's text, looking up the person it mentions, and at most the first twenty people of an ask; asking again of nobody Slack knows is a typed nothing to post, and a lookup that failed for now fails the post.
+ * Writes what became of a question, looking up the person asked again; asking again of nobody Slack knows is a typed nothing to post.
+ * @param update What became of the question.
+ * @param thread The thread it is said in, if known.
+ * @param people The mount's accounts.
+ * @param signal Cancels the lookup.
+ * @returns The text, `error_slack_nobody_to_ask`, or the failed lookup.
+ */
+async function updateOf(
+  update: QuestionUpdate,
+  thread: string | undefined,
+  people: Accounts,
+  signal: AbortSignal,
+): Promise<Result<string, ProviderError>> {
+  const email = update.kind === 'asked_again' ? update.by?.email : undefined;
+  const mention = await people.mention(email, signal);
+  if (!mention.ok) return mention;
+  const text = updateText(update, mention.value);
+  if (text !== undefined) return ok(text);
+  const found = problem(errors, 'error_slack_nobody_to_ask');
+  return err(notSent(found, { operation, target: thread, read: false }));
+}
+
+/**
+ * Writes an ask's text: one that asks again says so in one line naming whoever answered last, and a first ask names at most the first twenty people it is for, before the card.
+ * @param notice The ask.
+ * @param people The mount's accounts.
+ * @param signal Cancels the lookups.
+ * @returns The text, `error_slack_nobody_to_ask`, or the failed lookup.
+ */
+async function askOf(
+  notice: Extract<SlackNotice, { readonly kind: 'ask' }>,
+  people: Accounts,
+  signal: AbortSignal,
+): Promise<Result<string, ProviderError>> {
+  const { again, question, brief } = notice;
+  if (again !== undefined) {
+    const update: QuestionUpdate = { kind: 'asked_again', question, brief, by: again };
+    return updateOf(update, notice.thread, people, signal);
+  }
+  const asked = notice.people.slice(0, askPeopleLimit);
+  const emails = asked.map((person) => person.email);
+  const ids = await mentions(people, emails, signal);
+  if (!ids.ok) return ids;
+  const named = asked.map((person, index): readonly [NoticePerson, string | undefined] => [
+    person,
+    ids.value[index],
+  ]);
+  return ok(askText(notice.card, brief, question, named));
+}
+
+/**
+ * Writes a notice's text, looking up the person it mentions; asking again of nobody Slack knows is a typed nothing to post, and a lookup that failed for now fails the post.
  * @param notice The notice.
  * @param people The mount's accounts.
  * @param signal Cancels the lookup.
@@ -57,27 +110,10 @@ export async function textOf(
       return ok(questionText(notice.card, notice.brief, notice.reason));
     case 'ended':
       return ok(questionText(notice.card, notice.brief, notice.text));
-    case 'ask': {
-      const asked = notice.people.slice(0, askPeopleLimit);
-      const ids = await mentions(
-        people,
-        asked.map((person) => person.email),
-        signal,
-      );
-      if (!ids.ok) return ids;
-      const named = asked.map((person, index) => [person, ids.value[index]] as const);
-      return ok(askText(notice.card, notice.brief, notice.question, named));
-    }
-    case 'question_update': {
-      const update = notice.update;
-      const email = update.kind === 'asked_again' ? update.by?.email : undefined;
-      const mention = await people.mention(email, signal);
-      if (!mention.ok) return mention;
-      const text = updateText(update, mention.value);
-      if (text !== undefined) return ok(text);
-      const found = problem(errors, 'error_slack_nobody_to_ask');
-      return err(notSent(found, { operation, target: notice.thread, read: false }));
-    }
+    case 'ask':
+      return askOf(notice, people, signal);
+    case 'question_update':
+      return updateOf(notice.update, notice.thread, people, signal);
     default:
       notice satisfies never;
       throw new Error('unreachable');

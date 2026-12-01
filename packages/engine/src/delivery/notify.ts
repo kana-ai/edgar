@@ -36,7 +36,7 @@ export function extraNotifierSubscriber(mountId: string): string {
   return `${notifierSubscriber}:${mountId}`;
 }
 
-/** A notice as a run queues it; an update names its question by the question's dedupe key, and an ask the question it follows, since only the question's post learns the thread. */
+/** A notice as a run queues it; an update names its question by the question's dedupe key, and an ask the question it follows, since only the question's post learns the thread. A held update is a question asked again that the ask of its wait says, so it is never posted on its own. */
 export type QueuedNotice =
   | Extract<
       Notice,
@@ -49,6 +49,7 @@ export type QueuedNotice =
       readonly question: string;
       readonly update: QuestionUpdate;
       readonly context?: NoticeContext;
+      readonly held?: true;
     }
   | (Omit<Extract<Notice, { readonly kind: 'ask' }>, 'thread'> & { readonly follows: string });
 
@@ -146,6 +147,7 @@ const queuedNotice: z.ZodType<QueuedNotice> = z.discriminatedUnion('kind', [
     question: z.string(),
     update,
     context,
+    held: z.literal(true).exactOptional(),
   }),
   z.strictObject({
     kind: z.literal('ask'),
@@ -160,6 +162,7 @@ const queuedNotice: z.ZodType<QueuedNotice> = z.discriminatedUnion('kind', [
       recommended: z.string().optional().transform(same),
     }),
     people: z.array(person),
+    again: person.optional().transform(same),
     context,
   }),
   z.strictObject({
@@ -284,7 +287,7 @@ async function lastAnswerer(
 }
 
 /**
- * Queues a run's question: into its thread, naming whoever answered there last, once a person answered in it, as earlier versions did, so the people who know the card hear it; posted on its own otherwise.
+ * Queues a run's question: once a person answered in its thread, as an update held for the ask of its wait, which asks again there in one message, naming whoever answered last, as earlier versions did, so the people who know the card hear it; posted on its own otherwise.
  * @param open The caller's transaction.
  * @param queued The run, the question's dedupe key and the question.
  * @returns Once the question is queued.
@@ -309,6 +312,7 @@ export async function enqueueQuestion(
         brief: queued.notice.brief,
         by,
       },
+      held: true,
       ...(context === undefined ? {} : { context }),
     },
   });
@@ -317,7 +321,31 @@ export async function enqueueQuestion(
 const recorded = z.array(z.object({ optionId: z.string(), label: z.string() }));
 
 /**
- * Queues the ask of a person wait in the transaction that parks the run on it, so its answers name the wait step; it follows the run's latest question notice, and a wait with no question recorded, or no question notice, queues none.
+ * Reads the question a run asked last, when it was held to be asked again in its thread.
+ * @param open The caller's transaction.
+ * @param run The run.
+ * @returns The asked-again update, with its brief and whoever answered last, or undefined when the run's latest question was posted on its own.
+ */
+async function heldAgain(
+  open: DatabaseTransaction,
+  run: RunId,
+): Promise<Extract<QuestionUpdate, { readonly kind: 'asked_again' }> | undefined> {
+  const latest = await open
+    .selectFrom('outbox')
+    .select('payload')
+    .where('subscriber', '=', notifierSubscriber)
+    .where('run_id', '=', run)
+    .where(sql<boolean>`(payload->>'kind' = 'question' or payload->>'held' = 'true')`)
+    .orderBy('created_at', 'desc')
+    .orderBy('id', 'desc')
+    .executeTakeFirst();
+  const read = queuedNotice.safeParse(latest?.payload);
+  if (!read.success || read.data.kind !== 'question_update') return undefined;
+  return read.data.update.kind === 'asked_again' ? read.data.update : undefined;
+}
+
+/**
+ * Queues the ask of a person wait in the transaction that parks the run on it, so its answers name the wait step; it follows the run's latest question notice, asks again, with the held update's brief and whoever answered last, when the run's latest question was held for it, and a wait with no question recorded, or no question notice, queues none.
  * shortcut: the ask names nobody to tag, since a run does not record who may answer; name them once it does.
  * @param open The caller's transaction.
  * @param run The run.
@@ -356,6 +384,7 @@ export async function enqueueAsk(
     recommended: asked.recommendation ?? undefined,
   } as const;
   const { card } = question.data;
+  const again = await heldAgain(open, run);
   await enqueueNotice(open, {
     runId: run,
     dedupeKey: `${run}:ask:${wait.id}`,
@@ -364,9 +393,10 @@ export async function enqueueAsk(
       follows: posted.dedupe_key,
       card,
       question: asked.prompt,
-      brief: question.data.brief,
+      brief: again === undefined ? question.data.brief : again.brief,
       ask,
       people: [],
+      ...(again?.by === undefined ? {} : { again: again.by }),
     },
   });
 }
@@ -532,7 +562,7 @@ export async function deliveryFrom(
 }
 
 /**
- * Delivers one notice once: with no notifier it is skipped; a first notifier's row is first copied to every other notifier mount, on each attempt, so its failure never stops theirs; a retried row first asks the notifier whether its operation id was already posted, so a crash between the post and the settle never posts twice.
+ * Delivers one notice once: with no notifier it is skipped; a held update is never posted, as the ask after it says it, and settles in its question's thread; a first notifier's row is first copied to every other notifier mount, on each attempt, so its failure never stops theirs; a retried row first asks the notifier whether its operation id was already posted, so a crash between the post and the settle never posts twice.
  * @param database The typed database.
  * @param notifier The notifier extension of the row's mount, or undefined when none is mounted.
  * @param message The claimed outbox message, whose id is the operation id.
@@ -557,6 +587,9 @@ export async function deliverNotice(
   const built = await deliveryFrom(database, message, queued.data, runPage);
   if (!built.ok) return built;
   const delivery = built.value;
+  const { notice } = delivery;
+  const held = queued.data.kind === 'question_update' && queued.data.held === true;
+  if (held && notice.kind === 'question_update') return ok({ thread: notice.thread });
   if (message.attempts > 1) {
     const found = await notifier.find(delivery, signal);
     if (!found.ok) return found;

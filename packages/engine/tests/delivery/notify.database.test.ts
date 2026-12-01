@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
   ok,
   problem,
+  type ChatAsk,
   type Notifier,
   type Notice,
   type NoticeDelivery,
   type NoticePull,
   type ProviderError,
+  stepId,
   type RunId,
 } from '@edgar/core';
 import { jsonb, transaction } from '@edgar/database';
@@ -15,6 +17,7 @@ import { drain } from '../../src/delivery/drain';
 import { outwardRedactor } from '../../src/delivery/owe';
 import {
   deliverNotice,
+  enqueueAsk,
   enqueueHealth,
   enqueueNotice,
   enqueueQuestion,
@@ -577,12 +580,20 @@ describe('a question asked again', () => {
     kind: 'question',
     card: { id: 'card-1', url: undefined, title: 'Fix the login', source: undefined },
     question: 'Should the new sessions expire?',
+    brief: 'Should the new sessions expire after a day?',
+  };
+  const wait = { id: stepId.parse('00000000-0000-4000-8000-000000000002'), name: 'approve' };
+  const ask: ChatAsk = {
+    kind: 'question',
+    questionId: wait.id,
+    options: [{ id: 'stop', label: 'Stop' }],
+    recommended: undefined,
   };
 
   /**
-   * Queues a second question for a run that already posted its first, after the answers given.
+   * Queues a second question and its wait's ask for a run that already posted its first, after the answers given.
    * @param answers The answers the first question's thread heard.
-   * @returns What the notifier posted.
+   * @returns What the notifier posted after the first question and its answers.
    */
   async function askAgainAfter(answers: readonly (typeof lena)[]) {
     const run = await queue([['question-1', question]]);
@@ -599,24 +610,52 @@ describe('a question asked again', () => {
             update: { kind: 'answered', by },
           },
         });
+      await open
+        .insertInto('questions')
+        .values({
+          run_id: run,
+          wait_step: wait.name,
+          prompt: again.question,
+          options: jsonb([{ optionId: 'stop', label: 'Stop' }]),
+        })
+        .execute();
       await enqueueQuestion(open, { runId: run, dedupeKey: 'question-2', notice: again });
+      await enqueueAsk(open, run, wait);
       return ok(undefined);
     });
     await drainNotices(fake.notifier);
-    return fake.posts.map((post) => post.notice);
+    return fake.posts.slice(1 + answers.length).map((post) => post.notice);
   }
 
-  test('goes into the thread of the first, naming whoever answered last', async () => {
+  test('is one ask in the thread of the first, with its own brief, naming whoever answered last, and no second card', async () => {
     const posts = await askAgainAfter([{ name: 'Sam', email: 'sam@example.com' }, lena]);
-    expect(posts.at(-1)).toEqual({
-      kind: 'question_update',
-      thread: 'thread-1',
-      update: { kind: 'asked_again', question: 'Should the new sessions expire?', by: lena },
-    });
+    expect(posts).toEqual([
+      {
+        kind: 'ask',
+        card: again.card,
+        question: again.question,
+        brief: again.brief,
+        ask,
+        people: [],
+        again: lena,
+        thread: 'thread-1',
+      },
+    ]);
   });
 
-  test('is posted on its own while nobody answered in the thread', async () => {
+  test('is posted on its own, with its ask in its thread, while nobody answered in the thread', async () => {
     const posts = await askAgainAfter([]);
-    expect(posts.at(-1)).toEqual(again);
+    expect(posts).toEqual([
+      again,
+      {
+        kind: 'ask',
+        card: again.card,
+        question: again.question,
+        brief: again.brief,
+        ask,
+        people: [],
+        thread: 'thread-2',
+      },
+    ]);
   });
 });
