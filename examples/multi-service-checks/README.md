@@ -48,5 +48,5 @@ The `card.to-pr` workflow that runs these checks runs only on a worker with agen
 
 ## Read more
 
-- [Configuration: checks](../../docs/reference/configuration.md#checks)
+- [Configuration: checks](../../docs/reference/configuration.md#checks-1)
 - [Workflows](../../docs/concepts/workflows.md)

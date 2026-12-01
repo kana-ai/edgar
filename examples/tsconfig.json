@@ -12,6 +12,7 @@
       "@edgar/extension-claude-sdk": ["../extensions/claude-sdk/src/index.ts"],
       "@edgar/extension-codex": ["../extensions/codex/src/index.ts"],
       "@edgar/extension-google-iap": ["../extensions/google-iap/src/index.ts"],
+      "@edgar/extension-docker": ["../extensions/docker/src/index.ts"],
       "zod": ["../packages/core/node_modules/zod"]
     }
   },

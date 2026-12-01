@@ -14,6 +14,8 @@ There is no upgrade command yet. Today you upgrade a running EDGAR by hand, from
    bun install --frozen-lockfile
    ```
 
+   From a release, download the new tarball, check it against `SHA256SUMS`, and unpack it into a new folder. Point the units at the new folder in step 7, and keep the old one until the upgrade is done, to roll back.
+
 4. **Check the workspace** against the new code:
 
    ```bash
@@ -23,7 +25,7 @@ There is no upgrade command yet. Today you upgrade a running EDGAR by hand, from
    Fix every failure before you go on. A new version can add a required setting or variable.
 
 5. **Set a new release name.** Change `EDGAR_RELEASE` in both units. Each run records the release that started it.
-6. **Hold claims, and wait until no run is claimed or running.** With `EDGAR_SOCKET` set to the server's socket, as an Admin:
+6. **Hold claims, and wait until no run is claimed or running.** As an Admin, with `EDGAR_URL` set, or on the server with `EDGAR_SOCKET` set to the socket of `edgard serve`, which acts as the local service account:
 
    ```bash
    bun run edgar claims hold --reason "Upgrading"

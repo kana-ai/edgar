@@ -77,6 +77,13 @@ describe('startTunnel', () => {
     expect(text).toBe(`${established}hello`);
   });
 
+  test('tunnels to the registry Yarn 2 and later use by default', async () => {
+    const text = await talk(0, [connect('registry.yarnpkg.com:443'), 'yarn'], (seen) =>
+      seen.endsWith('yarn'),
+    );
+    expect(text).toBe(`${established}yarn`);
+  });
+
   test('refuses another host, another port and plain HTTP with a catalog code', async () => {
     expect([
       await refusal(0, 'CONNECT example.com:443 HTTP/1.1'),

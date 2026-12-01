@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import type { Notice, NoticePull } from '@edgar/core';
-import { mailOf } from '../../src/format/message';
+import { answerWhere, type Notice, type NoticePull } from '@edgar/core';
+import { mailAnswer, mailOf } from '../../src/format/message';
 
 const card = {
   id: 'ENG-1',
@@ -45,6 +45,33 @@ describe('mailOf', () => {
     );
     expect(mail.html).toContain(`<li><a href="${pull.url}">acme/web#13: Stop the crash</a></li>`);
   });
+
+  test.each(['question', 'ask'] as const)(
+    'a %s mail says a reply to it is not read, in place of where to answer',
+    (kind) => {
+      const question = `Keep the old sessions? ${answerWhere}`;
+      const notice: Notice =
+        kind === 'question'
+          ? { kind, card, question }
+          : {
+              kind,
+              card,
+              question,
+              ask: {
+                kind: 'question',
+                questionId: 'q-1',
+                options: [{ id: 'a', label: 'Left' }],
+                recommended: 'a',
+              },
+              people: [],
+              thread: undefined,
+            };
+      const mail = mailOf(notice);
+      expect(mail.text).not.toContain(answerWhere);
+      expect(mail.text).toContain('Keep the old sessions?');
+      expect(mail.text).toContain(mailAnswer);
+    },
+  );
 
   test.each(['pulls_ready', 'review_done'] as const)(
     'says on whose behalf %s was done, by name, never by address',

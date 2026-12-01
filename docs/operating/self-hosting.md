@@ -19,11 +19,12 @@ There is no installer yet. Each step below is done by hand.
 ## 1. The machine
 
 - A recent Linux with systemd and cgroup v2, `sudo`, `setfacl` and `flock`.
-- Bun 1.4.5 and Git.
+- Bun 1.4.5 and Git, or a [release](../get-started/install.md#from-a-release), whose binaries need no Bun.
+- Node.js 24.11 or later, below 25, if you run the web console.
 - Docker, if you run the database from `compose.yaml`.
 - The coding-agent command line your agents use (`claude` or `codex`), in a folder on `EDGAR_SESSION_PATH` (by default `/usr/local/bin:/usr/bin:/bin`).
 
-Make a service user, here `edgar`, with a home folder. Clone EDGAR into a folder it owns, and run `bun install --frozen-lockfile`.
+Make a service user, here `edgar`, with a home folder. Clone EDGAR into a folder it owns, and run `bun install --frozen-lockfile`. From a release, unpack it instead, and use `bin/edgard serve` and `bin/edgard work` as the units' `ExecStart`, and the files in its `host/` folder where this page names `packages/runtime/host/`. A release finds `edgar` beside `edgard`, so it needs no `EDGAR_CLI`.
 
 ## 2. The database
 
@@ -165,7 +166,11 @@ Skip this section unless a project has [`[stack]`](../reference/configuration.md
      dockerd-rootless-setuptool.sh install --skip-iptables
    ```
 
-   The daemon listens on `/run/user/<uid>/docker.sock`, owned by the stack user. The helper sets `DOCKER_HOST` to that socket itself and never reads it from anywhere else. A port a stack publishes on `127.0.0.1` is opened on the host's loopback by rootlesskit, so checks and sessions reach it there. The stack user must be able to read the workspace's project folders and the runs' checkouts, for example as a member of the service user's group.
+   The daemon listens on `/run/user/<uid>/docker.sock`, owned by the stack user. The helper sets `DOCKER_HOST` to that socket itself and never reads it from anywhere else. A port a stack publishes on `127.0.0.1` is opened on the host's loopback by rootlesskit, so checks and sessions reach it there. The stack user must be able to read the workspace's project folders and the runs' checkouts. Membership of the service user's group is enough for the project folders, which only the helper reads on the host. It is not enough for the checkouts: a stack's containers mount the run's checkout, and rootless Docker keeps only the stack user's own uid inside a container and drops its groups, so the app would see its own files as permission denied and never turn healthy. Give the stack user itself a default ACL entry on `SLOT_ROOT`, so each new run's checkout is readable to it:
+
+   ```bash
+   sudo setfacl -d -m u:edgar-stack:rX /var/lib/edgar/slots
+   ```
 
 2. **Install the stack helper** next to the launcher. The sudo rule installed above already allows it, as `edgar-stack` only:
 
@@ -246,7 +251,7 @@ Nobody installs anything on the host per project. With `EDGAR_CACHE_ROOT` set, e
 
 1. **Tools.** `edgard` reads what the repository pins: `mise.toml`, `.tool-versions`, the `go` and `toolchain` lines of each `go.mod`, `.nvmrc` or `.node-version`, the node engine and `packageManager` of `package.json`, `rust-toolchain` or `rust-toolchain.toml`, and `.python-version`. It also reads the project's `[[checks]]` and `[[setup]]` commands, word by word, without running them, and takes the program each simple command starts, such as `actionlint` in `actionlint -color`. Every pinned tool, and every such program that is not on `EDGAR_SESSION_PATH` or in the checkout's `node_modules/.bin`, is installed with [mise](https://mise.jdx.dev): at the pinned version, or at the latest one for a program a command names. A program installs under its own name, so a check that runs `actionlint` gets the `actionlint` tool; `gofmt`, `npm`, `npx`, `pip`, `cargo` and a few others come with `go`, `node`, `python` and `rust`. mise installs only from the aqua registry, whose downloads it checks against the registry's checksums, and its own core tools such as `go`, `node` and `python`; every backend that would run a package manager or a plugin's scripts on the host is off, and mise reads no configuration file of the host or the repository. Each version is installed once per host, into `<EDGAR_CACHE_ROOT>/mise`, and its programs are linked first on the checkout's `PATH`. `edgard` downloads the mise release it pins into the same folder the first time it needs it, and checks its SHA-256 before it runs it. What was installed, with the version asked for, the version picked and what asked for it, is written to `toolchains.json` in the run's folder, and a tool that could not be installed is listed there with `error_toolchain_not_installed` or `error_toolchain_installer_unavailable` and how to fix it. The run goes on; the check that needs the tool then fails and says what is missing.
 2. **Go modules.** `edgard` runs `go mod download` with the installed Go for every Go module in the checkout, into `<EDGAR_CACHE_ROOT>/go/mod`. A fetch still running after 10 minutes is killed and logged as `go modules not fetched`, and the run goes on. Sessions and checks then read only that cache. A private module cannot come from the Go proxy, so EDGAR fetches it from the workspace's own mirror when it can: a workspace mirror stands in for a private module of the same repository name. A required module whose last path element is the whole name of exactly one repository of the workspace's projects, such as `github.com/acme/billing-go` for a project repository `https://github.com/acme/billing-go` or a copy of it, is fetched from that repository's mirror on the host, with no token and no network. Other modules come from the Go proxy as before. EDGAR fetches that mirror first, and clones it when no run has used its repository yet.
-3. **Setup steps.** Then each `[[setup]]` step of the project runs in a session unit, with the checkout read-only and `EDGAR_PROJECT_CACHE`, `<EDGAR_CACHE_ROOT>/projects/<project>`, writable. Cargo, pip and npm reach their registries through the registry tunnel. See [Configuration](../reference/configuration.md#setup).
+3. **Setup steps.** Then each `[[setup]]` step of the project runs in a session unit, with the checkout read-only and `EDGAR_PROJECT_CACHE`, `<EDGAR_CACHE_ROOT>/projects/<project>`, writable. Cargo, pip, npm and Yarn reach their registries through the registry tunnel. See [Configuration](../reference/configuration.md#setup).
 
 The host needs the compilers the setup steps call, such as `cargo` and a C compiler, on `EDGAR_SESSION_PATH`, once for all projects.
 
@@ -381,7 +386,7 @@ curl -s https://edgar.example.com/health
 
 ## 7. The web console
 
-The console in `apps/web` is optional. It reads `EDGAR_API_ORIGIN` (where `edgard serve` listens) and `EDGAR_TIME_ZONE`, and forwards only the IAP header to the API. Give `edgard work` the same `EDGAR_TIME_ZONE`, since reminders keep their quiet hours in it. Build and run it as a Next.js app under the service user, behind the same proxy.
+The console in `apps/web` is optional. It reads `EDGAR_API_ORIGIN` (where `edgard serve` listens) and `EDGAR_TIME_ZONE`, and forwards only the IAP header to the API. Give `edgard work` the same `EDGAR_TIME_ZONE`, since reminders keep their quiet hours in it. Run it under the service user, behind the same proxy. From a clone, build it with `bun run --cwd apps/web build` and start it with `bun run --cwd apps/web start`. From a release, run `node web/apps/web/server.js`; set `PORT` and `HOSTNAME` for where it listens.
 
 Its sidebar holds Home, Runs, Releases and Chat, then Agents, Integrations, Usage and Settings. Agents, Integrations and Usage show only to a workspace Admin; anyone else who opens them is told only an Admin sees them. In Integrations, an extension that feeds work opens its own page: what it brought in over the last 7 days, what came of each item, and a switch that pauses it with an optional reason. A paused feeder says who paused it, when and why. Under them, Projects lists the projects you can see; its heading shows or hides them, and the console remembers your choice. A long project list scrolls on its own, so your account stays at the foot of the sidebar. The account row opens a menu with Settings (⌘,), the appearance and Sign out. Releases shows a project's release notes: each commit seen running in an environment, with the cards it shipped, breaking changes first.
 

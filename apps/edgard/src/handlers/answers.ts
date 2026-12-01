@@ -2,11 +2,12 @@ import { cardAnswers } from '@edgar/extension-workflows';
 import type { OpenQuestion } from '@edgar/contracts';
 import { err, ok, problem, runId, type Problem, type Result } from '@edgar/core';
 import { read, type DatabaseTransaction, type JsonValue } from '@edgar/database';
-import { sendSignal } from '@edgar/engine';
+import { budgetSignal, sendSignal } from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '../error';
 import type { Handler } from '../http/pipeline';
 import { act, type ActionDependencies } from './actions';
+import { budgetAnswer, budgetQuestion } from './budget';
 import { openQuestion } from './runs';
 
 /**
@@ -88,7 +89,46 @@ function answerOf(
 }
 
 /**
- * Builds the answer handler. A question is the step a run waits on a person at, so its id is that step's id; the answer is a signal on the run's wait signal, kept once per question, carrying `{answer: optionId}`, `{text}` or both; an option the question does not offer, or an answer the waiting step cannot read, is refused before anything is kept. A question of a hidden run is not found.
+ * Picks the signal an answer sends: a budget question's answer becomes the decision the budget gate reads, kept once per budget stop; any other answer goes as it is.
+ * @param open The transaction.
+ * @param id The run.
+ * @param name The signal the run waits on.
+ * @param optionId The chosen option, if any.
+ * @param plain The payload and dedupe key of any other answer.
+ * @returns The payload and dedupe key, or error_answer_unreadable for a budget answer that is neither continue nor stop.
+ */
+async function signalOf(
+  open: DatabaseTransaction,
+  id: string,
+  name: string,
+  optionId: string | undefined,
+  plain: { readonly payload: JsonValue; readonly dedupeKey: string },
+): Promise<Result<{ readonly payload: JsonValue; readonly dedupeKey: string }, Problem>> {
+  if (name !== budgetSignal) return ok(plain);
+  const asked = await budgetQuestion(open, id);
+  if (!asked.ok) return asked;
+  return asked.value === undefined ? ok(plain) : budgetAnswer(asked.value, optionId);
+}
+
+/**
+ * Reads the step a question names, with its run and the run's workflow.
+ * @param dependencies The database.
+ * @param questionId The question, the id of the step that asks it.
+ * @returns The step, undefined when there is none, or the database failure.
+ */
+async function questionStep(dependencies: ActionDependencies, questionId: string) {
+  return read(dependencies.database, (reader) =>
+    reader
+      .selectFrom('steps')
+      .innerJoin('runs', 'runs.id', 'steps.run_id')
+      .select(['steps.run_id', 'steps.name', 'runs.workflow'])
+      .where('steps.id', '=', questionId)
+      .executeTakeFirst(),
+  );
+}
+
+/**
+ * Builds the answer handler. A question is the step a run waits on a person at, so its id is that step's id; the answer is a signal on the run's wait signal, kept once per question, carrying `{answer: optionId}`, `{text}` or both, or for a budget question the decision to continue with more money or stop; an option the question does not offer, or an answer the waiting step cannot read, is refused before anything is kept. A question of a hidden run is not found.
  * @param dependencies The database and release.
  * @returns The handler.
  */
@@ -97,14 +137,7 @@ export function createQuestionsAnswer(
 ): Handler<'questionsAnswer'> {
   return async (input, context) => {
     const { questionId } = input;
-    const step = await read(dependencies.database, (reader) =>
-      reader
-        .selectFrom('steps')
-        .innerJoin('runs', 'runs.id', 'steps.run_id')
-        .select(['steps.run_id', 'steps.name', 'runs.workflow'])
-        .where('steps.id', '=', questionId)
-        .executeTakeFirst(),
-    );
+    const step = await questionStep(dependencies, questionId);
     if (!step.ok) return step;
     const missing = problem(errors, 'error_question_not_found', { question: questionId });
     if (step.value === undefined) return err(missing);
@@ -127,11 +160,15 @@ export function createQuestionsAnswer(
         const asked = question.value?.questionId === questionId ? question.value : undefined;
         const readable = readableAnswer(questionId, asked, schema, input.optionId, payload);
         if (!readable.ok) return readable;
+        const signal = await signalOf(open, id, name.value, input.optionId, {
+          payload,
+          dedupeKey: `question:${questionId}`,
+        });
+        if (!signal.ok) return signal;
         const sent = await sendSignal(open, {
           runId: id,
           name: name.value,
-          dedupeKey: `question:${questionId}`,
-          payload,
+          ...signal.value,
           sender: { kind: 'member', id: context.scope.key },
           release: dependencies.release,
           answeredBy: context.scope.email,
