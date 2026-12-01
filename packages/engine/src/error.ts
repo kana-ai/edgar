@@ -264,7 +264,7 @@ export const errors = {
   },
   error_run_budget_spent: {
     kind: 'rejected',
-    description: 'The run has spent its budget of #{cap} micro-dollars.',
+    description: 'The run has spent its budget.',
     fix: 'Raise the run budget, or cancel the run.',
   },
   error_agent_ended: {

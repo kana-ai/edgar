@@ -2,6 +2,8 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
 import { eventTypes, runMoves, runStatuses } from '../../tables';
 import { freshDatabase, runStatement } from '../../src/harness';
+import * as costlessFailures from '../../migrations/0043_costless_failures';
+import { openMigrationDatabase } from '../../src/migrate/run';
 import { jsonb } from '../../src/postgres/pool';
 
 const fresh = await freshDatabase();
@@ -322,5 +324,71 @@ describe('the engine tables', () => {
 
   test('let the application role append an event', async () => {
     expect((await runStatement(database, event(2000, 'run_claimed'), 'application')).ok).toBe(true);
+  });
+});
+
+describe('0043_costless_failures', () => {
+  test('rewrites a run and a step stopped by their money cap to name no figure, and leaves other failures alone', async () => {
+    const failed = (message: string, code: string) =>
+      jsonb({ code, kind: 'rejected', message, fix: 'Raise the run budget, or cancel the run.' });
+    const capped = failed(
+      'The run has spent its budget of 5000000 micro-dollars.',
+      'error_run_budget_spent',
+    );
+    const other = failed('The run passed its deadline.', 'error_run_deadline_passed');
+    const rows = await database
+      .insertInto('runs')
+      .values(
+        [capped, other].map((failure, index) => ({
+          project_id: project.id,
+          workflow: 'card-to-pr',
+          workflow_fingerprint: 'f',
+          release: 'r1',
+          trigger_key: `capped-${index}`,
+          title: 'A capped run',
+          budget_micro_usd: 5_000_000,
+          deadline_at: new Date(Date.now() + 3_600_000),
+          settings: jsonb({}),
+          input: jsonb({}),
+          status: 'failed' as const,
+          failure,
+          finished_at: new Date(),
+        })),
+      )
+      .returning('id')
+      .execute();
+    const runIds = rows.map((row) => row.id);
+    await database
+      .insertInto('steps')
+      .values({
+        run_id: runIds[0] ?? '',
+        name: 'implement',
+        seq: 1,
+        stage: 1,
+        kind: 'agent',
+        display: 'hidden',
+        max_attempts: 1,
+        status: 'failed',
+        failure: capped,
+        finished_at: new Date(),
+      })
+      .execute();
+    await using migration = openMigrationDatabase(fresh.url);
+    await costlessFailures.up(migration);
+    const runs = await database
+      .selectFrom('runs')
+      .select(sql<string>`failure->>'message'`.as('message'))
+      .where('id', 'in', runIds)
+      .orderBy('trigger_key')
+      .execute();
+    const steps = await database
+      .selectFrom('steps')
+      .select(sql<string>`failure->>'message'`.as('message'))
+      .where('run_id', 'in', runIds)
+      .execute();
+    expect([runs.map((row) => row.message), steps.map((row) => row.message)]).toEqual([
+      ['The run has spent its budget.', 'The run passed its deadline.'],
+      ['The run has spent its budget.'],
+    ]);
   });
 });

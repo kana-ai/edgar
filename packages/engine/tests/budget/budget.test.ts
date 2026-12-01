@@ -10,7 +10,7 @@ describe('canStart', () => {
     const cap = microUsd.parse(5_000_000);
     expect(canStart({ cap, spent: cap, deadline: later }, now)).toMatchObject({
       ok: false,
-      error: { code: 'error_run_budget_spent' },
+      error: { code: 'error_run_budget_spent', message: 'The run has spent its budget.' },
     });
     expect(canStart({ cap, spent: microUsd.parse(4_999_999), deadline: later }, now)).toEqual(
       ok({ remaining: microUsd.parse(1) }),

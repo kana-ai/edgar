@@ -132,7 +132,7 @@ export async function budgetGate(
         open,
         execution,
         { id: row.id, from: live(row.status) },
-        problem(errors, 'error_run_budget_spent', { cap: money.cap }),
+        problem(errors, 'error_run_budget_spent'),
       ),
     );
   if (kept !== undefined && answer?.success === true && answer.data.decision === 'continue') {
