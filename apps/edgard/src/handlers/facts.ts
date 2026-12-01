@@ -174,23 +174,45 @@ async function spendPart(database: Database, visible: Visible, now: Date) {
   return ok(part(heading, lines, 'No spend in the last 7 days.', sizes.spend));
 }
 
+/** What the facts say of spend to an asker who may not see costs. */
+const hiddenSpend = 'Spend is shown only to Admins.';
+
 /**
- * Builds the facts of a workspace question from Edgar's records, only of the projects the asker sees: the runs going now, the last failed runs with their reason, and the spend by project.
+ * Says what a run spent against its cap; an asker who may not see costs learns only whether it reached the cap.
+ * @param run What the run spent and its cap, in micro-dollars.
+ * @param costs Whether the asker may see costs.
+ * @returns The sentence.
+ */
+export function spendLine(
+  run: { readonly spent_micro_usd: number; readonly budget_micro_usd: number },
+  costs: boolean,
+): string {
+  if (costs)
+    return `Spent ${dollars(run.spent_micro_usd)} of its ${dollars(run.budget_micro_usd)} cap.`;
+  return run.spent_micro_usd >= run.budget_micro_usd
+    ? 'It reached its spending cap.'
+    : 'It has not reached its spending cap.';
+}
+
+/**
+ * Builds the facts of a workspace question from Edgar's records, only of the projects the asker sees: the runs going now, the last failed runs with their reason, and the spend by project when the asker may see costs.
  * @param database The typed database.
  * @param visible The projects the asker sees.
  * @param now The time the facts are read at.
+ * @param costs Whether the asker may see costs.
  * @returns The facts as plain text, at most 5,000 characters, or the database failure.
  */
 export async function workspaceFacts(
   database: Database,
   visible: Visible,
   now: Date,
+  costs: boolean,
 ): Promise<Result<string, DatabaseFailure>> {
   if (visible.size === 0) return ok('You see no project, so Edgar has no records to show.');
   const [going, failed, spend] = await Promise.all([
     goingPart(database, visible),
     failedPart(database, visible),
-    spendPart(database, visible, now),
+    costs ? spendPart(database, visible, now) : ok(hiddenSpend),
   ]);
   if (!going.ok) return going;
   if (!failed.ok) return failed;
@@ -229,11 +251,13 @@ async function runRows(database: Database, runId: string) {
  * Builds the facts of a run thread from Edgar's records: the run's title, ticket, state, spend, failure reason and steps; the caller checked the asker sees the run.
  * @param database The typed database.
  * @param runId The run.
+ * @param costs Whether the asker may see costs.
  * @returns The facts as plain text, at most 5,000 characters, empty for a run that is gone, or the database failure.
  */
 export async function runFacts(
   database: Database,
   runId: string,
+  costs: boolean,
 ): Promise<Result<string, DatabaseFailure>> {
   const found = await runRows(database, runId);
   if (!found.ok) return found;
@@ -243,7 +267,7 @@ export async function runFacts(
   const ticket = run.ticket === null ? '' : `${run.ticket.slice(0, 40)} `;
   const lines = [
     `Run ${runId} in ${run.slug}: ${ticket}"${run.title.slice(0, 200)}", ${run.status}.`,
-    `Spent ${dollars(run.spent_micro_usd)} of its ${dollars(run.budget_micro_usd)} cap.`,
+    spendLine(run, costs),
     ...(failure === null ? [] : [`Failure: ${failure.slice(0, 1000)}`]),
     ...(steps.length === 0
       ? ['No step has started.']

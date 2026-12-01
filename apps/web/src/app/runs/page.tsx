@@ -36,6 +36,7 @@ export default async function Page(props: {
       {...runs}
       address={address}
       waitingCount={shell.value.waitingCount}
+      costs={shell.value.admin}
       viewer={shell.value.viewer}
     />
   );

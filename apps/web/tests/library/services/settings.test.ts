@@ -449,19 +449,22 @@ const credential = (overrides: Partial<CredentialRow> = {}): CredentialRow => ({
 const now = new Date('2026-11-28T10:00:00Z');
 
 describe('keysOf', () => {
-  test('marks your own keys, shows clocks in the zone, and leaves a retired key out', () => {
+  test('keeps only your own keys, even for an Admin, shows clocks in the zone, and leaves a retired key out', () => {
     const keys = keysOf(
       [
         credential(),
         credential({
           credentialId: '00000000-0000-4000-8000-0000000000c2',
-          owner: 'Sam@Example.com',
           provider: 'openai',
           state: 'limited',
           limitedUntil: '2026-11-28T16:00:00.000Z',
           lastCheckedAt: null,
         }),
         credential({ credentialId: '00000000-0000-4000-8000-0000000000c3', state: 'retired' }),
+        credential({
+          credentialId: '00000000-0000-4000-8000-0000000000c4',
+          owner: 'Sam@Example.com',
+        }),
       ],
       'ADA@example.com',
       now,
@@ -472,8 +475,6 @@ describe('keysOf', () => {
         id: '00000000-0000-4000-8000-0000000000c1',
         provider: 'anthropic',
         kind: 'api_key',
-        owner: 'ada@example.com',
-        mine: true,
         state: 'active',
         checked: '09:02',
       },
@@ -481,8 +482,6 @@ describe('keysOf', () => {
         id: '00000000-0000-4000-8000-0000000000c2',
         provider: 'openai',
         kind: 'api_key',
-        owner: 'Sam@Example.com',
-        mine: false,
         state: 'limited',
         limitedUntil: '16:00',
       },
@@ -522,15 +521,29 @@ describe('loadSettings', () => {
       return refused;
     };
 
-  test('gives an admin every backed page with the keys of every member', async () => {
+  test('gives an admin every backed page with only their own keys', async () => {
     const { client } = routedClient(
-      answer(accepted(settings), accepted({ credentials: [credential()] })),
+      answer(
+        accepted(settings),
+        accepted({
+          credentials: [
+            credential(),
+            credential({
+              credentialId: '00000000-0000-4000-8000-0000000000c4',
+              owner: 'sam@example.com',
+            }),
+          ],
+        }),
+      ),
     );
     const load = await loadSettings(client, 'ada@example.com', 'admin', now, 'UTC');
     expect(load).toMatchObject({
       kind: 'loaded',
       pages: adminPages,
-      settings: { state: 'loaded', result: { ok: true, value: { keys: [{ mine: true }] } } },
+      settings: {
+        state: 'loaded',
+        result: { ok: true, value: { keys: [{ id: '00000000-0000-4000-8000-0000000000c1' }] } },
+      },
     });
   });
 
@@ -594,7 +607,10 @@ describe('loadSettings', () => {
       {
         kind: 'loaded',
         pages: memberPages,
-        settings: { state: 'loaded', result: { ok: true, value: { keys: [{ mine: true }] } } },
+        settings: {
+          state: 'loaded',
+          result: { ok: true, value: { keys: [{ id: '00000000-0000-4000-8000-0000000000c1' }] } },
+        },
       },
       ['/v1/credentials'],
     ]);
@@ -613,7 +629,10 @@ describe('loadSettings', () => {
       kind: 'loaded',
       pages: memberPages,
       saved: undefined,
-      settings: { state: 'loaded', result: { ok: true, value: { keys: [{ mine: true }] } } },
+      settings: {
+        state: 'loaded',
+        result: { ok: true, value: { keys: [{ id: '00000000-0000-4000-8000-0000000000c1' }] } },
+      },
     });
   });
 

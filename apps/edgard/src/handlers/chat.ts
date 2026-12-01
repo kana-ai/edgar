@@ -25,7 +25,7 @@ import { sql } from 'kysely';
 import { errors } from '../error';
 import type { Handler, ParsedOf } from '../http/pipeline';
 import { runFacts, threadHistory, workspaceFacts } from './facts';
-import { visibleProjects } from './projects';
+import { seesCosts, visibleProjects } from './projects';
 import { chatTriggerPrefix } from './format';
 import { memberOf } from './access';
 import { targetOf, type Target } from './target';
@@ -103,8 +103,8 @@ async function briefOf(
   const runId = target.run?.id ?? null;
   const facts =
     runId === null
-      ? await workspaceFacts(database, visible.value, new Date())
-      : await runFacts(database, runId);
+      ? await workspaceFacts(database, visible.value, new Date(), seesCosts(scope))
+      : await runFacts(database, runId, seesCosts(scope));
   if (!facts.ok) return facts;
   const history = await threadHistory(database, { member, runId }, visible.value);
   return history.ok ? ok({ facts: facts.value, history: history.value }) : history;

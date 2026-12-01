@@ -19,6 +19,7 @@ import { errors } from '../error';
 import type { Handler } from '../http/pipeline';
 import { noteOf, summaryOf } from './said';
 import { cents, currentStep, secondsBetween } from './format';
+import { seesCosts } from './projects';
 import { findRun, type RunDependencies, type RunRecord, type StepStatus } from './record';
 
 /** How far an owed write got, as the `owed_writes` table stores it. */
@@ -253,11 +254,12 @@ export function requestOf(row: RequestRow, requester: string | null): Request {
 }
 
 /**
- * Builds the detail panel of one step: where it ran, when, how long, its tokens and cost, its latest model requests, what it produced, and the end of each failed check's output when it kept some.
+ * Builds the detail panel of one step: where it ran, when, how long, its tokens and cost, its latest model requests, what it produced, and the end of each failed check's output when it kept some. The step's cost and each request's are null for a reader who may not see costs.
  * @param step The step.
  * @param ranOn The runtime of its latest session, or null when it had none.
  * @param usage All its model requests, for the totals.
  * @param requests Its latest requests, newest last.
+ * @param costs Whether the reader may see costs.
  * @returns The step detail; tokens are null when it made no request.
  */
 export function stepDetail(
@@ -265,6 +267,7 @@ export function stepDetail(
   ranOn: string | null,
   usage: readonly RequestUsage[],
   requests: readonly Request[],
+  costs: boolean,
 ): OutputOf<'runsStep'> {
   const sum = (pick: (request: RequestUsage) => number): number =>
     usage.reduce((total, request) => total + pick(request), 0);
@@ -287,8 +290,10 @@ export function stepDetail(
             input: sum((request) => request.input_tokens),
             output: sum((request) => request.output_tokens),
           },
-    costCents: cents(sum((request) => request.cost_micro_usd)),
-    requests: requests.slice(-200),
+    costCents: costs ? cents(sum((request) => request.cost_micro_usd)) : null,
+    requests: requests
+      .slice(-200)
+      .map((request) => (costs ? request : { ...request, costMicroUsd: null })),
     ...(kept.success
       ? {
           outputs: kept.data.outputs
@@ -444,6 +449,7 @@ export function createRunsStep(dependencies: RunDependencies): Handler<'runsStep
     if (!parsed.ok) return parsed;
     const requester = found.value.run.requested_by;
     const listed = requests.toReversed().map((row) => requestOf(row, requester));
-    return ok(stepDetail(parsed.value, session?.runtime ?? null, usage, listed));
+    const costs = seesCosts(context.scope);
+    return ok(stepDetail(parsed.value, session?.runtime ?? null, usage, listed, costs));
   };
 }

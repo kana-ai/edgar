@@ -28,7 +28,7 @@ describe('loadHome', () => {
       }
       return path.startsWith('/v1/runs') ? page([]) : refused;
     });
-    const home = await loadHome(client, {}, now, 'UTC');
+    const home = await loadHome(client, {}, now, 'UTC', true);
     expect(asked.filter((path) => path.startsWith('/v1/runs')).toSorted()).toEqual([
       '/v1/runs?phase=finished&finishedSince=2026-11-28T00%3A00%3A00.000Z&limit=10',
       '/v1/runs?phase=finished&startedBy=me&finishedSince=2026-11-28T00%3A00%3A00.000Z&limit=10',
@@ -57,7 +57,7 @@ describe('loadHome', () => {
         ? accepted({ rows: [], count: 0, totalCents: 1250, nextCursor: null })
         : page([]),
     );
-    const home = await loadHome(client, { project: 'web' }, now, 'Europe/Paris');
+    const home = await loadHome(client, { project: 'web' }, now, 'Europe/Paris', true);
     expect(asked.filter((path) => path.startsWith('/v1/usage'))).toEqual([
       '/v1/usage?from=2026-11-28&to=2026-11-28&project=web&zone=Europe%2FParis&by=day&limit=50',
     ]);
@@ -67,7 +67,23 @@ describe('loadHome', () => {
         ? home.home.result.value.finished.cost
         : undefined,
       home.mine?.finished.cost,
-    ]).toEqual([{ today: '$12.50' }, '$12.50 spent today', '']);
+    ]).toEqual([{ today: '$12.50' }, 'Est. $12.50 spent today', '']);
+  });
+
+  test('never asks a person who may not see costs for spend, and shows them none', async () => {
+    const { client, asked } = routedClient((path) =>
+      path.startsWith('/v1/usage')
+        ? accepted({ rows: [], count: 0, totalCents: 1250, nextCursor: null })
+        : page([]),
+    );
+    const home = await loadHome(client, { project: 'web' }, now, 'UTC', false);
+    expect([
+      asked.filter((path) => path.startsWith('/v1/usage')),
+      home.spend,
+      home.home.state === 'loaded' && home.home.result.ok
+        ? home.home.result.value.finished.cost
+        : undefined,
+    ]).toEqual([[], undefined, '']);
   });
 
   test('a refused group leaves Home unavailable, and a person with no open runs has no count', async () => {
@@ -76,7 +92,7 @@ describe('loadHome', () => {
         ? refused
         : page([]),
     );
-    const home = await loadHome(client, {}, now, 'UTC');
+    const home = await loadHome(client, {}, now, 'UTC', true);
     expect(home.home).toEqual({ state: 'loaded', result: { ok: false, error: 'unavailable' } });
     expect(home.mineCount).toBeUndefined();
   });
@@ -85,7 +101,7 @@ describe('loadHome', () => {
     const { client, asked } = routedClient((path) =>
       path.startsWith('/v1/runs') ? counted([], { projects: ['payments', 'platform'] }) : refused,
     );
-    const home = await loadHome(client, { project: 'web' }, now, 'UTC');
+    const home = await loadHome(client, { project: 'web' }, now, 'UTC', true);
     expect(asked.filter((path) => path.startsWith('/v1/runs')).toSorted()).toEqual([
       '/v1/runs?phase=finished&project=web&finishedSince=2026-11-28T00%3A00%3A00.000Z&limit=10',
       '/v1/runs?phase=finished&startedBy=me&project=web&finishedSince=2026-11-28T00%3A00%3A00.000Z&limit=10',

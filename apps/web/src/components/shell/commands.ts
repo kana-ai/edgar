@@ -7,10 +7,11 @@ import type { RunHit } from '#web/library/services/shell';
 /**
  * Builds the command menu's lists: the runs the search found, each named by its card or source and its revision, then every page; each item's id is the address it opens.
  * @param runs The runs found for the typed text.
+ * @param costs Whether the person may see costs, which lists Usage.
  * @returns The groups, with no Runs group when none was found.
  */
-export function commandGroupsOf(runs: readonly RunHit[]): readonly CommandGroup[] {
-  const pages: readonly CommandItem[] = navGroups({ waiting: 0 }).flatMap((group) =>
+export function commandGroupsOf(runs: readonly RunHit[], costs: boolean): readonly CommandGroup[] {
+  const pages: readonly CommandItem[] = navGroups({ waiting: 0, costs }).flatMap((group) =>
     group.items.flatMap((item) =>
       'icon' in item ? [{ id: item.href, label: item.label, icon: item.icon }] : [],
     ),

@@ -18,6 +18,15 @@ export function canSee(scope: Scope, slug: string): boolean {
 }
 
 /**
+ * Tells whether a member may see what runs cost: every cost is an estimate at API list prices, whatever credential served it, so only a workspace Admin sees one.
+ * @param scope The member's scope.
+ * @returns True for a workspace Admin and the local principal.
+ */
+export function seesCosts(scope: Scope): boolean {
+  return scope.roleIn(undefined) === 'admin';
+}
+
+/**
  * Reads the projects a member may see, archived ones included, since their runs stay readable.
  * @param database The typed database.
  * @param scope The member's scope.

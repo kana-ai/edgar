@@ -29,7 +29,7 @@ The project is a project id or a project number. Any other name, such as a bare 
 
 - Each read signs a new token request with the key, for the `cloud-platform` scope, and calls `versions/<version>:access` once, with a 15 second timeout.
 - The value is the payload as UTF-8 text, with one trailing line ending dropped, so a value saved with `echo` reads the same.
-- An empty value, a value over 64 KiB or one that is not UTF-8 text is refused as invalid.
+- An empty value is not found, as in every secret store. A value over 64 KiB or one that is not UTF-8 text is refused as invalid.
 - A redirect is a failure and is never followed.
 - Neither the token nor the value is kept after the read, and neither appears in any error or log. The token request comes from `tokenSource` of `@edgar/extension-google-cloud-logging`, so a failed token request carries that extension's codes.
 

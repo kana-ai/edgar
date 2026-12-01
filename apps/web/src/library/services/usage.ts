@@ -205,7 +205,8 @@ function runsOf(
         tokens: `${tokensIn} / ${tokensOut}`,
         cents: entry.cents,
         estimate: run.state === 'running' || run.state === 'claimed',
-        overLimit: run.budgetCents !== null && run.costCents >= run.budgetCents,
+        overLimit:
+          run.budgetCents !== null && run.costCents !== null && run.costCents >= run.budgetCents,
       },
     ];
   });

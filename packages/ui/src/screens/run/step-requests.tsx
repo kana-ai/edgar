@@ -81,7 +81,11 @@ const Request = ({ request, ruled }: { request: StepRequest; ruled: boolean }) =
       <td className={cn(CELL, ruled && CELL_RULE, 'text-end')}>
         <Lines
           end
-          top={<span className={MONO}>{formatMicroUsd(request.costMicroUsd)}</span>}
+          top={
+            request.costMicroUsd === undefined ? null : (
+              <span className={MONO}>{formatMicroUsd(request.costMicroUsd)}</span>
+            )
+          }
           bottom={<Payer payer={request.paidBy} />}
         />
       </td>
@@ -92,6 +96,7 @@ const Request = ({ request, ruled }: { request: StepRequest; ruled: boolean }) =
 const Total = ({ requests }: { requests: readonly StepRequest[] }) => {
   const sum = (pick: (request: StepRequest) => number) =>
     requests.reduce((total, request) => total + pick(request), 0);
+  const priced = requests.every((request) => request.costMicroUsd !== undefined);
   const tokens = {
     input: sum((request) => request.tokens.input),
     output: sum((request) => request.tokens.output),
@@ -121,9 +126,11 @@ const Total = ({ requests }: { requests: readonly StepRequest[] }) => {
         <Lines
           end
           top={
-            <span className={cn(MONO, 'font-medium text-ink')}>
-              {formatMicroUsd(sum((request) => request.costMicroUsd))}
-            </span>
+            priced ? (
+              <span className={cn(MONO, 'font-medium text-ink')}>
+                {formatMicroUsd(sum((request) => request.costMicroUsd ?? 0))}
+              </span>
+            ) : null
           }
           bottom={null}
         />
@@ -140,7 +147,7 @@ export type StepRequestsProps = {
   requests: readonly StepRequest[];
 };
 
-/** The model requests one step made through EDGAR's proxy: model, when, tokens, cost, and whose key paid, with a total row. */
+/** The model requests one step made through EDGAR's proxy: model, when, tokens, estimated cost when the person may see costs, and whose key paid, with a total row. */
 export const StepRequests = ({ requests }: StepRequestsProps) => {
   const heading = useId();
   const [shown, pager] = usePaged(
@@ -177,7 +184,9 @@ export const StepRequests = ({ requests }: StepRequestsProps) => {
                   Tokens
                 </th>
                 <th scope="col" className={cn(HEAD, 'w-27 text-end')}>
-                  Cost, paid by
+                  {requests.every((request) => request.costMicroUsd !== undefined)
+                    ? 'Est. cost, paid by'
+                    : 'Paid by'}
                 </th>
               </tr>
             </thead>

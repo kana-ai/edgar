@@ -13,12 +13,12 @@ export const AgentSkill = z.strictObject({
   forced: z.boolean(),
 });
 
-/** An agent's sessions over the last seven days in projects the caller sees: how many, how many ended, how many completed, their cost and the newest. */
+/** An agent's sessions over the last seven days in projects the caller sees: how many, how many ended, how many completed, their cost estimated at API list prices, null unless the reader is an Admin, and the newest. */
 export const AgentWeek = z.strictObject({
   sessions: z.number().int().min(0),
   finished: z.number().int().min(0),
   completed: z.number().int().min(0),
-  costCents: z.number().int().min(0),
+  costCents: z.number().int().min(0).nullable(),
   lastAt: Instant.nullable(),
 });
 
@@ -51,7 +51,7 @@ export const AgentQuery = z.strictObject({
   limit: Limit,
 });
 
-/** A session the agent ran in a run the caller sees; `ticketKey` is the card's short key, such as ENG-412, when the run kept one, `source` what started the run, the first word of its trigger key, `origin` for a retry the source of its ticket's first run, and the outcome is null while it is open. */
+/** A session the agent ran in a run the caller sees; `ticketKey` is the card's short key, such as ENG-412, when the run kept one, `source` what started the run, the first word of its trigger key, `origin` for a retry the source of its ticket's first run, `costCents` its cost estimated at API list prices, null unless the reader is an Admin, and the outcome is null while it is open. */
 export const AgentSession = z.strictObject({
   sessionId: Identifier,
   runId: Identifier,
@@ -73,7 +73,7 @@ export const AgentSession = z.strictObject({
       'lost',
     ])
     .nullable(),
-  costCents: z.number().int().min(0),
+  costCents: z.number().int().min(0).nullable(),
   openedAt: Instant,
 });
 
