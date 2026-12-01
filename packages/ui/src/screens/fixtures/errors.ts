@@ -76,6 +76,7 @@ export const ERRORS: ErrorsData = {
         { label: 'Run', value: '0193a4f2 · Running' },
       ],
       text: LONG_SAMPLE,
+      time: '10:21',
       runId: '0193a4f2-5b7e-7c41-9a6d-2f8e1c3b4a50',
     },
     'error-cdn': {
@@ -87,6 +88,7 @@ export const ERRORS: ErrorsData = {
         { label: 'Upstream', value: 'Closed' },
       ],
       text: 'Log incident from Cloud Logging, service cdn, severity ERROR.\nSeen 1 times from 2026-11-27T23:14:02Z to 2026-11-27T23:14:02Z.',
+      time: '23:14',
     },
   },
   page: { index: 3, size: 10, total: 25 },

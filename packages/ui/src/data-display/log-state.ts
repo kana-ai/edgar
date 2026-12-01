@@ -33,6 +33,8 @@ export type LogInput = {
   readonly turns: readonly Turn[];
   readonly stages?: Readonly<Record<string, LogStage>> | undefined;
   readonly live?: boolean | undefined;
+  /** Whether timestamps start shown; they do when left out. */
+  readonly times?: boolean | undefined;
   readonly onCopy?: ((text: string) => void) | undefined;
 };
 
@@ -257,7 +259,7 @@ const fullNow = () => fullIn(window.history.state);
 const notFull = () => false;
 
 /**
- * Keeps whether the log fills the window: opening adds a history entry, so Back or Escape leaves it and a reload keeps it.
+ * Keeps whether the log fills the window: opening adds a history entry, so Back or Escape leaves it and a reload keeps it; Escape is taken before the page's own keys see it.
  * @returns Whether it is full screen and the setter.
  */
 const useFullScreen = () => {
@@ -280,9 +282,9 @@ const useFullScreen = () => {
       event.preventDefault();
       setFull(false);
     };
-    document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', onKey, true);
     return () => {
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown', onKey, true);
     };
   }, [full, setFull]);
   return { full, setFull };
@@ -366,10 +368,11 @@ const groupTarget = (rows: readonly LogRow[], at: number, key: string): number |
 
 /**
  * Puts the view settings together: timestamps and wrap, on by default, the search box, the marked line and full screen.
+ * @param shown Whether timestamps start shown.
  * @returns The settings and their setters.
  */
-const useSettings = () => {
-  const [times, setTimes] = useState(true);
+const useSettings = (shown: boolean) => {
+  const [times, setTimes] = useState(shown);
   const [wrap, setWrap] = useState(true);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
@@ -404,7 +407,7 @@ const useLogState = (input: LogInput) => {
   const probe = useRef<HTMLSpanElement>(null);
   const groups = useMemo(() => groupsOf(input.turns, input.stages), [input.turns, input.stages]);
   const open = useOpen(groups);
-  const settings = useSettings();
+  const settings = useSettings(input.times ?? true);
   const { view, measure } = useView(pane, probe);
   const wrap: Wrap | undefined = settings.wrap
     ? {

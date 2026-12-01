@@ -17,6 +17,10 @@ export type TranscriptProps = {
   live?: boolean | undefined;
   /** Set while later pages of the log still load. */
   loading?: boolean | undefined;
+  /** Whether timestamps start shown; they do when left out. */
+  times?: boolean | undefined;
+  /** The log's name in its header; "Log" when left out. */
+  title?: string | undefined;
   /** The quiet words after the log's name, e.g. how secrets are kept. */
   note?: ReactNode;
   /** Saves the whole log as a file. */
@@ -145,7 +149,7 @@ const LogPane = ({ log, loading }: { log: Log; loading: boolean }) => {
 
 /**
  * The run's log, like a CI job log: a dark terminal in both themes with a header of tools, one fold per stage in run order, tool calls as nested folds, numbered lines that copy and anchor, search, timestamps, wrap, follow, download and full screen; only the rows in view are drawn.
- * @param props The turns, what is known of each stage, live and loading flags, the note, and the download and copy handlers.
+ * @param props The turns, what is known of each stage, live and loading flags, the title and note, and the download and copy handlers.
  * @returns The log.
  */
 export const Transcript = (props: TranscriptProps) => {
@@ -160,7 +164,12 @@ export const Transcript = (props: TranscriptProps) => {
         props.className,
       )}
     >
-      <LogHeader log={log} note={props.note} onDownload={props.onDownload} />
+      <LogHeader
+        log={log}
+        title={props.title ?? 'Log'}
+        note={props.note}
+        onDownload={props.onDownload}
+      />
       <LogPane log={log} loading={props.loading ?? false} />
     </div>
   );

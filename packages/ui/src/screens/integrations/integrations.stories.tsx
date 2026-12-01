@@ -429,7 +429,7 @@ const closedItem = {
   feeder: shownFeeder(UPTIME_FEEDER),
   selectedItemId: 'item-cdn',
 };
-/** An item that started no run has no Open run button, and Escape closes its panel. */
+/** An item that started no run has no Open run button; Escape first leaves its log's full screen, then closes its panel. */
 export const FeederItemWithoutRun: Story = {
   name: 'An item with no run',
   globals: { colorScheme: 'dark' },
@@ -438,6 +438,13 @@ export const FeederItemWithoutRun: Story = {
     const panel = await panelOf(canvasElement, 'Item details');
     await expect(panel.getByText(/back at 08:14/)).toBeVisible();
     await expect(panel.queryByRole('button', { name: 'Open run' })).toBeNull();
+    await userEvent.click(panel.getByRole('button', { name: 'Full screen' }));
+    await expect(panel.getByRole('button', { name: 'Exit full screen' })).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+    await expect(panel.getByRole('button', { name: 'Full screen' })).toBeVisible();
+    await expect(
+      within(canvasElement).getByRole('complementary', { name: 'Item details' }),
+    ).toBeVisible();
     await userEvent.keyboard('{Escape}');
     await waitFor(() =>
       expect(
