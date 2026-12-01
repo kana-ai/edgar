@@ -7,7 +7,7 @@ export type AppShellProps = {
   sidebar?: ReactNode | undefined;
   /** Narrows the sidebar's column to an icon rail; the width glides unless motion is reduced. */
   collapsed?: boolean | undefined;
-  /** An optional right-hand panel that brings its own chrome, e.g. a <DetailPanel />. */
+  /** An optional right-hand panel that brings its own chrome, e.g. a <DetailPanel />, which covers the page where the two cannot sit side by side. */
   detail?: ReactNode | undefined;
   /** A page-wide notice frames the whole shell, sidebar included. */
   notice?: FrameNotice | undefined;
@@ -40,7 +40,7 @@ export const AppShell = ({
       )}
       <div
         className={cn(
-          'my-2 me-2 flex min-w-0 flex-1 gap-1.5',
+          '@container relative my-2 me-2 flex min-w-0 flex-1 gap-1.5',
           sidebar === undefined ? 'ms-2' : 'max-md:ms-2',
         )}
       >

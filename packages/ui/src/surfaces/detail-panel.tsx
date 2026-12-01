@@ -5,6 +5,10 @@ import { cn } from '#ui/styling/index';
 
 const EXIT_MS = 200;
 
+/** The shell every right-hand panel shares: a card beside the page that covers the page where the app shell is too narrow for both, as on a phone, until it is closed. */
+export const SIDE_PANEL =
+  'flex w-92 min-h-0 shrink-0 flex-col overflow-hidden rounded-card bg-panel inset-ring inset-ring-line @max-xl:absolute @max-xl:inset-0 @max-xl:z-10 @max-xl:w-auto @max-xl:shadow-pop';
+
 export type DetailPanelProps = {
   open: boolean;
   onClose: () => void;
@@ -21,7 +25,7 @@ export type DetailPanelProps = {
   className?: string | undefined;
 };
 
-/** The run page's right-hand panel: arrives in 420ms, leaves in 200ms. */
+/** The right-hand panel beside a page, in the shared shell: arrives in 420ms, leaves in 200ms. */
 export const DetailPanel = ({
   open,
   onClose,
@@ -53,7 +57,7 @@ export const DetailPanel = ({
       aria-label={label}
       data-closing={!open || undefined}
       className={cn(
-        'flex w-92 min-h-0 shrink-0 flex-col overflow-hidden rounded-card bg-panel inset-ring inset-ring-line',
+        SIDE_PANEL,
         'transition-[opacity,translate] duration-420 ease-arrive motion-reduce:transition-none',
         'starting:translate-x-3 starting:opacity-0',
         'data-[closing]:pointer-events-none data-[closing]:translate-x-3 data-[closing]:opacity-0 data-[closing]:duration-200 data-[closing]:ease-in',

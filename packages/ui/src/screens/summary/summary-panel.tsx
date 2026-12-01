@@ -3,6 +3,8 @@ import { Button } from '#ui/button/index';
 import { PropertyList, type ShownState, StatusIcon, Ticket } from '#ui/data-display/index';
 import { ArrowUpRight01Icon, Cancel01Icon, CheckmarkCircle02Icon, Icon } from '#ui/icon/index';
 import { Tab, TabList, TabPanel, Tabs } from '#ui/navigation/index';
+import { cn } from '#ui/styling/index';
+import { SIDE_PANEL } from '#ui/surfaces/index';
 import { type Happened, HappenedList } from './happened-list';
 import { type StageProgress, StageList } from './stage-list';
 
@@ -98,13 +100,13 @@ const Header = ({ summary, onOpenRun, onClose }: Omit<SummaryPanelProps, 'need'>
   </header>
 );
 
-/** The run beside Home or a question, in tabs so it never runs long: what it needs from you first when it waits, then its details, then its history. */
+/** The run beside Home or a question, in tabs so it never runs long: what it needs from you first when it waits, then its details, then its history. Where the page is too narrow for both, it covers the page when it can be closed and steps aside when it cannot. */
 export const SummaryPanel = ({ summary, need, onOpenRun, onClose }: SummaryPanelProps) => {
   const history = summary.happened.length + (summary.decided === undefined ? 0 : 1);
   return (
     <aside
       aria-label="Run details"
-      className="flex w-92 min-h-0 shrink-0 flex-col overflow-hidden rounded-card bg-panel inset-ring inset-ring-line"
+      className={cn(SIDE_PANEL, onClose === undefined && '@max-xl:hidden')}
     >
       <Header summary={summary} onOpenRun={onOpenRun} onClose={onClose} />
       <Tabs
