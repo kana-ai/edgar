@@ -438,7 +438,8 @@ export function pullReviewPrompt(state: z.infer<typeof Reviewable>): string {
   return [
     'Review this pull request a person opened. Its diff against the base branch is below, and the checkout holds the rest, with the base branch merged in. Do not edit anything.',
     'List every real problem in the change: "blocker" for one that must be fixed before a merge, such as a bug, a security hole or lost data, and "major" for one that should be fixed. List also each improvement worth making, as "suggestion". Leave out matters of taste.',
-    'Give "line" when a finding is about lines the diff shows: the first and last line, 1-based, of the file as the change leaves it. Leave it out for a finding about the whole file. "why" says in plain words what goes wrong and when. Give "suggestion" only when the fix replaces exactly those lines: the whole new text of the lines from start to end, with their indentation and no diff markers; an empty string deletes them.',
+    'Give "line" when a finding is about lines the diff shows: the first and last line, 1-based, of the file as the change leaves it. Leave it out for a finding about the whole file. "why" says in plain words what goes wrong and when.',
+    'The author applies a "suggestion" with one click, so give one for every finding whose fix can be written in its own lines: widen "line" to every line the fix replaces, and give the whole new text of those lines, with their indentation and no diff markers; an empty string deletes them. Leave it out only when the fix needs another file or lines the range cannot cover.',
     ...(cut ? ['The diff is cut at a line; read the rest in the checkout.'] : []),
     fence(untrusted(text || 'The diff is empty.'), 'the diff', { maxBytes: diffLimit * 3 }),
     ...failingChecks(state),
