@@ -26,7 +26,7 @@ const runTriage = {
 } as const satisfies Record<RunState, Triage>;
 
 /** What each upstream state means for an item that started no run. */
-const upstream = { open: 'Open', closed: 'Closed', merged: 'Merged' } as const;
+export const upstream = { open: 'Open', closed: 'Closed', merged: 'Merged' } as const;
 
 /**
  * Says when something happened, as a sentence reads it: the clock alone today, else the day and the clock.
@@ -46,7 +46,7 @@ export function whenOf(instant: string, now: Date, zone: string): string {
  * @param item The item.
  * @returns The chip's kind and words.
  */
-export function triageOf(item: Item): Triage {
+export function triageOf(item: Pick<Item, 'run'>): Triage {
   if (item.run === null) return { kind: 'held', label: 'No run' };
   if (item.run.outcome === 'declined') return { kind: 'ignored', label: 'Nothing to do' };
   if (item.run.outcome === 'review') return { kind: 'asked', label: 'Pull request to review' };

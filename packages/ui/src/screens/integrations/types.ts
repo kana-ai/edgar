@@ -188,20 +188,3 @@ export type FeederData = {
   readonly project: string;
   readonly projects: readonly string[];
 };
-
-/** One error on the screen the Sentry extension adds. */
-export type ErrorRow = {
-  readonly id: string;
-  readonly title: string;
-  readonly file: string;
-  readonly events: number;
-  readonly users: number;
-  readonly lastSeen: string;
-  readonly triage: Triage;
-};
-
-export type ErrorsData = {
-  readonly rows: readonly ErrorRow[];
-  /** "From the Sentry extension · acme-api · last 24 hours". */
-  readonly meta: string;
-};

@@ -204,7 +204,7 @@ function titleOf(text: string, service: string, name: string): string {
 }
 
 /**
- * Builds the feed item of one incident: its kind and opening time as id, its kind as fingerprint, its last sighting as version and as when it was seen, the environment and build commit of its newest line when that line names them, and every log text untrusted and fenced.
+ * Builds the feed item of one incident: its kind and opening time as id, its kind as fingerprint, its last sighting as version and as when it was seen, its first sighting and how many lines it holds, the environment and build commit of its newest line when that line names them, and every log text untrusted and fenced.
  * @param touched The incident.
  * @param gaps What the sweep skipped, named in the body.
  * @param options The feeder options.
@@ -237,6 +237,8 @@ function itemOf(touched: Touched, gaps: readonly Gap[], options: IncidentOptions
     state: 'open',
     fingerprint: touched.kind,
     seenAt: iso(last),
+    firstSeenAt: iso(opened),
+    seenCount: count,
     ...(environment === undefined ? {} : { environment }),
     ...(commit === undefined ? {} : { seenCommit: commit }),
   };

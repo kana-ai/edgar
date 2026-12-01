@@ -3,7 +3,7 @@ import type { DatabaseTransaction } from '@edgar/database';
 import { errors } from '../error';
 import type { FailureFacts } from '../store/guard';
 import { clean, clipBytes } from './text';
-import { seenOf } from './recurrence';
+import { seenOf, sightingOf } from './recurrence';
 import type { ClaimedFeed, PolledFeed, StoredItem } from './types';
 
 const titleBytes = 4096;
@@ -181,7 +181,7 @@ export function cleanedOf(raw: FeedItem): StoredItem {
 }
 
 /**
- * Stores one version of an item under a feed, once.
+ * Stores one version of an item under a feed, once, with what it says of a sighting.
  * @param open The transaction.
  * @param feed The feed that read it.
  * @param item The item, its text cleaned.
@@ -206,6 +206,7 @@ export async function insertItem(
       body: item.body,
       state: item.state,
       assigned_to_edgar: item.assignedToEdgar === true,
+      ...sightingOf(item),
     })
     .onConflict((conflict) =>
       conflict.columns(['feed_id', 'upstream_id', 'upstream_version']).doNothing(),
