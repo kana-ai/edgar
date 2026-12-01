@@ -24,7 +24,7 @@ const healthWords = {
   started: 'Worker started',
   stopped: 'Worker stopped',
   unhealthy: 'Unhealthy',
-  paused: 'Feed paused',
+  paused: 'New work paused or resumed',
   budget: 'Run out of budget',
   daily: 'Daily summary',
   test: 'Test email',
