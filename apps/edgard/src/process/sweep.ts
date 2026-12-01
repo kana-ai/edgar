@@ -88,31 +88,46 @@ async function listFolders(
     : err(problem(errors, 'error_slots_unreadable', { folder, reason: listed.error }));
 }
 
+/** The most retries the sweep follows from the run a slot folder is named by. */
+const retryDepth = 20;
+
+/** A run row as the chain query returns it, with the run its folder is named by. */
+interface ChainRow extends RunState {
+  readonly root: string;
+}
+
 /**
- * Reads the status and wait signal of the runs named by slot folders, with whether each finished longer ago than slot_days, in one read by primary key.
+ * Reads, for each run named by a slot folder, its status and the statuses of the retries after it, oldest first, since a retry works in the slot of the run it retries; each with its wait signal and whether it finished longer ago than slot_days, in one query.
  * @param database The worker's database.
  * @param ids The run ids the folders are named by.
  * @param slotDays How many days a failed run's slot is kept.
- * @returns The state of each run that still has a row, by id.
+ * @returns The attempts of each run that still has a row, by the id its folder is named by.
  */
 async function statesOf(
   database: Database,
   ids: readonly RunId[],
   slotDays: number,
-): Promise<Result<ReadonlyMap<string, RunState>, Problem>> {
+): Promise<Result<ReadonlyMap<string, readonly RunState[]>, Problem>> {
   if (ids.length === 0) return ok(new Map());
-  const cutoff = sql<Date>`now() - make_interval(days => ${slotDays})`;
-  const rows = await transaction(database, async (open) =>
-    ok(
-      await open
-        .selectFrom('runs')
-        .select(['id', 'status', 'wait_signal'])
-        .select(sql<boolean>`coalesce(finished_at < ${cutoff}, false)`.as('expired'))
-        .where('id', 'in', ids)
-        .execute(),
-    ),
-  );
-  return rows.ok ? ok(new Map(rows.value.map((row) => [row.id, row]))) : rows;
+  const rows = await transaction(database, async (open) => {
+    const found = await sql<ChainRow>`
+      WITH RECURSIVE chain (root, id, depth) AS (
+        SELECT id, id, 0 FROM runs WHERE id IN (${sql.join(ids)})
+        UNION ALL
+        SELECT chain.root, runs.id, chain.depth + 1
+        FROM chain JOIN runs ON runs.retry_of = chain.id
+        WHERE chain.depth < ${retryDepth}
+      )
+      SELECT chain.root::text AS root, runs.status, runs.wait_signal,
+        coalesce(runs.finished_at < now() - make_interval(days => ${slotDays}), false) AS expired
+      FROM chain JOIN runs ON runs.id = chain.id
+      ORDER BY chain.root, runs.created_at, runs.id`.execute(open);
+    return ok(found.rows);
+  });
+  if (!rows.ok) return rows;
+  const attempts = new Map<string, RunState[]>();
+  for (const row of rows.value) attempts.set(row.root, [...(attempts.get(row.root) ?? []), row]);
+  return ok(attempts);
 }
 
 /**
@@ -138,6 +153,18 @@ function finishedWith(state: RunState): boolean {
       state.status satisfies never;
       throw new Error('unreachable');
   }
+}
+
+/**
+ * Decides whether a slot can go from every attempt that worked in it: the newest decides as one run would, and an older one keeps it only while it still needs it, since a failed attempt that a retry followed has handed the slot on.
+ * @param attempts The run the folder is named by and its retries, oldest first.
+ * @returns True when the slot can be removed.
+ */
+function chainFinished(attempts: readonly RunState[]): boolean {
+  return attempts.every(
+    (attempt, index) =>
+      finishedWith(attempt) || (attempt.status === 'failed' && index < attempts.length - 1),
+  );
 }
 
 /**
@@ -190,8 +217,9 @@ export async function sweepSlots(
   if (!states.ok) return err([states.error]);
   const tally = { removed: 0, kept: names.value.length - ids.length, failed: 0 };
   for (const id of ids) {
-    const state = states.value.get(id);
-    const done = state === undefined ? await stale(join(options.folder, id)) : finishedWith(state);
+    const attempts = states.value.get(id);
+    const done =
+      attempts === undefined ? await stale(join(options.folder, id)) : chainFinished(attempts);
     if (!done || tally.removed + tally.failed >= options.limits.removals) tally.kept += 1;
     else if (await removed(options.slots, id)) tally.removed += 1;
     else tally.failed += 1;

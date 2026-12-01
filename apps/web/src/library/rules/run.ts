@@ -77,7 +77,7 @@ export function totalsOf(changes: OutputOf<'runsChanges'> | undefined) {
  * @returns The meta parts.
  */
 function metaOf(detail: OutputOf<'runsGet'>, zone: string): readonly MetaPart[] {
-  const starter = starterOf(detail.who);
+  const starter = starterOf(detail);
   const at = clockOf(detail.createdAt, zone);
   const parts: MetaPart[] = [
     detail.project,

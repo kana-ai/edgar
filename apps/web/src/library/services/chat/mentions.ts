@@ -4,7 +4,15 @@ import { noteOf, runNameOf, type RunNaming } from '#web/library/rules/runs';
 
 type Run = Pick<
   OutputOf<'runsList'>['runs'][number],
-  'runId' | 'ticket' | 'ticketKey' | 'source' | 'revision' | 'title' | 'state' | 'project'
+  | 'runId'
+  | 'ticket'
+  | 'ticketKey'
+  | 'source'
+  | 'sourceName'
+  | 'revision'
+  | 'title'
+  | 'state'
+  | 'project'
 >;
 
 /** The # menu's runs, and the run behind each name it offers. */

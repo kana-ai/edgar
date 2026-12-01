@@ -146,6 +146,10 @@ const dependencies = {
   database,
   forcedSkills: [],
   loadAgents: async () => ok({ agents: [agentOf('planner'), agentOf('reviewer')], skills: [] }),
+  titles: new Map([
+    ['linear', 'Linear'],
+    ['google-cloud-logging', 'Cloud Logging'],
+  ]),
 };
 
 describe('agents', () => {
@@ -167,7 +171,7 @@ describe('agents', () => {
     ]);
   });
 
-  test("pages an agent's sessions newest first, each with what started its run: the second page starts after the first and ends the list", async () => {
+  test("pages an agent's sessions newest first, each with what started its run and the name its extension gives it: the second page starts after the first and ends the list", async () => {
     const get = createAgentsGet(dependencies);
     const first = await get(routes.agentsGet.input.parse({ name: 'reviewer', limit: 2 }), viewer);
     if (!first.ok) throw new Error(`the first page failed: ${first.error.code}`);
@@ -183,15 +187,49 @@ describe('agents', () => {
         session.ticketKey,
         session.source,
         session.origin,
+        session.sourceName,
+        session.originName,
         session.outcome,
         session.costCents,
       ]);
     expect([pick(first.value), pick(second.value), second.value.nextCursor]).toEqual([
       [
-        [newest.session, 'ALPHA', 'KEY-alpha', 'linear', undefined, null, null],
-        [middle.session, 'BRAVO', 'KEY-bravo', 'linear', undefined, 'completed', null],
+        [
+          newest.session,
+          'ALPHA',
+          'KEY-alpha',
+          'linear',
+          undefined,
+          'Linear',
+          undefined,
+          null,
+          null,
+        ],
+        [
+          middle.session,
+          'BRAVO',
+          'KEY-bravo',
+          'linear',
+          undefined,
+          'Linear',
+          undefined,
+          'completed',
+          null,
+        ],
       ],
-      [[oldest.session, 'CHARLIE', undefined, 'retry', 'google-cloud-logging', 'failed', null]],
+      [
+        [
+          oldest.session,
+          'CHARLIE',
+          undefined,
+          'retry',
+          'google-cloud-logging',
+          undefined,
+          'Cloud Logging',
+          'failed',
+          null,
+        ],
+      ],
       null,
     ]);
     expect(routes.agentsGet.output.parse(first.value).sessions[0]?.runId).toBe(newest.run);

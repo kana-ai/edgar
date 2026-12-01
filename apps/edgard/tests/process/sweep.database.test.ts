@@ -154,6 +154,30 @@ describe('sweepSlots', () => {
     expect(existsSync(other.path)).toBe(true);
   });
 
+  test('judges a slot its retries reuse by the newest retry: removed once it succeeded, kept while it still runs, however long ago the first attempt failed', async () => {
+    const database = current().database;
+    const settled = await runWithSlot(finished('failed', 1));
+    const between = await seedRun(database, folders.project, {
+      ...finished('failed', 1),
+      retry_of: settled.id,
+      retry_from_stage: 1,
+    });
+    await seedRun(database, folders.project, {
+      ...finished('succeeded', 0),
+      retry_of: between,
+      retry_from_stage: 1,
+    });
+    const going = await runWithSlot(finished('failed', 3));
+    await seedRun(database, folders.project, {
+      status: 'running',
+      retry_of: going.id,
+      retry_from_stage: 1,
+    });
+    expect(await sweep()).toEqual({ removed: 1, kept: 1, failed: 0 });
+    expect(existsSync(settled.path)).toBe(false);
+    expect(existsSync(going.path)).toBe(true);
+  });
+
   test('removes a run-id folder with no run once it is a day old, and keeps a fresh one', async () => {
     const stale = folder(crypto.randomUUID(), 2);
     const young = folder(crypto.randomUUID(), 0);

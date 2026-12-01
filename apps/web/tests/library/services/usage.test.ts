@@ -154,7 +154,11 @@ describe('usageOf', () => {
   });
 
   test('shortens a GitHub ticket, links it, and names a feed starter by its source', () => {
-    const issue = detail({ ticket: 'acme/web#13', who: 'github:acme/web#13' });
+    const issue = detail({
+      ticket: 'acme/web#13',
+      who: 'github:acme/web#13',
+      sourceName: 'GitHub',
+    });
     const table = usageOf(
       window,
       { ...answers, runs: page([row(issue.runId, 90)], 1, 90) },
@@ -167,7 +171,7 @@ describe('usageOf', () => {
         {
           ticket: 'web#13',
           href: 'https://github.com/acme/web/issues/13',
-          startedBy: 'GitHub issue',
+          startedBy: 'GitHub',
         },
       ],
     });

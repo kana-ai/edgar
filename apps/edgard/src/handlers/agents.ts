@@ -8,7 +8,7 @@ import { errors } from '../error';
 import type { Handler, ParsedOf } from '../http/pipeline';
 import { decodeCursor, encodeCursor, type Position } from './cursor';
 import { seesCosts, visibleProjects, type Visible } from './projects';
-import { cents, originKey, startOf } from './format';
+import { cents, named, originKey, startOf, type NamingDependencies } from './format';
 
 /** What the agent handlers read: the database, the workspace's agent registry loaded anew on each call, and the skills edgar.toml forces on every agent. */
 export interface AgentsDependencies {
@@ -359,10 +359,12 @@ async function workOf(database: Database, input: ParsedOf<'agentsGet'>, visible:
 
 /**
  * Builds the handler that reads one agent: its definition, skills marked built in or forced, its instruction text, its week and one page of its sessions in projects the caller sees.
- * @param dependencies The database and the registry.
+ * @param dependencies The database, the registry and the titles of the mounted extensions.
  * @returns The handler.
  */
-export function createAgentsGet(dependencies: AgentsDependencies): Handler<'agentsGet'> {
+export function createAgentsGet(
+  dependencies: AgentsDependencies & NamingDependencies,
+): Handler<'agentsGet'> {
   return async (input, context) => {
     const registry = await registryOf(dependencies);
     if (!registry.ok) return registry;
@@ -379,7 +381,9 @@ export function createAgentsGet(dependencies: AgentsDependencies): Handler<'agen
       ...agentSummaryOf(agent, work.value.week, costs),
       skills: agentSkillsOf(agent, registry.value.skills, dependencies.forcedSkills),
       instructions: agent.instructions,
-      sessions: sessionsSeen(work.value.sessions, costs),
+      sessions: sessionsSeen(work.value.sessions, costs).map((session) =>
+        named(session, dependencies.titles),
+      ),
       nextCursor: work.value.nextCursor,
     });
   };

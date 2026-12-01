@@ -11,6 +11,7 @@ export { historySource, type HistoryContext } from './incidents/history';
 /** UptimeRobot: monitors that are down become incidents, one per monitor, resolved when it is back up; its downtime history is readable as logs. */
 export const uptimerobot = defineExtension({
   name: 'uptimerobot',
+  title: 'UptimeRobot',
   version: '0.1.0',
   options: z
     .strictObject({

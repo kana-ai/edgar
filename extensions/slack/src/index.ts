@@ -19,6 +19,7 @@ const channel = z
  */
 export const slack = defineExtension({
   name: 'slack',
+  title: 'Slack',
   version: '0.1.0',
   options: z
     .strictObject({

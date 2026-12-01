@@ -256,7 +256,11 @@ describe('rowOf', () => {
 
   test('a forge ticket shows without its owner and links to its issue; a feed run names its source', () => {
     const row = rowOf(
-      listItem({ ticket: 'acme/widget-service#13', who: 'github:acme/widget-service#13' }),
+      listItem({
+        ticket: 'acme/widget-service#13',
+        who: 'github:acme/widget-service#13',
+        sourceName: 'GitHub',
+      }),
       now,
       zone,
     );
@@ -264,7 +268,7 @@ describe('rowOf', () => {
       label: 'widget-service#13',
       href: 'https://github.com/acme/widget-service/issues/13',
     });
-    expect(row.startedBy).toBe('GitHub issue');
+    expect(row.startedBy).toBe('GitHub');
   });
 });
 
@@ -298,18 +302,19 @@ describe('statusOf', () => {
 });
 
 describe('starterOf', () => {
-  test('keeps a person and names the source of a run no person started', () => {
-    expect(starterOf('lena@example.com')).toBe('lena@example.com');
-    expect(starterOf('Lena Roy')).toBe('Lena Roy');
-    expect(starterOf('github:acme/web#13')).toBe('GitHub issue');
-    expect(starterOf('linear:OCT-12')).toBe('Linear issue');
-    expect(starterOf('revise:c-1')).toBe('Issue comment');
-    expect(starterOf('investigate:logs:2026-11-28')).toBe('Scheduled check');
-    expect(starterOf('feeder:card-1')).toBe('Feed');
+  test("keeps a person and names the source of a run no person started by the title the server sent, else by EDGAR's own word", () => {
+    expect(starterOf({ who: 'lena@example.com' })).toBe('lena@example.com');
+    expect(starterOf({ who: 'Lena Roy' })).toBe('Lena Roy');
+    expect(starterOf({ who: 'github:acme/web#13', sourceName: 'GitHub' })).toBe('GitHub');
+    expect(starterOf({ who: 'linear:OCT-12', sourceName: 'Linear' })).toBe('Linear');
+    expect(starterOf({ who: 'revise:c-1' })).toBe('Issue comment');
+    expect(starterOf({ who: 'investigate:logs:2026-11-28' })).toBe('Scheduled check');
+    expect(starterOf({ who: 'feeder:card-1' })).toBe('Feed');
+    expect(starterOf({ who: 'linear:OCT-12' })).toBe('Feed');
   });
 
   test('never shows a bare id as who started a run', () => {
-    expect(starterOf('c7d21081-d778-4218-b7e2-f7a8677deb7f')).toBe('EDGAR');
+    expect(starterOf({ who: 'c7d21081-d778-4218-b7e2-f7a8677deb7f' })).toBe('EDGAR');
   });
 });
 
@@ -321,8 +326,11 @@ describe('ticketOf', () => {
   });
 
   test("names a run with no card by what started it, never by the tracker's id", () => {
-    expect(ticketOf(facts())).toEqual({ label: 'Linear issue' });
-    expect(ticketOf(facts({ ticket: 'finding-9', source: 'aikido' }))).toEqual({ label: 'Aikido' });
+    expect(ticketOf(facts({ sourceName: 'Linear' }))).toEqual({ label: 'Linear' });
+    expect(
+      ticketOf(facts({ ticket: 'finding-9', source: 'aikido', sourceName: 'Aikido' })),
+    ).toEqual({ label: 'Aikido' });
+    expect(ticketOf(facts({ ticket: 'finding-9', source: 'aikido' }))).toEqual({ label: 'Feed' });
     expect(ticketOf(facts({ ticket: 'x', source: 'unknown-feed' }))).toEqual({ label: 'Feed' });
     expect(ticketOf(facts({ ticket: '', source: '' }))).toEqual({ label: '' });
     expect(ticketOf(facts({ ticket: '', source: 'investigate' }))).toEqual({
@@ -363,7 +371,11 @@ describe('ticketOf', () => {
       meta: 'retry',
     });
     expect(ticketOf(facts({ source: 'retry' }))).toEqual({ label: 'Retry' });
-    expect(ticketOf(facts({ source: 'retry', origin: 'google-cloud-logging' }))).toEqual({
+    expect(
+      ticketOf(
+        facts({ source: 'retry', origin: 'google-cloud-logging', originName: 'Cloud Logging' }),
+      ),
+    ).toEqual({
       label: 'Cloud Logging',
       meta: 'retry',
     });
@@ -565,10 +577,25 @@ describe('runNameOf', () => {
   test.each([
     [{ ticket: '00000000-0000-4000-8000-000000000412', ticketKey: 'ENG-412' }, 'ENG-412'],
     [{ ticket: 'acme/web#13', source: 'github' }, 'web#13'],
-    [{ ticket: '', source: 'google-cloud-logging' }, 'Cloud Logging run'],
-    [{ ticket: '00000000-0000-4000-8000-000000000412', source: 'linear' }, 'Linear issue run'],
+    [
+      { ticket: '', source: 'google-cloud-logging', sourceName: 'Cloud Logging' },
+      'Cloud Logging run',
+    ],
+    [
+      { ticket: '00000000-0000-4000-8000-000000000412', source: 'linear', sourceName: 'Linear' },
+      'Linear run',
+    ],
+    [{ ticket: '00000000-0000-4000-8000-000000000412', source: 'linear' }, 'Feed run'],
     [{ ticket: '' }, 'Run'],
-    [{ ticket: 'retry:x', source: 'retry', origin: 'google-cloud-logging' }, 'Cloud Logging run'],
+    [
+      {
+        ticket: 'retry:x',
+        source: 'retry',
+        origin: 'google-cloud-logging',
+        originName: 'Cloud Logging',
+      },
+      'Cloud Logging run',
+    ],
   ])('names %o as %s, never by a piece of an id', (run, expected) => {
     expect(runNameOf(run)).toBe(expected);
   });

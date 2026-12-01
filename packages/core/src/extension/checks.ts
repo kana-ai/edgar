@@ -6,7 +6,7 @@ import { reasonOf } from './capabilities';
 import type { ExtensionMount, MountContext } from './types';
 
 /** The part of a definition a define-time check refused. */
-export type DefinitionRule = 'hosts' | 'tools' | 'skills' | 'screens' | 'routes';
+export type DefinitionRule = 'title' | 'hosts' | 'tools' | 'skills' | 'screens' | 'routes';
 
 /** An extension definition that breaks the capability contract: a bug in the extension, found when it is defined. */
 export class BrokenDefinition extends Error {
@@ -60,6 +60,12 @@ const declarations = {
         }),
     )
     .max(32),
+  title: z
+    .string()
+    .trim()
+    .min(1)
+    .max(60)
+    .transform((title) => [title]),
   tools: z
     .array(
       z.strictObject({
@@ -113,6 +119,7 @@ const declarations = {
 } satisfies Record<DefinitionRule, z.ZodType<readonly string[]>>;
 
 const rules = [
+  'title',
   'hosts',
   'tools',
   'skills',
@@ -121,7 +128,7 @@ const rules = [
 ] as const satisfies readonly DefinitionRule[];
 
 /**
- * Checks the declared hosts, tools, skills, screens and routes of a definition.
+ * Checks the declared title, hosts, tools, skills, screens and routes of a definition.
  * @param definition The definition as written.
  * @returns Nothing; a broken rule throws `BrokenDefinition`.
  */

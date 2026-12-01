@@ -22,6 +22,7 @@ export const linear = defineExtension({
 | Field         | Meaning                                                                                                         |
 | ------------- | --------------------------------------------------------------------------------------------------------------- |
 | `name`        | The extension's name. It is also the default mount id.                                                          |
+| `title`       | Optional. What people call it, such as `Cloud Logging`, at most 60 characters. Runs it started show this name.  |
 | `version`     | Its version.                                                                                                    |
 | `options`     | A zod schema for the options the workspace passes. EDGAR checks them when the configuration loads.              |
 | `environment` | A zod object for the variables it reads. Use `secret` for a token, so it never prints.                          |
