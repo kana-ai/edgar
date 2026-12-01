@@ -17,19 +17,23 @@ import {
   Seen,
   type AskAnswer,
   type Halt,
+  type Handed,
   type Triaged,
   type ProjectFacts,
 } from '../shared/state';
-import { halted, moved } from './tracker';
+import { comment, halted, moved } from './tracker';
 import { carried, replyJson, Reply, reread } from '../shared/reply';
 import { factName, parseTriage, TriageAnswer, type TriageVerdict } from '../verdicts/triage';
 
-/** A triage reply, with each commit a decline cites that Edgar could not confirm on the project's default branch, a reply stored before the check read as none, and, for a review, the link of the pull request Edgar asked to review or why it could not ask. */
+/** A triage reply, with each commit a decline cites that Edgar could not confirm on the project's default branch, a reply stored before the check read as none, and, for a review, the link of the pull request Edgar asked to review with its address, which a reply stored before it lacks, or why it could not ask. */
 export const Confirmed = Reply.extend({
   unconfirmed: z.array(z.string().min(1).max(300)).max(20).default([]),
   review: z
     .union([
-      z.strictObject({ link: z.string().min(1).max(600) }),
+      z.strictObject({
+        link: z.string().min(1).max(600),
+        url: z.string().min(1).max(600).exactOptional(),
+      }),
       z.strictObject({ refused: z.string().min(1).max(300) }),
     ])
     .optional(),
@@ -81,7 +85,8 @@ async function requested(
   const asked = await request(pull.repository, pull.number, operation, signal);
   if (!asked.ok && asked.error.retry === 'temporary') return asked;
   if (!asked.ok) return refused('the forge refused the request for a review');
-  return ok({ text, unconfirmed: [], review: { link: pullLink(pull.repository, read.value) } });
+  const link = pullLink(pull.repository, read.value);
+  return ok({ text, unconfirmed: [], review: { link, url: read.value.url } });
 }
 
 /**
@@ -179,7 +184,7 @@ async function declined(
 }
 
 /**
- * Ends the run on a review Edgar asked for: the card hears where the review goes, and the card moves nowhere. A review it could not ask for goes to a person with why.
+ * Ends the run on a review Edgar asked for: the card hears where the review goes, the card moves nowhere, and the run ends done with the pull request's link, since asking was the card's whole ask. A review it could not ask for goes to a person with why.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param seen The seen state.
@@ -193,21 +198,18 @@ async function handedToReview(
   seen: z.infer<typeof Seen>,
   reason: string,
   review: z.infer<typeof Confirmed>['review'],
-): Promise<Jump<'ended', z.infer<typeof Halt>>> {
+): Promise<Jump<'ended', z.infer<typeof Halt> | z.infer<typeof Handed>>> {
   if (review === undefined || 'refused' in review) {
     const why = review === undefined ? 'the request was never made' : review.refused;
     const told = `${sentence(reason)} Edgar could not ask for that review: ${why}`;
     return declined(ports, context, seen, 'person', told);
   }
-  const found = problem(errors, 'error_flow_declined', {
-    step: 'triage',
-    reason: `the card asks only for a review, which Edgar asked for on ${review.link}`,
-  });
-  return halted(ports, context, seen, reviewAskedText(review.link), found);
+  await comment(ports, context, seen, 'ended', reviewAskedText(review.link));
+  return new Jump('ended', { handed: { link: review.url ?? review.link } });
 }
 
 /**
- * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run, unless a commit it cites could not be confirmed on the default branch, when the card is worked instead; "person" also tells a person where questions go; "review" tells the card the review it asked for is on the pull request and ends the run, or goes to a person when Edgar could not ask for it. No person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "person".
+ * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run, unless a commit it cites could not be confirmed on the default branch, when the card is worked instead; "person" also tells a person where questions go; "review" tells the card the review it asked for is on the pull request and ends the run done, or goes to a person when Edgar could not ask for it. No person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "person".
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or question joins.
  * @param reply Triage's reply.
@@ -221,7 +223,7 @@ export async function triaged(
   Result<
     Jump<
       'analyze' | 'plan' | 'ended' | 'triage',
-      z.infer<typeof Triaged> | z.infer<typeof Halt> | z.infer<typeof Seen>
+      z.infer<typeof Triaged> | z.infer<typeof Halt> | z.infer<typeof Handed> | z.infer<typeof Seen>
     >,
     CallFailure
   >

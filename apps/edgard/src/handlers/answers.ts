@@ -1,4 +1,5 @@
 import { cardAnswers } from '@edgar/extension-workflows';
+import type { AccessSection } from '@edgar/configuration';
 import type { OpenQuestion } from '@edgar/contracts';
 import { err, ok, problem, runId, type Problem, type Result } from '@edgar/core';
 import { read, type DatabaseTransaction, type JsonValue } from '@edgar/database';
@@ -128,12 +129,25 @@ async function questionStep(dependencies: ActionDependencies, questionId: string
 }
 
 /**
- * Builds the answer handler. A question is the step a run waits on a person at, so its id is that step's id; the answer is a signal on the run's wait signal, kept once per question, carrying `{answer: optionId}`, `{text}` or both, or for a budget question the decision to continue with more money or stop; an option the question does not offer, or an answer the waiting step cannot read, is refused before anything is kept. A question of a hidden run is not found.
- * @param dependencies The database and release.
+ * Names who answered as a forge comment would: the forge account id the person's grant in `[access]` links to their email, so a wait that only takes its pull request author's word counts the author's answer from the web too.
+ * shortcut: a grant links a GitHub user id only, the one forge that reviews today; carry the forge beside the id once a second forge links accounts.
+ * @param access The `[access]` section.
+ * @param email The person's email.
+ * @returns `{by}` with the id, or nothing when no grant of theirs links one.
+ */
+function answeredBy(access: AccessSection, email: string): { readonly by?: string } {
+  const lower = email.toLowerCase();
+  const id = access.grants.find((grant) => grant.email === lower && grant.github_id !== undefined);
+  return id?.github_id === undefined ? {} : { by: String(id.github_id) };
+}
+
+/**
+ * Builds the answer handler. A question is the step a run waits on a person at, so its id is that step's id; the answer is a signal on the run's wait signal, kept once per question, carrying `{answer: optionId}`, `{text}` or both, with `by`, the forge account the person's grant links, when it links one, or for a budget question the decision to continue with more money or stop; an option the question does not offer, or an answer the waiting step cannot read, is refused before anything is kept. A question of a hidden run is not found.
+ * @param dependencies The database, release and `[access]`.
  * @returns The handler.
  */
 export function createQuestionsAnswer(
-  dependencies: ActionDependencies,
+  dependencies: ActionDependencies & { readonly access: AccessSection },
 ): Handler<'questionsAnswer'> {
   return async (input, context) => {
     const { questionId } = input;
@@ -146,6 +160,7 @@ export function createQuestionsAnswer(
     const payload: JsonValue = {
       ...(input.optionId === undefined ? {} : { answer: input.optionId }),
       ...(input.text === undefined ? {} : { text: input.text }),
+      ...answeredBy(dependencies.access, context.scope.email),
     };
     const answered = await act(
       dependencies,

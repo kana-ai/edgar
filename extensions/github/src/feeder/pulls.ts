@@ -30,7 +30,7 @@ import {
   type GithubFeedContext,
   type Viewer,
 } from './poll';
-import { readReplies } from './reviews';
+import { readReplies, reviewTexts } from './reviews';
 
 /** The pull requests one poll reads of a repository, newest change first. */
 const reviewPageSize = 30;
@@ -384,7 +384,34 @@ async function itemsOf(
 }
 
 /**
- * Reads the newest changed pull requests of one repository, visiting the repositories in turn, and offers those handed to EDGAR; it also reads one page of the repository's comments since its sweep, for mentions and for replies on pull requests, and stays on the repository until that sweep is done.
+ * Reads the texts of the reviews on the open pull requests a poll hands over, by label, review request or kept mention, since the repository's sweep stands, one call each, so an answer written in a review's own text reaches the review that waits on it; with EDGAR's account unread, none, since its own reviews could not be told apart.
+ * @param context The token and the fetcher.
+ * @param repository The repository.
+ * @param handed The pull requests read, and the items the poll offers.
+ * @param saved The repository's sweep, if one was kept.
+ * @param viewer The token's account id, when it was read.
+ * @param signal Cancels the calls.
+ * @returns The reviews' texts as feed comments, or the classified failure.
+ */
+async function reviewAnswers(
+  context: GithubFeedContext,
+  repository: string,
+  handed: { readonly pulls: readonly Listed[]; readonly items: readonly FeedItem[] },
+  saved: Mentions | undefined,
+  viewer: number | undefined,
+  signal: AbortSignal,
+): Promise<Result<readonly FeedComment[], ProviderError>> {
+  const keys = new Set(handed.items.map((item) => item.key));
+  const open = handed.pulls.flatMap((pull) =>
+    pull.state === 'open' && keys.has(`${repository}#${pull.number}`) ? [pull.number] : [],
+  );
+  if (viewer === undefined || open.length === 0) return ok([]);
+  const since = saved?.since ?? new Date(Date.now() - overlapMilliseconds).toISOString();
+  return reviewTexts(context, repository, open, since, viewer, signal);
+}
+
+/**
+ * Reads the newest changed pull requests of one repository, visiting the repositories in turn, and offers those handed to EDGAR; it also reads one page of the repository's comments since its sweep, for mentions and for replies on pull requests, and the texts of the reviews on each open one it offers, and stays on the repository until that sweep is done.
  * shortcut: reads the 30 pull requests changed last in each repository; raise `reviewPageSize` if more change between two visits.
  * @param context The options, the token and the fetcher.
  * @param viewerOf Reads the token's account, once per feeder.
@@ -421,6 +448,10 @@ async function pollPulls(
     signal,
   );
   if (!items.ok) return items;
+  const handed = { pulls: pulls.value, items: items.value };
+  const texts = await reviewAnswers(context, repository, handed, saved, viewer?.value.id, signal);
+  if (!texts.ok) return texts;
+  const said = [...comments, ...texts.value];
   const complete = done && turn + 1 === repositories.length;
   const mentions = repositories.flatMap((name) =>
     name === repository ? [kept] : at.mentions.filter((each) => each.repository === name),
@@ -428,7 +459,7 @@ async function pollPulls(
   const next = { turn: complete ? 0 : turn + (done ? 1 : 0), mentions };
   return ok({
     items: items.value,
-    ...(comments.length === 0 ? {} : { comments }),
+    ...(said.length === 0 ? {} : { comments: said }),
     next: feedPosition.parse(JSON.stringify(next)),
     complete,
   });

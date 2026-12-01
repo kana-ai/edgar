@@ -1,5 +1,13 @@
 import { z } from 'zod';
-import { commitId, Finding, Proved, Reviewable, Reviewed, RunInput } from '../shared/state';
+import {
+  commitId,
+  Finding,
+  Proved,
+  Reviewable,
+  Reviewed,
+  RunInput,
+  upheldLimit,
+} from '../shared/state';
 
 /** The pull request pr.review works on: its number, link, branch, the head it checked out, which a fix is pushed onto, and the sha256 of each protected path it changes as the checkout held it, null for a deleted one. */
 export const ReviewedPull = z.strictObject({
@@ -49,17 +57,17 @@ const Landed = z.strictObject({
 const Discussion = z.strictObject({
   id: z.string().min(1).max(100),
   url: z.string().max(2048),
-  findings: z.array(PostedFinding).max(70),
+  findings: z.array(PostedFinding).max(upheldLimit),
   exchanges: z.int().min(0).max(exchangeLimit),
   turns: z.array(Turn).max(exchangeLimit * 2),
-  revised: z.array(Revision).max(70),
+  revised: z.array(Revision).max(upheldLimit),
   read: z.iso.datetime().exactOptional(),
-  applied: z.array(z.string().min(1).max(100)).max(70).exactOptional(),
-  chosen: z.array(z.string().min(1).max(100)).max(70).exactOptional(),
+  applied: z.array(z.string().min(1).max(100)).max(upheldLimit).exactOptional(),
+  chosen: z.array(z.string().min(1).max(100)).max(upheldLimit).exactOptional(),
   text: z.string().min(1).max(4000).exactOptional(),
   moved: z.boolean().exactOptional(),
   pushed: commitId.exactOptional(),
-  done: z.array(Landed).max(70).exactOptional(),
+  done: z.array(Landed).max(upheldLimit).exactOptional(),
   tree: z.string().min(1).max(200).exactOptional(),
 });
 

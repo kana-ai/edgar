@@ -15,6 +15,7 @@ import { authorOnlyText, doneText, movedText } from '../../src/pull/answers';
 import { Posted } from '../../src/pull/state';
 import { pullReview } from '../../src/pull/workflow';
 import type { TreeFacts } from '../../src/shared/ports';
+import { bouncerFindingLimit, reviewerFindingLimit, upheldLimit } from '../../src/shared/state';
 import { base, drive, made, ports, run, unexpected, world, type World } from '../shared/world';
 
 /** The head of the pull request under review. */
@@ -1313,6 +1314,45 @@ describe('pullReview', () => {
       (await drive(flow(silent, same, [], ['comments']), silent, team)).failure,
     ).toBeUndefined();
     expect(reviewerPrompt(silent)).not.toContain('a comment on the pull request');
+  });
+
+  test('the review reads the newest comments of a pull request whose comments fill more than the page a forge lists, oldest first', async () => {
+    const state = world();
+    const now = state.now.getTime();
+    const all = Array.from({ length: 150 }, (_, index) => ({
+      ...comment(index, String(index)),
+      createdAt: new Date(now - (150 - index) * (index < 120 ? 86_400_000 : 60_000)).toISOString(),
+    }));
+    const paged: Forge['comments'] = async (_repository, _number, since) =>
+      ok(all.filter((each) => Date.parse(each.createdAt) >= since.getTime()).slice(0, 100));
+    const forge = { ...guarded(state, same, [], every), comments: paged };
+    const built = pullReview({ ...ports(state), forges: new Map([['github', forge]]) });
+    if (!built.ok) throw new Error(built.error.code);
+    await drive(built.value, state, team);
+    const read = blocks(reviewerPrompt(state)).filter(
+      (block) => block.from === 'a comment on the pull request',
+    );
+    expect(read.map((block) => block.text)).toEqual(
+      Array.from({ length: 30 }, (_, index) => String(index + 120)),
+    );
+  });
+
+  test('posts and stores a review of the most findings a round can uphold: every one the reviewer lists and every one the bouncer adds', async () => {
+    const state = world();
+    const listed = Array.from({ length: reviewerFindingLimit }, (_, index) =>
+      onLine(10 + (index % 5)),
+    );
+    const findings = listed.map((finding, index) => ({ ...finding, id: `r${index}` }));
+    reviewing(state, findings);
+    const own = Array.from({ length: bouncerFindingLimit }, (_, index) => ({
+      ...wholeFile,
+      id: `o${index}`,
+    }));
+    const ids = findings.map((finding) => finding.id);
+    state.replies.bounce = JSON.stringify({ upheld: ids, dropped: [], own, ...rated });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.reached).toContain('noted');
+    expect(Posted.parse(state.stored.get('noted')).review.findings).toHaveLength(upheldLimit);
   });
 
   test('a check whose program is missing stops the run before the review, and nothing is pushed', async () => {

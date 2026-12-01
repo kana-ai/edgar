@@ -56,7 +56,7 @@ async function comments(bodies: readonly string[], user?: Record<string, unknown
 }
 
 /**
- * Polls the review feeder through a fake fetcher.
+ * Polls the review feeder through a fake fetcher, which answers the read of an offered open pull request's reviews, after the answers given, with none.
  * @param answers The fetcher's answers.
  * @param options The mount's options.
  * @param at The position to poll from.
@@ -67,7 +67,7 @@ async function review(
   options: Record<string, unknown> = { review_label: 'edgar-review' },
   at: string | null = null,
 ) {
-  const fake = replay(answers);
+  const fake = replay([...answers, answer(200, [])]);
   const feeder = reviewFeeder({
     options: { repos: [repository], ...options },
     environment: { GITHUB_TOKEN: new Secret('ghp_token') },
@@ -117,6 +117,7 @@ describe('reviewFeeder', () => {
       `/repos/${repository}/issues/comments`,
       `/repos/${repository}/pulls/comments`,
       `/repos/${repository}/commits/${head}`,
+      `/repos/${repository}/pulls/1347/reviews`,
     ]);
     expect(sent[0]?.searchParams.get('state')).toBe('all');
   });
@@ -180,6 +181,7 @@ describe('reviewFeeder', () => {
       '/user',
       `/repos/${repository}/issues/comments`,
       `/repos/${repository}/pulls/comments`,
+      `/repos/${repository}/pulls/1347/reviews`,
     ]);
     expect(sent[2]?.searchParams.get('since')).not.toBeNull();
   });
@@ -481,6 +483,33 @@ describe('reviewFeeder', () => {
     ]);
     expect(sent[3]?.searchParams.get('since')).toBe(sent[2]?.searchParams.get('since') ?? '');
     expect(sent[3]?.searchParams.get('direction')).toBe('asc');
+  });
+
+  test("hands on the text of a review on an offered pull request, such as the author's Apply all, with the comments, and never EDGAR's own review", async () => {
+    const [base] = z
+      .array(z.looseObject({ user: z.looseObject({}) }))
+      .parse((await captured('forge/reviews/listed')).body);
+    if (base === undefined) throw new Error('the fixture holds one review');
+    const at = (id: number, user: number) => ({
+      ...base,
+      id,
+      user: { ...base.user, id: user },
+      body: 'Apply all',
+      html_url: `https://github.com/${repository}/pull/1347#pullrequestreview-${id}`,
+      submitted_at: new Date().toISOString(),
+    });
+    const { page } = await review([
+      answer(200, [await openPull(labelled)]),
+      answer(200, edgar),
+      answer(200, []),
+      answer(200, []),
+      await fixture('pulls/commit'),
+      answer(200, [at(81, 1000001), at(82, edgar.id)]),
+    ]);
+    expect(
+      page.ok &&
+        page.value.comments?.map((each) => [each.commentId, String(each.on), each.author.id]),
+    ).toEqual([['review:81', `${repository}#1347`, '1000001']]);
   });
 
   test('stays on a repository while its comments page on, and moves on once they are read', async () => {

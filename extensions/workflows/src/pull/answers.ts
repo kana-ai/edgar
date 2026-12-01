@@ -8,7 +8,7 @@ import { comment, halted } from '../card/tracker';
 import { briefOf, plain, prose } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { carried, reread, type Reply } from '../shared/reply';
-import { ApplyAnswer, ApplyOption, type Halt } from '../shared/state';
+import { ApplyAnswer, ApplyOption, type Halt, upheldLimit } from '../shared/state';
 import { exchangeLimit, Posted } from './state';
 
 /** The answers the question after a review offers as buttons; applying some findings is written as `Apply F1 F3`, since a button carries no finding ids. */
@@ -151,7 +151,7 @@ const DiscussAnswer = z.strictObject({
         why: prose(1000),
       }),
     )
-    .max(70),
+    .max(upheldLimit),
 });
 
 /**
@@ -558,7 +558,7 @@ async function exchanged(
 }
 
 /**
- * Follows a person's answer to the question after a review: Apply all, Apply with ids, or Skip counts only from the pull request's author, so any other, and a web answer, which names nobody, is told so; an Apply whose ids match no finding is told the ids that do. Either way the comments are read again before the question is asked again, so an answer the author wrote in the same moment, which the engine hands to no run once this one woke the wait, still counts. Words alone go to the reviewer, from anyone on the team. An `Apply` under a finding's note is kept as applied, so the next read joins it with the author's other answers. A refusal and a discussion each count toward the limit.
+ * Follows a person's answer to the question after a review: Apply all, Apply with ids, or Skip counts only from the pull request's author, including a web answer whose person's grant links the author's forge account, so any other, and a web answer that names nobody, is told so; an Apply whose ids match no finding is told the ids that do. Either way the comments are read again before the question is asked again, so an answer the author wrote in the same moment, which the engine hands to no run once this one woke the wait, still counts. Words alone go to the reviewer, from anyone on the team. An `Apply` under a finding's note is kept as applied, so the next read joins it with the author's other answers. A refusal and a discussion each count toward the limit.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param answer The person's answer.

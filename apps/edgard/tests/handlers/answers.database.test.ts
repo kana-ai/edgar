@@ -1,3 +1,4 @@
+import { AccessSection } from '@edgar/configuration';
 import { routes } from '@edgar/contracts';
 import { jsonb } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
@@ -12,13 +13,18 @@ afterAll(async () => {
   await fresh.drop();
 });
 
-const answer = createQuestionsAnswer({ database, release: 'test-release' });
+const access = AccessSection.parse({
+  default_role: 'none',
+  grants: [
+    { email: 'operator@example.com', role: 'operator', project: 'alpha' },
+    { email: 'author@example.com', role: 'operator', github_id: 583231 },
+  ],
+});
+const answer = createQuestionsAnswer({ database, release: 'test-release', access });
 const alpha = await seedProject(database, 'alpha');
 const beta = await seedProject(database, 'beta');
-const operator = await contextOf('operator@example.com', {
-  default_role: 'none',
-  grants: [{ email: 'operator@example.com', role: 'operator', project: 'alpha' }],
-});
+const operator = await contextOf('operator@example.com', access);
+const author = await contextOf('author@example.com', access);
 const viewer = await contextOf('viewer@example.com', {
   default_role: 'none',
   grants: [{ email: 'viewer@example.com', role: 'viewer', project: 'alpha' }],
@@ -225,6 +231,22 @@ describe('questionsAnswer', () => {
     );
     expect(shipped.ok).toBe(true);
     expect(await payloads(run)).toEqual([{ answer: 'ship', text: 'Fine' }]);
+  });
+
+  test("names the forge account the person's grant links as who answered, so a pull request's author can approve from the web, and nobody for a person whose grant links none", async () => {
+    const linked = await asking(alpha);
+    const unlinked = await asking(alpha);
+    const choice = (question: string) =>
+      routes.questionsAnswer.input.parse({ questionId: question, optionId: 'apply_all' });
+    const done = [
+      (await answer(choice(linked.question), author)).ok,
+      (await answer(choice(unlinked.question), operator)).ok,
+    ];
+    expect(done).toEqual([true, true]);
+    expect([await payloads(linked.run), await payloads(unlinked.run)]).toEqual([
+      [{ answer: 'apply_all', by: '583231' }],
+      [{ answer: 'apply_all' }],
+    ]);
   });
 
   test('answers with a signal on the wait signal, which wakes the run', async () => {

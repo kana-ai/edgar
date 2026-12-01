@@ -218,6 +218,46 @@ export async function pullReviews(
 }
 
 /**
+ * Reads the reviews of open pull requests handed to EDGAR's review, one call each, and keeps those submitted since a time that comment or ask for changes in their own text, by anyone but EDGAR's account, as comments on their pull request, so an answer written in a review's text, such as `Apply all`, reaches the review that waits on it as a comment there does; the review's line comments are left, since a reply under a note is read as a thread reply.
+ * shortcut: reads the first page of 100 reviews of each, oldest first, so a pull request past 100 reviews hides its newest; page on if one ever gets there.
+ * @param context The token and the fetcher.
+ * @param repository The repository.
+ * @param numbers The open pull requests' numbers.
+ * @param since Where the comment sweep stands.
+ * @param viewer EDGAR's account id.
+ * @param signal Cancels the calls.
+ * @returns The reviews' texts as feed comments, or the classified failure.
+ */
+export async function reviewTexts(
+  context: Pick<GithubFeedContext, 'environment' | 'fetch'>,
+  repository: string,
+  numbers: readonly number[],
+  since: string,
+  viewer: number,
+  signal: AbortSignal,
+): Promise<Result<readonly FeedComment[], ProviderError>> {
+  const call: Call = { operation: 'pulls.reviews', target: repository, read: true };
+  const after = Date.parse(since);
+  const comments: FeedComment[] = [];
+  for (const number of numbers) {
+    const on = upstreamId.safeParse(`${repository}#${number}`);
+    if (!on.success) return err(badAnswer(call, on.error.issues));
+    const path = `/repos/${repository}/pulls/${number}/reviews?per_page=${reviewPageSize}`;
+    const listed = await page(context, call, path, Reviews, signal);
+    if (!listed.ok) return listed;
+    for (const review of listed.value) {
+      const submitted = review.submitted_at ?? null;
+      const said = review.state === 'COMMENTED' || review.state === 'CHANGES_REQUESTED';
+      if (!said || submitted === null || Date.parse(submitted) < after) continue;
+      if (review.user === null || review.user.id === viewer) continue;
+      if ((review.body ?? '').trim() === '') continue;
+      comments.push(toComment(on.data, { ...review, submitted_at: submitted }, []));
+    }
+  }
+  return ok(comments);
+}
+
+/**
  * Reads the reviews asking for changes on the open pull requests EDGAR opened in a repository, those on its `edgar/` branches changed since a time, so a reviewer who asks for changes wakes the run as a comment on the pull request does.
  * shortcut: reads the newest page of open pull requests only; raise `pullPageSize` if more of EDGAR's pull requests change between two visits.
  * @param context The token and the fetcher.

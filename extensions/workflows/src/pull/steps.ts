@@ -5,6 +5,7 @@ import {
   problem,
   protectedPaths,
   type CallFailure,
+  type FeedComment,
   type Forge,
   type NoticePull,
   type Problem,
@@ -185,11 +186,42 @@ function openedState(
   return { ...seen, plan, frozen, slot, ...loops, test: null, proof: 'not_a_bug', pull };
 }
 
+/** How many days back the review first reads a pull request's comments, widest last, before it reads them all. */
+const commentDays: readonly number[] = [1, 7, 30];
+
+/**
+ * Reads a pull request's newest comments: the comments since a day ago, a week ago, then a month ago, the first that holds as many as the review reads, else all of them, since a forge lists the oldest first and only a page at a time; a forge that cannot list comments gives none.
+ * shortcut: a window with more than a page of comments of one kind reads that window's oldest page; read the forge's last page if a pull request is ever that busy.
+ * @param forge The project's forge.
+ * @param repository The project's repository.
+ * @param number The pull request's number.
+ * @param now The time the windows end at.
+ * @param signal Stops the reads.
+ * @returns The comments, oldest first, or the failure to read them.
+ */
+async function newestComments(
+  forge: Forge,
+  repository: RepositoryName,
+  number: number,
+  now: Date,
+  signal: AbortSignal,
+): Promise<Result<readonly FeedComment[], CallFailure>> {
+  const read = forge.comments;
+  if (read === undefined) return ok([]);
+  for (const days of commentDays) {
+    const since = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+    const found = await read(repository, number, since, signal);
+    if (!found.ok || found.value.length >= conversationLimits.comments) return found;
+  }
+  return read(repository, number, new Date(0), signal);
+}
+
 /**
  * Reads what the review of a pull request needs besides its diff: the forge's checks on its head that did not pass, and its newest comments, each cut to its limit; a forge that cannot list comments gives none.
  * @param forge The project's forge.
  * @param repository The project's repository.
  * @param pull The pull request as the forge reports it.
+ * @param now The time the newest comments are read back from.
  * @param signal Stops the reads.
  * @returns What the review reads, or the failure to read it.
  */
@@ -197,14 +229,12 @@ async function contextOf(
   forge: Forge,
   repository: RepositoryName,
   pull: PullRequest,
+  now: Date,
   signal: AbortSignal,
 ): Promise<Result<PullContext, CallFailure>> {
   const checks = await forge.checks(repository, pull.headSha, signal);
   if (!checks.ok) return checks;
-  const comments =
-    forge.comments === undefined
-      ? ok([])
-      : await forge.comments(repository, pull.number, new Date(0), signal);
+  const comments = await newestComments(forge, repository, pull.number, now, signal);
   if (!comments.ok) return comments;
   const { comments: count, characters } = conversationLimits;
   const failing = checks.value.filter((check) => check.verdict !== 'passed').slice(0, 50);
@@ -250,7 +280,7 @@ export async function checkedOut(
   if (!own.ok) return own;
   const open = await openHead(forge.value, repository, pull.value, signal);
   if (!open.ok) return open;
-  const facts = await contextOf(forge.value, repository, pull.value, signal);
+  const facts = await contextOf(forge.value, repository, pull.value, ports.now(), signal);
   if (!facts.ok) return facts;
   const base = await forge.value.head(repository, defaultBranch, signal);
   if (!base.ok) return base;

@@ -35,6 +35,7 @@ import {
   later,
   stop,
   type Halt,
+  type Handed,
   type PullClosed,
   type PullConflict,
 } from '../shared/state';
@@ -621,13 +622,13 @@ export async function behind(
 const declinedCodes: ReadonlySet<string> = new Set(['error_flow_declined', 'error_flow_read_only']);
 
 /**
- * The last step: a merged pull request ends the run succeeded, a card triage or the planner declined, or an outside author's card answered read-only, ends it cancelled with the reason, and any other halt ends it with its problem after its comment was owed.
- * @param outcome The forge's word, or the halt an earlier step handed on.
- * @returns The forge's word, the cancel, or the stop.
+ * The last step: a merged pull request, and a card whose review Edgar asked for, end the run succeeded, a card triage or the planner declined, or an outside author's card answered read-only, ends it cancelled with the reason, and any other halt ends it with its problem after its comment was owed.
+ * @param outcome The forge's word, the review handed on, or the halt an earlier step handed on.
+ * @returns The forge's word or the review's link, the cancel, or the stop.
  */
 export function ended(
-  outcome: z.infer<typeof PullClosed> | z.infer<typeof Halt>,
-): Result<z.infer<typeof PullClosed> | Cancel, CallFailure> {
+  outcome: z.infer<typeof PullClosed> | z.infer<typeof Handed> | z.infer<typeof Halt>,
+): Result<z.infer<typeof PullClosed> | z.infer<typeof Handed> | Cancel, CallFailure> {
   if (!('halt' in outcome)) return ok(outcome);
   if (declinedCodes.has(outcome.halt.code)) return ok(new Cancel(outcome.halt));
   return err(stop(outcome.halt));

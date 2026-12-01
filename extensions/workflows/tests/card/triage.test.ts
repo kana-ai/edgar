@@ -87,12 +87,13 @@ function withoutReview(built: CardPorts): CardPorts {
 }
 
 describe('triaged with a review', () => {
-  test("asks the forge to review a pull request of the project's own repository, tells the card and ends the run", async () => {
+  test("asks the forge to review a pull request of the project's own repository, tells the card and ends the run done with the pull request's link", async () => {
     const state = world();
     reviewing(state, 'octo/example', 7);
     const driven = await drive(flow(state), state, team);
     expect(driven.reached.slice(-3)).toEqual(['confirmed', 'triaged', 'ended']);
-    expect([driven.failure, driven.cancelled?.code]).toEqual([undefined, 'error_flow_declined']);
+    expect([driven.failure, driven.cancelled]).toEqual([undefined, undefined]);
+    expect(state.stored.get('ended')).toEqual({ handed: { link: asked.url } });
     expect(state.reviewsAsked).toEqual([
       { repository: 'octo/example', number: 7, operation: operationId(`${run}:review-request`, 0) },
     ]);
@@ -112,7 +113,7 @@ describe('triaged with a review', () => {
     state.project.neighbours = [{ project: 'api', repository: 'octo/api' }];
     reviewing(state, 'Octo/API', 3);
     const driven = await drive(flow(state), state, team);
-    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect([driven.failure, driven.cancelled]).toEqual([undefined, undefined]);
     expect(state.reviewsAsked).toEqual([
       { repository: 'Octo/API', number: 3, operation: operationId(`${run}:review-request`, 0) },
     ]);
