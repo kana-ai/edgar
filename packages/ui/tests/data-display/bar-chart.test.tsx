@@ -48,6 +48,17 @@ describe('BarChart', () => {
     expect(onSelect).toHaveBeenCalledWith('mon');
   });
 
+  test('keeps the columns given for periods still to come, and places axis labels by them', () => {
+    const { container } = chart({ slots: 6, axis: [{ index: 2, label: 'Wed' }] });
+    const plot = container.querySelector('.flex.items-end');
+    const label = container.querySelector<HTMLElement>('span[style*="left"]');
+    expect([plot?.children.length, label?.textContent, label?.style.left]).toEqual([
+      6,
+      'Wed',
+      `${(2.5 / 6) * 100}%`,
+    ]);
+  });
+
   test('names the limit with its value in the legend only when a limit is given', () => {
     chart();
     expect(screen.queryByText('Daily limit $150')).toBeNull();

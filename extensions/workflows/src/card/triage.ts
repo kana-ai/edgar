@@ -1,7 +1,7 @@
 import { ok, problem, type CallFailure, type Result } from '@edgar/core';
 import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import { z } from 'zod';
-import { errors } from '@edgar/agents';
+import { errors } from '../error';
 import { declinedNotice, declinedText, stoppedText } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { forgeOf } from './push';

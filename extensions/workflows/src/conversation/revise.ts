@@ -24,7 +24,7 @@ import {
   type Workflow,
 } from '@edgar/engine';
 import { z } from 'zod';
-import { errors } from '@edgar/agents';
+import { errors } from '../error';
 import { pullTitle } from '../card/body';
 import { raise } from '../card/questions';
 import {

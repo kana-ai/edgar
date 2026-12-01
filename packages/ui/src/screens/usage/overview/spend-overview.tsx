@@ -66,6 +66,7 @@ export const SpendOverview = ({
         axis={chart.axis}
         max={chart.max}
         ticks={chart.ticks}
+        slots={chart.slots}
         height={chart.height}
         format={formatCents}
         formatTick={(cents) => `$${cents / 100}`}

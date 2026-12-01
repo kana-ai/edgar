@@ -1,7 +1,7 @@
 import { ok, problem, type CallFailure, type Problem, type Result } from '@edgar/core';
 import { Jump, type LocalContext } from '@edgar/engine';
 import type { z } from 'zod';
-import { errors } from '@edgar/agents';
+import { errors } from '../error';
 import { ask, heard, optionsOf } from './questions';
 import { afterTriage } from './triage';
 import { cleared } from './vetting';

@@ -87,6 +87,13 @@ describe('usageOf', () => {
     ]);
   });
 
+  test('keeps a column for every day of the month, so the first of a month is not one bar across the chart', () => {
+    const first = windowOf(new Date('2026-12-01T12:00:00Z'), 'UTC');
+    const opening = { ...answers, days: page([row('2026-12-01', 907)], 1, 907) };
+    const chart = usageOf(first, opening, [run], firstPage, clock).data.chart;
+    expect([chart.bars.length, chart.slots, shown.data.chart.slots]).toEqual([1, 31, 30]);
+  });
+
   test('carries the total the server summed once, even when the rounded rows add up to another figure', () => {
     const rounded = { ...answers, days: page([row('2026-11-01', 1), row('2026-11-03', 1)], 2, 3) };
     expect(usageOf(window, rounded, [run], firstPage, clock).data.totalCents).toBe(3);

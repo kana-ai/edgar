@@ -15,7 +15,7 @@ import {
 import { Cancel, Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { errors } from '@edgar/agents';
+import { errors } from '../error';
 import { freeze, type Plan } from '../card/plan';
 import { forgeOf, pushed, pushFound, type PushTarget } from '../card/push';
 import { teamOnly } from '../card/guards';

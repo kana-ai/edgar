@@ -1,7 +1,7 @@
 import { ok, operationId, problem, type CallFailure, type Forge, type Result } from '@edgar/core';
 import { answerWords, Jump, replyAnswer, type LocalContext, type StepContext } from '@edgar/engine';
 import { z } from 'zod';
-import { errors } from '@edgar/agents';
+import { errors } from '../error';
 import { forgeOf } from '../card/push';
 import { ask } from '../card/questions';
 import { comment, halted } from '../card/tracker';

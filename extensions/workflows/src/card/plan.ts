@@ -1,7 +1,7 @@
 import { err, ok, problem, type Problem, type Problems, type Result } from '@edgar/core';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { errors } from '@edgar/agents';
+import { errors } from '../error';
 import { prose } from '../shared/messages';
 
 const repositoryPath = z

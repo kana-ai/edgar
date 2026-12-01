@@ -128,6 +128,15 @@ function daysOf(window: UsageWindow, days: Page): readonly DayCost[] {
 }
 
 /**
+ * Counts the days of a day's month.
+ * @param day The day, as YYYY-MM-DD.
+ * @returns 28 to 31.
+ */
+function daysInMonth(day: string): number {
+  return new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)), 0)).getUTCDate();
+}
+
+/**
  * Draws the spend per day with a round top and a tick halfway, and the daily limit as a line when one is set.
  * @param days The days of the window.
  * @param today The day the window ends on.
@@ -150,6 +159,7 @@ function chartOf(days: readonly DayCost[], today: string, dailyCap: number | nul
     max,
     ticks: [0, max / 2, max],
     limit: dailyCap !== null,
+    slots: daysInMonth(today),
     drill: true,
   };
 }

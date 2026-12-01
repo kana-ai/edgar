@@ -1,6 +1,6 @@
 import { err, ok, problem, type Problem, type Result } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
-import { errors } from '@edgar/agents';
+import { errors } from '../../src/error';
 import { dueChecks, runChecks, type CheckExit, type ProjectCheck } from '../../src/verdicts/verify';
 
 const checks: readonly ProjectCheck[] = [

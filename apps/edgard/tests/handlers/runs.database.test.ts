@@ -1,6 +1,7 @@
 import { routes } from '@edgar/contracts';
 import { jsonb, type JsonValue } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
+import { deploySignal } from '@edgar/engine';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
 import { createRunsGet, createRunsList } from '../../src/handlers/runs';
@@ -140,6 +141,27 @@ describe('runsList', () => {
       (await idsOf({ project: 'gamma', phase: 'running' }, admin)).ids,
       (await idsOf({ project: 'gamma', phase: 'queued' }, admin)).ids,
     ]).toEqual([[person, review], [running, claimed, merge], [queued]]);
+  });
+
+  test('lists a merged run that only waits for its fix to deploy with the finished runs, not as work in progress', async () => {
+    const merged = await seedProject(database, 'merged');
+    const deploying = await seedRun(database, merged, {
+      created_at: at(10),
+      status: 'waiting',
+      waiting_on: 'signal',
+      wait_signal: deploySignal,
+      wake_at: at(90),
+      started_at: at(10),
+    });
+    const running = await seedRun(database, merged, {
+      created_at: at(11),
+      status: 'running',
+      started_at: at(11),
+    });
+    expect([
+      (await idsOf({ project: 'merged', phase: 'running' }, admin)).ids,
+      (await idsOf({ project: 'merged', phase: 'finished' }, admin)).ids,
+    ]).toEqual([[running], [deploying]]);
   });
 
   test('lists the runs that finished since a moment, each with its finish time', async () => {
