@@ -125,7 +125,7 @@ EDGAR_WORKSPACE="$HOME/edgar-workspace" bun run edgard
 
 ## Safe by default
 
-- **Agents never hold your push token.** Only EDGAR's own process pushes branches and opens pull requests. It pushes only to branches named `edgar/<run id>`.
+- **Agents never hold your push token.** Only EDGAR's own process pushes branches and opens pull requests. It pushes a card's change only to a branch named `edgar/<run id>`. A pull request review pushes only the fixes the author approved, to that pull request's own branch, never to the default branch.
 - **A person merges.** EDGAR opens the pull request and waits for a person. It never merges on its own.
 - **Each session is fenced in.** It runs as its own system user, with no direct network. It reaches the model only through EDGAR's local proxy, which holds the real keys and refuses requests that would make the provider fetch other URLs.
 - **Every command an agent runs goes through a guard** before it runs.

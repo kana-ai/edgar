@@ -45,27 +45,27 @@ A reader who only wants to run EDGAR reads `edgar-quickstart` and nothing else.
 
 ## Package map
 
-| Path                      | What it owns                                                                                         | Start reading at                                              |
-| ------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `apps/cli`                | the `edgar` command: local commands and one command per API route                                    | `src/main.ts`, `src/commands/`                                |
-| `apps/edgard`             | the daemon: HTTP API, `/mcp`, the engine process, sessions and the model proxy wiring                | `src/main.ts`, `src/process/roles.ts`, `src/http/pipeline.ts` |
-| `apps/web`                | the web console                                                                                      | `src/library/`                                                |
-| `packages/core`           | `Result`, problems, `defineExtension`, the egress guard, `secret`, `fence`, the slot ports, `fanOut` | `src/index.ts`                                                |
-| `packages/contracts`      | the API route table, wire schemas and the client                                                     | `src/routes/table.ts`                                         |
-| `packages/access`         | sign-in, members, roles and `authorize`                                                              | `src/scope/authorize.ts`                                      |
-| `packages/configuration`  | loading `edgar.toml`, `edgar.config.ts` and the environment                                          | `src/workspace/load.ts`, `src/schema/files.ts`                |
-| `packages/database`       | migrations, the pool, transactions, failure mapping, test harness                                    | `migrations/`, `src/transaction/execute.ts`, `src/harness/`   |
-| `packages/engine`         | runs, steps, leases, the scheduler, owed writes, the outbox, feeds, retention                        | `src/machine/`, `src/steps/`, `src/delivery/`                 |
-| `packages/agents`         | agent definitions, skills, run modes, the orchestrator                                               | `src/definitions/registry.ts`, `src/policy/modes.ts`          |
-| `extensions/workflows`    | the `card.to-pr`, `card.revise`, `card.answer`, `pr.review` and `window.investigate` workflows       | `src/card/workflow.ts`                                        |
-| `packages/runtime`        | sessions: sandbox, launcher, guard, model proxy, transcripts, push scan                              | `src/sandbox/`, `src/proxy/`, `src/admission/`, `host/`       |
-| `packages/doctor`         | the checks behind `edgar doctor` and `/health`                                                       | `src/checks/`                                                 |
-| `packages/extensions`     | the registry of built-in extensions                                                                  | `src/registry/builtin.ts`                                     |
-| `packages/generator`      | `edgar init` presets and workspace files                                                             | `src/presets/`, `src/workspace/`                              |
-| `packages/ui`             | the console's components and screens                                                                 | `src/screens/`                                                |
-| `extensions/*`            | one vendor each: trackers, forges, chat, email, logs, secret stores, sign-in, coding-agent runtimes  | each `src/index.ts`; the list is in `AGENTS.md`               |
-| `tools/typescript-config` | the shared compiler settings                                                                         | `base.json`                                                   |
-| `docs/`                   | concepts, getting started and reference pages                                                        | `docs/concepts/`                                              |
+| Path                      | What it owns                                                                                                     | Start reading at                                              |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `apps/cli`                | the `edgar` command: local commands and one command per API route                                                | `src/main.ts`, `src/commands/`                                |
+| `apps/edgard`             | the daemon: HTTP API, `/mcp`, the engine process, sessions and the model proxy wiring                            | `src/main.ts`, `src/process/roles.ts`, `src/http/pipeline.ts` |
+| `apps/web`                | the web console                                                                                                  | `src/library/`                                                |
+| `packages/core`           | `Result`, problems, `defineExtension`, the egress guard, `secret`, `fence`, the slot ports, `fanOut`             | `src/index.ts`                                                |
+| `packages/contracts`      | the API route table, wire schemas and the client                                                                 | `src/routes/table.ts`                                         |
+| `packages/access`         | sign-in, members, roles and `authorize`                                                                          | `src/scope/authorize.ts`                                      |
+| `packages/configuration`  | loading `edgar.toml`, `edgar.config.ts` and the environment                                                      | `src/workspace/load.ts`, `src/schema/files.ts`                |
+| `packages/database`       | migrations, the pool, transactions, failure mapping, test harness                                                | `migrations/`, `src/transaction/execute.ts`, `src/harness/`   |
+| `packages/engine`         | runs, steps, leases, the scheduler, owed writes, the outbox, feeds, retention                                    | `src/machine/`, `src/steps/`, `src/delivery/`                 |
+| `packages/agents`         | agent definitions, skills, run modes, the orchestrator                                                           | `src/definitions/registry.ts`, `src/policy/modes.ts`          |
+| `extensions/workflows`    | the `card.to-pr`, `card.revise`, `card.answer`, `pr.review`, `window.investigate` and `document.write` workflows | `src/card/workflow.ts`                                        |
+| `packages/runtime`        | sessions: sandbox, launcher, guard, model proxy, transcripts, push scan                                          | `src/sandbox/`, `src/proxy/`, `src/admission/`, `host/`       |
+| `packages/doctor`         | the checks behind `edgar doctor` and `/health`                                                                   | `src/checks/`                                                 |
+| `packages/extensions`     | the registry of built-in extensions                                                                              | `src/registry/builtin.ts`                                     |
+| `packages/generator`      | `edgar init` presets and workspace files                                                                         | `src/presets/`, `src/workspace/`                              |
+| `packages/ui`             | the console's components and screens                                                                             | `src/screens/`                                                |
+| `extensions/*`            | one vendor each: trackers, forges, chat, email, logs, secret stores, sign-in, coding-agent runtimes              | each `src/index.ts`; the list is in `AGENTS.md`               |
+| `tools/typescript-config` | the shared compiler settings                                                                                     | `base.json`                                                   |
+| `docs/`                   | concepts, getting started and reference pages                                                                    | `docs/concepts/`                                              |
 
 ## Task table
 
