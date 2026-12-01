@@ -117,7 +117,7 @@ A button follows a link (`?query`, `/path` or `https://`, nothing else), copies 
 | `share`   | Publishes a text at `<EDGAR_PUBLIC_URL>/pub/x/<token>`, which anyone can read; only an Operator or Admin may publish. A text that holds one of the workspace's secrets is refused.                                    |
 | `unshare` | Stops a public link the mount made; its page then answers not found.                                                                                                                                                  |
 
-A writing run shows on Runs and counts in Usage like any run, and Stop stops it.
+A writing run's prompt holds at most `writePromptLimit` (100,000) characters, exported from `@edgar/core`; a longer one is refused with `error_write_prompt_too_long` before a run starts. A writing run shows on Runs and counts in Usage like any run, and Stop stops it.
 
 EDGAR keeps only a hash of each link's token, so a copy of the database opens no link, and writes each new and stopped link to the audit log. A link answers not found once it is stopped, once its mount is removed from the workspace, or once its text holds a secret. The secret check looks for the exact values of the workspace's credential variables and the variables the configuration declares, each of eight characters or more; it does not find a secret that is cut, encoded or written another way, so an extension should still keep secrets out of what it publishes.
 

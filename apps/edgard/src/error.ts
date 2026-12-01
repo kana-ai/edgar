@@ -522,6 +522,11 @@ export const errors = {
       'Your role in project #{project} is #{role}; writing a document there needs Operator.',
     fix: 'Ask an admin for the Operator role in project #{project}.',
   },
+  error_write_prompt_too_long: {
+    kind: 'invalid',
+    description: 'The prompt of a writing run is #{length} characters, over the most of #{limit}.',
+    fix: 'Fit the prompt under `writePromptLimit` from @edgar/core; this is a bug in the extension.',
+  },
   error_writing_not_found: {
     kind: 'not_found',
     description: 'No writing run #{run} of mount #{mount} is visible to you.',

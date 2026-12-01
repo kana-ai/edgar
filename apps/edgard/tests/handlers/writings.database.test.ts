@@ -1,5 +1,5 @@
 import { localScope } from '@edgar/access';
-import { memberId } from '@edgar/core';
+import { memberId, writePromptLimit } from '@edgar/core';
 import { jsonb } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
@@ -93,6 +93,27 @@ describe('the writing ports', () => {
     expect(row.input).toEqual({ prompt: 'Write them.', agent: 'writer-opus' });
     const other = await write('releases', ada, { ...order, key: 'shell', agent: 'deployer' });
     expect(!other.ok && other.error.code).toBe('error_write_agent_invalid');
+  });
+
+  test('refuse a prompt over the limit before any run starts, and take one at the limit', async () => {
+    const long = await write('releases', ada, {
+      ...order,
+      key: 'long',
+      prompt: `  ${'x'.repeat(writePromptLimit + 1)}  `,
+    });
+    expect(!long.ok && long.error.code).toBe('error_write_prompt_too_long');
+    const refused = await database
+      .selectFrom('runs')
+      .select('id')
+      .where('trigger_key', '=', 'x:releases:long')
+      .executeTakeFirst();
+    expect(refused).toBeUndefined();
+    const full = await write('releases', ada, {
+      ...order,
+      key: 'full',
+      prompt: `  ${'x'.repeat(writePromptLimit)}  `,
+    });
+    expect(full.ok && full.value.started).toBe(true);
   });
 
   test('let the local principal start one, requested by nobody', async () => {
