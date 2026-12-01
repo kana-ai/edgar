@@ -89,12 +89,22 @@ async function setRole(
   if (role === 'none') {
     await open.deleteFrom('member_grants').where('member_id', '=', member.id).execute();
   }
-  await recordAudit(open, {
-    actor,
-    action: role === 'none' ? 'member.removed' : 'member.role_changed',
-    target: member.email,
-    detail: { from: current.workspace, to: role },
-  });
+  await recordAudit(
+    open,
+    role === 'none'
+      ? {
+          actor,
+          action: 'member.removed',
+          target: member.email,
+          detail: { role: current.workspace },
+        }
+      : {
+          actor,
+          action: 'member.role_changed',
+          target: member.email,
+          detail: { before: current.workspace, after: role },
+        },
+  );
   return ok(undefined);
 }
 

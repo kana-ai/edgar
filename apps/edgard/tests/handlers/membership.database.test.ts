@@ -210,7 +210,13 @@ describe('an Admin changing roles', () => {
     ]).toEqual([
       { email: 'fay@example.com', role: 'operator', lastSeenAt: null },
       ['operator', 'admin'],
-      [{ actor: root, action: 'member.role_changed', detail: { from: 'none', to: 'operator' } }],
+      [
+        {
+          actor: root,
+          action: 'member.role_changed',
+          detail: { before: 'none', after: 'operator' },
+        },
+      ],
     ]);
   });
 
@@ -274,6 +280,12 @@ describe('an Admin changing roles', () => {
       .select('project')
       .where('member_id', '=', jo)
       .execute();
+    const audited = await database
+      .selectFrom('audit_log')
+      .select(['action', 'detail'])
+      .where('target', '=', 'jo@example.com')
+      .execute();
+    expect(audited).toEqual([{ action: 'member.removed', detail: { role: 'operator' } }]);
     expect([
       first.ok && routes.memberRemove.output.parse(first.value),
       again.ok ? 'removed' : again.error.code,
