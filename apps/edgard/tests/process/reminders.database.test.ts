@@ -116,7 +116,7 @@ describe('watchReminders', () => {
     ]);
     expect(await remindersOf(run)).toEqual([
       {
-        subscriber: `person:${member}:slack`,
+        subscriber: `person:${member}:chat`,
         dedupe_key: `remind:${run}:${step}:2`,
         payload: {
           kind: 'question',

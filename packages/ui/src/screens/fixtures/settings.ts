@@ -655,16 +655,17 @@ export const PREFERENCES: PreferencesData = {
   ],
 };
 
-/** Sam's notification choices with Slack linked, as the board draws them. */
+/** Sam's notification choices with Slack, the mounted chat service, linked, as the board draws them. */
 export const NOTIFICATIONS: NotificationsData = {
-  slack: { linked: true, handle: 'sam.ortiz' },
+  chat: { linked: true, handle: 'sam.ortiz' },
+  chatService: 'Slack',
   email: 'sam.ortiz@acme.dev',
   when: {
-    waiting: { slack: true, email: false },
-    finished: { slack: true, email: false },
-    failed: { slack: true, email: true },
-    keyRefused: { slack: false, email: true },
-    dailySummary: { slack: false, email: true },
+    waiting: { chat: true, email: false },
+    finished: { chat: true, email: false },
+    failed: { chat: true, email: true },
+    keyRefused: { chat: false, email: true },
+    dailySummary: { chat: false, email: true },
   },
 };
 

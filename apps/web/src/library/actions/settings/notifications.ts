@@ -19,23 +19,23 @@ export async function setNotify(
 }
 
 /**
- * Links your Slack account by the address you signed in with, then refreshes Settings.
- * @returns Your notifications with Slack linked, or the refusal, such as no Slack account using that address.
+ * Links your chat account by the address you signed in with, then refreshes Settings.
+ * @returns Your notifications with chat linked, or the refusal, such as no chat account using that address.
  */
-export async function linkSlack(): Promise<Outcome<OutputOf<'accountSlackLink'>>> {
+export async function linkChat(): Promise<Outcome<OutputOf<'accountChatLink'>>> {
   const client = await requestClient();
-  const outcome = await client.call('accountSlackLink', {});
+  const outcome = await client.call('accountChatLink', {});
   if (outcome.ok) revalidatePath('/settings');
   return outcome;
 }
 
 /**
- * Unlinks your Slack account, then refreshes Settings.
- * @returns Your notifications with Slack unlinked, or the server's refusal.
+ * Unlinks your chat account, then refreshes Settings.
+ * @returns Your notifications with chat unlinked, or the server's refusal.
  */
-export async function unlinkSlack(): Promise<Outcome<OutputOf<'accountSlackUnlink'>>> {
+export async function unlinkChat(): Promise<Outcome<OutputOf<'accountChatUnlink'>>> {
   const client = await requestClient();
-  const outcome = await client.call('accountSlackUnlink', {});
+  const outcome = await client.call('accountChatUnlink', {});
   if (outcome.ok) revalidatePath('/settings');
   return outcome;
 }

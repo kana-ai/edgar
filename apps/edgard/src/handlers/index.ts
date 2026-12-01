@@ -51,8 +51,8 @@ import {
   createAccountNotifications,
   createAccountNotificationsTest,
   createAccountNotificationsWhen,
-  createAccountSlackLink,
-  createAccountSlackUnlink,
+  createAccountChatLink,
+  createAccountChatUnlink,
   type NotificationsDependencies,
 } from './notifications';
 import { createChatMessages } from './messages';
@@ -112,7 +112,7 @@ function keyHandlers(
 }
 
 /**
- * Builds the handlers of the caller's own notifications: their choices, their Slack link and a test email.
+ * Builds the handlers of the caller's own notifications: their choices, their chat link and a test email.
  * @param dependencies The database and the personal senders.
  * @returns Those handlers, by route.
  */
@@ -122,15 +122,15 @@ function notificationHandlers(
   Handlers,
   | 'accountNotifications'
   | 'accountNotificationsWhen'
-  | 'accountSlackLink'
-  | 'accountSlackUnlink'
+  | 'accountChatLink'
+  | 'accountChatUnlink'
   | 'accountNotificationsTest'
 > {
   return {
     accountNotifications: createAccountNotifications(dependencies),
     accountNotificationsWhen: createAccountNotificationsWhen(dependencies),
-    accountSlackLink: createAccountSlackLink(dependencies),
-    accountSlackUnlink: createAccountSlackUnlink(dependencies),
+    accountChatLink: createAccountChatLink(dependencies),
+    accountChatUnlink: createAccountChatUnlink(dependencies),
     accountNotificationsTest: createAccountNotificationsTest(dependencies),
   };
 }

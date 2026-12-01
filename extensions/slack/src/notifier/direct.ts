@@ -28,7 +28,7 @@ export async function direct(
   to: NoticeRecipient,
   signal: AbortSignal,
 ): Promise<Result<void, ProviderError>> {
-  const channel = to.slackUser;
+  const channel = to.chatUser;
   if (channel === undefined) return ok(undefined);
   const notice = delivery.notice;
   const written =

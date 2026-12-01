@@ -89,13 +89,13 @@ async function personalRows(run: RunId) {
 }
 
 describe('notices for the person who started a run', () => {
-  test('a finished run tells them on Slack, as the defaults say, naming its card', async () => {
+  test('a finished run tells them by chat, as the defaults say, naming its card', async () => {
     const ada = await personNamed('ada');
     const run = await runOf(ada);
     await end(run, 'succeeded');
     expect(await personalRows(run)).toEqual([
       {
-        subscriber: `person:${ada}:slack`,
+        subscriber: `person:${ada}:chat`,
         key: `${run}:requester-ended`,
         payload: {
           kind: 'ended',
@@ -107,13 +107,13 @@ describe('notices for the person who started a run', () => {
     ]);
   });
 
-  test('a failed run tells them on Slack and by email', async () => {
+  test('a failed run tells them by chat and by email', async () => {
     const bo = await personNamed('bo');
     const run = await runOf(bo);
     await end(run, 'failed');
     expect((await personalRows(run)).map((row) => row.subscriber)).toEqual([
+      `person:${bo}:chat`,
       `person:${bo}:email`,
-      `person:${bo}:slack`,
     ]);
   });
 
@@ -144,7 +144,7 @@ describe('notices for the person who started a run', () => {
       return ok(undefined);
     });
     expect((await personalRows(run)).map(({ subscriber, key }) => ({ subscriber, key }))).toEqual([
-      { subscriber: `person:${cy}:slack`, key: 'asked' },
+      { subscriber: `person:${cy}:chat`, key: 'asked' },
     ]);
   });
 
