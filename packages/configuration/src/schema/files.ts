@@ -16,9 +16,10 @@ const grant = z.strictObject({
   github_id: z.int().positive('use the numeric GitHub user id, a whole number above 0').optional(),
 });
 
-/** `[access]`: the roles a person starts with, which the database stores at their first sign-in and holds from then on. `default_role` (none unless set) applies only to an email with no grant at all; an email with any grant holds its workspace grant or none. */
+/** `[access]`: the roles a person starts with, which the database stores at their first sign-in and holds from then on, and how many days an invitation waits. `default_role` (none unless set) applies only to an email with no grant at all; an email with any grant holds its workspace grant or none. */
 export const AccessSection = z.strictObject({
   default_role: standing.default('none'),
+  invitation_days: z.int().min(1).max(7).default(7),
   grants: z
     .array(grant)
     .max(500)
@@ -226,7 +227,7 @@ export const WorkspaceFile = z.strictObject({
   server: z
     .strictObject({ port: z.int().min(1).max(65_535).default(DEFAULT_PORT) })
     .default({ port: DEFAULT_PORT }),
-  access: AccessSection.default({ default_role: 'none', grants: [] }),
+  access: AccessSection.default({ default_role: 'none', invitation_days: 7, grants: [] }),
   workers: z
     .strictObject({
       processes: z.union([z.literal('auto'), z.int().min(1).max(64)]).default('auto'),

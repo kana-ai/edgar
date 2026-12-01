@@ -11,7 +11,7 @@ import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
 import { errors } from '../../src/error';
-import { invitedIdentity, resolveMember } from '../../src/request/member';
+import { resolveMember } from '../../src/request/member';
 
 const fresh = await freshDatabase();
 const database = fresh.database;
@@ -19,6 +19,40 @@ const database = fresh.database;
 afterAll(fresh.drop);
 
 const everyone = AccessSection.parse({ default_role: 'viewer' });
+const nobody = AccessSection.parse({ default_role: 'none' });
+
+/**
+ * Stores an invitation for an email.
+ * @param email The invited email.
+ * @param days In how many days it expires; below zero, it already has.
+ * @returns Nothing.
+ */
+async function invite(email: string, days = 7): Promise<void> {
+  const created = new Date(Date.now() + Math.min(days, 0) * 86_400_000 - 60_000);
+  await database
+    .insertInto('invitations')
+    .values({
+      email,
+      role: 'operator',
+      created_at: created,
+      expires_at: new Date(Date.now() + days * 86_400_000),
+    })
+    .execute();
+}
+
+/**
+ * Reads the states of the invitations sent to an email.
+ * @param email The email.
+ * @returns Their states.
+ */
+async function invitationsOf(email: string): Promise<readonly string[]> {
+  const rows = await database
+    .selectFrom('invitations')
+    .select('status')
+    .where('email', '=', email)
+    .execute();
+  return rows.map((row) => row.status);
+}
 
 /**
  * Builds a membership gate that records each intent it is asked about.
@@ -91,32 +125,62 @@ async function identitiesOf(email: string): Promise<readonly string[]> {
 }
 
 describe('resolveMember', () => {
-  test('a member set up before their first sign-in is claimed by their verified email, keeping its id', async () => {
+  test('accepts the invitation waiting for a verified email at first sign-in, giving its role once', async () => {
     const email = 'invited@example.com';
-    const invited = await database
-      .insertInto('members')
-      .values({ identity: invitedIdentity(email), email, display_name: email })
-      .returning('id')
-      .executeTakeFirstOrThrow();
-    const signedIn = await resolveMember(database, { subject: 'subject-invited', email }, everyone);
-    expect([signedIn, await identitiesOf(email)]).toMatchObject([
-      { ok: true, value: { id: memberId.parse(invited.id) } },
-      ['subject-invited'],
+    await invite(email);
+    const identity = { subject: 'subject-invited', email };
+    const first = await resolveMember(database, identity, nobody);
+    const again = await resolveMember(database, identity, nobody);
+    const audited = await database
+      .selectFrom('audit_log')
+      .select(['action', 'detail'])
+      .where('target', '=', email)
+      .execute();
+    expect([
+      first.ok && first.value.roles.workspace,
+      again.ok && again.value.roles.workspace,
+      await invitationsOf(email),
+      audited,
+    ]).toEqual([
+      'operator',
+      'operator',
+      ['accepted'],
+      [{ action: 'invitation.accepted', detail: { role: 'operator' } }],
     ]);
   });
 
-  test('an invitation is never claimed under another email', async () => {
-    const email = 'kept@example.com';
-    await database
-      .insertInto('members')
-      .values({ identity: invitedIdentity(email), email, display_name: email })
-      .execute();
-    await resolveMember(
+  test('never accepts an invitation under another email, nor one that expired', async () => {
+    await invite('kept@example.com');
+    await invite('late@example.com', -1);
+    const other = await resolveMember(
       database,
       { subject: 'subject-other', email: 'other@example.com' },
-      everyone,
+      nobody,
     );
-    expect(await identitiesOf(email)).toEqual([invitedIdentity(email)]);
+    const late = await resolveMember(
+      database,
+      { subject: 'subject-late', email: 'late@example.com' },
+      nobody,
+    );
+    expect([
+      other.ok ? 'ok' : other.error.code,
+      late.ok ? 'ok' : late.error.code,
+      await invitationsOf('kept@example.com'),
+      await identitiesOf('late@example.com'),
+    ]).toEqual(['error_access_no_role', 'error_access_no_role', ['pending'], []]);
+  });
+
+  test('gives a member taken out before the role of a new invitation', async () => {
+    const identity = { subject: 'subject-back', email: 'back@example.com' };
+    await resolveMember(database, identity, everyone);
+    await database
+      .updateTable('members')
+      .set({ role: 'none' })
+      .where('identity', '=', identity.subject)
+      .execute();
+    await invite(identity.email);
+    const back = await resolveMember(database, identity, everyone);
+    expect(back.ok && back.value.roles.workspace).toBe('operator');
   });
 
   test('creates the member on first sign-in, then finds the same one', async () => {
@@ -223,17 +287,15 @@ describe('resolveMember with a membership gate', () => {
     ]);
   });
 
-  test('asks the gate to admit the claim of an invitation', async () => {
+  test('asks the gate to admit the acceptance of an invitation', async () => {
     const { gate, asked } = recordingGate(true);
     const email = 'welcome@example.com';
-    await database
-      .insertInto('members')
-      .values({ identity: invitedIdentity(email), email, display_name: email })
-      .execute();
-    await resolveMember(database, { subject: 'subject-welcome', email }, everyone, gate);
-    expect([asked, await identitiesOf(email)]).toEqual([
+    await invite(email);
+    await resolveMember(database, { subject: 'subject-welcome', email }, nobody, gate);
+    expect([asked, await identitiesOf(email), await invitationsOf(email)]).toEqual([
       ['accept_invitation'],
       ['subject-welcome'],
+      ['accepted'],
     ]);
   });
 
@@ -252,22 +314,20 @@ describe('resolveMember with a membership gate', () => {
     ]);
   });
 
-  test('a refused claim leaves the invitation waiting', async () => {
+  test('a refused acceptance leaves the invitation waiting and writes no member', async () => {
     const { gate } = recordingGate(false);
     const email = 'pending@example.com';
-    await database
-      .insertInto('members')
-      .values({ identity: invitedIdentity(email), email, display_name: email })
-      .execute();
+    await invite(email);
     const refused = await resolveMember(
       database,
       { subject: 'subject-pending', email },
-      everyone,
+      nobody,
       gate,
     );
-    expect([refused, await identitiesOf(email)]).toMatchObject([
+    expect([refused, await identitiesOf(email), await invitationsOf(email)]).toMatchObject([
       { ok: false, error: { code: 'error_access_refused' } },
-      [invitedIdentity(email)],
+      [],
+      ['pending'],
     ]);
   });
 
@@ -281,8 +341,6 @@ describe('resolveMember with a membership gate', () => {
 });
 
 describe('resolveMember with roles', () => {
-  const nobody = AccessSection.parse({ default_role: 'none' });
-
   test('refuses an identity edgar.toml gives no role, writes no member, and never asks the gate', async () => {
     const { gate, asked } = recordingGate(true);
     const email = 'roleless@example.com';

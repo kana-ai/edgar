@@ -131,7 +131,7 @@ export async function storedAccess(
     return id === undefined ? {} : { github_id: id };
   };
   return {
-    default_role: access.default_role,
+    ...access,
     grants: [
       ...access.grants.filter((grant) => !stored.has(grant.email)),
       ...members.flatMap((member) =>

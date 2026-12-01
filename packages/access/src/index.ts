@@ -1,4 +1,4 @@
-export { invitedIdentity, resolveMember, type ResolvedMember } from './request/member';
+export { resolveMember, type ResolvedMember } from './request/member';
 export { resolveScope, withAccess, type AccessDependencies } from './request/handler';
 export {
   authorize,

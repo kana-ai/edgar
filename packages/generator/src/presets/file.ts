@@ -327,7 +327,7 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
 function accessOf(file: PresetFile): Preset['access'] {
   if (file.access !== undefined) return file.access;
   const role = file.workspace.default_role;
-  return role === undefined ? undefined : { default_role: role, grants: [] };
+  return role === undefined ? undefined : { default_role: role, invitation_days: 7, grants: [] };
 }
 
 /**

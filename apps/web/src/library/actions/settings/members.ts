@@ -32,3 +32,33 @@ export async function removeMember(email: string): Promise<Outcome<OutputOf<'mem
   if (outcome.ok) revalidatePath('/settings');
   return outcome;
 }
+
+/**
+ * Invites an email that is not a member, replacing an invitation already waiting for it, then refreshes Settings.
+ * @param email The email.
+ * @param role The role the invitation gives.
+ * @returns The invitation, or the server's refusal, such as conflict for someone already a member.
+ */
+export async function sendInvitation(
+  email: string,
+  role: Role,
+): Promise<Outcome<OutputOf<'invitationCreate'>>> {
+  const client = await requestClient();
+  const outcome = await client.call('invitationCreate', { email, role });
+  if (outcome.ok) revalidatePath('/settings');
+  return outcome;
+}
+
+/**
+ * Revokes the invitation waiting for an email, then refreshes Settings.
+ * @param email The email.
+ * @returns The revocation, or the server's refusal, such as not_found when none waits.
+ */
+export async function revokeInvitation(
+  email: string,
+): Promise<Outcome<OutputOf<'invitationRevoke'>>> {
+  const client = await requestClient();
+  const outcome = await client.call('invitationRevoke', { email });
+  if (outcome.ok) revalidatePath('/settings');
+  return outcome;
+}

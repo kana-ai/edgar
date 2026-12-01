@@ -506,6 +506,54 @@ async function everyMember(client: Client): Promise<Outcome<OutputOf<'members'>>
 }
 
 /**
+ * Reads every invitation still waiting, a page after another.
+ * @param client The client for this request.
+ * @returns Every invitation as one answer, or the refusal.
+ */
+async function everyInvitation(client: Client): Promise<Outcome<OutputOf<'invitations'>>> {
+  const pages = await everyPage(async (cursor) =>
+    client.call('invitations', { limit: 200, ...(cursor === undefined ? {} : { cursor }) }),
+  );
+  if (!pages.ok) return pages;
+  const [first] = pages.value;
+  return {
+    ok: true,
+    value: {
+      ...first,
+      invitations: pages.value.flatMap((page) => page.invitations),
+      nextCursor: null,
+    },
+  };
+}
+
+/**
+ * Lists the invitations an Admin sent ahead of the edgar.toml grants of people who have not signed in, each email once.
+ * @param invitations The waiting invitations, when they loaded.
+ * @param granted The invites edgar.toml grants make.
+ * @param now The moment the page is drawn.
+ * @returns The invites.
+ */
+export function invitationsOf(
+  invitations: OutputOf<'invitations'> | undefined,
+  granted: readonly Invite[],
+  now: Date,
+): readonly Invite[] {
+  const rows = invitations?.invitations ?? [];
+  const sent = new Set(rows.map((row) => row.email));
+  return [
+    ...rows.map((row) => {
+      const days = Math.ceil((Date.parse(row.expiresAt) - now.getTime()) / 86_400_000);
+      const left =
+        row.state === 'expired' || days <= 0
+          ? 'Expired'
+          : `${days} ${days === 1 ? 'day' : 'days'} left`;
+      return { email: row.email, role: row.role, left, addedBy: row.invitedBy ?? 'Command line' };
+    }),
+    ...granted.filter((invite) => !sent.has(invite.email)),
+  ];
+}
+
+/**
  * Runs the doctor and reads every one of its checks, a page after another.
  * @param client The client for this request.
  * @returns Every check as one answer, or the refusal.
@@ -650,7 +698,7 @@ function keysOnly(
 }
 
 /**
- * Reads the settings, every member, every check of the doctor, your model keys and the workspace's, the pause and today's spend for the Settings screen; the settings route is for admins, so anyone else reads only their keys, or gets the refusal when those fail.
+ * Reads the settings, every member and waiting invitation, every check of the doctor, your model keys and the workspace's, the pause and today's spend for the Settings screen; the settings route is for admins, so anyone else reads only their keys, or gets the refusal when those fail.
  * @param client The client for this request.
  * @param profile The signed-in person, with their workspace role.
  * @param now The moment the page is drawn.
@@ -676,17 +724,27 @@ export async function loadSettings(
       : { kind: 'refused', refusal: own.error };
   }
   const today = now.toISOString().slice(0, 10);
-  const [settings, members, doctor, credentials, pause, usage, workspaceKeys, notifications] =
-    await Promise.all([
-      client.call('settings', {}),
-      everyMember(client),
-      everyCheck(client),
-      client.call('credentialsList', {}),
-      client.call('pause', {}),
-      client.call('usage', { from: today, to: today, by: 'day', limit: 1 }),
-      client.call('workspaceKeys', {}),
-      client.call('accountNotifications', {}),
-    ]);
+  const [
+    settings,
+    members,
+    invitations,
+    doctor,
+    credentials,
+    pause,
+    usage,
+    workspaceKeys,
+    notifications,
+  ] = await Promise.all([
+    client.call('settings', {}),
+    everyMember(client),
+    everyInvitation(client),
+    everyCheck(client),
+    client.call('credentialsList', {}),
+    client.call('pause', {}),
+    client.call('usage', { from: today, to: today, by: 'day', limit: 1 }),
+    client.call('workspaceKeys', {}),
+    client.call('accountNotifications', {}),
+  ]);
   const keys = credentials.ok ? keysOf(credentials.value.credentials, email, now, zone) : undefined;
   if (!settings.ok && refusalStateOf(settings.error) === 'denied') {
     return keys === undefined
@@ -696,6 +754,17 @@ export async function loadSettings(
   const file = settings.ok
     ? settings.value.files.find((entry) => entry.file === 'edgar.toml')
     : undefined;
+  const base = (read: OutputOf<'settings'>) => {
+    const data = settingsOf(
+      read,
+      valueOf(members),
+      profile,
+      valueOf(doctor),
+      zoneLabelOf(workspaceZone, now),
+      valueOf(usage),
+    );
+    return { ...data, invites: invitationsOf(valueOf(invitations), data.invites, now) };
+  };
   return {
     kind: 'loaded',
     settings: remoteOf(
@@ -703,14 +772,7 @@ export async function loadSettings(
         ? {
             ok: true,
             value: {
-              ...settingsOf(
-                settings.value,
-                valueOf(members),
-                profile,
-                valueOf(doctor),
-                zoneLabelOf(workspaceZone, now),
-                valueOf(usage),
-              ),
+              ...base(settings.value),
               keys,
               notifications: valueOf(notifications),
               workspaceKeys: workspaceKeys.ok

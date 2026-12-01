@@ -27,7 +27,7 @@ describe('parseTomlFile', () => {
       parseTomlFile('edgar.toml', '[workspace]\nname = "team"\n', WorkspaceFile),
     ).toMatchObject({
       ok: true,
-      value: { access: { default_role: 'none', grants: [] } },
+      value: { access: { default_role: 'none', invitation_days: 7, grants: [] } },
     });
   });
 

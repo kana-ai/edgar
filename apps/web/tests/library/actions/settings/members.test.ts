@@ -21,7 +21,8 @@ await mock.module('#web/library/api/client', () => ({
   },
 }));
 
-const { removeMember, setMemberRole } = await import('#web/library/actions/settings/members');
+const { removeMember, revokeInvitation, sendInvitation, setMemberRole } =
+  await import('#web/library/actions/settings/members');
 
 beforeEach(() => {
   revalidated.length = 0;
@@ -51,6 +52,37 @@ describe('removeMember', () => {
     expect([outcome.ok && outcome.value, state.asked, revalidated]).toEqual([
       { removed: true, keysRemoved: 2 },
       ['/v1/members'],
+      ['/settings'],
+    ]);
+  });
+});
+
+describe('sendInvitation', () => {
+  test('sends the invitation to the invitations route and refreshes Settings', async () => {
+    state.answer = accepted({
+      email: 'new@example.com',
+      role: 'viewer',
+      invitedBy: 'ada@example.com',
+      createdAt: '2026-12-01T10:00:00.000Z',
+      expiresAt: '2026-12-08T10:00:00.000Z',
+      state: 'pending',
+    });
+    const outcome = await sendInvitation('new@example.com', 'viewer');
+    expect([outcome.ok, state.asked, revalidated]).toEqual([
+      true,
+      ['/v1/invitations'],
+      ['/settings'],
+    ]);
+  });
+});
+
+describe('revokeInvitation', () => {
+  test('revokes through the invitations route and refreshes Settings', async () => {
+    state.answer = accepted({ revoked: true });
+    const outcome = await revokeInvitation('new@example.com');
+    expect([outcome.ok, state.asked, revalidated]).toEqual([
+      true,
+      ['/v1/invitations'],
       ['/settings'],
     ]);
   });
