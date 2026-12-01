@@ -149,6 +149,39 @@ export function Refused(
 }
 
 /**
+ * The page of a feeder mount no project the reader sees reads from: an empty basket, how a project starts reading it, and the way back to Integrations.
+ * @param props The mount id and how many runs wait on the reader.
+ * @returns The framed state page.
+ */
+export function Unfed(props: {
+  readonly mount: string;
+  readonly waitingCount?: number | undefined;
+}) {
+  const nav = useScreenNav();
+  return (
+    <Framed
+      current="integrations"
+      title={props.mount}
+      waitingCount={props.waitingCount}
+      figure="basket"
+      label="An empty basket"
+      heading={`${props.mount} feeds no project`}
+      action={
+        <Button
+          onClick={() => {
+            nav.onNavigate('/integrations');
+          }}
+        >
+          Back to Integrations
+        </Button>
+      }
+    >
+      {`No project you can see reads from ${props.mount}. A project starts when its file has a [[feeders]] entry with mount = "${props.mount}".`}
+    </Framed>
+  );
+}
+
+/**
  * A page that broke while it was drawn, with a way to try again.
  * @param props The error's id when the server logged it, and the retry.
  * @returns The framed state page.

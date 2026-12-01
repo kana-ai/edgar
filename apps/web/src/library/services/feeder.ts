@@ -4,9 +4,10 @@ import type { Paging } from '#web/library/rules/address';
 import { agoOf, clockOf, startedOf } from '#web/library/rules/format';
 import { refusalStateOf } from '#web/library/rules/outcome';
 
-/** One feeder for its page, or `unavailable` when the server did not answer, or the refusal that denies it or finds nothing. */
+/** One feeder for its page, or `unavailable` when the server did not answer, or a mount that feeds no project the reader sees, or the refusal that denies it or finds nothing. */
 export type FeederLoad =
   | { readonly kind: 'refused'; readonly refusal: Refusal }
+  | { readonly kind: 'unfed'; readonly mount: string }
   | { readonly kind: 'loaded'; readonly feeder: Remote<FeederData, 'unavailable'> };
 
 type Project = OutputOf<'feeder'>['projects'][number];
@@ -220,7 +221,7 @@ function refusedOf(refusal: Refusal): FeederLoad {
  * @param paging The page's number and size.
  * @param now The moment the page is drawn.
  * @param zone The reader's IANA zone.
- * @returns The feeder, or the refusal.
+ * @returns The feeder, the mount when it feeds no project the reader sees, or the refusal.
  */
 export async function loadFeeder(
   client: Client,
@@ -234,11 +235,7 @@ export async function loadFeeder(
   if (!feeder.ok) return refusedOf(feeder.error);
   const project =
     feeder.value.projects.find((each) => each.project === asked) ?? feeder.value.projects[0];
-  if (project === undefined)
-    return {
-      kind: 'refused',
-      refusal: { code: 'not_found', message: `No project you can see has a feeder on ${mount}.` },
-    };
+  if (project === undefined) return { kind: 'unfed', mount: feeder.value.mount };
   const items = await client.call('feederItems', {
     mountId: mount,
     project: project.project,

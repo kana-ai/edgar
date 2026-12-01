@@ -389,7 +389,7 @@ const FeederProject = z.strictObject({
   week: FeederWeek,
 });
 
-/** One feeder mount, read for Integrations: each project it feeds, by slug. */
+/** One feeder mount, read for Integrations: each project it feeds, by slug; none when it feeds no project the caller sees. */
 export const Feeder = z.strictObject({
   mount: Mount,
   projects: z.array(FeederProject).max(100),
