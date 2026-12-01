@@ -29,10 +29,10 @@ import {
 } from '#web/library/actions/settings/members';
 import { addKey, removeKey, testKey, testWorkspaceKey } from '#web/library/actions/settings/keys';
 import {
-  linkSlack,
+  linkChat,
   setNotify,
   testEmail,
-  unlinkSlack,
+  unlinkChat,
 } from '#web/library/actions/settings/notifications';
 import { readSaved } from '#web/library/actions/settings/saved';
 import { confirmationOf, sentenceOf } from '#web/library/rules/outcome';
@@ -295,12 +295,12 @@ function useWorkspaceKeys(): Pick<SettingsScreenProps, 'onTestWorkspaceKey'> {
 }
 
 /**
- * Changes your notifications through their actions, then reloads Settings, where the page shows the change; a refusal, such as no Slack account using your address, is said in a toast, and so is a link, whose confirming direct message is already on Slack.
+ * Changes your notifications through their actions, then reloads Settings, where the page shows the change; a refusal, such as no chat account using your address, is said in a toast, and so is a link, whose confirming direct message is already on the chat service.
  * @returns Notifications' handlers.
  */
 function useNotifications(): Pick<
   SettingsScreenProps,
-  'onNotify' | 'onSlackLink' | 'onSlackUnlink' | 'onEmailTest'
+  'onNotify' | 'onChatLink' | 'onChatUnlink' | 'onEmailTest'
 > {
   const router = useRouter();
   const settle = (outcome: Outcome<unknown>) => {
@@ -311,14 +311,15 @@ function useNotifications(): Pick<
     onNotify: (event, channel, on) => {
       setNotify({ event, channel, on }).then(settle, reportError);
     },
-    onSlackLink: () => {
-      linkSlack().then((outcome) => {
-        if (outcome.ok) say('Linked. EDGAR sent you a direct message on Slack.', false);
+    onChatLink: () => {
+      linkChat().then((outcome) => {
+        const service = outcome.ok ? (outcome.value.chatService ?? 'chat') : '';
+        if (outcome.ok) say(`Linked. EDGAR sent you a direct message on ${service}.`, false);
         settle(outcome);
       }, reportError);
     },
-    onSlackUnlink: () => {
-      unlinkSlack().then(settle, reportError);
+    onChatUnlink: () => {
+      unlinkChat().then(settle, reportError);
     },
     onEmailTest: () =>
       testEmail().then((outcome) => {

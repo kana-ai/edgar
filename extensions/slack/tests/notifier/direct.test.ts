@@ -8,11 +8,11 @@ const signal = new AbortController().signal;
 /**
  * Sends one person's notice through a notifier answered by the given responses.
  * @param notice The notice.
- * @param slackUser The person's linked Slack account, if any.
+ * @param chatUser The person's linked Slack account, if any.
  * @param answers The fetcher's answers, in order.
  * @returns The result and what was sent.
  */
-async function sendTo(notice: Notice, slackUser: string | undefined, answers: readonly Response[]) {
+async function sendTo(notice: Notice, chatUser: string | undefined, answers: readonly Response[]) {
   const fake = replay(answers);
   const notifier = slackNotifier({
     options: { requests: 'C0123456789' },
@@ -21,7 +21,7 @@ async function sendTo(notice: Notice, slackUser: string | undefined, answers: re
   });
   const result = await notifier.personal?.send(
     { operationId: 'op-7', notice },
-    { slackUser, email: 'ada@example.com' },
+    { chatUser, email: 'ada@example.com' },
     signal,
   );
   return { result, sent: fake.sent };

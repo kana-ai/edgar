@@ -83,7 +83,8 @@ export function slackNotifier(context: NotifierContext): Notifier {
   const people = accounts(context);
   return {
     personal: {
-      channel: 'slack',
+      channel: 'chat',
+      service: 'Slack',
       send: (delivery, to, signal) => direct(context, people, delivery, to, signal),
       lookup: (email, signal) => lookup(context, email, signal),
     },

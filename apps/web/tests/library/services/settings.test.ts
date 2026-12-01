@@ -936,16 +936,17 @@ describe('loadSettings', () => {
   });
 
   test('gives everyone their notifications, and leaves them out when their route refuses', async () => {
-    const slackOnly = { slack: true, email: false };
+    const chatOnly = { chat: true, email: false };
     const shown: NotificationsData = {
-      slack: { linked: true, handle: 'ada' },
+      chat: { linked: true, handle: 'ada' },
+      chatService: 'Slack',
       email: 'ada@example.com',
       when: {
-        waiting: slackOnly,
-        finished: slackOnly,
-        failed: { slack: true, email: true },
-        keyRefused: { slack: false, email: true },
-        dailySummary: { slack: false, email: false },
+        waiting: chatOnly,
+        finished: chatOnly,
+        failed: { chat: true, email: true },
+        keyRefused: { chat: false, email: true },
+        dailySummary: { chat: false, email: false },
       },
     };
     const notificationsOf = async (

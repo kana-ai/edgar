@@ -22,7 +22,7 @@ function current(): FreshDatabase {
  * @param channels The channels they turned the daily summary on for.
  * @returns The person's id.
  */
-async function person(name: string, channels: readonly ('slack' | 'email')[]): Promise<string> {
+async function person(name: string, channels: readonly ('chat' | 'email')[]): Promise<string> {
   const { database } = current();
   const row = await database
     .insertInto('members')
@@ -108,7 +108,7 @@ afterAll(async () => {
 describe('watchDigests', () => {
   test("queues one summary of the person's own runs in the 09:00 hour, however many passes or workers see it", async () => {
     const { database } = current();
-    const ada = await person('ada', ['slack', 'email']);
+    const ada = await person('ada', ['chat', 'email']);
     await runsOf(ada, { succeeded: [2, 30], failed: [5], waiting: 1 });
     const early = await watchDigests(database, 'UTC', new Date('2026-12-01T08:59:00Z'));
     const passes = await Promise.all([
@@ -124,7 +124,7 @@ describe('watchDigests', () => {
     const summary =
       'In the last 24 hours, 1 run you started finished and 1 failed. 1 run waits on you now.';
     expect(await digestsOf(ada)).toEqual(
-      ['email', 'slack'].map((channel) => ({
+      ['chat', 'email'].map((channel) => ({
         subscriber: `person:${ada}:${channel}`,
         dedupe_key: `daily:${ada}:2026-12-01`,
         payload: { kind: 'health', state: 'daily', summary },

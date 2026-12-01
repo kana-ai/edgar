@@ -83,9 +83,9 @@ export type SettingsScreenProps = {
   onStartPage: (page: string) => void;
   /** Turns one event on or off in one place; Notifications' actions are left out where the page is not listed. */
   onNotify?: ((event: NotifyEvent, channel: NotifyChannel, on: boolean) => void) | undefined;
-  /** Starts linking your Slack account. */
-  onSlackLink?: (() => void) | undefined;
-  onSlackUnlink?: (() => void) | undefined;
+  /** Starts linking your chat account. */
+  onChatLink?: (() => void) | undefined;
+  onChatUnlink?: (() => void) | undefined;
   /** Sends a test email to your address; settles when it is sent. */
   onEmailTest?: (() => Promise<void>) | undefined;
   /** Loads the audit log with other filters or another page; left out where Audit log is not listed. */

@@ -7,17 +7,18 @@ export const NotifyEvent = z.enum(notifyEvents);
 /** Where a person hears about an event. */
 export const NotifyChannel = z.enum(notifyChannels);
 
-/** Your Slack account once linked, by the handle direct messages go to; never its user id. */
-const SlackLink = z.discriminatedUnion('linked', [
+/** Your chat account once linked, by the handle direct messages go to; never its user id. */
+const ChatLink = z.discriminatedUnion('linked', [
   z.strictObject({ linked: z.literal(true), handle: z.string().min(1).max(120) }),
   z.strictObject({ linked: z.literal(false) }),
 ]);
 
-/** Where EDGAR tells you things, and which events go to each place; every event has both places. */
+/** Where EDGAR tells you things, and which events go to each place; every event has both places. The chat service is named by the mounted chat extension, or null when none is mounted. */
 export const Notifications = z.strictObject({
-  slack: SlackLink,
+  chat: ChatLink,
+  chatService: z.string().min(1).max(60).nullable(),
   email: z.string().min(1).max(320),
-  when: z.record(NotifyEvent, z.strictObject({ slack: z.boolean(), email: z.boolean() })),
+  when: z.record(NotifyEvent, z.strictObject({ chat: z.boolean(), email: z.boolean() })),
 });
 
 /** Turns one event on or off in one place. */

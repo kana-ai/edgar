@@ -57,11 +57,11 @@ export const SettingsPageView = ({
         />
       );
     case 'notifications': {
-      const { onNotify, onSlackLink, onSlackUnlink, onEmailTest } = props;
+      const { onNotify, onChatLink, onChatUnlink, onEmailTest } = props;
       if (
         onNotify === undefined ||
-        onSlackLink === undefined ||
-        onSlackUnlink === undefined ||
+        onChatLink === undefined ||
+        onChatUnlink === undefined ||
         onEmailTest === undefined
       ) {
         throw new Error('Notifications is listed without its actions');
@@ -71,8 +71,8 @@ export const SettingsPageView = ({
           data={data.notifications}
           editing={editing}
           onNotify={onNotify}
-          onSlackLink={onSlackLink}
-          onSlackUnlink={onSlackUnlink}
+          onChatLink={onChatLink}
+          onChatUnlink={onChatUnlink}
           onEmailTest={onEmailTest}
           onRetry={props.onRetry}
         />
