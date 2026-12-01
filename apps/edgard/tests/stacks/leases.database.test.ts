@@ -57,6 +57,26 @@ describe('leaseSlot', () => {
     );
   });
 
+  test('hands the slot of a run that ended without freeing it, as when its worker restarted, to the next run', async () => {
+    const at = new Date('2026-01-01T10:00:00Z');
+    const ended = runId.parse(
+      await seedRun(fresh.database, project, {
+        status: 'failed',
+        started_at: at,
+        finished_at: at,
+        failure: { code: 'error_test' },
+      }),
+    );
+    const next = await newRun();
+    expect(await leaseSlot(fresh.database, { project: 'ended', run: ended, pool: 1 })).toEqual(
+      ok(1),
+    );
+    expect(await leaseSlot(fresh.database, { project: 'ended', run: next, pool: 1 })).toEqual(
+      ok(1),
+    );
+    expect(await heldLease(fresh.database, ended)).toEqual(ok(undefined));
+  });
+
   test('gives a freed slot to the next run, and frees nothing for a run with no lease', async () => {
     const [run, next] = [await newRun(), await newRun()];
     expect(await leaseSlot(fresh.database, { project: 'freed', run, pool: 1 })).toEqual(ok(1));

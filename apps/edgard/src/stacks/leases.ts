@@ -55,7 +55,7 @@ export async function teamRun(
 }
 
 /**
- * Leases a run the lowest free slot of its project's pool, or hands back the slot it already holds; a slot another worker takes at the same moment is skipped, so no slot is leased twice.
+ * Leases a run the lowest free slot of its project's pool, or hands back the slot it already holds; a slot another worker takes at the same moment is skipped, so no slot is leased twice. A slot still leased to a run that ended counts as free, since a worker that restarted during that run never freed it, and the next stack on the slot reuses its compose project.
  * @param database The database.
  * @param request The project, the run and the pool size.
  * @returns The slot, undefined when every slot is leased, or the database failure.
@@ -66,6 +66,16 @@ export function leaseSlot(
 ): Promise<Result<number | undefined, DatabaseFailure>> {
   const { project, run, pool } = request;
   return transaction(database, async (open) => {
+    await open
+      .deleteFrom('stack_leases')
+      .where('project', '=', project)
+      .where('run_id', 'in', (runs) =>
+        runs
+          .selectFrom('runs')
+          .select('id')
+          .where('status', 'in', ['succeeded', 'failed', 'cancelled']),
+      )
+      .execute();
     for (let attempt = 0; attempt <= pool; attempt += 1) {
       const held = await open
         .selectFrom('stack_leases')
