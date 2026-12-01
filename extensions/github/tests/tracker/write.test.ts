@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { marker, operationId, upstreamId, Secret } from '@edgar/core';
 import { githubTracker } from '../../src/tracker/write';
-import { answer, owed, replay } from '../fixtures/replay';
+import { answer, captured, fixture, owed, replay } from '../fixtures/replay';
 
 const signal = new AbortController().signal;
 
@@ -69,6 +69,26 @@ describe('githubTracker.write', () => {
       expect(sent[0]?.body).toEqual({ body: `${text}\n\n${marker(operation)}` });
     },
   );
+
+  test("answers a question asked in a line comment's thread inside that thread, under the thread's first comment", async () => {
+    const asked = await captured('forge/reviews/reply');
+    const { tracker, sent } = trackerWith([
+      answer(200, asked.body),
+      await fixture('forge/reviews/comments'),
+      await fixture('forge/reviews/reply'),
+    ]);
+    const reply = { ...owed('comment:reply:reply:90000003', 'Yes.'), parentId: 'reply:90000003' };
+    expect(await tracker.write(reply, signal)).toEqual({
+      ok: true,
+      value: { remoteId: '90000003' },
+    });
+    expect(sent.map((each) => [each.init.method, new URL(each.url).pathname])).toEqual([
+      ['GET', '/repos/octocat/Hello-World/pulls/comments/90000003'],
+      ['GET', '/repos/octocat/Hello-World/pulls/566/comments'],
+      ['POST', '/repos/octocat/Hello-World/pulls/566/comments/90000001/replies'],
+    ]);
+    expect(sent[2]?.body).toEqual({ body: `Yes.\n\n${marker(operation)}` });
+  });
 
   test('never retries a comment whose answer was a server error, and marks it permanent', async () => {
     const { tracker, sent } = trackerWith([answer(502, null)]);

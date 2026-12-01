@@ -22,6 +22,7 @@ import {
   paceOf,
   parentOf,
   projectOf,
+  reviewedOf,
   storedOf,
 } from '../../src/cards/records';
 import { askSubscriber } from '../../src/process/asks';
@@ -704,6 +705,72 @@ describe('the parent port', () => {
       { ok: false, error: { code: 'error_step_input_missing', retry: 'permanent' } },
       { ok: false, error: { code: 'error_step_input_missing', retry: 'permanent' } },
     ]);
+  });
+});
+
+/**
+ * Inserts a run of a workflow on an item in a project, inserting the project the first time its slug is named.
+ * @param slug The project's slug.
+ * @param workflow The run's workflow.
+ * @param columns The item and when the run was made.
+ * @returns The run id.
+ */
+async function itemRunOf(
+  slug: string,
+  workflow: string,
+  columns: { readonly ticket: string; readonly created_at: Date },
+): Promise<RunId> {
+  const project = projects.get(slug) ?? seedProject(fresh.database, slug);
+  projects.set(slug, project);
+  const run = runIdSchema.parse(await seedRun(fresh.database, await project, columns));
+  await fresh.database.updateTable('runs').set({ workflow }).where('id', '=', run).execute();
+  return run;
+}
+
+describe('the reviewed port', () => {
+  test("reads the review of the newest run of the workflow on the item in the asker's project, from its latest step that holds one", async () => {
+    const ticket = 'octo/web#7';
+    const old = await itemRunOf('reviewed', 'pr.review', {
+      ticket,
+      created_at: new Date('2026-01-01T10:00:00Z'),
+    });
+    const newest = await itemRunOf('reviewed', 'pr.review', {
+      ticket,
+      created_at: new Date('2026-01-02T10:00:00Z'),
+    });
+    const other = await itemRunOf('reviewing-elsewhere', 'pr.review', {
+      ticket,
+      created_at: new Date('2026-01-03T10:00:00Z'),
+    });
+    const asker = await itemRunOf('reviewed', 'card.answer', {
+      ticket,
+      created_at: new Date('2026-01-04T10:00:00Z'),
+    });
+    await stepOf(old, { name: 'offered', seq: 15, iteration: 3, input: { review: { id: 'old' } } });
+    await stepOf(other, { name: 'offered', seq: 15, iteration: 3, input: { review: { id: 'x' } } });
+    await stepOf(newest, { name: 'noted', seq: 14, iteration: 1, input: { review: { id: 'r1' } } });
+    await stepOf(newest, {
+      name: 'offered',
+      seq: 15,
+      iteration: 1,
+      input: { review: { id: 'r2' } },
+    });
+    await stepOf(newest, {
+      name: 'discuss',
+      seq: 17,
+      iteration: 0,
+      input: { review: { id: 'r0' } },
+    });
+    await stepOf(newest, { name: 'verify', seq: 3, iteration: 2, input: { checks: [] } });
+    const read = reviewedOf(fresh.database);
+    expect(await read({ runId: asker, step: 'heard' }, 'pr.review', ticket)).toEqual({
+      ok: true,
+      value: { review: { id: 'r2' } },
+    });
+    expect(await read({ runId: asker, step: 'heard' }, 'pr.review', 'octo/web#8')).toEqual({
+      ok: true,
+      value: undefined,
+    });
   });
 });
 

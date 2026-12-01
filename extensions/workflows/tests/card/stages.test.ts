@@ -18,7 +18,11 @@ function workflows(): readonly Workflow[] {
   const built = [
     cardToPr(ports(state)),
     cardRevise(threadPorts(state)),
-    cardAnswer({ ...threadPorts(state), silence: async () => true }),
+    cardAnswer({
+      ...threadPorts(state),
+      silence: async () => true,
+      reviewed: async () => ok(undefined),
+    }),
     windowInvestigate({
       stored: async () => ok(undefined),
       logs: new Map(),

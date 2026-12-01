@@ -15,7 +15,9 @@
       "cache": false,
       "persistent": true
     },
-    "//#repository:check": {},
+    "//#repository:check": {
+      "cache": false
+    },
     "//#repository:format": {
       "cache": false
     }
