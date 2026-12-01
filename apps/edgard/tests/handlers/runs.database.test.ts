@@ -75,6 +75,21 @@ describe('runsList', () => {
     expect([first.ids, second]).toEqual([twins, { ids: [asking, oldest], nextCursor: null }]);
   });
 
+  test('shows run costs only to an Admin, in the list and on the run page', async () => {
+    const costsOf = async (context: typeof viewer) => {
+      const page = await list(routes.runsList.input.parse({ ids: ticketed }), context);
+      const one = await get({ runId: ticketed }, context);
+      return [
+        page.ok ? page.value.runs.map((run) => [run.costCents, run.budgetCents]) : page.error.code,
+        one.ok ? [one.value.costCents, one.value.budgetCents] : one.error.code,
+      ];
+    };
+    expect([await costsOf(viewer), await costsOf(admin)]).toEqual([
+      [[[null, null]], [null, null]],
+      [[[0, 500]], [0, 500]],
+    ]);
+  });
+
   test('filters by state, ticket and project', async () => {
     expect([
       (await idsOf({ state: 'waiting' })).ids,

@@ -15,8 +15,13 @@ const pages = [
 ];
 
 describe('commandGroupsOf', () => {
+  test('leaves Usage out for a person who may not see costs', () => {
+    const [goTo] = commandGroupsOf([], false);
+    expect(goTo?.items.map((item) => item.id)).toEqual(pages.filter((page) => page !== '/usage'));
+  });
+
   test('lists every page, each opening its address', () => {
-    const groups = commandGroupsOf([]);
+    const groups = commandGroupsOf([], true);
     expect(groups.map((group) => group.label)).toEqual(['Go to']);
     expect(groups[0]?.items.map((item) => item.id)).toEqual(pages);
     expect(groups[0]?.items.map((item) => item.label)).toEqual([
@@ -32,15 +37,18 @@ describe('commandGroupsOf', () => {
   });
 
   test("shows a run by its card's short key and still matches its tracker id", () => {
-    const groups = commandGroupsOf([
-      {
-        runId,
-        ticket: '00000000-0000-4000-8000-000000000412',
-        ticketKey: 'ENG-412',
-        source: 'linear',
-        title: 'Export',
-      },
-    ]);
+    const groups = commandGroupsOf(
+      [
+        {
+          runId,
+          ticket: '00000000-0000-4000-8000-000000000412',
+          ticketKey: 'ENG-412',
+          source: 'linear',
+          title: 'Export',
+        },
+      ],
+      true,
+    );
     expect([groups[0]?.items[0]?.detail, groups[0]?.items[0]?.keywords]).toEqual([
       'ENG-412',
       `ENG-412 00000000-0000-4000-8000-000000000412 ${runId}`,
@@ -48,10 +56,20 @@ describe('commandGroupsOf', () => {
   });
 
   test('names a run with no card by its source and a revision by its number, never by its id', () => {
-    const groups = commandGroupsOf([
-      { runId, ticket: '', source: 'google-cloud-logging', title: 'Errors in checkout' },
-      { runId, ticket: 'OCT-12', ticketKey: 'OCT-12', source: 'revise', revision: 2, title: 'Fix' },
-    ]);
+    const groups = commandGroupsOf(
+      [
+        { runId, ticket: '', source: 'google-cloud-logging', title: 'Errors in checkout' },
+        {
+          runId,
+          ticket: 'OCT-12',
+          ticketKey: 'OCT-12',
+          source: 'revise',
+          revision: 2,
+          title: 'Fix',
+        },
+      ],
+      true,
+    );
     expect(groups[0]?.items.map((item) => item.detail)).toEqual([
       'Cloud Logging run',
       'OCT-12 · revision 2',
@@ -59,15 +77,18 @@ describe('commandGroupsOf', () => {
   });
 
   test('puts the runs found first, each opening its run page and matching its ticket and id', () => {
-    const groups = commandGroupsOf([
-      {
-        runId,
-        ticket: 'OCT-12',
-        ticketKey: 'OCT-12',
-        source: 'linear',
-        title: 'Add the export button',
-      },
-    ]);
+    const groups = commandGroupsOf(
+      [
+        {
+          runId,
+          ticket: 'OCT-12',
+          ticketKey: 'OCT-12',
+          source: 'linear',
+          title: 'Add the export button',
+        },
+      ],
+      true,
+    );
     expect(groups.map((group) => group.label)).toEqual(['Runs', 'Go to']);
     expect(groups[0]?.items).toEqual([
       {

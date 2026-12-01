@@ -229,7 +229,8 @@ export const Light: Story = {
   render: light.render,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByText('6 agents · $412.80 in the last 7 days')).toBeVisible();
+    await expect(canvas.getByText('6 agents · $412.80 estimated in the last 7 days')).toBeVisible();
+    await expect(canvas.getByRole('columnheader', { name: 'Est. cost' })).toBeVisible();
     await userEvent.click(canvas.getByRole('button', { name: /^Reviewer/ }));
     await expect(light.props.onOpenAgent).toHaveBeenCalledWith('reviewer');
     await userEvent.type(canvas.getByRole('textbox', { name: 'Search agents' }), 'queue');
@@ -237,6 +238,21 @@ export const Light: Story = {
     await expect(canvas.getByRole('button', { name: /^Queue load tester/ })).toBeVisible();
     await userEvent.click(canvas.getByRole('button', { name: 'Clear search' }));
     await expect(canvas.getByRole('button', { name: /^Planner/ })).toBeVisible();
+  },
+};
+
+const costless = list({
+  access: 'viewer',
+  agents: ok({ agents: AGENTS.agents.map((row) => ({ ...row, costCents: undefined })) }),
+});
+export const WithoutCosts: Story = {
+  name: 'Without costs, as a person who is no Admin sees them',
+  render: costless.render,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText('6 agents')).toBeVisible();
+    await expect(canvas.queryByRole('columnheader', { name: /cost/i })).toBeNull();
+    await expect(canvas.getByRole('table', { name: 'Agents' })).not.toHaveTextContent('$');
   },
 };
 
@@ -341,6 +357,7 @@ export const AnAgent: Story = {
     const canvas = within(canvasElement);
     await expect(canvas.getByRole('list', { name: 'Recent rounds' })).toBeVisible();
     await expect(canvas.getByText('≈ $0.71')).toBeVisible();
+    await expect(canvas.getByText('Est. cost, last 7 days')).toBeVisible();
     await userEvent.click(canvas.getByRole('button', { name: 'All in Runs' }));
     await expect(reviewer.props.onOpenRuns).toHaveBeenCalledTimes(1);
     await userEvent.click(canvas.getByRole('button', { name: 'Edit instructions' }));
@@ -348,6 +365,25 @@ export const AnAgent: Story = {
     await expect(canvas.getByRole('textbox', { name: 'Reviewer instructions' })).toBeVisible();
     await userEvent.keyboard('{Escape}');
     await expect(reviewer.props.instructions?.onCancelEdit).toHaveBeenCalledTimes(1);
+  },
+};
+
+const reviewerWithoutCosts = agent({
+  access: 'viewer',
+  agent: {
+    ...REVIEWER,
+    metrics: REVIEWER.metrics.slice(0, 2),
+    rounds: REVIEWER.rounds.map((round) => ({ ...round, costCents: undefined })),
+  },
+});
+export const AnAgentWithoutCosts: Story = {
+  name: 'An agent without costs, as a person who is no Admin sees it',
+  render: reviewerWithoutCosts.render,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('list', { name: 'Recent rounds' })).toBeVisible();
+    await expect(canvas.queryByText(/cost/i)).toBeNull();
+    await expect(canvas.getByRole('list', { name: 'Recent rounds' })).not.toHaveTextContent('$');
   },
 };
 

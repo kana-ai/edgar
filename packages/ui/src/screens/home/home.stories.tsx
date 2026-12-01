@@ -106,6 +106,7 @@ type Story = StoryObj<typeof meta>;
 export const Light: Story = {
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
+    await expect(canvas.getByText(/Today, est\./)).toBeVisible();
     const panel = canvas.getByRole('complementary', { name: 'Run details' });
     await expect(
       within(panel).getByText('Which staging database should the migration use?'),
@@ -134,6 +135,7 @@ export const PanelTabs: Story = {
     await expect(shown().queryByText('What happened so far')).toBeNull();
     await userEvent.click(panel.getByRole('tab', { name: 'Details' }));
     await waitFor(() => expect(shown().getByText('$3.12 so far')).toBeVisible());
+    await expect(shown().getByText('Est. cost')).toBeVisible();
     await userEvent.click(panel.getByRole('tab', { name: /History/ }));
     await waitFor(() =>
       expect(shown().getByText('Asked which staging database to use')).toBeVisible(),
@@ -145,6 +147,32 @@ export const PanelTabs: Story = {
 
 export const Dark: Story = {
   globals: { colorScheme: 'dark' },
+};
+
+const costless: HomeData = {
+  ...HOME,
+  running: HOME.running.map((item) => ({ ...item, end: item.end.split(' · ')[0] ?? '' })),
+  finished: { ...HOME.finished, cost: '' },
+};
+const sessionsWithoutCost = { summary: { ...SESSIONS, cost: undefined }, need: SESSIONS_QUESTION };
+
+export const WithoutCosts: Story = {
+  name: 'Without costs, as a person who is no Admin sees them',
+  args: {
+    home: loaded(costless),
+    spend: undefined,
+    panel: sessionsWithoutCost,
+    panels: { [SESSIONS.key]: sessionsWithoutCost },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.queryByText(/Today/)).toBeNull();
+    const panel = within(canvas.getByRole('complementary', { name: 'Run details' }));
+    await userEvent.click(panel.getByRole('tab', { name: 'Details' }));
+    await waitFor(() => expect(panel.getByText('Started by')).toBeVisible());
+    await expect(panel.queryByText(/cost/i)).toBeNull();
+    await expect(canvasElement).not.toHaveTextContent('$');
+  },
 };
 
 export const ApprovalKeyboard: Story = {

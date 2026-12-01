@@ -15,7 +15,7 @@ const steps = [
 
 describe('listItem', () => {
   test('maps a running run to a row the route accepts', () => {
-    const item = listItem({ run: runRecord(), project: 'web', requester: null, steps }, now);
+    const item = listItem({ run: runRecord(), project: 'web', requester: null, steps }, now, true);
     expect(
       routes.runsList.output.parse({
         runs: [item],
@@ -47,7 +47,21 @@ describe('listItem', () => {
 
   test('shows no budget for a run whose money is not capped', () => {
     const run = runRecord({ budget_micro_usd: microUsd.parse(Number.MAX_SAFE_INTEGER) });
-    expect(listItem({ run, project: 'web', requester: null, steps }, now).budgetCents).toBeNull();
+    expect(
+      listItem({ run, project: 'web', requester: null, steps }, now, true).budgetCents,
+    ).toBeNull();
+  });
+
+  test('shows a reader who may not see costs no spend and no cap, and an Admin both', () => {
+    const facts = { run: runRecord(), project: 'web', requester: null, steps };
+    const hidden = listItem(facts, now, false);
+    const shown = listItem(facts, now, true);
+    expect([hidden.costCents, hidden.budgetCents, shown.costCents, shown.budgetCents]).toEqual([
+      null,
+      null,
+      123,
+      1200,
+    ]);
   });
 
   test('says a person wait needs a question and names the requester', () => {
@@ -57,7 +71,7 @@ describe('listItem', () => {
       wake_at: now,
       ticket: null,
     });
-    const item = listItem({ run, project: 'web', requester: 'Ada', steps: [] }, now);
+    const item = listItem({ run, project: 'web', requester: 'Ada', steps: [] }, now, true);
     expect([item.needs, item.who, item.ticket, item.stage]).toEqual([
       'question',
       'Ada',
@@ -70,8 +84,8 @@ describe('listItem', () => {
     const parked = runRecord({ status: 'parked', park_reason: 'Budget spent' });
     const failed = runRecord({ failure: { code: 'error_x', message: 'Checks failed' } });
     expect([
-      listItem({ run: parked, project: 'web', requester: null, steps }, now).detail,
-      listItem({ run: failed, project: 'web', requester: null, steps }, now).detail,
+      listItem({ run: parked, project: 'web', requester: null, steps }, now, true).detail,
+      listItem({ run: failed, project: 'web', requester: null, steps }, now, true).detail,
     ]).toEqual(['Budget spent', 'Checks failed']);
   });
 
@@ -80,7 +94,7 @@ describe('listItem', () => {
     const scripted = runRecord({ input: { item: { url: 'javascript:alert(1)' } } });
     expect(
       [linked, scripted, runRecord()].map(
-        (run) => listItem({ run, project: 'web', requester: null, steps }, now).ticketUrl,
+        (run) => listItem({ run, project: 'web', requester: null, steps }, now, true).ticketUrl,
       ),
     ).toEqual(['https://linear.app/acme/issue/WEB-1', undefined, undefined]);
   });
@@ -94,7 +108,7 @@ describe('listItem', () => {
       input: { item: { url: 'https://linear.app/acme/issue/ENG-412' } },
     });
     const [first, second] = [keyed, unkeyed].map((run) =>
-      listItem({ run, project: 'web', requester: null, steps }, now),
+      listItem({ run, project: 'web', requester: null, steps }, now, true),
     );
     expect([first?.ticket, first?.ticketKey]).toEqual([
       '00000000-0000-4000-8000-000000000412',
@@ -108,6 +122,7 @@ describe('listItem', () => {
     const revision = listItem(
       { run: runRecord(), project: 'web', requester: null, steps, card, revision: 2 },
       now,
+      true,
     );
     const own = listItem(
       {
@@ -120,6 +135,7 @@ describe('listItem', () => {
         card,
       },
       now,
+      true,
     );
     expect([revision.ticketKey, revision.ticketUrl, revision.revision]).toEqual([
       'ENG-7',
@@ -136,15 +152,20 @@ describe('listItem', () => {
   test('names what started the run by the first word of its trigger key, else nothing', () => {
     const [retry, bare] = ['retry:run-1:4:0', 'no-prefix'].map(
       (trigger_key) =>
-        listItem({ run: runRecord({ trigger_key }), project: 'web', requester: null, steps }, now)
-          .source,
+        listItem(
+          { run: runRecord({ trigger_key }), project: 'web', requester: null, steps },
+          now,
+          true,
+        ).source,
     );
     expect([retry, bare]).toEqual(['retry', '']);
   });
 
   test('counts elapsed time to the finish of a finished run', () => {
     const run = runRecord({ status: 'succeeded', finished_at: new Date('2026-01-01T10:01:10Z') });
-    expect(listItem({ run, project: 'web', requester: null, steps }, now).elapsedSeconds).toBe(60);
+    expect(
+      listItem({ run, project: 'web', requester: null, steps }, now, true).elapsedSeconds,
+    ).toBe(60);
   });
 });
 
@@ -152,7 +173,7 @@ describe('runDetail', () => {
   test('adds the header facts and passes the route schema', () => {
     const run = runRecord({ status: 'failed', failure: { message: 'Tests failed' } });
     const detail = routes.runsGet.output.parse(
-      runDetail({ run, project: 'web', requester: null, steps }, now),
+      runDetail({ run, project: 'web', requester: null, steps }, now, true),
     );
     expect(detail).toMatchObject({
       workflow: 'card.flow',
@@ -165,6 +186,18 @@ describe('runDetail', () => {
       approval: null,
     });
     expect(detail.failureCode).toBeUndefined();
+  });
+
+  test('shows a reader who may not see costs no spend and no cap on the run page', () => {
+    const facts = { run: runRecord(), project: 'web', requester: null, steps };
+    const hidden = routes.runsGet.output.parse(runDetail(facts, now, false));
+    const shown = routes.runsGet.output.parse(runDetail(facts, now, true));
+    expect([hidden.costCents, hidden.budgetCents, shown.costCents, shown.budgetCents]).toEqual([
+      null,
+      null,
+      123,
+      1200,
+    ]);
   });
 
   test('carries the code of the problem that ended the run, when it is a problem code', () => {
@@ -180,7 +213,7 @@ describe('runDetail', () => {
       [declined, odd].map(
         (run) =>
           routes.runsGet.output.parse(
-            runDetail({ run, project: 'web', requester: null, steps }, now),
+            runDetail({ run, project: 'web', requester: null, steps }, now, true),
           ).failureCode,
       ),
     ).toEqual(['error_flow_declined', undefined]);
@@ -192,8 +225,8 @@ describe('pull request', () => {
     const pullUrl = 'https://github.com/acme/web/pull/7';
     const facts = { run: runRecord(), project: 'web', requester: null, steps, pullUrl };
     expect([
-      routes.runsGet.output.parse(runDetail(facts, now)).pullUrl,
-      listItem(facts, now).pullUrl,
+      routes.runsGet.output.parse(runDetail(facts, now, true)).pullUrl,
+      listItem(facts, now, true).pullUrl,
     ]).toEqual([pullUrl, pullUrl]);
   });
 
@@ -256,7 +289,7 @@ describe('outcome', () => {
       failure: { code: 'error_flow_declined' },
     });
     expect(
-      [failed, declined, runRecord()].map((run) => listItem({ ...base, run }, now).stoppedAt),
+      [failed, declined, runRecord()].map((run) => listItem({ ...base, run }, now, true).stoppedAt),
     ).toEqual(['build', 'build', undefined]);
   });
 
@@ -275,7 +308,7 @@ describe('outcome', () => {
     const timer = runRecord({ status: 'waiting', waiting_on: 'time' });
     expect(
       [person, merge, timer].map(
-        (run) => listItem({ ...base, run, steps: waiting }, now).waitingSince,
+        (run) => listItem({ ...base, run, steps: waiting }, now, true).waitingSince,
       ),
     ).toEqual(['2026-01-01T10:02:00.000Z', '2026-01-01T10:02:00.000Z', undefined]);
   });
@@ -284,7 +317,7 @@ describe('outcome', () => {
     const asked = runRecord({ input: { item: { requestedBy: { name: 'Lena Ortiz' } } } });
     const blank = runRecord({ input: { item: { requestedBy: { name: '  ' } } } });
     expect(
-      [asked, blank, runRecord()].map((run) => listItem({ ...base, run }, now).onBehalf),
+      [asked, blank, runRecord()].map((run) => listItem({ ...base, run }, now, true).onBehalf),
     ).toEqual(['Lena Ortiz', undefined, undefined]);
   });
 
@@ -292,7 +325,7 @@ describe('outcome', () => {
     const held = runRecord({ input: { item: { owner: { name: 'Ana Ruiz', role: 'assignee' } } } });
     const blank = runRecord({ input: { item: { owner: { name: ' ', role: 'creator' } } } });
     expect(
-      [held, blank, runRecord()].map((run) => listItem({ ...base, run }, now).ticketOwner),
+      [held, blank, runRecord()].map((run) => listItem({ ...base, run }, now, true).ticketOwner),
     ).toEqual([{ name: 'Ana Ruiz', role: 'assignee' }, undefined, undefined]);
   });
 });

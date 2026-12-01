@@ -24,7 +24,7 @@ const COLUMNS = [
   ['Runs on', '162px', null, 'start'],
   ['Last 7 days', '104px', '88px', 'end'],
   ['Success', '88px', null, 'end'],
-  ['Cost', '108px', '88px', 'end'],
+  ['Est. cost', '108px', '88px', 'end'],
   ['Last run', '80px', null, 'end'],
 ] as const satisfies readonly (readonly [
   string,
@@ -42,11 +42,13 @@ const Row = ({
   agent,
   ruled,
   narrow,
+  costs,
   onOpen,
 }: {
   agent: AgentRow;
   ruled: boolean;
   narrow: boolean;
+  costs: boolean;
   onOpen: (id: string) => void;
 }) => (
   <tr
@@ -78,11 +80,17 @@ const Row = ({
         {agent.runsOn}
       </td>
     )}
-    <td className={cn('text-end', ruled && CELL_RULE, PAD)}>{agent.runsThisWeek}</td>
-    {narrow ? null : <td className={cn('text-end', ruled && CELL_RULE, PAD)}>{agent.success}</td>}
-    <td className={cn('text-end', narrow && 'rounded-e-control', ruled && CELL_RULE, PAD)}>
-      {formatCents(agent.costCents)}
+    <td
+      className={cn('text-end', narrow && !costs && 'rounded-e-control', ruled && CELL_RULE, PAD)}
+    >
+      {agent.runsThisWeek}
     </td>
+    {narrow ? null : <td className={cn('text-end', ruled && CELL_RULE, PAD)}>{agent.success}</td>}
+    {costs ? (
+      <td className={cn('text-end', narrow && 'rounded-e-control', ruled && CELL_RULE, PAD)}>
+        {agent.costCents === undefined ? null : formatCents(agent.costCents)}
+      </td>
+    ) : null}
     {narrow ? null : (
       <td
         className={cn('rounded-e-control text-end text-meta text-muted', ruled && CELL_RULE, PAD)}
@@ -103,7 +111,9 @@ export const AgentsTable = ({ agents, onOpen }: AgentsTableProps) => {
   const [folded, setFolded] = useState<ReadonlySet<AgentGroup>>(new Set());
   const [box, width] = useWidth();
   const narrow = width < NARROW_PX;
+  const costs = agents.some((agent) => agent.costCents !== undefined);
   const columns = COLUMNS.flatMap(([label, wide, slim, align]): readonly Shown[] => {
+    if (label === 'Est. cost' && !costs) return [];
     if (!narrow) return [[label, wide, align]];
     return slim === null ? [] : [[label, slim, align]];
   });
@@ -186,6 +196,7 @@ export const AgentsTable = ({ agents, onOpen }: AgentsTableProps) => {
                         agent={agent}
                         ruled={i > 0}
                         narrow={narrow}
+                        costs={costs}
                         onOpen={onOpen}
                       />
                     ))}

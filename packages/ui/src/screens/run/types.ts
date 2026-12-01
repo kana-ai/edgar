@@ -97,7 +97,7 @@ export type RequestPayer = {
   readonly owner?: string | undefined;
 };
 
-/** One model request a step made through EDGAR's proxy; `complete` is false when the answer was cut short. */
+/** One model request a step made through EDGAR's proxy; `costMicroUsd` is left out for a person who may not see costs, and `complete` is false when the answer was cut short. */
 export type StepRequest = {
   readonly time: string;
   readonly model: string;
@@ -107,7 +107,7 @@ export type StepRequest = {
     readonly cacheRead: number;
     readonly cacheWrite: number;
   };
-  readonly costMicroUsd: number;
+  readonly costMicroUsd?: number | undefined;
   readonly complete: boolean;
   readonly paidBy: RequestPayer;
 };

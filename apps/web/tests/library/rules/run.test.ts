@@ -136,13 +136,25 @@ describe('pageOf', () => {
 
   test('metrics carry cost against the budget, changes, and failed checks in the bad tone', () => {
     const page = pageOf({ ...parts, detail: detail({ budgetCents: 1000 }) }, 'UTC');
-    expect(page.metrics).toContainEqual({ label: 'Cost', value: '$4.12', suffix: 'of $10.00' });
+    expect(page.metrics).toContainEqual({
+      label: 'Est. cost',
+      value: '$4.12',
+      suffix: 'of $10.00',
+    });
     expect(page.metrics).toContainEqual({
       label: 'Changes',
       changes: { added: 42, removed: 4, files: 2 },
     });
     expect(page.metrics).toContainEqual({ label: 'Checks', value: '2 of 3 passed', tone: 'bad' });
-    expect(pageOf(parts, 'UTC').metrics).toContainEqual({ label: 'Cost', value: '$4.12' });
+    expect(pageOf(parts, 'UTC').metrics).toContainEqual({ label: 'Est. cost', value: '$4.12' });
+  });
+
+  test('metrics carry no cost for a person who may not see costs', () => {
+    const page = pageOf(
+      { ...parts, detail: detail({ costCents: null, budgetCents: null }) },
+      'UTC',
+    );
+    expect(page.metrics.map((metric) => metric.label)).not.toContain('Est. cost');
   });
 
   test('changes keep the lines of each fetched diff; a file without a diff loads its lines when opened', () => {

@@ -55,7 +55,7 @@ export const ChatAnswer = z.strictObject({
   tools: z.array(ChatToolCall).max(200),
 });
 
-/** One message a person sent, with the run that answers it, its state, its answer once it finished, and what it cost. */
+/** One message a person sent, with the run that answers it, its state, its answer once it finished, and what it cost, estimated at API list prices and null unless the reader is an Admin. */
 export const ChatMessageItem = z.strictObject({
   messageId: Identifier,
   who: z.string().max(120),
@@ -66,7 +66,7 @@ export const ChatMessageItem = z.strictObject({
   state: RunState.nullable(),
   answer: ChatAnswer.nullable(),
   failure: z.string().max(2000).nullable(),
-  costCents: z.number().int().min(0),
+  costCents: z.number().int().min(0).nullable(),
 });
 
 /** One page of a thread, newest message last; `nextCursor` reads the older page before it, null at the first message. */

@@ -41,12 +41,13 @@ const StoredOwner = z.object({
 });
 
 /**
- * Builds one run list row; the ticket links to the page the feeder stored for it, when that is an https address, and is named by the card's short key when the run kept one. A run that kept neither, such as a retry or a revision, takes them from its card. Stages show one-based. `version` is the run's `event_count`, which every guarded write raises, so actions compare it. The total counts the stages that have steps, since steps are written as the run reaches them. A person wait needs a question; no table holds approvals yet, so none is ever needed.
+ * Builds one run list row; the ticket links to the page the feeder stored for it, when that is an https address, and is named by the card's short key when the run kept one. A run that kept neither, such as a retry or a revision, takes them from its card. Stages show one-based. `version` is the run's `event_count`, which every guarded write raises, so actions compare it. The total counts the stages that have steps, since steps are written as the run reaches them. A person wait needs a question; no table holds approvals yet, so none is ever needed. Spend and cap are null for a reader who may not see costs.
  * @param facts The run and what it needs of its project, requester and steps.
  * @param now The time elapsed is counted to while the run is not finished.
+ * @param costs Whether the reader may see costs.
  * @returns The row.
  */
-export function listItem(facts: RunFacts, now: Date): RunListItem {
+export function listItem(facts: RunFacts, now: Date, costs: boolean): RunListItem {
   const { run } = facts;
   const current = currentStep(facts.steps);
   const detail = run.park_reason ?? failureText(run.failure) ?? current?.name ?? '';
@@ -68,9 +69,11 @@ export function listItem(facts: RunFacts, now: Date): RunListItem {
       current: current === undefined ? 0 : current.stage + 1,
       total: Math.max(0, ...facts.steps.map((step) => step.stage + 1)),
     },
-    costCents: cents(run.spent_micro_usd),
+    costCents: costs ? cents(run.spent_micro_usd) : null,
     budgetCents:
-      run.budget_micro_usd === Number.MAX_SAFE_INTEGER ? null : cents(run.budget_micro_usd),
+      !costs || run.budget_micro_usd === Number.MAX_SAFE_INTEGER
+        ? null
+        : cents(run.budget_micro_usd),
     elapsedSeconds: secondsBetween(run.started_at, run.finished_at ?? now),
     createdAt: run.created_at.toISOString(),
     startedAt: run.started_at?.toISOString() ?? null,
@@ -132,17 +135,19 @@ function endingOf(facts: RunFacts, current: StepBrief | undefined) {
  * Builds the run page header; no table holds approvals yet, so that is null.
  * @param facts The run and what it needs of its project, requester and steps.
  * @param now The time elapsed is counted to while the run is not finished.
+ * @param costs Whether the reader may see costs.
  * @param question The open question of the step the run waits at, if any.
  * @returns The run detail.
  */
 export function runDetail(
   facts: RunFacts,
   now: Date,
+  costs: boolean,
   question: z.output<typeof OpenQuestion> | null = null,
 ): OutputOf<'runsGet'> {
   const { run } = facts;
   return {
-    ...listItem(facts, now),
+    ...listItem(facts, now, costs),
     workflow: run.workflow.slice(0, 120),
     failure: failureText(run.failure)?.slice(0, 2000) ?? null,
     ...failureCodeOf(run.failure),

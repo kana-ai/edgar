@@ -26,6 +26,8 @@ type Shell = {
   readonly signOut?: string | undefined;
   /** Runs running that the person can see. */
   readonly running?: number | undefined;
+  /** Whether the person may see costs, and so Usage: only a workspace Admin. */
+  readonly costs: boolean;
   readonly collapsed: boolean;
   readonly theme: Theme;
   readonly onCollapse: () => void;
@@ -35,6 +37,7 @@ type Shell = {
 
 const ShellContext = createContext<Shell>({
   accountName: 'Not signed in',
+  costs: false,
   collapsed: false,
   theme: 'system',
   onCollapse: () => undefined,
@@ -116,6 +119,8 @@ export function ShellProvider(props: {
   readonly accountDetail?: string | undefined;
   readonly signOut?: string | undefined;
   readonly running?: number | undefined;
+  /** Whether the person may see costs, and so Usage: only a workspace Admin. */
+  readonly costs: boolean;
   readonly collapsed: boolean;
   readonly theme: Theme;
   readonly searchRuns: SearchRuns;
@@ -133,6 +138,7 @@ export function ShellProvider(props: {
       accountDetail: props.accountDetail,
       signOut: props.signOut,
       running: props.running,
+      costs: props.costs,
       collapsed,
       theme,
       onTheme,
@@ -149,6 +155,7 @@ export function ShellProvider(props: {
       props.accountDetail,
       props.signOut,
       props.running,
+      props.costs,
       collapsed,
       theme,
       onTheme,
@@ -163,7 +170,7 @@ export function ShellProvider(props: {
           setOpen(next);
           if (!next) setQuery('');
         }}
-        groups={commandGroupsOf(search.runs)}
+        groups={commandGroupsOf(search.runs, props.costs)}
         onSelect={(item) => {
           router.push(item.id);
         }}

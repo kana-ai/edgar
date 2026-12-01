@@ -7,7 +7,7 @@ import type { ExpressionBuilder } from 'kysely';
 import { errors } from '../error';
 import type { Handler, ParsedOf } from '../http/pipeline';
 import { decodeCursor, encodeCursor, type Position } from './cursor';
-import { visibleProjects, type Visible } from './projects';
+import { seesCosts, visibleProjects, type Visible } from './projects';
 import { cents, originKey, startOf } from './format';
 
 /** What the agent handlers read: the database, the workspace's agent registry loaded anew on each call, and the skills edgar.toml forces on every agent. */
@@ -52,12 +52,17 @@ export function definitionsOf(builder: ExpressionBuilder<Tables, 'sessions'>) {
 }
 
 /**
- * Describes an agent from its AGENT.md: front matter, file and definition hash, with its week.
+ * Describes an agent from its AGENT.md: front matter, file and definition hash, with its week; the week's cost is null for a reader who may not see costs.
  * @param agent The definition.
  * @param week Its last seven days.
+ * @param costs Whether the reader may see costs.
  * @returns The summary.
  */
-export function agentSummaryOf(agent: AgentDefinition, week: AgentWeek): AgentSummary {
+export function agentSummaryOf(
+  agent: AgentDefinition,
+  week: AgentWeek,
+  costs: boolean,
+): AgentSummary {
   const { name, description, runtime, model, memory, tools } = agent.frontmatter;
   return {
     name,
@@ -68,8 +73,18 @@ export function agentSummaryOf(agent: AgentDefinition, week: AgentWeek): AgentSu
     memory,
     tools: [...tools],
     definitionSha256: agent.definitionSha256,
-    week,
+    week: costs ? week : { ...week, costCents: null },
   };
+}
+
+/**
+ * Blanks the cost of each session for a reader who may not see costs.
+ * @param sessions The agent's sessions.
+ * @param costs Whether the reader may see costs.
+ * @returns The sessions as the reader sees them.
+ */
+export function sessionsSeen(sessions: readonly AgentSession[], costs: boolean): AgentSession[] {
+  return sessions.map((session) => (costs ? session : { ...session, costCents: null }));
 }
 
 /**
@@ -215,8 +230,9 @@ export function createAgentsList(dependencies: AgentsDependencies): Handler<'age
         ? ok(new Map<string, AgentWeek>())
         : await weeksOf(dependencies.database, visible.value, names);
     if (!weeks.ok) return weeks;
+    const costs = seesCosts(context.scope);
     const agents = shown.map((agent) =>
-      agentSummaryOf(agent, weeks.value.get(agent.frontmatter.name) ?? quietWeek),
+      agentSummaryOf(agent, weeks.value.get(agent.frontmatter.name) ?? quietWeek, costs),
     );
     return ok({ agents, nextCursor });
   };
@@ -358,11 +374,12 @@ export function createAgentsGet(dependencies: AgentsDependencies): Handler<'agen
     if (!visible.ok) return visible;
     const work = await workOf(dependencies.database, input, visible.value);
     if (!work.ok) return work;
+    const costs = seesCosts(context.scope);
     return ok({
-      ...agentSummaryOf(agent, work.value.week),
+      ...agentSummaryOf(agent, work.value.week, costs),
       skills: agentSkillsOf(agent, registry.value.skills, dependencies.forcedSkills),
       instructions: agent.instructions,
-      sessions: work.value.sessions,
+      sessions: sessionsSeen(work.value.sessions, costs),
       nextCursor: work.value.nextCursor,
     });
   };

@@ -135,6 +135,13 @@ const viewer = await contextOf('viewer@example.com', {
     { email: 'viewer@example.com', role: 'viewer', project: 'charlie' },
   ],
 });
+const admin = await contextOf('admin@example.com', {
+  default_role: 'none',
+  grants: [
+    { email: 'admin@example.com', role: 'admin' },
+    { email: 'admin@example.com', role: 'none', project: 'hidden' },
+  ],
+});
 const dependencies = {
   database,
   forcedSkills: [],
@@ -146,14 +153,14 @@ describe('agents', () => {
     const answer = await createAgentsList(dependencies)({ limit: 50 }, viewer);
     const list = answer.ok ? routes.agentsList.output.parse(answer.value) : answer;
     expect('agents' in list ? list.agents.map((agent) => [agent.name, agent.week]) : list).toEqual([
-      ['planner', { sessions: 0, finished: 0, completed: 0, costCents: 0, lastAt: null }],
+      ['planner', { sessions: 0, finished: 0, completed: 0, costCents: null, lastAt: null }],
       [
         'reviewer',
         {
           sessions: 3,
           finished: 2,
           completed: 1,
-          costCents: 6,
+          costCents: null,
           lastAt: new Date(now - 60_000).toISOString(),
         },
       ],
@@ -181,12 +188,27 @@ describe('agents', () => {
       ]);
     expect([pick(first.value), pick(second.value), second.value.nextCursor]).toEqual([
       [
-        [newest.session, 'ALPHA', 'KEY-alpha', 'linear', undefined, null, 3],
-        [middle.session, 'BRAVO', 'KEY-bravo', 'linear', undefined, 'completed', 2],
+        [newest.session, 'ALPHA', 'KEY-alpha', 'linear', undefined, null, null],
+        [middle.session, 'BRAVO', 'KEY-bravo', 'linear', undefined, 'completed', null],
       ],
-      [[oldest.session, 'CHARLIE', undefined, 'retry', 'google-cloud-logging', 'failed', 1]],
+      [[oldest.session, 'CHARLIE', undefined, 'retry', 'google-cloud-logging', 'failed', null]],
       null,
     ]);
     expect(routes.agentsGet.output.parse(first.value).sessions[0]?.runId).toBe(newest.run);
+  });
+
+  test("shows an Admin the week's cost and each session's cost", async () => {
+    const list = await createAgentsList(dependencies)({ limit: 50 }, admin);
+    const agent = await createAgentsGet(dependencies)(
+      routes.agentsGet.input.parse({ name: 'reviewer' }),
+      admin,
+    );
+    expect([
+      list.ok ? list.value.agents.map((summary) => summary.week.costCents) : list.error.code,
+      agent.ok ? agent.value.sessions.map((session) => session.costCents) : agent.error.code,
+    ]).toEqual([
+      [0, 6],
+      [3, 2, 1],
+    ]);
   });
 });

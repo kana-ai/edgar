@@ -225,7 +225,7 @@ export const REVIEWER: StandingAgent = {
   metrics: [
     { label: 'Rounds, last 7 days', value: '41' },
     { label: 'Approved', value: '93%', suffix: '· 63% first time' },
-    { label: 'Cost, last 7 days', value: '$104.20' },
+    { label: 'Est. cost, last 7 days', value: '$104.20' },
     { label: 'Per round', value: '$2.54', suffix: 'average' },
   ],
   instructions: REVIEWER_MD,
@@ -341,7 +341,7 @@ export const MIGRATION_CHECKER_PAGE: TemporaryAgent = {
   metrics: [
     { label: 'Runs', value: '1', suffix: '· this run only' },
     { label: 'Steps checked', value: '12 of 14' },
-    { label: 'Cost', value: '$0.84', suffix: '· part of R-2489’s $3.12' },
+    { label: 'Est. cost', value: '$0.84', suffix: '· part of R-2489’s $3.12' },
     { label: 'Ends', value: 'With R-2489' },
   ],
   instructions: [
@@ -410,7 +410,7 @@ export const IMPLEMENTER_FAILING: FailingAgent = {
   metrics: [
     { label: 'Runs, last 7 days', value: '28' },
     { label: 'Success', value: '71%', suffix: '· 82% last week', tone: 'bad' },
-    { label: 'Cost, last 7 days', value: '$250.96' },
+    { label: 'Est. cost, last 7 days', value: '$250.96' },
     { label: 'Per run', value: '$8.96', suffix: 'average' },
   ],
   cause: [

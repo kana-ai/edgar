@@ -57,7 +57,21 @@ const META = 'text-meta text-muted';
 /** How much room the table has: every column, Started by left out, or a phone's title, status and cost. */
 export type Fit = 'wide' | 'narrow' | 'phone';
 
-const phoneColumns: readonly Column<RunRow>[] = [
+/** The estimated cost at API list prices, shown only to a person who may see costs. */
+const costColumns = (costs: boolean, width: string): readonly Column<RunRow>[] =>
+  costs
+    ? [
+        {
+          id: 'cost',
+          header: <span className="whitespace-nowrap">Est. cost</span>,
+          width,
+          align: 'end',
+          cell: (r) => (r.costCents === undefined ? DASH : formatCents(r.costCents)),
+        },
+      ]
+    : [];
+
+const phoneColumns = (costs: boolean): readonly Column<RunRow>[] => [
   { id: 'title', header: 'Title', primary: true, cell: (r) => r.title },
   {
     id: 'status',
@@ -65,16 +79,10 @@ const phoneColumns: readonly Column<RunRow>[] = [
     width: '112px',
     cell: (r) => <StatusChip size="sm" state={r.status.state} label={r.status.label} />,
   },
-  {
-    id: 'cost',
-    header: 'Cost',
-    width: '64px',
-    align: 'end',
-    cell: (r) => (r.costCents === undefined ? DASH : formatCents(r.costCents)),
-  },
+  ...costColumns(costs, '64px'),
 ];
 
-const columns = (narrow: boolean): readonly Column<RunRow>[] => [
+const columns = (narrow: boolean, costs: boolean): readonly Column<RunRow>[] => [
   {
     id: 'started',
     header: 'Started',
@@ -131,19 +139,15 @@ const columns = (narrow: boolean): readonly Column<RunRow>[] => [
     align: 'end',
     cell: (r) => (r.tookSeconds === undefined ? DASH : formatDuration(r.tookSeconds)),
   },
-  {
-    id: 'cost',
-    header: 'Cost',
-    width: '76px',
-    align: 'end',
-    cell: (r) => (r.costCents === undefined ? DASH : formatCents(r.costCents)),
-  },
+  ...costColumns(costs, '76px'),
 ];
 
 export type RunsTableProps = {
   rows: readonly RunRow[];
   /** Started by gives way in a narrow window; a phone keeps the title, status and cost. */
   fit: Fit;
+  /** Whether the Est. cost column shows: only to a person who may see costs. */
+  costs: boolean;
   onOpen: (id: string) => void;
   page: RunsPage;
   onPageChange: (page: number) => void;
@@ -160,6 +164,7 @@ export type RunsTableProps = {
 export const RunsTable = ({
   rows,
   fit,
+  costs,
   onOpen,
   page,
   onPageChange,
@@ -182,7 +187,8 @@ export const RunsTable = ({
     align: 'end',
     cell: (r) => <FooterToggle run={r} open={open.has(r.id)} onToggle={toggle} />,
   };
-  const shown = fit === 'phone' ? phoneColumns : [...columns(fit === 'narrow'), footer];
+  const shown =
+    fit === 'phone' ? phoneColumns(costs) : [...columns(fit === 'narrow', costs), footer];
   // The line starts under the title: the widths before it, plus the title cell's 6px start padding, less the line's own 10px.
   const indent = `${
     shown
