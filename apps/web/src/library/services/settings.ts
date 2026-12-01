@@ -18,11 +18,14 @@ import type {
   SettingsConflict,
   SettingsData,
   SettingsFile,
+  SignInData,
+  SignInMethod,
   WorkspaceKey,
 } from '@edgar/ui/screens';
 import { BUDGET_KEYS, budgetProblemOf, diffLines, REMINDER_KEYS } from '@edgar/ui/screens';
 import { clockOf, dayOf, startedOf, zoneLabelOf } from '#web/library/rules/format';
 import { everyPage } from '#web/library/api/pages';
+import { everyExtension } from '#web/library/services/integrations';
 import { auditInputOf, auditOf, firstAudit, peopleOf } from '#web/library/services/audit';
 import { refusalStateOf, remoteOf, sentenceOf, valueOf } from '#web/library/rules/outcome';
 
@@ -39,6 +42,7 @@ export type ShownPage =
   | 'notifications'
   | 'general'
   | 'members'
+  | 'signin'
   | 'models'
   | 'budgets'
   | 'reminders'
@@ -58,6 +62,7 @@ export const adminPages = [
   'keys',
   'general',
   'members',
+  'signin',
   'models',
   'budgets',
   'reminders',
@@ -163,6 +168,39 @@ function tomlValue(text: string, table: string, key: string, shape: string): str
     if (current === table && entry !== null) return entry[1];
   }
   return undefined;
+}
+
+/** The sign-in every deployment has: the edgar command on the machine itself. */
+const localSignIn: SignInMethod = {
+  name: 'Local CLI',
+  source: 'Built in · the edgar command on the machine that runs EDGAR',
+  state: 'pass',
+};
+
+/**
+ * Maps `[access]` of edgar.toml and the mounts that sign people in onto the Sign-in page, with the defaults edgard applies to a key that is not set: no joining without an invitation, and invitations that last 7 days.
+ * @param content The text of edgar.toml.
+ * @param mounts The mounted extensions in mount order, when they loaded.
+ * @returns What the Sign-in page shows.
+ */
+export function signInOf(
+  content: string,
+  mounts: OutputOf<'extensions'>['mounts'] | undefined,
+): SignInData {
+  const methods = mounts
+    ?.filter((mount) => mount.capabilities.includes('authentication'))
+    .map((mount): SignInMethod => ({
+      name: mount.name,
+      source:
+        mount.mountId === mount.name ? 'Extension' : `Extension · mounted as ${mount.mountId}`,
+      state: mount.status,
+      ...(mount.status === 'pass' || mount.detail === undefined ? {} : { detail: mount.detail }),
+    }));
+  return {
+    ...(methods === undefined ? {} : { methods: [...methods, localSignIn] }),
+    defaultRole: tomlValue(content, 'access', 'default_role', quoted) ?? 'none',
+    invitationDays: tomlValue(content, 'access', 'invitation_days', '(\\d+)\\s*(?:#.*)?$') ?? '7',
+  };
 }
 
 /**
@@ -474,6 +512,7 @@ export function settingsOf(
     },
     budgets: budgetsOf(content, usage),
     reminders: remindersOf(content, workspaceZone),
+    signIn: signInOf(content, undefined),
     members: membersOf(members?.members ?? [], profile.email),
     invites: invitesOf(members, grants),
     pause: {},
@@ -760,6 +799,7 @@ export async function loadSettings(
     usage,
     workspaceKeys,
     notifications,
+    extensions,
     audit,
   ] = await Promise.all([
     client.call('settings', {}),
@@ -771,6 +811,7 @@ export async function loadSettings(
     client.call('usage', { from: today, to: today, by: 'day', limit: 1 }),
     client.call('workspaceKeys', {}),
     client.call('accountNotifications', {}),
+    everyExtension(client),
     client.call('audit', auditInputOf(firstAudit, now)),
   ]);
   const keys = credentials.ok ? keysOf(credentials.value.credentials, email, now, zone) : undefined;
@@ -791,8 +832,16 @@ export async function loadSettings(
       zoneLabelOf(workspaceZone, now),
       valueOf(usage),
     );
+    const signIn = signInOf(file?.content ?? '', valueOf(extensions)?.mounts);
     return {
       ...data,
+      general: {
+        ...data.general,
+        ...(signIn.methods === undefined
+          ? {}
+          : { signIn: signIn.methods.map((method) => method.name).join(', ') }),
+      },
+      signIn,
       invites: invitationsOf(valueOf(invitations), data.invites, now),
       keys,
       notifications: valueOf(notifications),

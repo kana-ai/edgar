@@ -24,5 +24,7 @@ export type {
   SettingsData,
   SettingsFile,
   SettingsPage,
+  SignInData,
+  SignInMethod,
   WorkspaceKey,
 } from './types';
