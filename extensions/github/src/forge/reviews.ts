@@ -68,11 +68,11 @@ async function everyPage<T>(
 }
 
 /**
- * Builds a note's GitHub text: its body, then any suggestion in a fence longer than every run of backticks inside it, so the code cannot close the fence early.
- * @param note The note.
+ * Builds the GitHub text of a note or a reply in its thread: its body, then any suggestion in a fence longer than every run of backticks inside it, so the code cannot close the fence early.
+ * @param note The note or the reply.
  * @returns The text.
  */
-function noteText(note: ReviewNote): string {
+function noteText(note: Pick<ReviewNote, 'body' | 'suggestion'>): string {
   if (note.suggestion === undefined) return note.body;
   const longest = (note.suggestion.match(/`+/g) ?? []).reduce(
     (most, run) => Math.max(most, run.length),
@@ -196,7 +196,7 @@ export async function review(
 /**
  * Replies in a review note's thread once per operation: a reply to that note that already carries the operation's marker is read back, not posted again.
  * @param context The token and the fetcher.
- * @param reply The repository, pull request, note id, text and operation id.
+ * @param reply The repository, pull request, note id, text, any suggestion and operation id.
  * @param signal Cancels the calls.
  * @returns The reply's id and link, or the failure.
  */
@@ -222,7 +222,7 @@ export async function replyNote(
     (comment) => String(comment.in_reply_to_id) === note && comment.body.includes(stamp),
   );
   if (prior !== undefined) return ok({ id: String(prior.id), url: prior.html_url });
-  const body = { body: `${reply.body}\n\n${stamp}` };
+  const body = { body: `${noteText(reply)}\n\n${stamp}` };
   const path = `${base}/${note}/replies`;
   const sent = await send(
     context,

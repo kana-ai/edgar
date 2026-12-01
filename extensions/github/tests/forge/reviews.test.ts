@@ -241,6 +241,18 @@ describe('replyNote', () => {
     });
   });
 
+  test('fences a suggestion in the reply after its text', async () => {
+    const { context, sent } = contextWith([
+      await fixture('forge/reviews/comments'),
+      await fixture('forge/reviews/reply'),
+    ]);
+    const revised = { ...reply, body: 'A new suggestion.', suggestion: 'return name;' };
+    expect((await replyNote(context, revised, signal)).ok).toBe(true);
+    expect(sent[1]?.body).toEqual({
+      body: `A new suggestion.\n\n\`\`\`suggestion\nreturn name;\n\`\`\`\n\n${marker('run-1:reply')}`,
+    });
+  });
+
   test('reads back a reply to the note that carries the marker, with no second post', async () => {
     const found = await captured('forge/reviews/reply');
     const prior = z.record(z.string(), z.unknown()).parse(found.body);

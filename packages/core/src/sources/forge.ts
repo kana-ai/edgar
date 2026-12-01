@@ -107,6 +107,8 @@ export interface NoteReply {
   readonly note: string;
   /** What the reply says. */
   readonly body: string;
+  /** The exact text that replaces the note's lines, offered as a one-click change, with no fence; empty deletes the lines. */
+  readonly suggestion?: string;
   /** The operation whose marker the reply carries, so a retry posts no second one. */
   readonly operationId: string;
 }
