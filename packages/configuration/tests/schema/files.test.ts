@@ -153,6 +153,18 @@ describe('feeders in a project file', () => {
     });
   });
 
+  test('keep the notices a change to some paths adds to its announcement, and refuse one with no paths', () => {
+    const notice = `${project}[[notices]]\npaths = ["web/**"]\ntext = "Frontend affected"\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', notice, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { notices: [{ paths: ['web/**'], text: 'Frontend affected' }] },
+    });
+    const empty = `${project}[[notices]]\npaths = []\ntext = "Frontend affected"\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', empty, ProjectFile)).toMatchObject({
+      ok: false,
+    });
+  });
+
   test('keep the label a feeder names its findings by, and refuse one that is not a short slug', () => {
     const plain = `${project}[[feeders]]\nmount = "logs"\nworkflow = "card.to-pr"\n`;
     expect(

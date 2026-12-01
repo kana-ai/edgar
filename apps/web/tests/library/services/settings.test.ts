@@ -167,6 +167,7 @@ describe('pages', () => {
         'reminders',
         'pause',
         'files',
+        'audit',
       ],
       ['profile', 'preferences', 'notifications', 'keys'],
     ]);

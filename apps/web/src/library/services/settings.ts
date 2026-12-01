@@ -26,6 +26,7 @@ import { BUDGET_KEYS, budgetProblemOf, diffLines, REMINDER_KEYS } from '@edgar/u
 import { clockOf, dayOf, startedOf, zoneLabelOf } from '#web/library/rules/format';
 import { everyPage } from '#web/library/api/pages';
 import { everyExtension } from '#web/library/services/integrations';
+import { auditInputOf, auditOf, firstAudit, peopleOf } from '#web/library/services/audit';
 import { refusalStateOf, remoteOf, sentenceOf, valueOf } from '#web/library/rules/outcome';
 
 /** One member as the members route answers it. */
@@ -47,7 +48,8 @@ export type ShownPage =
   | 'reminders'
   | 'keys'
   | 'pause'
-  | 'files';
+  | 'files'
+  | 'audit';
 
 /** The pages one person may open, in the nav's order; the first opens when the address names none of them. */
 export type ShownPages = readonly [ShownPage, ...ShownPage[]];
@@ -66,6 +68,7 @@ export const adminPages = [
   'reminders',
   'pause',
   'files',
+  'audit',
 ] as const satisfies ShownPages;
 
 /** Anyone else's pages: their own profile, preferences, notifications and model keys, since the settings route is for admins. */
@@ -760,7 +763,7 @@ function keysOnly(
 }
 
 /**
- * Reads the settings, every member and waiting invitation, every check of the doctor, your model keys and the workspace's, the pause and today's spend for the Settings screen; the settings route is for admins, so anyone else reads only their keys, or gets the refusal when those fail.
+ * Reads the settings, every member and waiting invitation, every check of the doctor, your model keys and the workspace's, the pause, today's spend and the first page of the audit log for the Settings screen; the settings route is for admins, so anyone else reads only their keys, or gets the refusal when those fail.
  * @param client The client for this request.
  * @param profile The signed-in person, with their workspace role.
  * @param now The moment the page is drawn.
@@ -797,6 +800,7 @@ export async function loadSettings(
     workspaceKeys,
     notifications,
     extensions,
+    audit,
   ] = await Promise.all([
     client.call('settings', {}),
     everyMember(client),
@@ -808,6 +812,7 @@ export async function loadSettings(
     client.call('workspaceKeys', {}),
     client.call('accountNotifications', {}),
     everyExtension(client),
+    client.call('audit', auditInputOf(firstAudit, now)),
   ]);
   const keys = credentials.ok ? keysOf(credentials.value.credentials, email, now, zone) : undefined;
   if (!settings.ok && refusalStateOf(settings.error) === 'denied') {
@@ -818,7 +823,7 @@ export async function loadSettings(
   const file = settings.ok
     ? settings.value.files.find((entry) => entry.file === 'edgar.toml')
     : undefined;
-  const base = (read: OutputOf<'settings'>) => {
+  const shown = (read: OutputOf<'settings'>): SettingsData => {
     const data = settingsOf(
       read,
       valueOf(members),
@@ -838,26 +843,20 @@ export async function loadSettings(
       },
       signIn,
       invites: invitationsOf(valueOf(invitations), data.invites, now),
+      keys,
+      notifications: valueOf(notifications),
+      workspaceKeys: workspaceKeys.ok
+        ? workspaceKeysOf(workspaceKeys.value.keys, now, zone)
+        : undefined,
+      ...(pause.ok ? { pause: pauseOf(pause.value, now, zone) } : {}),
+      audit: audit.ok
+        ? auditOf(audit.value, firstAudit, peopleOf(data.members), now, zone)
+        : undefined,
     };
   };
   return {
     kind: 'loaded',
-    settings: remoteOf(
-      settings.ok
-        ? {
-            ok: true,
-            value: {
-              ...base(settings.value),
-              keys,
-              notifications: valueOf(notifications),
-              workspaceKeys: workspaceKeys.ok
-                ? workspaceKeysOf(workspaceKeys.value.keys, now, zone)
-                : undefined,
-              ...(pause.ok ? { pause: pauseOf(pause.value, now, zone) } : {}),
-            },
-          }
-        : settings,
-    ),
+    settings: remoteOf(settings.ok ? { ok: true, value: shown(settings.value) } : settings),
     saved: file === undefined ? undefined : { content: file.content, sha256: file.sha256 },
     pages: adminPages,
   };

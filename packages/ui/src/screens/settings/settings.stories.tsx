@@ -4,6 +4,7 @@ import type { Meta, StoryObj } from '#storybook/index';
 import { createToastStore, type ToastInput, Toaster } from '#ui/feedback/index';
 import type { ConfigChange } from '#ui/screens/config-edit/index';
 import {
+  AUDIT,
   HOURS_CHANGE,
   HOURS_EFFECT,
   HOURS_SAVED,
@@ -55,6 +56,7 @@ const WHERE = {
   reminders: 'Reminders',
   pause: 'Pause new work',
   files: 'Files',
+  audit: 'Audit log',
 } as const satisfies Record<SettingsPage, string>;
 
 const saving = (change: ConfigChange): ConfigChange => ({
@@ -264,6 +266,7 @@ const meta = {
     onSlackLink: fn<NonNullable<SettingsScreenProps['onSlackLink']>>(),
     onSlackUnlink: fn<NonNullable<SettingsScreenProps['onSlackUnlink']>>(),
     onEmailTest: fn(async (): Promise<void> => undefined),
+    onAudit: fn<NonNullable<SettingsScreenProps['onAudit']>>(),
   },
 } satisfies Meta<typeof Stateful>;
 
@@ -1459,5 +1462,124 @@ export const NotificationsFailed: Story = {
     await expect(canvas.queryByRole('switch')).toBeNull();
     await userEvent.click(canvas.getByRole('button', { name: 'Retry' }));
     await expect(args.onRetry).toHaveBeenCalledTimes(1);
+  },
+};
+
+/** Audit log as the board has it: the last 30 days, ten changes a page, one opened to show before, after and from. */
+export const AuditBoard: Story = {
+  name: 'Audit log, as the board',
+  args: { page: 'audit' },
+  decorators: [
+    (Story) => (
+      <div style={{ width: 1280 }}>
+        <Story />
+      </div>
+    ),
+  ],
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const nav = within(canvas.getByRole('navigation', { name: 'Settings' }));
+    await expect(nav.getAllByRole('button').at(-1)).toHaveTextContent('Audit log');
+    await expect(canvas.getByRole('heading', { level: 2, name: 'Audit log' })).toBeVisible();
+    await expect(
+      canvas.getByText(
+        'Every change to settings, members and invitations, by whom, from the web or the CLI. Members’ own keys and preferences are not logged here.',
+      ),
+    ).toBeVisible();
+    await expect(canvas.getByRole('button', { name: 'Person' })).toBeVisible();
+    await expect(canvas.getByRole('button', { name: 'Kind' })).toBeVisible();
+    await expect(canvas.getByRole('button', { name: /^Date/ })).toHaveTextContent(
+      'DateLast 30 days',
+    );
+    await expect(canvas.getByRole('button', { name: 'Clear filters' })).toBeVisible();
+    await expect(canvas.getAllByText('184 changes')).toHaveLength(2);
+    const table = within(canvas.getByRole('table', { name: 'Changes' }));
+    await expect(
+      table
+        .getAllByRole('columnheader')
+        .map((th) => th.textContent)
+        .slice(0, 4),
+    ).toEqual(['When', 'Who', 'Change', 'Kind']);
+    await expect(table.getByText('Changed the per-run budget')).toBeVisible();
+    await expect(table.getByText('limits.run_usd · 25 → 40')).toBeVisible();
+    await expect(table.getByText('Workspace key')).toBeVisible();
+    await expect(table.getAllByText('edgar CLI')).toHaveLength(2);
+    const opener = table.getAllByRole('button', { name: 'Show details' })[2];
+    if (opener === undefined) throw new Error('the third change has no Show details');
+    await userEvent.click(opener);
+    await expect(table.getByRole('button', { name: 'Hide details' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    await expect(table.getByText('the web, Ada Park')).toBeVisible();
+    await expect(canvas.getByText('1–10 of 184 changes')).toBeVisible();
+    await expect(canvas.getByRole('combobox', { name: 'Rows per page' })).toHaveTextContent('10');
+    await userEvent.click(canvas.getByRole('button', { name: 'Page 2' }));
+    await expect(args.onAudit).toHaveBeenLastCalledWith({ since: 'month', page: 2, size: 10 });
+    await userEvent.click(canvas.getByRole('button', { name: 'Kind' }));
+    const panel = body(canvasElement);
+    await userEvent.click(await panel.findByRole('combobox', { name: 'Kind' }));
+    await userEvent.click(await panel.findByRole('option', { name: 'Setting' }));
+    await userEvent.click(panel.getByRole('button', { name: 'Apply' }));
+    await expect(args.onAudit).toHaveBeenLastCalledWith({
+      since: 'month',
+      kind: 'setting',
+      page: 1,
+      size: 10,
+    });
+    await userEvent.click(canvas.getByRole('button', { name: 'Clear filters' }));
+    await expect(args.onAudit).toHaveBeenLastCalledWith({
+      since: undefined,
+      kind: undefined,
+      person: undefined,
+      page: 1,
+      size: 10,
+    });
+  },
+};
+
+export const AuditEmpty: Story = {
+  name: 'Audit log, nothing yet',
+  globals: { colorScheme: 'dark' },
+  args: {
+    page: 'audit',
+    settings: loaded({
+      ...SETTINGS,
+      audit: { ...AUDIT, rows: [], count: 0, query: { page: 1, size: 10 } },
+    }),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('heading', { name: 'No changes yet' })).toBeVisible();
+    await expect(canvas.queryByRole('table')).toBeNull();
+    await expect(canvas.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+    await expect(canvas.getAllByText('0 changes')).toHaveLength(2);
+  },
+};
+
+export const AuditPhone: Story = {
+  name: 'Audit log, on a phone',
+  args: { page: 'audit' },
+  parameters: PHONE,
+  globals: { viewport: { value: 'phone' } },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('combobox', { name: 'Settings section' })).toHaveTextContent(
+      'Workspace · Audit log',
+    );
+    const table = canvas.getByRole('table', { name: 'Changes' });
+    /* The phone's window applies after the first paint, so wait for the table to narrow. */
+    await waitFor(() =>
+      expect(within(table).queryByRole('columnheader', { name: 'Who' })).toBeNull(),
+    );
+    await expect(within(table).queryByRole('columnheader', { name: 'Kind' })).toBeNull();
+    await expect(table.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+    await expect(canvasElement.ownerDocument.documentElement.scrollWidth).toBeLessThanOrEqual(
+      window.innerWidth,
+    );
+    const [opener] = within(table).getAllByRole('button', { name: 'Show details' });
+    if (opener === undefined) throw new Error('the first change has no Show details');
+    await userEvent.click(opener);
+    await expect(within(table).getByText('the web, Ada Park')).toBeVisible();
   },
 };

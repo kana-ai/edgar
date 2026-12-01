@@ -14,6 +14,7 @@ import {
   UserGroupIcon,
   UserIcon,
   Wallet01Icon,
+  WorkHistoryIcon,
 } from '#ui/icon/index';
 import { Select } from '#ui/field/index';
 import { cn } from '#ui/styling/index';
@@ -39,6 +40,7 @@ const WORKSPACE = [
   ['reminders', 'Reminders', Notification01Icon],
   ['pause', 'Pause new work', PauseCircleIcon],
   ['files', 'Files', FileCodeIcon],
+  ['audit', 'Audit log', WorkHistoryIcon],
 ] as const satisfies readonly Link[];
 
 /**
