@@ -10,7 +10,13 @@ import { commitOf } from './tree';
 import type { GithubForgeContext } from './request';
 
 /**
- * Builds the GitHub forge: branches, commits, draft pull requests, their labels and body, reviews with line notes and replies in a note's thread, checks and what a check reports, every name checked before a request.
+ * The label that asks Edgar's review of a pull request.
+ * shortcut: a review mount whose `review_label` names another label never sees the request; read the label from the mount when a workspace renames it.
+ */
+export const reviewLabel = 'edgar-review';
+
+/**
+ * Builds the GitHub forge: branches, commits, draft pull requests, their labels and body, a request for Edgar's review by its label, reviews with line notes and replies in a note's thread, checks and what a check reports, every name checked before a request.
  * @param context The token and the host's fetcher.
  * @returns The forge.
  */
@@ -39,5 +45,7 @@ export function githubForge(context: GithubForgeContext): Forge {
     replyNote: (reply, signal) => replyNote(context, reply, signal),
     label: (repository, number, labels, signal) =>
       label(context, repository, number, labels, signal),
+    requestReview: (repository, number, signal) =>
+      label(context, repository, number, [reviewLabel], signal),
   };
 }

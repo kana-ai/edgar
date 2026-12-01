@@ -1,0 +1,172 @@
+import { err, ok, type Forge, type PullRequest } from '@edgar/core';
+import type { Workflow } from '@edgar/engine';
+import { describe, expect, test } from 'bun:test';
+import { cardToPr } from '../../src/card/workflow';
+import type { CardPorts } from '../../src/shared/ports';
+import { drive, ports, run, unexpected, world, type World } from '../shared/world';
+
+const team = {
+  trust: 'team',
+  item: {
+    upstreamId: 'octo/example#12',
+    key: 'octo/example#12',
+    version: '1',
+    authorId: 'member-1',
+    title: 'Review the button fix',
+    body: 'Please review octo/example#7.',
+    labels: [],
+    url: 'https://example.com/octo/example/issues/12',
+    state: 'open',
+  },
+};
+
+/** The pull request the card asks Edgar to review, as the forge reads it. */
+const asked: PullRequest = {
+  number: 7,
+  url: 'https://example.com/octo/example/pull/7',
+  head: 'fix-button',
+  headSha: 'c'.repeat(40),
+  draft: false,
+  state: 'open',
+};
+
+/**
+ * Builds the card workflow over the world's ports, changed as a test needs.
+ * @param state The world.
+ * @param change Changes the ports.
+ * @returns The workflow.
+ */
+function flow(state: World, change: (built: CardPorts) => CardPorts = (built) => built): Workflow {
+  const built = cardToPr(change(ports(state)));
+  if (!built.ok) throw new Error(built.error.code);
+  return built.value;
+}
+
+/**
+ * Sets the world's triage reply to a review of one pull request.
+ * @param state The world.
+ * @param repository The pull request's repository.
+ * @param number Its number.
+ */
+function reviewing(state: World, repository: string, number: number): void {
+  state.replies.triage = JSON.stringify({
+    decision: 'review',
+    reason: `The card asks only for a review of ${repository}#${number}.`,
+    facts: [],
+    pull: { repository, number },
+  });
+  state.pullRead = ok({
+    ...asked,
+    number,
+    url: `https://example.com/${repository}/pull/${number}`,
+  });
+}
+
+/**
+ * The comments the run owes the card.
+ * @param state The world.
+ * @returns Each comment's text.
+ */
+function comments(state: World): readonly string[] {
+  return state.owed
+    .filter((write) => write.slot.startsWith('comment:'))
+    .map((write) => write.desired);
+}
+
+/**
+ * A forge over the world that cannot be asked for a review.
+ * @param built The world's ports.
+ * @returns The ports with that forge.
+ */
+function withoutReview(built: CardPorts): CardPorts {
+  const forge = built.forges.get('github');
+  if (forge === undefined) throw new Error('the world has no forge');
+  const { requestReview: _requestReview, ...rest } = forge;
+  const without: Forge = rest;
+  return { ...built, forges: new Map([['github', without]]) };
+}
+
+describe('triaged with a review', () => {
+  test("asks the forge to review a pull request of the project's own repository, tells the card and ends the run", async () => {
+    const state = world();
+    reviewing(state, 'octo/example', 7);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.reached.slice(-3)).toEqual(['confirmed', 'triaged', 'ended']);
+    expect([driven.failure, driven.cancelled?.code]).toEqual([undefined, 'error_flow_declined']);
+    expect(state.reviewsAsked).toEqual([{ repository: 'octo/example', number: 7 }]);
+    expect(state.log).toEqual([
+      'owe:reaction:seen',
+      'agent:triage',
+      'forge:requestReview',
+      `owe:comment:ended:${run}`,
+    ]);
+    expect(comments(state)).toHaveLength(1);
+    expect(comments(state)[0]).toContain(`[octo/example#7](${asked.url})`);
+    expect(state.notified).toEqual([]);
+  });
+
+  test("asks for a review in another project's repository of the workspace", async () => {
+    const state = world();
+    state.project.neighbours = [{ project: 'api', repository: 'octo/api' }];
+    reviewing(state, 'Octo/API', 3);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.reviewsAsked).toEqual([{ repository: 'Octo/API', number: 3 }]);
+    expect(state.notified).toEqual([]);
+  });
+
+  test('a pull request outside the workspace goes to a person, and the forge is never asked', async () => {
+    const state = world();
+    reviewing(state, 'acme/other', 3);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.reviewsAsked).toEqual([]);
+    expect(state.notified.map((entry) => entry.key)).toEqual(['declined']);
+  });
+
+  test('a forge that cannot be asked for a review goes to a person', async () => {
+    const state = world();
+    reviewing(state, 'octo/example', 7);
+    const driven = await drive(flow(state, withoutReview), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.log).not.toContain('forge:requestReview');
+    expect(state.notified.map((entry) => entry.key)).toEqual(['declined']);
+  });
+
+  test.each([
+    ['a pull request that is no longer open', { closed: true, refused: false }],
+    ['a pull request the forge cannot read', { closed: false, refused: false }],
+    ['a review the forge refuses', { closed: false, refused: true }],
+  ])('%s goes to a person', async (_name, shape) => {
+    const state = world();
+    reviewing(state, 'octo/example', 7);
+    if (shape.closed) state.pullRead = ok({ ...asked, state: 'merged' });
+    else if (!shape.refused) state.pullRead = err(unexpected);
+    if (shape.refused) state.reviewAsked = err(unexpected);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.notified.map((entry) => entry.key)).toEqual(['declined']);
+  });
+
+  test('a temporary forge failure fails the step so it is tried again', async () => {
+    const state = world();
+    reviewing(state, 'octo/example', 7);
+    state.reviewAsked = err({ ...unexpected, retry: 'temporary' });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toMatchObject({ code: 'error_unexpected', retry: 'temporary' });
+    expect(driven.reached.at(-1)).toBe('confirmed');
+  });
+
+  test('a work decision that names a pull request still works the card and asks for no review', async () => {
+    const state = world();
+    state.replies.triage = JSON.stringify({
+      decision: 'work',
+      reason: 'The button submits twice.',
+      facts: [],
+      pull: { repository: 'octo/example', number: 7 },
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.reached).toContain('plan');
+    expect(state.reviewsAsked).toEqual([]);
+  });
+});
