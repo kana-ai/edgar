@@ -104,7 +104,7 @@ The TypeScript settings in `tools/typescript-config/base.json` turn on `strict` 
 3. Declare every host it reaches in `hosts`, and every variable in `environment`, with tokens as `secret`.
 4. Test its mapping table with real answers from the service, with tokens removed.
 5. To let workspaces import it, add it to `packages/extensions/src/registry/builtin.ts`. If it has required options, add it to the starter preset's opt-in list in `packages/generator/src/presets/starter.ts`, and run the `packages/generator` tests after any registry change. **Why:** otherwise every workspace `edgar init` makes fails to load.
-6. Add a guide, `docs/guides/<name>.md`, with the sections every guide has, as [Guide and README](skills/edgar-extensions/SKILL.md#guide-and-readme) lists them. It holds every fact: setup, options, variables, hosts, limits, errors. Keep `README.md` short: what it gives, a mount snippet and a link to the guide. Add a row in [docs/concepts/extensions.md](docs/concepts/extensions.md#extensions-that-ship-with-edgar), and link the guide from [docs/README.md](docs/README.md).
+6. Add a guide, `docs/guides/<name>.md`, with the sections in [The guide shape](#the-guide-shape). It holds every fact: setup, options, variables, hosts, limits, errors. Keep `README.md` short: what it gives, a mount snippet and a link to the guide. Add a row in [docs/concepts/extensions.md](docs/concepts/extensions.md#extensions-that-ship-with-edgar), and link the guide from [docs/README.md](docs/README.md).
 
 ## Add or update a dependency
 
