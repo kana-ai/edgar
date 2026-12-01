@@ -20,6 +20,12 @@ export interface SettingsDependencies extends DoctorRun {
   readonly root: string;
 }
 
+/** This deployment as Settings shows it: the release it runs and the public address its links start with, when it has one. */
+export interface DeploymentFacts {
+  readonly release: string;
+  readonly publicAddress?: string | undefined;
+}
+
 /** The workspace's edgar.toml as it is on disk, and the hash a change must name. */
 interface SavedFile {
   readonly content: string;
@@ -343,10 +349,12 @@ export function diffText(before: string, after: string): string {
 /**
  * Builds the handler that answers edgar.toml and, when the root holds one, edgar.config.ts, each with its hash, and the doctor's report run anew. The route is for admins; edgar.config.ts is answered to read, since a change to it is refused as code. No other file is read: variables live in the environment and the doctor names them, set or not, never their values.
  * shortcut: a literal written in edgar.config.ts reaches an admin's browser; keep secrets in the environment, and redact literals here if workspaces start writing them in code.
- * @param dependencies The workspace root and the doctor.
+ * @param dependencies The workspace root, the doctor, the release and the public address.
  * @returns The handler.
  */
-export function createSettings(dependencies: SettingsDependencies): Handler<'settings'> {
+export function createSettings(
+  dependencies: SettingsDependencies & DeploymentFacts,
+): Handler<'settings'> {
   return async () => {
     const [saved, code] = await Promise.all([
       readSaved(dependencies.root),
@@ -357,7 +365,9 @@ export function createSettings(dependencies: SettingsDependencies): Handler<'set
     const report = reportOf(await dependencies.runDoctor());
     const files: OutputOf<'settings'>['files'] = [{ file: fileName, ...saved.value }];
     if (code.value !== undefined) files.push({ file: codeName, ...code.value });
-    return ok({ files, report });
+    const { release, publicAddress } = dependencies;
+    const deployment = publicAddress === undefined ? { release } : { release, publicAddress };
+    return ok({ deployment, files, report });
   };
 }
 

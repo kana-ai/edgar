@@ -1094,3 +1094,17 @@ describe('[approvals] in a project file', () => {
     });
   });
 });
+
+describe('title in [workspace]', () => {
+  const parse = (title: string) =>
+    WorkspaceFile.safeParse({ workspace: { name: 'acme', title } }).data?.workspace.title;
+
+  test('keep a trimmed title and refuse an empty, long or control-character one', () => {
+    expect([
+      parse(' Acme Robotics '),
+      parse(' '),
+      parse('a'.repeat(61)),
+      parse('Acme\nRobotics'),
+    ]).toEqual(['Acme Robotics', undefined, undefined, undefined]);
+  });
+});
