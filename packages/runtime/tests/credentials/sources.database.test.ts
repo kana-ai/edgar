@@ -4,7 +4,11 @@ import { jsonb } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { sealingKey, unseal } from '../../src/credentials/cipher';
 import { parseLogin } from '../../src/credentials/login';
-import { retireCredential, storeCredential } from '../../src/credentials/records';
+import {
+  retireCredential,
+  storeCredential,
+  type MarkedCredential,
+} from '../../src/credentials/records';
 import { credentialSecrets, memberCredentials } from '../../src/credentials/sources';
 import type { CredentialKind } from '../../src/proxy/credentials';
 
@@ -222,6 +226,7 @@ function storeOf(
     Promise.reject(new TypeError('no renewal expected')),
 ) {
   const lost: Problem[] = [];
+  const told: MarkedCredential[] = [];
   const store = memberCredentials({
     database,
     key,
@@ -239,11 +244,14 @@ function storeOf(
     renewals: new Map(),
     seen: new Set(),
     rests: new Map(),
+    told: async (_open, marked) => {
+      told.push(marked);
+    },
     lost: (failure) => {
       lost.push(failure);
     },
   });
-  return { store, lost };
+  return { store, lost, told };
 }
 
 /**
@@ -310,9 +318,9 @@ describe('memberCredentials', () => {
     await rested();
   });
 
-  test('a 401 marks the credential broken in the database', async () => {
+  test('a 401 marks the credential broken in the database, and tells whose it is', async () => {
     const ids = await session(ada);
-    const { store } = storeOf(ids);
+    const { store, told } = storeOf(ids);
     await store.use(
       'api.anthropic.com',
       upstream({ 'sentinel-ada-subscription': 401 }).send,
@@ -324,6 +332,9 @@ describe('memberCredentials', () => {
       .where('id', '=', adaSubscription)
       .executeTakeFirstOrThrow();
     expect(row.state).toBe('broken');
+    expect(told).toEqual([
+      { member: ada, provider: 'anthropic', kind: 'subscription', mark: { state: 'broken' } },
+    ]);
     await database
       .updateTable('credentials')
       .set({ state: 'active' })

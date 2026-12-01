@@ -171,7 +171,9 @@ export function createCredentialsTest(
     if (!checked.ok && checked.error.code !== 'error_credential_refused') return checked;
     const mark: Mark = checked.ok ? checked.value : { state: 'broken' };
     const at = new Date();
-    const marked = await markCredential(dependencies.database, input.credentialId, mark, at);
+    const marked = await markCredential(dependencies.database, input.credentialId, mark, {
+      checkedAt: at,
+    });
     if (!marked.ok) return marked;
     const limitedUntil = mark.state === 'limited' ? mark.until : null;
     return ok(shown({ ...own.value.view, state: mark.state, limitedUntil, lastCheckedAt: at }));
