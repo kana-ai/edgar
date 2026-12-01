@@ -4,6 +4,7 @@ import { Changes, ChecksList, type ShownState, Transcript } from '#ui/data-displ
 import { StatePage } from '#ui/feedback/index';
 import { Tab, TabList, TabPanel, Tabs, usePaged } from '#ui/navigation/index';
 import { RunTimeline } from '#ui/timeline/index';
+import { Attachment } from '#ui/screens/chat/attachment';
 import { Figure } from '#ui/screens/figures/index';
 import type { RunPage, RunTab } from './types';
 
@@ -73,6 +74,22 @@ const Loaded = ({ run, tab, onReload, children }: LoadedProps) => {
     </StatePage>
   );
 };
+
+/**
+ * The images a run kept, each a thumbnail that opens the whole image, with its file name under it.
+ * @param props The images.
+ * @returns The list.
+ */
+const ScreenshotsPanel = ({ images }: { images: NonNullable<RunPage['screenshots']> }) => (
+  <ul className="m-0 flex list-none flex-wrap gap-4 px-2.5 py-2">
+    {images.map((image) => (
+      <li key={image.src} className="flex flex-col gap-1.5">
+        <Attachment image={{ src: image.src, alt: image.name, progress: 1 }} />
+        <span className="text-body text-muted">{image.name}</span>
+      </li>
+    ))}
+  </ul>
+);
 
 /** The later pages of a transcript, read in the background after the first. */
 export type MoreTurns = { readonly busy: boolean };
@@ -225,7 +242,13 @@ export const RunTabs = ({
       </Loaded>
     </TabPanel>
     <TabPanel value="screenshots" className="min-h-0 flex-1 overflow-y-auto">
-      <Quiet>Screenshots from the browser checks show here.</Quiet>
+      <Loaded run={run} tab="screenshots" onReload={onReload}>
+        {run.screenshots === undefined ? (
+          <Quiet>{emptyLine(run, 'No screenshots yet.', 'No screenshots.')}</Quiet>
+        ) : (
+          <ScreenshotsPanel images={run.screenshots} />
+        )}
+      </Loaded>
     </TabPanel>
     <TabPanel value="transcript" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <Loaded run={run} tab="transcript" onReload={onReload}>

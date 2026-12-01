@@ -44,13 +44,14 @@ function runPage(path: string) {
     [`${base}/checks`]: checks,
     [`${base}/changes`]: many,
     [`${base}/transcript`]: { ...transcript, nextCursor: '7' },
+    [`${base}/screenshots`]: { images: [] },
   };
   const part = parts[path];
   return part === undefined ? refused : accepted(part);
 }
 
 describe('loadRun', () => {
-  test('asks for the run, its four parts and only the file the Changes tab opens on, and keeps the transcript cursor', async () => {
+  test('asks for the run, its five parts and only the file the Changes tab opens on, and keeps the transcript cursor', async () => {
     const { client, asked } = routedClient(runPage);
     const load = await loadRun(client, runId, false, undefined, now, 'UTC');
     expect(asked).toEqual([
@@ -59,6 +60,7 @@ describe('loadRun', () => {
       `${base}/checks`,
       `${base}/changes`,
       `${base}/transcript`,
+      `${base}/screenshots`,
       `${base}/diffs?path=src%2Ffile-1.ts`,
     ]);
     expect(load).toMatchObject({ kind: 'page', turnsCursor: '7' });

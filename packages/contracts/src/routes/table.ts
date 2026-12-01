@@ -37,7 +37,15 @@ import {
   WriteChange,
   WriteResendInput,
 } from '../wire/runs';
-import { Changes, Checks, Diff, StepDetail, Timeline, Transcript } from '../wire/timeline';
+import {
+  Changes,
+  Checks,
+  Diff,
+  Screenshots,
+  StepDetail,
+  Timeline,
+  Transcript,
+} from '../wire/timeline';
 import {
   Account,
   AccountLeft,
@@ -220,6 +228,16 @@ export const routes = {
     refusals: findRefusals,
     mcp: { name: 'runs_changes', description: 'List the files a run changed.' },
     cli: { command: ['runs', 'changes'] },
+  },
+  runsScreenshots: {
+    method: 'GET',
+    path: '/v1/runs/:runId/screenshots',
+    role: 'viewer',
+    input: run,
+    output: Screenshots,
+    refusals: findRefusals,
+    mcp: false,
+    cli: false,
   },
   runsDiff: {
     method: 'GET',

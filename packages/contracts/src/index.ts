@@ -86,6 +86,7 @@ export {
   Changes,
   Checks,
   Diff,
+  Screenshots,
   StepDetail,
   Timeline,
   TimelineStage,

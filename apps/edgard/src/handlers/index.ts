@@ -16,6 +16,7 @@ import {
 import { createAgentsGet, createAgentsList, type AgentsDependencies } from './agents';
 import { createQuestionsAnswer } from './answers';
 import { createRunsChanges, createRunsDiff } from './changes';
+import { createRunsScreenshots } from './screenshots';
 import { createChatSend, type ChatDependencies } from './chat';
 import { createRunsChecks } from './checks';
 import {
@@ -184,6 +185,7 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     runsChecks: createRunsChecks(dependencies),
     runsChanges: createRunsChanges(dependencies),
     runsDiff: createRunsDiff(dependencies),
+    runsScreenshots: createRunsScreenshots(dependencies),
     runsTranscript: createRunsTranscript(dependencies),
     events: createEvents(dependencies),
     runsRetry: createRunsRetry(dependencies),
