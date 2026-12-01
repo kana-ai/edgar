@@ -16,6 +16,7 @@ import type { GithubForgeContext } from './request';
  */
 export function githubForge(context: GithubForgeContext): Forge {
   return {
+    configuration: ['.github/**', 'CODEOWNERS', '**/CODEOWNERS'],
     head: (repository, name, signal) => head(context, repository, name, signal),
     branch: (repository, name, sha, signal) => branch(context, repository, name, sha, signal),
     commit: (request, signal) => commit(context, request, signal),

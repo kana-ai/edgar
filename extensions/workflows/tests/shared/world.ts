@@ -334,6 +334,7 @@ function firstId(id: string): string {
  */
 function forge(state: World): Forge {
   return {
+    configuration: ['.github/**', 'CODEOWNERS', '**/CODEOWNERS'],
     head: async (_repository, branch) =>
       logged(state, `forge:head:${branch}`, state.heads.get(branch)),
     branch: async (_repository, branch, sha) => {
