@@ -305,6 +305,7 @@ describe('agentPageOf', () => {
           ticket: '',
           source: 'retry',
           origin: 'google-cloud-logging',
+          originName: 'Cloud Logging',
           title: 'Move the billing job',
           runState: 'failed',
           model: 'gpt-5',

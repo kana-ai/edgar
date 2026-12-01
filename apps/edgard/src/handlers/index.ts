@@ -65,6 +65,7 @@ import {
   type DeploymentFacts,
   type SettingsDependencies,
 } from './settings';
+import { titlesOf } from './format';
 import { createChatThreads } from './threads';
 import { createRunsStep, createRunsTimeline } from './timeline';
 import { createRunsTranscript } from './transcript';
@@ -170,13 +171,14 @@ function memberHandlers(
  */
 export function createHandlers(dependencies: HandlerDependencies): Handlers {
   const keepAudit = auditKeeper(dependencies.database);
+  const naming = { ...dependencies, titles: titlesOf(dependencies.mounts) };
   return {
     account: createAccount(dependencies),
     accountName: createAccountName(dependencies),
     ...memberHandlers(dependencies),
     ...notificationHandlers(dependencies),
-    runsList: createRunsList(dependencies),
-    runsGet: createRunsGet(dependencies),
+    runsList: createRunsList(naming),
+    runsGet: createRunsGet(naming),
     runsTimeline: createRunsTimeline(dependencies),
     runsStep: createRunsStep(dependencies),
     usage: createUsage(dependencies),
@@ -209,7 +211,7 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     doctor: createDoctor(dependencies),
     extensions: createExtensions(dependencies),
     agentsList: createAgentsList(dependencies),
-    agentsGet: createAgentsGet(dependencies),
+    agentsGet: createAgentsGet(naming),
     memoriesSearch: createMemoriesSearch(dependencies),
     memoriesCapture: createMemoriesCapture(dependencies),
     memoriesAccept: createMemoriesAccept(dependencies),

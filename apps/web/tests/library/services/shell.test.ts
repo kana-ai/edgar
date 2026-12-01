@@ -186,10 +186,10 @@ describe('findRuns', () => {
     });
   });
 
-  test('lists the runs whose ticket, card key or title holds the text', async () => {
+  test('lists the runs whose ticket, card key or title holds the text, with the name of their source', async () => {
     const { client, asked } = fakeClient({
       ok: true,
-      value: runPage([listItem()]),
+      value: runPage([listItem({ sourceName: 'Linear' })]),
     });
     const found = await findRuns(client, ' oct-1 ');
     expect(asked).toEqual(['/v1/runs?search=oct-1&limit=10']);
@@ -201,6 +201,7 @@ describe('findRuns', () => {
           ticket: 'OCT-12',
           ticketKey: 'OCT-12',
           source: 'linear',
+          sourceName: 'Linear',
           title: 'Add the export button',
         },
       ],

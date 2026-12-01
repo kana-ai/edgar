@@ -347,41 +347,45 @@ function stageWords(stage: RunListItem['stage']): string {
 /** A trigger key that is only an id, with no source before it, as a demo run has. */
 const bareId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** What a run started by a feed or a schedule shows in Started by and, when it has no card, in Ticket, by the source its trigger key names. */
+/** What a run EDGAR itself started shows in Started by and, when it has no card, in Ticket, by the source its trigger key names; an extension's source is named by the title the server sends. */
 const sources = new Map([
-  ['github', 'GitHub issue'],
-  ['linear', 'Linear issue'],
-  ['slack', 'Slack message'],
   ['revise', 'Issue comment'],
   ['answer', 'Issue comment'],
   ['investigate', 'Scheduled check'],
   ['retry', 'Retry'],
   ['part', 'Card part'],
-  ['aikido', 'Aikido'],
-  ['vanta', 'Vanta'],
-  ['docker', 'Docker'],
-  ['uptimerobot', 'UptimeRobot'],
-  ['google-cloud-logging', 'Cloud Logging'],
 ]);
 
 /**
  * Names the source a trigger key starts with.
  * @param source The first word of the trigger key, such as `linear`.
- * @returns "Linear issue", "Feed" for a source this list does not name, or nothing without a source.
+ * @param name The title the source's extension declares, when the server sent one.
+ * @returns The title, such as "Linear", EDGAR's own word, such as "Retry", "Feed" for a source neither names, or nothing without a source.
  */
-function sourceOf(source: string): string {
-  return source === '' ? '' : (sources.get(source) ?? 'Feed');
+function sourceOf(source: string, name: string | undefined): string {
+  return source === '' ? '' : (name ?? sources.get(source) ?? 'Feed');
+}
+
+/**
+ * Names what started a run, or for a retry what started its ticket's first run.
+ * @param run The run's source and origin with their names.
+ * @returns The name, or nothing without a source.
+ */
+function startedFrom(run: RunNaming): string {
+  return run.origin === undefined
+    ? sourceOf(run.source ?? '', run.sourceName)
+    : sourceOf(run.origin, run.originName);
 }
 
 /**
  * Says who started a run: the member's name or email, or for a run no member started, where it came from. edgard names such a run by its trigger key, such as `github:acme/web#13`.
- * @param who The run's `who` as edgard sends it.
- * @returns "lena@example.com", "GitHub issue", "Feed" for a source this list does not name, or "EDGAR" for a run whose key is a bare id, such as a demo run.
+ * @param run The run's `who` as edgard sends it, and the title of its source when the server sent one.
+ * @returns "lena@example.com", "GitHub", "Feed" for a source nothing names, or "EDGAR" for a run whose key is a bare id, such as a demo run.
  */
-export function starterOf(who: string): string {
-  if (bareId.test(who)) return 'EDGAR';
-  const source = /^([a-z][a-z0-9-]*):/.exec(who)?.[1];
-  return source === undefined ? who : sourceOf(source);
+export function starterOf(run: Pick<RunListItem, 'who' | 'sourceName'>): string {
+  if (bareId.test(run.who)) return 'EDGAR';
+  const source = /^([a-z][a-z0-9-]*):/.exec(run.who)?.[1];
+  return source === undefined ? run.who : sourceOf(source, run.sourceName);
 }
 
 /** The chip each run outcome shows: its words, and the state that colors it. */
@@ -419,7 +423,14 @@ export type TicketLink = {
 /** What a ticket is named from, as edgard sends a run. */
 export type TicketFacts = Pick<
   RunListItem,
-  'ticket' | 'ticketKey' | 'ticketUrl' | 'source' | 'origin' | 'revision'
+  | 'ticket'
+  | 'ticketKey'
+  | 'ticketUrl'
+  | 'source'
+  | 'origin'
+  | 'sourceName'
+  | 'originName'
+  | 'revision'
 >;
 
 /**
@@ -439,7 +450,7 @@ function issueOf(shown: string): { readonly label: string; readonly href: string
 
 /** What a run is named from where edgard may not say what started it. */
 export type RunNaming = Pick<TicketFacts, 'ticket' | 'ticketKey'> &
-  Partial<Pick<TicketFacts, 'source' | 'origin' | 'revision'>>;
+  Partial<Pick<TicketFacts, 'source' | 'origin' | 'sourceName' | 'originName' | 'revision'>>;
 
 /**
  * Says which try at its ticket a run is.
@@ -459,7 +470,7 @@ export function noteOf(run: RunNaming): string | undefined {
 export function runNameOf(run: RunNaming): string {
   const card = issueOf(run.ticketKey ?? run.ticket)?.label ?? run.ticketKey;
   if (card !== undefined) return card;
-  const source = sourceOf(run.origin ?? run.source ?? '');
+  const source = startedFrom(run);
   return source === '' ? 'Run' : `${source} run`;
 }
 
@@ -474,7 +485,7 @@ export function ticketOf(run: TicketFacts): TicketLink {
   const card = issue?.label ?? run.ticketKey;
   const meta = noteOf(run);
   return {
-    label: card ?? sourceOf(run.origin ?? run.source),
+    label: card ?? startedFrom(run),
     ...(href === undefined ? {} : { href }),
     ...((card ?? run.origin) === undefined || meta === undefined ? {} : { meta }),
   };
@@ -513,7 +524,7 @@ export function rowOf(item: RunListItem, now: Date, zone: string): RunRow {
         ? stageWords(item.stage)
         : `Stopped at ${capitalOf(item.stoppedAt)}`,
     status: statusOf(item),
-    startedBy: starterOf(item.who),
+    startedBy: starterOf(item),
     tookSeconds: started ? item.elapsedSeconds : undefined,
     costCents: started ? (item.costCents ?? undefined) : undefined,
     ticketOwner: item.ticketOwner,

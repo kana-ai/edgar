@@ -39,7 +39,7 @@ const roleWords = { admin: 'Admin', operator: 'Operator', viewer: 'Viewer' } as 
 /** A run the command menu found: what it opens, matches and shows. */
 export type RunHit = Pick<
   RunListItem,
-  'runId' | 'ticket' | 'ticketKey' | 'ticketUrl' | 'source' | 'revision' | 'title'
+  'runId' | 'ticket' | 'ticketKey' | 'ticketUrl' | 'source' | 'sourceName' | 'revision' | 'title'
 >;
 
 /** The header IAP adds to each request with the person it signed in, as `accounts.google.com:<email>`. */
@@ -146,9 +146,10 @@ export async function findRuns(client: Client, query: string): Promise<Outcome<r
 /**
  * Keeps what the command menu needs of a run.
  * @param run The run as edgard sent it.
- * @returns Its id, ticket, source and title, and the card's key, page and revision when it has them.
+ * @returns Its id, ticket, source and title, and the card's key, page, source name and revision when it has them.
  */
-function hitOf({ runId, ticket, ticketKey, ticketUrl, source, revision, title }: RunHit): RunHit {
+function hitOf(run: RunHit): RunHit {
+  const { runId, ticket, ticketKey, ticketUrl, source, sourceName, revision, title } = run;
   return {
     runId,
     ticket,
@@ -156,6 +157,7 @@ function hitOf({ runId, ticket, ticketKey, ticketUrl, source, revision, title }:
     title,
     ...(ticketKey === undefined ? {} : { ticketKey }),
     ...(ticketUrl === undefined ? {} : { ticketUrl }),
+    ...(sourceName === undefined ? {} : { sourceName }),
     ...(revision === undefined ? {} : { revision }),
   };
 }

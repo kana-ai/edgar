@@ -66,6 +66,7 @@ function githubIssues(
 /** Vanta: failing compliance tests as work items, with their failing resources, archived when they pass again; each failing resource names the project the test routes to; with upstream set, a person's word deactivates them, and so do internal merges of the listed tests. */
 export const vanta = defineExtension({
   name: 'vanta',
+  title: 'Vanta',
   version: '0.1.0',
   options: z
     .strictObject({

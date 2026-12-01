@@ -50,8 +50,9 @@ const viewer = await contextOf('viewer@example.com', {
   grants: [{ email: 'viewer@example.com', role: 'viewer', project: 'alpha' }],
 });
 const admin = await contextOf('admin@example.com', { default_role: 'admin' });
-const list = createRunsList({ database });
-const get = createRunsGet({ database });
+const titles = new Map([['linear', 'Linear']]);
+const list = createRunsList({ database, titles });
+const get = createRunsGet({ database, titles });
 
 /**
  * Lists runs and returns their ids and the next cursor, checked against the route's schema.
@@ -383,7 +384,7 @@ describe('runsList', () => {
     expect(page).toMatchObject({ ok: true, value: { runs: [{ who: 'Ada', needs: 'question' }] } });
   });
 
-  test('names a run by its card through the runs of the same ticket, with its source and revision', async () => {
+  test('names a run by its card through the runs of the same ticket, with its source, the title its extension declares, and its revision', async () => {
     const cards = await seedProject(database, 'cards');
     const item = { key: 'ENG-7', url: 'https://linear.example.com/acme/issue/ENG-7' };
     const runOf = (minutes: number, ticket: string, trigger: string, input: JsonValue = {}) =>
@@ -409,14 +410,16 @@ describe('runsList', () => {
       run.source,
       run.revision,
       run.origin,
+      run.sourceName,
+      run.originName,
     ]);
     expect(named).toEqual([
-      [retried, undefined, undefined, 'retry', undefined, 'aikido'],
-      [finding, undefined, undefined, 'aikido', undefined, undefined],
-      [again, 'ENG-7', item.url, 'retry', undefined, 'linear'],
-      [second, 'ENG-7', item.url, 'revise', 2, undefined],
-      [first, 'ENG-7', item.url, 'revise', 1, undefined],
-      [card, 'ENG-7', item.url, 'linear', undefined, undefined],
+      [retried, undefined, undefined, 'retry', undefined, 'aikido', undefined, undefined],
+      [finding, undefined, undefined, 'aikido', undefined, undefined, undefined, undefined],
+      [again, 'ENG-7', item.url, 'retry', undefined, 'linear', undefined, 'Linear'],
+      [second, 'ENG-7', item.url, 'revise', 2, undefined, undefined, undefined],
+      [first, 'ENG-7', item.url, 'revise', 1, undefined, undefined, undefined],
+      [card, 'ENG-7', item.url, 'linear', undefined, undefined, 'Linear', undefined],
     ]);
   });
 
@@ -471,7 +474,7 @@ describe('runsList', () => {
   });
 
   test('passes a database failure through', async () => {
-    const page = await createRunsList({ database: unreachable })(
+    const page = await createRunsList({ database: unreachable, titles })(
       routes.runsList.input.parse({}),
       viewer,
     );
@@ -764,7 +767,7 @@ describe('runsGet', () => {
   });
 
   test('passes a database failure through', async () => {
-    const found = await createRunsGet({ database: unreachable })({ runId: asking }, viewer);
+    const found = await createRunsGet({ database: unreachable, titles })({ runId: asking }, viewer);
     expect(found).toMatchObject({ ok: false, error: { code: 'error_database_unavailable' } });
   });
 });

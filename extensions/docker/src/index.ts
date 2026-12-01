@@ -17,6 +17,7 @@ const name = z
 /** Docker: the logs of containers on this host, read through a read-only proxy socket, as evidence and as incidents. */
 export const docker = defineExtension({
   name: 'docker',
+  title: 'Docker',
   version: '0.1.0',
   options: z
     .strictObject({

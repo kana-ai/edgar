@@ -161,10 +161,11 @@ describe('agent handlers', () => {
         },
       ]),
   };
-  const loaded: AgentsDependencies = {
+  const loaded = {
     database,
     forcedSkills: ['edgar'],
     loadAgents: async () => ok({ agents: [planner, reviewer], skills: catalog }),
+    titles: new Map<string, string>(),
   };
 
   test("refuse with the registry's problems when the agent files do not load", async () => {
