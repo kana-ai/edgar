@@ -2,7 +2,15 @@ import type { ConfigChange, ConflictSide } from '#ui/screens/config-edit/index';
 import type { Theme } from '#ui/navigation/index';
 import type { Remote, ScreenNav } from '#ui/screens/frame/index';
 import type { ConfirmationOutcome } from '#ui/surfaces/index';
-import type { NewModelKey, PreferencesData, Role, SettingsData, SettingsPage } from './types';
+import type {
+  NewModelKey,
+  NotifyChannel,
+  NotifyEvent,
+  PreferencesData,
+  Role,
+  SettingsData,
+  SettingsPage,
+} from './types';
 
 export type Outcome = ConfirmationOutcome | Promise<ConfirmationOutcome>;
 
@@ -73,6 +81,13 @@ export type SettingsScreenProps = {
   onTheme: (theme: Theme) => void;
   onTimeZone: (zone: string) => void;
   onStartPage: (page: string) => void;
+  /** Turns one event on or off in one place; Notifications' actions are left out where the page is not listed. */
+  onNotify?: ((event: NotifyEvent, channel: NotifyChannel, on: boolean) => void) | undefined;
+  /** Starts linking your Slack account. */
+  onSlackLink?: (() => void) | undefined;
+  onSlackUnlink?: (() => void) | undefined;
+  /** Sends a test email to your address; settles when it is sent. */
+  onEmailTest?: (() => Promise<void>) | undefined;
   /** A dialog already open, as when arriving from ⌘K. */
   initialDialog?: SettingsDialog | undefined;
 };

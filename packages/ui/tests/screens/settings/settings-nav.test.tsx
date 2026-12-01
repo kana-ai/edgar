@@ -24,6 +24,6 @@ describe('SettingsNav', () => {
     render(
       <SettingsNav page="general" onPage={() => undefined} members={undefined} paused={false} />,
     );
-    expect(screen.getAllByRole('button')).toHaveLength(9);
+    expect(screen.getAllByRole('button')).toHaveLength(10);
   });
 });
