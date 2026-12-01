@@ -8,6 +8,7 @@ import {
   holdQuestion,
   openedText,
   ownBrief,
+  plain,
   questionNotice,
   reviseQuestion,
 } from '../../src/shared/messages';
@@ -158,5 +159,21 @@ describe('the brief a chat channel shows', () => {
       'My pull request conflicts with main, and I could not merge main into it twice; should I try once more, or stop?',
     );
     expect(question.prompt).toContain('acme/web#13');
+  });
+});
+
+describe('plain', () => {
+  test('keeps a code span the model wrote, and leaves mentions, links and markup inside and outside it inert', () => {
+    expect(plain('Pass `request.orgId` to `accountBalance(db, id)`, as @alice asked.')).toBe(
+      'Pass `request.orgId` to `accountBalance(db, id)`, as `@alice` asked.',
+    );
+    expect(plain('Read [the docs](https://example.com) and `@bob` *now*.')).toBe(
+      'Read \\[the docs\\](https://example.com) and `@bob` \\*now\\*.',
+    );
+  });
+
+  test('escapes a backtick with no partner, and an empty pair, so neither opens a code span', () => {
+    expect(plain('A lone ` mark')).toBe('A lone \\` mark');
+    expect(plain('Empty `` pair')).toBe('Empty \\`\\` pair');
   });
 });
