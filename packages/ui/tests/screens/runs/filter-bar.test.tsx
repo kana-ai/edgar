@@ -55,11 +55,27 @@ describe('FilterBar', () => {
     expect(clearedAll).toBe(1);
   });
 
-  test('a filter with nothing to offer says so, and Apply stays off until a value is picked', async () => {
+  test('a filter with nothing to pick and no value is left out of the row', () => {
+    render(
+      <FilterBar
+        filters={{}}
+        choices={{ ...RUNS_CHOICES, ticketOwner: [] }}
+        onFilter={nothing}
+        onClear={nothing}
+        onClearAll={nothing}
+        summary="3 runs"
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Ticket owner' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Repository' })).toBeInTheDocument();
+  });
+
+  test('a filter with nothing to pick but a note says so, and Apply stays off until a value is picked', async () => {
     render(
       <FilterBar
         filters={{}}
         choices={{ ...RUNS_CHOICES, repository: [] }}
+        notes={{ repository: 'Repositories didn’t load.' }}
         onFilter={nothing}
         onClear={nothing}
         onClearAll={nothing}

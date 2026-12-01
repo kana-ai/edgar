@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { render, screen, within } from '@testing-library/react';
 import { USAGE, USAGE_TOP_RUNS } from '#ui/screens/fixtures/index';
+import type { Fit } from '#ui/screens/frame/index';
 import { RunsCostTable } from '#ui/screens/usage/tables/runs-table';
 
 const note = '≈ still running, settles when the stage ends';
@@ -8,12 +9,13 @@ const note = '≈ still running, settles when the stage ends';
 /**
  * Renders the runs table of a page of runs.
  * @param rows The runs on the page.
+ * @param fit How much room the table has.
  */
-function renderRuns(rows: typeof USAGE_TOP_RUNS) {
+function renderRuns(rows: typeof USAGE_TOP_RUNS, fit: Fit = 'wide') {
   render(
     <RunsCostTable
       view={{ kind: 'top', rows, page: { index: 1, size: 20, total: rows.length } }}
-      narrow={false}
+      fit={fit}
       todayCents={USAGE.budget.todayCents}
       todayEstimateCents={0}
       onOpenRun={() => undefined}
@@ -23,6 +25,12 @@ function renderRuns(rows: typeof USAGE_TOP_RUNS) {
 }
 
 describe('RunsCostTable', () => {
+  test('on a phone keeps the title, status and cost of each run', () => {
+    renderRuns(USAGE_TOP_RUNS, 'phone');
+    const headers = screen.getAllByRole('columnheader').map((header) => header.textContent);
+    expect(headers).toEqual(['Title', 'Status', 'Cost']);
+  });
+
   test('explains the estimate mark when a run on the page is still running', () => {
     renderRuns(USAGE_TOP_RUNS);
     expect(screen.getByText(note)).toBeInTheDocument();

@@ -24,6 +24,8 @@ export type TableProps<Row> = {
   onSelect?: ((key: string) => void) | undefined;
   /** A line under each row whose key is open; the row and its line share one wash fill, and the dashed rule after them drops. */
   detail?: { readonly of: (row: Row) => ReactNode; readonly open: ReadonlySet<string> } | undefined;
+  /** Keeps the header row in view while the rows scroll under it, for a table inside its own scroll area. */
+  stickyHeader?: boolean | undefined;
   className?: string | undefined;
 };
 
@@ -52,6 +54,7 @@ export const Table = <Row,>({
   selectedKey,
   onSelect,
   detail,
+  stickyHeader = false,
   className,
 }: TableProps<Row>) => {
   const selectedIndex = rows.findIndex((row) => rowKey(row) === selectedKey);
@@ -76,6 +79,7 @@ export const Table = <Row,>({
                 'text-label font-medium tracking-[0.5px] text-muted uppercase',
                 cellPad,
                 ALIGN[col.align ?? 'start'],
+                stickyHeader && 'sticky top-0 z-10 bg-panel',
               )}
             >
               {col.header}
