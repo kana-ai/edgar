@@ -28,6 +28,58 @@ export interface ScreenDefinition {
   readonly role: Role;
 }
 
+/** Who calls an extension route: a member, or the local principal on the service socket, which has no member id. */
+export interface RouteCaller {
+  readonly memberId: string | undefined;
+  readonly name: string;
+  readonly role: Role;
+}
+
+/** A run that writes one document: the project whose checkout it reads, a key that makes a repeat start return the same run, the title Runs shows, the prompt, and the writer agent: `writer`, or a variant such as `writer-opus` the workspace ships, each with its own model. */
+export interface WriteOrder {
+  readonly project: string;
+  readonly key: string;
+  readonly title: string;
+  readonly prompt: string;
+  readonly agent?: string | undefined;
+}
+
+/** Where a writing run stands: its state as Runs names it, its cost in cents when the caller may see costs, the text once written, why it failed, and when it started and finished. */
+export interface Writing {
+  readonly runId: string;
+  readonly state:
+    | 'pending'
+    | 'claimed'
+    | 'running'
+    | 'waiting'
+    | 'succeeded'
+    | 'failed'
+    | 'cancelled'
+    | 'parked';
+  readonly costCents: number | null;
+  readonly text: string | null;
+  readonly failure: string | null;
+  readonly startedAt: string | null;
+  readonly finishedAt: string | null;
+}
+
+/** What an extension route may do on its caller's behalf, each with the caller's own rights. */
+export interface RouteRequest {
+  readonly caller: RouteCaller;
+  /** Calls one of EDGAR's routes by name, such as `releasesList` or `runsCancel`, as the caller; its output is unknown here and parsed by the extension. */
+  call(route: string, input: Readonly<Record<string, unknown>>): Promise<Result<unknown, Problem>>;
+  /** Starts a run that writes a document, or finds the one its key already started. */
+  write(
+    order: WriteOrder,
+  ): Promise<Result<{ readonly runId: string; readonly started: boolean }, Problem>>;
+  /** Reads a writing run this mount started. */
+  writing(runId: string): Promise<Result<Writing, Problem>>;
+  /** Publishes a text at a public link; refused when the text holds one of the workspace's secrets. */
+  share(text: string): Promise<Result<{ readonly token: string; readonly url: string }, Problem>>;
+  /** Stops a public link this mount made; its page then answers not found. */
+  unshare(token: string): Promise<Result<undefined, Problem>>;
+}
+
 /** A route that feeds an extension's own screens; edgard mounts it under `/v1/x/<mountId>/`. */
 export interface ExtensionRoute<Context = unknown> {
   readonly method: 'GET' | 'POST';
@@ -35,7 +87,11 @@ export interface ExtensionRoute<Context = unknown> {
   readonly role: Role;
   readonly input: z.ZodObject;
   readonly output: z.ZodType;
-  handle(input: z.output<z.ZodObject>, context: Context): Promise<Result<unknown, Problem>>;
+  handle(
+    input: z.output<z.ZodObject>,
+    context: Context,
+    request: RouteRequest,
+  ): Promise<Result<unknown, Problem>>;
 }
 
 /** A tool bound to its mount: namespaced, and parsing its input before it runs. */
@@ -53,7 +109,7 @@ export interface MountedRoute {
   readonly role: Role;
   readonly input: z.ZodObject;
   readonly output: z.ZodType;
-  readonly handle: (input: unknown) => Promise<Result<unknown, Problem>>;
+  readonly handle: (input: unknown, request: RouteRequest) => Promise<Result<unknown, Problem>>;
 }
 
 /**
@@ -112,7 +168,10 @@ export function mountRoute<Context>(
   context: Context,
 ): MountedRoute {
   const where = `${route.method} /v1/x/${mountId}${route.path}`;
-  const handle = async (input: unknown): Promise<Result<unknown, Problem>> => {
+  const handle = async (
+    input: unknown,
+    request: RouteRequest,
+  ): Promise<Result<unknown, Problem>> => {
     const parsed = route.input.safeParse(input);
     if (!parsed.success) {
       return err(
@@ -122,7 +181,7 @@ export function mountRoute<Context>(
         }),
       );
     }
-    const answered = await route.handle(parsed.data, context);
+    const answered = await route.handle(parsed.data, context, request);
     if (!answered.ok) return answered;
     const output = route.output.safeParse(answered.value);
     return output.success

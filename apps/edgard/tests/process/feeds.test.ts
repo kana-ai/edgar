@@ -817,9 +817,17 @@ describe('watchLoop', () => {
   });
 });
 
-const heard: Channel = { listen: async () => ok(undefined), reply: async () => ok(undefined) };
+const heard: Channel = {
+  service: 'Slack',
+  listen: async () => ok(undefined),
+  reply: async () => ok(undefined),
+};
 
-const later: Channel = { listen: async () => ok(undefined), reply: async () => ok(undefined) };
+const later: Channel = {
+  service: 'Slack',
+  listen: async () => ok(undefined),
+  reply: async () => ok(undefined),
+};
 
 const chat = defineExtension({
   name: 'chat',

@@ -83,3 +83,4 @@ export {
   type RunCheck,
   type VerifyOutcome,
 } from './verdicts/verify';
+export { documentAgents, documentWrite, type DocumentPorts } from './document/write';

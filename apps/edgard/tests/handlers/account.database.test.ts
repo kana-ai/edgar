@@ -1,9 +1,10 @@
 import { localScope } from '@edgar/access';
 import { AccessSection } from '@edgar/configuration';
-import { routes } from '@edgar/contracts';
-import { memberId } from '@edgar/core';
+import { routes, type OutputOf } from '@edgar/contracts';
+import { defineExtension, memberId } from '@edgar/core';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
+import { z } from 'zod';
 import { createAccount, createAccountName, createMembers } from '../../src/handlers/account';
 import { contextOf, seedProject, seedRun, unreachableDatabase } from './seed';
 
@@ -56,7 +57,34 @@ const access = {
   ],
 } satisfies Parameters<typeof contextOf>[1];
 const parsedAccess = AccessSection.parse(access);
-const account = createAccount({ database });
+/** A screen as the account route answers it. */
+type Screen = OutputOf<'account'>['screens'][number];
+
+const shelf = defineExtension({
+  name: 'shelf',
+  version: '1.0.0',
+  options: z.strictObject({}).default({}),
+  environment: z.object({}),
+  screens: [
+    { id: 'releases', label: 'Releases', icon: 'Rocket01Icon', role: 'admin' },
+    { id: 'board', label: 'Board', icon: 'Task01Icon', role: 'viewer' },
+  ],
+})({}, { id: 'kana' });
+const account = createAccount({ database, mounts: [shelf] });
+const releases: Screen = {
+  mountId: 'kana',
+  id: 'releases',
+  label: 'Releases',
+  icon: 'Rocket01Icon',
+  role: 'admin',
+};
+const board: Screen = {
+  mountId: 'kana',
+  id: 'board',
+  label: 'Board',
+  icon: 'Task01Icon',
+  role: 'viewer',
+};
 const members = createMembers({ database, access: parsedAccess });
 
 /**
@@ -101,6 +129,7 @@ describe('account', () => {
           { name: 'alpha', running: 1 },
           { name: 'beta', running: 0 },
         ],
+        screens: [releases, board],
       },
       {
         email: 'viewer@example.com',
@@ -109,6 +138,7 @@ describe('account', () => {
         waitingOnYou: 3,
         running: 1,
         projects: [{ name: 'alpha', running: 1 }],
+        screens: [board],
       },
     ]);
   });
@@ -134,6 +164,7 @@ describe('account', () => {
           { name: 'alpha', running: 1 },
           { name: 'beta', running: 0 },
         ],
+        screens: [board],
       },
       {
         email: 'lone@example.com',
@@ -142,6 +173,7 @@ describe('account', () => {
         waitingOnYou: 0,
         running: 0,
         projects: [],
+        screens: [board],
       },
     ]);
   });
@@ -154,6 +186,7 @@ describe('account', () => {
       waitingOnYou: 0,
       running: 1,
       projects: [{ name: 'alpha', running: 1 }],
+      screens: [board],
     });
   });
 

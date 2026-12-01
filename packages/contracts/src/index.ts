@@ -4,6 +4,7 @@ export { accepted, outcomeOf, refused, toConfirmation, type Outcome } from './ou
 export { Refusal, refusalCodes, refusalStatus, type RefusalCode } from './outcome/refusal';
 export { actRefusals, findRefusals, readRefusals, type Route } from './routes/shape';
 export { routes, type InputOf, type OutputOf, type RouteName } from './routes/table';
+export { ScreenDocument } from '@edgar/core';
 export { routeOfTool, toolListings, type ToolListing } from './routes/tools';
 export {
   AgentDetail,
