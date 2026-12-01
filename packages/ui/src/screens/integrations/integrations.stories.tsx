@@ -1,4 +1,3 @@
-import { linkTo } from '@storybook/addon-links';
 import { useState } from 'react';
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 import type { Meta, StoryObj } from '#storybook/index';
@@ -16,7 +15,6 @@ import {
   INTEGRATIONS_NONE,
   INTEGRATIONS_RATE_LIMITED,
   INTEGRATIONS_TOKEN_EXPIRED,
-  INTEGRATIONS_VIEWER,
   INTEGRATIONS_WITHOUT_SENTRY,
   SENTRY_ERRORS,
   SENTRY_FEEDER,
@@ -76,15 +74,10 @@ const meta = {
     nav: storyNav(),
     waitingCount: 4,
     accountName: 'Ada Park',
-    canManage: true,
     integrations: loaded(INTEGRATIONS),
     setup: SETUP_STEPS,
     onSelect: fn<IntegrationsScreenProps['onSelect']>(),
-    onOpenFeeder: fn<IntegrationsScreenProps['onOpenFeeder']>(() => {
-      linkTo('Screens/Integrations', 'A feeder and its triage')();
-    }),
     onAction: fn<IntegrationsScreenProps['onAction']>(),
-    onFeeder: fn<(id: string, on: boolean) => void>(),
     onCheckAll: fn<IntegrationsScreenProps['onCheckAll']>(),
     onAdd: fn<IntegrationsScreenProps['onAdd']>(),
     onCancelAdd: fn<IntegrationsScreenProps['onCancelAdd']>(),
@@ -122,22 +115,119 @@ export const Light: Story = {
   },
 };
 
-/** On a phone each row keeps its name, status and fix, and the time of the last signal gives way. */
+/** A phone's window, as Settings draws it. */
+const PHONE = {
+  layout: 'fullscreen',
+  viewport: {
+    options: {
+      phone: { name: 'Phone, 390', styles: { width: '390px', height: '844px' }, type: 'mobile' },
+    },
+  },
+};
+
+/** Nothing reaches past the window's right edge: the search, the buttons, the filters and every row fit. */
+const fitsPhone = async (canvasElement: HTMLElement) => {
+  await expect(window.innerWidth).toBe(390);
+  const title = within(canvasElement).getByRole('heading', { name: /^Integrations/ });
+  const search = within(canvasElement).getByRole('textbox', { name: 'Search integrations' });
+  await expect(title.getBoundingClientRect().right).toBeLessThanOrEqual(
+    search.getBoundingClientRect().left,
+  );
+  for (const element of canvasElement.querySelectorAll('header *, main button, main input')) {
+    const box = element.getBoundingClientRect();
+    if (box.width > 0) await expect(Math.round(box.right)).toBeLessThanOrEqual(390);
+  }
+};
+
+/** On a phone each row keeps its name, status and fix, the time of the last signal gives way, and the header's buttons keep only their icons. */
 export const Phone: Story = {
-  name: 'Phone, 375',
+  name: 'Phone, 390',
   args: { nav: storyNav({ collapsed: true }) },
-  decorators: [
-    (Story) => (
-      <div style={{ width: 375, height: 812 }}>
-        <Story />
-      </div>
-    ),
-  ],
+  parameters: PHONE,
+  globals: { viewport: { value: 'phone' } },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const name = canvas.getByRole('button', { name: 'Linear' });
     await waitFor(() => expect(name.getBoundingClientRect().width).toBeGreaterThan(80));
     await expect(canvas.getByText('Webhook 3m ago')).not.toBeVisible();
+    await expect(canvas.getByRole('button', { name: 'Check all' })).toBeVisible();
+    await expect(canvas.getByRole('button', { name: 'Add extension' })).toBeVisible();
+    await expect(canvas.getByRole('textbox', { name: 'Search integrations' })).toBeVisible();
+    await fitsPhone(canvasElement);
+  },
+};
+
+export const PhoneDark: Story = {
+  name: 'Phone, 390, dark, filtered',
+  args: { nav: storyNav({ collapsed: true }) },
+  parameters: PHONE,
+  globals: { viewport: { value: 'phone' }, colorScheme: 'dark' },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.type(canvas.getByRole('textbox', { name: 'Search integrations' }), 'git');
+    await expect(canvas.getByRole('button', { name: 'GitHub · acme/api' })).toBeVisible();
+    await expect(canvas.queryByRole('button', { name: 'Linear' })).toBeNull();
+    await fitsPhone(canvasElement);
+  },
+};
+
+/** Typing narrows the rows to names and lines that hold the words; the cross clears it. */
+export const Search: Story = {
+  name: 'Search',
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const search = canvas.getByRole('textbox', { name: 'Search integrations' });
+    await userEvent.type(search, 'slack');
+    await expect(canvas.getByRole('button', { name: 'Slack' })).toBeVisible();
+    await expect(canvas.queryByRole('button', { name: 'Linear' })).toBeNull();
+    await expect(canvas.queryByRole('button', { name: /^Model keys/ })).toBeNull();
+    await userEvent.click(canvas.getByRole('button', { name: 'Clear search' }));
+    await expect(search).toHaveValue('');
+    await expect(canvas.getByRole('button', { name: 'Linear' })).toBeVisible();
+  },
+};
+
+/** The Kind and Status pills narrow the list, Clear filters brings every row back, and the tally counts every extension. */
+export const Filters: Story = {
+  name: 'Filters: kind and status',
+  args: { integrations: loaded(INTEGRATIONS_TOKEN_EXPIRED) },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const body = within(canvasElement.ownerDocument.body);
+    await expect(canvas.getByText(/extensions · 1 needs a look$/)).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: /^Status/ }));
+    await userEvent.click(await body.findByRole('combobox', { name: 'Status' }));
+    await userEvent.click(await body.findByRole('option', { name: 'Check failed · 1' }));
+    await userEvent.click(body.getByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(body.queryByRole('button', { name: 'Apply' })).toBeNull());
+    await expect(canvas.getByRole('button', { name: 'Linear' })).toBeVisible();
+    await expect(canvas.queryByRole('button', { name: 'Slack' })).toBeNull();
+    await userEvent.click(canvas.getByRole('button', { name: 'Clear filters' }));
+    await userEvent.click(canvas.getByRole('button', { name: /^Kind/ }));
+    await userEvent.click(await body.findByRole('combobox', { name: 'Kind' }));
+    await userEvent.click(await body.findByRole('option', { name: /^Channels · / }));
+    await userEvent.click(body.getByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(body.queryByRole('button', { name: 'Apply' })).toBeNull());
+    await expect(canvas.getByRole('button', { name: 'Slack' })).toBeVisible();
+    await expect(canvas.queryByRole('button', { name: 'Linear' })).toBeNull();
+    await userEvent.click(canvas.getByRole('button', { name: 'Clear filters' }));
+    await expect(canvas.getByRole('button', { name: 'Linear' })).toBeVisible();
+  },
+};
+
+/** Nothing matches: the sieve, what narrowed it, and one way back to every extension. */
+export const NoMatch: Story = {
+  name: 'No match, dark',
+  globals: { colorScheme: 'dark' },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.type(canvas.getByRole('textbox', { name: 'Search integrations' }), 'zzz');
+    await expect(canvas.getByRole('heading', { name: 'No extension matches “zzz”' })).toBeVisible();
+    await expect(
+      canvas.getByRole('img', { name: 'A sieve with nothing caught in it' }),
+    ).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Show every extension' }));
+    await expect(canvas.getByRole('button', { name: 'Linear' })).toBeVisible();
   },
 };
 
@@ -172,12 +262,13 @@ export const AllHealthyDark: Story = {
   args: { selectedId: 'linear' },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByRole('button', { name: 'More for GitHub · acme/api' }));
-    const menu = await within(canvasElement.ownerDocument.body).findByRole('menu');
-    await userEvent.click(within(menu).getByRole('menuitem', { name: /Check again/ }));
-    await expect(args.onAction).toHaveBeenCalledWith('api', 'check');
+    await expect(canvas.queryByRole('button', { name: /^More for/ })).toBeNull();
+    await expect(canvas.queryByRole('switch')).toBeNull();
+    await panelOf(canvasElement, 'Linear details');
+    await userEvent.keyboard('{Escape}');
+    await expect(args.onSelect).toHaveBeenLastCalledWith(undefined);
     await waitFor(() =>
-      expect(within(canvasElement.ownerDocument.body).queryByRole('menu')).toBeNull(),
+      expect(canvas.queryByRole('complementary', { name: 'Linear details' })).toBeNull(),
     );
     const keys = canvas.getByRole('button', { name: /Model keys/ });
     await userEvent.click(keys);
@@ -194,11 +285,10 @@ export const TokenExpired: Story = {
     await expect(integrationsLink(canvasElement)).toHaveTextContent('1');
     const panel = await panelOf(canvasElement, 'Linear details');
     await expect(panel.getByText('401 Unauthorized from api.linear.app')).toBeVisible();
-    for (const button of within(canvasElement).getAllByRole('button', { name: 'Reconnect' })) {
-      await userEvent.click(button);
-    }
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Copy the fix' }));
+    await userEvent.click(panel.getByRole('button', { name: 'Copy edgar doctor linear' }));
     await expect(args.onAction).toHaveBeenCalledTimes(2);
-    await expect(args.onAction).toHaveBeenLastCalledWith('linear', 'reconnect');
+    await expect(args.onAction).toHaveBeenLastCalledWith('linear', 'copy edgar doctor linear');
   },
 };
 
@@ -211,7 +301,6 @@ export const Checking: Story = {
       'aria-busy',
       'true',
     );
-    await expect(canvas.getByText('Checking · 2 of 9 done')).toBeVisible();
   },
 };
 
@@ -220,8 +309,8 @@ export const NoWebhook: Story = {
   args: { integrations: loaded(INTEGRATIONS_NO_WEBHOOK), selectedId: 'api' },
   play: async ({ args, canvasElement }) => {
     const panel = await panelOf(canvasElement, 'GitHub · acme/api details');
-    await userEvent.click(panel.getByRole('button', { name: 'Send a test ping' }));
-    await expect(args.onAction).toHaveBeenCalledWith('api', 'ping');
+    await userEvent.click(panel.getByRole('button', { name: 'Copy edgar doctor api' }));
+    await expect(args.onAction).toHaveBeenCalledWith('api', 'copy edgar doctor api');
   },
 };
 
@@ -231,8 +320,8 @@ export const MissingPermission: Story = {
   args: { integrations: loaded(INTEGRATIONS_MISSING_PERMISSION), selectedId: 'web' },
   play: async ({ args, canvasElement }) => {
     const panel = await panelOf(canvasElement, 'GitHub · acme/web details');
-    await userEvent.click(panel.getByRole('button', { name: 'Open the request in GitHub' }));
-    await expect(args.onAction).toHaveBeenCalledWith('web', 'open-request');
+    await userEvent.click(panel.getByRole('button', { name: 'Copy edgar doctor web' }));
+    await expect(args.onAction).toHaveBeenCalledWith('web', 'copy edgar doctor web');
   },
 };
 
@@ -462,25 +551,6 @@ export const ExtensionScreen: Story = {
     await expect(errors.onOpenError).toHaveBeenCalledWith('ACME-API-3F6');
     await userEvent.click(canvas.getByRole('button', { name: 'Open in Sentry' }));
     await expect(errors.onOpenInSentry).toHaveBeenCalledOnce();
-  },
-};
-
-export const Viewer: Story = {
-  name: 'Viewer, read only',
-  args: {
-    accountName: 'Theo Grant',
-    canManage: false,
-    integrations: loaded(INTEGRATIONS_VIEWER),
-    selectedId: 'linear',
-  },
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await expect(canvas.queryByRole('button', { name: 'Add extension' })).toBeNull();
-    await expect(canvas.queryByRole('button', { name: 'Reconnect' })).toBeNull();
-    for (const toggle of canvas.getAllByRole('switch'))
-      await expect(toggle).toHaveAttribute('aria-disabled', 'true');
-    const panel = await panelOf(canvasElement, 'Linear details');
-    await expect(panel.getByText(/Only an Admin can reconnect/)).toBeVisible();
   },
 };
 

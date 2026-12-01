@@ -35,7 +35,7 @@ export const LogoTile = ({ logo, small = false }: { logo: ExtensionLogo; small?:
   <span
     aria-hidden="true"
     className={cn(
-      'inline-flex shrink-0 items-center justify-center bg-panel text-ink inset-ring-[0.5px] inset-ring-rule',
+      'inline-flex shrink-0 items-center justify-center bg-panel text-ink',
       small ? 'size-5.5 rounded-[6px]' : 'size-7 rounded-[8px]',
     )}
   >

@@ -154,12 +154,12 @@ function detailOf(mount: Mount): ExtensionDetail {
 }
 
 /**
- * Maps one page of the mounted extensions, each with its own health and variables, onto the Integrations screen; the header counts every extension.
+ * Maps the mounted extensions, each with its own health and variables, onto the Integrations screen.
  * @param extensions The extensions route's answer.
  * @returns What the Integrations screen shows.
  */
 export function integrationsOf(
-  extensions: Pick<OutputOf<'extensions'>, 'mounts' | 'count'>,
+  extensions: Pick<OutputOf<'extensions'>, 'mounts'>,
 ): IntegrationsData {
   return {
     extensions: extensions.mounts.map((mount) => ({
@@ -172,7 +172,6 @@ export function integrationsOf(
       lastSignal: `Version ${mount.version}`,
       end: endOf(mount),
     })),
-    meta: `Same checks as \`edgar doctor\` · ${extensions.count} extensions`,
     details: Object.fromEntries(extensions.mounts.map((mount) => [mount.mountId, detailOf(mount)])),
   };
 }

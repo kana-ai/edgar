@@ -50,7 +50,6 @@ export default async function Page() {
     <IntegrationsView
       integrations={integrations.integrations}
       choices={integrations.choices}
-      canManage
       waitingCount={waitingCount}
     />
   );

@@ -3,40 +3,17 @@ import { ArrowDown01Icon, ArrowRight01Icon, Icon } from '#ui/icon/index';
 import { cn } from '#ui/styling/index';
 import { HealthMark, LogoTile } from '#ui/screens/integrations/marks';
 import type { Extension, ExtensionKind } from '#ui/screens/integrations/types';
+import { GROUPS, ORDER } from './extension-filters';
 import { RowEnd } from './row-end';
-
-const GROUPS = {
-  tracker: 'Tracker',
-  repository: 'Repositories',
-  modelKey: 'Model keys',
-  channel: 'Channels',
-  feeder: 'Feeders',
-  signIn: 'Sign-in',
-  other: 'Other',
-} as const satisfies Record<ExtensionKind, string>;
-
-const ORDER: readonly ExtensionKind[] = [
-  'tracker',
-  'repository',
-  'modelKey',
-  'channel',
-  'feeder',
-  'signIn',
-  'other',
-];
 
 export type ExtensionListProps = {
   extensions: readonly Extension[];
   selectedId?: string | undefined;
-  /** A Viewer sees statuses only: no menus, no fixes, switches locked. */
-  canManage: boolean;
   /** Statuses from before a lost connection: dimmed, every control off. */
   stale?: boolean | undefined;
   onOpen: (id: string) => void;
-  /** A row's fix or menu item, e.g. ("linear", "reconnect"). */
+  /** A row's fix, e.g. ("linear", "reconnect"). */
   onAction: (id: string, action: string) => void;
-  /** Turns a feeder on or off; without it a feeder row shows no switch. */
-  onFeeder?: ((id: string, on: boolean) => void) | undefined;
 };
 
 const COLS =
@@ -85,7 +62,7 @@ const Row = ({
   </li>
 );
 
-/** Every extension in edgar.config.ts, grouped by what it does, each with its status and one fix. */
+/** The extensions shown, grouped by what each does, each with its status and one fix. */
 export const ExtensionList = ({
   extensions,
   selectedId,
