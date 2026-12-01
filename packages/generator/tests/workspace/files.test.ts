@@ -111,7 +111,10 @@ describe('the root edgar.toml', () => {
   test('writes the default role only when the preset sets one', () => {
     const rootOf = (preset: Preset) =>
       workspaceFiles(preset).find((file) => file.path === 'edgar.toml')?.content ?? '';
-    const admin = rootOf({ ...starterPreset, access: { default_role: 'admin', grants: [] } });
+    const admin = rootOf({
+      ...starterPreset,
+      access: { default_role: 'admin', invitation_days: 7, grants: [] },
+    });
     const parsed = parseTomlFile('edgar.toml', admin, WorkspaceFile);
     expect(parsed.ok && parsed.value.access.default_role).toBe('admin');
     expect(rootOf(starterPreset)).not.toContain('[access]');

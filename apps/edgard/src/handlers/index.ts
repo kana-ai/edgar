@@ -102,14 +102,23 @@ function keyHandlers(
 }
 
 /**
- * Builds the handlers edgard serves.
- * @param dependencies The database, the role lookup, the workspace and its mounts.
- * @returns The handlers, by route.
+ * Builds the handlers of who is in the workspace: the members, their roles, leaving, and invitations.
+ * @param dependencies The database and `[access]`.
+ * @returns Those handlers, by route.
  */
-export function createHandlers(dependencies: HandlerDependencies): Handlers {
+function memberHandlers(
+  dependencies: HandlerDependencies,
+): Pick<
+  Handlers,
+  | 'accountLeave'
+  | 'members'
+  | 'memberRole'
+  | 'memberRemove'
+  | 'invitations'
+  | 'invitationCreate'
+  | 'invitationRevoke'
+> {
   return {
-    account: createAccount(dependencies),
-    accountName: createAccountName(dependencies),
     accountLeave: createAccountLeave(dependencies),
     members: createMembers(dependencies),
     memberRole: createMemberRole(dependencies),
@@ -117,6 +126,19 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     invitations: createInvitations(dependencies),
     invitationCreate: createInvitationCreate(dependencies),
     invitationRevoke: createInvitationRevoke(dependencies),
+  };
+}
+
+/**
+ * Builds the handlers edgard serves.
+ * @param dependencies The database, `[access]`, the workspace and its mounts.
+ * @returns The handlers, by route.
+ */
+export function createHandlers(dependencies: HandlerDependencies): Handlers {
+  return {
+    account: createAccount(dependencies),
+    accountName: createAccountName(dependencies),
+    ...memberHandlers(dependencies),
     runsList: createRunsList(dependencies),
     runsGet: createRunsGet(dependencies),
     runsTimeline: createRunsTimeline(dependencies),

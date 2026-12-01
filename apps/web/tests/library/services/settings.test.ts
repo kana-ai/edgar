@@ -9,6 +9,7 @@ import {
   conflictOf,
   deniedOf,
   firstChangedLine,
+  invitationsOf,
   keysOf,
   loadSettings,
   memberPages,
@@ -823,5 +824,36 @@ describe('loadSettings', () => {
     const { client } = routedClient(answer(refused, refused));
     const load = await loadSettings(client, ada, now, 'UTC', 'UTC');
     expect(load.kind === 'refused' ? load.refusal.code : load.kind).toBe('not_permitted');
+  });
+});
+
+describe('invitationsOf', () => {
+  const now = new Date('2026-12-01T12:00:00Z');
+  const row = {
+    email: 'new@example.com',
+    role: 'viewer',
+    invitedBy: 'ada@example.com',
+    createdAt: '2026-12-01T10:00:00.000Z',
+    expiresAt: '2026-12-04T10:00:00.000Z',
+    state: 'pending',
+  } as const;
+  const granted = [
+    {
+      email: 'new@example.com',
+      role: 'operator',
+      left: 'Not signed in yet',
+      addedBy: 'edgar.toml',
+    },
+    { email: 'cy@example.com', role: 'operator', left: 'Not signed in yet', addedBy: 'edgar.toml' },
+  ] as const;
+
+  test('lists sent invitations with the days left, then the grants of emails not invited', () => {
+    const late = { ...row, email: 'late@example.com', invitedBy: null, state: 'expired' } as const;
+    const answer = { invitations: [row, late], count: 2, nextCursor: null };
+    expect(invitationsOf(answer, granted, now)).toEqual([
+      { email: 'new@example.com', role: 'viewer', left: '3 days left', addedBy: 'ada@example.com' },
+      { email: 'late@example.com', role: 'viewer', left: 'Expired', addedBy: 'Command line' },
+      granted[1],
+    ]);
   });
 });
