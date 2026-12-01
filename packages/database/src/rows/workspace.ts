@@ -20,6 +20,7 @@ export const memberRow = z.strictObject({
   email: z.string(),
   display_name: z.string(),
   name: z.string().nullable(),
+  role: z.enum(['none', 'viewer', 'operator', 'admin']).nullable(),
   created_at: timestamp,
   archived_at: timestamp.nullable(),
 });

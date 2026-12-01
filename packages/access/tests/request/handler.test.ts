@@ -1,4 +1,4 @@
-import { AccessSection, ProjectName } from '@edgar/configuration';
+import { ProjectName } from '@edgar/configuration';
 import { err, memberId, ok, problem, type Authentication, type Problem } from '@edgar/core';
 import { errors as databaseErrors } from '@edgar/database';
 import { describe, expect, test } from 'bun:test';
@@ -7,6 +7,7 @@ import { authorize } from '../../src/scope/authorize';
 import { withAccess, type AccessDependencies } from '../../src/request/handler';
 
 const member = memberId.parse('0195f0a0-0000-7000-8000-000000000001');
+const admin = { id: member, roles: { workspace: 'admin', projects: new Map() } } as const;
 const forged = problem(databaseErrors, 'error_database_unavailable');
 const identity = { subject: 'subject-1', email: 'one@example.com' };
 const taken = problem(errors, 'error_access_email_taken', { email: 'one@example.com' });
@@ -30,8 +31,7 @@ function setup(overrides: Partial<AccessDependencies> = {}) {
   const refusals: Problem[] = [];
   const dependencies: AccessDependencies = {
     authentications: [accepting],
-    members: async () => ok(member),
-    access: AccessSection.parse({ default_role: 'admin' }),
+    members: async () => ok(admin),
     refused: (refusal) => {
       refusals.push(refusal);
     },
@@ -52,8 +52,7 @@ describe('withAccess', () => {
   test('marks a response with immutable headers no-store by building a new one', async () => {
     const dependencies: AccessDependencies = {
       authentications: [accepting],
-      members: async () => ok(member),
-      access: AccessSection.parse({ default_role: 'admin' }),
+      members: async () => ok(admin),
       refused: () => undefined,
     };
     const redirecting = withAccess(dependencies, async () =>
@@ -63,7 +62,7 @@ describe('withAccess', () => {
     expect([response.status, response.headers.get('cache-control')]).toEqual([302, 'no-store']);
   });
 
-  test('runs the handler for a signed-in member, an admin by the default role, and marks it no-store', async () => {
+  test('runs the handler for a signed-in member with the roles member resolution gives, and marks it no-store', async () => {
     const response = await setup().handler(request);
     expect([response.status, response.headers.get('cache-control'), await response.json()]).toEqual(
       [200, 'no-store', { member, retry: true }],
@@ -78,30 +77,13 @@ describe('withAccess', () => {
       authentications: [reserved],
       members: async () => {
         resolved += 1;
-        return ok(member);
+        return ok(admin);
       },
     });
     const response = await handler(new Request('http://localhost/v1/account'));
     expect(response.status).not.toBe(200);
     expect(resolved).toBe(0);
     expect(refusals.map((refusal) => refusal.code)).toEqual(['error_access_reserved_email']);
-  });
-
-  test('refuses an identity with no role anywhere without resolving or creating its member', async () => {
-    let resolved = 0;
-    const { handler, refusals } = setup({
-      access: AccessSection.parse({ default_role: 'none' }),
-      members: async () => {
-        resolved += 1;
-        return ok(member);
-      },
-    });
-    const response = await handler(request);
-    expect([response.status, resolved, refusals.map((refusal) => refusal.code)]).toEqual([
-      403,
-      0,
-      ['error_access_no_role'],
-    ]);
   });
 
   test('answers 401 with a generic body and logs which check failed', async () => {
@@ -150,8 +132,11 @@ describe('withAccess', () => {
       { code: 'error_access_unavailable', message: 'Access cannot be checked right now.' },
     ],
     [
-      '[access] gives no role',
-      { access: AccessSection.parse({ default_role: 'none' }) },
+      'the member holds no role',
+      {
+        members: async () =>
+          err(problem(errors, 'error_access_no_role', { email: 'one@example.com' })),
+      },
       403,
       { code: 'error_access_no_role' },
     ],

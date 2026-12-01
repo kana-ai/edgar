@@ -1,4 +1,4 @@
-export { invitedIdentity, resolveMember } from './request/member';
+export { invitedIdentity, resolveMember, type ResolvedMember } from './request/member';
 export { resolveScope, withAccess, type AccessDependencies } from './request/handler';
 export {
   authorize,
@@ -9,4 +9,5 @@ export {
   type Principal,
   type Scope,
 } from './scope/authorize';
-export { rolesOf, type Roles, type Standing } from './scope/grants';
+export { holdsAnyRole, rolesOf, type Roles, type Standing } from './scope/grants';
+export { seedRoles, storedAccess, storedRoles, type StoredMember } from './scope/stored';

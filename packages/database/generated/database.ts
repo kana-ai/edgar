@@ -185,6 +185,12 @@ export interface Leases {
   worker_id: string;
 }
 
+export interface MemberGrants {
+  member_id: string;
+  project: string;
+  role: string;
+}
+
 export interface Members {
   archived_at: Timestamp | null;
   created_at: Generated<Timestamp>;
@@ -193,6 +199,7 @@ export interface Members {
   id: Generated<string>;
   identity: string;
   name: string | null;
+  role: string | null;
 }
 
 export interface Memories {
@@ -484,6 +491,7 @@ export interface DB {
   feed_items: FeedItems;
   feeds: Feeds;
   leases: Leases;
+  member_grants: MemberGrants;
   members: Members;
   memories: Memories;
   memory_scopes: MemoryScopes;
