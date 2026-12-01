@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { Credential, CredentialInput } from '../../src/wire/credentials';
+import { Credential, CredentialInput, WorkspaceKey } from '../../src/wire/credentials';
 
 const authFile = JSON.stringify({ auth_mode: 'chatgpt', tokens: { access_token: 'a' } }, null, 2);
 
@@ -53,6 +53,28 @@ describe('Credential', () => {
       { ...stored, hint: '' },
       { ...stored, value: 'sentinel-key' },
     ].map((credential) => Credential.safeParse(credential).success);
+    expect(results).toEqual([true, true, false, false, false]);
+  });
+});
+
+describe('WorkspaceKey', () => {
+  const key = {
+    variable: 'OPENAI_API_KEY',
+    label: 'OpenAI API key',
+    provider: 'openai',
+    kind: 'api_key',
+    set: true,
+    check: { state: 'active', limitedUntil: null, checkedAt: '2026-11-30T10:00:00.000Z' },
+  };
+
+  it('takes a variable edgard reads and no field that could carry the value', () => {
+    const results = [
+      key,
+      { ...key, check: null },
+      { ...key, variable: 'GITHUB_TOKEN' },
+      { ...key, value: 'sentinel-key' },
+      { ...key, hint: '4F2a' },
+    ].map((workspaceKey) => WorkspaceKey.safeParse(workspaceKey).success);
     expect(results).toEqual([true, true, false, false, false]);
   });
 });

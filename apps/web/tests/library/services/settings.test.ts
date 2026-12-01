@@ -20,6 +20,7 @@ import {
   settingProblemOf,
   settingsOf,
   testNoteOf,
+  workspaceKeysOf,
   withGrant,
 } from '#web/library/services/settings';
 
@@ -150,7 +151,7 @@ describe('adminOf', () => {
 describe('pages', () => {
   test('lists every backed page for an admin and only their own pages for anyone else, in the nav order', () => {
     expect([adminPages, memberPages]).toEqual([
-      ['profile', 'preferences', 'keys', 'general', 'members', 'pause', 'files'],
+      ['profile', 'preferences', 'keys', 'general', 'members', 'models', 'pause', 'files'],
       ['profile', 'preferences', 'keys'],
     ]);
   });
@@ -589,6 +590,38 @@ describe('keysOf', () => {
   });
 });
 
+describe('workspaceKeysOf', () => {
+  test('shows a key not set, one not tested yet, and the last test with its clocks in the zone', () => {
+    const row = {
+      variable: 'OPENAI_API_KEY',
+      label: 'OpenAI API key',
+      provider: 'openai',
+      kind: 'api_key',
+      set: true,
+      check: null,
+    } as const;
+    const checked = {
+      ...row,
+      check: {
+        state: 'limited',
+        limitedUntil: '2026-11-28T16:00:00.000Z',
+        checkedAt: '2026-11-28T09:02:00.000Z',
+      },
+    } as const;
+    expect(
+      workspaceKeysOf([{ ...row, set: false }, row, checked], now, 'UTC').map((key) => [
+        key.state,
+        key.checked,
+        key.limitedUntil,
+      ]),
+    ).toEqual([
+      ['unset', undefined, undefined],
+      ['untested', undefined, undefined],
+      ['limited', '09:02', '16:00'],
+    ]);
+  });
+});
+
 describe('testNoteOf', () => {
   test('says a working key works, and reports a limited or refused one as a failure', () => {
     expect([
@@ -616,6 +649,7 @@ describe('loadSettings', () => {
       keysAnswer: { body: unknown; status: number },
     ) =>
     (path: string) => {
+      if (path.startsWith('/v1/workspace/keys')) return accepted({ keys: [] });
       if (path.startsWith('/v1/credentials')) return keysAnswer;
       if (path.startsWith('/v1/settings')) return settingsAnswer;
       return refused;
@@ -685,6 +719,40 @@ describe('loadSettings', () => {
     ]).toEqual([
       ['ada@example.com', 'bo@example.com', 'eve@example.com'],
       ['EDGAR_SOCKET not set', 'unset', 'ready'],
+    ]);
+  });
+
+  test("gives an admin the workspace's keys, and leaves them out when their route refuses", async () => {
+    const row = {
+      variable: 'OPENAI_API_KEY',
+      label: 'OpenAI API key',
+      provider: 'openai',
+      kind: 'api_key',
+      set: false,
+      check: null,
+    };
+    const workspaceOf = async (keysAnswer: { body: unknown; status: number }) => {
+      const { client } = routedClient((path) =>
+        path.startsWith('/v1/workspace/keys')
+          ? keysAnswer
+          : answer(accepted(settings), accepted({ credentials: [] }))(path),
+      );
+      const load = await loadSettings(client, ada, now, 'UTC', 'UTC');
+      return load.kind === 'loaded' && load.settings.state === 'loaded' && load.settings.result.ok
+        ? load.settings.result.value.workspaceKeys
+        : 'not loaded';
+    };
+    expect([await workspaceOf(accepted({ keys: [row] })), await workspaceOf(refused)]).toEqual([
+      [
+        {
+          variable: 'OPENAI_API_KEY',
+          label: 'OpenAI API key',
+          provider: 'openai',
+          kind: 'api_key',
+          state: 'unset',
+        },
+      ],
+      undefined,
     ]);
   });
 

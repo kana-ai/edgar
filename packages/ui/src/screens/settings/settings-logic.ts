@@ -89,6 +89,7 @@ export const pageMeta = (
     case 'profile':
     case 'preferences':
     case 'notifications':
+    case 'models':
       return '';
     case 'members':
       return membersMeta(data.members, data.invites);

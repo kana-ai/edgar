@@ -16,6 +16,7 @@ import type {
   SettingsConflict,
   SettingsData,
   SettingsFile,
+  WorkspaceKey,
 } from '@edgar/ui/screens';
 import { diffLines } from '@edgar/ui/screens';
 import { clockOf, dayOf, startedOf, zoneLabelOf } from '#web/library/rules/format';
@@ -34,6 +35,7 @@ export type ShownPage =
   | 'preferences'
   | 'general'
   | 'members'
+  | 'models'
   | 'keys'
   | 'pause'
   | 'files';
@@ -48,6 +50,7 @@ export const adminPages = [
   'keys',
   'general',
   'members',
+  'models',
   'pause',
   'files',
 ] as const satisfies ShownPages;
@@ -534,6 +537,36 @@ export function keysOf(
   );
 }
 
+/** One workspace key as the workspace keys route answers it. */
+type WorkspaceKeyRow = OutputOf<'workspaceKeys'>['keys'][number];
+
+/**
+ * Maps the workspace's model keys onto Model access: not set, not tested yet, or what the last test found, never a value.
+ * @param rows The workspace keys route's rows.
+ * @param now The moment the page is drawn.
+ * @param zone The zone clocks are shown in.
+ * @returns The keys.
+ */
+export function workspaceKeysOf(
+  rows: readonly WorkspaceKeyRow[],
+  now: Date,
+  zone: string,
+): readonly WorkspaceKey[] {
+  return rows.map(({ variable, label, provider, kind, set, check }): WorkspaceKey => {
+    const key = { variable, label, provider, kind };
+    if (!set) return { ...key, state: 'unset' };
+    if (check === null) return { ...key, state: 'untested' };
+    return {
+      ...key,
+      state: check.state,
+      checked: startedOf(check.checkedAt, now, zone),
+      ...(check.limitedUntil === null
+        ? {}
+        : { limitedUntil: startedOf(check.limitedUntil, now, zone) }),
+    };
+  });
+}
+
 /**
  * Says what a key's check found, for the toast after Test.
  * @param credential The credential the check route answered.
@@ -588,7 +621,7 @@ function keysOnly(keys: readonly ModelKey[], profile: ProfileData): SettingsLoad
 }
 
 /**
- * Reads the settings, the first page of members, the first page of the doctor's checks and the model keys for the Settings screen; the settings route is for admins, so anyone else reads only their keys, or gets the refusal when those fail.
+ * Reads the settings, the first page of members, the first page of the doctor's checks, your model keys and the workspace's for the Settings screen; the settings route is for admins, so anyone else reads only their keys, or gets the refusal when those fail.
  * @param client The client for this request.
  * @param profile The signed-in person, with their workspace role.
  * @param now The moment the page is drawn.
@@ -610,12 +643,13 @@ export async function loadSettings(
       ? keysOnly(keysOf(own.value.credentials, email, now, zone), profile)
       : { kind: 'refused', refusal: own.error };
   }
-  const [settings, members, doctor, credentials, pause] = await Promise.all([
+  const [settings, members, doctor, credentials, pause, workspaceKeys] = await Promise.all([
     client.call('settings', {}),
     everyMember(client),
     everyCheck(client),
     client.call('credentialsList', {}),
     client.call('pause', {}),
+    client.call('workspaceKeys', {}),
   ]);
   const keys = credentials.ok ? keysOf(credentials.value.credentials, email, now, zone) : undefined;
   if (!settings.ok && refusalStateOf(settings.error) === 'denied') {
@@ -641,6 +675,9 @@ export async function loadSettings(
                 zoneLabelOf(workspaceZone, now),
               ),
               keys,
+              workspaceKeys: workspaceKeys.ok
+                ? workspaceKeysOf(workspaceKeys.value.keys, now, zone)
+                : undefined,
               ...(pause.ok ? { pause: pauseOf(pause.value, now, zone) } : {}),
             },
           }

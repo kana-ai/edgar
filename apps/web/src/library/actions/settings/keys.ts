@@ -1,6 +1,6 @@
 'use server';
 
-import type { InputOf, Outcome, OutputOf } from '@edgar/contracts';
+import { WorkspaceVariable, type InputOf, type Outcome, type OutputOf } from '@edgar/contracts';
 import { revalidatePath } from 'next/cache';
 import { requestClient } from '#web/library/api/client';
 
@@ -40,6 +40,31 @@ export async function removeKey(
 ): Promise<Outcome<OutputOf<'credentialsRemove'>>> {
   const client = await requestClient();
   const outcome = await client.call('credentialsRemove', { credentialId });
+  if (outcome.ok) revalidatePath('/settings');
+  return outcome;
+}
+
+/**
+ * Checks one of the workspace's model keys with one small model call per value, then refreshes Settings; only an Admin may.
+ * @param variable The variable the key is read from, as the page sent it.
+ * @returns The key with its new test, never its value, or the refusal; a name that is no workspace variable is refused as invalid input.
+ */
+export async function testWorkspaceKey(
+  variable: string,
+): Promise<Outcome<OutputOf<'workspaceKeysTest'>>> {
+  const keyId = WorkspaceVariable.safeParse(variable);
+  if (!keyId.success) {
+    return {
+      ok: false,
+      error: {
+        code: 'invalid_input',
+        message: 'This is not a workspace key.',
+        fix: 'Reload Settings.',
+      },
+    };
+  }
+  const client = await requestClient();
+  const outcome = await client.call('workspaceKeysTest', { keyId: keyId.data });
   if (outcome.ok) revalidatePath('/settings');
   return outcome;
 }

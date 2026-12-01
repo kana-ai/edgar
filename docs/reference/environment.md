@@ -64,6 +64,8 @@ From `apps/edgard/src/configuration.ts`. Set all six session variables (`EDGAR_S
 | `ANTHROPIC_API_KEY`        | `api.anthropic.com` | An Anthropic API key.                                                                 |
 | `OPENAI_API_KEY`           | `api.openai.com`    | An OpenAI API key, used after every stored ChatGPT login and API key.                 |
 
+Admins see whether each of these is set, and can test it, in Settings › Model access or with `edgar workspace keys` (see the [CLI reference](cli.md)). Neither ever shows a value.
+
 When `EDGAR_SECRET_KEY` is set, members can also store their own credentials with `edgar credentials add` (see [Member credentials](cli.md#member-credentials)). For `api.anthropic.com`, the proxy uses Claude subscription tokens first and API keys only as a last resort:
 
 1. the stored subscription tokens of the member who started the run; a subscription never serves another member's run;
