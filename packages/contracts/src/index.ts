@@ -28,7 +28,16 @@ export {
   ChatThreadsQuery,
 } from './wire/chat';
 export { Events, EventsQuery, Invalidation } from './wire/events';
-export { Credential, CredentialInput, CredentialRef, Credentials } from './wire/credentials';
+export {
+  Credential,
+  CredentialInput,
+  CredentialRef,
+  Credentials,
+  WorkspaceKey,
+  WorkspaceKeyRef,
+  WorkspaceKeys,
+  WorkspaceVariable,
+} from './wire/credentials';
 export {
   Cursor,
   Identifier,

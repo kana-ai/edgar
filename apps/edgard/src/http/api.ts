@@ -22,6 +22,7 @@ import { parseConfiguration } from '../configuration';
 import { createHandlers, type HandlerDependencies } from '../handlers';
 import type { Logger } from '../process/logger';
 import { withSecrets } from '../process/mounts';
+import { vendorEnvironment } from '../sessions/proxy';
 import { findOf, publicImages } from './evidence';
 import { createMcp } from './mcp';
 import { createPipeline } from './pipeline';
@@ -99,7 +100,7 @@ function signInOf(
 }
 
 /**
- * Builds what the settings, doctor, extensions, agent and credential handlers read: the workspace root, its mounts, the doctor run on the same workspace, its agent registry with the skills edgar.toml forces, the key that seals members' credentials, the fetch that tests them, the cap of one Chat answer and the money caps of the UTC day and month from `[limits]`.
+ * Builds what the settings, doctor, extensions, agent and credential handlers read: the workspace root, its mounts, the doctor run on the same workspace, its agent registry with the skills edgar.toml forces, the key that seals members' credentials, the fetch that tests them, the model variables as the proxy resolves them with the last test of each, the cap of one Chat answer and the money caps of the UTC day and month from `[limits]`.
  * shortcut: the doctor gets the merged workspace variables, so a .env variable reads as coming from the process; pass the process's own variables when startApi takes them.
  * @param workspace The loaded workspace.
  * @param environment The workspace's variables.
@@ -119,6 +120,8 @@ function workspaceDependencies(
   | 'forcedSkills'
   | 'secretKey'
   | 'upstream'
+  | 'modelVariables'
+  | 'keyChecks'
   | 'chatAnswerUsd'
   | 'spendCaps'
 > {
@@ -131,6 +134,8 @@ function workspaceDependencies(
     forcedSkills: forced,
     secretKey: environment['EDGAR_SECRET_KEY'],
     upstream: (url, init) => fetch(url, init),
+    modelVariables: vendorEnvironment(mounts, environment),
+    keyChecks: new Map(),
     chatAnswerUsd: workspace.file.limits.chat_answer_usd,
     spendCaps: spendCapsOf(workspace.file.limits),
   };

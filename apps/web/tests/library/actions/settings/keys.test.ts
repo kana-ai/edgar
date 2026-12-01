@@ -34,7 +34,8 @@ await mock.module('#web/library/api/client', () => ({
   },
 }));
 
-const { addKey, removeKey, testKey } = await import('#web/library/actions/settings/keys');
+const { addKey, removeKey, testKey, testWorkspaceKey } =
+  await import('#web/library/actions/settings/keys');
 
 const key = {
   provider: 'anthropic',
@@ -95,6 +96,43 @@ describe('removeKey', () => {
   test('returns the refusal and refreshes nothing', async () => {
     state.answer = refused;
     const outcome = await removeKey(credentialId);
+    expect([outcome.ok ? 'ok' : outcome.error.code, revalidated]).toEqual(['not_permitted', []]);
+  });
+});
+
+describe('testWorkspaceKey', () => {
+  const workspaceKey = {
+    variable: 'OPENAI_API_KEY',
+    label: 'OpenAI API key',
+    provider: 'openai',
+    kind: 'api_key',
+    set: true,
+    check: { state: 'active', limitedUntil: null, checkedAt: '2026-11-28T09:02:00.000Z' },
+  };
+
+  test('checks the key at its own address and refreshes Settings', async () => {
+    state.answer = accepted(workspaceKey);
+    const outcome = await testWorkspaceKey('OPENAI_API_KEY');
+    expect([outcome.ok, state.asked, revalidated]).toEqual([
+      true,
+      ['/v1/workspace/keys/OPENAI_API_KEY/checks'],
+      ['/settings'],
+    ]);
+  });
+
+  test('refuses a name that is no workspace variable without asking the server', async () => {
+    state.asked = [];
+    const outcome = await testWorkspaceKey('GITHUB_TOKEN');
+    expect([outcome.ok ? 'ok' : outcome.error.code, state.asked, revalidated]).toEqual([
+      'invalid_input',
+      [],
+      [],
+    ]);
+  });
+
+  test('returns the refusal and refreshes nothing', async () => {
+    state.answer = refused;
+    const outcome = await testWorkspaceKey('OPENAI_API_KEY');
     expect([outcome.ok ? 'ok' : outcome.error.code, revalidated]).toEqual(['not_permitted', []]);
   });
 });
