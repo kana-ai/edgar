@@ -80,7 +80,7 @@ const RunFeed = z.object({
 });
 
 /**
- * Reads the runs waiting on a signal with the input of their waiting step, least recently changed first.
+ * Reads the runs waiting on a signal with the input of their waiting step and their project's name, least recently changed first.
  * @param database The typed database.
  * @param signal The signal they wait on.
  * @param limit The most runs to read.
@@ -97,10 +97,12 @@ export function waitingRuns(database: Database, signal: string, limit: number) {
             .on('steps.status', '=', 'waiting')
             .on('steps.kind', '=', 'wait'),
         )
+        .innerJoin('projects', 'projects.id', 'runs.project_id')
         .select([
           'runs.id as runId',
           'steps.input as input',
           'runs.project_id as projectId',
+          'projects.slug as project',
           'steps.created_at as since',
           sql<string | null>`runs.settings->>'feed'`.as('feed'),
         ])

@@ -168,6 +168,56 @@ describe('watchDeploys', () => {
     expect(await stateOf(waiting)).toEqual({ status: 'waiting', payloads: [] });
   });
 
+  test("judges a waiting run against its project's current releases target, not the one stored at the merge", async () => {
+    await forgetDeployWaits();
+    const run = await waitingOn('1'.repeat(40), '2026-12-10T00:00:00.000Z');
+    const project = await database()
+      .selectFrom('runs')
+      .innerJoin('projects', 'projects.id', 'runs.project_id')
+      .select('projects.slug')
+      .where('runs.id', '=', run)
+      .executeTakeFirstOrThrow();
+    const stale: Releases = {
+      running: async () =>
+        ok({
+          kind: 'placed',
+          fleets: [{ fleet: 'east', commit: '9'.repeat(40), deployedAt: '2026-11-19T10:00:00Z' }],
+        }),
+    };
+    const builds: Forge = {
+      ...forge,
+      contains: async (_repository, ancestor, build) =>
+        ok(ancestor === '1'.repeat(40) && build === live),
+    };
+    const options = {
+      releases: new Map([
+        ['ledger', stale],
+        ['stage-ledger', releases],
+      ]),
+      forges: new Map([['github', builds]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      now: () => new Date('2026-12-01T00:00:00Z'),
+      held: new Map<string, boolean>(),
+      targets: new Map([
+        [project.slug, { releases: 'stage-ledger', service: 'api', environment: 'staging' }],
+      ]),
+    };
+    const pass = await watchDeploys(database(), options);
+    expect(pass).toEqual(ok({ checked: 1, live: 1, overdue: 0, failed: 0, failures: [] }));
+    expect(await stateOf(run)).toEqual({
+      status: 'pending',
+      payloads: [
+        {
+          outcome: 'live',
+          environment: 'staging',
+          fleets: [{ fleet: 'east', commit: live, deployedAt: '2026-11-30T10:00:00Z' }],
+        },
+      ],
+    });
+  });
+
   test('keeps why a run cannot be checked once its watch failed the bound of passes in a row, once per reason, and keeps it waiting', async () => {
     await forgetDeployWaits();
     const stuck = await waitingOn('4'.repeat(40), '2026-12-10T00:00:00.000Z');

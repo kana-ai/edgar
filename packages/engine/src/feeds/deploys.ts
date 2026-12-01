@@ -35,6 +35,9 @@ export const DeployWatch = z.strictObject({
 /** What a deploy wait watches. */
 export type DeployWatch = z.infer<typeof DeployWatch>;
 
+/** Where a project's merged fixes run now: its releases mount and the service and environment it asks about. */
+export type DeployTarget = Pick<DeployWatch, 'releases' | 'service' | 'environment'>;
+
 /** What a deploy wait hears: live, with the fleets running a build that holds the fix, or overdue once the deadline passed without it. */
 export const DeployHeard = z.discriminatedUnion('outcome', [
   z.strictObject({
@@ -62,7 +65,7 @@ export interface DeployTally {
   readonly failures: readonly WatchFailure[];
 }
 
-/** The releases and forges by mount id, the release that sends, the stop signal, the pass size, the clock, and the compare answers already known, kept across passes since whether one commit holds another never changes. */
+/** The releases and forges by mount id, the release that sends, the stop signal, the pass size, the clock, the compare answers already known, kept across passes since whether one commit holds another never changes, and each project's current releases target by project name. */
 export interface DeployOptions {
   readonly releases: ReadonlyMap<string, Releases>;
   readonly forges: ReadonlyMap<string, Forge>;
@@ -71,6 +74,8 @@ export interface DeployOptions {
   readonly limit: number;
   readonly now: () => Date;
   readonly held: Map<string, boolean>;
+  /** Each project's releases target as its configuration names it now, by project name; a waiting run is judged against it, so a project that moves its target moves the runs already waiting, and a project missing here keeps the target stored at the merge. */
+  readonly targets?: ReadonlyMap<string, DeployTarget>;
   /** The failed passes in a row by run, kept across passes; without it no reason is kept on a run. */
   readonly streaks?: Map<string, number>;
 }
@@ -162,25 +167,26 @@ export async function judged(
 }
 
 /**
- * Judges one waiting run and tells it, once per commit and environment, that its fix is live or overdue.
+ * Judges one waiting run against its project's current releases target, or the stored one when the project names none, and tells it, once per commit and environment, that its fix is live or overdue.
  * @param database The typed database.
- * @param row The waiting run and its step input.
+ * @param row The waiting run, its project's name and its step input.
  * @param options The releases, forges, release and clock.
  * @param placements The placements already asked in this pass.
  * @returns The verdict's kind once sent, waiting, or the fault when the input, a read or the send failed.
  */
 async function watchOne(
   database: Database,
-  row: { readonly runId: string; readonly input: unknown },
+  row: { readonly runId: string; readonly project: string; readonly input: unknown },
   options: DeployOptions,
   placements: Placements,
 ): Promise<'live' | 'overdue' | 'waiting' | WatchFault> {
-  const watch = DeployWatch.safeParse(row.input);
-  if (!watch.success) return faultOf('input');
-  const verdict = await judged(watch.data, options, placements);
+  const stored = DeployWatch.safeParse(row.input);
+  if (!stored.success) return faultOf('input');
+  const watch = { ...stored.data, ...options.targets?.get(row.project) };
+  const verdict = await judged(watch, options, placements);
   if (verdict.kind === 'failed') return verdict;
   if (verdict.kind === 'waiting') return 'waiting';
-  const { commit, environment } = watch.data;
+  const { commit, environment } = watch;
   const payload =
     verdict.kind === 'live'
       ? {
