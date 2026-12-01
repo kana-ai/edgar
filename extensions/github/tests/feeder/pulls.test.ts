@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { feedPosition, Secret, untrusted, upstreamId, type FeedItem } from '@edgar/core';
 import { z } from 'zod';
 import { reviewFeeder } from '../../src/feeder/pulls';
+import { reviewRequestMarker } from '../../src/forge/comments';
 import { answer, captured, fixture, replay } from '../fixtures/replay';
 
 const signal = new AbortController().signal;
@@ -226,6 +227,28 @@ describe('reviewFeeder', () => {
       await poll({ id: edgar.id, login: edgar.login }),
       await poll({ id: 6, login: 'helper[bot]', type: 'Bot' }),
     ]).toEqual([[], []]);
+  });
+
+  test("counts EDGAR's own comment with the review-request marker as a new request with mentions off, so a labelled commit already reviewed is reviewed again, and not its own comment without the marker", async () => {
+    const poll = async (body: string) =>
+      requests(
+        (
+          await review([
+            answer(200, [await openPull(labelled)]),
+            answer(200, edgar),
+            answer(200, await comments([body], { id: edgar.id, login: edgar.login })),
+            answer(200, []),
+            await fixture('pulls/commit'),
+          ])
+        ).page,
+      );
+    expect([
+      await poll(`A review was asked for from a card.\n\n${reviewRequestMarker}`),
+      await poll('A review was asked for from a card.'),
+    ]).toEqual([
+      [[`${repository}#1347`, `${head} comment:7000000001`]],
+      [[`${repository}#1347`, head]],
+    ]);
   });
 
   test('keeps a mention on later polls, so a request that waits for a running review is offered again', async () => {

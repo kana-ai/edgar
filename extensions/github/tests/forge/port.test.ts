@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { capabilityProblems } from '@edgar/core';
+import { capabilityProblems, operationId } from '@edgar/core';
 import { github } from '../../src/index';
-import { reviewLabel } from '../../src/forge/port';
+import { reviewLabel } from '../../src/forge/comments';
 import { answer, fixture, replay } from '../fixtures/replay';
 
 describe('githubForge', () => {
@@ -27,14 +27,19 @@ describe('githubForge', () => {
     expect(forge.value.configuration).toEqual(['.github/**', 'CODEOWNERS', '**/CODEOWNERS']);
   });
 
-  test('asks for a review by adding the review label to the pull request', async () => {
-    const fake = replay([answer(200, [{ id: 1, name: reviewLabel, color: 'ededed' }])]);
+  test('asks for a review by adding the review label to the pull request and posting one comment', async () => {
+    const fake = replay([
+      answer(200, [{ id: 1, name: reviewLabel, color: 'ededed' }]),
+      answer(200, []),
+      answer(201, { id: 9 }),
+    ]);
     const context = { environment: { GITHUB_TOKEN: 'ghp_token' }, fetch: fake.fetch };
     const forge = github().forge?.(context);
     if (forge === undefined || !forge.ok) throw new Error('expected a forge');
     const requested = await forge.value.requestReview?.(
       'octo/example',
       42,
+      operationId('run-1:review-request', 0),
       new AbortController().signal,
     );
     expect(requested).toEqual({ ok: true, value: undefined });
@@ -44,5 +49,6 @@ describe('githubForge', () => {
       body: { labels: ['edgar-review'] },
     });
     expect(new URL(fake.sent[0]?.url ?? '').pathname).toBe('/repos/octo/example/issues/42/labels');
+    expect(fake.sent.map((sent) => sent.init.method)).toEqual(['POST', 'GET', 'POST']);
   });
 });

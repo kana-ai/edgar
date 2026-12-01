@@ -1,4 +1,4 @@
-import { ok, problem, type CallFailure, type Result } from '@edgar/core';
+import { ok, operationId, problem, type CallFailure, type Result } from '@edgar/core';
 import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
@@ -77,7 +77,8 @@ async function requested(
   if (!read.ok && read.error.retry === 'temporary') return read;
   if (!read.ok) return refused('the pull request could not be read');
   if (read.value.state !== 'open') return refused('the pull request is no longer open');
-  const asked = await request(pull.repository, pull.number, signal);
+  const operation = operationId(`${context.runId}:review-request`, 0);
+  const asked = await request(pull.repository, pull.number, operation, signal);
   if (!asked.ok && asked.error.retry === 'temporary') return asked;
   if (!asked.ok) return refused('the forge refused the request for a review');
   return ok({ text, unconfirmed: [], review: { link: pullLink(pull.repository, read.value) } });
