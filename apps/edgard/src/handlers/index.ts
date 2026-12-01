@@ -166,20 +166,34 @@ function memberHandlers(
 }
 
 /**
+ * Builds the handlers that name what started a run by the title its extension declares.
+ * @param dependencies The database, the registry and the mounts.
+ * @returns Those handlers, by route.
+ */
+function namedHandlers(
+  dependencies: HandlerDependencies,
+): Pick<Handlers, 'runsList' | 'runsGet' | 'agentsGet'> {
+  const naming = { ...dependencies, titles: titlesOf(dependencies.mounts) };
+  return {
+    runsList: createRunsList(naming),
+    runsGet: createRunsGet(naming),
+    agentsGet: createAgentsGet(naming),
+  };
+}
+
+/**
  * Builds the handlers edgard serves.
  * @param dependencies The database, `[access]`, the workspace and its mounts.
  * @returns The handlers, by route.
  */
 export function createHandlers(dependencies: HandlerDependencies): Handlers {
   const keepAudit = auditKeeper(dependencies.database);
-  const naming = { ...dependencies, titles: titlesOf(dependencies.mounts) };
   return {
     account: createAccount(dependencies),
     accountName: createAccountName(dependencies),
     ...memberHandlers(dependencies),
     ...notificationHandlers(dependencies),
-    runsList: createRunsList(naming),
-    runsGet: createRunsGet(naming),
+    ...namedHandlers(dependencies),
     runsTimeline: createRunsTimeline(dependencies),
     runsStep: createRunsStep(dependencies),
     usage: createUsage(dependencies),
@@ -213,7 +227,6 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     doctor: createDoctor(dependencies),
     extensions: createExtensions(dependencies),
     agentsList: createAgentsList(dependencies),
-    agentsGet: createAgentsGet(naming),
     memoriesSearch: createMemoriesSearch(dependencies),
     memoriesCapture: createMemoriesCapture(dependencies),
     memoriesAccept: createMemoriesAccept(dependencies),
