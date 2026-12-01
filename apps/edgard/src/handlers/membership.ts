@@ -53,7 +53,9 @@ async function adminsBesides(
 async function memberByEmail(
   open: DatabaseTransaction,
   email: string,
-): Promise<Result<StoredMember & { readonly id: MemberId }, Problem>> {
+): Promise<
+  Result<StoredMember & { readonly id: MemberId; readonly last_seen_at: Date | null }, Problem>
+> {
   const row = await open
     .selectFrom('members')
     .selectAll()
@@ -198,11 +200,18 @@ export function createMemberRole(dependencies: MembershipDependencies): Handler<
     const changed = await transaction(database, async (open) => {
       const member = await memberByEmail(open, input.email);
       if (!member.ok) return member;
-      return setRole(open, access, member.value, {
+      const set = await setRole(open, access, member.value, {
         role: input.role,
         actor: memberOf(context.scope) ?? null,
       });
+      return set.ok ? ok(member.value.last_seen_at) : set;
     });
-    return changed.ok ? ok({ email: input.email, role: input.role, lastSeenAt: null }) : changed;
+    return changed.ok
+      ? ok({
+          email: input.email,
+          role: input.role,
+          lastSeenAt: changed.value?.toISOString() ?? null,
+        })
+      : changed;
   };
 }

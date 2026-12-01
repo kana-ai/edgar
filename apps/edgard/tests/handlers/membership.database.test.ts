@@ -188,6 +188,27 @@ describe('leaving the workspace', () => {
 });
 
 describe('an Admin changing roles', () => {
+  test('answers when the member was last seen, not that they never were', async () => {
+    const access = accessWith({ 'ned@example.com': 'admin', 'gus@example.com': 'viewer' });
+    const gus = await memberWith('gus@example.com');
+    const seen = new Date('2026-12-01T13:45:00.123Z');
+    await database
+      .updateTable('members')
+      .set({ last_seen_at: seen })
+      .where('id', '=', gus)
+      .execute();
+    const ned = await memberWith('ned@example.com');
+    const answer = await createMemberRole({ database, access })(
+      { email: 'gus@example.com', role: 'operator' },
+      await contextOf('ned@example.com', access, ned),
+    );
+    expect(answer.ok && routes.memberRole.output.parse(answer.value)).toEqual({
+      email: 'gus@example.com',
+      role: 'operator',
+      lastSeenAt: '2026-12-01T13:45:00.123Z',
+    });
+  });
+
   test('gives a member a role that applies at once, also to a member taken out before', async () => {
     const access = accessWith({ 'root@example.com': 'admin', 'fay@example.com': 'viewer' });
     const fay = await memberWith('fay@example.com');
