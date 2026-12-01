@@ -26,6 +26,7 @@ export interface FeederEntry {
   readonly pause_after_nothing?: number | undefined;
   readonly statuses?: FeedStatuses | undefined;
   readonly batch?: FeedBatch | undefined;
+  readonly label?: string | undefined;
 }
 
 /** One project's feeders, keyed by the project's row id. */
@@ -61,7 +62,7 @@ const feedBatch = z.strictObject({
 /** How a feed batches its findings. */
 export type FeedBatch = z.infer<typeof feedBatch>;
 
-/** The settings a feed row holds: the workflow its items start, the mount write-back goes to, team when its incidents count as the team's, the handles or words that make a comment a question for Edgar when they differ from the default, how many days it may store nothing new before people hear it went silent, how many of its cards in a row may change nothing before it is paused, the states it moves its cards to when it names some, and how it batches findings when it does; never a secret. */
+/** The settings a feed row holds: the workflow its items start, the mount write-back goes to, team when its incidents count as the team's, the handles or words that make a comment a question for Edgar when they differ from the default, how many days it may store nothing new before people hear it went silent, how many of its cards in a row may change nothing before it is paused, the states it moves its cards to when it names some, how it batches findings when it does, and the label people see as the source of its findings, in place of the mount, when it sets one; never a secret. */
 export const feedSettings = z.strictObject({
   workflow: z.string().min(1).max(100),
   tracker: z.string().min(1).max(63),
@@ -71,6 +72,7 @@ export const feedSettings = z.strictObject({
   pause_after_nothing: z.int().min(1).max(50).optional(),
   statuses: feedStatuses.optional(),
   batch: feedBatch.optional(),
+  label: z.string().min(1).max(40).optional(),
 });
 
 /** The settings a feed row holds. */
@@ -84,7 +86,7 @@ interface Wanted {
 /**
  * The settings row of a feeder entry.
  * @param entry The entry.
- * @returns Its workflow, its tracker, its trust only when it is team, its mentions only when it names some, and its silence, its pause after cards that changed nothing, statuses and batch only when it sets them.
+ * @returns Its workflow, its tracker, its trust only when it is team, its mentions only when it names some, and its silence, its pause after cards that changed nothing, statuses, batch and label only when it sets them.
  */
 function settingsOf(entry: FeederEntry): FeedSettings {
   return {
@@ -102,6 +104,7 @@ function settingsOf(entry: FeederEntry): FeedSettings {
       : { pause_after_nothing: entry.pause_after_nothing }),
     ...(entry.statuses === undefined ? {} : { statuses: { ...entry.statuses } }),
     ...(entry.batch === undefined ? {} : { batch: { ...entry.batch } }),
+    ...(entry.label === undefined ? {} : { label: entry.label }),
   };
 }
 
