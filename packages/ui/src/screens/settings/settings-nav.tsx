@@ -14,7 +14,7 @@ import {
   UserIcon,
   Wallet01Icon,
 } from '#ui/icon/index';
-import { Select } from '#ui/field/select';
+import { Select } from '#ui/field/index';
 import { cn } from '#ui/styling/index';
 import type { SettingsPage } from './types';
 
