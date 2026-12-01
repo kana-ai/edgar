@@ -111,7 +111,10 @@ type HeadingProps = {
  */
 const Heading = ({ id, label, fold, itemsId }: HeadingProps) =>
   fold === undefined ? (
-    <p id={id} className="mt-1 mb-1 px-1.5 text-[12.5px] leading-4 whitespace-nowrap text-muted">
+    <p
+      id={id}
+      className="mt-1 mb-1 px-1.5 text-label font-medium tracking-[0.5px] whitespace-nowrap text-muted uppercase"
+    >
       {label}
     </p>
   ) : (
@@ -122,7 +125,7 @@ const Heading = ({ id, label, fold, itemsId }: HeadingProps) =>
       aria-controls={itemsId}
       onClick={fold.onToggle}
       className={cn(
-        'mt-1 mb-1 flex cursor-pointer items-center gap-1 self-start rounded-[6px] border-0 bg-transparent px-1.5 text-[12.5px] leading-4 whitespace-nowrap text-muted',
+        'mt-1 mb-1 flex cursor-pointer items-center gap-1 self-start rounded-[6px] border-0 bg-transparent px-1.5 text-label font-medium tracking-[0.5px] whitespace-nowrap text-muted uppercase',
         'transition-colors duration-140 ease-arrive motion-reduce:transition-none hover-fine:hover:text-ink',
         'outline-none focus-visible:ring-2 focus-visible:ring-focus',
       )}
