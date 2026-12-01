@@ -1,12 +1,10 @@
 import {
   err,
   fromThrowing,
-  guardedFetch,
   ok,
   problem,
   Secret,
   secret,
-  type Environment,
   type Fetcher,
   type Problem,
   type ProviderError,
@@ -344,24 +342,4 @@ export function credentialOf(context: {
   const made = credentialFrom(context.environment, context.fetch, Date.now);
   credentials.set(context.environment, made);
   return made;
-}
-
-/**
- * Builds the credential git uses on github.com from the workspace's variables, under their own names, fetching only from api.github.com.
- * shortcut: reads the variables under their own names, never a mount's map; take them from the forge mount when a workspace signs in to two GitHub accounts.
- * @param environment The workspace's variables.
- * @param fetch The fetcher an installation token is asked for through.
- * @returns The credential, or undefined when the sign-in variables are missing or wrong, which loading the configuration reports.
- */
-export function gitCredential(
-  environment: Environment,
-  fetch: Fetcher,
-): GithubCredential | undefined {
-  const picked = Object.fromEntries(
-    Object.keys(githubVariables.shape).map((name) => [name, environment[name] || undefined]),
-  );
-  const parsed = githubVariables.safeParse(picked);
-  return parsed.success
-    ? credentialFrom(parsed.data, guardedFetch(['api.github.com'], fetch), Date.now)
-    : undefined;
 }

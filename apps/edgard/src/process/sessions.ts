@@ -16,7 +16,7 @@ import {
   ok,
   problem,
   type Environment,
-  type Fetcher,
+  type Forge,
   type ExtensionMount,
   type LogSource,
   type Problem,
@@ -25,7 +25,6 @@ import {
   type RunId,
 } from '@edgar/core';
 import { transaction, type Database } from '@edgar/database';
-import { gitCredential } from '@edgar/extension-github';
 import type { AgentPort } from '@edgar/engine';
 import {
   credentialSecrets,
@@ -76,12 +75,13 @@ const unconfiguredEdgar: RuntimeAdapter = defineRuntime({
   create: () => err(problem(errors, 'error_session_runtime_unconfigured', { agent: 'edgar' })),
 });
 
-/** What the sessions of a worker are built from: the workspace, its variables, the database, the mounts, the logger, the runs' slot environments and the log sources the `[[investigate]]` entries read, by mount id. */
+/** What the sessions of a worker are built from: the workspace, its variables, the database, the mounts, the forges whose sign-in git uses, the logger, the runs' slot environments and the log sources the `[[investigate]]` entries read, by mount id. */
 export interface SessionContext {
   readonly workspace: Workspace;
   readonly environment: Environment;
   readonly database: Database;
   readonly mounts: readonly ExtensionMount[];
+  readonly forges: ReadonlyMap<string, Forge>;
   readonly logger: Logger;
   readonly environments: RunEnvironments;
   readonly logs: ReadonlyMap<string, LogSource>;
@@ -252,19 +252,14 @@ export async function pricedModels(
 }
 
 /**
- * Gives git the workspace's GitHub sign-in for private mirrors, through its credential helper only: GITHUB_TOKEN, or an installation token of the GitHub App, asked for at each fetch so it is never stale.
- * shortcut: one forge host from the github variables; take the credentials from the forge extension when a second forge lands.
- * @param environment The workspace's variables.
- * @param fetch The fetcher an installation token is asked for through.
+ * Gives git the sign-in of the first mounted forge that offers one, for private mirrors, through its credential helper only; the forge asks for its token at each fetch, so it is never stale.
+ * shortcut: git signs in to one host; take each forge's host when a workspace mounts two forges that both need it.
+ * @param forges The mounted forges, by mount id, in mount order.
  * @returns The git port's options.
  */
-export function gitOptions(environment: Environment, fetch: Fetcher): GitPortOptions {
-  const credential = gitCredential(environment, fetch);
-  return credential === undefined
-    ? {}
-    : {
-        credentials: { host: 'github.com', username: 'x-access-token', token: credential.current },
-      };
+export function gitOptions(forges: ReadonlyMap<string, Pick<Forge, 'git'>>): GitPortOptions {
+  const git = [...forges.values()].find((forge) => forge.git !== undefined)?.git;
+  return git === undefined ? {} : { credentials: git };
 }
 
 /**
@@ -444,7 +439,7 @@ export async function startSessions(
   settings: SessionSettings,
   context: SessionContext,
 ): Promise<Result<RunningSessions, Problems>> {
-  const { workspace, environment, database, mounts, logger } = context;
+  const { workspace, database, mounts, logger } = context;
   const modes = resolveModes(workspace.file.modes);
   if (!modes.ok) return err([modes.error]);
   const catalogs = await catalogsOf(workspace);
@@ -456,7 +451,7 @@ export async function startSessions(
   const tunnel = startTunnel(registryTunnel, settings.registryTunnelPort);
   const registryProxyUrl = `http://127.0.0.1:${tunnel.port}`;
   const folders = { slots: settings.slotsRoot, mirrors: settings.mirrorsRoot };
-  const git = gitPortFor({ ...gitOptions(environment, send), warn: warningsOf(logger) });
+  const git = gitPortFor({ ...gitOptions(context.forges), warn: warningsOf(logger) });
   const port = createAgentPort({
     registry: catalogs.value.registry,
     projectSkills: catalogs.value.projectSkills,
