@@ -496,6 +496,35 @@ describe('run outcomes', () => {
     ]);
   });
 
+  test('names the branch a run works on from its latest step that stored one, and none before it made one', async () => {
+    const tau = await seedProject(database, 'tau');
+    const branched = await seedRun(database, tau, { created_at: at(30), ticket: 'OPS-9' });
+    const fresh = await seedRun(database, tau, { created_at: at(31), ticket: 'OPS-10' });
+    const outputs = [{ plan: 'x' }, { branch: 'edgar/first' }, { branch: 'edgar/second' }, null];
+    for (const [seq, output] of outputs.entries())
+      await seedStep(database, branched, {
+        name: `step-${seq}`,
+        seq,
+        stage: 0,
+        status: 'succeeded',
+        started_at: at(30),
+        finished_at: at(30),
+        ...(output === null ? {} : { output }),
+      });
+    await seedStep(database, fresh, { name: 'plan', seq: 0, stage: 0, output: { plan: 'y' } });
+    const page = await list(routes.runsList.input.parse({ project: 'tau', limit: 10 }), admin);
+    if (!page.ok) throw new Error(`the list failed: ${page.error.code}`);
+    expect(
+      routes.runsList.output.parse(page.value).runs.map((run) => [run.runId, run.branch]),
+    ).toEqual([
+      [fresh, undefined],
+      [branched, 'edgar/second'],
+    ]);
+    const shown = await get({ runId: branched }, admin);
+    if (!shown.ok) throw new Error(`the run failed: ${shown.error.code}`);
+    expect(routes.runsGet.output.parse(shown.value).branch).toBe('edgar/second');
+  });
+
   test('shows a retry, and a retry of it, the pull request of the run they retry, until a retry drafts its own', async () => {
     const sigma = await seedProject(database, 'sigma');
     const draft = async (run: string, pull: number) =>

@@ -171,6 +171,16 @@ async function pullsOf(reader: Database, runIds: readonly string[]): Promise<Pul
 }
 
 /**
+ * The branch a run works on, as the latest of its steps that stored one keeps it.
+ * @param steps The run's steps in their run order, each with the branch its output names, if any.
+ * @returns The branch, or nothing before the run made one.
+ */
+function branchOf(steps: readonly { readonly branch: string | null }[]) {
+  const branch = steps.findLast((step) => step.branch !== null && step.branch !== '')?.branch;
+  return branch === undefined || branch === null ? {} : { branch };
+}
+
+/**
  * Picks what a run's row takes from the other runs of its ticket and from its pull request.
  * @param run The run.
  * @param tickets What the page's tickets share.
@@ -224,6 +234,7 @@ export async function factsOf(
         : await reader
             .selectFrom('steps')
             .select(['run_id', 'stage', 'name', 'status', 'started_at'])
+            .select(sql<string | null>`output ->> 'branch'`.as('branch'))
             .where('run_id', 'in', runIds)
             .orderBy('seq')
             .execute(),
@@ -238,7 +249,13 @@ export async function factsOf(
       run,
       project: visible.get(run.project_id) ?? '',
       requester: run.requested_by === null ? null : (names.get(run.requested_by) ?? null),
-      steps: steps.get(run.id) ?? [],
+      steps: (steps.get(run.id) ?? []).map((step) => ({
+        stage: step.stage,
+        name: step.name,
+        status: step.status,
+        started_at: step.started_at,
+      })),
+      ...branchOf(steps.get(run.id) ?? []),
       ...sharedOf(run, loaded.value.tickets, loaded.value.pulls),
     })),
   );
