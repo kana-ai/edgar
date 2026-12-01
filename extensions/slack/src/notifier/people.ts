@@ -3,6 +3,7 @@ import {
   fanOut,
   ok,
   type Fetcher,
+  type PersonalAccount,
   type ProviderError,
   type Result,
   type Secret,
@@ -44,11 +45,43 @@ const lookupsAtOnce = 4;
 /** How long the lookups for one message may take together. */
 const lookupsMilliseconds = 60_000;
 
-const Found = z.object({ user: z.object({ id: z.string().regex(/^[UW][A-Z0-9]{2,20}$/) }) });
+const Found = z.object({
+  user: z.object({
+    id: z.string().regex(/^[UW][A-Z0-9]{2,20}$/),
+    name: z.string().optional(),
+    profile: z.object({ display_name: z.string().optional() }).optional(),
+  }),
+});
 const Identity = z.object({
   user_id: z.string().min(1).max(40),
   bot_id: z.string().min(1).max(40),
 });
+
+/**
+ * Looks a person up in Slack by the address they signed in with: their user id, and the handle they show, else their user name, else the id, cut to 120 characters.
+ * @param access The token and the fetcher.
+ * @param email The address.
+ * @param signal Cancels the lookup.
+ * @returns The account, undefined when Slack knows nobody with that address, or Slack's failure, a bad answer included.
+ */
+export async function lookup(
+  access: SlackAccess,
+  email: string,
+  signal: AbortSignal,
+): Promise<Result<PersonalAccount | undefined, ProviderError>> {
+  const query = { email: email.trim().toLowerCase() };
+  const request = { method: 'users.lookupByEmail', query, target: undefined };
+  const token = access.environment.SLACK_BOT_TOKEN;
+  const answer = await slack({ ...request, token, fetch: access.fetch }, signal);
+  if (!answer.ok && answer.error.vendorCode === 'users_not_found') return ok(undefined);
+  if (!answer.ok) return answer;
+  const found = Found.safeParse(answer.value);
+  const call = { operation: request.method, target: undefined, read: true };
+  if (!found.success) return err(badAnswer(call, found.error.issues));
+  const { id, name, profile } = found.data.user;
+  const handle = [profile?.display_name, name].find((each) => (each ?? '') !== '') ?? id;
+  return ok({ user: id, handle: handle.slice(0, 120) });
+}
 
 /**
  * Builds the accounts of one mount: a lookup by address kept for the process, bounded, and Edgar's own identity kept once read; a lookup Slack may answer later is a failure, so the post waits for it, and one it refuses for good names nobody.
@@ -73,17 +106,9 @@ export function accounts(access: SlackAccess): Accounts {
       if (had !== undefined && (had.id !== undefined || Date.now() - had.at < missMilliseconds)) {
         return ok(had.id);
       }
-      const request = {
-        method: 'users.lookupByEmail',
-        query: { email: address },
-        target: undefined,
-      };
-      const answer = await slack({ ...request, token, fetch: access.fetch }, signal);
-      if (!answer.ok && answer.error.vendorCode === 'users_not_found')
-        return ok(remember(address, undefined));
-      if (!answer.ok) return answer.error.retry === 'permanent' ? ok(undefined) : answer;
-      const found = Found.safeParse(answer.value);
-      return ok(found.success ? remember(address, found.data.user.id) : undefined);
+      const found = await lookup(access, address, signal);
+      if (!found.ok) return found.error.retry === 'permanent' ? ok(undefined) : found;
+      return ok(remember(address, found.value?.user));
     },
     own: async (signal) => {
       if (self !== undefined) return ok(self);
