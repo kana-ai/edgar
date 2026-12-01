@@ -50,6 +50,18 @@ describe('triagePrompt', () => {
   test('says nothing of an earlier fix for a first run', () => {
     expect(triagePrompt(seenState())).not.toContain('did not hold');
   });
+
+  test('offers the review decision with the pull request it names', () => {
+    const prompt = triagePrompt(seenState());
+    expect(prompt).toContain('"work" | "nothing" | "person" | "review"');
+    expect(prompt).toContain('"pull": {"repository": "owner/name", "number": number}');
+  });
+
+  test('tells triage to ask for the link when a card wants a review but names no pull request', () => {
+    expect(triagePrompt(seenState())).toContain(
+      'When the card asks for a review but names no pull request, only another card, decide "person" and ask in the reason for the pull request\'s link on the card.',
+    );
+  });
 });
 
 describe('planPrompt', () => {

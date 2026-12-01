@@ -1,17 +1,27 @@
 import type { OwedWrite, UpstreamId } from '@edgar/core';
 import { z } from 'zod';
 import { FactRef } from '@edgar/agents';
+import { PullWatch } from '@edgar/engine';
 import { prose } from '../shared/messages';
 
 /** A fact triage cites, or undefined for one that does not match any kind of fact, so one bad fact never sinks the decision. */
 const CitedFact = z.union([FactRef, z.unknown().transform(() => undefined)]);
 
-/** What triage decides about a card assigned to Edgar: "work" goes on to a plan, "nothing" ends the run with the reason on the card, and "person" ends it and tells a person where questions go; it never asks first, since an assigned card means go. Its reason is cut at a word past 1000 characters, since no step branches on it. */
-export const TriageAnswer = z.strictObject({
-  decision: z.enum(['work', 'nothing', 'person']),
-  reason: prose(1000),
-  facts: z.array(CitedFact).max(20),
-});
+/** The pull request a "review" decision names: its repository and number. */
+const ReviewedPull = PullWatch.pick({ repository: true, number: true });
+
+/** What triage decides about a card assigned to Edgar: "work" goes on to a plan, "nothing" ends the run with the reason on the card, "person" ends it and tells a person where questions go, and "review" asks for a review of the pull request it names and ends the run; it never asks first, since an assigned card means go. Its reason is cut at a word past 1000 characters, since no step branches on it. */
+export const TriageAnswer = z
+  .strictObject({
+    decision: z.enum(['work', 'nothing', 'person', 'review']),
+    reason: prose(1000),
+    facts: z.array(CitedFact).max(20),
+    pull: ReviewedPull.optional(),
+  })
+  .refine((answer) => answer.decision !== 'review' || answer.pull !== undefined, {
+    path: ['pull'],
+    message: 'A review names its pull request.',
+  });
 /** A triage answer that matched its schema. */
 export type TriageAnswer = z.infer<typeof TriageAnswer>;
 
@@ -21,11 +31,12 @@ export interface TriageIssue {
   readonly code: string;
 }
 
-/** The triage decision Edgar acts on: the facts it cited that could be read, how many could not, and the schema issues when the answer was malformed. */
+/** The triage decision Edgar acts on: the facts it cited that could be read, how many could not, the pull request a review names, and the schema issues when the answer was malformed. */
 export interface TriageVerdict {
   readonly decision: TriageAnswer['decision'];
   readonly reason: string;
   readonly facts: readonly FactRef[];
+  readonly pull?: z.infer<typeof ReviewedPull>;
   readonly unreadable: number;
   readonly issues: readonly TriageIssue[];
 }
@@ -59,9 +70,17 @@ export function factName(fact: FactRef): string {
 export function parseTriage(value: unknown): TriageVerdict {
   const parsed = TriageAnswer.safeParse(value);
   if (parsed.success) {
-    const { decision, reason, facts: cited } = parsed.data;
+    const { decision, reason, facts: cited, pull } = parsed.data;
     const facts = cited.flatMap((fact) => (fact === undefined ? [] : [fact]));
-    return { decision, reason, facts, unreadable: cited.length - facts.length, issues: [] };
+    const unreadable = cited.length - facts.length;
+    return {
+      decision,
+      reason,
+      facts,
+      ...(pull === undefined ? {} : { pull }),
+      unreadable,
+      issues: [],
+    };
   }
   const issues = parsed.error.issues.map((issue) => ({
     path: issue.path.length === 0 ? 'the top level' : issue.path.map(String).join('.'),
