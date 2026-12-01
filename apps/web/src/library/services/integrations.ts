@@ -58,6 +58,8 @@ const healths = {
 } as const satisfies Record<Mount['status'], Health>;
 
 const copyPrefix = 'copy ';
+/** The start of the panel action that opens a feeder's page, before its mount id. */
+const feederPrefix = 'feeder ';
 /** The panel line that names a mount's extension, which Check looks a new mount up by. */
 const packageLabel = 'Package';
 
@@ -100,6 +102,15 @@ export function copiedCommand(action: string): string | undefined {
 }
 
 /**
+ * Reads the mount id out of an Open feeder action this service made, when it is one.
+ * @param action The row or panel action.
+ * @returns The mount id, or undefined for any other action.
+ */
+export function openedFeeder(action: string): string | undefined {
+  return action.startsWith(feederPrefix) ? action.slice(feederPrefix.length) : undefined;
+}
+
+/**
  * Builds the checks of one mount: its failing or warning line with the fix, then each variable it reads, set or not.
  * @param mount The mount.
  * @returns The checks.
@@ -131,10 +142,22 @@ function checksOf(mount: Mount): DoctorCheck[] {
  */
 function detailOf(mount: Mount): ExtensionDetail {
   const command = commandOf(mount.fix);
-  const actions: PanelAction[] =
+  const fix: PanelAction[] =
     command === undefined || mount.status !== 'fail'
       ? []
       : [{ id: `${copyPrefix}${command}`, label: `Copy ${command}`, primary: true }];
+  const actions: PanelAction[] = mount.capabilities.some(
+    (capability) => capability === 'feeder' || capability === 'logs',
+  )
+    ? [
+        ...fix,
+        {
+          id: `${feederPrefix}${mount.mountId}`,
+          label: 'Open feeder',
+          primary: fix.length === 0,
+        },
+      ]
+    : fix;
   const screens = mount.screens.map((screen) => screen.label).join(', ');
   return {
     health: healths[mount.status],
