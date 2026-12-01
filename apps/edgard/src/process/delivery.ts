@@ -3,10 +3,12 @@ import type { Database } from '@edgar/database';
 import {
   builtInDelivery,
   deliverNotice,
+  deliverPersonal,
   deliverSilence,
   extraNotifierSubscriber,
   keepDecision,
   notifierSubscriber,
+  personOf,
   silenceSubscriber,
   type OutboxMessage,
   type OutboxSent,
@@ -19,7 +21,7 @@ import { askSubscriber, deliverAsk, type AskDelivery } from './asks';
 const extraNotifiers = extraNotifierSubscriber('');
 
 /**
- * Routes a claimed outbox message: a notice to the first notifier mount, which copies it to the other notifier mounts, and a copy to its own mount's notifier, either skipped when its mount is gone or none is mounted; a finding to close to the feeder of its mount, whose decision is then kept; the answer of an ask heard on the channel to that channel; and every other message to the built-in delivery.
+ * Routes a claimed outbox message: a notice to the first notifier mount, which copies it to the other notifier mounts, and a copy to its own mount's notifier, either skipped when its mount is gone or none is mounted; a person's notice to the first notifier that sends on its channel; a finding to close to the feeder of its mount, whose decision is then kept; the answer of an ask heard on the channel to that channel; and every other message to the built-in delivery.
  * @param database The worker's database, where a notice's thread is kept.
  * @param notifiers The mounted notifiers by mount id, in mount order.
  * @param web The web console's address, which a notice links its run's page under, when it is set.
@@ -39,6 +41,7 @@ export function deliveryOf(
     others.map(([mountId, notifier]) => [extraNotifierSubscriber(mountId), notifier]),
   );
   const copies = others.map(([mountId]) => mountId);
+  const senders = [...notifiers.values()].flatMap((notifier) => notifier.personal ?? []);
   return (message, signal) => {
     const page = (run: RunId) => runPage(web, run);
     if (message.subscriber === silenceSubscriber)
@@ -48,6 +51,8 @@ export function deliveryOf(
       return deliverNotice(database, first?.[1], message, signal, page, copies);
     if (message.subscriber.startsWith(extraNotifiers))
       return deliverNotice(database, extras.get(message.subscriber), message, signal, page);
+    if (personOf(message.subscriber) !== undefined)
+      return deliverPersonal(database, senders, message, signal, page);
     return builtInDelivery(message);
   };
 }

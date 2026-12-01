@@ -189,7 +189,8 @@ export async function run(
   logger.log('info', 'engine started', { worker: engine.value.workerId, release, slots });
   const summary = startedText(release, context.processes ?? 1);
   await announce(database, { state: 'started', release, summary }, context);
-  const feeds = { ...pollBounds, feeders: sources.feeders, workflows, release, signal };
+  const budget = options.runBudget;
+  const feeds = { ...pollBounds, budget, feeders: sources.feeders, workflows, release, signal };
   const held = new Map<string, boolean>();
   const fixes = { releases: sources.releases, forges: sources.forges, held };
   const polled = {

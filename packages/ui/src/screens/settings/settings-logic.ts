@@ -10,20 +10,6 @@ import type {
   SettingsPage,
 } from './types';
 
-export type MeterTone = 'ok' | 'wait' | 'bad';
-
-/** How full a limit is: the share rounded to a whole percent, amber from the warning, red at 100. */
-export const meterOf = (
-  spentCents: number,
-  limitCents: number,
-  warnAt: number,
-): { readonly percent: number; readonly tone: MeterTone } => {
-  const share = limitCents <= 0 ? 1 : spentCents / limitCents;
-  const percent = Math.round(share * 100);
-  if (share >= 1) return { percent, tone: 'bad' };
-  return { percent, tone: share >= warnAt ? 'wait' : 'ok' };
-};
-
 /** The addresses in a typed list, split on commas, spaces or new lines. */
 export const emailsIn = (text: string): readonly string[] =>
   text.split(/[\s,;]+/).filter((part) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(part));
@@ -58,6 +44,39 @@ export const dollarsShown = (value: string): string =>
 
 /** What a typed amount writes: the digits, without the thousands commas. */
 export const dollarsWritten = (typed: string): string => typed.replaceAll(',', '').trim();
+
+/** The edgar.toml key each budget writes. */
+export const BUDGET_KEYS = {
+  daily: 'limits.daily_usd',
+  monthly: 'limits.monthly_usd',
+  perRun: 'limits.run_usd',
+} as const;
+
+const BUDGET_KEY_SET: ReadonlySet<string> = new Set(Object.values(BUDGET_KEYS));
+
+/** An amount of dollars as edgar.toml writes it: "150", "12.5". */
+const DOLLARS = /^\d+(\.\d+)?$/;
+
+/** The largest budget edgar.toml takes, in dollars. */
+const MOST_DOLLARS = 1_000_000;
+
+/** What is wrong with a budget as typed, by the rules the server checks on save: an amount above $0 up to $1,000,000, and a run's budget no more than the daily one. Undefined when it passes, or for a key that is not a budget. */
+export const budgetProblemOf = (key: string, typed: string, daily: string): string | undefined => {
+  if (!BUDGET_KEY_SET.has(key)) return undefined;
+  const value = dollarsWritten(typed);
+  const amount = Number(value);
+  if (!DOLLARS.test(value) || amount <= 0 || amount > MOST_DOLLARS)
+    return 'Use an amount above $0 and up to $1,000,000, like 150.';
+  if (key === BUDGET_KEYS.perRun && DOLLARS.test(daily) && amount > Number(daily))
+    return `A run's budget can't be more than the daily budget ($${dollarsShown(daily)}). Lower it, or raise the daily budget first.`;
+  return undefined;
+};
+
+/** Today's spend against the daily budget: "56% of $150", or "No daily budget" when none is set. */
+export const spentShare = (spentCents: number, daily: string): string =>
+  DOLLARS.test(daily) && Number(daily) > 0
+    ? `${Math.round(spentCents / Number(daily))}% of $${dollarsShown(daily)}`
+    : 'No daily budget';
 
 /** How people write each provider's name. */
 export const PROVIDER_NAMES = {

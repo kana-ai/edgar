@@ -7,7 +7,7 @@ import { PageHeader, ScreenFrame, useWidth } from '#ui/screens/frame/index';
 import { SettingsDialogs } from './dialogs/settings-dialog-host';
 import { SettingsPageView } from './sections/settings-page';
 import { pageMeta } from './settings-logic';
-import { pageLabelOf, SettingsNav } from './settings-nav';
+import { pageLabelOf, SettingsNav, SettingsPicker } from './settings-nav';
 import type { SettingsDialog, SettingsScreenProps } from './settings-props';
 import { SettingsSkeleton } from './settings-skeleton';
 
@@ -88,14 +88,15 @@ export const SettingsScreen = (props: SettingsScreenProps) => {
     >
       <PageHeader
         end={
-          <span className="text-meta whitespace-nowrap text-muted">
+          <span className="text-meta whitespace-nowrap text-muted max-md:hidden">
             {denied === undefined ? pageMeta(settings, props.page) : ''}
           </span>
         }
       >
         <h1 className="m-0 text-body font-medium text-ink">Settings</h1>
       </PageHeader>
-      <div className="grid min-h-0 flex-1 grid-cols-[184px_minmax(0,1fr)]">
+      <SettingsPicker page={props.page} pages={props.pages} onPage={props.onPage} />
+      <div className="grid min-h-0 flex-1 md:grid-cols-[184px_minmax(0,1fr)]">
         <SettingsNav
           page={props.page}
           pages={props.pages}
@@ -103,7 +104,7 @@ export const SettingsScreen = (props: SettingsScreenProps) => {
           members={data?.members.length}
           paused={data?.pause.paused !== undefined}
         />
-        <div ref={box} className="min-h-0 overflow-y-auto pt-3 ps-6 pe-8 pb-10">
+        <div ref={box} className="min-h-0 overflow-y-auto px-4 pt-3 pb-10 md:ps-6 md:pe-8">
           <div className="max-w-190">{body()}</div>
         </div>
       </div>
