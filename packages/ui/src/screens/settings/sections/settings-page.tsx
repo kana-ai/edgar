@@ -93,6 +93,7 @@ export const SettingsPageView = ({
           members={data.members}
           invites={data.invites}
           editing={editing}
+          workspace={data.profile.workspace}
           narrow={narrow}
           onRoleChange={props.onRoleChange}
           onInvite={() => {
