@@ -25,6 +25,12 @@ describe('defineExtension', () => {
     expect(demo.definition.name).toBe('demo');
   });
 
+  test('keeps the title people see, trimmed, and leaves it out when none is given', () => {
+    const titled = defineExtension({ ...demo.definition, title: ' Demo Feed ' });
+    expect(titled.definition.title).toBe('Demo Feed');
+    expect(Object.keys(demo.definition)).not.toContain('title');
+  });
+
   test('brands only the mounts it made, never a copy', () => {
     const mount = demo();
     expect(isExtensionMount(mount)).toBe(true);

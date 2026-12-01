@@ -42,6 +42,8 @@ export interface ExtensionDefinition<
   Variables extends z.ZodObject = z.ZodObject,
 > {
   readonly name: Name;
+  /** What people call the extension, such as "Cloud Logging", shown where a run names what started it; screens fall back on `name` when it is left out. */
+  readonly title?: string;
   readonly version: string;
   readonly options: Options;
   readonly environment: Variables;

@@ -25,6 +25,7 @@ const projectName = z
 /** Aikido: open security issues, one work item per issue group that names a place or is of a placeless type, or one per project when its places name several, archived when the group or the project's part of it is fixed, ignored or snoozed; each item's places name the project it routes to; with upstream set, a person's word ignores a finding in Aikido. */
 export const aikido = defineExtension({
   name: 'aikido',
+  title: 'Aikido',
   version: '0.1.0',
   options: z
     .strictObject({

@@ -311,7 +311,7 @@ export function summaryOf(
       stage:
         stages.names[stages.current] ?? `Stage ${detail.stage.current} of ${detail.stage.total}`,
     },
-    startedBy: starterOf(detail.who),
+    startedBy: starterOf(detail),
     started: startedOf(detail.createdAt, now, zone),
     cost: detail.costCents === null ? undefined : formatCents(detail.costCents),
     stages,

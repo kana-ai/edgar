@@ -50,7 +50,10 @@ const route = {
  * @returns The refused rule, or 'accepted'.
  */
 function refusal(
-  capabilities: ExtensionCapabilities & { readonly hosts?: readonly string[] },
+  capabilities: ExtensionCapabilities & {
+    readonly title?: string;
+    readonly hosts?: readonly string[];
+  },
 ): string {
   const defined = fromThrowing(
     () => defineExtension({ ...base, ...capabilities }),
@@ -61,9 +64,10 @@ function refusal(
 }
 
 describe('checkDefinition', () => {
-  test('accepts declared hosts, tools, skills, screens and routes that keep the contract', () => {
+  test('accepts a declared title, hosts, tools, skills, screens and routes that keep the contract', () => {
     expect(
       refusal({
+        title: 'Items',
         hosts: ['api.example.com'],
         tools: [tool, { ...tool, name: 'read_item' }],
         skills: [{ name: 'triage', path: 'skills/triage' }],
@@ -74,6 +78,8 @@ describe('checkDefinition', () => {
   });
 
   test.each([
+    [{ title: '   ' }, 'title'],
+    [{ title: 'x'.repeat(61) }, 'title'],
     [{ hosts: ['https://api.example.com'] }, 'hosts'],
     [{ hosts: ['*.com'] }, 'hosts'],
     [{ hosts: ['api.*.example.com'] }, 'hosts'],

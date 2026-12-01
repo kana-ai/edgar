@@ -11,6 +11,7 @@ const domain = z
 /** Google IAP: proves who sends each request from the assertion IAP signs, for the browser, the CLI and MCP alike. */
 export const googleIap = defineExtension({
   name: 'google-iap',
+  title: 'Google IAP',
   version: '0.1.0',
   hosts: ['www.gstatic.com'],
   options: z.strictObject({ domains: z.array(domain).min(1).max(10).optional() }).default({}),

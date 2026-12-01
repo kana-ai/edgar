@@ -5,6 +5,7 @@ import { secretManager } from './store/reader';
 /** Google Cloud Secret Manager: the workspace's secret store, read with a service account key. */
 export const googleCloudSecretManager = defineExtension({
   name: 'google-cloud-secret-manager',
+  title: 'Secret Manager',
   version: '0.1.0',
   options: z.strictObject({}).default({}),
   environment: z.object({ GOOGLE_APPLICATION_CREDENTIALS_JSON: secret }),
