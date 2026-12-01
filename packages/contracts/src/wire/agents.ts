@@ -51,7 +51,7 @@ export const AgentQuery = z.strictObject({
   limit: Limit,
 });
 
-/** A session the agent ran in a run the caller sees; `ticketKey` is the card's short key, such as ENG-412, when the run kept one, `source` what started the run, the first word of its trigger key, `origin` for a retry the source of its ticket's first run, `costCents` its cost estimated at API list prices, null unless the reader is an Admin, and the outcome is null while it is open. */
+/** A session the agent ran in a run the caller sees; `ticketKey` is the card's short key, such as ENG-412, when the run kept one, `source` what started the run, the first word of its trigger key, `origin` for a retry the source of its ticket's first run, `sourceName` and `originName` what people call those sources when their extension declares a title, `costCents` its cost estimated at API list prices, null unless the reader is an Admin, and the outcome is null while it is open. */
 export const AgentSession = z.strictObject({
   sessionId: Identifier,
   runId: Identifier,
@@ -59,6 +59,8 @@ export const AgentSession = z.strictObject({
   ticketKey: z.string().min(1).max(40).optional(),
   source: z.string().max(40),
   origin: z.string().min(1).max(40).optional(),
+  sourceName: z.string().min(1).max(60).optional(),
+  originName: z.string().min(1).max(60).optional(),
   title: z.string().max(200),
   runState: RunState,
   model: z.string().max(64),

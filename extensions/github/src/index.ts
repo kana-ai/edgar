@@ -47,6 +47,7 @@ function handsOver(options: {
 /** GitHub: repositories, pull requests and checks, signed in with a token or as a GitHub App. */
 export const github = defineExtension({
   name: 'github',
+  title: 'GitHub',
   version: '0.1.0',
   options: z
     .strictObject({

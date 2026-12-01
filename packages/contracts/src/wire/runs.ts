@@ -48,7 +48,7 @@ export const RunOutcome = z.enum([
 /** A parsed run outcome. */
 export type RunOutcome = z.output<typeof RunOutcome>;
 
-/** One row of a run list; `ticket` is the tracker's id that filters and the ticket's other runs go by, `ticketKey` the short name people know the card by, such as ENG-412, when the run or another run of its ticket kept one, `ticketUrl` the ticket's page in its tracker, when one of them stored it, `source` what started the run, the first word of its trigger key (`linear`, `revise`, `retry`), `origin` for a retry the source of its ticket's first run, such as `google-cloud-logging`, `revision` which revision of its ticket the run is, from 1, `outcome` what the run came to, when that says more than its state, `stoppedAt` the step a failed run stopped at, `waitingSince` when a wait on a person began, `onBehalf` the person whose request the card is, `ticketOwner` the person the card belongs to in its tracker, its assignee or else its creator, `pullUrl` the pull request the run opened, once it opened one, `branch` the git branch the run works on, once it made one, and `costCents` and `budgetCents` what the run spent and its cap, estimated at API list prices; both are null unless the reader is an Admin, and the cap is also null when the run has none. */
+/** One row of a run list; `ticket` is the tracker's id that filters and the ticket's other runs go by, `ticketKey` the short name people know the card by, such as ENG-412, when the run or another run of its ticket kept one, `ticketUrl` the ticket's page in its tracker, when one of them stored it, `source` what started the run, the first word of its trigger key (`linear`, `revise`, `retry`), `origin` for a retry the source of its ticket's first run, such as `google-cloud-logging`, `sourceName` and `originName` what people call those sources, such as Cloud Logging, when their extension declares a title, `revision` which revision of its ticket the run is, from 1, `outcome` what the run came to, when that says more than its state, `stoppedAt` the step a failed run stopped at, `waitingSince` when a wait on a person began, `onBehalf` the person whose request the card is, `ticketOwner` the person the card belongs to in its tracker, its assignee or else its creator, `pullUrl` the pull request the run opened, once it opened one, `branch` the git branch the run works on, once it made one, and `costCents` and `budgetCents` what the run spent and its cap, estimated at API list prices; both are null unless the reader is an Admin, and the cap is also null when the run has none. */
 export const RunListItem = z.strictObject({
   runId: Identifier,
   version: Version,
@@ -58,6 +58,8 @@ export const RunListItem = z.strictObject({
   ticketUrl: WebLink.optional(),
   source: z.string().max(40),
   origin: z.string().min(1).max(40).optional(),
+  sourceName: z.string().min(1).max(60).optional(),
+  originName: z.string().min(1).max(60).optional(),
   revision: z.number().int().min(1).optional(),
   title: z.string().max(200),
   detail: z.string().max(300),

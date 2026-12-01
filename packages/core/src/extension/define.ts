@@ -282,6 +282,7 @@ export function defineExtension<
   const { name, version } = definition;
   const fields = {
     name,
+    ...(definition.title === undefined ? {} : { title: definition.title.trim() }),
     version,
     options: definition.options,
     environment: definition.environment,
