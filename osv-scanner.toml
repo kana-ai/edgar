@@ -1,9 +1,14 @@
 [[IgnoredVulns]]
-id = "GHSA-3g3m-2fjr-6pw4"
-ignoreUntil = 2027-02-28
-reason = "glob 13 reaches the repository only through the Storybook docs plugin of packages/ui, a development tool that never ships. The fix is glob 14, outside the range that plugin accepts."
+id = "GHSA-ghv9-86vm-4v8m"
+effectiveUntil = 2026-12-15
+reason = "cross-spawn is reached only through a dependency of a dependency, and the flaw needs Windows batch files; Edgar runs on Linux only. The fixed 7.1.0 is newer than the seven days bunfig.toml waits before installing a release; take it once it is old enough."
+
+[[IgnoredVulns]]
+id = "GHSA-qxr8-q827-836c"
+effectiveUntil = 2027-02-28
+reason = "glob 13 reaches the repository only through the Storybook docs plugin of packages/ui, a development tool that never ships, with ignore patterns written in the repository. The fix is glob 14, outside the range that plugin accepts."
 
 [[IgnoredVulns]]
 id = "GHSA-g3hv-75wg-m249"
-ignoreUntil = 2027-02-28
+effectiveUntil = 2027-02-28
 reason = "minimatch 10 comes in only through glob 13 above, with patterns written in the repository, not by a caller. The fix is minimatch 11, outside the range glob 13 accepts."
