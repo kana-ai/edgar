@@ -1,6 +1,6 @@
 import type { Forge } from '@edgar/core';
 import { checks, log, rerun } from './checks';
-import { comments } from './comments';
+import { comments, requestReview } from './comments';
 import { commit } from './commit';
 import { contains } from './compare';
 import { editBody, findPull, label, openDraft, pull, ready } from './pulls';
@@ -10,13 +10,7 @@ import { commitOf } from './tree';
 import type { GithubForgeContext } from './request';
 
 /**
- * The label that asks Edgar's review of a pull request.
- * shortcut: a review mount whose `review_label` names another label never sees the request; read the label from the mount when a workspace renames it.
- */
-export const reviewLabel = 'edgar-review';
-
-/**
- * Builds the GitHub forge: branches, commits, draft pull requests, their labels and body, a request for Edgar's review by its label, reviews with line notes and replies in a note's thread, checks and what a check reports, every name checked before a request.
+ * Builds the GitHub forge: branches, commits, draft pull requests, their labels and body, a request for Edgar's review by its label and one comment, reviews with line notes and replies in a note's thread, checks and what a check reports, every name checked before a request.
  * @param context The token and the host's fetcher.
  * @returns The forge.
  */
@@ -45,7 +39,7 @@ export function githubForge(context: GithubForgeContext): Forge {
     replyNote: (reply, signal) => replyNote(context, reply, signal),
     label: (repository, number, labels, signal) =>
       label(context, repository, number, labels, signal),
-    requestReview: (repository, number, signal) =>
-      label(context, repository, number, [reviewLabel], signal),
+    requestReview: (repository, number, operation, signal) =>
+      requestReview(context, repository, number, operation, signal),
   };
 }

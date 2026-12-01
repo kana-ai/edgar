@@ -17,7 +17,8 @@ export {
 } from './client/token';
 export { alertsFeeder } from './feeder/alerts';
 export { githubFeeder, type GithubFeedContext } from './feeder/poll';
-export { githubForge, reviewLabel } from './forge/port';
+export { reviewLabel } from './forge/comments';
+export { githubForge } from './forge/port';
 export { type GithubForgeContext } from './forge/request';
 export { type GithubTrackerContext } from './tracker/find';
 export { githubTracker } from './tracker/write';

@@ -1,4 +1,4 @@
-import { err, ok, type Forge, type PullRequest } from '@edgar/core';
+import { err, ok, operationId, type Forge, type PullRequest } from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { cardToPr } from '../../src/card/workflow';
@@ -93,7 +93,9 @@ describe('triaged with a review', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.reached.slice(-3)).toEqual(['confirmed', 'triaged', 'ended']);
     expect([driven.failure, driven.cancelled?.code]).toEqual([undefined, 'error_flow_declined']);
-    expect(state.reviewsAsked).toEqual([{ repository: 'octo/example', number: 7 }]);
+    expect(state.reviewsAsked).toEqual([
+      { repository: 'octo/example', number: 7, operation: operationId(`${run}:review-request`, 0) },
+    ]);
     expect(state.log).toEqual([
       'owe:reaction:seen',
       'agent:triage',
@@ -111,7 +113,9 @@ describe('triaged with a review', () => {
     reviewing(state, 'Octo/API', 3);
     const driven = await drive(flow(state), state, team);
     expect(driven.cancelled?.code).toBe('error_flow_declined');
-    expect(state.reviewsAsked).toEqual([{ repository: 'Octo/API', number: 3 }]);
+    expect(state.reviewsAsked).toEqual([
+      { repository: 'Octo/API', number: 3, operation: operationId(`${run}:review-request`, 0) },
+    ]);
     expect(state.notified).toEqual([]);
   });
 
