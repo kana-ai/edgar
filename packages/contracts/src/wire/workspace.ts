@@ -250,6 +250,22 @@ export const Pause = z.strictObject({
 /** Why an Admin pauses new work, in their words. */
 export const PauseInput = z.strictObject({ reason: z.string().trim().min(1).max(500) });
 
+/** A page of the audit log, newest first: who did what to what, and when; `actor` is null for the server's own command line, `count` covers every entry, and `nextCursor` is null on the last page. */
+export const AuditLog = z.strictObject({
+  entries: z
+    .array(
+      z.strictObject({
+        at: Instant,
+        actor: z.string().max(320).nullable(),
+        action: z.string().max(64),
+        target: z.string().max(200),
+        detail: z.json(),
+      }),
+    )
+    .max(200),
+  ...PageTail,
+});
+
 /** Whether claims are held: who held them, since when and why if they said, and how many runs are still claimed or running. */
 export const ClaimHold = z.strictObject({
   held: z.boolean(),

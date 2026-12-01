@@ -83,6 +83,27 @@ describe('Claude Code mapping', () => {
     });
   });
 
+  test.each([
+    [['API Error: 529 {"type":"overloaded_error"}'], 'error_runtime_overloaded', 'temporary'],
+    [['API Error: 429 rate_limit_error'], 'error_runtime_rate_limited', 'temporary'],
+    [['The tool runner stopped'], 'error_runtime_unexpected', 'permanent'],
+  ])(
+    'a run that stopped during execution is classified by the errors it lists: %p',
+    (errors, code, retry) => {
+      const line = JSON.stringify({
+        type: 'result',
+        subtype: 'error_during_execution',
+        is_error: true,
+        errors,
+      });
+      const ended = readClaudeLine(line, 'shell').ended;
+      expect(ended).toMatchObject({ outcome: 'failed', failure: { code, retry } });
+      expect(ended).toMatchObject({
+        failure: { vendorCode: `error_during_execution: ${errors.join(': ')}` },
+      });
+    },
+  );
+
   test('keeps the raw text as the vendor code', () => {
     expect(
       claudeCodeFailure('authentication_error: Invalid API key · Fix external API key'),

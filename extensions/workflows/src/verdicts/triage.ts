@@ -1,12 +1,16 @@
 import type { OwedWrite, UpstreamId } from '@edgar/core';
 import { z } from 'zod';
 import { FactRef } from '@edgar/agents';
+import { prose } from '../shared/reply';
 
-/** What triage decides about a card assigned to Edgar: "work" goes on to a plan, "nothing" ends the run with the reason on the card, and "person" ends it and tells a person where questions go; it never asks first, since an assigned card means go. */
+/** A fact triage cites, or undefined for one that does not match any kind of fact, so one bad fact never sinks the decision. */
+const CitedFact = z.union([FactRef, z.unknown().transform(() => undefined)]);
+
+/** What triage decides about a card assigned to Edgar: "work" goes on to a plan, "nothing" ends the run with the reason on the card, and "person" ends it and tells a person where questions go; it never asks first, since an assigned card means go. Its reason is cut at a word past 1000 characters, since no step branches on it. */
 export const TriageAnswer = z.strictObject({
   decision: z.enum(['work', 'nothing', 'person']),
-  reason: z.string().min(1).max(1000),
-  facts: z.array(FactRef).max(20),
+  reason: prose(1000),
+  facts: z.array(CitedFact).max(20),
 });
 /** A triage answer that matched its schema. */
 export type TriageAnswer = z.infer<typeof TriageAnswer>;
@@ -17,8 +21,14 @@ export interface TriageIssue {
   readonly code: string;
 }
 
-/** The triage decision Edgar acts on, with the schema issues when the answer was malformed. */
-export type TriageVerdict = TriageAnswer & { readonly issues: readonly TriageIssue[] };
+/** The triage decision Edgar acts on: the facts it cited that could be read, how many could not, and the schema issues when the answer was malformed. */
+export interface TriageVerdict {
+  readonly decision: TriageAnswer['decision'];
+  readonly reason: string;
+  readonly facts: readonly FactRef[];
+  readonly unreadable: number;
+  readonly issues: readonly TriageIssue[];
+}
 
 /**
  * Names a fact triage cited, for a prompt or a reason: a commit by its short id and repository, and each other kind by its id.
@@ -42,13 +52,17 @@ export function factName(fact: FactRef): string {
 }
 
 /**
- * Parses a model's triage answer; a malformed answer, such as an unknown decision, is "person", so a person decides rather than Edgar changing code on a reading it could not check, with its issue paths recorded and named in the reason.
+ * Parses a model's triage answer; a fact that matches no kind is left out and counted, and a malformed answer, such as an unknown decision, is "person", so a person decides rather than Edgar changing code on a reading it could not check, with its issue paths recorded and named in the reason.
  * @param value The answer, already decoded from JSON.
- * @returns The decision, reason and facts, plus the issues when the answer was malformed.
+ * @returns The decision, reason, the facts that could be read and how many could not, plus the issues when the answer was malformed.
  */
 export function parseTriage(value: unknown): TriageVerdict {
   const parsed = TriageAnswer.safeParse(value);
-  if (parsed.success) return { ...parsed.data, issues: [] };
+  if (parsed.success) {
+    const { decision, reason, facts: cited } = parsed.data;
+    const facts = cited.flatMap((fact) => (fact === undefined ? [] : [fact]));
+    return { decision, reason, facts, unreadable: cited.length - facts.length, issues: [] };
+  }
   const issues = parsed.error.issues.map((issue) => ({
     path: issue.path.length === 0 ? 'the top level' : issue.path.map(String).join('.'),
     code: issue.code,
@@ -58,6 +72,7 @@ export function parseTriage(value: unknown): TriageVerdict {
     decision: 'person',
     reason: `The triage answer could not be read (${where}), so a person should decide whether Edgar works on the card.`,
     facts: [],
+    unreadable: 0,
     issues,
   };
 }

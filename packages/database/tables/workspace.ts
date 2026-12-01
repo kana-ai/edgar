@@ -29,6 +29,16 @@ export interface MembersTable {
   readonly archived_at: Date | null;
 }
 
+/** The `audit_log` table: who did what to what, and when; the actor is null for the server's own command line. */
+export interface AuditLogTable {
+  readonly id: Generated<string>;
+  readonly at: Generated<Date>;
+  readonly actor: string | null;
+  readonly action: string;
+  readonly target: string;
+  readonly detail: Generated<Json>;
+}
+
 /** The `member_grants` table: a member's role in one project, stored with their workspace role. */
 export interface MemberGrantsTable {
   readonly member_id: string;
@@ -104,7 +114,7 @@ export interface SchedulesTable {
   readonly updated_at: Generated<Date>;
 }
 
-/** The tables of migration 0003, the pauses of 0026, the mounts' state of 0034, the claim holds of 0038, the schedules of 0041, the people's notification choices of 0046 and the member grants of 0048. */
+/** The tables of migration 0003, the pauses of 0026, the mounts' state of 0034, the claim holds of 0038, the schedules of 0041, the people's notification choices of 0046, the audit log of 0047 and the member grants of 0048. */
 export interface WorkspaceTables {
   readonly projects: ProjectsTable;
   readonly members: MembersTable;
@@ -116,4 +126,5 @@ export interface WorkspaceTables {
   readonly claim_holds: ClaimHoldsTable;
   readonly schedules: SchedulesTable;
   readonly member_notifications: MemberNotificationsTable;
+  readonly audit_log: AuditLogTable;
 }

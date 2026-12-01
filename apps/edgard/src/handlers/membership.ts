@@ -8,6 +8,7 @@ import {
   type Database,
   type DatabaseTransaction,
 } from '@edgar/database';
+import { recordAudit } from '@edgar/engine';
 import { listCredentials, retireCredential } from '@edgar/runtime';
 import { errors } from '../error';
 import type { Handler } from '../http/pipeline';
@@ -64,20 +65,20 @@ async function memberByEmail(
 }
 
 /**
- * Sets a member's workspace role in the database, after storing what edgar.toml gave them; none also takes every project grant away. The last admin keeps their role.
- * shortcut: the audit log is not on main yet; record `member.role_changed` here, in this transaction, once it is.
+ * Sets a member's workspace role in the database, after storing what edgar.toml gave them, and writes it to the audit log; none also takes every project grant away. The last admin keeps their role.
  * @param open The open transaction.
  * @param access `[access]`, the seed.
  * @param member The member.
- * @param role The new workspace role, or none to take them out.
+ * @param change The new workspace role, or none to take them out, and who changes it, null for the server's command line.
  * @returns Nothing, or `error_last_admin`.
  */
 async function setRole(
   open: DatabaseTransaction,
   access: AccessSection,
   member: StoredMember,
-  role: Standing,
+  change: { readonly role: Standing; readonly actor: MemberId | null },
 ): Promise<Result<undefined, Problem>> {
+  const { role, actor } = change;
   const others = await adminsBesides(open, access, member.id);
   const current = await storedRoles(open, member, access);
   if (current.workspace === 'admin' && role !== 'admin' && others === 0) {
@@ -88,6 +89,12 @@ async function setRole(
   if (role === 'none') {
     await open.deleteFrom('member_grants').where('member_id', '=', member.id).execute();
   }
+  await recordAudit(open, {
+    actor,
+    action: role === 'none' ? 'member.removed' : 'member.role_changed',
+    target: member.email,
+    detail: { from: current.workspace, to: role },
+  });
   return ok(undefined);
 }
 
@@ -113,11 +120,13 @@ async function retireKeys(database: Database, member: MemberId): Promise<Result<
  * Takes a member out of the workspace: their roles become none, then their stored model keys are retired. Runs they started keep going and stay in history; a run that paid with their key finds no key at its next model call.
  * @param dependencies The database and `[access]`.
  * @param email The member's email.
+ * @param actor Who takes them out, null for the server's command line.
  * @returns How many keys were retired, `error_member_not_found`, `error_last_admin`, or the database failure.
  */
 async function removeMember(
   dependencies: MembershipDependencies,
   email: string,
+  actor: MemberId | null,
 ): Promise<Result<number, Problem>> {
   const { database, access } = dependencies;
   const removed = await transaction(database, async (open) => {
@@ -126,7 +135,7 @@ async function removeMember(
     if (member.value.role === 'none') {
       return err(problem(errors, 'error_member_not_found', { email }));
     }
-    const set = await setRole(open, access, member.value, 'none');
+    const set = await setRole(open, access, member.value, { role: 'none', actor });
     return set.ok ? ok(member.value.id) : set;
   });
   return removed.ok ? retireKeys(database, removed.value) : removed;
@@ -141,7 +150,11 @@ export function createAccountLeave(dependencies: MembershipDependencies): Handle
   return async (_input, context) => {
     if (memberOf(context.scope) === undefined)
       return err(problem(errors, 'error_account_member_only'));
-    const removed = await removeMember(dependencies, context.scope.email);
+    const removed = await removeMember(
+      dependencies,
+      context.scope.email,
+      memberOf(context.scope) ?? null,
+    );
     return removed.ok ? ok({ left: true, keysRemoved: removed.value }) : removed;
   };
 }
@@ -156,7 +169,7 @@ export function createMemberRemove(dependencies: MembershipDependencies): Handle
     if (input.email === context.scope.email) {
       return err(problem(errors, 'error_member_own_role'));
     }
-    const removed = await removeMember(dependencies, input.email);
+    const removed = await removeMember(dependencies, input.email, memberOf(context.scope) ?? null);
     return removed.ok ? ok({ removed: true, keysRemoved: removed.value }) : removed;
   };
 }
@@ -175,7 +188,10 @@ export function createMemberRole(dependencies: MembershipDependencies): Handler<
     const changed = await transaction(database, async (open) => {
       const member = await memberByEmail(open, input.email);
       if (!member.ok) return member;
-      return setRole(open, access, member.value, input.role);
+      return setRole(open, access, member.value, {
+        role: input.role,
+        actor: memberOf(context.scope) ?? null,
+      });
     });
     return changed.ok ? ok({ email: input.email, role: input.role, lastSeenAt: null }) : changed;
   };

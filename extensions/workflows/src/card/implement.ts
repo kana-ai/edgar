@@ -2,7 +2,7 @@ import { err, ok, problem, type CallFailure, type Problem, type Result } from '@
 import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '@edgar/agents';
-import { cutAtWord, planRejectedText } from '../shared/messages';
+import { planRejectedText } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import {
   Implemented,
@@ -17,7 +17,7 @@ import {
 } from '../shared/state';
 import { current, teamOnly } from './guards';
 import { halted } from './tracker';
-import { carried, Reply, reread } from '../shared/reply';
+import { carried, prose, Reply, reread } from '../shared/reply';
 
 /**
  * Makes the run's checkout at the base: the run input's when given, else the default branch's head now; a replanned run keeps the checkout and questions it had.
@@ -63,18 +63,6 @@ export async function slotted(
     instructions: [],
     work: noWork,
   });
-}
-
-/**
- * Text the commit or the pull request shows, cut at a word past its limit, so a long note never throws finished work away.
- * @param limit The most characters kept.
- * @returns The schema.
- */
-function prose(limit: number) {
-  return z
-    .string()
-    .min(1)
-    .transform((text) => cutAtWord(text, limit) || text.slice(0, limit));
 }
 
 /** What the implementer answers: the test it added, what of the plan it left undone, a commit message and notes for the pull request, or why the plan is wrong. */
