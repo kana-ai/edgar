@@ -5,7 +5,7 @@ const Provider = z.enum(['anthropic', 'openai']);
 
 const Kind = z.enum(['subscription', 'api_key']);
 
-/** A credential to store: its provider, its kind and the value read from stdin; it pays only for its owner's runs. An OpenAI subscription is the content of a Codex auth.json, which may span lines. */
+/** A credential to store: its provider, its kind and the value read from stdin; a subscription serves every run of the workspace, its owner's first, and an API key only its owner's runs. An OpenAI subscription is the content of a Codex auth.json, which may span lines. */
 export const CredentialInput = z
   .strictObject({
     provider: Provider,

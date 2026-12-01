@@ -32,7 +32,7 @@ export type AddKeyDialogProps = Open & {
   onAdd: (key: NewModelKey) => Outcome;
 };
 
-/** A provider, a kind and the key itself; the key pays only for runs its owner starts, and the value is dropped after each try. */
+/** A provider, a kind and the key itself; a subscription serves every run of the workspace, its owner's first, an API key pays only for runs its owner starts, and the value is dropped after each try. */
 export const AddKeyDialog = ({ open, onOpenChange, onAdd }: AddKeyDialogProps) => {
   const [provider, setProvider] = useState<KeyProvider>('anthropic');
   const [kind, setKind] = useState<KeyKind>('api_key');
@@ -95,7 +95,11 @@ export const AddKeyDialog = ({ open, onOpenChange, onAdd }: AddKeyDialogProps) =
           }}
         />
       </Field.Root>
-      <p className="m-0 text-meta text-muted">The key pays only for runs you start.</p>
+      <p className="m-0 text-meta text-muted">
+        {kind === 'subscription'
+          ? 'The subscription serves every run of the workspace, yours first.'
+          : 'The key pays only for runs you start.'}
+      </p>
     </ConfirmationDialog>
   );
 };

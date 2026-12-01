@@ -217,7 +217,7 @@ edgar account leave
 
 Role: viewer.
 
-Takes you out of the workspace. Your role becomes `none` and the model keys you stored are retired. Runs you started keep going and stay in history; a run that paid with one of your keys finds none at its next model call, and goes on only if the workspace has a key of its own. The last admin is refused with `conflict`. It applies at your next request. API: `DELETE /v1/account/membership`.
+Takes you out of the workspace. Your role becomes `none` and the model keys you stored are retired. Runs you started keep going and stay in history; a run that paid with one of your keys finds none at its next model call, and goes on with the other members' subscriptions or the workspace's keys. The last admin is refused with `conflict`. It applies at your next request. API: `DELETE /v1/account/membership`.
 
 #### edgar account notifications
 
@@ -813,7 +813,7 @@ These routes serve the web console. They have no `edgar` command; call them over
 
 ### Member credentials
 
-A member's runs pay with that member's own subscription first (a Claude subscription token or a ChatGPT login), then the workspace's subscriptions, then API keys (see [Environment: model providers](environment.md#model-providers)). `edgar credentials add` reads the value from stdin, never from an argument, so it stays out of your shell history:
+Every run uses the requester's own subscriptions first (a Claude subscription token or a ChatGPT login), then every other member's, then the workspace's subscriptions, then the requester's own API keys, then the workspace's (see [Environment: model providers](environment.md#model-providers)). `edgar credentials add` reads the value from stdin, never from an argument, so it stays out of your shell history:
 
 ```text
 claude setup-token                  # prints a Claude subscription token
@@ -823,6 +823,6 @@ edgar credentials add --provider openai --kind subscription < "$CODEX_HOME/auth.
 
 - `--provider anthropic --kind subscription` is a Claude subscription token from `claude setup-token`. `--provider openai --kind subscription` is the whole `auth.json` that `codex login` writes after you sign in with ChatGPT (see [Codex: use a ChatGPT plan](../guides/codex.md#use-a-chatgpt-plan)). `--kind api_key` is an API key from the provider's console.
 - Before storing it, EDGAR checks the value with one tiny model call. A value the provider refuses is not stored. A value that works but has used up its limit is stored as `limited`. A ChatGPT login is only read, since renewing it would change its refresh token; EDGAR keeps its tokens and account, never an API key the file holds.
-- A credential pays only for the runs you start. EDGAR does not lend one to teammates.
+- A subscription you store serves every run of the workspace, yours first, before any API key is paid. An API key pays only for the runs you start; it never serves a teammate's run.
 - The value is sealed with `EDGAR_SECRET_KEY` and never shown again. `edgar credentials list` shows its id, provider, kind, its state (`active`, `limited`, `broken`) and when a limit ends. An API key also shows its last four characters as its `hint`, so you can tell your keys apart; a subscription, and a key stored before hints existed, has none.
 - `edgar credentials test` marks a credential `broken` when the provider refuses it, and `limited` until its reset when it is rate limited. On a ChatGPT login it renews the login and saves the new tokens; a login OpenAI refuses to renew is marked `broken`.

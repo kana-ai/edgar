@@ -21,7 +21,7 @@ describe('CredentialInput', () => {
     expect(results).toEqual([true, false, false, false]);
   });
 
-  it("refuses a credential sent to be lent, since a key pays only for its owner's runs", () => {
+  it('refuses a credential sent to be lent, since no member chooses to lend a key', () => {
     const parsed = CredentialInput.safeParse({
       provider: 'anthropic',
       kind: 'api_key',

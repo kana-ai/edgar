@@ -24,7 +24,7 @@ type Story = StoryObj<typeof meta>;
 export const Typical: Story = {
   play: async ({ canvasElement }) => {
     const table = within(canvasElement).getByRole('table', { name: 'Model requests' });
-    await expect(within(table).getByText('Lent · grace')).toBeVisible();
+    await expect(within(table).getByText('Shared · grace')).toBeVisible();
     await expect(within(table).getByText('3 requests')).toBeVisible();
   },
 };
