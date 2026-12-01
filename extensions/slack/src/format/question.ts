@@ -1,4 +1,10 @@
-import { answerWhere, type NoticeCard, type NoticePerson, type QuestionUpdate } from '@edgar/core';
+import {
+  answerWhere,
+  endedSaid,
+  type NoticeCard,
+  type NoticePerson,
+  type QuestionUpdate,
+} from '@edgar/core';
 import { escaped, link, shortened, shownName } from './markup';
 
 /** The longest stretch of text shown for a notice queued before briefs existed, cut at a word. */
@@ -6,15 +12,6 @@ const longestProse = 1000;
 
 /** A fenced block, such as the end of a failed check's output, which a channel never shows. */
 const fence = /```[\s\S]*?(```|$)/g;
-
-const endings = {
-  closed: 'No longer needed. Now closed.',
-  cancelled: 'No longer needed. Now cancelled.',
-  duplicate: 'No longer needed. Now closed as duplicate.',
-  deleted: 'No longer needed. The card was deleted.',
-  failed: 'I stopped: the run hit a problem I could not get past.',
-  timed_out: 'I stopped: the run ran out of time.',
-} as const satisfies Record<Extract<QuestionUpdate, { readonly kind: 'ended' }>['outcome'], string>;
 
 /**
  * What a channel says a person must decide: the notice's one sentence brief, or for a notice queued before briefs existed, its full text with every log and the answer line taken out, folded onto one line and cut at a word.
@@ -89,7 +86,7 @@ export function updateText(
       return `This has been taken by ${shownName(update.by)}.`;
     case 'ended':
       return update.brief === undefined && update.said === undefined
-        ? endings[update.outcome]
+        ? endedSaid[update.outcome]
         : decided(update.brief, update.said ?? '');
     default:
       update satisfies never;
