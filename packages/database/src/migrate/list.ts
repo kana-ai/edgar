@@ -53,6 +53,7 @@ import * as chatNotices from '../../migrations/0051_chat_notices';
 import * as feedPauses from '../../migrations/0052_feed_pauses';
 import * as feedItemSightings from '../../migrations/0053_feed_item_sightings';
 import * as shares from '../../migrations/0054_shares';
+import * as feedItemSightingBackfill from '../../migrations/0055_feed_item_sighting_backfill';
 
 /** Every migration by name, imported statically so a bundled release carries them. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -110,4 +111,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0052_feed_pauses': feedPauses,
   '0053_feed_item_sightings': feedItemSightings,
   '0054_shares': shares,
+  '0055_feed_item_sighting_backfill': feedItemSightingBackfill,
 };
