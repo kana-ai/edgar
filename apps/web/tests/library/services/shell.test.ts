@@ -32,6 +32,7 @@ describe('shellOf', () => {
       roles.map((role) => {
         const account = {
           email: 'lena@example.com',
+          name: null,
           role,
           waitingOnYou: 0,
           running: 0,
@@ -89,6 +90,7 @@ describe('accountOf', () => {
       ok: true,
       value: {
         email: 'ada@example.com',
+        name: null,
         role: 'admin',
         waitingOnYou: 0,
         running: 0,
