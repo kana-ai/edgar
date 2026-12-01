@@ -1,0 +1,229 @@
+import type { Client, OutputOf, Refusal, RunState } from '@edgar/contracts';
+import type { FeedItem, FeedItemDetail, FeederData, Triage } from '@edgar/ui/screens';
+import { agoOf, clockOf, startedOf } from '#web/library/rules/format';
+
+/** One feeder for its page, or the refusal that denies it. */
+export type FeederLoad =
+  | { readonly kind: 'refused'; readonly refusal: Refusal }
+  | {
+      readonly kind: 'loaded';
+      readonly feeder: FeederData;
+      /** Where the next page of items starts, null on the last page. */
+      readonly cursor: string | null;
+    };
+
+type Project = OutputOf<'feeder'>['projects'][number];
+
+type Item = OutputOf<'feederItems'>['items'][number];
+
+/** How many items a page of the feeder holds. */
+export const feederPage = 50;
+
+/** What a run in each state means for the item that started it. */
+const runTriage = {
+  pending: { kind: 'run', label: 'Run queued' },
+  claimed: { kind: 'run', label: 'Running' },
+  running: { kind: 'run', label: 'Running' },
+  waiting: { kind: 'asked', label: 'Waiting on someone' },
+  succeeded: { kind: 'merged', label: 'Done' },
+  failed: { kind: 'held', label: 'Run failed' },
+  cancelled: { kind: 'ignored', label: 'Stopped' },
+  parked: { kind: 'held', label: 'Run parked' },
+} as const satisfies Record<RunState, Triage>;
+
+/** What each upstream state means for an item that started no run. */
+const upstream = { open: 'Open', closed: 'Closed', merged: 'Merged' } as const;
+
+/**
+ * Says when something happened, as a sentence reads it: the clock alone today, else the day and the clock.
+ * @param instant An ISO time.
+ * @param now The moment the page is drawn.
+ * @param zone The reader's IANA zone.
+ * @returns "at 14:22" or "on Tue, 14:22".
+ */
+export function whenOf(instant: string, now: Date, zone: string): string {
+  const day = startedOf(instant, now, zone);
+  const clock = clockOf(instant, zone);
+  return day === clock ? `at ${clock}` : `on ${day}, ${clock}`;
+}
+
+/**
+ * Says what came of an item: its run's state or outcome, or no run.
+ * @param item The item.
+ * @returns The chip's kind and words.
+ */
+export function triageOf(item: Item): Triage {
+  if (item.run === null) return { kind: 'held', label: 'No run' };
+  if (item.run.outcome === 'declined') return { kind: 'ignored', label: 'Nothing to do' };
+  if (item.run.outcome === 'review') return { kind: 'asked', label: 'Pull request to review' };
+  return runTriage[item.run.state];
+}
+
+/**
+ * Builds the row of one item.
+ * @param item The item.
+ * @param now The moment the page is drawn.
+ * @param zone The reader's IANA zone.
+ * @returns The row.
+ */
+function rowOf(item: Item, now: Date, zone: string): FeedItem {
+  return {
+    id: item.id,
+    cameIn: startedOf(item.receivedAt, now, zone),
+    title: item.title,
+    sub: `${item.project} · ${item.feed}`,
+    triage: triageOf(item),
+    result: resultOf(item),
+  };
+}
+
+/**
+ * Says what the Run column shows: the run's short id, or for an item with none whether it is still open upstream.
+ * @param item The item.
+ * @returns "Run 0193a4f2", "Not started" or "Closed upstream".
+ */
+function resultOf(item: Item): string {
+  if (item.run !== null) return `Run ${item.run.runId.slice(0, 8)}`;
+  return item.state === null || item.state === 'open'
+    ? 'Not started'
+    : `${upstream[item.state]} upstream`;
+}
+
+/**
+ * Builds the panel behind one item: when it came in, its state upstream, its run, and its text.
+ * @param item The item.
+ * @param now The moment the page is drawn.
+ * @param zone The reader's IANA zone.
+ * @returns The panel's data.
+ */
+function detailOf(item: Item, now: Date, zone: string): FeedItemDetail {
+  const triage = triageOf(item);
+  return {
+    sub: `${item.project} · ${item.feed} · came in ${startedOf(item.receivedAt, now, zone)}`,
+    properties: [
+      {
+        label: 'Came in',
+        value: `${startedOf(item.receivedAt, now, zone)}, ${clockOf(item.receivedAt, zone)}`,
+      },
+      ...(item.state === null ? [] : [{ label: 'Upstream', value: upstream[item.state] }]),
+      ...(item.run === null
+        ? []
+        : [{ label: 'Run', value: `${item.run.runId.slice(0, 8)} · ${triage.label}` }]),
+    ],
+    text: item.body,
+    ...(item.run === null ? {} : { runId: item.run.runId }),
+  };
+}
+
+/**
+ * Maps a page of items onto the feeder's rows and panels.
+ * @param items The page.
+ * @param now The moment the page is drawn.
+ * @param zone The reader's IANA zone.
+ * @returns The rows and the panel behind each.
+ */
+export function itemsOf(
+  items: readonly Item[],
+  now: Date,
+  zone: string,
+): Pick<FeederData, 'items' | 'details'> {
+  return {
+    items: items.map((item) => rowOf(item, now, zone)),
+    details: Object.fromEntries(items.map((item) => [item.id, detailOf(item, now, zone)])),
+  };
+}
+
+/**
+ * Says who paused a project's feeders, when and why, and what Resume does.
+ * @param project The project.
+ * @param zone The reader's IANA zone.
+ * @param now The moment the page is drawn.
+ * @returns The sentence, or undefined while the feeders are polled.
+ */
+export function pausedOf(project: Project, now: Date, zone: string): string | undefined {
+  if (project.status !== 'paused') return undefined;
+  const who = project.paused?.by ?? 'EDGAR';
+  const when = project.paused === null ? '' : ` ${whenOf(project.paused.at, now, zone)}`;
+  const reason = project.paused?.reason ?? null;
+  const why = reason === null ? '' : `: “${reason}”`;
+  return `Paused by ${who}${when}${why}. Nothing new is read until you resume; then it reads what changed while it was off.`;
+}
+
+/**
+ * Maps a feeder and the first page of its items onto the feeder screen, for one of the projects it feeds.
+ * @param feeder The feeder route's answer.
+ * @param project The project shown.
+ * @param items The first page of its items.
+ * @param now The moment the page is drawn.
+ * @param zone The reader's IANA zone.
+ * @returns What the feeder screen shows.
+ */
+export function feederOf(
+  feeder: OutputOf<'feeder'>,
+  project: Project,
+  items: OutputOf<'feederItems'>,
+  now: Date,
+  zone: string,
+): FeederData {
+  const read = project.readAt === null ? 'not read yet' : `read ${agoOf(project.readAt, now)}`;
+  const failing =
+    project.failures === 0
+      ? ''
+      : ` · last ${project.failures} reads failed (\`${project.lastFailure ?? 'unknown'}\`)`;
+  const paused = pausedOf(project, now, zone);
+  return {
+    id: feeder.mount,
+    name: feeder.mount,
+    meta: `project \`${project.project}\` · ${read}${failing}`,
+    title: `What ${feeder.mount} brought in`,
+    tiles: [
+      { label: 'Came in, 7 days', value: String(project.week.came) },
+      { label: 'Started a run', value: String(project.week.started) },
+      { label: 'Nothing to do', value: String(project.week.declined) },
+      { label: 'No run yet', value: String(project.week.waiting) },
+    ],
+    ...itemsOf(items.items, now, zone),
+    ...(items.nextCursor === null ? {} : { more: `${items.items.length} of ${items.count} items` }),
+    ...(paused === undefined ? {} : { paused }),
+    project: project.project,
+    projects: feeder.projects.map((each) => each.project),
+  };
+}
+
+/**
+ * Reads one feeder mount and the first page of what it brought in to the project asked for, or to the first it feeds.
+ * @param client The client for this request.
+ * @param mount The mount id.
+ * @param asked The project the address names, if any.
+ * @param now The moment the page is drawn.
+ * @param zone The reader's IANA zone.
+ * @returns The feeder, or the refusal.
+ */
+export async function loadFeeder(
+  client: Client,
+  mount: string,
+  asked: string | undefined,
+  now: Date,
+  zone: string,
+): Promise<FeederLoad> {
+  const feeder = await client.call('feeder', { mountId: mount });
+  if (!feeder.ok) return { kind: 'refused', refusal: feeder.error };
+  const project =
+    feeder.value.projects.find((each) => each.project === asked) ?? feeder.value.projects[0];
+  if (project === undefined)
+    return {
+      kind: 'refused',
+      refusal: { code: 'not_found', message: `No project you can see has a feeder on ${mount}.` },
+    };
+  const items = await client.call('feederItems', {
+    mountId: mount,
+    project: project.project,
+    limit: feederPage,
+  });
+  if (!items.ok) return { kind: 'refused', refusal: items.error };
+  return {
+    kind: 'loaded',
+    feeder: feederOf(feeder.value, project, items.value, now, zone),
+    cursor: items.value.nextCursor,
+  };
+}

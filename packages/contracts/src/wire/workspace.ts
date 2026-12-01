@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Identifier, Instant, Limit, ProjectSlug, Role } from './fields';
+import { RunOutcome, RunState } from './runs';
 
 /** One project the person can see, and how many of its runs are running, as the Runs page counts them. */
 const ProjectRunning = z.strictObject({ name: ProjectSlug, running: z.number().int().min(0) });
@@ -348,6 +349,82 @@ export const FeedSwitch = z.strictObject({
   feeds: z
     .array(z.strictObject({ name: z.string(), status: z.enum(['active', 'paused']) }))
     .max(100),
+});
+
+/** The feeders of one mount of a project to turn off, and why, in the Admin's words, when they give a reason. */
+export const FeedPauseInput = z.strictObject({
+  projectId: ProjectSlug,
+  mountId: Mount,
+  reason: z.string().trim().min(1).max(500).optional(),
+});
+
+/** Who paused a project's feeders of a mount, by name or email, null when EDGAR or the server's own command line did; when; and why, null when no reason was given. */
+const FeedPause = z.strictObject({
+  by: z.string().max(320).nullable(),
+  at: Instant,
+  reason: z.string().max(500).nullable(),
+});
+
+/** What a project's feeders of a mount brought in over the last 7 days: every item, those that started a run, those EDGAR declined, and those still open with no run. */
+const FeederWeek = z.strictObject({
+  came: z.int().min(0),
+  started: z.int().min(0),
+  declined: z.int().min(0),
+  waiting: z.int().min(0),
+});
+
+/** One project a mount feeds: its feeders by name, whether they are polled and who paused them, when they last read, how many reads in a row failed and the code of the last failure, and its week. */
+const FeederProject = z.strictObject({
+  project: ProjectSlug,
+  feeds: z.array(z.string().max(120)).max(100),
+  status: z.enum(['active', 'paused']),
+  paused: FeedPause.nullable(),
+  readAt: Instant.nullable(),
+  failures: z.int().min(0),
+  lastFailure: z.string().max(120).nullable(),
+  week: FeederWeek,
+});
+
+/** One feeder mount, read for Integrations: each project it feeds, by slug. */
+export const Feeder = z.strictObject({
+  mount: Mount,
+  projects: z.array(FeederProject).max(100),
+});
+
+/** The feeder mount to read. */
+export const FeederTarget = z.strictObject({ mountId: Mount });
+
+/** A page of what a feeder mount brought in, newest first, kept to one project when one is named. */
+export const FeederItemsQuery = z.strictObject({
+  mountId: Mount,
+  project: ProjectSlug.optional(),
+  cursor: z.string().min(1).max(400).optional(),
+  limit: Limit,
+});
+
+/** What became of an item's run: its state, and what it came to when that says more, such as declined. */
+const FeederItemRun = z.strictObject({
+  runId: Identifier,
+  state: RunState,
+  outcome: RunOutcome.nullable(),
+});
+
+/** One item a feeder brought in: its project and feeder, its title and the start of its text, its link upstream, when it came in, its upstream state, and its run, null when none started. */
+const FeederItem = z.strictObject({
+  id: z.uuid(),
+  project: ProjectSlug,
+  feed: z.string().max(120),
+  title: z.string().max(300),
+  body: z.string().max(4000),
+  receivedAt: Instant,
+  state: z.enum(['open', 'closed', 'merged']).nullable(),
+  run: FeederItemRun.nullable(),
+});
+
+/** A page of the items a feeder mount brought in. */
+export const FeederItems = z.strictObject({
+  items: z.array(FeederItem).max(100),
+  ...PageTail,
 });
 
 /** One card to start a run for: its project's slug, the card's id, key or link, and the mount it comes from when the project has feeders on several. */

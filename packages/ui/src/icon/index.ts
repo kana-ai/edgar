@@ -71,6 +71,7 @@ export {
   RepeatIcon,
   Rocket01Icon,
   Route01Icon,
+  RssIcon,
   Search01Icon,
   Search02Icon,
   Settings01Icon,

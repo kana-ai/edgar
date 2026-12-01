@@ -13,12 +13,13 @@ export interface AuditEntry {
 export type AuditKind = 'setting' | 'member' | 'invitation' | 'key';
 
 /** The subject of an action, the part before its dot, that the log knows a kind for. */
-type AuditSubject = 'setting' | 'work' | 'member' | 'invitation' | 'key';
+type AuditSubject = 'setting' | 'work' | 'feed' | 'member' | 'invitation' | 'key';
 
-/** The kind of each subject; pausing new work changes a setting. */
+/** The kind of each subject; pausing new work or a feeder changes a setting. */
 const kindOfSubject = {
   setting: 'setting',
   work: 'setting',
+  feed: 'setting',
   member: 'member',
   invitation: 'invitation',
   key: 'key',

@@ -17,10 +17,10 @@ import {
   INTEGRATIONS_TOKEN_EXPIRED,
   INTEGRATIONS_WITHOUT_SENTRY,
   SENTRY_ERRORS,
-  SENTRY_FEEDER,
-  SENTRY_FEEDER_PAUSED,
   SETUP_STEPS,
   storyNav,
+  UPTIME_FEEDER,
+  UPTIME_FEEDER_PAUSED,
 } from '#ui/screens/fixtures/index';
 import { ErrorsScreen, type ErrorsScreenProps } from './errors-screen';
 import { FeederScreen, type FeederScreenProps } from './feeder/feeder-screen';
@@ -342,15 +342,14 @@ const feederProps = (): Omit<FeederScreenProps, 'feeder'> => ({
   nav: storyNav(),
   waitingCount: 4,
   accountName: 'Ada Park',
-  canManage: true,
   confirmingPause: false,
   onConfirmingPauseChange: fn<FeederScreenProps['onConfirmingPauseChange']>(),
   onSelectItem: fn<FeederScreenProps['onSelectItem']>(),
   onPause: fn<FeederScreenProps['onPause']>(),
   onResume: fn<FeederScreenProps['onResume']>(),
-  onChangeDecision: fn<FeederScreenProps['onChangeDecision']>(),
   onOpenRun: fn<FeederScreenProps['onOpenRun']>(),
-  onMore: fn<FeederScreenProps['onMore']>(),
+  onLoadMore: fn<FeederScreenProps['onLoadMore']>(),
+  onProjectChange: fn<FeederScreenProps['onProjectChange']>(),
 });
 
 /** Keeps the open item and the pause dialog in the story. */
@@ -374,29 +373,32 @@ const FeederStateful = (props: FeederScreenProps) => {
   );
 };
 
-const feeder = { ...feederProps(), feeder: SENTRY_FEEDER, selectedItemId: 'ACME-API-3F1' };
+const feeder = { ...feederProps(), feeder: UPTIME_FEEDER };
+/** A feeder's items and what came of each; an item opens with its text and its run, the switch pauses it with a reason, and Load more asks for the next page. */
 export const Feeder: Story = {
-  name: 'A feeder and its triage',
-  globals: { colorScheme: 'dark' },
+  name: 'A feeder and what came of its items',
   render: () => <FeederStateful {...feeder} />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(
-      canvas.getByRole('button', { name: /^Timeout calling the billing queue/ }),
-    );
-    await expect(feeder.onSelectItem).toHaveBeenCalledWith('ACME-API-3E7');
-    await userEvent.click(
-      canvas.getByRole('button', { name: /TypeError: cannot read “id” of undefined ACME-API-3F1/ }),
-    );
+    await expect(canvas.getByText('5 of 14 items')).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Load more' }));
+    await expect(feeder.onLoadMore).toHaveBeenCalledOnce();
+    await userEvent.click(canvas.getByRole('button', { name: /^api\.acme\.dev is down/ }));
+    await expect(feeder.onSelectItem).toHaveBeenCalledWith('item-api');
     const panel = await panelOf(canvasElement, 'Item details');
-    await expect(panel.getByText('PLAT-421, opened by triage')).toBeVisible();
-    await userEvent.click(canvas.getByRole('switch', { name: 'Take new items from Sentry' }));
+    await expect(panel.getByText(/stopped answering at 10:19/)).toBeVisible();
+    await userEvent.click(panel.getByRole('button', { name: 'Open run' }));
+    await expect(feeder.onOpenRun).toHaveBeenCalledWith('0193a4f2-5b7e-7c41-9a6d-2f8e1c3b4a50');
+    await userEvent.click(canvas.getByRole('switch', { name: 'Take new items from uptimerobot' }));
     const dialog = await within(canvasElement.ownerDocument.body).findByRole('alertdialog', {
-      name: 'Pause the Sentry feeder?',
+      name: 'Pause the uptimerobot feeder?',
     });
+    await waitFor(() =>
+      expect(within(dialog).getByText('edgar feeds pause acme uptimerobot')).toBeVisible(),
+    );
     await userEvent.type(
       within(dialog).getByRole('textbox', { name: 'Why (optional)' }),
-      'Load test',
+      '  Load test  ',
     );
     await userEvent.click(within(dialog).getByRole('button', { name: 'Pause feeder' }));
     await expect(feeder.onPause).toHaveBeenCalledWith('Load test');
@@ -404,36 +406,61 @@ export const Feeder: Story = {
   },
 };
 
-const confirm = { ...feederProps(), feeder: SENTRY_FEEDER, confirmingPause: true };
-export const PauseFeeder: Story = {
-  name: 'Pause a feeder, confirm',
-  render: () => <FeederStateful {...confirm} />,
+const closedItem = { ...feederProps(), feeder: UPTIME_FEEDER, selectedItemId: 'item-cdn' };
+/** An item that started no run has no Open run button. */
+export const FeederItemWithoutRun: Story = {
+  name: 'An item with no run',
+  globals: { colorScheme: 'dark' },
+  render: () => <FeederStateful {...closedItem} />,
   play: async ({ canvasElement }) => {
-    const dialog = await within(canvasElement.ownerDocument.body).findByRole('alertdialog', {
-      name: 'Pause the Sentry feeder?',
-    });
-    await expect(within(dialog).getByText('edgar feeder pause sentry')).toBeVisible();
-    await userEvent.type(
-      within(dialog).getByRole('textbox', { name: 'Why (optional)' }),
-      'Load test on staging until 11:00',
-    );
-    await expect(confirm.onPause).not.toHaveBeenCalled();
+    const panel = await panelOf(canvasElement, 'Item details');
+    await expect(panel.getByText(/back at 08:14/)).toBeVisible();
+    await expect(panel.queryByRole('button', { name: 'Open run' })).toBeNull();
   },
 };
 
-const paused = { ...feederProps(), feeder: SENTRY_FEEDER_PAUSED };
+const paused = { ...feederProps(), feeder: UPTIME_FEEDER_PAUSED };
+/** A paused feeder says who paused it, when and why; Resume and the switch turn it on, and a mount that feeds two projects offers the other. */
 export const FeederPaused: Story = {
   name: 'Feeder paused',
   globals: { colorScheme: 'dark' },
   render: () => <FeederStateful {...paused} />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(
-      canvas.getByRole('switch', { name: 'Take new items from Sentry' }),
-    ).not.toBeChecked();
-    await expect(canvas.getAllByText('Held, paused')).toHaveLength(4);
+    await expect(canvas.getByText(/Paused by Ada Park at 10:22/)).toBeVisible();
+    const toggle = canvas.getByRole('switch', { name: 'Take new items from uptimerobot' });
+    await expect(toggle).not.toBeChecked();
     await userEvent.click(canvas.getByRole('button', { name: 'Resume' }));
-    await expect(paused.onResume).toHaveBeenCalledOnce();
+    await userEvent.click(toggle);
+    await expect(paused.onResume).toHaveBeenCalledTimes(2);
+    await userEvent.click(canvas.getByRole('combobox', { name: 'Project' }));
+    await userEvent.click(
+      await within(canvasElement.ownerDocument.body).findByRole('option', { name: 'billing' }),
+    );
+    await expect(paused.onProjectChange).toHaveBeenCalledWith('billing');
+    await waitFor(() =>
+      expect(within(canvasElement.ownerDocument.body).queryByRole('listbox')).toBeNull(),
+    );
+  },
+};
+
+const phoneFeeder = { ...feederProps(), nav: storyNav({ collapsed: true }), feeder: UPTIME_FEEDER };
+/** On a phone the header keeps the switch without its words, and nothing runs past the screen. */
+export const FeederPhone: Story = {
+  name: 'Feeder, phone, 390',
+  parameters: PHONE,
+  globals: { viewport: { value: 'phone' } },
+  render: () => <FeederStateful {...phoneFeeder} />,
+  play: async ({ canvasElement }) => {
+    await expect(window.innerWidth).toBe(390);
+    const canvas = within(canvasElement);
+    await expect(
+      canvas.getByRole('switch', { name: 'Take new items from uptimerobot' }),
+    ).toBeVisible();
+    for (const element of canvasElement.querySelectorAll('header *, main button, main input')) {
+      const box = element.getBoundingClientRect();
+      if (box.width > 0) await expect(Math.round(box.right)).toBeLessThanOrEqual(390);
+    }
   },
 };
 

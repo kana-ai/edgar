@@ -32,6 +32,7 @@ import {
   type WorkspaceKeysDependencies,
 } from './keys';
 import { createHealth } from './health';
+import { feederHandlers } from './feeder';
 import { createCardsRun, createFeedsPause, createFeedsResume } from './feeds';
 import { createClaims, createClaimsHold, createClaimsRelease } from './claims';
 import { auditKeeper, createAudit, type AuditKeeping } from './audit';
@@ -199,6 +200,7 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     claims: createClaims(dependencies),
     claimsHold: createClaimsHold(dependencies),
     claimsRelease: createClaimsRelease(dependencies),
+    ...feederHandlers(dependencies),
     feedsPause: createFeedsPause(dependencies),
     feedsResume: createFeedsResume(dependencies),
     cardsRun: createCardsRun(dependencies),

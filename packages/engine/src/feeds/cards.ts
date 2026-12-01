@@ -25,6 +25,7 @@ import {
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { errors } from '../error';
+import { recordAudit } from '../store/audit';
 import { startCard, type CardFeed } from './start';
 import type { PollOptions } from './types';
 import { feedSettings } from './sync';
@@ -37,6 +38,11 @@ export interface FeedState {
   readonly name: string;
   readonly status: FeedStatus;
 }
+
+/** Turning a project's mount off or on: who does it, none for the server's own command line, and for a pause why, in their words, when they gave a reason. */
+export type FeedChange =
+  | { readonly status: 'paused'; readonly member: MemberId | null; readonly reason: string | null }
+  | { readonly status: 'active'; readonly member: MemberId | null };
 
 /** The feeds of one mount of a project: the project's row and name, and the mount. */
 export interface FeedTarget {
@@ -113,18 +119,19 @@ const claimedRequest = z.strictObject({
 type ClaimedRequest = z.output<typeof claimedRequest>;
 
 /**
- * Turns every feed of a project's mount off or on: a paused feed is not polled and keeps its cursor, and a feed turned on again is due at once, so it reads what changed while it was off.
+ * Turns every feed of a project's mount off or on: a paused feed is not polled and keeps its cursor, with who paused it, when and why, and a feed turned on again is due at once, so it reads what changed while it was off; a change of any feed goes in the audit log.
  * shortcut: on a mount several projects share, only the lead project's feed polls, so pausing that one pauses the mount for all of them; pick the next active feed as lead if one project must pause alone.
  * @param open The transaction.
  * @param target The project and the mount.
- * @param status paused to turn them off, active to turn them on.
+ * @param change Off with who and why, or on with who.
  * @returns The mount's feeds by name, or error_feed_not_found when the project has no feeder on it.
  */
 export async function switchFeeds(
   open: DatabaseTransaction,
   target: FeedTarget,
-  status: FeedStatus,
+  change: FeedChange,
 ): Promise<Result<readonly FeedState[], Problem>> {
+  const { status } = change;
   const feeds = await open
     .selectFrom('feeds')
     .select(['id', 'name', 'status'])
@@ -141,15 +148,29 @@ export async function switchFeeds(
         mount: `the ${target.mount} mount`,
       }),
     );
-  const ids = feeds.map((feed) => feed.id);
-  await open.updateTable('feeds').set({ status }).where('id', 'in', ids).execute();
-  const woken = feeds.filter((feed) => feed.status !== status).map((feed) => feed.id);
-  if (status === 'active' && woken.length > 0)
+  const turned = feeds.filter((feed) => feed.status !== status).map((feed) => feed.id);
+  if (turned.length === 0) return ok(feeds.map((feed) => ({ name: feed.name, status })));
+  const pause =
+    change.status === 'paused'
+      ? { paused_by: change.member, paused_at: new Date(), pause_reason: change.reason }
+      : { paused_by: null, paused_at: null, pause_reason: null };
+  await open
+    .updateTable('feeds')
+    .set({ status, ...pause })
+    .where('id', 'in', turned)
+    .execute();
+  if (status === 'active')
     await open
       .updateTable('cursors')
       .set({ due_at: sql<Date>`now()` })
-      .where('feed_id', 'in', woken)
+      .where('feed_id', 'in', turned)
       .execute();
+  await recordAudit(open, {
+    actor: change.member,
+    action: status === 'paused' ? 'feed.paused' : 'feed.resumed',
+    target: `${target.project}/${target.mount}`,
+    detail: change.status === 'paused' && change.reason !== null ? { reason: change.reason } : {},
+  });
   return ok(feeds.map((feed) => ({ name: feed.name, status })));
 }
 

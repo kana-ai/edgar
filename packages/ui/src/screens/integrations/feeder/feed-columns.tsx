@@ -4,7 +4,7 @@ import type { FeedItem } from '#ui/screens/integrations/types';
 
 const MUTED = 'text-meta text-muted';
 
-/** What came in, what triage decided, and what came of it. */
+/** When an item came in, what it was, what came of it, and its run. */
 export const FEED_COLUMNS: readonly Column<FeedItem>[] = [
   {
     id: 'in',
@@ -25,13 +25,13 @@ export const FEED_COLUMNS: readonly Column<FeedItem>[] = [
   },
   {
     id: 'triage',
-    header: 'Triage decided',
+    header: 'What came of it',
     width: '178px',
     cell: (r) => <TriageChip triage={r.triage} />,
   },
   {
     id: 'result',
-    header: 'Result',
+    header: 'Run',
     width: '160px',
     cell: (r) => <span className={MUTED}>{r.result}</span>,
   },

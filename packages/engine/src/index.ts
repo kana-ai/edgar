@@ -209,6 +209,7 @@ export {
   type CardAsk,
   type CardOutcome,
   type CardTally,
+  type FeedChange,
   type FeedState,
   type FeedStatus,
   type FeedTarget,
