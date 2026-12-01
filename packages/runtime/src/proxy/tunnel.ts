@@ -7,6 +7,7 @@ export const registryHosts = [
   'proxy.golang.org',
   'sum.golang.org',
   'registry.npmjs.org',
+  'registry.yarnpkg.com',
   'pypi.org',
   'files.pythonhosted.org',
   'index.crates.io',
