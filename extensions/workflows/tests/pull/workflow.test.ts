@@ -771,7 +771,8 @@ describe('pullReview', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(state.commits).toHaveLength(1);
-    expect(state.log.filter((entry) => entry === 'forge:replyNote')).toHaveLength(2);
+    expect(state.log.filter((entry) => entry === 'forge:replyNote')).toHaveLength(1);
+    expect(state.log.filter((entry) => entry === 'forge:replyNotes')).toHaveLength(1);
   });
 
   test('the discussion ends the run declined past its limit, with nothing pushed', async () => {
@@ -956,6 +957,21 @@ describe('pullReview', () => {
     ).toBe(
       `I applied F1 in ${made.slice(0, 7)}. F2 is still open. Reply \`Apply F2\` to apply it, or \`Skip\` to leave it open.`,
     );
+  });
+
+  test('replies in the threads of every note a round applied with one call, so the forge can post them as one review', async () => {
+    const state = world();
+    reviewing(state, [onHunk, onLine(12)]);
+    state.answers.push(byAuthor('apply_all'));
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'forge:replyNotes')).toHaveLength(1);
+    expect(state.log).not.toContain('forge:replyNote');
+    expect(state.noteReplies.map(({ note, body }) => [note, body])).toEqual([
+      ['1', `Applied in ${made.slice(0, 7)}.`],
+      ['2', `Applied in ${made.slice(0, 7)}.`],
+    ]);
   });
 
   test('an Apply under another note written during the fix is applied in a second round, pushed onto the commit Edgar pushed', async () => {

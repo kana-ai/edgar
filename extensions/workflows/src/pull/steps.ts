@@ -7,6 +7,7 @@ import {
   type CallFailure,
   type FeedComment,
   type Forge,
+  type NoteReplies,
   type NoticePull,
   type Problem,
   type PullRequest,
@@ -627,7 +628,26 @@ export async function fixesFound(
 }
 
 /**
- * Replies "Applied in" with the round's commit in the thread of each note the round applied, once per finding; a finding with no note, a note someone deleted, a push that changed nothing, and a forge that cannot reply in a thread get none.
+ * Builds the "Applied in" reply with the round's commit for each note the round applied, once per finding; a finding with no note, and a push that changed nothing, get none.
+ * @param context The step's context.
+ * @param review The posted review.
+ * @returns The replies, without their repository and pull request.
+ */
+function appliedReplies(context: StepContext, review: Posted['review']): NoteReplies['replies'] {
+  const { done = [], chosen = [], findings } = review;
+  return findings.flatMap((finding) => {
+    const commit = done.find((each) => each.id === finding.id)?.commit;
+    if (finding.note === undefined || commit === undefined || !chosen.includes(finding.id))
+      return [];
+    const operation = operationId(`${context.runId}:note:${finding.id}:applied`, 0);
+    return [
+      { note: finding.note, body: `Applied in ${commit.slice(0, 7)}.`, operationId: operation },
+    ];
+  });
+}
+
+/**
+ * Replies "Applied in" with the round's commit in the thread of each note the round applied, as one review where the forge can, which also resolves those threads, else one reply each; a note someone deleted, and a forge that cannot reply in a thread, get none.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The posted state.
@@ -640,25 +660,20 @@ export async function threaded(
   state: Posted,
   signal: AbortSignal,
 ): Promise<Result<Posted, CallFailure>> {
-  const { done = [], chosen = [], findings } = state.review;
   const forge = forgeOf(ports, state.project.mount);
   if (!forge.ok) return forge;
-  const reply = forge.value.replyNote;
-  if (reply === undefined) return ok(state);
-  for (const finding of findings) {
-    const commit = done.find((each) => each.id === finding.id)?.commit;
-    if (finding.note === undefined || commit === undefined || !chosen.includes(finding.id))
-      continue;
-    const sent = await reply(
-      {
-        repository: state.project.repository,
-        pull: state.pull.number,
-        note: finding.note,
-        body: `Applied in ${commit.slice(0, 7)}.`,
-        operationId: operationId(`${context.runId}:note:${finding.id}:applied`, 0),
-      },
-      signal,
-    );
+  const replies = appliedReplies(context, state.review);
+  const { repository } = state.project;
+  const pull = state.pull.number;
+  const { replyNotes, replyNote } = forge.value;
+  if (replies.length === 0) return ok(state);
+  if (replyNotes !== undefined) {
+    const sent = await replyNotes({ repository, pull, replies }, signal);
+    return !sent.ok && sent.error.kind !== 'not_found' ? sent : ok(state);
+  }
+  if (replyNote === undefined) return ok(state);
+  for (const reply of replies) {
+    const sent = await replyNote({ ...reply, repository, pull }, signal);
     if (!sent.ok && sent.error.kind !== 'not_found') return sent;
   }
   return ok(state);

@@ -418,6 +418,15 @@ function forge(state: World): Forge {
       }));
       return ok({ id: 'r1', url: `${pullUrl}#review-1`, notes });
     },
+    replyNotes: async (batch) => {
+      state.log.push('forge:replyNotes');
+      if (!state.noteReply.ok) return state.noteReply;
+      const { repository, pull } = batch;
+      for (const reply of batch.replies)
+        if (!state.noteReplies.some((entry) => entry.operationId === reply.operationId))
+          state.noteReplies.push({ ...reply, repository, pull });
+      return ok(undefined);
+    },
     replyNote: async (reply) => {
       state.log.push('forge:replyNote');
       if (!state.noteReply.ok) return state.noteReply;

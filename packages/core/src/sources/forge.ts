@@ -118,6 +118,16 @@ export interface NoteReply {
   readonly operationId: string;
 }
 
+/** Replies Edgar posts in the threads of several review notes of one pull request, each once per its own operation id; the threads they close are marked resolved. */
+export interface NoteReplies {
+  /** The repository the pull request goes into. */
+  readonly repository: RepositoryName;
+  /** The pull request's number. */
+  readonly pull: number;
+  /** Each reply, with the note whose thread it goes into and its operation id. */
+  readonly replies: readonly Omit<NoteReply, 'repository' | 'pull'>[];
+}
+
 /** A check's verdict; a check with no conclusion yet is pending, and one the forge could not report is unavailable, never passed. */
 export type CheckVerdict = 'passed' | 'failed' | 'pending' | 'unavailable';
 
@@ -236,6 +246,11 @@ export interface Forge {
     reply: NoteReply,
     signal: AbortSignal,
   ) => Promise<Result<{ readonly id: string; readonly url: string }, ProviderError>>;
+  /** Replies in the threads of several review notes once per operation id each, as one review where the forge can, and marks each of those threads resolved; a note the forge no longer has gets none. Optional, since not every forge threads notes; without it each reply goes through `replyNote`. */
+  readonly replyNotes?: (
+    batch: NoteReplies,
+    signal: AbortSignal,
+  ) => Promise<Result<void, ProviderError>>;
   /** Marks a draft ready for review; a pull request already ready is success. */
   readonly ready: (
     repository: RepositoryName,

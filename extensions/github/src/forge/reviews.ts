@@ -79,7 +79,7 @@ async function everyPage<T>(
  * @param note The note or the reply.
  * @returns The text.
  */
-function noteText(note: Pick<ReviewNote, 'body' | 'suggestion'>): string {
+export function noteText(note: Pick<ReviewNote, 'body' | 'suggestion'>): string {
   if (note.suggestion === undefined) return note.body;
   const longest = (note.suggestion.match(/`+/g) ?? []).reduce(
     (most, run) => Math.max(most, run.length),

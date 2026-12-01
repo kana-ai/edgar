@@ -129,6 +129,7 @@ export {
   type CommitRequest,
   type DraftRequest,
   type Forge,
+  type NoteReplies,
   type NoteReply,
   type PostedReview,
   type PullRequest,
