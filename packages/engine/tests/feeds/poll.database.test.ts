@@ -1352,6 +1352,44 @@ describe('pollFeed on a sighting of a fixed card', () => {
     expect(await owedTo(id)).toEqual([]);
   });
 
+  test('keeps what a sighting says on its stored item, and leaves out what is not well formed', async () => {
+    const project = await oneFeed();
+    const [good, bad] = [`s-${crypto.randomUUID()}`, `s-${crypto.randomUUID()}`];
+    const seen = { seenAt: '2026-06-01T00:10:00.000Z', fingerprint: 'kind-a' };
+    const source = feeder([
+      ok(
+        page(
+          [
+            card(good, { ...seen, firstSeenAt: '2026-06-01T00:00:00.000Z', seenCount: 3 }),
+            card(bad, { firstSeenAt: 'yesterday', seenCount: 0.5 }),
+          ],
+          'p-1',
+        ),
+      ),
+    ]);
+    expect(await pollFeed(database(), options(source.feeder))).toMatchObject(ok({ stored: 2 }));
+    const rows = await database()
+      .selectFrom('feed_items')
+      .innerJoin('feeds', 'feeds.id', 'feed_items.feed_id')
+      .select(['upstream_id', 'fingerprint', 'seen_count', 'first_seen_at', 'last_seen_at'])
+      .where('feeds.project_id', '=', project)
+      .execute();
+    expect(rows.find((row) => row.upstream_id === good)).toEqual({
+      upstream_id: good,
+      fingerprint: 'kind-a',
+      seen_count: 3,
+      first_seen_at: new Date('2026-06-01T00:00:00.000Z'),
+      last_seen_at: new Date('2026-06-01T00:10:00.000Z'),
+    });
+    expect(rows.find((row) => row.upstream_id === bad)).toEqual({
+      upstream_id: bad,
+      fingerprint: null,
+      seen_count: null,
+      first_seen_at: null,
+      last_seen_at: null,
+    });
+  });
+
   test('links a sighting to its run as before when the project names no releases, and asks nothing', async () => {
     const project = await oneFeed();
     const id = `s-${crypto.randomUUID()}`;

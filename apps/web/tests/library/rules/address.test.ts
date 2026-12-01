@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  errorsAddressOf,
+  errorsHref,
   feederHref,
   firstOf,
   firstPage,
@@ -116,6 +118,30 @@ describe('pagingOf and usageHref', () => {
       '/integrations/feeders/uptimerobot?project=acme',
       '/integrations/feeders/log%20source?project=billing&page=2&size=20',
     ]);
+  });
+});
+
+describe('errorsAddressOf and errorsHref', () => {
+  test('keeps the log feeder, the project and only the page and size that differ from the first', () => {
+    expect([
+      errorsHref({ page: 1, size: 10 }),
+      errorsHref({ page: 2, size: 20, source: 'docker', project: 'acme' }),
+    ]).toEqual(['/errors', '/errors?source=docker&project=acme&page=2&size=20']);
+  });
+
+  test('reads the address back, dropping a log feeder or project the errors route refuses', () => {
+    expect(errorsAddressOf({ source: 'docker', project: 'acme', page: '2', size: '20' })).toEqual({
+      page: 2,
+      size: 20,
+      source: 'docker',
+      project: 'acme',
+    });
+    expect(errorsAddressOf({ source: 'Not A Mount!', project: '../etc' })).toEqual({
+      page: 1,
+      size: 10,
+      source: undefined,
+      project: undefined,
+    });
   });
 });
 

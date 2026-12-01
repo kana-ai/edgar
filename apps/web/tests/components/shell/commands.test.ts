@@ -3,13 +3,13 @@ import { PlayListIcon } from '@edgar/ui/icon';
 import { commandGroupsOf } from '#web/components/shell/commands';
 import { runId } from '#tests/fixtures/runs';
 
-const pages = ['/', '/runs', '/chat', '/agents', '/integrations', '/usage', '/settings'];
+const pages = ['/', '/runs', '/errors', '/chat', '/agents', '/integrations', '/usage', '/settings'];
 
 describe('commandGroupsOf', () => {
-  test('leaves Agents, Integrations and Usage out for a person who may not see costs', () => {
+  test('leaves Errors, Agents, Integrations and Usage out for a person who may not see costs', () => {
     const [goTo] = commandGroupsOf([], false);
     expect(goTo?.items.map((item) => item.id)).toEqual(
-      pages.filter((page) => !['/usage', '/agents', '/integrations'].includes(page)),
+      pages.filter((page) => !['/errors', '/usage', '/agents', '/integrations'].includes(page)),
     );
   });
 
@@ -22,9 +22,9 @@ describe('commandGroupsOf', () => {
     };
     const [goTo] = commandGroupsOf([], true, [releases]);
     expect(goTo?.items.map((item) => item.id)).toEqual([
-      ...pages.slice(0, 5),
+      ...pages.slice(0, 6),
       '/x/kana/releases',
-      ...pages.slice(5),
+      ...pages.slice(6),
     ]);
   });
 
@@ -35,6 +35,7 @@ describe('commandGroupsOf', () => {
     expect(groups[0]?.items.map((item) => item.label)).toEqual([
       'Home',
       'Runs',
+      'Errors',
       'Chat',
       'Agents',
       'Integrations',
@@ -65,7 +66,13 @@ describe('commandGroupsOf', () => {
   test('names a run with no card by its source and a revision by its number, never by its id', () => {
     const groups = commandGroupsOf(
       [
-        { runId, ticket: '', source: 'google-cloud-logging', title: 'Errors in checkout' },
+        {
+          runId,
+          ticket: '',
+          source: 'google-cloud-logging',
+          sourceName: 'Cloud Logging',
+          title: 'Errors in checkout',
+        },
         {
           runId,
           ticket: 'OCT-12',

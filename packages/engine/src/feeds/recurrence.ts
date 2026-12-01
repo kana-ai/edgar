@@ -120,6 +120,36 @@ export function seenOf(
   };
 }
 
+/** The most a stored sighting counts, as the database keeps it. */
+const countLimit = 2_147_483_647;
+
+/**
+ * What a sighting keeps on its stored item: its fingerprint, how many times it was seen, and when first and last, each left out when not well formed.
+ * @param item The item.
+ * @returns The item's sighting columns, all null when it is no sighting.
+ */
+export function sightingOf(
+  item: Pick<
+    FeedItem,
+    'seenAt' | 'firstSeenAt' | 'seenCount' | 'seenCommit' | 'environment' | 'fingerprint'
+  >,
+): {
+  readonly fingerprint: string | null;
+  readonly seen_count: number | null;
+  readonly first_seen_at: Date | null;
+  readonly last_seen_at: Date | null;
+} {
+  const seen = seenOf(item);
+  const first = seenTime.safeParse(item.firstSeenAt);
+  const count = item.seenCount ?? 0;
+  return {
+    fingerprint: seen.fingerprint ?? null,
+    seen_count: Number.isSafeInteger(count) && count >= 1 && count <= countLimit ? count : null,
+    first_seen_at: first.success ? new Date(first.data) : null,
+    last_seen_at: seen.seenAt === undefined ? null : new Date(seen.seenAt),
+  };
+}
+
 /**
  * Spends one question of the page, when any are left.
  * @param asking The page's questions.

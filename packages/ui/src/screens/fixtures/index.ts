@@ -11,3 +11,4 @@ export * from './chat';
 export * from './settings';
 export * from './usage';
 export * from './agents';
+export * from './errors';

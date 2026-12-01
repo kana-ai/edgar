@@ -12,6 +12,7 @@ const windowMinutes = 60;
 /** Google Cloud Logging: the log entries of one project, read with a service account key, as evidence and as incidents. */
 export const googleCloudLogging = defineExtension({
   name: 'google-cloud-logging',
+  title: 'Cloud Logging',
   version: '0.1.0',
   options: z.strictObject({
     projectId: z.string().regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/, 'use a Google Cloud project id'),

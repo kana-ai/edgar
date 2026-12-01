@@ -162,9 +162,13 @@ export interface FeedItems {
   author_id: string;
   body: string;
   feed_id: string;
+  fingerprint: string | null;
+  first_seen_at: Timestamp | null;
   id: Generated<string>;
+  last_seen_at: Timestamp | null;
   received_at: Generated<Timestamp>;
   run_id: string | null;
+  seen_count: number | null;
   state: string | null;
   title: string;
   trust: string;

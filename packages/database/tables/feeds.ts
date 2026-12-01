@@ -37,7 +37,7 @@ export interface CursorsTable {
   readonly last_failure: Json | null;
 }
 
-/** The `feed_items` table: each version of an upstream item stored once, with its untrusted text, its state and whether it was assigned to Edgar; versions stored before migration 0031 keep no state or assignment. */
+/** The `feed_items` table: each version of an upstream item stored once, with its untrusted text, its state and whether it was assigned to Edgar; versions stored before migration 0031 keep no state or assignment, and a sighting of a problem, such as a log incident, keeps its fingerprint, how many times it was seen and when first and last, from migration 0053. */
 export interface FeedItemsTable {
   readonly id: Generated<string>;
   readonly feed_id: string;
@@ -51,6 +51,10 @@ export interface FeedItemsTable {
   readonly received_at: Generated<Date>;
   readonly state: (typeof feedItemStates)[number] | null;
   readonly assigned_to_edgar: boolean | null;
+  readonly fingerprint: string | null;
+  readonly seen_count: number | null;
+  readonly first_seen_at: Date | null;
+  readonly last_seen_at: Date | null;
 }
 
 /** The `decisions` table: a person's delivered word that closed a finding upstream, per mount and stable key. */

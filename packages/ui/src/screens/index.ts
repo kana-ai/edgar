@@ -2,6 +2,7 @@ export * from './figures/index';
 export * from './frame/index';
 export * from './home/index';
 export * from './runs/index';
+export * from './errors/index';
 export * from './summary/index';
 export * from './run/index';
 export * from './decide/index';

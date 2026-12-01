@@ -32,6 +32,7 @@ describe('mentionsOf and aboutOf', () => {
       runId: other,
       ticket: '',
       source: 'google-cloud-logging',
+      sourceName: 'Cloud Logging',
       title: 'Nightly window',
       state: 'failed',
       project: 'api',

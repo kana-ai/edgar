@@ -13,6 +13,7 @@ export {
 /** Claude Agent SDK: agent sessions driven in process, with the same guard as Claude Code. */
 export const claudeSdk = defineExtension({
   name: 'claude-sdk',
+  title: 'Claude SDK',
   version: '0.1.0',
   options: z.strictObject({}).default({}),
   environment: claudeVariables,

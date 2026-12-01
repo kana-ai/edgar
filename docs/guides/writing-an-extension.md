@@ -12,6 +12,7 @@ import { z } from 'zod';
 
 export const statusPage = defineExtension({
   name: 'status-page',
+  title: 'Status Page',
   version: '0.1.0',
   options: z.strictObject({ path: z.string().default('/api/incidents.json') }).prefault({}),
   environment: z.object({}),

@@ -1,11 +1,11 @@
-import { declinedRun, type OutputOf, type RunOutcome, type RunState } from '@edgar/contracts';
+import type { OutputOf, RunState } from '@edgar/contracts';
 import { err, ok, problem } from '@edgar/core';
 import { read, type Database, type JsonValue } from '@edgar/database';
-import { pullSignal } from '@edgar/engine';
 import { sql } from 'kysely';
 import { errors } from '../error';
 import type { Handler, HandlerContext } from '../http/pipeline';
-import { failureCodeOf } from './format';
+import { createErrors } from './errors';
+import { itemOutcome } from './format';
 import { canSee } from './projects';
 
 /** What the feeder handlers need: the database. */
@@ -206,17 +206,6 @@ async function visibleProjects(
 }
 
 /**
- * Says what an item's run came to when its state does not say it all: a card EDGAR declined, or a pull request that waits on a person.
- * @param row The item's row with its run's state, failure and signal.
- * @param status The run's state.
- * @returns The outcome, or null.
- */
-function itemOutcome(row: ItemRow, status: RunState): RunOutcome | null {
-  if (declinedRun(status, failureCodeOf(row.failure).failureCode)) return 'declined';
-  return status === 'waiting' && row.wait_signal === pullSignal ? 'review' : null;
-}
-
-/**
  * Shapes one item for the API.
  * @param row The item's row.
  * @returns The route's item.
@@ -260,13 +249,18 @@ function createFeederItems(dependencies: FeederDependencies): Handler<'feederIte
 }
 
 /**
- * Builds the handlers that read a feeder mount and what it brought in.
+ * Builds the handlers that read a feeder mount and what it brought in, and the errors log feeders brought in.
  * @param dependencies The database.
  * @returns The two handlers.
  */
 export function feederHandlers(dependencies: FeederDependencies): {
   readonly feeder: Handler<'feeder'>;
   readonly feederItems: Handler<'feederItems'>;
+  readonly errors: Handler<'errors'>;
 } {
-  return { feeder: createFeeder(dependencies), feederItems: createFeederItems(dependencies) };
+  return {
+    feeder: createFeeder(dependencies),
+    feederItems: createFeederItems(dependencies),
+    errors: createErrors(dependencies),
+  };
 }

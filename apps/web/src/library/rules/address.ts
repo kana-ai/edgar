@@ -1,4 +1,4 @@
-import { RunsQuery } from '@edgar/contracts';
+import { ErrorsQuery, RunsQuery } from '@edgar/contracts';
 import type { FilterKey, HomeFilter, HomeMore, RunsTab } from '@edgar/ui/screens';
 import type { z } from 'zod';
 import { stageKeys, tabOf, windowKeys, type RunStage, type RunWindow } from './runs';
@@ -191,6 +191,42 @@ export function feederHref(mount: string, project: string, paging: Paging): stri
   if (paging.page !== firstPage.page) query.set('page', String(paging.page));
   if (paging.size !== firstPage.size) query.set('size', String(paging.size));
   return `/integrations/feeders/${encodeURIComponent(mount)}?${query.toString()}`;
+}
+
+/** What the Errors address holds: the log feeder and project kept, and the page. */
+export type ErrorsAddress = Paging & {
+  readonly source?: string | undefined;
+  readonly project?: string | undefined;
+};
+
+/**
+ * Reads the Errors address from the page's query; a log feeder or project the errors route would refuse is dropped.
+ * @param query The query as Next hands it over.
+ * @returns The filters and the page.
+ */
+export function errorsAddressOf(
+  query: Readonly<Record<string, string | readonly string[] | undefined>>,
+): ErrorsAddress {
+  return {
+    ...pagingOf(query),
+    source: checked(ErrorsQuery.shape.source, firstOf(query['source'])),
+    project: checked(ErrorsQuery.shape.project, firstOf(query['project'])),
+  };
+}
+
+/**
+ * Builds the Errors address; unset filters, the first page and the default size stay out of it.
+ * @param address The filters and the page.
+ * @returns The path with its query.
+ */
+export function errorsHref(address: ErrorsAddress): string {
+  const query = new URLSearchParams();
+  if (address.source !== undefined) query.set('source', address.source);
+  if (address.project !== undefined) query.set('project', address.project);
+  if (address.page !== firstPage.page) query.set('page', String(address.page));
+  if (address.size !== firstPage.size) query.set('size', String(address.size));
+  const text = query.toString();
+  return text === '' ? '/errors' : `/errors?${text}`;
 }
 
 /** What the Home address holds: the project shown, and the run whose panel is open. */

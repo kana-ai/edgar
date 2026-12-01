@@ -108,6 +108,16 @@ describe('openedText', () => {
       'I opened a pull request for this: link.',
     );
   });
+
+  test('points to the images of the change at the top of the pull request when the run kept some', () => {
+    expect(openedText('link', 'passed', 'expected', undefined, 2)).toBe(
+      'I opened a pull request for this: link. My checks passed; CI is running. It shows 2 images of the change at the top. It needs a review and a merge.',
+    );
+    expect(openedText('link', 'passed', 'expected', undefined, 1)).toContain(
+      'It shows 1 image of the change at the top.',
+    );
+    expect(openedText('link', 'passed', 'expected', undefined, 0)).not.toContain('image');
+  });
 });
 
 describe('the brief a chat channel shows', () => {

@@ -1,4 +1,6 @@
-import type { RunListItem } from '@edgar/contracts';
+import { declinedRun, type RunListItem, type RunOutcome, type RunState } from '@edgar/contracts';
+import type { ExtensionMount } from '@edgar/core';
+import { pullSignal } from '@edgar/engine';
 import type { JsonValue } from '@edgar/database';
 import { sql } from 'kysely';
 import type { StepBrief } from './record';
@@ -29,6 +31,46 @@ export function startOf(
   return {
     source: sourcePattern.exec(triggerKey)?.[1] ?? '',
     ...(first === undefined ? {} : { origin: first }),
+  };
+}
+
+/** What people call each mounted extension, by the extension's name; one that declares no title is left out. */
+export type Titles = ReadonlyMap<string, string>;
+
+/** What a handler that names a run's source needs: the titles of the mounted extensions. */
+export interface NamingDependencies {
+  readonly titles: Titles;
+}
+
+/**
+ * Collects the titles the mounted extensions declare.
+ * @param mounts The mounts edgard started with.
+ * @returns Each title by its extension's name.
+ */
+export function titlesOf(mounts: readonly ExtensionMount[]): Titles {
+  return new Map(
+    mounts.flatMap(({ definition }): [string, string][] =>
+      definition.title === undefined ? [] : [[definition.name, definition.title]],
+    ),
+  );
+}
+
+/**
+ * Adds the names people know a run's source and origin by, when the extension behind them declares a title, so no screen keeps its own list of products.
+ * @param start The run's source and, for a retry, its origin.
+ * @param titles The titles of the mounted extensions.
+ * @returns The run with `sourceName` and `originName` where a title is known.
+ */
+export function named<Start extends Pick<RunListItem, 'source' | 'origin'>>(
+  start: Start,
+  titles: Titles,
+): Start & Pick<RunListItem, 'sourceName' | 'originName'> {
+  const sourceName = titles.get(start.source);
+  const originName = start.origin === undefined ? undefined : titles.get(start.origin);
+  return {
+    ...start,
+    ...(sourceName === undefined ? {} : { sourceName }),
+    ...(originName === undefined ? {} : { originName }),
   };
 }
 
@@ -85,4 +127,18 @@ export function failureCodeOf(failure: JsonValue | null): { readonly failureCode
  */
 export function currentStep<Step extends StepBrief>(steps: readonly Step[]): Step | undefined {
   return steps.find((step) => step.status !== 'succeeded') ?? steps.at(-1);
+}
+
+/**
+ * Says what an item's run came to when its state does not say it all: a card EDGAR declined, or a pull request that waits on a person.
+ * @param row The item's row with its run's state, failure and signal.
+ * @param status The run's state.
+ * @returns The outcome, or null.
+ */
+export function itemOutcome(
+  row: { readonly failure: JsonValue | null; readonly wait_signal: string | null },
+  status: RunState,
+): RunOutcome | null {
+  if (declinedRun(status, failureCodeOf(row.failure).failureCode)) return 'declined';
+  return status === 'waiting' && row.wait_signal === pullSignal ? 'review' : null;
 }
