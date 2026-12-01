@@ -4,8 +4,6 @@ import type { Meta, StoryObj } from '#storybook/index';
 import { createToastStore, type ToastInput, Toaster } from '#ui/feedback/index';
 import type { ConfigChange } from '#ui/screens/config-edit/index';
 import {
-  CHANNEL_MINE,
-  CHANNEL_ROLLED_BACK,
   HOURS_CHANGE,
   HOURS_EFFECT,
   HOURS_SAVED,
@@ -29,6 +27,8 @@ import {
   SETTINGS_WORKSPACE_KEYS_FAILED,
   SETTINGS_WORKSPACE_KEYS_UNSET,
   settingsChange,
+  EVERY_MINE,
+  QUIET_ROLLED_BACK,
   storyNav,
 } from '#ui/screens/fixtures/index';
 import type { ConfirmationOutcome } from '#ui/surfaces/index';
@@ -440,7 +440,7 @@ export const Refused: Story = {
 
 export const DoctorFailed: Story = {
   name: 'Doctor failed after writing',
-  args: { page: 'reminders', change: CHANNEL_ROLLED_BACK },
+  args: { page: 'reminders', change: QUIET_ROLLED_BACK },
   play: async ({ args, canvasElement }) => {
     const panel = await panelOf(canvasElement);
     await expect(panel.getByText('The old file is back.')).toBeVisible();
@@ -452,7 +452,7 @@ export const DoctorFailed: Story = {
 export const ChangedOnDisk: Story = {
   name: 'Changed on disk meanwhile',
   globals: { colorScheme: 'dark' },
-  args: { page: 'reminders', change: CHANNEL_MINE, conflict: SETTINGS_CONFLICT },
+  args: { page: 'reminders', change: EVERY_MINE, conflict: SETTINGS_CONFLICT },
   play: async ({ args, canvasElement }) => {
     const dialog = await dialogOf(canvasElement);
     await expect(dialog.getByText('On disk now')).toBeVisible();
@@ -476,12 +476,37 @@ export const EditingFile: Story = {
 };
 
 export const Reminders: Story = {
+  name: 'Reminders, as the workspace has them',
+  args: { page: 'reminders' },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('switch', { name: 'Remind people' })).toBeChecked();
+    await expect(canvas.getByRole('combobox', { name: 'First reminder after' })).toHaveTextContent(
+      '1 hour',
+    );
+    await expect(canvas.getByRole('combobox', { name: 'Then every' })).toHaveTextContent('4 hours');
+    await expect(canvas.getByRole('combobox', { name: 'Quiet hours' })).toHaveTextContent(
+      '20:00 to 08:00',
+    );
+    await expect(canvas.getByText('reminders.first_after')).toBeVisible();
+    await expect(
+      canvas.getByText(/No reminders between these times, in Europe\/Berlin · UTC\+1\./),
+    ).toBeVisible();
+  },
+};
+
+export const RemindersSave: Story = {
+  name: 'Reminders, save a new interval',
   globals: { colorScheme: 'dark' },
   args: { page: 'reminders' },
   play: async ({ args, canvasElement }) => {
-    await userEvent.click(within(canvasElement).getByRole('switch', { name: 'Email reminders' }));
-    await expect(args.onEdit).toHaveBeenCalledWith('reminders.email', 'false');
-    await panelOf(canvasElement);
+    await userEvent.click(within(canvasElement).getByRole('combobox', { name: 'Then every' }));
+    await userEvent.click(await body(canvasElement).findByRole('option', { name: '2 hours' }));
+    await expect(args.onEdit).toHaveBeenLastCalledWith('reminders.every', '2h');
+    const panel = await panelOf(canvasElement);
+    await expect(panel.getByText('edgar config set reminders.every "2h"')).toBeVisible();
+    await userEvent.click(panel.getByRole('button', { name: /Save/ }));
+    await expect(args.onSave).toHaveBeenCalledTimes(1);
   },
 };
 

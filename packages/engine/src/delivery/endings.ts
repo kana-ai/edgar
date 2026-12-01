@@ -1,8 +1,10 @@
 import type { QuestionUpdate, RunId, Slot } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
+import { sql } from 'kysely';
 import { z } from 'zod';
 import { enqueueHealth, enqueueNotice, followThread, postedQuestion, type RunPage } from './notify';
 import { owe } from './owe';
+import { tellRequesterEnded } from './requester';
 import { trackerCard } from '../feeds/mirror';
 
 /** How a run's thread hears it ended. */
@@ -112,8 +114,30 @@ const RunFailure = z.object({
   retry: z.string().nullable().optional(),
 });
 
-/** The part of a run's input that names its card's short key. */
-const RunKey = z.object({ item: z.object({ key: z.string().optional() }) });
+/** The most runs a retry chain is followed up, so a broken chain never loops. */
+const retryDepth = 20;
+
+/**
+ * Reads a run's card key from the first run of its retry chain, since a retry from a later stage starts from that stage's own state, not the card the chain began with.
+ * @param open The transaction.
+ * @param run The run, a retry or not.
+ * @returns The card's short key, or undefined when the first run's card has none.
+ */
+async function keyOf(open: DatabaseTransaction, run: RunId): Promise<string | undefined> {
+  const found = await sql<{ readonly key: string | null }>`
+    WITH RECURSIVE chain(id, retry_of, depth) AS (
+      SELECT id, retry_of, 0 FROM runs WHERE id = ${run}
+      UNION ALL
+      SELECT runs.id, runs.retry_of, chain.depth + 1
+      FROM runs JOIN chain ON runs.id = chain.retry_of
+      WHERE chain.depth < ${retryDepth}
+    )
+    SELECT runs.input->'item'->>'key' AS key
+    FROM chain JOIN runs ON runs.id = chain.id
+    ORDER BY chain.depth DESC
+    LIMIT 1`.execute(open);
+  return found.rows[0]?.key ?? undefined;
+}
 
 /**
  * Reads where a run stopped: its last step that did not finish, the cause and retry state of the run's failure, and its card's key and title.
@@ -124,7 +148,7 @@ const RunKey = z.object({ item: z.object({ key: z.string().optional() }) });
 async function stoppedOf(open: DatabaseTransaction, run: RunId): Promise<Stopped> {
   const row = await open
     .selectFrom('runs')
-    .select(['failure', 'input', 'title'])
+    .select(['failure', 'title'])
     .where('id', '=', run)
     .executeTakeFirst();
   const step = await open
@@ -136,12 +160,11 @@ async function stoppedOf(open: DatabaseTransaction, run: RunId): Promise<Stopped
     .orderBy('iteration', 'desc')
     .executeTakeFirst();
   const failure = RunFailure.safeParse(row?.failure);
-  const input = RunKey.safeParse(row?.input);
   return {
     step: step?.name,
     cause: failure.success ? (failure.data.message ?? undefined) : undefined,
     temporary: failure.success && failure.data.retry === 'temporary',
-    key: input.success ? input.data.item.key : undefined,
+    key: await keyOf(open, run),
     title: row?.title.trim() ?? '',
   };
 }
@@ -323,15 +346,17 @@ export async function tellEnded(
   const url = page(run);
   await tellCard(open, run, url === undefined ? text : `${text}\n\n[${said.link}](${url})`);
   await tellPeople(open, run, said, stopped);
+  await tellRequesterEnded(open, run, 'failed');
   if (ending === 'budget') await tellBudget(open, run);
 }
 
 /**
- * Tells a cancelled run's latest thread, once, that it was cancelled, in the transaction that cancels it; a run that never posted a thread is told nothing, and its card is told by whoever cancelled it.
+ * Tells a cancelled run's latest thread, once, that it was cancelled, in the transaction that cancels it, and the person who started it, unless they cancelled it; a run that never posted a thread is told nothing there, and its card is told by whoever cancelled it.
  * @param open The transaction that cancels the run.
  * @param run The run.
  * @returns Once the update is queued or skipped.
  */
 export async function tellCancelled(open: DatabaseTransaction, run: RunId): Promise<void> {
   await followThread(open, run, `${run}:ended`, { kind: 'ended', outcome: 'cancelled' });
+  await tellRequesterEnded(open, run, 'cancelled');
 }

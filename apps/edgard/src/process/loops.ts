@@ -25,6 +25,7 @@ import type { DiskFloor } from './disk';
 import type { Logger } from './logger';
 import { repliesWarning, startReplies, type ReplyState } from './replies';
 import { sweepBounds, sweepLoop, sweepSlots } from './sweep';
+import { watchReminders, type ReminderPlan } from './reminders';
 import { windowLoop } from './windows';
 import type { DaemonEngine, EngineContext } from './context';
 import { announce, startedText, startHeartbeat, stopText } from './heartbeat';
@@ -166,6 +167,24 @@ function spendLoop(
 }
 
 /**
+ * Reminds the people waiting runs wait on once a minute, when `[reminders]` turns reminders on.
+ * @param database The worker's database.
+ * @param plan The reminder plan, undefined when reminders are off.
+ * @param signal Stops the watch.
+ * @param logger Where the passes are logged.
+ * @returns The watch, done once stopped.
+ */
+function reminderLoop(
+  database: Database,
+  plan: ReminderPlan | undefined,
+  signal: AbortSignal,
+  logger: Logger,
+): Promise<void> {
+  if (plan === undefined) return Promise.resolve();
+  return watchLoop('reminder', () => watchReminders(database, plan, new Date()), signal, logger);
+}
+
+/**
  * Runs the mounts' schedules each minute, when any mount has one; each run is logged by the pass, and the loop logs how many ran and failed.
  * @param database The worker's database.
  * @param schedules The schedules by mount id.
@@ -231,6 +250,7 @@ export async function run(
     sweepOf(root, database, context, options, signal),
     windowLoop(database, options.projects, { ...feeds, ...sources }, logger),
     spendLoop(database, options.spend, signal, logger),
+    reminderLoop(database, options.reminders, signal, logger),
     scheduleLoop(database, sources.schedules, signal, logger),
     digestLoop(database, context.timeZone ?? 'UTC', signal, logger),
   ];

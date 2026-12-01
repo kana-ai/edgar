@@ -15,7 +15,7 @@ import { sql } from 'kysely';
 import { z } from 'zod';
 import { deliveryRetryPolicy } from '../budget/budget';
 import { errors } from '../error';
-import { failureJson } from '../store/guard';
+import { failureJson } from '../store/failure';
 import {
   deliveryLeaseEnd,
   finishSettle,

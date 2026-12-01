@@ -91,7 +91,7 @@ function knobLines(
 }
 
 /**
- * Writes the root `edgar.toml`: every run limit, with the preset's values over the defaults, the access, workers, routing, checks and agents sections the preset sets, and its workflow knobs, or card.to-pr's commented out.
+ * Writes the root `edgar.toml`: every run limit, with the preset's values over the defaults, the access, workers, reminders, routing, checks and agents sections the preset sets, and its workflow knobs, or card.to-pr's commented out.
  * @param preset The preset.
  * @returns The file's text.
  */
@@ -108,6 +108,7 @@ function rootToml(preset: Preset): string {
     ...sectionOf('limits', preset.limits ?? DEFAULT_LIMITS),
     ...accessLines(preset.access),
     ...(preset.workers === undefined ? [] : sectionOf('workers', preset.workers)),
+    ...(preset.reminders === undefined ? [] : sectionOf('reminders', preset.reminders)),
     ...(preset.routing === undefined ? [] : sectionOf('routing', preset.routing)),
     ...(preset.checks === undefined ? [] : sectionOf('checks', preset.checks)),
     ...(preset.skills === undefined || preset.skills.length === 0

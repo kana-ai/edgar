@@ -130,7 +130,7 @@ export const SettingsPageView = ({
         />
       );
     case 'reminders':
-      return <RemindersSection data={data.reminders} general={data.general} editing={editing} />;
+      return <RemindersSection data={data.reminders} editing={editing} />;
     case 'pause':
       return (
         <PauseSection

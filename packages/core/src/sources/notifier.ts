@@ -60,6 +60,16 @@ export type QuestionUpdate =
       readonly brief?: string | undefined;
     };
 
+/** What a question's thread says when its run ended with nothing more to say, by how it ended, in the words earlier versions used. */
+export const endedSaid = {
+  closed: 'No longer needed. Now closed.',
+  cancelled: 'No longer needed. Now cancelled.',
+  duplicate: 'No longer needed. Now closed as duplicate.',
+  deleted: 'No longer needed. The card was deleted.',
+  failed: 'I stopped: the run hit a problem I could not get past.',
+  timed_out: 'I stopped: the run ran out of time.',
+} as const satisfies Record<Extract<QuestionUpdate, { readonly kind: 'ended' }>['outcome'], string>;
+
 /** The sentence a question ends with to say where to answer; a notifier that knows the run's page may link it there. */
 export const answerWhere = "Reply on the card, or answer in EDGAR's web app.";
 

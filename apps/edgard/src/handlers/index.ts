@@ -45,6 +45,7 @@ import {
   createMemoriesSearch,
   type MemoryDependencies,
 } from './memories';
+import { createInvitationCreate, createInvitationRevoke, createInvitations } from './invitations';
 import { createAccountLeave, createMemberRemove, createMemberRole } from './membership';
 import {
   createAccountNotifications,
@@ -135,18 +136,30 @@ function notificationHandlers(
 }
 
 /**
- * Builds the handlers of who is in the workspace: the members, their roles, and leaving.
+ * Builds the handlers of who is in the workspace: the members, their roles, leaving, and invitations.
  * @param dependencies The database and `[access]`.
  * @returns Those handlers, by route.
  */
 function memberHandlers(
   dependencies: HandlerDependencies,
-): Pick<Handlers, 'accountLeave' | 'members' | 'memberRole' | 'memberRemove'> {
+): Pick<
+  Handlers,
+  | 'accountLeave'
+  | 'members'
+  | 'memberRole'
+  | 'memberRemove'
+  | 'invitations'
+  | 'invitationCreate'
+  | 'invitationRevoke'
+> {
   return {
     accountLeave: createAccountLeave(dependencies),
     members: createMembers(dependencies),
     memberRole: createMemberRole(dependencies),
     memberRemove: createMemberRemove(dependencies),
+    invitations: createInvitations(dependencies),
+    invitationCreate: createInvitationCreate(dependencies),
+    invitationRevoke: createInvitationRevoke(dependencies),
   };
 }
 

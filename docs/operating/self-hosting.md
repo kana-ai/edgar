@@ -379,7 +379,7 @@ curl -s https://edgar.example.com/health
 
 ## 7. The web console
 
-The console in `apps/web` is optional. It reads `EDGAR_API_ORIGIN` (where `edgard serve` listens) and `EDGAR_TIME_ZONE`, and forwards only the IAP header to the API. Build and run it as a Next.js app under the service user, behind the same proxy.
+The console in `apps/web` is optional. It reads `EDGAR_API_ORIGIN` (where `edgard serve` listens) and `EDGAR_TIME_ZONE`, and forwards only the IAP header to the API. Give `edgard work` the same `EDGAR_TIME_ZONE`, since reminders keep their quiet hours in it. Build and run it as a Next.js app under the service user, behind the same proxy.
 
 Its sidebar holds Home, Runs, Releases and Chat, then Agents, Integrations, Usage and Settings. Under them, Projects lists the projects you can see; its heading shows or hides them, and the console remembers your choice. A long project list scrolls on its own, so your account stays at the foot of the sidebar. The account row opens a menu with Settings (⌘,), the appearance and Sign out. Releases shows a project's release notes: each commit seen running in an environment, with the cards it shipped, breaking changes first.
 
