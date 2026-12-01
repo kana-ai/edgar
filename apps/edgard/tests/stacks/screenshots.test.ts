@@ -25,6 +25,8 @@ interface World {
   readonly calls: string[];
   readonly reads: string[];
   exits: Record<string, number>;
+  failing: string | undefined;
+  signals: AbortSignal[];
   lease: { readonly project: string; readonly slot: number } | undefined;
   readable: boolean;
 }
@@ -34,15 +36,20 @@ function worldOf(): { readonly world: World; readonly context: ScreenshotContext
     calls: [],
     reads: [],
     exits: {},
+    failing: undefined,
+    signals: [],
     lease: { project: 'web', slot: 2 },
     readable: true,
   };
   const context: ScreenshotContext = {
     callMilliseconds: 60_000,
     effects: {
-      capture: async (argv) => {
+      capture: async (argv, _input, signal) => {
         world.calls.push(argv.slice(5).join(' '));
-        return { code: world.exits[argv[5] ?? ''] ?? 0, output: 'edgar-stack-run: no page\n' };
+        world.signals.push(signal);
+        const refused = world.failing !== undefined && argv[9] === world.failing;
+        const code = refused ? 64 : (world.exits[argv[5] ?? ''] ?? 0);
+        return { code, output: 'edgar-stack-run: no page\n' };
       },
     },
     held: async () => ok(world.lease),
@@ -92,6 +99,31 @@ describe('screenshotEvidence', () => {
       `${captureRoot}/${run}/settings-dark.png`,
     ]);
     expect(RunEvidence.safeParse(collected.ok ? collected.value : undefined).success).toBe(true);
+  });
+
+  test('keeps the screenshots it took when one fails, and names the one it could not take', async () => {
+    const { world, context } = worldOf();
+    world.failing = 'home';
+    const collected = await screenshotEvidence(new Map([['web', stack]]), context).collect(request);
+    expect(collected).toEqual(
+      ok({
+        section:
+          '### Screenshots\n\n![settings-dark](evidence:settings-dark.png)\n\n- home was not taken (`error_stack_helper_failed`).',
+        files: [{ name: 'settings-dark.png', contents: png }],
+      }),
+    );
+  });
+
+  test("stops the helper's calls when the step that asked for them is stopped", async () => {
+    const { world, context } = worldOf();
+    const stop = new AbortController();
+    await screenshotEvidence(new Map([['web', stack]]), context).collect({
+      ...request,
+      signal: stop.signal,
+    });
+    stop.abort();
+    expect(world.signals.length).toBe(3);
+    expect(world.signals.every((signal) => signal.aborted)).toBe(true);
   });
 
   test('runs the helper through sudo as the stack user', async () => {

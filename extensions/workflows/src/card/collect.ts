@@ -47,7 +47,7 @@ async function entryOf(
 
 /**
  * Asks every mounted evidence provider what it shows about the change, after the checks passed and before the branch: each one's files go to the run's folder and its section to the pull request body. A provider that fails, answers outside the contract, or whose files cannot be kept leaves a one-line note instead, and never stops the pull request.
- * shortcut: the providers run one after another within one short call, with no variables; give the step its own limit when a provider runs builds or a browser, and the slot's variables once a slot carries them.
+ * shortcut: the providers run one after another within the step's one call and get no variables; a provider that needs the slot's variables, as the stack screenshots do, builds them itself.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The vetted state.
