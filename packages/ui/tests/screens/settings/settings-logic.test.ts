@@ -115,6 +115,16 @@ describe('model keys', () => {
     expect(pageMeta(loaded({ ...SETTINGS, keys: [] }), 'keys')).toBe('0 keys');
     expect(pageMeta(loaded({ ...SETTINGS, keys: undefined }), 'keys')).toBe('');
   });
+
+  test('counts the changes the audit filters keep, one in the singular, and says nothing when they did not load', () => {
+    const audit = SETTINGS.audit;
+    if (audit === undefined) throw new Error('the fixture has no audit log');
+    expect([
+      pageMeta(loaded({ ...SETTINGS, audit: { ...audit, count: 1840 } }), 'audit'),
+      pageMeta(loaded({ ...SETTINGS, audit: { ...audit, count: 1 } }), 'audit'),
+      pageMeta(loaded({ ...SETTINGS, audit: undefined }), 'audit'),
+    ]).toEqual(['1,840 changes', '1 change', '']);
+  });
 });
 
 describe('pauseNote', () => {

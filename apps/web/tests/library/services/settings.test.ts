@@ -163,6 +163,7 @@ describe('pages', () => {
         'budgets',
         'pause',
         'files',
+        'audit',
       ],
       ['profile', 'preferences', 'notifications', 'keys'],
     ]);

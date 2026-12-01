@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { err, memberId, ok } from '@edgar/core';
 import { transaction } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
-import { auditPage, recordAudit } from '../../src/store/audit';
+import { auditCount, auditPage, recordAudit } from '../../src/store/audit';
 import { pauseWork, resumeWork } from '../../src/store/pause';
 
 const fresh = await freshDatabase();
@@ -30,10 +30,22 @@ describe('the audit log', () => {
       (entry) => entry.target === 'workspace',
     );
     expect(
-      page.map(({ actor, action, target, detail }) => ({ actor, action, target, detail })),
+      page.map(({ actor, action, kind, target, detail }) => ({
+        actor,
+        action,
+        kind,
+        target,
+        detail,
+      })),
     ).toEqual([
-      { actor: null, action: 'work.resumed', target: 'workspace', detail: {} },
-      { actor: 'Ada', action: 'work.paused', target: 'workspace', detail: { reason: 'Deploying' } },
+      { actor: null, action: 'work.resumed', kind: 'setting', target: 'workspace', detail: {} },
+      {
+        actor: 'Ada',
+        action: 'work.paused',
+        kind: 'setting',
+        target: 'workspace',
+        detail: { reason: 'Deploying' },
+      },
     ]);
   });
 
@@ -68,5 +80,38 @@ describe('the audit log', () => {
     expect([...first, ...second].map((entry) => entry.id)).toEqual(
       all.slice(0, 4).map((entry) => entry.id),
     );
+  });
+
+  test('keeps only the entries of one member, of one kind and since a time, and counts what it keeps', async () => {
+    const row = await fresh.database
+      .insertInto('members')
+      .values({ identity: 'bo', email: 'bo@example.com', display_name: 'Bo', name: 'Bo' })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    const bo = memberId.parse(row.id);
+    await transaction(fresh.database, async (open) => {
+      await recordAudit(open, { actor: bo, action: 'key.tested', target: 'K', detail: {} });
+      await recordAudit(open, { actor: bo, action: 'setting.changed', target: 'a.b', detail: {} });
+      await recordAudit(open, { actor: null, action: 'key.tested', target: 'L', detail: {} });
+      await recordAudit(open, { actor: bo, action: 'keys.odd', target: 'M', detail: {} });
+      return ok(undefined);
+    });
+    const filter = { person: 'bo@example.com', kind: 'key' } as const;
+    const kept = await auditPage(fresh.database, { limit: 200, filter });
+    expect([kept.map((entry) => entry.target), await auditCount(fresh.database, filter)]).toEqual([
+      ['K'],
+      1,
+    ]);
+    const all = await auditPage(fresh.database, { limit: 200 });
+    const odd = all.find((entry) => entry.target === 'M');
+    expect(odd?.kind).toBeNull();
+    const later = { since: new Date(Date.now() + 60_000) };
+    expect(await auditCount(fresh.database, later)).toBe(0);
+    const skipped = await auditPage(fresh.database, {
+      limit: 1,
+      offset: 1,
+      filter: { person: 'bo@example.com' },
+    });
+    expect(skipped.map((entry) => entry.target)).toEqual(['a.b']);
   });
 });

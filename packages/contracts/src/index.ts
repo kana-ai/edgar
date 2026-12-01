@@ -100,6 +100,7 @@ export {
   DoctorCheck,
   DoctorPage,
   AuditLog,
+  AuditQuery,
   DoctorReport,
   ExtensionScreen,
   Extensions,

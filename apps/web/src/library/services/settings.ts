@@ -22,6 +22,7 @@ import type {
 import { BUDGET_KEYS, budgetProblemOf, diffLines } from '@edgar/ui/screens';
 import { clockOf, dayOf, startedOf, zoneLabelOf } from '#web/library/rules/format';
 import { everyPage } from '#web/library/api/pages';
+import { auditInputOf, auditOf, firstAudit, peopleOf } from '#web/library/services/audit';
 import { refusalStateOf, remoteOf, sentenceOf, valueOf } from '#web/library/rules/outcome';
 
 /** One member as the members route answers it. */
@@ -41,7 +42,8 @@ export type ShownPage =
   | 'budgets'
   | 'keys'
   | 'pause'
-  | 'files';
+  | 'files'
+  | 'audit';
 
 /** The pages one person may open, in the nav's order; the first opens when the address names none of them. */
 export type ShownPages = readonly [ShownPage, ...ShownPage[]];
@@ -58,6 +60,7 @@ export const adminPages = [
   'budgets',
   'pause',
   'files',
+  'audit',
 ] as const satisfies ShownPages;
 
 /** Anyone else's pages: their own profile, preferences, notifications and model keys, since the settings route is for admins. */
@@ -663,7 +666,7 @@ function keysOnly(
 }
 
 /**
- * Reads the settings, every member, every check of the doctor, your model keys and the workspace's, the pause and today's spend for the Settings screen; the settings route is for admins, so anyone else reads only their keys, or gets the refusal when those fail.
+ * Reads the settings, every member, every check of the doctor, your model keys and the workspace's, the pause, today's spend and the first page of the audit log for the Settings screen; the settings route is for admins, so anyone else reads only their keys, or gets the refusal when those fail.
  * @param client The client for this request.
  * @param profile The signed-in person, with their workspace role.
  * @param now The moment the page is drawn.
@@ -689,51 +692,67 @@ export async function loadSettings(
       : { kind: 'refused', refusal: own.error };
   }
   const today = now.toISOString().slice(0, 10);
-  const [settings, members, doctor, credentials, pause, usage, workspaceKeys, notifications] =
-    await Promise.all([
-      client.call('settings', {}),
-      everyMember(client),
-      everyCheck(client),
-      client.call('credentialsList', {}),
-      client.call('pause', {}),
-      client.call('usage', { from: today, to: today, by: 'day', limit: 1 }),
-      client.call('workspaceKeys', {}),
-      client.call('accountNotifications', {}),
-    ]);
+  const [
+    settings,
+    members,
+    doctor,
+    credentials,
+    pause,
+    usage,
+    workspaceKeys,
+    notifications,
+    audit,
+  ] = await Promise.all([
+    client.call('settings', {}),
+    everyMember(client),
+    everyCheck(client),
+    client.call('credentialsList', {}),
+    client.call('pause', {}),
+    client.call('usage', { from: today, to: today, by: 'day', limit: 1 }),
+    client.call('workspaceKeys', {}),
+    client.call('accountNotifications', {}),
+    client.call('audit', auditInputOf(firstAudit, now)),
+  ]);
   const keys = credentials.ok ? keysOf(credentials.value.credentials, email, now, zone) : undefined;
   if (!settings.ok && refusalStateOf(settings.error) === 'denied') {
     return keys === undefined
       ? { kind: 'refused', refusal: settings.error }
       : keysOnly(keys, profile, notifications);
   }
-  const file = settings.ok
-    ? settings.value.files.find((entry) => entry.file === 'edgar.toml')
-    : undefined;
+  if (!settings.ok) {
+    return {
+      kind: 'loaded',
+      settings: remoteOf<SettingsData>(settings),
+      saved: undefined,
+      pages: adminPages,
+    };
+  }
+  const value = settingsOf(
+    settings.value,
+    valueOf(members),
+    profile,
+    valueOf(doctor),
+    zoneLabelOf(workspaceZone, now),
+    valueOf(usage),
+  );
+  const file = settings.value.files.find((entry) => entry.file === 'edgar.toml');
   return {
     kind: 'loaded',
-    settings: remoteOf(
-      settings.ok
-        ? {
-            ok: true,
-            value: {
-              ...settingsOf(
-                settings.value,
-                valueOf(members),
-                profile,
-                valueOf(doctor),
-                zoneLabelOf(workspaceZone, now),
-                valueOf(usage),
-              ),
-              keys,
-              notifications: valueOf(notifications),
-              workspaceKeys: workspaceKeys.ok
-                ? workspaceKeysOf(workspaceKeys.value.keys, now, zone)
-                : undefined,
-              ...(pause.ok ? { pause: pauseOf(pause.value, now, zone) } : {}),
-            },
-          }
-        : settings,
-    ),
+    settings: remoteOf({
+      ok: true,
+      value: {
+        ...value,
+        keys,
+        notifications: valueOf(notifications),
+        workspaceKeys: workspaceKeys.ok
+          ? workspaceKeysOf(workspaceKeys.value.keys, now, zone)
+          : undefined,
+        ...(pause.ok ? { pause: pauseOf(pause.value, now, zone) } : {}),
+        audit: audit.ok
+          ? auditOf(audit.value, firstAudit, peopleOf(value.members), now, zone)
+          : undefined,
+      },
+    }),
     saved: file === undefined ? undefined : { content: file.content, sha256: file.sha256 },
     pages: adminPages,
   };

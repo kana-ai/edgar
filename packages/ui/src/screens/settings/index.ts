@@ -2,6 +2,11 @@ export { BUDGET_KEYS, budgetProblemOf, dollarsWritten } from './settings-logic';
 export type { SettingsConflict, SettingsDialog, SettingsScreenProps } from './settings-props';
 export { SettingsScreen } from './settings-screen';
 export type {
+  AuditData,
+  AuditKind,
+  AuditQuery,
+  AuditRow,
+  AuditSince,
   BudgetsData,
   GeneralData,
   Invite,

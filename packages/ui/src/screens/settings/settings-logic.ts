@@ -26,6 +26,10 @@ export const membersMeta = (members: readonly Member[], invites: readonly Invite
 export const pauseNote = (paused: NonNullable<PauseData['paused']>): string =>
   `Paused by ${paused.by} at ${paused.at}. ${plural(paused.waiting, 'run is', 'runs are')} waiting to start.`;
 
+/** "184 changes". */
+export const changesOf = (count: number): string =>
+  `${count.toLocaleString('en-US')} ${count === 1 ? 'change' : 'changes'}`;
+
 export const countRole = (members: readonly Member[], role: Role): number =>
   members.filter((member) => member.role === role).length;
 
@@ -118,6 +122,8 @@ export const pageMeta = (
       return data.files.some((file) => file.problem !== undefined)
         ? 'edgar.toml · 1 problem'
         : data.lastChanged;
+    case 'audit':
+      return data.audit === undefined ? '' : changesOf(data.audit.count);
     case 'general':
     case 'budgets':
     case 'reminders':

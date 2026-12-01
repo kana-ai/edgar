@@ -34,7 +34,7 @@ import {
 import { createHealth } from './health';
 import { createCardsRun, createFeedsPause, createFeedsResume } from './feeds';
 import { createClaims, createClaimsHold, createClaimsRelease } from './claims';
-import { createAudit } from './audit';
+import { auditKeeper, createAudit, type AuditKeeping } from './audit';
 import { createPause, createPauseEnd, createPauseStart } from './pause';
 import { createEvents } from './events';
 import { createExtensions, type ExtensionsDependencies } from './extensions';
@@ -86,11 +86,11 @@ export type HandlerDependencies = AccountDependencies &
 
 /**
  * Builds the handlers of model keys: members' own credentials and the workspace's keys.
- * @param dependencies The database, the sealing key, the fetch, the model variables and their last tests.
+ * @param dependencies The database, the sealing key, the fetch, the model variables, their last tests and the audit keeper.
  * @returns Those handlers, by route.
  */
 function keyHandlers(
-  dependencies: CredentialsDependencies & WorkspaceKeysDependencies,
+  dependencies: CredentialsDependencies & WorkspaceKeysDependencies & AuditKeeping,
 ): Pick<
   Handlers,
   | 'credentialsList'
@@ -140,6 +140,7 @@ function notificationHandlers(
  * @returns The handlers, by route.
  */
 export function createHandlers(dependencies: HandlerDependencies): Handlers {
+  const keepAudit = auditKeeper(dependencies.database);
   return {
     account: createAccount(dependencies),
     accountName: createAccountName(dependencies),
@@ -175,7 +176,7 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     cardsRun: createCardsRun(dependencies),
     settings: createSettings(dependencies),
     settingsPreview: createSettingsPreview(dependencies),
-    settingsChange: createSettingsChange(dependencies),
+    settingsChange: createSettingsChange({ ...dependencies, keepAudit }),
     health: createHealth(dependencies),
     doctor: createDoctor(dependencies),
     extensions: createExtensions(dependencies),
@@ -184,7 +185,7 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     memoriesSearch: createMemoriesSearch(dependencies),
     memoriesCapture: createMemoriesCapture(dependencies),
     memoriesAccept: createMemoriesAccept(dependencies),
-    ...keyHandlers(dependencies),
+    ...keyHandlers({ ...dependencies, keepAudit }),
     chatThreads: createChatThreads(dependencies),
     chatMessages: createChatMessages(dependencies),
     chatSend: createChatSend(dependencies),
