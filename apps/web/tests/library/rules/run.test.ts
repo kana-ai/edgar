@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { Changes, Checks, StepDetail, Timeline, Transcript } from '@edgar/contracts';
+import { Changes, Checks, Screenshots, StepDetail, Timeline, Transcript } from '@edgar/contracts';
 import {
   allTurns,
   logClockOf,
@@ -280,6 +280,22 @@ describe('pageOf', () => {
     );
     expect(listed.checks?.notRun).toEqual([{ id: 'listed-1', name: 'lint', durationSeconds: 0 }]);
     expect(none.checks?.listed).toBe(false);
+  });
+
+  test('lists the images a run kept by file name, served from /pub/, and counts them on the tab', () => {
+    const home = `${'a'.repeat(32)}.png`;
+    const page = pageOf(
+      {
+        ...parts,
+        screenshots: Screenshots.parse({ images: [{ name: 'home.png', publicName: home }] }),
+      },
+      'UTC',
+    );
+    expect(page.screenshots).toEqual([{ name: 'home.png', src: `/pub/${home}` }]);
+    expect(page.counts.screenshots).toBe('1');
+    const none = pageOf({ ...parts, screenshots: Screenshots.parse({ images: [] }) }, 'UTC');
+    expect(none.screenshots).toBeUndefined();
+    expect(none.counts.screenshots).toBeUndefined();
   });
 
   test('parts that did not load, or are empty, leave their tabs out', () => {
