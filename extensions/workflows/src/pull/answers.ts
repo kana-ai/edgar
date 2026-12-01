@@ -67,6 +67,79 @@ const cappedText = `We have gone back and forth ${exchangeLimit} times, so I am 
 /** What the run says when the branch moved between the review and the fix, or during the fix. */
 export const movedText = 'The branch moved since my review; ask me again to review the new head.';
 
+/** What the run says when a review ends: a later answer reaches no run, so how to go on. */
+export const doneText = 'This review is done: ask me for a new review to change more.';
+
+/** A finding a fix round applied, with the commit that applied it, absent when there was nothing to change. */
+type Landed = NonNullable<Posted['review']['done']>[number];
+
+/**
+ * Joins finding ids in plain words.
+ * @param ids The ids.
+ * @returns The ids, as "F1", "F1 and F2" or "F1, F2 and F3".
+ */
+export function listed(ids: readonly string[]): string {
+  return ids.length < 2 ? ids.join('') : `${ids.slice(0, -1).join(', ')} and ${ids.at(-1)}`;
+}
+
+/**
+ * Says one sentence for each commit of the applied findings, in the order they were pushed.
+ * @param done The applied findings.
+ * @param said Words the sentence for the ids of one commit, absent for those with nothing to change.
+ * @returns The sentences.
+ */
+function byCommit(
+  done: readonly Landed[],
+  said: (ids: readonly string[], commit: string | undefined) => string,
+): readonly string[] {
+  const commits = [...new Set(done.map((each) => each.commit))];
+  return commits.map((commit) =>
+    said(
+      done.filter((each) => each.commit === commit).map((each) => each.id),
+      commit?.slice(0, 7),
+    ),
+  );
+}
+
+/**
+ * Says what the fix rounds applied and in which commit.
+ * @param done The applied findings.
+ * @returns The sentences, none when nothing was applied.
+ */
+export function appliedText(done: readonly Landed[]): readonly string[] {
+  return byCommit(done, (ids, commit) =>
+    commit === undefined
+      ? `I found nothing to change for ${listed(ids)}.`
+      : `I applied ${listed(ids)} in ${commit}.`,
+  );
+}
+
+/**
+ * Lists the findings no fix round applied yet, in the review's order.
+ * @param review The posted review.
+ * @returns Their ids.
+ */
+export function openIds(review: Posted['review']): readonly string[] {
+  const done = new Set((review.done ?? []).map((each) => each.id));
+  return review.findings.map((finding) => finding.id).filter((id) => !done.has(id));
+}
+
+/**
+ * Says which findings are still open and how to apply or skip them, after what came before.
+ * @param review The posted review.
+ * @param lead The sentences before it.
+ * @returns The comment.
+ */
+function openText(review: Posted['review'], lead: readonly string[]): string {
+  const open = openIds(review);
+  const only = open.length === 1 ? open[0] : undefined;
+  const how =
+    only === undefined
+      ? `${listed(open)} are still open. Reply \`Apply all\` for all of them, \`Apply\` and the finding ids, or \`Skip\` to leave them open.`
+      : `${only} is still open. Reply \`Apply ${only}\` to apply it, or \`Skip\` to leave it open.`;
+  return [...lead, how].join(' ');
+}
+
 /** What the reviewer answers a person on its review: its reply, and each suggestion it changed. */
 const DiscussAnswer = z.strictObject({
   reply: prose(3000),
@@ -82,7 +155,7 @@ const DiscussAnswer = z.strictObject({
 });
 
 /**
- * Reads the pull request's head before a fix, to tell whether its branch moved since the review.
+ * Reads the pull request's head before a fix, to tell whether its branch moved since the review, or since the newest commit Edgar pushed to it, so only someone else's push counts.
  * @param ports The ports.
  * @param state The posted state.
  * @param signal Stops the read.
@@ -96,7 +169,7 @@ async function headMoved(
   const forge = forgeOf(ports, state.project.mount);
   if (!forge.ok) return forge;
   const pull = await forge.value.pull(state.project.repository, state.pull.number, signal);
-  return pull.ok ? ok(pull.value.headSha !== state.pull.head) : pull;
+  return pull.ok ? ok(pull.value.headSha !== (state.review.pushed ?? state.pull.head)) : pull;
 }
 
 /**
@@ -205,7 +278,7 @@ function joined(review: Posted['review'], choices: readonly Choice[]): Missed {
 }
 
 /**
- * Reads the comments the pull request's author wrote since the comments were last read, for an Apply all, Apply with ids or Skip that came while no question waited, such as while the reviewer answered, since only a waiting run is handed a comment, and for each `Apply` under a finding's note; the newest answer in the conversation counts, and every note applied counts with it. Other words in them, and anyone else's, are left: a person who wants an answer asks again.
+ * Reads the comments the pull request's author wrote since the comments were last read, for an Apply all, Apply with ids or Skip that came while no question waited, such as while the reviewer answered or a fix round ran, since only a waiting run is handed a comment, and for each `Apply` under a finding's note; the newest answer in the conversation counts, and every note applied counts with it. Other words in them, and anyone else's, are left: a person who wants an answer asks again.
  * shortcut: a comment written between this read and the question that follows it is handed to no run, and a reply under a note written after it waits for the next question; read again after the question is asked if that is ever seen.
  * @param forge The project's forge.
  * @param state The posted state.
@@ -255,7 +328,75 @@ export async function noted(
 }
 
 /**
- * Goes on after the review or a discussion: a review with no finding, and a Skip, go to the reply, a choice the author made goes to the fix unless the branch moved, which ends the run declined, and otherwise the question is asked, in full the first time and in one line after.
+ * Asks the question after a review: in full the first time, in one line after, and, once a fix round applied findings, as what was applied in which commit and which findings are still open, after the sentences given.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the writes join.
+ * @param state The posted state.
+ * @param lead The sentences the comment starts with, if any.
+ * @returns The state the question waits with.
+ */
+async function asked(
+  ports: CardPorts,
+  context: LocalContext,
+  state: Posted,
+  lead?: readonly string[],
+): Promise<Posted> {
+  const { review } = state;
+  const first = !state.asked.includes('apply');
+  const done = review.done ?? [];
+  const said = done.length > 0 ? openText(review, lead ?? appliedText(done)) : undefined;
+  const question =
+    'I posted my review. Which findings should I apply? Answer Apply all, Apply with the finding ids, or Skip.';
+  const brief = briefOf(
+    'Which findings should I apply?',
+    `I reviewed pull request #${state.pull.number}`,
+  );
+  return ask(ports, context, state, {
+    waitStep: 'apply',
+    prompt: question,
+    brief,
+    options: applyOptions,
+    comment: said ?? (first ? applyComment : againComment),
+  });
+}
+
+/**
+ * Follows the author's choice: a Skip goes to the reply, findings an earlier round applied are told so and the question is asked again, counted as an exchange, and the rest go to the fix unless the branch moved, which ends the run declined.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the writes join.
+ * @param state The posted state.
+ * @param chosen The ids the author chose.
+ * @returns The state the question waits with, or the jump.
+ */
+async function followed(
+  ports: CardPorts,
+  context: LocalContext,
+  state: Posted,
+  chosen: readonly string[],
+): Promise<Posted | Jump<'replied' | 'fix' | 'ended', Posted | z.infer<typeof Halt>>> {
+  if (chosen.length === 0) return new Jump('replied', state);
+  const done = state.review.done ?? [];
+  const fresh = chosen.filter((id) => !done.some((each) => each.id === id));
+  if (fresh.length === 0) {
+    const counted = await exchanged(ports, context, state);
+    if (counted instanceof Jump) return counted;
+    const { chosen: _chosen, text: _text, ...review } = counted.review;
+    const again = byCommit(
+      done.filter((each) => chosen.includes(each.id)),
+      (ids, commit) =>
+        `${listed(ids)} ${ids.length === 1 ? 'is' : 'are'} already applied${commit === undefined ? ', with nothing to change' : ` in ${commit}`}.`,
+    );
+    return asked(ports, context, { ...counted, review }, again);
+  }
+  if (state.review.moved !== true)
+    return new Jump('fix', { ...state, review: { ...state.review, chosen: fresh } });
+  const reason = 'the branch moved since the review';
+  const found = problem(errors, 'error_flow_declined', { step: 'apply', reason });
+  return halted(ports, context, state, movedText, found, 'source');
+}
+
+/**
+ * Goes on after the review, a discussion or a fix round: a review with no finding goes to the reply, a choice the author made is followed, and otherwise the question is asked.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param state The posted state.
@@ -270,30 +411,8 @@ export async function offered(
 > {
   const { review } = state;
   if (review.findings.length === 0) return ok(new Jump('replied', state));
-  if (review.chosen !== undefined) {
-    if (review.chosen.length === 0) return ok(new Jump('replied', state));
-    if (review.moved !== true) return ok(new Jump('fix', state));
-    const reason = 'the branch moved since the review';
-    const found = problem(errors, 'error_flow_declined', { step: 'apply', reason });
-    return ok(await halted(ports, context, state, movedText, found, 'source'));
-  }
-  const first = !state.asked.includes('apply');
-  const question =
-    'I posted my review. Which findings should I apply? Answer Apply all, Apply with the finding ids, or Skip.';
-  const brief = briefOf(
-    'Which findings should I apply?',
-    `I reviewed pull request #${state.pull.number}`,
-  );
-  const comment = first ? applyComment : againComment;
-  return ok(
-    await ask(ports, context, state, {
-      waitStep: 'apply',
-      prompt: question,
-      brief,
-      options: applyOptions,
-      comment,
-    }),
-  );
+  if (review.chosen !== undefined) return ok(await followed(ports, context, state, review.chosen));
+  return ok(await asked(ports, context, state));
 }
 
 /**
