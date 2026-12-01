@@ -12,3 +12,8 @@ reason = "glob 13 reaches the repository only through the Storybook docs plugin 
 id = "GHSA-g3hv-75wg-m249"
 effectiveUntil = 2027-02-28
 reason = "minimatch 10 comes in only through glob 13 above, with patterns written in the repository, not by a caller. The fix is minimatch 11, outside the range glob 13 accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+effectiveUntil = 2027-02-28
+reason = "The flaw is in minimatch.escape() given outside text. minimatch 10 comes in only through glob 13 above, in a development tool that never ships, and nothing in the repository calls escape(). The fix is minimatch 11.0.8, outside the range glob 13 accepts."

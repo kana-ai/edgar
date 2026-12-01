@@ -126,19 +126,27 @@ function headingOf(head: string, findings: readonly z.infer<typeof Finding>[]): 
 }
 
 /**
- * Names the checks that did not pass on the pull request: Edgar's own on the checkout, and the forge's on its head.
+ * Names the checks that did not pass on the pull request, Edgar's own on the checkout and the forge's on its head, apart from those still running when it reviewed, which have no verdict yet.
  * @param state The reviewed state.
- * @returns The sentence, or nothing when every check passed.
+ * @returns The sentences, none when every check passed.
  */
 function failingLine(state: z.infer<typeof Reviewed>): string[] {
-  const own = state.verify.checks
-    .filter((check) => check.verdict !== 'passed')
+  const unpassed = [
+    ...state.verify.checks.filter((check) => check.verdict !== 'passed'),
+    ...(state.context?.checks ?? []),
+  ];
+  const failed = unpassed
+    .filter((check) => check.verdict !== 'pending')
     .map((check) => `${code(check.name)} (${check.verdict})`);
-  const forge = (state.context?.checks ?? []).map(
-    (check) => `${code(check.name)} (${check.verdict})`,
-  );
-  const all = [...own, ...forge];
-  return all.length === 0 ? [] : [`These checks did not pass: ${all.join(', ')}.`];
+  const running = unpassed
+    .filter((check) => check.verdict === 'pending')
+    .map((check) => code(check.name));
+  return [
+    ...(failed.length === 0 ? [] : [`These checks did not pass: ${failed.join(', ')}.`]),
+    ...(running.length === 0
+      ? []
+      : [`These checks had not finished when I reviewed: ${running.join(', ')}.`]),
+  ];
 }
 
 /**
