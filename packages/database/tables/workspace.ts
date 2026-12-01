@@ -12,6 +12,18 @@ export interface ProjectsTable {
   readonly archived_at: Date | null;
 }
 
+/** The `invitations` table: each invitation an Admin sent, pending until a sign-in with its email accepts it, an Admin revokes it, or it expires; null `invited_by` is the server's own command line. */
+export interface InvitationsTable {
+  readonly id: Generated<string>;
+  readonly email: string;
+  readonly role: 'viewer' | 'operator' | 'admin';
+  readonly status: Generated<'pending' | 'accepted' | 'revoked'>;
+  readonly invited_by: string | null;
+  readonly created_at: Generated<Date>;
+  readonly expires_at: Date;
+  readonly answered_at: Date | null;
+}
+
 /** A member's role: none, or a role of `[access]`. */
 export type MemberRole = 'none' | 'viewer' | 'operator' | 'admin';
 
@@ -104,11 +116,12 @@ export interface SchedulesTable {
   readonly updated_at: Generated<Date>;
 }
 
-/** The tables of migration 0003, the pauses of 0026, the mounts' state of 0034, the claim holds of 0038, the schedules of 0041, the people's notification choices of 0046 and the member grants of 0048. */
+/** The tables of migration 0003, the pauses of 0026, the mounts' state of 0034, the claim holds of 0038, the schedules of 0041, the people's notification choices of 0046, the member grants of 0048 and the invitations of 0049. */
 export interface WorkspaceTables {
   readonly projects: ProjectsTable;
   readonly members: MembersTable;
   readonly member_grants: MemberGrantsTable;
+  readonly invitations: InvitationsTable;
   readonly config_generations: ConfigGenerationsTable;
   readonly settings_changes: SettingsChangesTable;
   readonly pauses: PausesTable;

@@ -175,6 +175,17 @@ export interface Feeds {
   status: Generated<string>;
 }
 
+export interface Invitations {
+  answered_at: Timestamp | null;
+  created_at: Generated<Timestamp>;
+  email: string;
+  expires_at: Timestamp;
+  id: Generated<string>;
+  invited_by: string | null;
+  role: string;
+  status: Generated<string>;
+}
+
 export interface Leases {
   acquired_at: Generated<Timestamp>;
   epoch: number;
@@ -500,6 +511,7 @@ export interface DB {
   extension_state: ExtensionState;
   feed_items: FeedItems;
   feeds: Feeds;
+  invitations: Invitations;
   leases: Leases;
   member_grants: MemberGrants;
   member_notifications: MemberNotifications;

@@ -15,7 +15,10 @@ export interface Roles {
  * @param email The verified, lowercased email.
  * @returns The email's roles.
  */
-export function rolesOf(access: AccessSection, email: string): Roles {
+export function rolesOf(
+  access: Pick<AccessSection, 'default_role' | 'grants'>,
+  email: string,
+): Roles {
   const own = access.grants.filter((grant) => grant.email === email);
   const workspace =
     own.length === 0

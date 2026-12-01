@@ -29,29 +29,51 @@ export interface ResolvedMember {
 }
 
 /**
- * The placeholder identity of a member an admin set up before their first sign-in; no identity provider issues it.
- * @param email The member's email, lower-cased.
- * @returns The placeholder that sign-in with that verified email claims.
+ * Reads the role of the invitation waiting for an email, when one waits and has not expired.
+ * @param reader The database or an open transaction.
+ * @param email The verified email.
+ * @returns The role it gives, or undefined when none waits.
  */
-export function invitedIdentity(email: string): string {
-  return `invited:${email}`;
+async function waitingInvitation(
+  reader: Database,
+  email: string,
+): Promise<'viewer' | 'operator' | 'admin' | undefined> {
+  const row = await reader
+    .selectFrom('invitations')
+    .select('role')
+    .where('email', '=', email)
+    .where('status', '=', 'pending')
+    .where('expires_at', '>', new Date())
+    .executeTakeFirst();
+  return row?.role;
 }
 
 /**
- * Gives the member set up for a verified email its real identity at their first sign-in.
+ * Accepts the invitation waiting for a member's email, guarded so two sign-ins never both accept it, and gives the member its role.
+ * shortcut: the audit log is not on main yet; record `invitation.accepted` here, in this transaction, once it is.
  * @param open The open transaction.
- * @param identity The verified identity.
- * @returns The claimed row, or undefined when no invitation waits for that email.
+ * @param member The member, whose roles edgar.toml already seeded.
+ * @returns The role the invitation gave, or undefined when none waited.
  */
-function claimInvitation(open: DatabaseTransaction, identity: VerifiedIdentity): Promise<unknown> {
-  return open
-    .updateTable('members')
-    .set({ identity: identity.subject })
-    .where('email', '=', identity.email)
-    .where('identity', '=', invitedIdentity(identity.email))
-    .where('archived_at', 'is', null)
-    .returningAll()
+async function acceptInvitation(
+  open: DatabaseTransaction,
+  member: { readonly id: string; readonly email: string },
+): Promise<'viewer' | 'operator' | 'admin' | undefined> {
+  const accepted = await open
+    .updateTable('invitations')
+    .set({ status: 'accepted', answered_at: new Date() })
+    .where('email', '=', member.email)
+    .where('status', '=', 'pending')
+    .where('expires_at', '>', new Date())
+    .returning('role')
     .executeTakeFirst();
+  if (accepted === undefined) return undefined;
+  await open
+    .updateTable('members')
+    .set({ role: accepted.role })
+    .where('id', '=', member.id)
+    .execute();
+  return accepted.role;
 }
 
 /**
@@ -73,7 +95,7 @@ async function refusal(open: DatabaseTransaction, identity: VerifiedIdentity): P
 }
 
 /**
- * Inserts the member when edgar.toml gives their email a role and no unique key already holds it, then reads it by identity and moves its email when the account's email changed; someone with no role and no row is refused and nothing is written.
+ * Inserts the member when edgar.toml gives their email a role or an invitation waits for it, and no unique key already holds it, then reads it by identity and moves its email when the account's email changed; someone with no role and no row is refused and nothing is written.
  * @param open The open transaction.
  * @param identity The verified identity.
  * @param access The parsed `[access]` section, the seed of a new member's roles.
@@ -84,7 +106,9 @@ async function findOrCreate(
   identity: VerifiedIdentity,
   access: AccessSection,
 ): Promise<Result<unknown, Problem>> {
-  const seeded = holdsAnyRole(rolesOf(access, identity.email));
+  const seeded =
+    holdsAnyRole(rolesOf(access, identity.email)) ||
+    (await waitingInvitation(open, identity.email)) !== undefined;
   const inserted = seeded
     ? await open
         .insertInto('members')
@@ -101,8 +125,6 @@ async function findOrCreate(
     .where('archived_at', 'is', null)
     .executeTakeFirst();
   if (existing === undefined) {
-    const claimed = await claimInvitation(open, identity);
-    if (claimed !== undefined) return ok(claimed);
     if (!seeded) return err(problem(errors, 'error_access_no_role', { email: identity.email }));
     return err(await refusal(open, identity));
   }
@@ -138,14 +160,15 @@ async function intentOf(
   identity: VerifiedIdentity,
 ): Promise<Result<MembershipIntent | undefined, Problem>> {
   return read(database, async (reader) => {
-    const rows = await reader
+    const member = await reader
       .selectFrom('members')
-      .select('identity')
-      .where('identity', 'in', [identity.subject, invitedIdentity(identity.email)])
+      .select('id')
+      .where('identity', '=', identity.subject)
       .where('archived_at', 'is', null)
-      .execute();
-    if (rows.some((row) => row.identity === identity.subject)) return undefined;
-    return rows.length > 0 ? 'accept_invitation' : 'join';
+      .executeTakeFirst();
+    if (member !== undefined) return undefined;
+    const invited = await waitingInvitation(reader, identity.email);
+    return invited === undefined ? 'join' : 'accept_invitation';
   });
 }
 
@@ -174,7 +197,7 @@ async function admitNew(
 }
 
 /**
- * Finds or creates the member row of an identity, stores the roles edgar.toml gives them when none are stored yet, and reads their roles.
+ * Finds or creates the member row of an identity, stores the roles edgar.toml gives them when none are stored yet, accepts the invitation waiting for their email, and reads their roles.
  * @param open The open transaction.
  * @param identity The verified identity.
  * @param access The parsed `[access]` section, the seed.
@@ -190,7 +213,10 @@ async function resolveIn(
   const row = parseRow(memberRow, 'members', identity.subject, found.value);
   if (!row.ok) return row;
   await seedRoles(open, row.value, access);
-  return ok({ id: row.value.id, roles: await storedRoles(open, row.value, access) });
+  const accepted = await acceptInvitation(open, row.value);
+  const role = accepted ?? row.value.role ?? rolesOf(access, row.value.email).workspace;
+  const member = { ...row.value, role };
+  return ok({ id: member.id, roles: await storedRoles(open, member, access) });
 }
 
 /**

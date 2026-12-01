@@ -405,6 +405,21 @@ export const errors = {
     description: 'You cannot change your own role or remove yourself as an Admin.',
     fix: 'Ask another Admin, or leave with edgar account leave.',
   },
+  error_invitation_member: {
+    kind: 'conflict',
+    description: '#{email} is already a member of this workspace.',
+    fix: 'Change their role in Members instead.',
+  },
+  error_invitation_changed: {
+    kind: 'conflict',
+    description: 'Someone sent another invitation to #{email} at the same moment.',
+    fix: 'Check Invitations, then send it again if it is still needed.',
+  },
+  error_invitation_not_found: {
+    kind: 'not_found',
+    description: 'No invitation waits for #{email}.',
+    fix: 'Check the address in edgar invitations.',
+  },
   error_chat_send_denied: {
     kind: 'denied',
     description: 'Your role in project #{project} is #{role}; asking Edgar in Chat needs Operator.',

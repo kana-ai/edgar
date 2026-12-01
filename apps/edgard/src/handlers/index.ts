@@ -44,6 +44,7 @@ import {
   createMemoriesSearch,
   type MemoryDependencies,
 } from './memories';
+import { createInvitationCreate, createInvitationRevoke, createInvitations } from './invitations';
 import { createAccountLeave, createMemberRemove, createMemberRole } from './membership';
 import { createChatMessages } from './messages';
 import { createReleases } from './releases';
@@ -113,6 +114,9 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     members: createMembers(dependencies),
     memberRole: createMemberRole(dependencies),
     memberRemove: createMemberRemove(dependencies),
+    invitations: createInvitations(dependencies),
+    invitationCreate: createInvitationCreate(dependencies),
+    invitationRevoke: createInvitationRevoke(dependencies),
     runsList: createRunsList(dependencies),
     runsGet: createRunsGet(dependencies),
     runsTimeline: createRunsTimeline(dependencies),
