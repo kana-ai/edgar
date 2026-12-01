@@ -135,19 +135,32 @@ function notificationHandlers(
 }
 
 /**
+ * Builds the handlers of who is in the workspace: the members, their roles, and leaving.
+ * @param dependencies The database and `[access]`.
+ * @returns Those handlers, by route.
+ */
+function memberHandlers(
+  dependencies: HandlerDependencies,
+): Pick<Handlers, 'accountLeave' | 'members' | 'memberRole' | 'memberRemove'> {
+  return {
+    accountLeave: createAccountLeave(dependencies),
+    members: createMembers(dependencies),
+    memberRole: createMemberRole(dependencies),
+    memberRemove: createMemberRemove(dependencies),
+  };
+}
+
+/**
  * Builds the handlers edgard serves.
- * @param dependencies The database, the role lookup, the workspace and its mounts.
+ * @param dependencies The database, `[access]`, the workspace and its mounts.
  * @returns The handlers, by route.
  */
 export function createHandlers(dependencies: HandlerDependencies): Handlers {
   return {
     account: createAccount(dependencies),
     accountName: createAccountName(dependencies),
-    accountLeave: createAccountLeave(dependencies),
+    ...memberHandlers(dependencies),
     ...notificationHandlers(dependencies),
-    members: createMembers(dependencies),
-    memberRole: createMemberRole(dependencies),
-    memberRemove: createMemberRemove(dependencies),
     runsList: createRunsList(dependencies),
     runsGet: createRunsGet(dependencies),
     runsTimeline: createRunsTimeline(dependencies),
