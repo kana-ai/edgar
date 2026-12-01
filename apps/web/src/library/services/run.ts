@@ -44,11 +44,12 @@ async function partsOf(
   stepId: string | undefined,
 ): Promise<RunParts> {
   const runId = detail.runId;
-  const [timeline, checks, changes, transcript, step] = await Promise.all([
+  const [timeline, checks, changes, transcript, screenshots, step] = await Promise.all([
     client.call('runsTimeline', { runId }),
     client.call('runsChecks', { runId }),
     client.call('runsChanges', { runId }),
     client.call('runsTranscript', { runId }),
+    client.call('runsScreenshots', { runId }),
     stepId === undefined ? undefined : client.call('runsStep', { runId, stepId }),
   ]);
   const files = changes.ok ? changes.value.files.slice(0, diffLimit) : [];
@@ -62,6 +63,7 @@ async function partsOf(
     changes: valueOf(changes),
     diffs: diffs.flatMap((diff) => (diff.ok ? [diff.value] : [])),
     transcript: valueOf(transcript),
+    screenshots: valueOf(screenshots),
     step: step === undefined ? undefined : valueOf(step),
     failed: (
       [
@@ -69,6 +71,7 @@ async function partsOf(
         ['checks', checks],
         ['changes', changes],
         ['transcript', transcript],
+        ['screenshots', screenshots],
       ] as const
     ).flatMap(([tab, part]) => (part.ok ? [] : [{ tab, refusal: part.error }])),
   };

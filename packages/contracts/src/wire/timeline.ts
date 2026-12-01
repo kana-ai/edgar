@@ -1,3 +1,4 @@
+import { EvidenceImageName } from '@edgar/core';
 import { z } from 'zod';
 import { Cursor, Identifier, Instant } from './fields';
 import { RunState } from './runs';
@@ -130,6 +131,13 @@ export const Checks = z.strictObject({
     .max(200)
     .optional(),
   listed: z.boolean().optional(),
+});
+
+/** The images a run kept as evidence, such as screenshots of its stack, in path order: each by its file name and the public name `/pub/` serves it under. */
+export const Screenshots = z.strictObject({
+  images: z
+    .array(z.strictObject({ name: z.string().min(1).max(255), publicName: EvidenceImageName }))
+    .max(200),
 });
 
 /** The files a run changed, with lines added and removed; `truncated` says the server cut the list at its limit. */

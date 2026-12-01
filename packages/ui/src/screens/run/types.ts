@@ -170,6 +170,8 @@ export type RunPage = {
         readonly listed?: boolean | undefined;
       }
     | undefined;
+  /** The images the run kept, such as screenshots of its stack: each by its file name and the address it is served at. */
+  readonly screenshots?: readonly { readonly name: string; readonly src: string }[] | undefined;
   readonly transcript?:
     | {
         readonly turns: readonly Turn[];

@@ -26,6 +26,8 @@ export type RunParts = {
   readonly changes: OutputOf<'runsChanges'> | undefined;
   readonly diffs: readonly OutputOf<'runsDiff'>[];
   readonly transcript: OutputOf<'runsTranscript'> | undefined;
+  /** The images the run kept, such as screenshots of its stack; absent when not read. */
+  readonly screenshots?: OutputOf<'runsScreenshots'> | undefined;
   /** The step open in the panel, when the address names one and it loaded. */
   readonly step?: OutputOf<'runsStep'> | undefined;
   /** The tabs whose part was refused, each with its refusal; they offer Try again instead of their empty text. */
@@ -535,7 +537,7 @@ function checksOf(checks: OutputOf<'runsChecks'> | undefined): RunPage['checks']
 }
 
 /**
- * Counts what the Changes and Checks tabs hold, for after their names.
+ * Counts what the Changes, Checks and Screenshots tabs hold, for after their names.
  * @param parts What the page is built from.
  * @returns The counts; a tab with nothing has none.
  */
@@ -543,10 +545,25 @@ function countsOf(parts: RunParts): RunPage['counts'] {
   const files = parts.changes?.files.length ?? 0;
   const failed = parts.checks?.failed.length ?? 0;
   const passed = parts.checks?.passed.length ?? 0;
+  const images = parts.screenshots?.images.length ?? 0;
   return {
     changes: files === 0 ? undefined : String(files),
     checks: failed > 0 ? `${failed} failed` : passed > 0 ? `${passed} passed` : undefined,
+    screenshots: images === 0 ? undefined : String(images),
   };
+}
+
+/**
+ * Lists the images the run kept, each by its file name and the address `/pub/` serves it at, beside the console behind the same proxy.
+ * @param screenshots The images, when they loaded.
+ * @returns The images, or undefined when there are none.
+ */
+function screenshotsOf(
+  screenshots: OutputOf<'runsScreenshots'> | undefined,
+): RunPage['screenshots'] {
+  const images = screenshots?.images ?? [];
+  if (images.length === 0) return undefined;
+  return images.map((image) => ({ name: image.name, src: `/pub/${image.publicName}` }));
 }
 
 /**
@@ -587,6 +604,7 @@ export function pageOf(parts: RunParts, zone: string): RunPage {
     counts: countsOf(parts),
     changes: changesOf(parts),
     checks: checksOf(parts.checks),
+    screenshots: screenshotsOf(parts.screenshots),
     transcript: transcriptOf(parts.transcript, zone, detail.runId, parts.timeline, timeline),
     failed: parts.failed?.map(({ tab, refusal }) => ({ tab, cause: refusalCauses[refusal.code] })),
     queue:
