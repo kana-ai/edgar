@@ -1,5 +1,6 @@
 import {
   badAnswerError,
+  providerError,
   err,
   fromThrowing,
   ok,
@@ -32,17 +33,35 @@ const maximumBytes = 65_536;
 /** The most bytes of an answer read: room for a 64 KiB value in base64 and its JSON around it. */
 const budget = 131_072;
 
-const Accessed = z.object({ payload: z.object({ data: z.base64() }) });
+/** Google leaves `data` out of an empty payload, so a missing one is an empty value. */
+const Accessed = z.object({ payload: z.object({ data: z.base64().default('') }) });
 
 /**
  * Refuses a value Google returned as unusable, naming why and never the value.
  * @param call The call it answers.
- * @param reason Why, such as `empty`.
+ * @param reason Why, such as `over 64 KiB`.
  * @returns The failure.
  */
 function unusable(call: Call, reason: string): Result<never, ProviderError> {
   const found = problem(errors, 'error_google_secret_value_invalid', { reason });
   return err(badAnswerError(provider, found, call, undefined));
+}
+
+/**
+ * Answers an empty secret the way every secret store does: not found, so a caller that falls back on a missing secret falls back here too.
+ * @param call The call it answers.
+ * @returns The failure.
+ */
+function empty(call: Call): Result<never, ProviderError> {
+  const found = problem(errors, 'error_google_secret_not_found', { operation: call.operation });
+  return err(
+    providerError(provider, found, call, {
+      retry: 'permanent',
+      progress: 'refused',
+      vendorCode: undefined,
+      cause: undefined,
+    }),
+  );
 }
 
 /**
@@ -68,7 +87,7 @@ function valueOf(call: Call, answer: Answer): Result<Secret, ProviderError> {
   );
   if (!decoded.ok) return unusable(call, 'not UTF-8 text');
   const value = decoded.value.replace(/\r?\n$/, '');
-  if (value === '') return unusable(call, 'empty');
+  if (value === '') return empty(call);
   if (Buffer.byteLength(value, 'utf8') > maximumBytes) return unusable(call, 'over 64 KiB');
   return ok(new Secret(value));
 }
