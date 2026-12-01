@@ -6,12 +6,19 @@ import { Icon, PauseCircleIcon, PlayCircleIcon, RssIcon } from '#ui/icon/index';
 import { Pagination } from '#ui/navigation/index';
 import { PickOne } from '#ui/picker/index';
 import { Figure } from '#ui/screens/figures/index';
-import { Crumb, HREF, PageHeader, ScreenFrame, type ScreenNav } from '#ui/screens/frame/index';
+import {
+  Crumb,
+  HREF,
+  PageHeader,
+  ScreenFrame,
+  type ScreenNav,
+  useFit,
+} from '#ui/screens/frame/index';
 import { CodeText } from '#ui/screens/integrations/code-text';
 import { HealthChip, TriageChip } from '#ui/screens/integrations/marks';
 import type { FeederData } from '#ui/screens/integrations/types';
 import { DetailPanel } from '#ui/surfaces/index';
-import { FEED_COLUMNS } from './feed-columns';
+import { feedColumns } from './feed-columns';
 import { PauseDialog } from './pause-dialog';
 
 export type FeederScreenProps = {
@@ -37,6 +44,7 @@ export type FeederScreenProps = {
 /** One feeder mount: what it brought in, what came of each item, and the switch that pauses it, with who paused it and why. */
 export const FeederScreen = (props: FeederScreenProps) => {
   const { feeder } = props;
+  const [box, fit] = useFit();
   const paused = feeder.paused !== undefined;
   const item = feeder.items.find((i) => i.id === props.selectedItemId);
   const detail =
@@ -121,7 +129,10 @@ export const FeederScreen = (props: FeederScreenProps) => {
           after={<HealthChip health={{ kind: paused ? 'paused' : 'healthy' }} />}
         />
       </PageHeader>
-      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 pt-3 pb-6 max-md:px-4">
+      <div
+        ref={box}
+        className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 pt-3 pb-6 max-md:px-4"
+      >
         <div>
           <p className="m-0 text-meta text-muted">
             <b className="font-medium text-ink">Feeder</b> · <CodeText text={feeder.meta} />
@@ -159,7 +170,7 @@ export const FeederScreen = (props: FeederScreenProps) => {
           <div className="-mx-2.5">
             <Table
               label={`Items from ${feeder.name}`}
-              columns={FEED_COLUMNS}
+              columns={feedColumns(fit)}
               rows={feeder.items}
               rowKey={(r) => r.id}
               selectedKey={props.selectedItemId}

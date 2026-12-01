@@ -381,8 +381,9 @@ export const Feeder: Story = {
   render: () => <FeederStateful {...feeder} />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByRole('button', { name: 'Next page' }));
-    await expect(feeder.onPageChange).toHaveBeenCalledWith(2);
+    await expect(canvas.getByText('11–15 of 15 items')).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Previous page' }));
+    await expect(feeder.onPageChange).toHaveBeenCalledWith(1);
     await userEvent.click(canvas.getByRole('combobox', { name: 'Rows per page' }));
     await userEvent.click(
       await within(canvasElement.ownerDocument.body).findByRole('option', { name: '50' }),
@@ -429,7 +430,13 @@ export const FeederItemWithoutRun: Story = {
 
 const empty = {
   ...feederProps(),
-  feeder: { ...UPTIME_FEEDER, items: [], details: {}, page: { index: 1, size: 10, total: 0 } },
+  feeder: {
+    ...UPTIME_FEEDER,
+    tiles: UPTIME_FEEDER.tiles.map((tile) => ({ ...tile, value: '0' })),
+    items: [],
+    details: {},
+    page: { index: 1, size: 10, total: 0 },
+  },
 };
 /** A feeder that has read nothing yet draws its empty figure in place of the table, with no pager. */
 export const FeederEmpty: Story = {
@@ -470,7 +477,7 @@ export const FeederPaused: Story = {
 };
 
 const phoneFeeder = { ...feederProps(), nav: storyNav({ collapsed: true }), feeder: UPTIME_FEEDER };
-/** On a phone the header keeps the switch without its words, and nothing runs past the screen. */
+/** On a phone the header keeps the switch without its words, the table keeps each item and what came of it, and nothing runs past the screen. */
 export const FeederPhone: Story = {
   name: 'Feeder, phone, 390',
   parameters: PHONE,
@@ -482,6 +489,11 @@ export const FeederPhone: Story = {
     await expect(
       canvas.getByRole('switch', { name: 'Take new items from uptimerobot' }),
     ).toBeVisible();
+    await expect(canvas.getByRole('button', { name: /^api\.acme\.dev is down/ })).toBeVisible();
+    await expect(canvas.getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
+      'Item',
+      'What came of it',
+    ]);
     for (const element of canvasElement.querySelectorAll('header *, main button, main input')) {
       const box = element.getBoundingClientRect();
       if (box.width > 0) await expect(Math.round(box.right)).toBeLessThanOrEqual(390);

@@ -550,7 +550,7 @@ export const UPTIME_FEEDER: FeederData = {
     { label: 'No run yet', value: '2' },
   ],
   items: FEED,
-  page: { index: 1, size: 10, total: 14 },
+  page: { index: 2, size: 10, total: 15 },
   details: UPTIME_DETAILS,
   project: 'acme',
   projects: ['acme'],

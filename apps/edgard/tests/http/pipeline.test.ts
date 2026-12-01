@@ -213,7 +213,7 @@ describe('the API pipeline', () => {
       },
       feederItems: async () => {
         ran.push('feederItems');
-        return ok({ items: [], count: 0, nextCursor: null });
+        return ok({ items: [], count: 0 });
       },
     };
     const answers = await Promise.all(
