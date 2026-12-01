@@ -1,0 +1,53 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4980",
+    "x-ratelimit-reset": "1795840320",
+    "x-ratelimit-resource": "core",
+    "x-github-api-version-selected": "2022-11-28"
+  },
+  "body": {
+    "id": 80000001,
+    "node_id": "PRR_kwDOAAAAAA80000001",
+    "user": {
+      "login": "example-bot[bot]",
+      "id": 1000009,
+      "node_id": "BOT_kwDOAAAAAA1000009",
+      "avatar_url": "https://avatars.githubusercontent.com/in/1000?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/example-bot%5Bbot%5D",
+      "html_url": "https://github.com/apps/example-bot",
+      "followers_url": "https://api.github.com/users/example-bot%5Bbot%5D/followers",
+      "following_url": "https://api.github.com/users/example-bot%5Bbot%5D/following{/other_user}",
+      "gists_url": "https://api.github.com/users/example-bot%5Bbot%5D/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/example-bot%5Bbot%5D/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/example-bot%5Bbot%5D/subscriptions",
+      "organizations_url": "https://api.github.com/users/example-bot%5Bbot%5D/orgs",
+      "repos_url": "https://api.github.com/users/example-bot%5Bbot%5D/repos",
+      "events_url": "https://api.github.com/users/example-bot%5Bbot%5D/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/example-bot%5Bbot%5D/received_events",
+      "type": "Bot",
+      "user_view_type": "public",
+      "site_admin": false
+    },
+    "body": "Reviewed 6dcb09b: 1 blocker.\n\n- **F1 · blocker** `src/app.ts:42` The retry never stops.\n\n<!-- edgar:op=run-1:review -->",
+    "state": "CHANGES_REQUESTED",
+    "html_url": "https://github.com/acme/app/pull/7#pullrequestreview-80000001",
+    "pull_request_url": "https://api.github.com/repos/acme/app/pulls/7",
+    "author_association": "NONE",
+    "is_copilot_code_review": false,
+    "copilot_code_review_effort": null,
+    "_links": {
+      "html": {
+        "href": "https://github.com/acme/app/pull/7#pullrequestreview-80000001"
+      },
+      "pull_request": {
+        "href": "https://api.github.com/repos/acme/app/pulls/7"
+      }
+    },
+    "submitted_at": "2026-11-29T03:40:00Z",
+    "commit_id": "6dcb09b5b57875f334f61aebed695e2e4193db5e"
+  }
+}

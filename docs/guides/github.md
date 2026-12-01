@@ -71,7 +71,7 @@ How a review goes:
 - Any other reply under a finding's note is a question about it, read as `About F2:` and the reply. A reply under a note that is not one of this review's findings is read as an ordinary reply.
 - Any other reply, from anyone on the team, is a question for EDGAR. It answers on the pull request, posts a changed suggestion in the note's thread or as code in its answer, and asks again. After 10 exchanges it stops.
 - A comment that mentions EDGAR when no review waits on the pull request is a question, answered by `card.answer`. A team member's question is answered from a checkout of the pull request's head commit, the code under review. The answerer also reads EDGAR's newest review of the pull request: each finding's id, severity, file and lines, summary and why, and whether the author applied it. A question asked in a line comment's thread is answered in that thread; any other question is answered on the pull request.
-- EDGAR applies only the chosen findings, runs the project's checks, and pushes one commit to the pull request's own branch. It pushes nothing when a check the change made fails, or when the branch moved since the review or during the fix. Then it says so and asks for a new review. It replies "Applied in" and the commit in each applied note's thread.
+- EDGAR applies only the chosen findings, runs the project's checks, and pushes one commit to the pull request's own branch. It pushes nothing when a check the change made fails, or when the branch moved since the review or during the fix. Then it says so and asks for a new review. It replies "Applied in" and the commit in each applied note's thread, all of a round's replies as one review, so the pull request's timeline shows one event, and it resolves those threads, so applied findings collapse. When GitHub refuses that review, each reply is posted on its own instead. Once no blocker is open, EDGAR dismisses its own review that requested changes, with "The blockers are applied in" and the commit, so it no longer blocks the merge. It never approves. When the branch's protection lets only some people dismiss reviews, GitHub refuses, and EDGAR goes on without a word.
 - The review stays open while findings remain that are neither applied nor skipped. After each push, EDGAR reads the author's answers written during the fix. An `Apply` there, such as one under another note, is applied in another round, pushed on top of EDGAR's own commit. Otherwise EDGAR posts one line with what it applied in which commit and which findings are still open, with how to apply or skip them, and waits for the author again. A later `Apply` wakes it, however long it waited. An `Apply` of a finding already applied gets "F1 is already applied in" and its commit, and no second fix.
 - EDGAR's own push does not count as a moved branch: before each round it compares the branch with the last commit it pushed. A push by anyone else still ends the review as above.
 - The review ends when every finding is applied, on `Skip`, which leaves the rest open, after 10 exchanges, or when the pull request is merged, closed or gets a new request. Its last comment sums up what each round applied and what stays open, and says the review is done. An `Apply` written after that reaches no review, so ask for a new review to change more.
@@ -101,17 +101,17 @@ You need a GitHub account that can reach the repositories, and one of two ways t
 
 An App needs these repository permissions:
 
-| Permission        | Access         | Used for                                                              |
-| ----------------- | -------------- | --------------------------------------------------------------------- |
-| Contents          | Read and write | Branches, commits, and Git fetches of private repositories.           |
-| Pull requests     | Read and write | Draft pull requests, reviews and marking them ready.                  |
-| Issues            | Read and write | The feeder, comments, labels and the "seen" reaction.                 |
-| Checks            | Read           | Reading check runs. Write lets EDGAR rerun another app's check alone. |
-| Actions           | Read           | Write lets EDGAR rerun one failed Actions job alone.                  |
-| Commit statuses   | Read           | Reading the status of a commit.                                       |
-| Metadata          | Read           | Required by GitHub for every App.                                     |
-| Dependabot alerts | Read           | Only for a mount with `feed: 'dependabot'`.                           |
-| Dependabot alerts | Read and write | Only for a mount with `feed: 'dependabot'` and `upstream: true`.      |
+| Permission        | Access         | Used for                                                                                                       |
+| ----------------- | -------------- | -------------------------------------------------------------------------------------------------------------- |
+| Contents          | Read and write | Branches, commits, and Git fetches of private repositories.                                                    |
+| Pull requests     | Read and write | Draft pull requests, reviews, resolving review threads, dismissing EDGAR's own reviews and marking them ready. |
+| Issues            | Read and write | The feeder, comments, labels and the "seen" reaction.                                                          |
+| Checks            | Read           | Reading check runs. Write lets EDGAR rerun another app's check alone.                                          |
+| Actions           | Read           | Write lets EDGAR rerun one failed Actions job alone.                                                           |
+| Commit statuses   | Read           | Reading the status of a commit.                                                                                |
+| Metadata          | Read           | Required by GitHub for every App.                                                                              |
+| Dependabot alerts | Read           | Only for a mount with `feed: 'dependabot'`.                                                                    |
+| Dependabot alerts | Read and write | Only for a mount with `feed: 'dependabot'` and `upstream: true`.                                               |
 
 A `dependabot` mount on a token needs to read Dependabot alerts: on a fine-grained token, the "Dependabot alerts" read permission; on a classic token, the `security_events` scope (`public_repo` is enough for a public repository). With `upstream: true` the token must also write them: the "Dependabot alerts" read and write permission, or the `security_events` scope. Dependabot alerts must be on in the repository's Code security settings.
 

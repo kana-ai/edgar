@@ -514,6 +514,39 @@ describe('pullReview', () => {
     );
   });
 
+  test.each([
+    [
+      'the same way, so it fails on the base branch too',
+      'Error: refused at port 4101',
+      'fails on the base branch too',
+    ],
+    [
+      'another way, so the check environment is broken',
+      'Error: refused at port 4102',
+      'fails without this change too: the check environment',
+    ],
+  ])(
+    'a check that fails on the base commit %s is named so to the reviewer and in the review',
+    async (_name, output, said) => {
+      const state = world();
+      state.verifyExit = { exitCode: 1, timedOut: false, output: 'Error: refused at port 4101' };
+      state.baseline = { exitCode: 1, timedOut: false, output };
+      await drive(flow(state), state, team);
+      expect(state.reviews[0]?.body).toContain(`\`unit\` (failed, ${said})`);
+      const prompt = reviewerPrompt(state);
+      expect(prompt).toContain('- unit: failed, and fails ');
+      expect(prompt).toContain('never report a finding from a check that also fails on the base');
+    },
+  );
+
+  test('a check that fails only on the pull request is named as failed, as before', async () => {
+    const state = world();
+    state.verifyExit = { exitCode: 1, timedOut: false, output: 'Error: refused at port 4101' };
+    await drive(flow(state), state, team);
+    expect(state.reviews[0]?.body).toContain('`unit` (failed).');
+    expect(reviewerPrompt(state)).toContain('- unit: failed\n');
+  });
+
   test('a lost answer to the review posts no second one, since its operation is the same', async () => {
     const state = world();
     reviewing(state, [onHunk]);
@@ -673,6 +706,21 @@ describe('pullReview', () => {
     },
   );
 
+  test('a refused web answer starts the next question notice with why, in its text and its brief', async () => {
+    const state = world();
+    reviewing(state, [onHunk]);
+    state.answers.push({ answer: 'apply_all' });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('apply');
+    const again = state.notified.find((entry) => entry.key === 'question:apply:2')?.notice;
+    const said = again?.kind === 'question' ? again : undefined;
+    expect(said?.question).toStartWith(`${unlinkedText} I posted my review.`);
+    const brief = said?.brief ?? '';
+    expect(brief).toStartWith("I can't tell this answer came from the author");
+    expect(brief.length).toBeLessThanOrEqual(240);
+    expect(brief).toEndWith('which findings should I apply?');
+  });
+
   test('a discussion from anyone on the team is answered on the pull request, escaped, and a revised suggestion goes into its note thread', async () => {
     const state = world();
     reviewing(state, [onHunk]);
@@ -756,7 +804,8 @@ describe('pullReview', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(state.commits).toHaveLength(1);
-    expect(state.log.filter((entry) => entry === 'forge:replyNote')).toHaveLength(2);
+    expect(state.log.filter((entry) => entry === 'forge:replyNote')).toHaveLength(1);
+    expect(state.log.filter((entry) => entry === 'forge:replyNotes')).toHaveLength(1);
   });
 
   test('the discussion ends the run declined past its limit, with nothing pushed', async () => {
@@ -941,6 +990,65 @@ describe('pullReview', () => {
     ).toBe(
       `I applied F1 in ${made.slice(0, 7)}. F2 is still open. Reply \`Apply F2\` to apply it, or \`Skip\` to leave it open.`,
     );
+  });
+
+  test('replies in the threads of every note a round applied with one call, so the forge can post them as one review', async () => {
+    const state = world();
+    reviewing(state, [onHunk, onLine(12)]);
+    state.answers.push(byAuthor('apply_all'));
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'forge:replyNotes')).toHaveLength(1);
+    expect(state.log).not.toContain('forge:replyNote');
+    expect(state.noteReplies.map(({ note, body }) => [note, body])).toEqual([
+      ['1', `Applied in ${made.slice(0, 7)}.`],
+      ['2', `Applied in ${made.slice(0, 7)}.`],
+    ]);
+  });
+
+  test('withdraws its request for changes once a push applied every blocker, naming the commit', async () => {
+    const state = world();
+    reviewing(state, [{ ...onHunk, severity: 'blocker' }, offHunk]);
+    state.answers.push(byAuthor('apply', 'F1'));
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('apply');
+    expect(state.reviews[0]?.verdict).toBe('changes');
+    expect(state.dismissed).toEqual([
+      {
+        repository: 'octo/example',
+        pull: 12,
+        review: 'r1',
+        message: `The blockers are applied in ${made.slice(0, 7)}.`,
+      },
+    ]);
+  });
+
+  test('keeps its request for changes while a blocker is still open', async () => {
+    const state = world();
+    reviewing(state, [
+      { ...onHunk, severity: 'blocker' },
+      { ...onLine(12), severity: 'blocker' },
+    ]);
+    state.answers.push(byAuthor('apply', 'F1'));
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('apply');
+    expect(state.commits).toHaveLength(1);
+    expect(state.dismissed).toEqual([]);
+  });
+
+  test('carries on and says nothing when the forge refuses to withdraw the request for changes', async () => {
+    const state = world();
+    reviewing(state, [{ ...onHunk, severity: 'blocker' }]);
+    state.answers.push(byAuthor('apply_all'));
+    state.effects.fix = [fixTo('tree-2')];
+    state.dismissal = { ok: false, error: { ...unexpected, kind: 'denied', retry: 'permanent' } };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.dismissed).toHaveLength(1);
+    expect(state.owed.at(-1)?.desired).toBe(`I applied F1 in ${made.slice(0, 7)}. ${doneText}`);
   });
 
   test('an Apply under another note written during the fix is applied in a second round, pushed onto the commit Edgar pushed', async () => {

@@ -1,0 +1,75 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4990",
+    "x-ratelimit-reset": "1795840320",
+    "x-ratelimit-resource": "graphql",
+    "x-github-api-version-selected": "2022-11-28"
+  },
+  "body": {
+    "data": {
+      "repository": {
+        "pullRequest": {
+          "id": "PR_kwDOAAAAAA0000007",
+          "reviews": {
+            "nodes": []
+          },
+          "reviewThreads": {
+            "nodes": [
+              {
+                "id": "PRRT_kwDOAAAAAA0000001",
+                "isResolved": true,
+                "comments": {
+                  "nodes": [
+                    {
+                      "databaseId": 90000010,
+                      "body": "**F1 · blocker** An earlier round's finding."
+                    },
+                    {
+                      "databaseId": 90000011,
+                      "body": "Apply"
+                    },
+                    {
+                      "databaseId": 90000012,
+                      "body": "Applied in 1a2b3c4.\n\n<!-- edgar:op=run-0 -->"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "PRRT_kwDOAAAAAA0000002",
+                "isResolved": false,
+                "comments": {
+                  "nodes": [
+                    {
+                      "databaseId": 90000001,
+                      "body": "Name the parameter for what it holds."
+                    },
+                    {
+                      "databaseId": 90000005,
+                      "body": "Apply"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "PRRT_kwDOAAAAAA0000003",
+                "isResolved": false,
+                "comments": {
+                  "nodes": [
+                    {
+                      "databaseId": 90000002,
+                      "body": "This branch never runs."
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

@@ -132,6 +132,9 @@ export async function verified(
   return judged(ports, rememberBase(state, outcome), outcome, signal);
 }
 
+/** The mark of a check that fails on the base commit another way, so the environment the checks run in is broken. */
+const brokenOnBase: { readonly failsOnBaseDifferently: true } = { failsOnBaseDifferently: true };
+
 /**
  * Reads the checks' outcome: all passed, or no checks at all, goes on with the change's diff for the reviewer; otherwise the change is refused, by a check that could not start, by checks that fail without the change too, or by the failed checks.
  * @param ports The ports.
@@ -147,11 +150,12 @@ async function judged(
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Reviewable> | z.infer<typeof Refused>, CallFailure>> {
   const checks = outcome.checks.map(
-    ({ name, verdict, exitCode, failsOnBase, advisory, seconds }) => ({
+    ({ name, verdict, exitCode, failsOnBase, baseOutput, advisory, seconds }) => ({
       name,
       verdict,
       exitCode,
       ...(failsOnBase === true ? { failsOnBase } : {}),
+      ...(baseOutput === undefined ? {} : brokenOnBase),
       ...(advisory === true ? { advisory } : {}),
       ...(seconds === undefined ? {} : { seconds }),
     }),
