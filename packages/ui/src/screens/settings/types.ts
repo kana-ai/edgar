@@ -16,12 +16,17 @@ export type SettingsPage =
 
 /** General's rows; a row whose value is left out has no source and is hidden. */
 export type GeneralData = {
+  /** The workspace's slug, `workspace.name`: it names the workspace in edgar.toml and the CLI. */
   readonly name: string;
-  /** The rule the name follows, shown as a quiet hint beside it. */
-  readonly nameRule?: string | undefined;
-  /** Values as edgar.toml writes them; the options carry what people read. */
+  /** The name people read, `workspace.title`; the slug stands in when it is unset. */
+  readonly title?: string | undefined;
+  /** The address EDGAR's links start with, from EDGAR_PUBLIC_URL; null when the deployment sets none. */
+  readonly publicAddress?: string | null | undefined;
+  /** The sign-in methods the extensions add, in order: "Google IAP, local CLI". */
+  readonly signIn?: string | undefined;
+  /** The zone clocks follow unless a member picks their own: "Europe/Berlin · UTC+1". */
   readonly timeZone?: string | undefined;
-  readonly timeZones?: readonly SelectOption[] | undefined;
+  /** Values as edgar.toml writes them; the options carry what people read. */
   readonly workingHours?: string | undefined;
   readonly hours?: readonly SelectOption[] | undefined;
   readonly version?: string | undefined;

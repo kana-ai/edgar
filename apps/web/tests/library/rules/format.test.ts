@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { agoOf, clockOf, midnightOf, startedOf } from '#web/library/rules/format';
+import { agoOf, clockOf, midnightOf, startedOf, zoneLabelOf } from '#web/library/rules/format';
 import { now } from '#tests/fixtures/runs';
 
 describe('clockOf', () => {
@@ -43,6 +43,25 @@ describe('midnightOf', () => {
       '2026-11-27T05:00:00.000Z',
       '2026-06-30T22:00:00.000Z',
       '2026-03-28T23:00:00.000Z',
+    ]);
+  });
+});
+
+describe('zoneLabelOf', () => {
+  test('adds the offset at the moment, and names UTC alone', () => {
+    const [winter, summer] = [new Date('2026-01-15T12:00:00Z'), new Date('2026-07-15T12:00:00Z')];
+    expect([
+      zoneLabelOf('Europe/Berlin', winter),
+      zoneLabelOf('Europe/Berlin', summer),
+      zoneLabelOf('America/Toronto', winter),
+      zoneLabelOf('Asia/Kolkata', winter),
+      zoneLabelOf('UTC', winter),
+    ]).toEqual([
+      'Europe/Berlin · UTC+1',
+      'Europe/Berlin · UTC+2',
+      'America/Toronto · UTC-5',
+      'Asia/Kolkata · UTC+5:30',
+      'UTC',
     ]);
   });
 });

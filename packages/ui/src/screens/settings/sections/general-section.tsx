@@ -31,33 +31,35 @@ const CheckList = ({ data }: { data: GeneralData }) =>
     </div>
   );
 
-/** The workspace's name, time zone and working hours, and facts about this deployment. */
+/** The workspace's name and slug, its address and time zone, and facts about this deployment. */
 export const GeneralSection = ({ data, editing, onOpenFiles }: GeneralSectionProps) => {
-  const name = valueOf(editing, 'workspace.name', data.name);
-  const reason = reasonOf(editing, 'workspace.name');
+  const title = valueOf(editing, 'workspace.title', data.title ?? data.name);
+  const reason = reasonOf(editing, 'workspace.title');
   return (
     <>
       <PageTitle title="General" editing={editing}>
-        The workspace’s name, time zone and working hours. Saved in <Mono>edgar.toml</Mono>, the
+        Settings for everyone in {data.title ?? data.name}. Saved in <Mono>edgar.toml</Mono>, the
         same as <Mono>edgar config set</Mono>.
       </PageTitle>
-      <Section title="Workspace">
+      <Section
+        title="Organization"
+        description="Created at first setup from the name and slug in edgar.toml."
+      >
         <Row
-          label="Workspace name"
-          help="Shown in Slack, email and the browser tab"
-          settingKey="workspace.name"
-          changed={isChanged(editing, 'workspace.name')}
-          hint={editing.readOnly || reason !== undefined ? undefined : data.nameRule}
+          label="Name"
+          help="Shown on EDGAR's pages"
+          settingKey="workspace.title"
+          changed={isChanged(editing, 'workspace.title')}
         >
           {editing.readOnly ? (
-            <Value>{name}</Value>
+            <Value>{title}</Value>
           ) : (
             <TextSetting
-              label="Workspace name"
-              value={name}
+              label="Name"
+              value={title}
               invalid={reason !== undefined}
               onChange={(next) => {
-                editing.onEdit('workspace.name', next);
+                editing.onEdit('workspace.title', next);
               }}
             />
           )}
@@ -67,20 +69,29 @@ export const GeneralSection = ({ data, editing, onOpenFiles }: GeneralSectionPro
             {reason}
           </Notice>
         )}
+        <Row
+          label="Slug"
+          help="Names the workspace in edgar.toml and the CLI, so it never changes here"
+          settingKey="workspace.name"
+        >
+          <Mono>{data.name}</Mono>
+        </Row>
+      </Section>
+      <Section title="Workspace">
+        {data.publicAddress === undefined ? null : (
+          <Row
+            label="Public address"
+            help="Used in links EDGAR sends: emails, checks, pull requests. Set in .env as EDGAR_PUBLIC_URL"
+          >
+            <Value>{data.publicAddress ?? 'Not set'}</Value>
+          </Row>
+        )}
         {data.timeZone === undefined ? null : (
           <Row
-            label="Time zone"
-            help="Days, budgets and reminders follow it"
-            settingKey="workspace.time_zone"
-            changed={isChanged(editing, 'workspace.time_zone')}
+            label="Default time zone"
+            help="Set for the web server as EDGAR_TIME_ZONE. Members can pick their own in Preferences"
           >
-            <Choice
-              editing={editing}
-              settingKey="workspace.time_zone"
-              label="Time zone"
-              saved={data.timeZone}
-              options={data.timeZones ?? []}
-            />
+            <Value>{data.timeZone}</Value>
           </Row>
         )}
         {data.workingHours === undefined ? null : (
@@ -102,8 +113,13 @@ export const GeneralSection = ({ data, editing, onOpenFiles }: GeneralSectionPro
       </Section>
       <Section title="This deployment">
         {data.version === undefined ? null : (
-          <Row label="Version" help="The server and the CLI on this deployment">
+          <Row label="Version" help="Updates are deployed by whoever runs EDGAR for you">
             <Value>{data.version}</Value>
+          </Row>
+        )}
+        {data.signIn === undefined ? null : (
+          <Row label="Sign-in" help="Set by extensions. See Sign-in">
+            <Value>{data.signIn}</Value>
           </Row>
         )}
         <Row label="Last check" help="The same checks as edgar doctor">

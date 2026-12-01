@@ -82,6 +82,7 @@ reviewer = ["fs.read", "fs.search", "shell.readonly"]
 | Key        | Type          | Default  | Meaning                                                                                                                |
 | ---------- | ------------- | -------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `name`     | text          | required | The workspace name: lowercase letters, digits and dashes, starting with a letter or digit, at most 63 characters.      |
+| `title`    | text          | none     | The name people read on EDGAR's pages, 1 to 60 characters. Unset, the `name` stands in.                                |
 | `projects` | list of names | `[]`     | The projects. Each name is also a folder: `projects/<name>/edgar.toml` must exist and its `[project] name` must match. |
 
 ### [database]

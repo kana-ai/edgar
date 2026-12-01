@@ -1,4 +1,4 @@
-import { nameRule, WorkspaceName } from '@edgar/configuration/names';
+import { WorkspaceName, WorkspaceTitle } from '@edgar/configuration/names';
 import type { Client, Outcome, OutputOf, Refusal } from '@edgar/contracts';
 import type { CodeProblem } from '@edgar/ui/field';
 import type {
@@ -18,7 +18,7 @@ import type {
   SettingsFile,
 } from '@edgar/ui/screens';
 import { BUDGET_KEYS, budgetProblemOf, diffLines } from '@edgar/ui/screens';
-import { clockOf, dayOf, startedOf } from '#web/library/rules/format';
+import { clockOf, dayOf, startedOf, zoneLabelOf } from '#web/library/rules/format';
 import { everyPage } from '#web/library/api/pages';
 import { refusalStateOf, remoteOf, sentenceOf, valueOf } from '#web/library/rules/outcome';
 
@@ -345,7 +345,10 @@ function invitesOf(
 }
 
 /** The settings whose value follows a rule of the workspace schema, the same rule the server checks on save. */
-const settingRules = new Map<string, typeof WorkspaceName>([['workspace.name', WorkspaceName]]);
+const settingRules = new Map<string, typeof WorkspaceName | typeof WorkspaceTitle>([
+  ['workspace.name', WorkspaceName],
+  ['workspace.title', WorkspaceTitle],
+]);
 
 /**
  * Writes a rule as the schema words it as a sentence.
@@ -401,11 +404,12 @@ function filesOf(settings: OutputOf<'settings'>): readonly SettingsFile[] {
 
 /**
  * Maps the settings route, the members and today's spend onto the Settings screen; model keys are added apart, by keysOf.
- * shortcut: reminders have no route, so their data is empty and the kit does not list that page; time zone, working hours and the server version are in no route, so General hides them.
+ * shortcut: reminders have no route, so their data is empty and the kit does not list that page; working hours and sign-in are in no route, so General hides them.
  * @param settings The settings route's answer.
  * @param members Every member, when they loaded.
  * @param profile The signed-in person.
  * @param doctor Every check of the doctor, when they loaded.
+ * @param workspaceZone The zone the web server is set to, EDGAR_TIME_ZONE, with its offset.
  * @param usage Today's usage, when it loaded.
  * @returns What the Settings screen shows.
  */
@@ -414,18 +418,24 @@ export function settingsOf(
   members: OutputOf<'members'> | undefined,
   profile: ProfileData,
   doctor: OutputOf<'doctor'> | undefined,
+  workspaceZone: string,
   usage?: OutputOf<'usage'>,
 ): SettingsData {
   const file = settings.files.find((entry) => entry.file === 'edgar.toml');
   const content = file?.content ?? '';
   const grants = grantsIn(content.split('\n'));
   const workspace = tomlValue(content, 'workspace', 'name', quoted) ?? '';
+  const title = tomlValue(content, 'workspace', 'title', quoted);
+  const shown = title ?? workspace;
   return {
-    profile: workspace === '' ? profile : { ...profile, workspace },
+    profile: shown === '' ? profile : { ...profile, workspace: shown },
     lastChanged: 'edgar.toml',
     general: {
       name: workspace,
-      nameRule: sentenceOfRule(nameRule),
+      ...(title === undefined ? {} : { title }),
+      publicAddress: settings.deployment.publicAddress ?? null,
+      timeZone: workspaceZone,
+      version: settings.deployment.release,
       lastCheck: checkSummary(settings.report.checks),
       lastCheckFailed: !settings.report.ok,
       lastCheckWarned: settings.report.checks.some((check) => check.status === 'warn'),
@@ -588,8 +598,12 @@ export function testNoteOf(
  * @returns The screen's data with their own pages.
  */
 function keysOnly(keys: readonly ModelKey[], profile: ProfileData): SettingsLoad {
-  const nothing: OutputOf<'settings'> = { files: [], report: { ok: true, checks: [] } };
-  const value = { ...settingsOf(nothing, undefined, profile, undefined), keys };
+  const nothing: OutputOf<'settings'> = {
+    deployment: { release: '' },
+    files: [],
+    report: { ok: true, checks: [] },
+  };
+  const value = { ...settingsOf(nothing, undefined, profile, undefined, ''), keys };
   return {
     kind: 'loaded',
     settings: { state: 'loaded', result: { ok: true, value } },
@@ -604,6 +618,7 @@ function keysOnly(keys: readonly ModelKey[], profile: ProfileData): SettingsLoad
  * @param profile The signed-in person, with their workspace role.
  * @param now The moment the page is drawn.
  * @param zone The zone clocks are shown in.
+ * @param workspaceZone The zone the web server is set to, shown on General.
  * @returns The screen's data, the saved file, where each list stands and the pages to list, or the refusal that denies the page.
  */
 export async function loadSettings(
@@ -611,6 +626,7 @@ export async function loadSettings(
   profile: ProfileData,
   now: Date,
   zone: string,
+  workspaceZone: string,
 ): Promise<SettingsLoad> {
   const { email } = profile;
   if (profile.role !== 'admin') {
@@ -649,6 +665,7 @@ export async function loadSettings(
                 valueOf(members),
                 profile,
                 valueOf(doctor),
+                zoneLabelOf(workspaceZone, now),
                 valueOf(usage),
               ),
               keys,
