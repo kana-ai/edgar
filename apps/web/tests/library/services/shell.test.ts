@@ -69,15 +69,20 @@ describe('profileOf', () => {
     const incoming = new Headers({
       'x-goog-authenticated-user-email': 'accounts.google.com:sam@acme.dev',
     });
-    expect(profileOf({ email: 'sam@acme.dev', role: 'operator' }, incoming)).toEqual({
+    expect(
+      profileOf({ email: 'sam@acme.dev', name: 'Sam Ortiz', role: 'operator' }, incoming),
+    ).toEqual({
       email: 'sam@acme.dev',
+      name: 'Sam Ortiz',
       role: 'operator',
       signIn: { method: 'Google', domain: 'acme.dev' },
     });
   });
 
   test('leaves the sign-in out when nothing signed the person in', () => {
-    expect(profileOf({ email: 'ada@example.com', role: 'admin' }, new Headers())).toEqual({
+    expect(
+      profileOf({ email: 'ada@example.com', name: null, role: 'admin' }, new Headers()),
+    ).toEqual({
       email: 'ada@example.com',
       role: 'admin',
     });
