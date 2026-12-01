@@ -15,7 +15,7 @@ const ThreadChannel = z.strictObject({
 /** Where an ask heard on a chat channel goes back to. */
 export type ThreadChannel = z.infer<typeof ThreadChannel>;
 
-/** A comment Edgar was asked about, as the comment intake hands it (D117): its id, its author, its text already fenced as untrusted, the question or run it is about, where it was written, and the thread it sits in. A chat message from the web app comes as source ui, with the id ui:<message id> and its in-app thread as the item, and carries the facts Edgar's records held when it was sent, the thread so far, and whether it is a workspace question, about no run and naming no project; a comment and a run stored before these carry none. An ask heard on a chat channel comes as a chat message that also carries its channel. A revise run's item also carries the revised card's short key, when its run kept one. */
+/** A comment Edgar was asked about, as the comment intake hands it: its id, its author, its text already fenced as untrusted, the question or run it is about, where it was written, and the thread it sits in. A chat message from the web app comes as source ui, with the id ui:<message id> and its in-app thread as the item, and carries the facts Edgar's records held when it was sent, the thread so far, and whether it is a workspace question, about no run and naming no project; a comment and a run stored before these carry none. An ask heard on a chat channel comes as a chat message that also carries its channel. A revise run's item also carries the revised card's short key, when its run kept one. */
 export const ThreadInput = z.strictObject({
   trust: z.enum(['team', 'outside']),
   commentId: z.string().min(1).max(290),
