@@ -514,6 +514,39 @@ describe('pullReview', () => {
     );
   });
 
+  test.each([
+    [
+      'the same way, so it fails on the base branch too',
+      'Error: refused at port 4101',
+      'fails on the base branch too',
+    ],
+    [
+      'another way, so the check environment is broken',
+      'Error: refused at port 4102',
+      'fails without this change too: the check environment',
+    ],
+  ])(
+    'a check that fails on the base commit %s is named so to the reviewer and in the review',
+    async (_name, output, said) => {
+      const state = world();
+      state.verifyExit = { exitCode: 1, timedOut: false, output: 'Error: refused at port 4101' };
+      state.baseline = { exitCode: 1, timedOut: false, output };
+      await drive(flow(state), state, team);
+      expect(state.reviews[0]?.body).toContain(`\`unit\` (failed, ${said})`);
+      const prompt = reviewerPrompt(state);
+      expect(prompt).toContain('- unit: failed, and fails ');
+      expect(prompt).toContain('never report a finding from a check that also fails on the base');
+    },
+  );
+
+  test('a check that fails only on the pull request is named as failed, as before', async () => {
+    const state = world();
+    state.verifyExit = { exitCode: 1, timedOut: false, output: 'Error: refused at port 4101' };
+    await drive(flow(state), state, team);
+    expect(state.reviews[0]?.body).toContain('`unit` (failed).');
+    expect(reviewerPrompt(state)).toContain('- unit: failed\n');
+  });
+
   test('a lost answer to the review posts no second one, since its operation is the same', async () => {
     const state = world();
     reviewing(state, [onHunk]);
