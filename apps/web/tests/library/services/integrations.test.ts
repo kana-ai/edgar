@@ -6,6 +6,7 @@ import {
   choicesOf,
   commandOf,
   integrationsOf,
+  openedFeeder,
 } from '#web/library/services/integrations';
 
 const extensions: OutputOf<'extensions'> = {
@@ -164,6 +165,20 @@ describe('integrationsOf', () => {
       /LINEAR_API_KEY|EDGAR_HOST|EDGAR_SOCKET/,
     );
     expect(data.details['work']?.checks).toEqual([{ name: 'LINEAR_API_KEY is set', state: 'ok' }]);
+  });
+});
+
+describe('openedFeeder', () => {
+  test('gives a mount that feeds an Open feeder action that names it, and no other mount one', () => {
+    const { details } = integrationsOf(extensions);
+    const opened = Object.entries(details).flatMap(([id, detail]) =>
+      (detail.actions ?? []).flatMap((action) => {
+        const mount = openedFeeder(action.id);
+        return mount === undefined ? [] : [[id, mount, action.label, action.primary]];
+      }),
+    );
+    expect(opened).toEqual([['work', 'work', 'Open feeder', true]]);
+    expect(openedFeeder('copy edgar doctor')).toBeUndefined();
   });
 });
 

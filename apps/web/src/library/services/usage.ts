@@ -13,7 +13,7 @@ import type {
   UsageData,
   UsageNotice,
 } from '@edgar/ui/screens';
-import type { UsagePaging } from '#web/library/rules/address';
+import type { Paging } from '#web/library/rules/address';
 import { dayOf } from '#web/library/rules/format';
 import { remoteOf } from '#web/library/rules/outcome';
 import { starterOf, statusOf, ticketOf, whenOf } from '#web/library/rules/runs';
@@ -310,7 +310,7 @@ export function usageOf(
   window: UsageWindow,
   answers: UsageAnswers,
   runs: readonly Run[],
-  paging: UsagePaging,
+  paging: Paging,
   clock: Clock,
 ): UsageShown {
   const days = daysOf(window, answers.days);
@@ -411,7 +411,7 @@ async function pagesOf(
 async function runPageOf(
   client: Client,
   span: { readonly from: string; readonly to: string; readonly zone: string },
-  paging: UsagePaging,
+  paging: Paging,
 ): Promise<Outcome<Page>> {
   const start = (paging.page - 1) * paging.size;
   const read = await pagesOf(client, span, 'run', start + paging.size);
@@ -460,7 +460,7 @@ export async function loadUsage(
   client: Client,
   now: Date,
   zone: string,
-  paging: UsagePaging,
+  paging: Paging,
 ): Promise<UsageLoad> {
   const window = windowOf(now, zone);
   const span = { from: window.first, to: window.today, zone };

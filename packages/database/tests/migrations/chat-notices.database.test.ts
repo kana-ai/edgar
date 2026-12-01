@@ -30,9 +30,23 @@ async function snapshot(database: Kysely<unknown>, member: string, prefix: 'chat
   return { account: account.rows[0], choices: choices.rows, lanes: lanes.rows };
 }
 
+/**
+ * Reverts migrations, newest first, until the one named is undone, so migrations added after it do not move the test's starting point.
+ * @param database The migration connection.
+ * @param name The migration to revert.
+ * @returns Whether it was reverted.
+ */
+async function revertThrough(database: Kysely<unknown>, name: string): Promise<boolean> {
+  for (;;) {
+    const reverted = await migrateDown(database);
+    if (!reverted.ok || reverted.value.length === 0) return false;
+    if (reverted.value.includes(name)) return true;
+  }
+}
+
 describe('0051_chat_notices', () => {
   test("keeps a person's link, choices and queued notices across the move to chat and back", async () => {
-    expect((await migrateDown(owner)).ok).toBe(true);
+    expect(await revertThrough(owner, '0051_chat_notices')).toBe(true);
     const seeded = await sql<{ id: string }>`
       INSERT INTO members (identity, email, display_name, slack_user, slack_handle)
       VALUES ('ada-subject', 'ada@example.com', 'Ada', 'U0ADA00001', 'ada') RETURNING id`.execute(
@@ -50,7 +64,7 @@ describe('0051_chat_notices', () => {
         ('slack', 'd-channel', '{}', 3, 'pending')`.execute(owner);
     expect((await migrateToLatest(owner)).ok).toBe(true);
     const moved = await snapshot(owner, ada, 'chat');
-    expect((await migrateDown(owner)).ok).toBe(true);
+    expect(await revertThrough(owner, '0051_chat_notices')).toBe(true);
     const restored = await snapshot(owner, ada, 'slack');
     expect((await migrateToLatest(owner)).ok).toBe(true);
     expect(moved).toEqual({

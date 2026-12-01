@@ -13,7 +13,7 @@ import { useState, useTransition } from 'react';
 import { copyText, useScreenNav } from '#web/components/shell/navigation';
 import { useShell } from '#web/components/shell/provider';
 import { say } from '#web/components/shell/toasts';
-import { addCheckOf, copiedCommand } from '#web/library/services/integrations';
+import { addCheckOf, copiedCommand, openedFeeder } from '#web/library/services/integrations';
 
 /** Integrations' data and the frame's facts; only an Admin reaches this screen. */
 export type IntegrationsViewProps = {
@@ -104,7 +104,8 @@ function useAddition(
 
 /**
  * Integrations wired to the router: a row opens its panel and Escape closes it, a failing row's fix copies the command the doctor names, Check all runs the doctor again by drawing the page anew, and Add extension guides an Admin through the change to edgar.config.ts, which EDGAR never writes. Search and the filters narrow the rows in the page.
- * shortcut: reconnecting an extension has no route, so a fix only copies its command. Pausing a feed has routes, per project and mount, but no read route says whether a feed is paused, so a feeder row has no switch; pause the whole workspace in Settings meanwhile, and add the switch once a route sends each feed's state.
+ * A feeder's panel opens its own page, where it is paused and resumed.
+ * shortcut: reconnecting an extension has no route, so a fix only copies its command.
  * @param props Integrations' data.
  * @returns The Integrations screen.
  */
@@ -133,6 +134,9 @@ export function IntegrationsView(props: IntegrationsViewProps) {
       onAction={(_id, action) => {
         const command = copiedCommand(action);
         if (command !== undefined) copyText(command, 'Copied', say);
+        const feeder = openedFeeder(action);
+        if (feeder !== undefined)
+          router.push(`/integrations/feeders/${encodeURIComponent(feeder)}`);
       }}
       onCheckAll={() => {
         adding.checked();

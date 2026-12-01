@@ -149,17 +149,17 @@ export function sizeOf(value: string | undefined, fallback: PageSize = firstPage
   return pageSizes.find((size) => String(size) === value) ?? fallback;
 }
 
-/** Where the Usage runs table is: the page from 1 and its size. */
-export type UsagePaging = { readonly page: number; readonly size: PageSize };
+/** Where a paged list is: the page from 1 and its size. */
+export type Paging = { readonly page: number; readonly size: PageSize };
 
 /**
- * Reads the Usage runs table's page from the page's query.
+ * Reads a paged list's page and size from the page's query.
  * @param query The query as Next hands it over.
  * @returns The page and its size.
  */
-export function usagePagingOf(
+export function pagingOf(
   query: Readonly<Record<string, string | readonly string[] | undefined>>,
-): UsagePaging {
+): Paging {
   return {
     page: pageOf(firstOf(query['page'])),
     size: sizeOf(firstOf(query['size'])),
@@ -171,12 +171,26 @@ export function usagePagingOf(
  * @param paging The page and its size.
  * @returns The path with its query.
  */
-export function usageHref(paging: UsagePaging): string {
+export function usageHref(paging: Paging): string {
   const query = new URLSearchParams();
   if (paging.page !== firstPage.page) query.set('page', String(paging.page));
   if (paging.size !== firstPage.size) query.set('size', String(paging.size));
   const text = query.toString();
   return text === '' ? '/usage' : `/usage?${text}`;
+}
+
+/**
+ * Builds a feeder's address: its project, then its page; the first page and the default size stay out of it.
+ * @param mount The mount id.
+ * @param project The project shown.
+ * @param paging The page and its size.
+ * @returns The path with its query.
+ */
+export function feederHref(mount: string, project: string, paging: Paging): string {
+  const query = new URLSearchParams({ project });
+  if (paging.page !== firstPage.page) query.set('page', String(paging.page));
+  if (paging.size !== firstPage.size) query.set('size', String(paging.size));
+  return `/integrations/feeders/${encodeURIComponent(mount)}?${query.toString()}`;
 }
 
 /** What the Home address holds: the project shown, and the run whose panel is open. */

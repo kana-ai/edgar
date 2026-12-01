@@ -162,6 +162,13 @@ describe('pauseBarrenFeeds', () => {
         },
       ],
     });
+    expect(
+      await database()
+        .selectFrom('feeds')
+        .select(['paused_by', 'pause_reason'])
+        .where('id', '=', seeded.feed)
+        .executeTakeFirstOrThrow(),
+    ).toEqual({ paused_by: null, pause_reason: 'Its last 3 cards changed nothing.' });
   });
 
   test('leaves a feed alone while a card in its last ones changed something, or it has too few', async () => {
