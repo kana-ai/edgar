@@ -139,6 +139,7 @@ describe('tellEnded', () => {
       notices: [
         {
           kind: 'ended',
+          outcome: 'stopped',
           card: { title: 'Test run' },
           text: endedText('failed'),
           link: 'Open run',
@@ -172,6 +173,7 @@ describe('tellEnded', () => {
       notices: [
         {
           kind: 'ended',
+          outcome: 'stopped',
           card: { id: 'ENG-412', title: 'Test run' },
           text: endedText({ stage: 'plan' }),
           link: 'Open run ENG-412',
@@ -208,6 +210,7 @@ describe('tellEnded', () => {
       notices: [
         {
           kind: 'ended',
+          outcome: 'stopped',
           card: { id: 'ENG-412', url: 'https://tracker.example.com/ENG-412' },
           link: 'Open run ENG-412',
         },
@@ -264,6 +267,7 @@ describe('tellEnded', () => {
       .execute();
     const payload = {
       kind: 'ended',
+      outcome: 'stopped',
       card: { id: 'ENG-412', title: 'Test run' },
       text: 'I stopped at the Triage step. The card could not be read. A person needs to look at it before it is retried.',
       link: 'Open run',
