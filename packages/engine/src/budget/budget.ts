@@ -47,8 +47,7 @@ export function canStart(
       problem(errors, 'error_run_deadline_passed', { deadline: budget.deadline.toISOString() }),
     );
   }
-  if (budget.spent >= budget.cap)
-    return err(problem(errors, 'error_run_budget_spent', { cap: budget.cap }));
+  if (budget.spent >= budget.cap) return err(problem(errors, 'error_run_budget_spent'));
   return ok({ remaining: microUsd.parse(budget.cap - budget.spent) });
 }
 

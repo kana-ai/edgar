@@ -42,6 +42,7 @@ import * as unlentSubscriptions from '../../migrations/0040_unlent_subscriptions
 import * as schedules from '../../migrations/0041_schedules';
 import * as noLending from '../../migrations/0042_no_lending';
 import * as memberNames from '../../migrations/0043_member_names';
+import * as costlessFailures from '../../migrations/0044_costless_failures';
 
 /** Every migration by name, imported statically so a bundled release carries them. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -88,4 +89,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0041_schedules': schedules,
   '0042_no_lending': noLending,
   '0043_member_names': memberNames,
+  '0044_costless_failures': costlessFailures,
 };

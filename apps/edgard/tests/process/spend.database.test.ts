@@ -45,7 +45,7 @@ describe('watchSpend', () => {
           kind: 'health',
           state: 'unhealthy',
           summary:
-            'The workspace spent $0.00 of its $0.00 daily cap, so EDGAR starts no new run until 00:00 UTC. Runs under way carry on.',
+            'The workspace reached its daily money cap, so EDGAR starts no new run until 00:00 UTC. Runs under way carry on. An Admin sees the spend on the Usage page.',
         },
       },
     ]);
