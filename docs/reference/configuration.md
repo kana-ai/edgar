@@ -108,7 +108,7 @@ A variable name is upper case letters, digits and underscores, starting with a l
 
 ### [access]
 
-`[access]` is the only place roles come from. A role is `viewer` (reads), `operator` (also acts on runs) or `admin` (also edits settings and sees what runs cost). `none` means no access. Only a workspace `admin` sees costs: on the Usage page, in `edgar usage`, and beside runs, steps, agents and Chat messages. Every cost is an estimate at API list prices, even for a request a Claude or ChatGPT subscription served.
+`[access]` gives each person their first roles. When someone signs in for the first time, or the first time after an upgrade, EDGAR stores the roles `[access]` gives them, and from then on the database holds that person's roles: an Admin changes them in Settings › Members or with `edgar members role` and `edgar members remove`, and the change applies at that person's next request, with no restart. Editing `[access]` later changes nothing for someone whose roles are stored; it still decides for people who have not signed in yet, once edgard restarts. A role is `viewer` (reads), `operator` (also acts on runs) or `admin` (also edits settings and sees what runs cost). `none` means no access. Only a workspace `admin` sees costs: on the Usage page, in `edgar usage`, and beside runs, steps, agents and Chat messages. Every cost is an estimate at API list prices, even for a request a Claude or ChatGPT subscription served.
 
 | Key            | Type                                    | Default | Meaning                                                       |
 | -------------- | --------------------------------------- | ------- | ------------------------------------------------------------- |
@@ -129,6 +129,8 @@ Rules:
 - Give each email at most one workspace grant and one grant per project.
 - Give each `github_id` to one email only.
 - An email with any grant holds its workspace grant, or none. `default_role` applies only to an email with no grant at all.
+- Someone with no role anywhere is refused at sign-in, and nothing is stored about them.
+- `github_id` stays in `[access]`: it links a GitHub author to an email, whatever role the database holds for that email.
 - To remove someone, give them a grant with `role = "none"`. A member can do this to themselves with `edgar account leave`, unless they are the last admin.
 
 Roles also decide trust. A work item whose author has an `operator` or `admin` role in the project starts a team run. Any other author starts a read-only run. See [Work items and runs](../concepts/work-items-and-runs.md#trust).

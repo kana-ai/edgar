@@ -6,6 +6,7 @@ import {
   type MembershipGate,
   type MembershipIntent,
 } from '@edgar/core';
+import { AccessSection, ProjectName } from '@edgar/configuration';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
@@ -16,6 +17,8 @@ const fresh = await freshDatabase();
 const database = fresh.database;
 
 afterAll(fresh.drop);
+
+const everyone = AccessSection.parse({ default_role: 'viewer' });
 
 /**
  * Builds a membership gate that records each intent it is asked about.
@@ -66,7 +69,7 @@ async function signInWhileHeld(
       .values({ identity: held.subject, email: held.email, display_name: held.email })
       .returning('id')
       .executeTakeFirstOrThrow();
-    const resolving = resolveMember(database, signingIn);
+    const resolving = resolveMember(database, signingIn, everyone);
     await lockWaiter();
     return { held: memberId.parse(inserted.id), resolving };
   });
@@ -95,9 +98,9 @@ describe('resolveMember', () => {
       .values({ identity: invitedIdentity(email), email, display_name: email })
       .returning('id')
       .executeTakeFirstOrThrow();
-    const signedIn = await resolveMember(database, { subject: 'subject-invited', email });
-    expect([signedIn, await identitiesOf(email)]).toEqual([
-      { ok: true, value: memberId.parse(invited.id) },
+    const signedIn = await resolveMember(database, { subject: 'subject-invited', email }, everyone);
+    expect([signedIn, await identitiesOf(email)]).toMatchObject([
+      { ok: true, value: { id: memberId.parse(invited.id) } },
       ['subject-invited'],
     ]);
   });
@@ -108,23 +111,31 @@ describe('resolveMember', () => {
       .insertInto('members')
       .values({ identity: invitedIdentity(email), email, display_name: email })
       .execute();
-    await resolveMember(database, { subject: 'subject-other', email: 'other@example.com' });
+    await resolveMember(
+      database,
+      { subject: 'subject-other', email: 'other@example.com' },
+      everyone,
+    );
     expect(await identitiesOf(email)).toEqual([invitedIdentity(email)]);
   });
 
   test('creates the member on first sign-in, then finds the same one', async () => {
     const identity = { subject: 'subject-first', email: 'first@example.com' };
-    const created = await resolveMember(database, identity);
-    const found = await resolveMember(database, identity);
-    expect(created.ok && found.ok && created.value === found.value).toBe(true);
+    const created = await resolveMember(database, identity, everyone);
+    const found = await resolveMember(database, identity, everyone);
+    expect(created.ok && found.ok && created.value.id === found.value.id).toBe(true);
   });
 
   test('refuses an email another identity holds, and never relinks it', async () => {
-    await resolveMember(database, { subject: 'subject-old', email: 'taken@example.com' });
-    const second = await resolveMember(database, {
-      subject: 'subject-new',
-      email: 'taken@example.com',
-    });
+    await resolveMember(database, { subject: 'subject-old', email: 'taken@example.com' }, everyone);
+    const second = await resolveMember(
+      database,
+      {
+        subject: 'subject-new',
+        email: 'taken@example.com',
+      },
+      everyone,
+    );
     expect([second, await identitiesOf('taken@example.com')]).toMatchObject([
       { ok: false, error: { code: 'error_access_email_taken' } },
       ['subject-old'],
@@ -132,24 +143,44 @@ describe('resolveMember', () => {
   });
 
   test('follows an email change of the same identity', async () => {
-    const before = await resolveMember(database, {
-      subject: 'subject-move',
-      email: 'old@example.com',
-    });
-    const after = await resolveMember(database, {
-      subject: 'subject-move',
-      email: 'new@example.com',
-    });
+    const before = await resolveMember(
+      database,
+      {
+        subject: 'subject-move',
+        email: 'old@example.com',
+      },
+      everyone,
+    );
+    const after = await resolveMember(
+      database,
+      {
+        subject: 'subject-move',
+        email: 'new@example.com',
+      },
+      everyone,
+    );
     expect([after, await identitiesOf('new@example.com')]).toEqual([before, ['subject-move']]);
   });
 
   test('refuses an email change onto an email another identity holds', async () => {
-    await resolveMember(database, { subject: 'subject-holder', email: 'held@example.com' });
-    await resolveMember(database, { subject: 'subject-mover', email: 'mover@example.com' });
-    const moved = await resolveMember(database, {
-      subject: 'subject-mover',
-      email: 'held@example.com',
-    });
+    await resolveMember(
+      database,
+      { subject: 'subject-holder', email: 'held@example.com' },
+      everyone,
+    );
+    await resolveMember(
+      database,
+      { subject: 'subject-mover', email: 'mover@example.com' },
+      everyone,
+    );
+    const moved = await resolveMember(
+      database,
+      {
+        subject: 'subject-mover',
+        email: 'held@example.com',
+      },
+      everyone,
+    );
     expect([moved, await identitiesOf('held@example.com')]).toMatchObject([
       { ok: false, error: { code: 'error_access_email_taken' } },
       ['subject-holder'],
@@ -159,7 +190,7 @@ describe('resolveMember', () => {
   test('finds the member a concurrent first sign-in of the same identity created', async () => {
     const identity = { subject: 'subject-race', email: 'race@example.com' };
     const { held, resolved } = await signInWhileHeld(identity, identity);
-    expect(resolved).toEqual({ ok: true, value: held });
+    expect(resolved).toMatchObject({ ok: true, value: { id: held } });
   });
 
   test('refuses a sign-in that loses the email to a concurrent first sign-in', async () => {
@@ -173,10 +204,10 @@ describe('resolveMember', () => {
   test('gives two parallel first sign-ins of one identity the same member', async () => {
     const identity = { subject: 'subject-parallel', email: 'parallel@example.com' };
     const [first, second] = await Promise.all([
-      resolveMember(database, identity),
-      resolveMember(database, identity),
+      resolveMember(database, identity, everyone),
+      resolveMember(database, identity, everyone),
     ]);
-    expect(first.ok && second.ok && first.value === second.value).toBe(true);
+    expect(first.ok && second.ok && first.value.id === second.value.id).toBe(true);
   });
 });
 
@@ -184,9 +215,9 @@ describe('resolveMember with a membership gate', () => {
   test('asks the gate to admit a first sign-in as a join, then never asks again', async () => {
     const { gate, asked } = recordingGate(true);
     const identity = { subject: 'subject-joiner', email: 'joiner@example.com' };
-    const created = await resolveMember(database, identity, gate);
-    const found = await resolveMember(database, identity, gate);
-    expect([created.ok && found.ok && created.value === found.value, asked]).toEqual([
+    const created = await resolveMember(database, identity, everyone, gate);
+    const found = await resolveMember(database, identity, everyone, gate);
+    expect([created.ok && found.ok && created.value.id === found.value.id, asked]).toEqual([
       true,
       ['join'],
     ]);
@@ -199,7 +230,7 @@ describe('resolveMember with a membership gate', () => {
       .insertInto('members')
       .values({ identity: invitedIdentity(email), email, display_name: email })
       .execute();
-    await resolveMember(database, { subject: 'subject-welcome', email }, gate);
+    await resolveMember(database, { subject: 'subject-welcome', email }, everyone, gate);
     expect([asked, await identitiesOf(email)]).toEqual([
       ['accept_invitation'],
       ['subject-welcome'],
@@ -209,7 +240,12 @@ describe('resolveMember with a membership gate', () => {
   test('a refused join creates no member', async () => {
     const { gate } = recordingGate(false);
     const email = 'outsider@example.com';
-    const refused = await resolveMember(database, { subject: 'subject-outsider', email }, gate);
+    const refused = await resolveMember(
+      database,
+      { subject: 'subject-outsider', email },
+      everyone,
+      gate,
+    );
     expect([refused, await identitiesOf(email)]).toMatchObject([
       { ok: false, error: { code: 'error_access_refused' } },
       [],
@@ -223,7 +259,12 @@ describe('resolveMember with a membership gate', () => {
       .insertInto('members')
       .values({ identity: invitedIdentity(email), email, display_name: email })
       .execute();
-    const refused = await resolveMember(database, { subject: 'subject-pending', email }, gate);
+    const refused = await resolveMember(
+      database,
+      { subject: 'subject-pending', email },
+      everyone,
+      gate,
+    );
     expect([refused, await identitiesOf(email)]).toMatchObject([
       { ok: false, error: { code: 'error_access_refused' } },
       [invitedIdentity(email)],
@@ -232,9 +273,75 @@ describe('resolveMember with a membership gate', () => {
 
   test('an active member is not asked again, even by a gate that now refuses', async () => {
     const identity = { subject: 'subject-kept', email: 'kept-member@example.com' };
-    const created = await resolveMember(database, identity);
+    const created = await resolveMember(database, identity, everyone);
     const { gate, asked } = recordingGate(false);
-    const found = await resolveMember(database, identity, gate);
+    const found = await resolveMember(database, identity, everyone, gate);
     expect([found, asked]).toEqual([created, []]);
+  });
+});
+
+describe('resolveMember with roles', () => {
+  const nobody = AccessSection.parse({ default_role: 'none' });
+
+  test('refuses an identity edgar.toml gives no role, writes no member, and never asks the gate', async () => {
+    const { gate, asked } = recordingGate(true);
+    const email = 'roleless@example.com';
+    const plain = await resolveMember(database, { subject: 'subject-roleless', email }, nobody);
+    const gated = await resolveMember(
+      database,
+      { subject: 'subject-roleless', email },
+      nobody,
+      gate,
+    );
+    expect([plain, gated, asked, await identitiesOf(email)]).toMatchObject([
+      { ok: false, error: { code: 'error_access_no_role' } },
+      { ok: false, error: { code: 'error_access_no_role' } },
+      [],
+      [],
+    ]);
+  });
+
+  test('stores the roles edgar.toml gives at first sign-in, which a later edgar.toml no longer changes', async () => {
+    const email = 'seeded@example.com';
+    const seed = AccessSection.parse({
+      grants: [
+        { email, role: 'admin' },
+        { email, role: 'operator', project: 'web' },
+      ],
+    });
+    const identity = { subject: 'subject-seeded', email };
+    const first = await resolveMember(database, identity, seed);
+    const later = await resolveMember(database, identity, nobody);
+    const workspace = first.ok ? first.value.roles.workspace : undefined;
+    const project = later.ok ? later.value.roles.projects.get(ProjectName.parse('web')) : undefined;
+    expect([workspace, later.ok && later.value.roles.workspace, project]).toEqual([
+      'admin',
+      'admin',
+      'operator',
+    ]);
+  });
+
+  test('reads a role stored after sign-in on the next request', async () => {
+    const identity = { subject: 'subject-promoted', email: 'promoted@example.com' };
+    await resolveMember(database, identity, everyone);
+    await database
+      .updateTable('members')
+      .set({ role: 'operator' })
+      .where('identity', '=', identity.subject)
+      .execute();
+    const next = await resolveMember(database, identity, everyone);
+    expect(next.ok && next.value.roles.workspace).toBe('operator');
+  });
+
+  test('refuses a member whose stored role is none, whatever edgar.toml gives', async () => {
+    const identity = { subject: 'subject-removed', email: 'removed@example.com' };
+    await resolveMember(database, identity, everyone);
+    await database
+      .updateTable('members')
+      .set({ role: 'none' })
+      .where('identity', '=', identity.subject)
+      .execute();
+    const next = await resolveMember(database, identity, everyone);
+    expect(next).toMatchObject({ ok: false, error: { code: 'error_access_no_role' } });
   });
 });

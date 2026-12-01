@@ -218,7 +218,7 @@ async function takeLock(path: string): Promise<Result<void, Problem>> {
  * @param content The text.
  * @returns The parsed file, or `error_settings_invalid` with every problem's sentence.
  */
-export function parseSettings(content: string): Result<WorkspaceFile, Problem> {
+function parseSettings(content: string): Result<WorkspaceFile, Problem> {
   const parsed = parseTomlFile(fileName, content, WorkspaceFile);
   if (parsed.ok) return parsed;
   const reason = parsed.error.map((entry) => entry.message).join(' ');
@@ -249,10 +249,7 @@ async function saveLocked(root: string, edit: SettingsEdit): Promise<Result<void
  * @param edit The edit.
  * @returns Nothing, or why the edit is refused.
  */
-export async function editSettings(
-  root: string,
-  edit: SettingsEdit,
-): Promise<Result<void, Problem>> {
+async function editSettings(root: string, edit: SettingsEdit): Promise<Result<void, Problem>> {
   const lock = join(root, lockName);
   const held = await takeLock(lock);
   if (!held.ok) return held;

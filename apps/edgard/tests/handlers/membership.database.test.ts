@@ -1,46 +1,48 @@
-import { localScope, rolesOf } from '@edgar/access';
+import { localScope, rolesOf, storedAccess } from '@edgar/access';
+import { AccessSection } from '@edgar/configuration';
 import { routes } from '@edgar/contracts';
 import { memberId, type MemberId } from '@edgar/core';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { createAccountLeave } from '../../src/handlers/membership';
-import { parseSettings } from '../../src/handlers/settings';
+import { createMembers } from '../../src/handlers/account';
+import {
+  createAccountLeave,
+  createMemberRemove,
+  createMemberRole,
+} from '../../src/handlers/membership';
 import { contextOf } from './seed';
 
 const fresh = await freshDatabase();
 const database = fresh.database;
-const folders: string[] = [];
 
-afterAll(async () => {
-  await Promise.all(folders.map((folder) => rm(folder, { recursive: true, force: true })));
-  await fresh.drop();
-});
+afterAll(fresh.drop);
 
 /**
- * Makes a workspace folder holding an edgar.toml with some workspace grants.
+ * Parses an `[access]` section from each email's workspace role.
  * @param grants Each email's workspace role.
  * @param defaultRole The role of an email with no grant.
- * @returns The folder.
+ * @returns The section.
  */
-async function workspaceWith(
-  grants: Readonly<Record<string, string>>,
-  defaultRole = 'none',
-): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'edgar-membership-'));
-  folders.push(root);
-  const blocks = Object.entries(grants).map(
-    ([email, role]) => `[[access.grants]]\nemail = "${email}"\nrole = "${role}"\n`,
-  );
-  const head = `[workspace]\nname = "acme"\n\n[access]\ndefault_role = "${defaultRole}"\n`;
-  await writeFile(join(root, 'edgar.toml'), [head, ...blocks].join('\n'));
-  return root;
+function accessWith(
+  grants: Readonly<Record<string, 'none' | 'viewer' | 'operator' | 'admin'>>,
+  defaultRole: 'none' | 'viewer' | 'admin' = 'none',
+): AccessSection {
+  return AccessSection.parse({
+    default_role: defaultRole,
+    grants: Object.entries(grants).map(([email, role]) => ({ email, role })),
+  });
 }
 
 /**
- * Stores a member who signed in.
+ * Takes every member stored so far out, so a test of the last admin counts only its own members.
+ * @returns Nothing.
+ */
+async function nobodyElse(): Promise<void> {
+  await database.updateTable('members').set({ role: 'none' }).execute();
+}
+
+/**
+ * Stores a member who signed in, with no stored role yet.
  * @param email Their email.
  * @returns Their id.
  */
@@ -91,31 +93,33 @@ async function statesOf(ids: readonly string[]): Promise<readonly string[]> {
 }
 
 /**
- * Reads each email's workspace role from the edgar.toml of a folder.
- * @param root The folder.
+ * Reads each email's workspace role as it stands now.
+ * @param access The seed.
  * @param emails The emails.
  * @returns Their roles, in order.
  */
-async function rolesIn(root: string, emails: readonly string[]): Promise<readonly string[]> {
-  const parsed = parseSettings(await readFile(join(root, 'edgar.toml'), 'utf8'));
-  if (!parsed.ok) throw new Error(`edgar.toml did not parse: ${parsed.error.code}`);
-  return emails.map((email) => rolesOf(parsed.value.access, email).workspace);
+async function rolesNow(
+  access: AccessSection,
+  emails: readonly string[],
+): Promise<readonly string[]> {
+  const now = await storedAccess(database, access);
+  return emails.map((email) => rolesOf(now, email).workspace);
 }
 
 /**
- * Leaves the workspace of a folder as a member.
- * @param root The folder.
+ * Leaves the workspace as a member.
+ * @param access The seed.
  * @param email The member's email.
  * @param member The member's id.
  * @returns The handler's answer.
  */
-async function leave(root: string, email: string, member: MemberId) {
-  const context = await contextOf(email, { default_role: 'viewer' }, member);
-  return createAccountLeave({ database, root })({}, context);
+async function leave(access: AccessSection, email: string, member: MemberId) {
+  const context = await contextOf(email, access, member);
+  return createAccountLeave({ database, access })({}, context);
 }
 
 describe('leaving the workspace', () => {
-  test("sets every grant of the caller to none and retires only the caller's keys, once", async () => {
+  test("stores none as the caller's role and retires only the caller's keys", async () => {
     const [ada, grace] = [
       await memberWith('ada@example.com'),
       await memberWith('grace@example.com'),
@@ -126,61 +130,174 @@ describe('leaving the workspace', () => {
       await keyOf(ada, 'retired'),
       await keyOf(grace),
     ];
-    const root = await workspaceWith({ 'amy@example.com': 'admin', 'ada@example.com': 'viewer' });
-    const first = await leave(root, 'ada@example.com', ada);
-    const again = await leave(root, 'ada@example.com', ada);
+    const access = accessWith({ 'amy@example.com': 'admin', 'ada@example.com': 'viewer' });
+    const first = await leave(access, 'ada@example.com', ada);
+    const again = await leave(access, 'ada@example.com', ada);
     expect([
       first.ok && routes.accountLeave.output.parse(first.value),
-      again.ok && again.value,
-      await rolesIn(root, ['ada@example.com', 'amy@example.com']),
+      again.ok ? 'left' : again.error.code,
+      await rolesNow(access, ['ada@example.com', 'amy@example.com']),
       await statesOf(keys),
     ]).toEqual([
       { left: true, keysRemoved: 2 },
-      { left: true, keysRemoved: 0 },
+      'error_member_not_found',
       ['none', 'admin'],
       ['retired', 'retired', 'retired', 'active'],
     ]);
   });
 
-  test('refuses the last admin with error_last_admin, changing no file and no key', async () => {
-    const amy = await memberWith('amy@example.com');
+  test('refuses the last admin with error_last_admin, changing no role and no key', async () => {
+    await nobodyElse();
+    const amy = await memberWith('amy-last@example.com');
+    await memberWith('bo-last@example.com');
     const key = await keyOf(amy);
-    const root = await workspaceWith({ 'amy@example.com': 'admin', 'bo@example.com': 'operator' });
-    const before = await readFile(join(root, 'edgar.toml'), 'utf8');
-    const answer = await leave(root, 'amy@example.com', amy);
+    const access = accessWith({
+      'amy-last@example.com': 'admin',
+      'bo-last@example.com': 'operator',
+    });
+    const answer = await leave(access, 'amy-last@example.com', amy);
     expect([
       answer.ok ? 'left' : answer.error.code,
-      await readFile(join(root, 'edgar.toml'), 'utf8'),
+      await rolesNow(access, ['amy-last@example.com']),
       await statesOf([key]),
-    ]).toEqual(['error_last_admin', before, ['active']]);
+    ]).toEqual(['error_last_admin', ['admin'], ['active']]);
   });
 
-  test('lets an admin leave while another admin is left, by a grant or by the default role', async () => {
+  test('lets an admin leave while another member is an admin by edgar.toml or by a stored role', async () => {
+    await nobodyElse();
     const [cy, dee] = [await memberWith('cy@example.com'), await memberWith('dee@example.com')];
-    await memberWith('eve@example.com');
-    const granted = await workspaceWith({ 'cy@example.com': 'admin', 'new@example.com': 'admin' });
-    const byDefault = await workspaceWith({ 'dee@example.com': 'admin' }, 'admin');
-    const answers = [
-      await leave(granted, 'cy@example.com', cy),
-      await leave(byDefault, 'dee@example.com', dee),
-    ];
-    expect([
-      answers.map((answer) => answer.ok),
-      await rolesIn(granted, ['cy@example.com', 'new@example.com']),
-      await rolesIn(byDefault, ['dee@example.com', 'eve@example.com']),
-    ]).toEqual([
-      [true, true],
-      ['none', 'admin'],
-      ['none', 'admin'],
-    ]);
+    const byDefault = await memberWith('eve@example.com');
+    const access = accessWith({ 'cy@example.com': 'admin', 'dee@example.com': 'admin' }, 'admin');
+    const first = await leave(access, 'cy@example.com', cy);
+    await database
+      .updateTable('members')
+      .set({ role: 'operator' })
+      .where('id', '=', byDefault)
+      .execute();
+    const second = await leave(access, 'dee@example.com', dee);
+    expect([first.ok, second.ok ? 'left' : second.error.code]).toEqual([true, 'error_last_admin']);
   });
 
   test('refuses the local socket, which is nobody', async () => {
-    const root = await workspaceWith({ 'amy@example.com': 'admin' });
-    const answer = await createAccountLeave({ database, root })(
+    const answer = await createAccountLeave({ database, access: accessWith({}) })(
       {},
       { scope: localScope(), signal: new AbortController().signal },
     );
     expect(answer).toMatchObject({ ok: false, error: { code: 'error_account_member_only' } });
+  });
+});
+
+describe('an Admin changing roles', () => {
+  test('gives a member a role that applies at once, also to a member taken out before', async () => {
+    const access = accessWith({ 'root@example.com': 'admin', 'fay@example.com': 'viewer' });
+    const fay = await memberWith('fay@example.com');
+    await database.updateTable('members').set({ role: 'none' }).where('id', '=', fay).execute();
+    const root = await memberWith('root@example.com');
+    const admin = await contextOf('root@example.com', access, root);
+    const answer = await createMemberRole({ database, access })(
+      { email: 'fay@example.com', role: 'operator' },
+      admin,
+    );
+    const audited = await database
+      .selectFrom('audit_log')
+      .select(['actor', 'action', 'detail'])
+      .where('target', '=', 'fay@example.com')
+      .execute();
+    expect([
+      answer.ok && routes.memberRole.output.parse(answer.value),
+      await rolesNow(access, ['fay@example.com', 'root@example.com']),
+      audited,
+    ]).toEqual([
+      { email: 'fay@example.com', role: 'operator', lastSeenAt: null },
+      ['operator', 'admin'],
+      [
+        {
+          actor: root,
+          action: 'member.role_changed',
+          detail: { before: 'none', after: 'operator' },
+        },
+      ],
+    ]);
+  });
+
+  test('refuses an Admin acting on themselves and an email with no member', async () => {
+    const access = accessWith({ 'self@example.com': 'admin' });
+    const admin = await contextOf('self@example.com', access, await memberWith('self@example.com'));
+    const answers = await Promise.all([
+      createMemberRole({ database, access })({ email: 'self@example.com', role: 'viewer' }, admin),
+      createMemberRemove({ database, access })({ email: 'self@example.com' }, admin),
+      createMemberRole({ database, access })(
+        { email: 'nobody@example.com', role: 'viewer' },
+        admin,
+      ),
+    ]);
+    expect(answers.map((answer) => (answer.ok ? 'ok' : answer.error.code))).toEqual([
+      'error_member_own_role',
+      'error_member_own_role',
+      'error_member_not_found',
+    ]);
+  });
+
+  test('lets one of two admins demoting each other at once win, and keeps the other an admin', async () => {
+    await nobodyElse();
+    const access = accessWith({ 'gil@example.com': 'admin', 'hal@example.com': 'admin' });
+    const [gil, hal] = [await memberWith('gil@example.com'), await memberWith('hal@example.com')];
+    const role = createMemberRole({ database, access });
+    const answers = await Promise.all([
+      role(
+        { email: 'hal@example.com', role: 'viewer' },
+        await contextOf('gil@example.com', access, gil),
+      ),
+      role(
+        { email: 'gil@example.com', role: 'viewer' },
+        await contextOf('hal@example.com', access, hal),
+      ),
+    ]);
+    const codes = answers.map((answer) => (answer.ok ? 'ok' : answer.error.code)).toSorted();
+    const roles = (await rolesNow(access, ['gil@example.com', 'hal@example.com'])).toSorted();
+    expect([codes, roles]).toEqual([
+      ['error_last_admin', 'ok'],
+      ['admin', 'viewer'],
+    ]);
+  });
+
+  test('takes a member out: no role, no project grant, keys retired, gone from the list', async () => {
+    const access = accessWith({ 'ivy@example.com': 'admin', 'jo@example.com': 'operator' });
+    const jo = await memberWith('jo@example.com');
+    await database
+      .insertInto('member_grants')
+      .values({ member_id: jo, project: 'web', role: 'admin' })
+      .execute();
+    await database.updateTable('members').set({ role: 'operator' }).where('id', '=', jo).execute();
+    const key = await keyOf(jo);
+    const admin = await contextOf('ivy@example.com', access, await memberWith('ivy@example.com'));
+    const remove = createMemberRemove({ database, access });
+    const first = await remove({ email: 'jo@example.com' }, admin);
+    const again = await remove({ email: 'jo@example.com' }, admin);
+    const listed = await createMembers({ database, access })({ limit: 50 }, admin);
+    const grants = await database
+      .selectFrom('member_grants')
+      .select('project')
+      .where('member_id', '=', jo)
+      .execute();
+    const audited = await database
+      .selectFrom('audit_log')
+      .select(['action', 'detail'])
+      .where('target', '=', 'jo@example.com')
+      .execute();
+    expect(audited).toEqual([{ action: 'member.removed', detail: { role: 'operator' } }]);
+    expect([
+      first.ok && routes.memberRemove.output.parse(first.value),
+      again.ok ? 'removed' : again.error.code,
+      await statesOf([key]),
+      grants,
+      listed.ok && listed.value.members.some((member) => member.email === 'jo@example.com'),
+    ]).toEqual([
+      { removed: true, keysRemoved: 1 },
+      'error_member_not_found',
+      ['retired'],
+      [],
+      false,
+    ]);
   });
 });

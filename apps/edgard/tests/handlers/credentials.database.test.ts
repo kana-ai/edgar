@@ -1,4 +1,4 @@
-import { localScope, resolveScope } from '@edgar/access';
+import { localScope, resolveScope, rolesOf } from '@edgar/access';
 import { AccessSection } from '@edgar/configuration';
 import { Credentials } from '@edgar/contracts';
 import { memberId, ok } from '@edgar/core';
@@ -44,8 +44,7 @@ async function signedIn(name: string): Promise<HandlerContext> {
   const scope = await resolveScope(
     {
       authentications: [async () => ok({ subject: name, email })],
-      members: async () => ok(memberId.parse(row.id)),
-      access,
+      members: async () => ok({ id: memberId.parse(row.id), roles: rolesOf(access, email) }),
       refused: () => undefined,
     },
     new Request('http://localhost/v1/credentials'),
