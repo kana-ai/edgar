@@ -364,7 +364,7 @@ function reviewSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
  * @param ports The ports.
  * @returns The steps.
  */
-export function fixSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+function fixSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   return [
     agentStep('fix', 5, cardAgents.fix, Reviewed, fixPrompt),
     defineLocalStep({

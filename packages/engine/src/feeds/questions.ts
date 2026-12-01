@@ -31,6 +31,15 @@ function folded(text: string): string {
     .trim();
 }
 
+/**
+ * Reads a reply's line as an answer reads it: each @handle dropped, then folded, so `@edgar Apply: F1.` reads as `apply f1`.
+ * @param line The line.
+ * @returns The folded words.
+ */
+export function answerWords(line: string): string {
+  return folded(line.replaceAll(/(^|\s)@[\w.-]+/g, ' '));
+}
+
 /** The longest instruction a person wait takes beside or instead of an answer. */
 const longestInstruction = 4000;
 
@@ -47,7 +56,7 @@ export function replyAnswer(
   const lines = body.split('\n').filter((line) => !line.trim().startsWith('>'));
   const first = lines.findIndex((line) => line.trim() !== '');
   if (first === -1) return undefined;
-  const words = folded((lines[first] ?? '').replaceAll(/(^|\s)@[\w.-]+/g, ' '));
+  const words = answerWords(lines[first] ?? '');
   const picked = options.find((option) =>
     [option.label, option.optionId].some((name) => folded(name) === words),
   );
@@ -108,7 +117,7 @@ export async function askingRun(
 }
 
 /**
- * Answers a run's open question with a team member's comment: a signal on its wait signal under the same dedupe key the web app's answer uses, so the first answer from anywhere wins and a later one changes nothing. A question with answers takes the reply as the web app sends an answer, `{answer, text}`, `{answer}` or `{text}`, and the waiting step refuses one it cannot read, which frees the key for the next reply; a question with none takes the comment.
+ * Answers a run's open question with a team member's comment: a signal on its wait signal under the same dedupe key the web app's answer uses, so the first answer from anywhere wins and a later one changes nothing. A question with answers takes the reply as the web app sends an answer, `{answer, text}`, `{answer}` or `{text}`, with `by`, the comment author's id, so a wait can tell who answered, and the waiting step refuses one it cannot read, which frees the key for the next reply; a question with none takes the comment.
  * @param open The page's transaction.
  * @param feed The comment's feed.
  * @param asking The waiting run.
@@ -134,7 +143,7 @@ export async function answerQuestion(
     payload:
       answer === undefined
         ? threadInput(feed, comment, 'team', { questionId: asking.questionId, runId: asking.id })
-        : answer,
+        : { ...answer, by: comment.author.id },
     sender: { kind: 'feeder', id: feed.name },
     release: options.release,
     ...(comment.author.email === undefined

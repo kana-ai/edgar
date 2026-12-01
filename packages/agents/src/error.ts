@@ -310,6 +310,12 @@ export const errors = {
     description: 'No forge is mounted as #{mount}.',
     fix: 'Mount a forge extension under #{mount}, or fix the project file.',
   },
+  error_forge_review_unsupported: {
+    kind: 'invalid',
+    description:
+      'The forge mounted as #{mount} cannot post a review, so Edgar did not review pull request #{number}.',
+    fix: 'Mount a forge extension that posts reviews under #{mount}, or stop asking Edgar to review its pull requests.',
+  },
   error_base_missing: {
     kind: 'not_found',
     description: '#{repository} has no branch #{branch}.',
@@ -381,12 +387,6 @@ export const errors = {
     description:
       'The forge cannot tell whether #{branch}, the branch of pull request #{number}, is protected, so Edgar does not check it out or push to it.',
     fix: 'Mount a forge extension that reads branch protection to review pull requests.',
-  },
-  error_pull_branch_moved: {
-    kind: 'conflict',
-    description:
-      'The branch #{branch} moved to #{head}, which is not the push of this run, so Edgar did not push its fixes.',
-    fix: 'Nothing to do; the next version of the pull request starts a new review from its new head.',
   },
   error_pull_default_branch: {
     kind: 'denied',

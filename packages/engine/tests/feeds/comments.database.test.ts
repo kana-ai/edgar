@@ -420,7 +420,7 @@ describe('comments', () => {
     expect((await startedFor(project)).runs).toEqual([]);
   });
 
-  test('answers a question with answers as the web app does: the answer a reply names with its instruction, or the instruction alone', async () => {
+  test('answers a question with answers as the web app does, naming who answered: the answer a reply names with its instruction, or the instruction alone', async () => {
     const project = await oneFeed();
     const options = [
       { optionId: 'one_more_round', label: 'One more round' },
@@ -477,13 +477,13 @@ describe('comments', () => {
         run_id: named.run,
         name: 'blocked',
         dedupe_key: `question:${named.question}`,
-        payload: { answer: 'one_more_round', text: 'Use Go 1.27.2' },
+        payload: { answer: 'one_more_round', text: 'Use Go 1.27.2', by: 'author-team' },
       },
       {
         run_id: alone.run,
         name: 'blocked',
         dedupe_key: `question:${alone.question}`,
-        payload: { text: 'Use Go 1.27.2 instead' },
+        payload: { text: 'Use Go 1.27.2 instead', by: 'author-team' },
       },
     ]);
   });

@@ -1,7 +1,9 @@
 import { describe, expect, expectTypeOf, test } from 'bun:test';
 import type { RunItem } from '@edgar/engine';
 import type { z } from 'zod';
+import { cardAnswers } from '../../src/card/catalog';
 import {
+  ApplyAnswer,
   Finding,
   HoldAnswer,
   ParkAnswer,
@@ -47,6 +49,50 @@ describe('person answers', () => {
       false,
     ]);
     expect(RetryAnswer.safeParse({ text: 'x'.repeat(4000) }).success).toBe(true);
+  });
+
+  test("every card.to-pr wait takes a comment's answer, which names who answered, and the web app's, which names nobody, and keeps who answered", () => {
+    const options: Readonly<Record<string, string>> = {
+      ask: 'work',
+      blocked: 'stop',
+      park: 'ship',
+      hold: 'ship',
+      'ci-park': 'stop',
+      'catch-up-park': 'stop',
+      'approve-implement': 'go',
+      'approve-review': 'go',
+      'approve-bounce': 'go',
+      'approve-vet': 'go',
+    };
+    expect(Object.keys(options).sort()).toEqual(Object.keys(cardAnswers).sort());
+    const taken = Object.entries(cardAnswers).flatMap(([wait, schema]) => {
+      const answer = options[wait];
+      return [
+        schema.safeParse({ answer, text: 'Keep the API', by: '583231' }),
+        schema.safeParse({ answer }),
+      ];
+    });
+    expect(taken.every((parsed) => parsed.success)).toBe(true);
+    expect(ParkAnswer.parse({ text: 'Keep the API', by: '583231' })).toEqual({
+      answer: 'one_more_round',
+      text: 'Keep the API',
+      by: '583231',
+    });
+    expect(RetryAnswer.safeParse({ answer: 'stop', by: 'x'.repeat(300) }).success).toBe(true);
+    expect(RetryAnswer.safeParse({ answer: 'stop', by: 'x'.repeat(301) }).success).toBe(false);
+  });
+
+  test("the question after a pull request's review reads an option, an Apply with ids, or words alone as a discussion, each with who answered", () => {
+    expect(ApplyAnswer.parse({ answer: 'apply', text: 'F1 F3', by: '583231' })).toEqual({
+      answer: 'apply',
+      text: 'F1 F3',
+      by: '583231',
+    });
+    const discussed = ApplyAnswer.parse({ text: 'Why is this a problem?', by: '583231' });
+    expect(discussed).toEqual({ answer: 'discuss', text: 'Why is this a problem?', by: '583231' });
+    expect(ApplyAnswer.parse(discussed)).toEqual(discussed);
+    expect(ApplyAnswer.parse({ answer: 'skip' })).toEqual({ answer: 'skip' });
+    expect(ApplyAnswer.safeParse({ answer: 'approve' }).success).toBe(false);
   });
 });
 

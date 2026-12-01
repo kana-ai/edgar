@@ -1,0 +1,64 @@
+import { z } from 'zod';
+import { commitId, Finding, Proved, Reviewable, Reviewed, RunInput } from '../shared/state';
+
+/** The pull request pr.review works on: its number, link, branch, the head it checked out, which a fix is pushed onto, and the sha256 of each protected path it changes as the checkout held it, null for a deleted one. */
+export const ReviewedPull = z.strictObject({
+  number: z.int().min(1),
+  url: z.string(),
+  branch: z.string().min(1),
+  head: commitId,
+  written: z.record(z.string(), z.string().nullable()),
+});
+
+/** After the checkout of the pull request's head with its base merged in: card.to-pr's state before its checks, with the pull request. */
+export const Opened = Proved.extend({ pull: ReviewedPull });
+
+/** A pull request the run cannot review, with its number and why. */
+export const Unreviewable = z.strictObject({
+  input: RunInput,
+  number: z.int().min(1),
+  reason: z.string().min(1),
+});
+
+/** How many exchanges a review's discussion holds before the run ends: replies a person discussed in, and answers it could not take, together. */
+export const exchangeLimit = 10;
+
+/** A finding as the review posted it, under the id the review gives it, such as F1, with the forge id of its note when it went on lines, absent for one in the review's text. */
+const PostedFinding = Finding.extend({ note: z.string().min(1).max(100).exactOptional() });
+
+/** A suggestion the reviewer changed in a discussion, not yet posted in its note's thread: the finding's id, the new text of its lines and why. */
+const Revision = z.strictObject({
+  id: z.string().min(1).max(100),
+  suggestion: z.string().max(20_000),
+  why: z.string().min(1).max(1000),
+});
+
+/** One turn of a review's discussion: the person's words, or Edgar's reply. */
+const Turn = z.strictObject({
+  from: z.enum(['person', 'edgar']),
+  text: z.string().min(1).max(4000),
+});
+
+/** The review Edgar posted and what came of it: its id and link, its findings, the exchanges so far with the discussion's turns, the revised suggestions still to post, when the pull request's comments were last read for an answer no question waited for, and, once the author chose, the ids to apply with their words, whether the branch moved before the fix or the push, and the commit that applied them. */
+const Discussion = z.strictObject({
+  id: z.string().min(1).max(100),
+  url: z.string().max(2048),
+  findings: z.array(PostedFinding).max(70),
+  exchanges: z.int().min(0).max(exchangeLimit),
+  turns: z.array(Turn).max(exchangeLimit * 2),
+  revised: z.array(Revision).max(70),
+  read: z.iso.datetime().exactOptional(),
+  chosen: z.array(z.string().min(1).max(100)).max(70).exactOptional(),
+  text: z.string().min(1).max(4000).exactOptional(),
+  moved: z.boolean().exactOptional(),
+  pushed: commitId.exactOptional(),
+});
+
+/** After the review was posted on the pull request: the reviewed state with the pull request, the change's diff the discussion reads, and the review. */
+export const Posted = Reviewed.extend({
+  pull: ReviewedPull,
+  diff: Reviewable.shape.diff,
+  review: Discussion,
+});
+/** After the review was posted on the pull request. */
+export type Posted = z.infer<typeof Posted>;

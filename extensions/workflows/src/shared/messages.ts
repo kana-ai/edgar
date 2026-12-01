@@ -121,6 +121,55 @@ export function prose(limit: number) {
     .transform((text) => cutAtWord(text, limit) || text.slice(0, limit));
 }
 
+/** What must never reach a pull request or a comment on one: HTML comments, run ids, internal paths, tracker links, card ids and Edgar markers. */
+const denied = [
+  /<!--[\s\S]*?(-->|$)/g,
+  /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
+  /(?<![\w.-])\/(srv|home|Users)\/\S*/g,
+  /https?:\/\/(?:[\w-]+\.)*(?:linear\.app|atlassian\.net|asana\.com|trello\.com|clickup\.com|youtrack\.cloud)(?:\/\S*)?/gi,
+  /\b(?!(?:UTF|SHA|ISO|RFC|CVE|GHSA)-)[A-Z][A-Z0-9]{1,9}-\d+\b/g,
+  /edgar:\S*/gi,
+];
+
+/**
+ * Drops what must never reach a pull request: HTML comments, run ids, internal paths, tracker URLs,
+ * card ids and Edgar markers. Drops instead of refusing, so a card title that carries such text still gets a pull request.
+ * @param text The text.
+ * @returns The text with each match removed, its lines kept.
+ */
+export function stripped(text: string): string {
+  return denied.reduce((clean, pattern) => clean.replace(pattern, ''), text);
+}
+
+/**
+ * Drops what must never reach a pull request, then folds whitespace to one line.
+ * @param text The text.
+ * @returns The text with each match removed, on one line.
+ */
+export function scrub(text: string): string {
+  return stripped(text).replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Puts text in an inline code span, where mentions, links and HTML do nothing.
+ * @param text The text.
+ * @returns The scrubbed text in backticks.
+ */
+export function code(text: string): string {
+  return `\`${scrub(text).replaceAll('`', "'")}\``;
+}
+
+/**
+ * Makes model text inert as markdown: escapes markup characters and puts mentions in code spans.
+ * @param text The text.
+ * @returns The scrubbed, escaped text.
+ */
+export function plain(text: string): string {
+  return scrub(text)
+    .replace(/[\\`*_[\]<>#!|~]/g, (mark) => `\\${mark}`)
+    .replace(/@[\w-]+/g, (mention) => `\`${mention}\``);
+}
+
 /**
  * Shortens model text for a question, cut at a word with an ellipsis.
  * @param text The text.

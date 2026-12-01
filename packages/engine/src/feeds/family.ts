@@ -2,6 +2,7 @@ import { runId, type FeedItem, type ProjectId, type RunId } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { sql, type RawBuilder } from 'kysely';
 import { runMoves } from '../machine/run';
+import { cancelRun, type Canceller } from '../store/cancel';
 
 /** The runs a family holds: those its card started, by the card's trigger key and its numbered runs, or, for a sighting with a fingerprint, those of the mount whose item had that fingerprint. */
 export type Family =
@@ -132,22 +133,43 @@ export async function againOf(
   return again;
 }
 
+/** What the journal keeps as the reason a run waiting on a person ended when its card named a new request. */
+const supersededReason = 'Superseded by a new request.';
+
 /**
- * Whether a version that names a request waits for its card's newest run, retries counted, to end: it is open and that run still moves, so the version is not stored and the feeder offers it again on a later poll; a version that names no request never waits.
+ * Whether a version that names a request waits for its card's newest run, retries counted, to end: it is open and that run still moves, so the version is not stored and the feeder offers it again on a later poll. A run that waits on a person for an older request ends cancelled instead, in this transaction, since its question is about what the new request replaced, so the version is stored and starts the next run; a version that names no request never waits and ends nothing.
  * @param open The page's transaction.
- * @param feed The card's mount, and the project whose runs count, or undefined on a mount several projects share.
+ * @param feed The card's mount, the project whose runs count, or undefined on a mount several projects share, and the feed's name and release, which cancel a superseded run.
  * @param item The version.
  * @returns Whether it waits.
  */
 export async function waits(
   open: DatabaseTransaction,
-  feed: { readonly extension: string; readonly projectId: ProjectId | undefined },
+  feed: {
+    readonly extension: string;
+    readonly projectId: ProjectId | undefined;
+    readonly name: string;
+    readonly release: string;
+  },
   item: Pick<FeedItem, 'upstreamId' | 'state' | 'request'>,
 ): Promise<boolean> {
   if (item.request === undefined || item.state !== 'open') return false;
   const family = { key: `${feed.extension}:${item.upstreamId}`, ticket: item.upstreamId };
   const newest = (await familyRuns(open, family, feed.projectId))[0];
-  return newest !== undefined && runMoves[newest.status].length > 0;
+  if (newest === undefined || runMoves[newest.status].length === 0) return false;
+  if (newest.request === item.request) return true;
+  const locked = await open
+    .selectFrom('runs')
+    .select(['status', 'waiting_on'])
+    .where('id', '=', newest.id)
+    .forUpdate()
+    .executeTakeFirstOrThrow();
+  if (locked.status !== 'waiting' || locked.waiting_on !== 'person') return true;
+  const by: Canceller = { kind: 'feeder', id: feed.name };
+  const run = runId.parse(newest.id);
+  const ended = await cancelRun(open, run, by, feed.release, supersededReason);
+  if (!ended.ok) throw new Error(`run ${run} of a superseded request could not be cancelled`);
+  return false;
 }
 
 /**
