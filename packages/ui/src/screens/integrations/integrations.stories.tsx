@@ -398,10 +398,15 @@ export const Feeder: Story = {
     await expect(panel.getByText(/stopped answering at 10:19/)).toBeVisible();
     await userEvent.click(panel.getByRole('button', { name: 'Open run' }));
     await expect(feeder.onOpenRun).toHaveBeenCalledWith('0193a4f2-5b7e-7c41-9a6d-2f8e1c3b4a50');
-    await userEvent.click(canvas.getByRole('switch', { name: 'Take new items from uptimerobot' }));
-    const dialog = await within(canvasElement.ownerDocument.body).findByRole('alertdialog', {
-      name: 'Pause the uptimerobot feeder?',
-    });
+    const body = within(canvasElement.ownerDocument.body);
+    const toggle = canvas.getByRole('switch', { name: 'Take new items from uptimerobot' });
+    await userEvent.click(toggle);
+    await body.findByRole('alertdialog', { name: 'Pause the uptimerobot feeder?' });
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(body.queryByRole('alertdialog')).toBeNull());
+    await expect(canvas.getByRole('complementary', { name: 'Item details' })).toBeVisible();
+    await userEvent.click(toggle);
+    const dialog = await body.findByRole('alertdialog', { name: 'Pause the uptimerobot feeder?' });
     await waitFor(() =>
       expect(within(dialog).getByText('edgar feeds pause acme uptimerobot')).toBeVisible(),
     );
@@ -416,7 +421,7 @@ export const Feeder: Story = {
 };
 
 const closedItem = { ...feederProps(), feeder: UPTIME_FEEDER, selectedItemId: 'item-cdn' };
-/** An item that started no run has no Open run button. */
+/** An item that started no run has no Open run button, and Escape closes its panel. */
 export const FeederItemWithoutRun: Story = {
   name: 'An item with no run',
   globals: { colorScheme: 'dark' },
@@ -425,6 +430,12 @@ export const FeederItemWithoutRun: Story = {
     const panel = await panelOf(canvasElement, 'Item details');
     await expect(panel.getByText(/back at 08:14/)).toBeVisible();
     await expect(panel.queryByRole('button', { name: 'Open run' })).toBeNull();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() =>
+      expect(
+        within(canvasElement).queryByRole('complementary', { name: 'Item details' }),
+      ).toBeNull(),
+    );
   },
 };
 

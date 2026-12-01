@@ -18,6 +18,7 @@ import { CodeText } from '#ui/screens/integrations/code-text';
 import { HealthChip, TriageChip } from '#ui/screens/integrations/marks';
 import type { FeederData } from '#ui/screens/integrations/types';
 import { DetailPanel } from '#ui/surfaces/index';
+import { useEffect } from 'react';
 import { feedColumns } from './feed-columns';
 import { PauseDialog } from './pause-dialog';
 
@@ -41,7 +42,7 @@ export type FeederScreenProps = {
   onProjectChange: (project: string) => void;
 };
 
-/** One feeder mount: what it brought in, what came of each item, and the switch that pauses it, with who paused it and why. */
+/** One feeder mount: what it brought in, what came of each item, and the switch that pauses it, with who paused it and why; Escape closes an open item. */
 export const FeederScreen = (props: FeederScreenProps) => {
   const { feeder } = props;
   const [box, fit] = useFit();
@@ -50,6 +51,18 @@ export const FeederScreen = (props: FeederScreenProps) => {
   const detail =
     props.selectedItemId === undefined ? undefined : feeder.details[props.selectedItemId];
   const runId = detail?.runId;
+  const { onSelectItem } = props;
+  const closable = item !== undefined;
+  useEffect(() => {
+    if (!closable) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onSelectItem(undefined);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [closable, onSelectItem]);
   return (
     <ScreenFrame
       current="integrations"
