@@ -3417,7 +3417,7 @@ describe('evidence', () => {
     expect(state.log.filter((entry) => order.includes(entry))).toEqual(order);
   });
 
-  test("an image the provider refers to is linked at the server's public address, and its public name stays with the run", async () => {
+  test("an image the provider refers to is linked at the server's public address, its public name stays with the run, and the card hears the pull request shows it", async () => {
     const state = world();
     const name = `${'b'.repeat(32)}.png`;
     state.keep = ok({ 'desktop-light.png': name });
@@ -3428,6 +3428,7 @@ describe('evidence', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(state.drafts[0]?.body).toContain(`![desktop](https://edgar.example.com/pub/${name})`);
+    expect(comments(state)[0]?.[1]).toContain('It shows 1 image of the change at the top.');
     expect(state.stored.get('branch')).toMatchObject({
       evidence: [
         { mount: 'screens', files: ['desktop-light.png'], images: { 'desktop-light.png': name } },
