@@ -100,21 +100,31 @@ function requested(
 }
 
 /**
- * Whether a pull request may be offered at all: it comes from a branch of the repository itself, never a fork, and is not an open draft.
- * @param repository The repository.
+ * Whether a pull request may be offered at all: it is not an open draft. A pull request from a fork is offered too, so its run tells the person why it is not reviewed, and stops before any checkout.
  * @param pull The pull request.
  * @returns True when it may be offered.
  */
-function offerable(repository: string, pull: Listed): boolean {
-  if (pull.head.repo?.full_name.toLowerCase() !== repository.toLowerCase()) return false;
+function offerable(pull: Listed): boolean {
   return !(pull.draft && pull.state === 'open');
+}
+
+/**
+ * Whether EDGAR may have pushed a pull request's head: it is open and comes from a branch of the repository itself, never a fork, which EDGAR never pushes to.
+ * @param repository The repository.
+ * @param pull The pull request.
+ * @returns True when it may have.
+ */
+function pushable(repository: string, pull: Listed): boolean {
+  return (
+    pull.state === 'open' && pull.head.repo?.full_name.toLowerCase() === repository.toLowerCase()
+  );
 }
 
 /**
  * Reads the open pull requests handed over by label or review request whose newest commit the token's account pushed, one call each, so EDGAR's own fixes on a pull request start no second review.
  * @param context The token and the fetcher.
  * @param repository The repository.
- * @param pulls The handed open pull requests.
+ * @param pulls The handed open pull requests from branches of the repository.
  * @param viewer The token's account id.
  * @param signal Cancels the calls.
  * @returns The numbers of those pull requests, or the classified failure.
@@ -186,7 +196,7 @@ function ownRequest(comment: Comment, viewer: Viewer): boolean {
  * @param saved The repository's sweep, if one was kept.
  * @param viewer The token's account, when the poll read it.
  * @param signal Cancels the call.
- * @returns The repository's sweep next, the comments on pull requests, and whether the sweep is done, or the classified failure.
+ * @returns The repository's sweep next, the pull requests whose mention this sweep found new, the comments on pull requests, and whether the sweep is done, or the classified failure.
  */
 async function sweepComments(
   context: GithubFeedContext,
@@ -198,6 +208,7 @@ async function sweepComments(
   Result<
     {
       readonly mentions: Mentions;
+      readonly fresh: ReadonlySet<number>;
       readonly comments: readonly FeedComment[];
       readonly done: boolean;
     },
@@ -223,16 +234,32 @@ async function sweepComments(
   const comments = onPulls.flatMap(({ comment }) =>
     mentioning(comment) ? [] : (toComment(repository, comment) ?? []),
   );
+  const { asked, fresh } = keptMentions(saved?.asked ?? [], found);
+  const mentions = { repository, since: read.value.since ?? since, asked };
+  return ok({ mentions, fresh, comments: [...comments, ...replies.value], done: read.value.done });
+}
+
+/**
+ * Keeps the newest mention of each pull request, the newest pull requests last, and names those whose mention was not kept before this sweep.
+ * @param before The mentions kept before this sweep.
+ * @param found The mentions this sweep read, oldest first.
+ * @returns The mentions kept now, and the numbers of the pull requests with a new one.
+ */
+function keptMentions(
+  before: readonly Asked[],
+  found: readonly Asked[],
+): { readonly asked: Asked[]; readonly fresh: ReadonlySet<number> } {
   const asked = found.reduce<readonly Asked[]>(
     (kept, each) => [...kept.filter((old) => old.number !== each.number), each],
-    saved?.asked ?? [],
+    before,
   );
-  const mentions = {
-    repository,
-    since: read.value.since ?? since,
+  const fresh = found.filter(
+    (each) => !before.some((old) => old.number === each.number && old.comment === each.comment),
+  );
+  return {
     asked: asked.slice(-maximumMentions),
+    fresh: new Set(fresh.map((each) => each.number)),
   };
-  return ok({ mentions, comments: [...comments, ...replies.value], done: read.value.done });
 }
 
 /**
@@ -310,17 +337,17 @@ function readsViewer(
   const { options } = context;
   if (options.review_requests === true || options.review_mentions === true) return true;
   return pulls.some(
-    (pull) =>
-      pull.state === 'open' && offerable(repository, pull) && requested(pull, options, undefined),
+    (pull) => offerable(pull) && pushable(repository, pull) && requested(pull, options, undefined),
   );
 }
 
 /**
- * Maps the pull requests handed to EDGAR to feed items: those its label or a review request hands over, unless EDGAR pushed the newest commit of an open one, and those a kept mention asks about.
+ * Maps the pull requests handed to EDGAR to feed items: those its label or a review request hands over, and those a kept mention asks about, except an open one whose newest commit EDGAR pushed, which only a mention this sweep found new offers, so EDGAR's own fix starts no second review; and every merged or closed one, whatever handed it over, so a review that still waits on it is cancelled.
+ * shortcut: a new mention on a pull request EDGAR pushed to is offered on the poll that finds it only, so one read while that review is still between steps is lost; keep the head each mention was read at if that is ever seen.
  * @param context The options, the token and the fetcher.
  * @param repository The repository.
  * @param pulls The pull requests read.
- * @param asked The repository's kept mentions.
+ * @param mentions The repository's kept mentions, and the pull requests whose mention this sweep found new.
  * @param viewer The token's account id, when it was read.
  * @param signal Cancels the calls.
  * @returns The feed items, or the classified failure.
@@ -329,13 +356,13 @@ async function itemsOf(
   context: GithubFeedContext,
   repository: string,
   pulls: readonly Listed[],
-  asked: readonly Asked[],
+  mentions: { readonly asked: readonly Asked[]; readonly fresh: ReadonlySet<number> },
   viewer: number | undefined,
   signal: AbortSignal,
 ): Promise<Result<readonly FeedItem[], ProviderError>> {
-  const offered = pulls.filter((pull) => offerable(repository, pull));
+  const offered = pulls.filter(offerable);
   const handed = offered.filter((pull) => requested(pull, context.options, viewer));
-  const open = handed.filter((pull) => pull.state === 'open');
+  const open = handed.filter((pull) => pushable(repository, pull));
   const own =
     viewer === undefined || open.length === 0
       ? ok(new Set<number>())
@@ -344,9 +371,11 @@ async function itemsOf(
   const call = { operation: 'pulls.list', target: repository, read: true };
   const items: FeedItem[] = [];
   for (const pull of offered) {
-    const by = handed.includes(pull) && !own.value.has(pull.number);
-    const mention = asked.find((each) => each.number === pull.number)?.comment;
-    if (!by && mention === undefined) continue;
+    const pushed = own.value.has(pull.number);
+    const by = handed.includes(pull) && !pushed;
+    const kept = mentions.asked.find((each) => each.number === pull.number)?.comment;
+    const mention = pushed && !mentions.fresh.has(pull.number) ? undefined : kept;
+    if (pull.state === 'open' && !by && mention === undefined) continue;
     const item = pullItem(call, pull, by, mention);
     if (!item.ok) return item;
     items.push(item.value);
@@ -382,12 +411,12 @@ async function pollPulls(
   const saved = at.mentions.find((each) => each.repository === repository);
   const swept = await sweepComments(context, repository, saved, viewer?.value, signal);
   if (!swept.ok) return swept;
-  const { mentions: kept, comments, done } = swept.value;
+  const { mentions: kept, fresh, comments, done } = swept.value;
   const items = await itemsOf(
     context,
     repository,
     pulls.value,
-    kept.asked,
+    { asked: kept.asked, fresh },
     viewer?.value.id,
     signal,
   );

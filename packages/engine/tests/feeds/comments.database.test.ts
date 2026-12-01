@@ -420,6 +420,25 @@ describe('comments', () => {
     expect((await startedFor(project)).runs).toEqual([]);
   });
 
+  test('never answers a run that waits on its budget with a comment, so only the budget answer settles it', async () => {
+    const project = await oneFeed();
+    const run = await seedRun(database(), project, 'cards:CARD-1');
+    await seedStep(database(), { run_id: run, name: 'prepare', kind: 'agent', status: 'running' });
+    await placeRun(database(), run, 'running');
+    await database()
+      .updateTable('runs')
+      .set({ status: 'waiting', ticket: 'CARD-1', waiting_on: 'person', wait_signal: 'budget' })
+      .where('id', '=', run)
+      .execute();
+    await poll(project, [comment('c53', { on: upstreamId.parse('CARD-1'), source: 'card' })]);
+    const signals = await database()
+      .selectFrom('signals')
+      .select('dedupe_key')
+      .where('run_id', '=', run)
+      .execute();
+    expect(signals).toEqual([]);
+  });
+
   test('answers a question with answers as the web app does, naming who answered and, for a reply in a thread, the comment it answers: the answer a reply names with its instruction, or the instruction alone', async () => {
     const project = await oneFeed();
     const options = [

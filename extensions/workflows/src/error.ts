@@ -136,7 +136,7 @@ export const errors = {
   error_pull_unreviewable: {
     kind: 'rejected',
     description: 'Pull request #{number} cannot be reviewed: #{reason}.',
-    fix: 'Merge its base branch into it so that it changes files and merges cleanly; editing its title or description then starts a new review.',
+    fix: 'Fix what the reason names, such as merging its base branch into it; a new push to it, or a new comment that asks for a review, then starts a new review.',
   },
   error_pull_repository_mismatch: {
     kind: 'denied',
