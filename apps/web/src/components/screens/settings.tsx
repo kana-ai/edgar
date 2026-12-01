@@ -301,7 +301,7 @@ function useWorkspaceKeys(): Pick<SettingsScreenProps, 'onTestWorkspaceKey'> {
 }
 
 /**
- * Changes your notifications through their actions, then reloads Settings, where the page shows the change; a refusal, such as no Slack account using your address, is said in a toast.
+ * Changes your notifications through their actions, then reloads Settings, where the page shows the change; a refusal, such as no Slack account using your address, is said in a toast, and so is a link, whose confirming direct message is already on Slack.
  * @returns Notifications' handlers.
  */
 function useNotifications(): Pick<
@@ -318,7 +318,10 @@ function useNotifications(): Pick<
       setNotify({ event, channel, on }).then(settle, reportError);
     },
     onSlackLink: () => {
-      linkSlack().then(settle, reportError);
+      linkSlack().then((outcome) => {
+        if (outcome.ok) say('Linked. EDGAR sent you a direct message on Slack.', false);
+        settle(outcome);
+      }, reportError);
     },
     onSlackUnlink: () => {
       unlinkSlack().then(settle, reportError);

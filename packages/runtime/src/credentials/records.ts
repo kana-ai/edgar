@@ -1,5 +1,5 @@
 import type { KeyObject } from 'node:crypto';
-import { err, ok, problem, type MemberId, type Problem, type Result } from '@edgar/core';
+import { err, memberId, ok, problem, type MemberId, type Problem, type Result } from '@edgar/core';
 import { read, transaction, type Database, type DatabaseTransaction } from '@edgar/database';
 import { errors } from '../error';
 import type { CredentialKind } from '../proxy/credentials';
@@ -201,22 +201,36 @@ export async function ownCredential(
   return value.ok ? ok({ view, value: value.value }) : value;
 }
 
+/** A stored credential a mark was written to: whose it is, what it is, and the mark. */
+export interface MarkedCredential {
+  readonly member: MemberId;
+  readonly provider: Vendor;
+  readonly kind: CredentialKind;
+  readonly mark: Mark;
+}
+
+/** Tells someone of a mark in the transaction that wrote it, such as queuing a notice for the credential's owner. */
+export type MarkTold = (open: DatabaseTransaction, marked: MarkedCredential) => Promise<void>;
+
 /**
- * Marks a credential active, limited until a time, or broken; a retired one stays retired.
+ * Marks a credential active, limited until a time, or broken; a retired one stays retired, and only a credential the mark was written to is told, in the same transaction.
  * @param database The typed database.
  * @param id The credential.
  * @param mark The new state.
- * @param checkedAt When an owner's check found it, if this mark comes from one.
+ * @param after When an owner's check found it, if this mark comes from one, and who is told of the mark.
+ * @param after.checkedAt When an owner's check found it.
+ * @param after.told Told of the mark in its transaction.
  * @returns Nothing, or the database failure.
  */
 export async function markCredential(
   database: Database,
   id: string,
   mark: Mark,
-  checkedAt?: Date,
+  after: { readonly checkedAt?: Date; readonly told?: MarkTold } = {},
 ): Promise<Result<void, Problem>> {
-  const written = await read(database, (writer) =>
-    writer
+  const { checkedAt, told } = after;
+  return transaction(database, async (open) => {
+    const marked = await open
       .updateTable('credentials')
       .set({
         state: mark.state,
@@ -226,9 +240,17 @@ export async function markCredential(
       })
       .where('id', '=', id)
       .where('state', '<>', 'retired')
-      .execute(),
-  );
-  return written.ok ? ok(undefined) : written;
+      .returning(['member_id', 'provider', 'kind'])
+      .executeTakeFirst();
+    if (marked !== undefined && told !== undefined)
+      await told(open, {
+        member: memberId.parse(marked.member_id),
+        provider: marked.provider,
+        kind: marked.kind,
+        mark,
+      });
+    return ok(undefined);
+  });
 }
 
 /**

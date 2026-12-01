@@ -30,6 +30,10 @@ type Shown = OutputOf<'accountNotifications'>;
 const testSummary =
   'This is a test from EDGAR. The notices you choose in Settings › Notifications reach this address.';
 
+/** The direct message that confirms a Slack link. */
+const linkedSummary =
+  'Linked. EDGAR will message you here about the runs you chose in Settings › Notifications.';
+
 /**
  * Names the member who asks; the local socket speaks for nobody.
  * @param context Who asks.
@@ -125,19 +129,20 @@ export function createAccountNotificationsWhen(
 }
 
 /**
- * Builds the handler that links the caller's Slack account: Slack looks up the address they signed in with, and the account it finds is kept on their member row only.
+ * Builds the handler that links the caller's Slack account: Slack looks up the address they signed in with, the account it finds gets one direct message straight through the Slack sender, not through the outbox, and only once Slack took it is the account kept on their member row only.
  * @param dependencies The database and the personal senders.
- * @returns The handler; no Slack account with that address is not found, and no Slack sender or a failed lookup is unavailable.
+ * @returns The handler; no Slack account with that address is not found, and no Slack sender, a failed lookup or a refused message is unavailable.
  */
 export function createAccountSlackLink(
   dependencies: NotificationsDependencies,
 ): Handler<'accountSlackLink'> {
   const { database } = dependencies;
-  const lookup = senderOf(dependencies.senders, 'slack')?.lookup;
+  const sender = senderOf(dependencies.senders, 'slack');
+  const lookup = sender?.lookup;
   return async (_input, context) => {
     const member = askerOf(context);
     if (!member.ok) return member;
-    if (lookup === undefined) {
+    if (sender === undefined || lookup === undefined) {
       const reason = 'no Slack extension is mounted';
       return err(problem(errors, 'error_notifier_unavailable', { reason }));
     }
@@ -150,6 +155,12 @@ export function createAccountSlackLink(
     if (found.value === undefined)
       return err(problem(errors, 'error_slack_user_not_found', { email }));
     const account = found.value;
+    const notice: Notice = { kind: 'health', state: 'test', summary: linkedSummary };
+    const delivery = { operationId: `link:${member.value}:${crypto.randomUUID()}`, notice };
+    const to = { slackUser: account.user, email };
+    const sent = await sender.send(delivery, to, context.signal);
+    if (!sent.ok)
+      return err(problem(errors, 'error_notifier_unavailable', { reason: sent.error.code }));
     const linked = await transaction(database, async (open) => {
       await open
         .updateTable('members')

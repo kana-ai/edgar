@@ -32,7 +32,8 @@ const Pulls = z
   )
   .max(pullPageSize);
 
-const Review = z.object({
+/** A pull request review as GitHub lists it. */
+export const Review = z.object({
   id: z.int().min(1),
   user: z.object({ id: z.int() }).nullable(),
   body: z.string().max(1_048_576).nullable(),
@@ -45,15 +46,14 @@ type Review = z.output<typeof Review>;
 
 const Reviews = z.array(Review).max(reviewPageSize);
 
-const ReviewComments = z
-  .array(
-    z.object({
-      path: z.string().max(4096),
-      line: z.int().nullable().optional(),
-      body: z.string().max(65_536),
-    }),
-  )
-  .max(reviewPageSize);
+/** A review's line comment as GitHub lists it; its line is missing from a review's own list and null once outdated. */
+export const ReviewComment = z.object({
+  path: z.string().max(4096),
+  line: z.int().nullable().optional(),
+  body: z.string().max(65_536),
+});
+
+const ReviewComments = z.array(ReviewComment).max(reviewPageSize);
 
 /**
  * Reads one page from GitHub and parses it.
