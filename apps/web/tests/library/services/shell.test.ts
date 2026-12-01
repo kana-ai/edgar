@@ -59,7 +59,7 @@ describe('profileOf', () => {
 });
 
 describe('accountOf', () => {
-  test('shows the account edgard reads, with its role for the account menu and its running counts', async () => {
+  test('shows the account edgard reads, with its role for the account menu and its running count', async () => {
     const { client } = fakeClient({
       ok: true,
       value: {
@@ -74,7 +74,6 @@ describe('accountOf', () => {
       name: 'lena@example.com',
       detail: 'Operator',
       running: 1,
-      projects: [{ name: 'web-app', running: 1 }],
     });
   });
 

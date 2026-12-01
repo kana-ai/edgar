@@ -3,12 +3,29 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { Home01Icon } from '#ui/icon/index';
 import { type NavGroup, NavGroupList } from '#ui/navigation/nav-group';
-import { projectGroups } from '#ui/screens/frame/index';
 
 const PROJECTS = [
   { name: 'web-app', running: 2 },
   { name: 'api', running: 0 },
 ];
+
+/**
+ * A folding group of two projects, as an extension's group may fold.
+ * @param fold Whether it shows its links and what toggles it.
+ * @returns The group.
+ */
+const projectsGroup = (fold: NonNullable<NavGroup['fold']>): NavGroup => ({
+  label: 'Projects',
+  fold,
+  items: PROJECTS.map((project) => ({
+    id: `project:${project.name}`,
+    label: project.name,
+    href: `/runs?project=${project.name}`,
+    dot: 'ok' as const,
+    count:
+      project.running > 0 ? { value: project.running, meaning: 'running' as const } : undefined,
+  })),
+});
 
 /**
  * The Projects group with its open state held as the console holds it, starting from what was remembered.
@@ -25,13 +42,13 @@ const Projects = ({
   collapsed?: boolean;
 }) => {
   const [open, setOpen] = useState(remembered);
-  const [group] = projectGroups(PROJECTS, {
+  const group = projectsGroup({
     open,
     onToggle: () => {
       setOpen(!open);
     },
   });
-  return group === undefined ? null : <NavGroupList group={group} collapsed={collapsed} />;
+  return <NavGroupList group={group} collapsed={collapsed} />;
 };
 
 afterEach(() => {

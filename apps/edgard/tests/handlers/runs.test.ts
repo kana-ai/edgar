@@ -222,7 +222,13 @@ describe('outcome', () => {
       finished_at: finished,
       failure: { code: 'error_flow_declined', message: 'a duplicate' },
     });
+    const answered = runRecord({
+      status: 'cancelled',
+      finished_at: finished,
+      failure: { code: 'error_flow_read_only', message: 'answered without pushing' },
+    });
     const done = runRecord({ status: 'succeeded', finished_at: finished });
+    expect(outcomeOf({ ...base, run: answered })).toBe('declined');
     expect([
       outcomeOf({ ...base, run: reviewing, pullEnd: 'merged', replaced: true }),
       outcomeOf({ ...base, run: reviewing, pullEnd: 'closed' }),

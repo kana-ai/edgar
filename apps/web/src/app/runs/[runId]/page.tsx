@@ -1,5 +1,6 @@
 import { RunView } from '#web/components/screens/run';
 import { Refused } from '#web/components/shell/states';
+import type { RunTab } from '@edgar/ui/screens';
 import { requestClient, requestZone } from '#web/library/api/client';
 import { firstOf } from '#web/library/rules/address';
 import { refusalStateOf, sentenceOf } from '#web/library/rules/outcome';
@@ -11,6 +12,15 @@ import {
   type TurnsPage,
 } from '#web/library/services/run';
 import { shellOf } from '#web/library/services/shell';
+
+/** The run page's tabs an address may open with `?tab=`, as the Runs footer's Logs link does. */
+const runTabs = [
+  'timeline',
+  'changes',
+  'checks',
+  'screenshots',
+  'transcript',
+] as const satisfies readonly RunTab[];
 
 /**
  * Reads the next page of a run's transcript, for its Load more.
@@ -50,6 +60,7 @@ export default async function Page(props: {
   ]);
   const history = firstOf(query['panel']) === 'history';
   const step = firstOf(query['step']);
+  const tab = runTabs.find((name) => name === firstOf(query['tab']));
   const [shell, run] = await Promise.all([
     shellOf(client),
     loadRun(client, params.runId, history, step, new Date(), await requestZone()),
@@ -83,6 +94,7 @@ export default async function Page(props: {
       runId={params.runId}
       waitingCount={shell.value.waitingCount}
       viewer={shell.value.viewer}
+      initialTab={tab}
       turnsAfter={turnsAfter}
       linesOf={linesOf}
     />

@@ -40,7 +40,7 @@ export async function seen(
 }
 
 /**
- * Saves the plan and freezes the input and non-secret configuration; an outside author's card gets the plan as a read-only answer, a planner that declines tells the card why and ends the run, and a reply that does not match goes back to the planner once.
+ * Saves the plan and freezes the input and non-secret configuration; an outside author's card gets the plan as a read-only answer and the run ends declined there, a planner that declines tells the card why and ends the run, and a reply that does not match goes back to the planner once.
  * @param ports The ports.
  * @param context The step's context, whose transaction the answer joins.
  * @param reply The planner's reply.
@@ -82,6 +82,7 @@ export async function planned(
       queuedAt: ports.now(),
     } as const;
     await ports.owe(context, write);
+    return ok(new Jump('ended', { halt: problem(errors, 'error_flow_read_only') }));
   }
   const planned = { ...state, plan, frozen };
   const started = await startParts(ports, context, planned);
