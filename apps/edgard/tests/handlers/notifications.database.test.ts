@@ -76,21 +76,29 @@ function asMember(member: { readonly id: string; readonly email: string }) {
 }
 
 /**
- * Builds a Slack sender whose lookup answers once with a fixed result, and records the addresses it was asked about.
+ * Builds a Slack sender whose lookup answers with a fixed result and whose send answers with another, and records the addresses it was asked about and what it sent.
  * @param found The lookup's answer.
- * @returns The sender and the addresses asked.
+ * @param answer The send's answer.
+ * @returns The sender, the addresses asked and the sends.
  */
-function slackSender(found: Result<PersonalAccount | undefined, ProviderError>) {
+function slackSender(
+  found: Result<PersonalAccount | undefined, ProviderError>,
+  answer: Result<void, ProviderError> = ok(undefined),
+) {
   const asked: string[] = [];
+  const sent: { readonly delivery: NoticeDelivery; readonly to: NoticeRecipient }[] = [];
   const sender: PersonalSender = {
     channel: 'slack',
-    send: async () => ok(undefined),
+    send: async (delivery, to) => {
+      sent.push({ delivery, to });
+      return answer;
+    },
     lookup: async (email) => {
       asked.push(email);
       return found;
     },
   };
-  return { sender, asked };
+  return { sender, asked, sent };
 }
 
 /**
@@ -180,6 +188,20 @@ describe('accountSlackLink', () => {
     const answer = await link({}, await asMember(ada));
     expect(answer).toMatchObject({ ok: true, value: { slack: { linked: true, handle: 'ada' } } });
     expect(slack.asked).toEqual([ada.email]);
+    expect(slack.sent[0]?.delivery.operationId.startsWith(`link:${ada.id}:`)).toBe(true);
+    expect(slack.sent).toMatchObject([
+      {
+        delivery: {
+          notice: {
+            kind: 'health',
+            state: 'test',
+            summary:
+              'Linked. EDGAR will message you here about the runs you chose in Settings › Notifications.',
+          },
+        },
+        to: { slackUser: 'U0ADA00001', email: ada.email },
+      },
+    ]);
     const rows = await database
       .selectFrom('members')
       .select(['id', 'slack_user', 'slack_handle'])
@@ -214,6 +236,30 @@ describe('accountSlackLink', () => {
       { ok: false, error: { code: 'error_notifier_unavailable' } },
       { ok: false, error: { code: 'error_notifier_unavailable' } },
     ]);
+  });
+
+  test('refuses as unavailable with the reason, and keeps no link, when Slack refuses the confirming message', async () => {
+    const ada = await seedMember('ada');
+    const refused = { ...slackDown, operation: 'chat.postMessage' };
+    const slack = slackSender(ok({ user: 'U0ADA00001', handle: 'ada' }), err(refused));
+    const answer = await createAccountSlackLink({ database, senders: [slack.sender] })(
+      {},
+      await asMember(ada),
+    );
+    expect(answer).toMatchObject({
+      ok: false,
+      error: {
+        code: 'error_notifier_unavailable',
+        message: 'Slack cannot link your account right now (error_slack_unavailable).',
+      },
+    });
+    expect(slack.sent).toHaveLength(1);
+    const row = await database
+      .selectFrom('members')
+      .select(['slack_user', 'slack_handle'])
+      .where('id', '=', ada.id)
+      .executeTakeFirstOrThrow();
+    expect(row).toEqual({ slack_user: null, slack_handle: null });
   });
 
   test('refuses the local socket', async () => {

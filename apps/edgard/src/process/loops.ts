@@ -20,6 +20,7 @@ import { releaseSlot } from '../sessions/host';
 import type { Stacks } from '../stacks/provider';
 import { pollBounds, pollLoop, watchLoop } from './feeds';
 import { spendMilliseconds, watchSpend } from './spend';
+import { watchDigests } from './digest';
 import type { DiskFloor } from './disk';
 import type { Logger } from './logger';
 import { repliesWarning, startReplies, type ReplyState } from './replies';
@@ -131,6 +132,23 @@ function feedLoops(
 }
 
 /**
+ * Queues each person's daily summary once a minute, in the 09:00 hour of the workspace's zone, for the people who chose it.
+ * @param database The worker's database.
+ * @param zone The workspace's IANA zone, UTC unless EDGAR_TIME_ZONE sets one.
+ * @param signal Stops the watch.
+ * @param logger Where the passes are logged.
+ * @returns The watch, done once stopped.
+ */
+function digestLoop(
+  database: Database,
+  zone: string,
+  signal: AbortSignal,
+  logger: Logger,
+): Promise<void> {
+  return watchLoop('digest', () => watchDigests(database, zone, new Date()), signal, logger);
+}
+
+/**
  * Watches the workspace's money caps once a minute, when it sets any, so a reached cap is told once per window.
  * @param database The worker's database.
  * @param caps The workspace's money caps.
@@ -164,6 +182,26 @@ function reminderLoop(
 ): Promise<void> {
   if (plan === undefined) return Promise.resolve();
   return watchLoop('reminder', () => watchReminders(database, plan, new Date()), signal, logger);
+}
+
+/**
+ * Starts the watches that tell people about their own runs: the reminders of runs that wait on them, and their daily summaries.
+ * @param database The worker's database.
+ * @param plan The reminder plan, undefined when reminders are off.
+ * @param context The logger and the workspace's time zone.
+ * @param signal Stops both watches.
+ * @returns The two watches, done once stopped.
+ */
+function peopleLoops(
+  database: Database,
+  plan: ReminderPlan | undefined,
+  context: EngineContext,
+  signal: AbortSignal,
+): readonly [Promise<void>, Promise<void>] {
+  return [
+    reminderLoop(database, plan, signal, context.logger),
+    digestLoop(database, context.timeZone ?? 'UTC', signal, context.logger),
+  ];
 }
 
 /**
@@ -232,7 +270,7 @@ export async function run(
     sweepOf(root, database, context, options, signal),
     windowLoop(database, options.projects, { ...feeds, ...sources }, logger),
     spendLoop(database, options.spend, signal, logger),
-    reminderLoop(database, options.reminders, signal, logger),
+    ...peopleLoops(database, options.reminders, context, signal),
     scheduleLoop(database, sources.schedules, signal, logger),
   ];
   const heartbeat = startHeartbeat(database, engine.value, { ...context, logger });
