@@ -55,6 +55,8 @@ describe('sessionEnvironment', () => {
     expect(environment).toMatchObject({
       HTTPS_PROXY: 'http://127.0.0.1:7002',
       https_proxy: 'http://127.0.0.1:7002',
+      YARN_HTTPS_PROXY: 'http://127.0.0.1:7002',
+      YARN_HTTP_PROXY: 'http://127.0.0.1:7002',
       NO_PROXY: '127.0.0.1,localhost',
       no_proxy: '127.0.0.1,localhost',
       GOPROXY: 'https://proxy.golang.org,off',

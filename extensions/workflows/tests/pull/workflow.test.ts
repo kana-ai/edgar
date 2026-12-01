@@ -415,7 +415,7 @@ describe('pullReview', () => {
       [
         `Reviewed ${head.slice(0, 7)}: 1 blocker, 2 major, 1 suggestion.`,
         '- **F1 · major** `src/button.ts:11` Double submit on Enter.\n- **F2 · suggestion** `src/button.ts:40-42` Double submit on Enter.\n- **F3 · blocker** `src/form.ts` Drops the data.\n- **F4 · major** `src/menu.ts:11` Double submit on Enter.',
-        'These checks did not pass: `build` (pending).',
+        'These checks had not finished when I reviewed: `build`.',
         'Tell me in a reply to my question below which of these I should apply.',
       ].join('\n\n'),
     );
@@ -453,7 +453,7 @@ describe('pullReview', () => {
     expect(clean.reviews.map(({ verdict, body, notes }) => [verdict, body, notes])).toEqual([
       [
         'comment',
-        `Reviewed ${head.slice(0, 7)}: nothing to change.\n\nThese checks did not pass: \`build\` (pending).`,
+        `Reviewed ${head.slice(0, 7)}: nothing to change.\n\nThese checks had not finished when I reviewed: \`build\`.`,
         [],
       ],
     ]);
@@ -481,7 +481,7 @@ describe('pullReview', () => {
     state.verifyExit = { exitCode: 1, timedOut: false };
     await drive(flow(state), state, team);
     expect(state.reviews[0]?.body).toBe(
-      `Reviewed ${head.slice(0, 7)}: nothing to change.\n\nThese checks did not pass: \`unit\` (failed), \`build\` (pending).`,
+      `Reviewed ${head.slice(0, 7)}: nothing to change.\n\nThese checks did not pass: \`unit\` (failed).\n\nThese checks had not finished when I reviewed: \`build\`.`,
     );
   });
 
