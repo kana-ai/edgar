@@ -8,17 +8,21 @@ export type Change = News['events'][number];
 
 const runPage = /^\/runs\/([^/]+)(?:\/answer)?$/;
 
+const feederPage = /^\/integrations\/feeders\/[^/]+$/;
+
 /**
- * Finds the changes that leave the page at an address stale: its run on a run page, any run on Home and Runs, the configuration on Settings and Integrations, and the members on Settings.
+ * Finds the changes that leave the page at an address stale: its run on a run page, any run on Home, Runs, Errors and a feeder's page, the configuration on Settings and Integrations, and the members on Settings.
  * @param pathname The address's path.
  * @returns A test of one change, or undefined for a page no change leaves stale.
  */
 export function watchOf(pathname: string): ((change: Change) => boolean) | undefined {
   const runId = runPage.exec(pathname)?.[1];
   if (runId !== undefined) return (change) => change.kind === 'run' && change.runId === runId;
+  if (feederPage.test(pathname)) return (change) => change.kind === 'run';
   switch (pathname) {
     case '/':
     case '/runs':
+    case '/errors':
       return (change) => change.kind === 'run';
     case '/settings':
       return (change) => change.kind !== 'run';

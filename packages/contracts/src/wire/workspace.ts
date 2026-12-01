@@ -427,6 +427,37 @@ export const FeederItems = z.strictObject({
   count: z.number().int().min(0),
 });
 
+/** A page of the kinds of error log feeders brought in, newest sighting first, kept to one log feeder or project when named; `offset` skips that many kinds. */
+export const ErrorsQuery = z.strictObject({
+  source: Mount.optional(),
+  project: ProjectSlug.optional(),
+  limit: Limit,
+  offset: z.coerce.number<string | number>().int().min(0).max(100_000).optional(),
+});
+
+/** One kind of error a log feeder brought in to a project: its newest sighting's title and text, how many times it was seen in how many incidents, when first and last, its newest incident's state upstream, and that incident's run, null when none started. */
+const LoggedError = z.strictObject({
+  id: z.uuid(),
+  source: Mount,
+  project: ProjectSlug,
+  title: z.string().max(300),
+  body: z.string().max(4000),
+  seen: z.number().int().min(0),
+  incidents: z.number().int().min(1),
+  firstSeenAt: Instant.nullable(),
+  lastSeenAt: Instant.nullable(),
+  state: z.enum(['open', 'closed', 'merged']).nullable(),
+  run: FeederItemRun.nullable(),
+});
+
+/** A page of the kinds of error, how many there are in all, and the log feeders and projects that brought any in, for the filters. */
+export const Errors = z.strictObject({
+  errors: z.array(LoggedError).max(200),
+  count: z.number().int().min(0),
+  sources: z.array(Mount).max(200),
+  projects: z.array(ProjectSlug).max(1000),
+});
+
 /** One card to start a run for: its project's slug, the card's id, key or link, and the mount it comes from when the project has feeders on several. */
 export const CardRunInput = z.strictObject({
   projectId: ProjectSlug,

@@ -1,5 +1,6 @@
-import type { RunListItem } from '@edgar/contracts';
+import { declinedRun, type RunListItem, type RunOutcome, type RunState } from '@edgar/contracts';
 import type { ExtensionMount } from '@edgar/core';
+import { pullSignal } from '@edgar/engine';
 import type { JsonValue } from '@edgar/database';
 import { sql } from 'kysely';
 import type { StepBrief } from './record';
@@ -126,4 +127,18 @@ export function failureCodeOf(failure: JsonValue | null): { readonly failureCode
  */
 export function currentStep<Step extends StepBrief>(steps: readonly Step[]): Step | undefined {
   return steps.find((step) => step.status !== 'succeeded') ?? steps.at(-1);
+}
+
+/**
+ * Says what an item's run came to when its state does not say it all: a card EDGAR declined, or a pull request that waits on a person.
+ * @param row The item's row with its run's state, failure and signal.
+ * @param status The run's state.
+ * @returns The outcome, or null.
+ */
+export function itemOutcome(
+  row: { readonly failure: JsonValue | null; readonly wait_signal: string | null },
+  status: RunState,
+): RunOutcome | null {
+  if (declinedRun(status, failureCodeOf(row.failure).failureCode)) return 'declined';
+  return status === 'waiting' && row.wait_signal === pullSignal ? 'review' : null;
 }

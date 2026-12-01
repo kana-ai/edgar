@@ -107,22 +107,31 @@ describe('watchOf', () => {
     ]);
   });
 
-  test('Home and Runs watch every run, Settings the configuration and members, Integrations the configuration', () => {
+  test('Home, Runs, Errors and a feeder watch every run, Settings the configuration and members, Integrations the configuration', () => {
     expect({
       home: staleOn('/'),
       runs: staleOn('/runs'),
+      errors: staleOn('/errors'),
+      feeder: staleOn('/integrations/feeders/uptimerobot'),
       settings: staleOn('/settings'),
       integrations: staleOn('/integrations'),
     }).toEqual({
       home: [shown, other],
       runs: [shown, other],
+      errors: [shown, other],
+      feeder: [shown, other],
       settings: ['config', 'members'],
       integrations: ['config'],
     });
   });
 
   test('a page no change touches watches nothing', () => {
-    expect([staleOn('/usage'), staleOn('/chat'), staleOn('/runs/a/b')]).toEqual([null, null, null]);
+    expect([
+      staleOn('/usage'),
+      staleOn('/chat'),
+      staleOn('/runs/a/b'),
+      staleOn('/integrations/feeders/a/b'),
+    ]).toEqual([null, null, null, null]);
   });
 });
 

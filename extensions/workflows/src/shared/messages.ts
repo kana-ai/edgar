@@ -195,11 +195,12 @@ export function pullLink(
 }
 
 /**
- * The comment a card gets when its pull request opens, fitted to what checked it, on behalf of whoever the card is a request of, by name and never by address, since a card comment cannot tag a chat user.
+ * The comment a card gets when its pull request opens, fitted to what checked it and naming the images it shows at the top, on behalf of whoever the card is a request of, by name and never by address, since a card comment cannot tag a chat user.
  * @param link The pull request's link.
  * @param verify Whether Edgar's checks passed, or the project lists none.
  * @param ci Whether the repository runs CI.
  * @param behalf The name of whoever the card is a request of, when the feeder named one.
+ * @param images How many images the run kept, such as screenshots, which the pull request shows at the top.
  * @returns The comment.
  */
 export function openedText(
@@ -207,6 +208,7 @@ export function openedText(
   verify: 'passed' | 'no_checks',
   ci: 'expected' | 'none',
   behalf: string | undefined,
+  images = 0,
 ): string {
   const checked = {
     passed: {
@@ -220,7 +222,11 @@ export function openedText(
   } as const;
   const shown = behalf?.split('@')[0]?.trim() ?? '';
   const forWhom = shown === '' ? '' : ` on behalf of ${shown}`;
-  return `I opened a pull request for this${forWhom}: ${link}. ${checked[verify][ci]} It needs a review and a merge.`;
+  const shows =
+    images === 0
+      ? ''
+      : ` It shows ${images} ${images === 1 ? 'image' : 'images'} of the change at the top.`;
+  return `I opened a pull request for this${forWhom}: ${link}. ${checked[verify][ci]}${shows} It needs a review and a merge.`;
 }
 
 /**
