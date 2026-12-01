@@ -5,13 +5,13 @@ import { commit } from './commit';
 import { contains } from './compare';
 import { editBody, findPull, label, openDraft, pull, ready } from './pulls';
 import { branch, branchProtected, head } from './refs';
-import { replyNote, review } from './reviews';
+import { dismissReview, replyNote, review } from './reviews';
 import { replyNotes } from './threads';
 import { commitOf } from './tree';
 import type { GithubForgeContext } from './request';
 
 /**
- * Builds the GitHub forge: branches, commits, draft pull requests, their labels and body, a request for Edgar's review by its label and one comment, reviews with line notes and replies in a note's thread, alone or as one review that resolves their threads, checks and what a check reports, every name checked before a request.
+ * Builds the GitHub forge: branches, commits, draft pull requests, their labels and body, a request for Edgar's review by its label and one comment, reviews with line notes and replies in a note's thread, alone or as one review that resolves their threads, the withdrawal of Edgar's own request for changes, checks and what a check reports, every name checked before a request.
  * @param context The token and the host's fetcher.
  * @returns The forge.
  */
@@ -39,6 +39,7 @@ export function githubForge(context: GithubForgeContext): Forge {
     review: (request, signal) => review(context, request, signal),
     replyNote: (reply, signal) => replyNote(context, reply, signal),
     replyNotes: (batch, signal) => replyNotes(context, batch, signal),
+    dismissReview: (dismissal, signal) => dismissReview(context, dismissal, signal),
     label: (repository, number, labels, signal) =>
       label(context, repository, number, labels, signal),
     requestReview: (repository, number, operation, signal) =>

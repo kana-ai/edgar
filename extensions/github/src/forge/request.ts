@@ -35,6 +35,7 @@ type NameKind =
   | 'commit id'
   | 'check run'
   | 'pull request'
+  | 'review'
   | 'review note';
 
 const namePatterns = {
@@ -45,6 +46,7 @@ const namePatterns = {
   'commit id': /^[0-9a-f]{7,40}$/,
   'check run': /^[1-9][0-9]{0,15}$/,
   'pull request': /^[1-9][0-9]{0,9}$/,
+  review: /^[1-9][0-9]{0,15}$/,
   'review note': /^[1-9][0-9]{0,15}$/,
 } as const satisfies Record<NameKind, RegExp>;
 

@@ -647,7 +647,64 @@ function appliedReplies(context: StepContext, review: Posted['review']): NoteRep
 }
 
 /**
- * Replies "Applied in" with the round's commit in the thread of each note the round applied, as one review where the forge can, which also resolves those threads, else one reply each; a note someone deleted, and a forge that cannot reply in a thread, get none.
+ * Replies in the thread of each note, as one review where the forge can, else one reply each; a note someone deleted, and a forge that cannot reply in a thread, get none.
+ * @param forge The project's forge.
+ * @param state The posted state.
+ * @param replies The replies.
+ * @param signal Stops the calls.
+ * @returns Nothing, or the failure.
+ */
+async function noteReplies(
+  forge: Forge,
+  state: Posted,
+  replies: NoteReplies['replies'],
+  signal: AbortSignal,
+): Promise<Result<void, CallFailure>> {
+  const { repository } = state.project;
+  const pull = state.pull.number;
+  if (replies.length === 0) return ok(undefined);
+  if (forge.replyNotes !== undefined) {
+    const sent = await forge.replyNotes({ repository, pull, replies }, signal);
+    return !sent.ok && sent.error.kind !== 'not_found' ? sent : ok(undefined);
+  }
+  if (forge.replyNote === undefined) return ok(undefined);
+  for (const reply of replies) {
+    const sent = await forge.replyNote({ ...reply, repository, pull }, signal);
+    if (!sent.ok && sent.error.kind !== 'not_found') return sent;
+  }
+  return ok(undefined);
+}
+
+/**
+ * Withdraws the review's request for changes once a push left no blocker open, naming Edgar's newest commit; it never approves. A review with no blocker, a forge that cannot withdraw a review, and a refusal, such as a branch protection that keeps the review, change nothing and say nothing; only a failure worth trying again fails the step.
+ * @param forge The project's forge.
+ * @param state The posted state.
+ * @param signal Stops the call.
+ * @returns Nothing, or the failure to try again.
+ */
+async function withdrawn(
+  forge: Forge,
+  state: Posted,
+  signal: AbortSignal,
+): Promise<Result<void, CallFailure>> {
+  const { review } = state;
+  const blockers = review.findings.filter((finding) => finding.severity === 'blocker');
+  const open = new Set(openIds(review));
+  const dismiss = forge.dismissReview;
+  if (dismiss === undefined || review.pushed === undefined || blockers.length === 0)
+    return ok(undefined);
+  if (blockers.some((finding) => open.has(finding.id))) return ok(undefined);
+  const message = `The blockers are applied in ${review.pushed.slice(0, 7)}.`;
+  const { repository } = state.project;
+  const done = await dismiss(
+    { repository, pull: state.pull.number, review: review.id, message },
+    signal,
+  );
+  return !done.ok && done.error.retry === 'temporary' ? done : ok(undefined);
+}
+
+/**
+ * Replies "Applied in" with the round's commit in the thread of each note the round applied, as one review where the forge can, which also resolves those threads, then withdraws the review's request for changes once no blocker is open.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The posted state.
@@ -662,21 +719,10 @@ export async function threaded(
 ): Promise<Result<Posted, CallFailure>> {
   const forge = forgeOf(ports, state.project.mount);
   if (!forge.ok) return forge;
-  const replies = appliedReplies(context, state.review);
-  const { repository } = state.project;
-  const pull = state.pull.number;
-  const { replyNotes, replyNote } = forge.value;
-  if (replies.length === 0) return ok(state);
-  if (replyNotes !== undefined) {
-    const sent = await replyNotes({ repository, pull, replies }, signal);
-    return !sent.ok && sent.error.kind !== 'not_found' ? sent : ok(state);
-  }
-  if (replyNote === undefined) return ok(state);
-  for (const reply of replies) {
-    const sent = await replyNote({ ...reply, repository, pull }, signal);
-    if (!sent.ok && sent.error.kind !== 'not_found') return sent;
-  }
-  return ok(state);
+  const sent = await noteReplies(forge.value, state, appliedReplies(context, state.review), signal);
+  if (!sent.ok) return sent;
+  const dismissed = await withdrawn(forge.value, state, signal);
+  return dismissed.ok ? ok(state) : dismissed;
 }
 
 /**

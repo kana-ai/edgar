@@ -16,6 +16,7 @@ import {
   type ProviderError,
   type PullRequest,
   type Result,
+  type ReviewDismissal,
   type ReviewRequest,
 } from '@edgar/core';
 import type { Tables } from '@edgar/database';
@@ -130,6 +131,8 @@ export interface World {
   readonly reviews: ReviewRequest[];
   readonly noteReplies: NoteReply[];
   noteReply: Result<void, ProviderError>;
+  readonly dismissed: ReviewDismissal[];
+  dismissal: Result<void, ProviderError>;
   pullHead: string | undefined;
   readonly labeled: { readonly number: number; readonly labels: readonly string[] }[];
   label: Result<void, ProviderError>;
@@ -265,6 +268,8 @@ export function world(): World {
     reviews: [],
     noteReplies: [],
     noteReply: ok(undefined),
+    dismissed: [],
+    dismissal: ok(undefined),
     pullHead: undefined,
     labeled: [],
     label: ok(undefined),
@@ -426,6 +431,11 @@ function forge(state: World): Forge {
         if (!state.noteReplies.some((entry) => entry.operationId === reply.operationId))
           state.noteReplies.push({ ...reply, repository, pull });
       return ok(undefined);
+    },
+    dismissReview: async (dismissal) => {
+      state.log.push('forge:dismissReview');
+      state.dismissed.push(dismissal);
+      return state.dismissal;
     },
     replyNote: async (reply) => {
       state.log.push('forge:replyNote');

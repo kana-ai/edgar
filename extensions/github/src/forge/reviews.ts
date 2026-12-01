@@ -5,6 +5,7 @@ import {
   type PostedReview,
   type ProviderError,
   type Result,
+  type ReviewDismissal,
   type ReviewNote,
   type ReviewRequest,
 } from '@edgar/core';
@@ -275,4 +276,43 @@ export async function replyNote(
     signal,
   );
   return sent.ok ? ok({ id: String(sent.value.id), url: sent.value.html_url }) : sent;
+}
+
+/**
+ * Withdraws Edgar's own review that asks for changes, with a message: a review GitHub no longer holds as asking for changes, such as one dismissed before, is success with no write. It never approves.
+ * @param context The token and the fetcher.
+ * @param dismissal The repository, pull request, review id and message.
+ * @param signal Cancels the calls.
+ * @returns Nothing, or the failure, such as GitHub's refusal on a protected branch.
+ */
+export async function dismissReview(
+  context: GithubForgeContext,
+  dismissal: ReviewDismissal,
+  signal: AbortSignal,
+): Promise<Result<void, ProviderError>> {
+  const { repository, pull } = dismissal;
+  const operation = 'pulls.reviews.dismiss';
+  const named = validNames(operation, [
+    ['repository', repository],
+    ['pull request', String(pull)],
+    ['review', dismissal.review],
+  ]);
+  if (!named.ok) return named;
+  const path = `/repos/${repository}/pulls/${pull}/reviews/${dismissal.review}`;
+  const read = await send(
+    context,
+    { method: 'GET', path, operation: 'pulls.reviews.get', repository },
+    Review,
+    signal,
+  );
+  if (!read.ok) return read;
+  if (read.value.state !== 'CHANGES_REQUESTED') return ok(undefined);
+  const body = { message: dismissal.message, event: 'DISMISS' };
+  const sent = await send(
+    context,
+    { method: 'PUT', path: `${path}/dismissals`, body, operation, repository },
+    Review,
+    signal,
+  );
+  return sent.ok ? ok(undefined) : sent;
 }

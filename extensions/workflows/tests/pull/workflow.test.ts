@@ -974,6 +974,50 @@ describe('pullReview', () => {
     ]);
   });
 
+  test('withdraws its request for changes once a push applied every blocker, naming the commit', async () => {
+    const state = world();
+    reviewing(state, [{ ...onHunk, severity: 'blocker' }, offHunk]);
+    state.answers.push(byAuthor('apply', 'F1'));
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('apply');
+    expect(state.reviews[0]?.verdict).toBe('changes');
+    expect(state.dismissed).toEqual([
+      {
+        repository: 'octo/example',
+        pull: 12,
+        review: 'r1',
+        message: `The blockers are applied in ${made.slice(0, 7)}.`,
+      },
+    ]);
+  });
+
+  test('keeps its request for changes while a blocker is still open', async () => {
+    const state = world();
+    reviewing(state, [
+      { ...onHunk, severity: 'blocker' },
+      { ...onLine(12), severity: 'blocker' },
+    ]);
+    state.answers.push(byAuthor('apply', 'F1'));
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('apply');
+    expect(state.commits).toHaveLength(1);
+    expect(state.dismissed).toEqual([]);
+  });
+
+  test('carries on and says nothing when the forge refuses to withdraw the request for changes', async () => {
+    const state = world();
+    reviewing(state, [{ ...onHunk, severity: 'blocker' }]);
+    state.answers.push(byAuthor('apply_all'));
+    state.effects.fix = [fixTo('tree-2')];
+    state.dismissal = { ok: false, error: { ...unexpected, kind: 'denied', retry: 'permanent' } };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.dismissed).toHaveLength(1);
+    expect(state.owed.at(-1)?.desired).toBe(`I applied F1 in ${made.slice(0, 7)}. ${doneText}`);
+  });
+
   test('an Apply under another note written during the fix is applied in a second round, pushed onto the commit Edgar pushed', async () => {
     const state = world();
     reviewing(state, [onHunk, onLine(12)]);

@@ -128,6 +128,18 @@ export interface NoteReplies {
   readonly replies: readonly Omit<NoteReply, 'repository' | 'pull'>[];
 }
 
+/** Edgar's own review that asks for changes, withdrawn with a short message once its blockers are applied. */
+export interface ReviewDismissal {
+  /** The repository the pull request goes into. */
+  readonly repository: RepositoryName;
+  /** The pull request's number. */
+  readonly pull: number;
+  /** The review's id on the forge. */
+  readonly review: string;
+  /** Why it is withdrawn. */
+  readonly message: string;
+}
+
 /** A check's verdict; a check with no conclusion yet is pending, and one the forge could not report is unavailable, never passed. */
 export type CheckVerdict = 'passed' | 'failed' | 'pending' | 'unavailable';
 
@@ -249,6 +261,11 @@ export interface Forge {
   /** Replies in the threads of several review notes once per operation id each, as one review where the forge can, and marks each of those threads resolved; a note the forge no longer has gets none. Optional, since not every forge threads notes; without it each reply goes through `replyNote`. */
   readonly replyNotes?: (
     batch: NoteReplies,
+    signal: AbortSignal,
+  ) => Promise<Result<void, ProviderError>>;
+  /** Withdraws Edgar's own review that asks for changes; a review that no longer asks for changes is success with no write. It never approves. Optional, since not every forge can withdraw a review. */
+  readonly dismissReview?: (
+    dismissal: ReviewDismissal,
     signal: AbortSignal,
   ) => Promise<Result<void, ProviderError>>;
   /** Marks a draft ready for review; a pull request already ready is success. */

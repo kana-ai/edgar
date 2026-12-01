@@ -158,7 +158,7 @@ function talkSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The push of the fixes, the word in each applied note's thread, the way back to the author's answers while findings stay open, the summary on the pull request, and the last step.
+ * The push of the fixes, the word in each applied note's thread with the withdrawal of the request for changes once no blocker is open, the way back to the author's answers while findings stay open, the summary on the pull request, and the last step.
  * @param ports The ports.
  * @returns The steps.
  */

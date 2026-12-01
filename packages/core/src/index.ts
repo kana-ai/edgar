@@ -134,6 +134,7 @@ export {
   type PostedReview,
   type PullRequest,
   type RepositoryName,
+  type ReviewDismissal,
   type ReviewNote,
   type ReviewRequest,
 } from './sources/forge';
