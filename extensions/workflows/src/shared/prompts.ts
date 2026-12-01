@@ -315,7 +315,22 @@ function triageReason(state: z.infer<typeof Triaged>): string {
 }
 
 /**
- * The plan prompt; after the implementer sent a plan back, it carries that plan and the reason.
+ * Fences what people decided when the planner asked them, for the next plan.
+ * @param state The triaged state.
+ * @returns The note and the fenced decisions, or nothing before any.
+ */
+function decided(state: z.infer<typeof Triaged>): string[] {
+  const { decisions = [] } = state;
+  if (decisions.length === 0) return [];
+  const said = decisions.map((entry) => `Question: ${entry.question}\nDecision: ${entry.answer}`);
+  return [
+    'You asked a person to decide before this plan, and they answered, oldest first. Plan with their decision. When they decided to change nothing, reply with a decline that says so.',
+    fence(untrusted(said.join('\n\n')), 'the person'),
+  ];
+}
+
+/**
+ * The plan prompt; after the implementer sent a plan back, it carries that plan and the reason, and after a person decided, their decision.
  * @param state The triaged state.
  * @returns The prompt.
  */
@@ -335,9 +350,11 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
           ),
           ...instructed(replan.instructions),
         ]),
+    ...decided(state),
     'Plan the change. The title is imperative, at most 72 characters, with no type prefix. riskReason says in one sentence why the risk is what it is. Set breaking to true only when people who use the project must change what they do, and then say in migration what they change.',
     voice,
     'Reply with one JSON object: {"title": string, "type": "bug-fix" | "improvement" | "security-fix" | "performance-fix", "paths": [repository paths], "tests": [tests to add], "risk": "low" | "medium" | "high", "riskReason": string, "summary": string, "breaking": boolean, "migration"?: string}. If the card should get no code change after all, reply {"decline": string} with the reason instead.',
+    'When a person must decide before you can plan, such as a trade-off, a risk only a person may accept, or a choice between valid options, reply {"ask": string, "options": [{"id": string, "label": string}]} instead: the question in plain words, and 2 to 6 options, each id lowercase letters, digits and dashes, each label a short choice a person picks. Say which option you recommend in the question. Do not say where or how to answer; Edgar says that. Use "decline" only when the card needs no code change at all, never to ask a question.',
     ...neighbourLines(state),
     ...protectedNote(
       state,

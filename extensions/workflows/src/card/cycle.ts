@@ -618,11 +618,15 @@ export async function behind(
   return ok({ ...state, head: head.value, slot: { path, base: base.value }, catchUp });
 }
 
-/** The halts that end a run declined, not failed: a card Edgar would not work, and an outside author's card it only answered. */
-const declinedCodes: ReadonlySet<string> = new Set(['error_flow_declined', 'error_flow_read_only']);
+/** The halts that end a run cancelled, not failed: a card Edgar would not work, a card a person decided needs no change, and an outside author's card it only answered. */
+const declinedCodes: ReadonlySet<string> = new Set([
+  'error_flow_declined',
+  'error_flow_decided',
+  'error_flow_read_only',
+]);
 
 /**
- * The last step: a merged pull request, and a card whose review Edgar asked for, end the run succeeded, a card triage or the planner declined, or an outside author's card answered read-only, ends it cancelled with the reason, and any other halt ends it with its problem after its comment was owed.
+ * The last step: a merged pull request, and a card whose review Edgar asked for, end the run succeeded, a card triage or the planner declined, a card a person decided needs no change, or an outside author's card answered read-only, ends it cancelled with the reason, and any other halt ends it with its problem after its comment was owed.
  * @param outcome The forge's word, the review handed on, or the halt an earlier step handed on.
  * @returns The forge's word or the review's link, the cancel, or the stop.
  */

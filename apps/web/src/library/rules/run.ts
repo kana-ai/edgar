@@ -182,7 +182,7 @@ function retryOf(stages: readonly TimelineStage[]): readonly RetryChoice[] {
 }
 
 /**
- * Says why a failed run failed, or why Edgar declined its card, in the panel of the stage that failed, else of the stage it stopped in, else of the last stage.
+ * Says why a failed run failed, why Edgar declined its card, or why a cancelled run stopped, such as a person deciding nothing changes, in the panel of the stage that failed, else of the stage it stopped in, else of the last stage.
  * @param detail The run.
  * @param stages The timeline's stages.
  * @returns The step panels the run page starts with.
@@ -196,14 +196,16 @@ function stepsOf(
     stages[stoppedIndexOf(detail, stages)] ??
     stages.at(-1);
   if (detail.failure === null || stage === undefined) return {};
-  const declined = shownStateOf(detail) === 'declined';
+  const shown = shownStateOf(detail);
+  const declined = shown === 'declined';
+  const ended = declined || shown === 'cancelled';
   const span = stage.span;
   return {
     [stage.id]: {
-      tile: { tone: declined ? 'wait' : 'bad', mark: stage.number },
+      tile: { tone: ended ? 'wait' : 'bad', mark: stage.number },
       title: stage.label,
       sub: `Stage ${stage.number}`,
-      status: { state: declined ? 'declined' : 'failed' },
+      status: { state: ended ? shown : 'failed' },
       properties:
         span === undefined
           ? []
@@ -214,7 +216,7 @@ function stepsOf(
       blocks: [
         {
           kind: 'text',
-          lead: declined ? 'Why it was declined:' : 'Why it failed:',
+          lead: declined ? 'Why it was declined:' : ended ? 'Why it stopped:' : 'Why it failed:',
           text: detail.failure,
         },
       ],

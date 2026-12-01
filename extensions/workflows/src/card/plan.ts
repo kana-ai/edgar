@@ -44,6 +44,27 @@ export type Plan = z.infer<typeof Plan>;
 /** What a planner answers instead of a plan when the card should get no code change: the reason people read. */
 export const PlanDecline = z.strictObject({ decline: prose(1000) });
 
+/** One choice a planner's question offers a person: the id an answer names, and the words a person reads. */
+const PlanOption = z.strictObject({
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/, 'is lowercase letters, digits and dashes'),
+  label: prose(200),
+});
+
+/** What a planner answers instead of a plan when a person must decide first: the question, and two to six choices with distinct ids. */
+export const PlanAsk = z.strictObject({
+  ask: prose(1600),
+  options: z
+    .array(PlanOption)
+    .min(2)
+    .max(6)
+    .refine(
+      (options) => new Set(options.map((option) => option.id)).size === options.length,
+      'gives each option its own id',
+    ),
+});
+/** What a planner answers when a person must decide first. */
+export type PlanAsk = z.infer<typeof PlanAsk>;
+
 /** A value JSON holds as it is. */
 export type Json =
   | string

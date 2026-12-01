@@ -129,6 +129,8 @@ const loopOnly = new Set([
   'approved-vet',
   'ask',
   'asked',
+  'plan-ask',
+  'plan-answered',
   'blocked',
   'unblocked',
   'fix',

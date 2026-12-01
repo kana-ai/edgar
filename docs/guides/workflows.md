@@ -118,6 +118,7 @@ None. Each workflow reaches the outside only through the mounts it uses: the for
 | `error_plan_drifted`               | The project added a protected path or an approval after the plan froze.                            | Start a new run from the card.                                                                 |
 | `error_flow_declined`              | EDGAR declined the card.                                                                           | Nothing; a changed card starts a new run.                                                      |
 | `error_plan_rejected`              | The plan turned out wrong twice.                                                                   | Say more about the change on the card, then start a new run.                                   |
+| `error_flow_decided`               | The planner asked a person, who decided to change nothing.                                         | Nothing; start a new run from the card if the decision changes.                                |
 | `error_flow_read_only`             | The card's author is outside the team.                                                             | A team member opens the card again.                                                            |
 | `error_window_source_unknown`      | No log source is mounted under the entry's `source`.                                               | Mount it, or fix `source` in `[[investigate]]`.                                                |
 | `error_flow_answer_invalid`        | An agent's reply could not be read twice in a row.                                                 | Retry the run from its page.                                                                   |
@@ -158,11 +159,12 @@ Every code is in [Error codes](../reference/errors.md#workflows-extension).
 
 ## Troubleshooting
 
-| You see                                                    | What to do                                                                                                            |
-| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `feeders not polled` when `edgard work` starts             | The worker has no session variables. Set all six, or none, as [Environment](../reference/environment.md#edgard) says. |
-| `investigate entries not run` when `edgard work` starts    | The same: the worker has no agent sessions.                                                                           |
-| `investigate entries not filed` when `edgard work` starts  | The entry's tracker cannot file and list cards. Name a tracker that can, such as `linear`.                            |
-| A run waits and its card has the `edgar:needs-human` label | It asked a person. Answer on the card, in chat or on the run's page.                                                  |
-| A run ends Declined                                        | Triage or the planner declined the card. The card says why. Edit the card to run it again.                            |
-| A comment on EDGAR's pull request starts nothing           | An outside author never starts `card.revise`. Only a team member's comment does, and EDGAR's own comments never act.  |
+| You see                                                    | What to do                                                                                                               |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `feeders not polled` when `edgard work` starts             | The worker has no session variables. Set all six, or none, as [Environment](../reference/environment.md#edgard) says.    |
+| `investigate entries not run` when `edgard work` starts    | The same: the worker has no agent sessions.                                                                              |
+| `investigate entries not filed` when `edgard work` starts  | The entry's tracker cannot file and list cards. Name a tracker that can, such as `linear`.                               |
+| A run waits and its card has the `edgar:needs-human` label | It asked a person. Answer on the card, in chat or on the run's page.                                                     |
+| A run ends Declined                                        | Triage or the planner declined the card. The card says why. Edit the card to run it again.                               |
+| A run waits on "Asked you to decide before the plan"       | The planner needs a person's decision. Pick an option on the run's page, in chat, or on the card when it takes comments. |
+| A comment on EDGAR's pull request starts nothing           | An outside author never starts `card.revise`. Only a team member's comment does, and EDGAR's own comments never act.     |

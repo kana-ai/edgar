@@ -1,14 +1,30 @@
-import { ok, operationId, problem, type CallFailure, type Result } from '@edgar/core';
+import { answerWhere, ok, operationId, problem, type CallFailure, type Result } from '@edgar/core';
 import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
-import { declinedText } from '../shared/messages';
-import { freeze } from './plan';
+import {
+  declinedText,
+  decisionQuestion,
+  plain,
+  questionComment,
+  settledText,
+} from '../shared/messages';
+import { freeze, type PlanAsk } from './plan';
 import { partPlanned, planReply, startParts } from './parts';
 import type { CardPorts } from '../shared/ports';
-import { Analysis, type Halt, Planned, Seen, Triaged, type RunInput } from '../shared/state';
+import {
+  Analysis,
+  Deciding,
+  type DecideAnswer,
+  type Halt,
+  Planned,
+  Seen,
+  Triaged,
+  type RunInput,
+} from '../shared/state';
 import { seenWrite } from '../verdicts/triage';
-import { cardsOf, commentSlot, halted } from './tracker';
+import { cardsOf, commentSlot, halted, moved } from './tracker';
+import { raise } from './questions';
 import { carried, Reply, reread } from '../shared/reply';
 
 /**
@@ -40,11 +56,64 @@ export async function seen(
 }
 
 /**
- * Saves the plan and freezes the input and non-secret configuration; an outside author's card gets the plan as a read-only answer and the run ends declined there, a planner that declines tells the card why and ends the run, and a reply that does not match goes back to the planner once.
+ * Ends the run on a planner's decline: cancelled as declined, or, when a person decided before this plan, as their decision, which the run page never reads as declined.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the comment joins.
+ * @param state The triaged state.
+ * @param reason The planner's reason.
+ * @returns The jump that ends the run.
+ */
+async function declined(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Triaged>,
+  reason: string,
+): Promise<Jump<'ended', z.infer<typeof Halt>>> {
+  if (state.decisions === undefined) {
+    const found = problem(errors, 'error_flow_declined', { step: 'plan', reason });
+    return halted(ports, context, state, declinedText('plan', reason), found);
+  }
+  const found = problem(errors, 'error_flow_decided', { reason });
+  return halted(ports, context, state, settledText(reason), found);
+}
+
+/**
+ * Asks a person the planner's question, as every card question is asked: on the run page, in the chat notice, and on the card where its feed takes comments; the card moves to waiting.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the question joins.
+ * @param state The triaged state.
+ * @param asked The planner's question and options.
+ * @returns The jump to the wait.
+ */
+async function asking(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Triaged>,
+  asked: PlanAsk,
+): Promise<Jump<'plan-ask', z.infer<typeof Deciding>>> {
+  const { prompt, brief } = decisionQuestion(asked.ask);
+  const options = asked.options.map((option) => ({ optionId: option.id, label: option.label }));
+  const shown = options.map((option) => ({ ...option, label: plain(option.label) }));
+  const count = (state.decisions?.length ?? 0) + 1;
+  const comment = questionComment(`${plain(asked.ask)} ${answerWhere}`, shown);
+  await raise(ports, context, state.input.item, {
+    waitStep: 'plan-ask',
+    prompt,
+    brief,
+    options,
+    count,
+    comment,
+  });
+  await moved(ports, context, state, 'waiting');
+  return new Jump('plan-ask', { ...state, question: { text: asked.ask, options } });
+}
+
+/**
+ * Saves the plan and freezes the input and non-secret configuration; an outside author's card gets the plan as a read-only answer and the run ends declined there, a planner that asks a person waits for their decision, a planner that declines tells the card why and ends the run, and a reply that does not match goes back to the planner once.
  * @param ports The ports.
  * @param context The step's context, whose transaction the answer joins.
  * @param reply The planner's reply.
- * @returns The planned state, the jump that ends the run, or the stop.
+ * @returns The planned state, the jump to the question, the jump that ends the run, or the stop.
  */
 export async function planned(
   ports: CardPorts,
@@ -54,8 +123,11 @@ export async function planned(
   Result<
     | z.infer<typeof Planned>
     | Jump<
-        'plan' | 'ended',
-        z.infer<typeof Planned> | z.infer<typeof Triaged> | z.infer<typeof Halt>
+        'plan' | 'plan-ask' | 'ended',
+        | z.infer<typeof Planned>
+        | z.infer<typeof Triaged>
+        | z.infer<typeof Deciding>
+        | z.infer<typeof Halt>
       >,
     CallFailure
   >
@@ -66,11 +138,8 @@ export async function planned(
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: plan, state } = read.value;
-  if ('decline' in plan) {
-    const reason = plan.decline;
-    const found = problem(errors, 'error_flow_declined', { step: 'plan', reason });
-    return ok(await halted(ports, context, state, declinedText('plan', reason), found));
-  }
+  if ('ask' in plan) return ok(await asking(ports, context, state, plan));
+  if ('decline' in plan) return ok(await declined(ports, context, state, plan.decline));
   const frozen = freeze(state.input, state.project.configuration);
   if (state.input.trust !== 'team') {
     const operation = operationId(context.runId, 1);
@@ -87,6 +156,29 @@ export async function planned(
   const planned = { ...state, plan, frozen };
   const started = await startParts(ports, context, planned);
   return started.ok ? ok(planned) : started;
+}
+
+/**
+ * Reads a person's answer to the planner's question: the option's label and their words become a decision the planner plans again with; an id the question did not offer stands as it is.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the card's move joins.
+ * @param answer The person's answer.
+ * @returns The jump back to the planner, or the failure.
+ */
+export async function consulted(
+  ports: CardPorts,
+  context: LocalContext,
+  answer: z.infer<typeof DecideAnswer>,
+): Promise<Result<Jump<'plan', z.infer<typeof Triaged>>, CallFailure>> {
+  const stored = await carried(ports, context, 'plan-ask', Deciding);
+  if (!stored.ok) return stored;
+  const { question, decisions = [], ...state } = stored.value;
+  const id = 'answer' in answer ? answer.answer : undefined;
+  const label = question.options.find((option) => option.optionId === id)?.label ?? id;
+  const said = [label, answer.text].filter((part) => part !== undefined).join('\n\n');
+  await moved(ports, context, state, 'working');
+  const decision = { question: question.text, answer: said };
+  return ok(new Jump('plan', { ...state, decisions: [...decisions, decision] }));
 }
 
 /**
