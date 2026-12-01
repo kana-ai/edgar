@@ -1,72 +1,82 @@
 # Linear
 
-The `linear` extension connects EDGAR to Linear with an API key. It gives two capabilities:
-
-- a **feeder** that reads Linear issues, newest changes first, as work items;
-- a **tracker** that writes comments, the status, labels, the "seen" reaction and EDGAR as the assignee back to an issue. For an `[[investigate]]` entry it also lists the open issues of a label and files new issues with their labels, unassigned, in the mount's first team in `teams`. An issue is created under an id made from its key, so a retry finds it and never files a second. A label the team lacks is created.
-
-## The smallest example
-
-```ts
-import { defineConfig } from '@edgar/core';
-import { linear } from '@edgar/extension-linear';
-
-export default defineConfig({
-  extensions: [linear({ teams: ['ENG'], label: 'edgar' })],
-});
-```
-
-```text
-LINEAR_API_KEY=<your key>
-```
-
-```toml
-[[feeders]]
-mount = "linear"
-workflow = "card.to-pr"
-```
-
-## Options
-
-| Option                  | Default   | Meaning                                                                                                              |
-| ----------------------- | --------- | -------------------------------------------------------------------------------------------------------------------- |
-| `teams`                 | all teams | 1 to 20 Linear team keys, such as `ENG`.                                                                             |
-| `label`                 | none      | Only issues with this label become work items. 1 to 80 characters.                                                   |
-| `assigned`              | none      | `"me"`: only issues assigned to the user of `LINEAR_API_KEY` become work items, in every team unless `teams` is set. |
-| `excludeAssigneeEmails` | none      | Up to 50 emails. Issues assigned to one of them are skipped.                                                         |
-
-## Environment
-
-| Variable         | Required | Meaning                                   |
-| ---------------- | -------- | ----------------------------------------- |
-| `LINEAR_API_KEY` | yes      | A Linear API key, at most 200 characters. |
-
-The extension may reach only `api.linear.app`.
+The `linear` extension connects EDGAR to Linear with an API key, and fills two slots: a feeder and a tracker.
 
 ## What it does
 
-- A run's question is posted as a comment on its issue, with its answers in words. A team member answers it by replying on the issue with one of the answers as the first line and any instruction on the lines after it, or in the web app; the first answer wins. A reply with only an instruction means one more round where the question offers one, and leaves any other question open.
-- On a mount it also feeds from, `edgard` writes only comments, its "seen" reaction and itself as the assignee of a card a team member asked it to take. Set `tracker = "linear"` to have the run's other comments posted on the issue too; `edgard` then logs `team trackers take comments only` and never moves the issue or changes its labels. Status and labels are written when a feeder names the tracker from another mount.
-- A feeder that sets `statuses` lets team runs move their issues through the team's columns: `working` when triage decides to work, `review` when the pull request is ready, `waiting` while a person is asked, `testing` after the merge, and `done` once the merged fix runs where the project deploys, which needs [`[releases]`](../reference/configuration.md#releases). See [`[[feeders]]`](../reference/configuration.md#feeders).
-- The feeder reads one page per poll and resumes from where it stopped.
-- The feeder reads each issue's priority: an Urgent issue is worked first, then High, then Medium and No priority, then Low. See [which run is claimed first](../concepts/work-items-and-runs.md#which-run-is-claimed-first).
-- With `assigned: 'me'`, each poll also reads who has each card whose run waits on a person, 50 cards a request, for the oldest 200 such runs. A card a person assigned to themselves is taken: its thread hears it ([Slack](slack.md#what-it-does)) and EDGAR cancels the run. A card assigned to EDGAR's user or to nobody keeps its run waiting. When the read fails, the `feed polled` log line names its code in `takenCheck`, and the run keeps waiting.
-- An issue assigned to the user that owns `LINEAR_API_KEY` starts a team run, whoever wrote it. The feeder reads that user with each page, in the same request.
-- The feeder names whose request an issue is, for the message that its pull request is ready: whoever last assigned it to EDGAR's user, or, when EDGAR took it on a team member's request in a comment, that member; else its author. On an issue EDGAR filed from a chat, it is the person named in the issue's last line, `Asked in chat by <address>.`. It reads the newest 50 entries of the issue's history and the 50 comments it reads for context.
-- A status write reads the issue's state first, then moves it to the team's state with that name. It never moves an issue a person completed or canceled, and never moves an issue back from a later column of its feeder's `statuses`. A label write sets labels by name.
-- Every comment EDGAR writes carries a hidden marker, so a lost answer is read back, not posted twice.
+- **Feeder.** It reads Linear issues as work items, newest changes first, one page per poll, and resumes from where it stopped.
+- **Tracker.** It writes comments, the status, labels, the "seen" reaction and EDGAR as the assignee back to an issue. It also files new cards, and lists the open cards of a label.
 
-## Taking cards the way a single queue does
+### Issues as work items
+
+- The feeder reads each issue's priority. An Urgent issue is worked first, then High, then Medium and No priority, then Low. See [which run is claimed first](../concepts/work-items-and-runs.md#which-run-is-claimed-first).
+- An issue assigned to the user that owns `LINEAR_API_KEY` starts a team run, whoever wrote it. The feeder reads that user with each page, in the same request.
+- A run's question is posted as a comment on its issue, with its answers in words. A team member answers by replying on the issue with one of the answers as the first line, and any instruction on the lines after it. The web app works too. The first answer wins. A reply with only an instruction means one more round where the question offers one, and leaves any other question open.
+- The feeder names whose request an issue is, for the message that its pull request is ready. It is whoever last assigned it to EDGAR's user. When EDGAR took it on a team member's request in a comment, it is that member. Else it is the author. On an issue EDGAR filed from a chat, it is the person named in the issue's last line, `Asked in chat by <address>.`. The feeder reads the newest 50 entries of the issue's history, and the 50 comments it reads for context.
+
+### Filing cards
+
+The tracker can file a new card, and list the open cards that wear a label.
+
+- A person who asks EDGAR in chat to file a card gets one filed here, assigned to EDGAR's own user. See [Slack](slack.md#what-it-does).
+- An [`[[investigate]]`](../reference/configuration.md#investigate) entry files what it finds here, unassigned. It lists the open cards that wear its incident label, so the next window knows which incidents are still open.
+- A card goes to the mount's first team in `teams`. A mount with no `teams` cannot file, and answers `error_linear_team_unknown`.
+- A card is created under an id made from its key, so a retry finds it and never files a second one.
+- A card wears the labels it asked for. The team's own label is used before the workspace's, and a label the team lacks is created on the team.
+
+### Taking cards the way a single queue does
 
 One Linear user for EDGAR, one queue, many projects: a person assigns a card to EDGAR's user, or asks it in a comment, and the card goes to the one project it is about.
 
-Mount Linear so that it reads only the cards assigned to EDGAR's user:
+- With `assigned: 'me'`, only cards assigned to EDGAR's user become work items, in every team unless `teams` is set.
+- A card assigned to EDGAR's user starts one run. Completed, canceled and duplicate cards start none.
+- A team member can ask EDGAR to take a card not yet assigned to it. The comment mentions EDGAR's user, as `@handle` or a link to its profile, and asks for work with a word such as fix, take, implement, review or change. For example: `@edgar-bot please fix this`, where `edgar-bot` is the handle of EDGAR's Linear user.
+- EDGAR then assigns the card to itself. The assignment is an owed write: it is kept in the database with the comment, sent once, and read back after a lost answer. The next poll takes the card.
+- Only a team member's request counts. An outside author's does not, because a card assigned to EDGAR runs as the team's. A question that mentions the user without a work word is left out.
+- Each poll also reads who has each card whose run waits on a person, 50 cards a request, for the oldest 200 such runs. A card a person assigned to themselves is taken: its thread hears it and EDGAR cancels the run. A card assigned to EDGAR's user or to nobody keeps its run waiting. When the read fails, the `feed polled` log line names its code in `takenCheck`, and the run keeps waiting.
+- The card goes to one project: a label `web` or `svc:web` sends it to web; else the one project name or alias in its text; else the default project. A card whose labels name two projects goes to the default project, and the log says `items not routed by name`. Without a default project, a card nothing routes starts no run and is logged the same way.
+- A card stays with the project that first ran it.
 
-```ts
-linear({ assigned: 'me' });
-```
+The routing rules are in [Configuration](../reference/configuration.md#routing). They work for any feeder whose items carry labels and text.
 
-Let every project read that mount, and add `[routing]` to the root `edgar.toml`:
+## Before you start
+
+- A Linear account that can see and edit the teams EDGAR works in. A user of its own for EDGAR works best, so its comments and assignments are clearly EDGAR's.
+- A personal API key of that user. See Linear's [API and Webhooks](https://linear.app/docs/api-and-webhooks) page.
+- The team keys, such as `ENG`, for `teams`.
+- The workflow states and labels EDGAR will write must already exist in Linear, except labels on a filed card.
+
+## Set it up
+
+1. Make a personal API key in Linear's settings.
+2. Put it in the workspace `.env`:
+
+   ```text
+   LINEAR_API_KEY=<your key>
+   ```
+
+3. Mount it in `edgar.config.ts`:
+
+   ```ts
+   import { defineConfig } from '@edgar/core';
+   import { linear } from '@edgar/extension-linear';
+
+   export default defineConfig({
+     extensions: [linear({ teams: ['ENG'], label: 'edgar' })],
+   });
+   ```
+
+4. Point a feeder at the mount in `projects/api/edgar.toml`:
+
+   ```toml
+   [[feeders]]
+   mount = "linear"
+   workflow = "card.to-pr"
+   ```
+
+5. Run `edgar doctor <workspace>`.
+
+For a single queue, mount it with `linear({ assigned: 'me' })`. Let every project read that mount, and add `[routing]`:
 
 ```toml
 # edgar.toml
@@ -91,29 +101,89 @@ mount = "linear"
 workflow = "card.to-pr"
 ```
 
-What happens:
+A second mount for another Linear workspace reads its key under another name:
 
-- A card assigned to EDGAR's user starts one run. Completed, canceled and duplicate cards start none.
-- A team member who writes `@edgar-bot please fix this` on a card not assigned to EDGAR, where `edgar-bot` is the handle of EDGAR's Linear user, makes EDGAR assign the card to itself. The next poll takes it.
-- The card goes to one project: a label `web` or `svc:web` sends it to web; else the one project name or alias in its text; else the default project, api. A card whose labels name both projects goes to api, and the log says `items not routed by name`. Without a default project, a card nothing routes starts no run and is logged the same way.
-- A card stays with the project that first ran it.
+```ts
+linear({ teams: ['OPS'] }, { id: 'ops', environment: { LINEAR_API_KEY: 'OPS_LINEAR_API_KEY' } });
+```
 
-The rules are in [Configuration](../reference/configuration.md#routing). They work for any feeder whose items carry labels and text.
+## Options
 
-## When something fails
+| Option                  | Type            | Default   | Allowed values     | What it does                                              |
+| ----------------------- | --------------- | --------- | ------------------ | --------------------------------------------------------- |
+| `teams`                 | list of strings | all teams | 1 to 20 team keys  | The teams the feeder reads. A card is filed in the first. |
+| `label`                 | string          | none      | 1 to 80 characters | Only issues with this label become work items.            |
+| `assigned`              | string          | none      | `me`               | Only issues assigned to EDGAR's user become work items.   |
+| `excludeAssigneeEmails` | list of emails  | none      | up to 50           | Issues assigned to one of them are skipped.               |
 
-| You see                                        | What to do                                                                                      |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `LINEAR_API_KEY is not set (needed by linear)` | Set `LINEAR_API_KEY` in the workspace `.env`.                                                   |
-| `error_linear_unauthenticated`                 | The key is wrong or was revoked. Make a new one.                                                |
-| `error_linear_team_unknown`                    | The mount has no `teams`, or the API key sees no team with that key. Fix `teams`.               |
-| `error_linear_state_unknown`                   | The team has no state with that name. Add the state in Linear, or change the name EDGAR writes. |
-| `error_linear_label_unknown`                   | Linear has no label with that name. Create it in Linear.                                        |
-| `error_linear_rate_limited`                    | Linear limits the key until the time it names. EDGAR retries after it.                          |
+A team key is capital letters and digits, up to 10 characters, such as `ENG`.
+
+## Environment variables
+
+| Variable         | Required | What it is                                        |
+| ---------------- | -------- | ------------------------------------------------- |
+| `LINEAR_API_KEY` | yes      | A Linear API key, at most 200 characters. Secret. |
+
+A mount can rename each variable with its second argument, as in [Extensions](../concepts/extensions.md#mounting).
+
+## Hosts it reaches
+
+| Host             | Why                           |
+| ---------------- | ----------------------------- |
+| `api.linear.app` | Every GraphQL call to Linear. |
+
+Calls go over https only, and the extension never follows a redirect.
+
+## What it writes back
+
+- **Comments.** Every comment EDGAR writes carries a hidden marker, so a lost answer is read back, not posted twice.
+- **The "seen" reaction** on an issue it picked up.
+- **The assignee.** EDGAR assigns a card to its own user when a team member asks it to take it.
+- **Status.** A feeder that sets `statuses` lets team runs move their issues through the team's columns: `working` when triage decides to work, `review` when the pull request is ready, `waiting` while a person is asked, `testing` after the merge, and `done` once the merged fix runs where the project deploys. `done` needs [`[releases]`](../reference/configuration.md#releases). See [`[[feeders]]`](../reference/configuration.md#feeders).
+- A status write reads the issue's state first, then moves it to the team's state with that name. It never moves an issue a person completed or canceled, one already in the target state, or one in a later column of its feeder's `statuses`.
+- **Labels.** A label write sets labels by name.
+- **New cards**, as [Filing cards](#filing-cards) says.
+
+On a mount it also feeds from, `edgard` writes only comments, its "seen" reaction, itself as the assignee, new cards, and the status when the feeder sets `statuses`. It never writes the issue's other labels there. Set `tracker = "linear"` to have the run's other comments posted on the issue too. When that feeder sets no `statuses`, `edgard` logs `team trackers take comments only`.
+
+## Limits
+
+- Each call waits at most 15 seconds, and reads at most 4 MiB of answer.
+- The feeder reads one page of 50 issues per poll.
+- A status or label write needs the state or label to exist in Linear already.
+- A request for work is found by a word list, not by reading intent. A request in other words is not taken.
+- With `assigned: 'me'`, the feeder reads the comments on every issue of its teams and label, to find requests on issues not yet assigned. That costs more requests on a busy workspace. Set `poll_seconds` higher on the feeder if the key nears its limit.
+- A listing of open cards reads at most 50 cards a page.
+
+## Errors
+
+| Code                           | When                                                    | Fix                                                        |
+| ------------------------------ | ------------------------------------------------------- | ---------------------------------------------------------- |
+| `error_linear_unauthenticated` | Linear refused the API key.                             | Set a valid personal API key.                              |
+| `error_linear_denied`          | The key may not run the call.                           | Use a key whose user can see and edit the teams.           |
+| `error_linear_rate_limited`    | Linear limits the key until a time it names.            | Wait. EDGAR retries after it.                              |
+| `error_linear_invalid`         | Linear refused the call as invalid.                     | Check the team keys, label and card exist in Linear.       |
+| `error_linear_unavailable`     | Linear did not answer.                                  | Wait. The poll tries again.                                |
+| `error_linear_redirected`      | Linear answered with a redirect.                        | Check that no proxy redirects calls to Linear.             |
+| `error_linear_fetch_refused`   | EDGAR refused a URL that is not a declared host.        | Report it. This is a bug in the extension.                 |
+| `error_linear_bad_answer`      | Linear's answer could not be read.                      | Report it with the logged cause.                           |
+| `error_linear_unexpected`      | Linear answered with something EDGAR does not classify. | Report it with the logged cause.                           |
+| `error_linear_team_unknown`    | No team to file a card in.                              | Set `teams` to a team key the API key can see.             |
+| `error_linear_state_unknown`   | The team has no state with that name.                   | Add the state in Linear, or change the name in `statuses`. |
+| `error_linear_label_unknown`   | Linear has no label with that name.                     | Create the label in Linear, or fix its name.               |
+| `error_linear_desired_invalid` | A write holds a value Linear cannot take.               | Report it. The step sent a bad value.                      |
 
 Every code is in [Error codes](../reference/errors.md#linear-extension).
 
-## Next
+## Troubleshooting
 
-- [GitHub](github.md), for the forge that opens pull requests.
-- [Slack](slack.md), to ask people questions.
+| You see                                            | What to do                                                                               |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `LINEAR_API_KEY is not set (needed by linear)`     | Set `LINEAR_API_KEY` in the workspace `.env`.                                            |
+| No work items arrive                               | Check `teams`, `label` and `assigned`, and the feeder's `workflow`.                      |
+| A comment asking EDGAR to take a card does nothing | Check the comment mentions EDGAR's user, uses a work word, and comes from a team member. |
+| A card goes to the wrong project                   | Check its labels and text against the project names and aliases in `[routing]`.          |
+| The card's status does not move                    | Check the feeder sets `statuses`, and that the team has a state with each name.          |
+| Filing from chat fails                             | Set `teams`; a card is filed in the first team.                                          |
+
+A worker polls only feeders whose workflow it loads, and it loads `card.to-pr` only with the session variables set.

@@ -133,6 +133,8 @@ const queuedNotice: z.ZodType<QueuedNotice> = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('declined'), card, reason: z.string(), brief, context }),
   z.strictObject({
     kind: z.literal('ended'),
+    // A notice queued before outcomes were kept came only from failed runs.
+    outcome: z.enum(['finished', 'stopped', 'cancelled']).default('stopped'),
     card,
     text: z.string(),
     link: z.string().optional().transform(same),

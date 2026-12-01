@@ -28,7 +28,7 @@ export type RunListItem = {
 };
 
 export type RunListProps = {
-  /** Names the list for screen readers, e.g. "Waiting on you". */
+  /** Names the list for screen readers, e.g. "Waiting". */
   label: string;
   items: readonly RunListItem[];
   selectedKey?: string | undefined;

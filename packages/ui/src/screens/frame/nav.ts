@@ -57,7 +57,7 @@ export const HREF = {
 } as const;
 
 export type NavCounts = {
-  /** Things waiting on you; 0 hides the Home count. */
+  /** Runs waiting on a person; 0 hides the Home count. */
   readonly waiting: number;
   /** Extensions that need attention; 0 hides the Integrations count. */
   readonly attention?: number | undefined;
@@ -92,7 +92,7 @@ export const navGroups = ({
           icon: Home01Icon,
           count:
             waiting > 0
-              ? { value: waiting, meaning: 'waiting on you', shown: `${waiting} wait on you` }
+              ? { value: waiting, meaning: 'waiting', shown: `${waiting} waiting` }
               : undefined,
         },
         {

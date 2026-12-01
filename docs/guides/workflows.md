@@ -1,0 +1,168 @@
+# Workflows
+
+The `workflows` extension holds the workflows that take a card to a pull request with agent sessions. It is built into `edgard`, so you do not mount it.
+
+## What it does
+
+A worker that runs agent sessions registers six workflows from this package. Each line links to where [Workflows](../concepts/workflows.md) explains its stages and steps.
+
+- [`card.to-pr`](../concepts/workflows.md#the-cardto-pr-workflow) takes a card to a ready pull request that a person merges.
+- [`card.revise`](../concepts/workflows.md#the-workflows-that-exist) changes EDGAR's open pull request as a team member's comment asks, pushes, and replies.
+- [`card.answer`](../concepts/workflows.md#the-workflows-that-exist) answers a question asked of EDGAR on a card, a pull request or in chat, and names its sources.
+- [`pr.review`](../concepts/workflows.md#the-prreview-workflow) reviews a pull request a person opened, and applies only the findings its author approves.
+- [`document.write`](../concepts/workflows.md#the-workflows-that-exist) writes one text in a project, for an extension route that calls `write`, as [Screens and routes](../concepts/extensions.md#screens-and-routes) says.
+- [`window.investigate`](../concepts/workflows.md#the-workflows-that-exist) reads a window of logs and open incidents, and files what it finds as cards.
+
+### Agents each workflow runs
+
+Each agent is an `agents/<name>/AGENT.md` in the workspace. `edgar init` writes them all. A project's [`[stages]`](../reference/configuration.md#stages) can give a step another agent.
+
+| Workflow             | Agents                                                                                              |
+| -------------------- | --------------------------------------------------------------------------------------------------- |
+| `card.to-pr`         | `triage`, `analyst`, `planner`, `implementer`, `reviewer`, `bouncer`, `fixer`, `verifier`, `merger` |
+| `card.revise`        | `reviser`                                                                                           |
+| `card.answer`        | `answerer`                                                                                          |
+| `pr.review`          | `reviewer`, `bouncer`, `fixer`                                                                      |
+| `document.write`     | `writer`, or a variant the route names, such as `writer-opus`                                       |
+| `window.investigate` | `investigator`                                                                                      |
+
+The `analyst` runs only when the project sets `analyze = true` under [`[project]`](../reference/configuration.md#project). The `merger` runs only when a ready pull request no longer merges into its base.
+
+### How a run starts
+
+- A feeder picks `card.to-pr` or `pr.review` with its `workflow` key in the project file. Each item it reads starts one run of that workflow. See [`[[feeders]]`](../reference/configuration.md#feeders).
+- A team member's comment on the pull request or card of a run that waits for its merge starts `card.revise`. An outside author never starts it.
+- Any other comment that names one of the feeder's `mentions`, such as `@edgar`, starts `card.answer`. So does a question in chat.
+- Each window of an [`[[investigate]]`](../reference/configuration.md#investigate) entry starts one `window.investigate` run.
+- An extension route starts `document.write`.
+
+## Before you start
+
+- A worker with agent sessions. Set the six session variables of `edgard`, as [Environment](../reference/environment.md#edgard) says. A worker without them loads none of these workflows. It says so at start: a `feeders not polled` warning names each feeder it skips, and an `investigate entries not run` warning names each `[[investigate]]` entry.
+- A mounted coding-agent runtime, such as [Claude Code](claude-code.md), [Claude Agent SDK](claude-sdk.md) or [Codex](codex.md).
+- An `agents/<name>/AGENT.md` in the workspace for each agent these workflows run. `edgar init` writes them all. See [Agents and skills](../reference/configuration.md#agentsnameagentmd).
+- A mounted forge, such as [GitHub](github.md), for `card.to-pr`, `card.revise` and `pr.review`.
+- For `window.investigate`, a mount with a `logs` slot and a tracker that can file cards and list them by label, such as [Linear](linear.md).
+
+## Set it up
+
+1. Mount a runtime, a forge and a feeder in `edgar.config.ts`:
+
+   ```ts
+   import { defineConfig } from '@edgar/core';
+   import { claudeCode } from '@edgar/extension-claude-code';
+   import { github } from '@edgar/extension-github';
+
+   export default defineConfig({
+     extensions: [github({ repos: ['acme/api'] }), claudeCode()],
+   });
+   ```
+
+2. Name the workflow in a feeder of the project file, `projects/<name>/edgar.toml`:
+
+   ```toml
+   [[feeders]]
+   mount = "github"
+   workflow = "card.to-pr"
+   tracker = "github"
+   ```
+
+3. To investigate logs, add an `[[investigate]]` entry to the same file:
+
+   ```toml
+   [[investigate]]
+   source = "logs"
+   tracker = "linear"
+   every_minutes = 15
+   ```
+
+4. Run `edgar doctor <workspace>`, then start `edgard work`.
+
+`card.revise` and `card.answer` need no feeder of their own, as [How a run starts](#how-a-run-starts) says.
+
+## Options
+
+None. The extension is not mounted, so it takes no options. Only `card.to-pr` takes knobs, under [`[workflows."card.to-pr"]`](../reference/configuration.md#workflowscardto-pr) in `edgar.toml` or a project file. Its loops and pace follow [`[limits]`](../reference/configuration.md#limits), and each agent step follows [`[stages]`](../reference/configuration.md#stages). [`[approvals]`](../reference/configuration.md#approvals), [`[releases]`](../reference/configuration.md#releases) and [`[[investigate]]`](../reference/configuration.md#investigate) shape the runs too.
+
+A worker with agent sessions does not start when a `[workflows]` table names an unknown knob, a value out of range, or another workflow: it gives `error_workflow_knob_invalid`. A run reads its knobs and stage settings once, at its first step, and keeps them.
+
+## Environment variables
+
+None of its own. The workflows run only on a worker that has the session variables of `edgard`. See [Environment](../reference/environment.md#edgard).
+
+## Hosts it reaches
+
+None. Each workflow reaches the outside only through the mounts it uses: the forge, the tracker, the notifier, the log source and the runtime.
+
+## What it writes back
+
+- On the card: the "seen" reaction, comments, questions, EDGAR's own `edgar:` labels, and the status moves a feeder's `statuses` asks for.
+- On the forge: a branch, commits and a draft pull request, which it marks ready for review. It never merges.
+- On a person's pull request, from `pr.review`: one review with notes and suggestions, replies in its threads, and one commit of the fixes its author approved.
+- On the tracker, from `window.investigate`: new cards with the `incident` label, or comments on the open ones.
+- To the notifier: notices for people, such as questions and ready pull requests.
+
+## Limits
+
+- The loops of `card.to-pr` stop at the `[limits]` it reads: `max_attempts` for verify, `review_passes` for review and `max_repairs` for CI. A loop that reaches its limit, or stops making progress, waits for a person.
+- `pr.review` checks out only a team member's pull request. A review by comments only, with no checkout, is not yet built.
+- Workflows are TypeScript code. There is no workflow file format.
+
+[Workflows](../concepts/workflows.md) gives each workflow's waits and caps.
+
+## Errors
+
+| Code                               | When                                                                    | Fix                                                          |
+| ---------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `error_plan_invalid`               | The planner's plan does not match its schema.                           | The planner replies with one plan object.                    |
+| `error_plan_drifted`               | The project added a protected path or an approval after the plan froze. | Start a new run from the card.                               |
+| `error_flow_declined`              | EDGAR declined the card.                                                | Nothing; a changed card starts a new run.                    |
+| `error_plan_rejected`              | The plan turned out wrong twice.                                        | Say more about the change on the card, then start a new run. |
+| `error_flow_read_only`             | The card's author is outside the team.                                  | A team member opens the card again.                          |
+| `error_window_source_unknown`      | No log source is mounted under the entry's `source`.                    | Mount it, or fix `source` in `[[investigate]]`.              |
+| `error_flow_answer_invalid`        | An agent's answer does not match its shape.                             | The agent replies with one JSON object of the shape.         |
+| `error_flow_state_invalid`         | A step's stored state does not match its shape.                         | Report the run; the workflow changed under it.               |
+| `error_base_unproven`              | A bug's new test does not fail on the base commit.                      | Write a test that fails before the fix.                      |
+| `error_base_test_missing`          | A bug card has no test that shows the bug.                              | Add such a test and name its command.                        |
+| `error_verify_failed`              | A check did not pass.                                                   | Fix the change so every check passes.                        |
+| `error_work_unfinished`            | The implementer left part of the plan undone.                           | Finish it, or replan.                                        |
+| `error_check_command_missing`      | A check's program is missing or cannot run.                             | Install the program, or fix the check's command.             |
+| `error_flow_stopped`               | A person answered stop.                                                 | Start a new run when the card should be worked.              |
+| `error_paths_unrecorded`           | The change holds paths not recorded before the checks ran.              | Start a new run.                                             |
+| `error_scan_refused`               | The credential scan refused the push.                                   | Remove the credential from the change.                       |
+| `error_protected_path`             | The change touches a protected path.                                    | A person answers the question, or makes the change by hand.  |
+| `error_forge_unknown`              | No forge is mounted under the project's mount id.                       | Mount one, or fix the project file.                          |
+| `error_forge_review_unsupported`   | The forge cannot post a review.                                         | Mount a forge that posts reviews.                            |
+| `error_base_missing`               | The project's default branch does not exist.                            | Name a branch that exists.                                   |
+| `error_ci_pending`                 | CI still runs.                                                          | Wait; the run looks again.                                   |
+| `error_pulls_limited`              | The pull request pace ran out the run's time.                           | Raise `prs_per_hour` or `prs_per_day`, or retry later.       |
+| `error_ci_stopped`                 | CI stopped the pull request.                                            | Fix the failing checks, then start a new run.                |
+| `error_catch_up_stopped`           | A person answered stop when the pull request could not catch up.        | Resolve the conflicts by hand, or close the pull request.    |
+| `error_pull_closed`                | The pull request was closed without a merge.                            | Reopen the card to try again.                                |
+| `error_pull_unreviewable`          | A pull request conflicts with its base or changes no file.              | Merge its base into it; an edit then starts a new review.    |
+| `error_pull_repository_mismatch`   | The pull request is not in the project's repository.                    | Give each repository of the mount its own project.           |
+| `error_pull_fork`                  | The pull request comes from a fork.                                     | Open it from a branch of the repository.                     |
+| `error_pull_author_mismatch`       | The forge names another author than the work item.                      | Nothing; the next version starts a new review.               |
+| `error_pull_base_not_default`      | The pull request goes into another branch than the default.             | Review it by hand.                                           |
+| `error_pull_head_protected`        | The pull request comes from a protected branch.                         | Open it from a branch of its own.                            |
+| `error_pull_head_unchecked`        | The forge cannot tell whether the head branch is protected.             | Mount a forge that reads branch protection.                  |
+| `error_pull_default_branch`        | The pull request comes from the default branch.                         | Open it from a branch of its own.                            |
+| `error_evidence_invalid`           | An evidence provider broke its contract.                                | Update that extension; it is a bug there.                    |
+| `error_stage_required`             | A project turns off a stage every run needs.                            | Remove `enabled = false` from that stage.                    |
+| `error_stage_needs`                | A project runs a stage but turns off one it needs.                      | Turn both off, or turn the needed one on.                    |
+| `error_stage_approval_unsupported` | A project asks for approval before a stage that cannot wait.            | Remove `approval` from that stage.                           |
+| `error_stage_agent_unknown`        | A stage names an agent with no `AGENT.md`.                              | Add the agent, or fix its name.                              |
+| `error_workflow_knob_invalid`      | A `[workflows]` table sets an unknown knob or a value out of range.     | Remove the knob, or set it in range.                         |
+
+Every code is in [Error codes](../reference/errors.md#workflows-extension).
+
+## Troubleshooting
+
+| You see                                                    | What to do                                                                                                            |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `feeders not polled` when `edgard work` starts             | The worker has no session variables. Set all six, or none, as [Environment](../reference/environment.md#edgard) says. |
+| `investigate entries not run` when `edgard work` starts    | The same: the worker has no agent sessions.                                                                           |
+| `investigate entries not filed` when `edgard work` starts  | The entry's tracker cannot file and list cards. Name a tracker that can, such as `linear`.                            |
+| A run waits and its card has the `edgar:needs-human` label | It asked a person. Answer on the card, in chat or on the run's page.                                                  |
+| A run ends Declined                                        | Triage or the planner declined the card. The card says why. Edit the card to run it again.                            |
+| A comment on EDGAR's pull request starts nothing           | An outside author never starts `card.revise`. Only a team member's comment does, and EDGAR's own comments never act.  |

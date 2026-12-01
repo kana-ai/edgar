@@ -99,6 +99,7 @@ describe('notices for the person who started a run', () => {
         key: `${run}:requester-ended`,
         payload: {
           kind: 'ended',
+          outcome: 'finished',
           card: { title: 'Fix the login page' },
           text: 'It finished. Its page shows what it did.',
           link: 'Open run',
@@ -179,12 +180,14 @@ describe('notices for the person who started a run', () => {
     expect((await personalRows(theirs)).map((row) => row.payload)).toEqual([
       {
         kind: 'ended',
+        outcome: 'cancelled',
         card: { title: 'Fix the login page' },
         text: 'ed cancelled it.',
         link: 'Open run',
       },
       {
         kind: 'ended',
+        outcome: 'cancelled',
         card: { title: 'Fix the login page' },
         text: 'ed cancelled it.',
         link: 'Open run',

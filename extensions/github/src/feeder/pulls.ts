@@ -17,6 +17,7 @@ import { z } from 'zod';
 import { badAnswer, type Call } from '../client/mapping';
 import { parsedRest } from '../client/rest';
 import { credentialOf } from '../client/token';
+import { reviewRequestMarker } from '../forge/comments';
 import { Pull } from '../forge/pulls';
 import {
   maximumRepositories,
@@ -169,7 +170,17 @@ function asksForReview(comment: Comment, viewer: Viewer): boolean {
 }
 
 /**
- * Reads one page of a repository's comments since its sweep stands: with mentions on, it keeps the newest mention asking EDGAR for a review on each pull request, and it hands on every other comment on a pull request, and each reply in a line comment's thread read since the same time, so a person's reply reaches the review that waits on it; a first sweep starts at the overlap before now, so a new mount acts on no old comment.
+ * Whether a comment is EDGAR's own request for its review, posted when a card asks: the token's account wrote it and it carries the review-request marker.
+ * @param comment The comment.
+ * @param viewer The token's account.
+ * @returns True when it is.
+ */
+function ownRequest(comment: Comment, viewer: Viewer): boolean {
+  return comment.user?.id === viewer.id && comment.body?.includes(reviewRequestMarker) === true;
+}
+
+/**
+ * Reads one page of a repository's comments since its sweep stands: it keeps the newest comment asking EDGAR for a review on each pull request, EDGAR's own request from a card always and a person's mention with mentions on, and it hands on every other comment on a pull request, and each reply in a line comment's thread read since the same time, so a person's reply reaches the review that waits on it; a first sweep starts at the overlap before now, so a new mount acts on no old comment.
  * @param context The token, the fetcher and the mount's options.
  * @param repository The repository.
  * @param saved The repository's sweep, if one was kept.
@@ -200,8 +211,8 @@ async function sweepComments(
   if (!replies.ok) return replies;
   const mentioning = (comment: Comment) =>
     viewer !== undefined &&
-    context.options.review_mentions === true &&
-    asksForReview(comment, viewer);
+    (ownRequest(comment, viewer) ||
+      (context.options.review_mentions === true && asksForReview(comment, viewer)));
   const onPulls = read.value.comments.flatMap((comment) => {
     const number = pullNumberOf(comment);
     return number === undefined ? [] : [{ number, comment }];

@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { ok, type Notifier } from '@edgar/core';
 import { createDatabase, DatabaseURL, defaultSessionLimits, type JsonValue } from '@edgar/database';
 import { settlementOf } from '../../src/delivery/drain';
-import { deliverNotice, notifierSubscriber } from '../../src/delivery/notify';
+import { deliverNotice, notifierSubscriber, queuedOf } from '../../src/delivery/notify';
 import type { OutboxMessage } from '../../src/delivery/outbox';
 
 const database = createDatabase({
@@ -91,5 +91,21 @@ describe('deliverNotice', () => {
     });
     expect(settlementOf(outcome, 1, 10)).toBe('dead');
     expect(posted).toEqual([]);
+  });
+});
+
+describe('queuedOf', () => {
+  test('reads an ended notice queued before endings kept their outcome as a stopped run, the only kind that queued one', () => {
+    const queued = queuedOf(
+      messageOf({ kind: 'ended', card: { title: 'Fix the build' }, text: 'I stopped.' }, 1),
+    );
+    expect(queued).toEqual(
+      ok({
+        kind: 'ended',
+        outcome: 'stopped',
+        card: { id: undefined, url: undefined, title: 'Fix the build', source: undefined },
+        text: 'I stopped.',
+      }),
+    );
   });
 });
