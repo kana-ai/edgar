@@ -5,17 +5,17 @@ export const errors = {
   error_docker_unavailable: {
     kind: 'unavailable',
     description: 'The Docker log proxy at #{socket} did not answer #{operation}.',
-    fix: 'Run edgar system install to create the read-only Docker log proxy, then check that #{socket} exists.',
+    fix: 'Start the read-only Docker log proxy that the docker guide describes, and check that #{socket} exists.',
   },
   error_docker_socket_denied: {
     kind: 'denied',
     description: 'Edgar may not open the Docker log proxy at #{socket} for #{operation}.',
-    fix: 'Run edgar system install again so the user that runs Edgar can open #{socket}.',
+    fix: 'Let the user that runs Edgar open #{socket}, such as through the group of the proxy socket.',
   },
   error_docker_denied: {
     kind: 'denied',
     description: 'The Docker log proxy at #{socket} refused #{operation}.',
-    fix: 'Make the proxy allow GET on /containers/json and /containers/{id}/logs; run edgar system install again.',
+    fix: 'Make the proxy allow GET on /containers/json and /containers/{id}/logs.',
   },
   error_docker_invalid: {
     kind: 'invalid',
