@@ -119,12 +119,11 @@ const seeAllOf = (
 
 const groupsOf = (
   data: HomeData,
-  viewer: boolean,
   { onSeeAll, onOpenRuns }: Pick<HomeScreenProps, 'onSeeAll' | 'onOpenRuns'>,
 ): readonly RunGroup[] => [
   {
     id: 'waiting',
-    label: viewer ? 'Waiting on an operator' : 'Waiting on you',
+    label: 'Waiting',
     items: data.waiting,
     count: data.counts?.waiting,
     startsOpen: true,
@@ -212,7 +211,7 @@ const HomeBody = (props: HomeScreenProps) => {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-6">
       <RunGroups
-        groups={groupsOf(data, props.viewer === true, props)}
+        groups={groupsOf(data, props)}
         selectedKey={props.selectedKey}
         onSelect={props.onSelect}
       />

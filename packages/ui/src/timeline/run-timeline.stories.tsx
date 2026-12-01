@@ -137,7 +137,7 @@ const WAITING_RUN: readonly TimelineStage[] = [
     label: 'Review',
     state: 'waiting',
     span: { start: m(22), end: m(38) },
-    tag: { text: 'waiting on you', tone: 'wait' },
+    tag: { text: 'Waiting', tone: 'wait' },
     steps: [
       {
         id: 'review-3',
