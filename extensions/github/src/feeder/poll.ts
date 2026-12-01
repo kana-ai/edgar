@@ -19,7 +19,7 @@ import {
 } from '@edgar/core';
 import { z } from 'zod';
 import { badAnswer, type Call } from '../client/mapping';
-import { graphql, rest } from '../client/rest';
+import { graphql, parsedRest, rest } from '../client/rest';
 import { accountPath, credentialOf, type GithubVariables } from '../client/token';
 import { readReviews } from './reviews';
 
@@ -404,17 +404,16 @@ export async function readComments(
   if (since !== null) query.set('since', since);
   const token = credentialOf(context);
   const path = `/repos/${repository}/issues/comments?${query.toString()}`;
-  const answer = await rest(
+  const page = await parsedRest(
     { ...call, method: 'GET', fetch: context.fetch, token, path, etag: null },
+    Comments,
     signal,
   );
-  if (!answer.ok) return answer;
-  const page = Comments.safeParse(answer.value.body);
-  if (!page.success) return err(badAnswer(call, page.error.issues));
-  const comments = page.data;
-  const stamps = page.data.map((comment) => Date.parse(comment.updated_at));
-  const last = page.data.at(-1)?.updated_at;
-  if (page.data.length === commentPageSize && last !== undefined) {
+  if (!page.ok) return page;
+  const comments = page.value;
+  const stamps = comments.map((comment) => Date.parse(comment.updated_at));
+  const last = comments.at(-1)?.updated_at;
+  if (comments.length === commentPageSize && last !== undefined) {
     const stuck = Date.parse(last) === Date.parse(since ?? '');
     const next = stuck ? new Date(Date.parse(last) + 1000).toISOString() : last;
     return ok({ comments, since: next, done: false });
@@ -583,14 +582,16 @@ async function readCard(
   const call: Call = { operation: 'issues.get', target: repo, read: true };
   const path = `/repos/${repo}/issues/${parts[2] ?? ''}`;
   const token = credentialOf(context);
-  const answer = await rest({ ...call, method: 'GET', fetch: context.fetch, token, path }, signal);
-  if (!answer.ok) return answer.error.code === 'error_github_not_found' ? ok(undefined) : answer;
-  const issue = Issue.safeParse(answer.value.body);
-  if (!issue.success) return err(badAnswer(call, issue.error.issues));
-  if (issue.data.pull_request !== undefined) return ok(undefined);
-  const viewer = (issue.data.assignees ?? []).length > 0 ? await viewerOf(signal) : undefined;
+  const issue = await parsedRest(
+    { ...call, method: 'GET', fetch: context.fetch, token, path },
+    Issue,
+    signal,
+  );
+  if (!issue.ok) return issue.error.code === 'error_github_not_found' ? ok(undefined) : issue;
+  if (issue.value.pull_request !== undefined) return ok(undefined);
+  const viewer = (issue.value.assignees ?? []).length > 0 ? await viewerOf(signal) : undefined;
   if (viewer !== undefined && !viewer.ok) return viewer;
-  const items = await itemsOf(context, repo, [issue.data], viewer?.value.id, signal);
+  const items = await itemsOf(context, repo, [issue.value], viewer?.value.id, signal);
   return items.ok ? ok(items.value[0]) : items;
 }
 
@@ -622,14 +623,13 @@ export function viewerReader(
     const token = credentialOf(context);
     const path = await accountPath(token);
     if (!path.ok) return path;
-    const answer = await rest(
+    const read = await parsedRest(
       { ...call, method: 'GET', fetch: context.fetch, token, path: path.value },
+      Viewer,
       signal,
     );
-    if (!answer.ok) return answer;
-    const parsed = Viewer.safeParse(answer.value.body);
-    if (!parsed.success) return err(badAnswer(call, parsed.error.issues));
-    viewer = parsed.data;
+    if (!read.ok) return read;
+    viewer = read.value;
     return ok(viewer);
   };
 }

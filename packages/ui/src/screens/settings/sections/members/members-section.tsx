@@ -4,7 +4,7 @@ import { Icon, Search01Icon, UserAdd01Icon } from '#ui/icon/index';
 import { Tab, TabList, Tabs, usePaged } from '#ui/navigation/index';
 import { FilterChip, PickOne } from '#ui/picker/index';
 import { countRole, matchMembers } from '#ui/screens/settings/settings-logic';
-import { type Editing, Mono, PageTitle } from '#ui/screens/settings/sections/settings-rows';
+import { type Editing, PageTitle } from '#ui/screens/settings/sections/settings-rows';
 import type { Invite, Member, Role } from '#ui/screens/settings/types';
 import { type MembersHandlers, ROLE_LABEL } from './member-cells';
 import { type Entry, MembersTable } from './members-table';
@@ -13,7 +13,9 @@ export type MembersSectionProps = MembersHandlers & {
   members: readonly Member[];
   invites: readonly Invite[];
   editing: Editing;
-  /** Below about 700px the Added by column hides first. */
+  /** The workspace's name; left out when unknown. */
+  workspace?: string | undefined;
+  /** Below about 700px the Last active and Added by columns hide. */
   narrow: boolean;
 };
 
@@ -69,7 +71,7 @@ const RoleFilter = ({ role, onRole }: RoleFilterProps) => {
  * @returns The Members page.
  */
 export const MembersSection = (props: MembersSectionProps) => {
-  const { members, invites, editing, narrow } = props;
+  const { members, invites, editing, workspace, narrow } = props;
   const [tab, setTab] = useState<Shown>('members');
   const [query, setQuery] = useState('');
   const [role, setRole] = useState<Role | undefined>(undefined);
@@ -87,8 +89,8 @@ export const MembersSection = (props: MembersSectionProps) => {
   return (
     <>
       <PageTitle title="Members and roles" editing={editing}>
-        Roles come from the <Mono>[access]</Mono> grants in <Mono>edgar.toml</Mono>. A change is
-        saved there, and edgard uses it after a restart.
+        Who can use EDGAR{workspace === undefined ? '' : ` in ${workspace}`}, and what each one can
+        do. Members&apos; runs, keys and preferences stay theirs.
       </PageTitle>
       <Tabs
         value={tab}
@@ -106,8 +108,8 @@ export const MembersSection = (props: MembersSectionProps) => {
           </Tab>
         </TabList>
       </Tabs>
-      <div className="mt-3 mb-2 flex items-center gap-2">
-        <label className="flex h-7.5 w-55 items-center gap-1.5 rounded-control bg-panel ps-2 pe-1.5 inset-ring-[0.5px] inset-ring-faint focus-within:inset-ring-1 focus-within:inset-ring-focus focus-within:ring-3 focus-within:ring-focus/18">
+      <div className="mt-3 mb-2 flex flex-wrap items-center gap-2">
+        <label className="flex h-7.5 w-55 max-w-full min-w-0 items-center gap-1.5 rounded-control bg-panel ps-2 pe-1.5 inset-ring-[0.5px] inset-ring-faint focus-within:inset-ring-1 focus-within:inset-ring-focus focus-within:ring-3 focus-within:ring-focus/18">
           <Icon icon={Search01Icon} size={14} className="text-faint" />
           <input
             aria-label={search}

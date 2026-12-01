@@ -277,7 +277,7 @@ function feederMounts(projects: readonly Project[]): {
 /**
  * Builds the feeders the projects read from and the trackers they write back to; every mount a feeder reads gets its tracker for comments and the seen reaction on the run's own item, so a question or a reply lands where the person can answer, and the card's status when its feeder sets `statuses`; a tracker that is also some feeder's mount, and that no feeder lets Edgar move, is a team tracker, listed as refused, whose status and labels Edgar never writes; "none" writes nowhere. A repository whose forge mount cannot be picked fails the sources, so a second forge never breaks runs only once they start.
  * Every mount with a notifier posts every notice, each from its own outbox row; only the first one, in mount order, posts a question's updates, into the thread its question's post opened.
- * shortcut: one channel per workspace, the first mount that offers one, heard only when SLACK_APP_TOKEN is set, like the notifier; route replies by mount when a workspace mounts two.
+ * shortcut: one channel per workspace, the first mount that offers one, a mount whose settings leave listening off offering none; route replies by mount when a workspace mounts two.
  * @param mounts The mounted extensions.
  * @param context The host context the capabilities are built with.
  * @param projects The workspace's projects.
@@ -335,7 +335,7 @@ export function sourcesOf(
 }
 
 /**
- * Builds the notifier of every mount that has one, by mount id in mount order, and the channel of the first mount that offers one, heard only when SLACK_APP_TOKEN is set.
+ * Builds the notifier of every mount that has one, by mount id in mount order, and the channel of the first mount that offers one; a mount whose settings leave listening off offers none.
  * @param mounts The mounts.
  * @param context What a mount is built from.
  * @returns The notifiers, the channel, and the problems of the ones that failed to build.
@@ -344,12 +344,11 @@ function noticesOf(mounts: readonly ExtensionMount[], context: MountContext) {
   const notifiers = new Map<string, Notifier>();
   const problems: Problem[] = [];
   let channel: Channel | undefined;
-  const listens = (context.environment['SLACK_APP_TOKEN'] ?? '') !== '';
   for (const mount of mounts) {
     const posts = mount.notifier?.(context);
     if (posts?.ok === true) notifiers.set(mount.mountId, posts.value);
     if (posts?.ok === false) problems.push(posts.error);
-    const hears = channel === undefined && listens ? mount.channel?.(context) : undefined;
+    const hears = channel === undefined ? mount.channel?.(context) : undefined;
     if (hears?.ok === true) channel = hears.value;
     if (hears?.ok === false) problems.push(hears.error);
   }

@@ -1,10 +1,10 @@
 import { WorkspaceName, WorkspaceTitle } from '@edgar/configuration/names';
 import type { Client, Outcome, OutputOf, Refusal } from '@edgar/contracts';
-import type { CodeProblem } from '@edgar/ui/field';
 import type {
   BudgetsData,
   ChangeState,
   DoctorCheck,
+  FilesData,
   Invite,
   Member,
   ModelKey,
@@ -17,7 +17,6 @@ import type {
   SaveMark,
   SettingsConflict,
   SettingsData,
-  SettingsFile,
   SignInData,
   SignInMethod,
   WorkspaceKey,
@@ -442,33 +441,17 @@ export function settingProblemOf(key: string, value: string, content: string): s
 }
 
 /**
- * Lists the two configuration files the Files page shows: edgar.toml to edit, and edgar.config.ts to read, or a plain line when the root holds none.
- * shortcut: edgar.config.ts shows as plain text, since the code editor knows no TypeScript; colour it when the editor learns it.
+ * Lists what the Files page shows: edgar.config.ts and edgar.toml as the root holds them, each left out when it holds none, and the declared variables by name.
  * @param settings The settings route's answer.
- * @returns The files, edgar.toml first.
+ * @returns The files.
  */
-function filesOf(settings: OutputOf<'settings'>): readonly SettingsFile[] {
-  const [toml, code] = ['edgar.toml', 'edgar.config.ts'].map((name) =>
-    settings.files.find((entry) => entry.file === name),
-  );
-  const name = 'edgar.config.ts';
-  return [
-    { name: 'edgar.toml', language: 'toml', saved: toml?.content ?? '' },
-    code === undefined
-      ? {
-          name,
-          language: 'plain',
-          saved: '',
-          absent: true,
-          note: `${name} is not in the workspace root.`,
-        }
-      : {
-          name,
-          language: 'plain',
-          saved: code.content,
-          note: `${name} is code, so it is changed on the server, then edgard restarts.`,
-        },
-  ];
+function filesOf(settings: OutputOf<'settings'>): FilesData {
+  const textOf = (name: string) => settings.files.find((entry) => entry.file === name)?.content;
+  return {
+    config: textOf('edgar.config.ts'),
+    toml: textOf('edgar.toml'),
+    variables: settings.variables,
+  };
 }
 
 /**
@@ -517,7 +500,6 @@ export function settingsOf(
     invites: invitesOf(members, grants),
     pause: {},
     files: filesOf(settings),
-    filesWritten: file === undefined ? '' : `sha256 ${file.sha256.slice(0, 12)}`,
   };
 }
 
@@ -747,6 +729,7 @@ function keysOnly(
   const nothing: OutputOf<'settings'> = {
     deployment: { release: '' },
     files: [],
+    variables: [],
     report: { ok: true, checks: [] },
   };
   const value = {
@@ -860,37 +843,6 @@ export async function loadSettings(
     saved: file === undefined ? undefined : { content: file.content, sha256: file.sha256 },
     pages: adminPages,
   };
-}
-
-/**
- * Finds the first line a draft changes, where a problem the check found is shown.
- * shortcut: the check names the key, not the line, so the problem sits on the first changed line; carry line numbers in the wire report when it does.
- * @param saved The text on disk.
- * @param draft The text being edited.
- * @returns The 1-based line, or 1 when nothing differs.
- */
-export function firstChangedLine(saved: string, draft: string): number {
-  const [before, after] = [saved.split('\n'), draft.split('\n')];
-  const index = after.findIndex((line, at) => line !== before[at]);
-  return index === -1 ? 1 : index + 1;
-}
-
-/**
- * Turns a preview into the problem the editor underlines.
- * @param saved The text on disk.
- * @param draft The text being edited.
- * @param preview The preview's answer.
- * @returns The first failing check or the refusal on the first changed line, or undefined when the draft passes.
- */
-export function problemOf(
-  saved: string,
-  draft: string,
-  preview: Outcome<OutputOf<'settingsPreview'>>,
-): CodeProblem | undefined {
-  const line = firstChangedLine(saved, draft);
-  if (!preview.ok) return { line, message: sentenceOf(preview.error) };
-  const failing = preview.value.report.checks.find((check) => check.status === 'fail');
-  return failing === undefined ? undefined : { line, message: failing.detail };
 }
 
 const stepLabels = [

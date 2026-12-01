@@ -6,6 +6,8 @@ import {
   type ScreenNav,
   Skeleton,
 } from '#ui/screens/frame/index';
+import { cn } from '#ui/styling/index';
+import { SIDE_PANEL } from '#ui/surfaces/index';
 
 /** The frame around the loading question: navigation and the signed-in person. */
 export type AnswerSkeletonProps = {
@@ -28,10 +30,7 @@ export const AnswerSkeleton = ({ nav, waitingCount, accountName }: AnswerSkeleto
     accountName={accountName}
     nav={nav}
     detail={
-      <aside
-        aria-hidden="true"
-        className="flex w-92 shrink-0 flex-col gap-4 rounded-card bg-panel p-4 inset-ring inset-ring-line"
-      >
+      <aside aria-hidden="true" className={cn(SIDE_PANEL, 'gap-4 p-4 @max-xl:hidden')}>
         <Skeleton width={200} />
         <Skeleton width={280} />
         <Skeleton width={240} />

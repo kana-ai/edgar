@@ -44,7 +44,8 @@ export type RunScreenProps = {
   onResume: () => void;
   onShare: () => void;
   onCancel: () => void;
-  onMore: () => void;
+  /** Opens the panel that lists every run of this ticket. */
+  onHistory: () => void;
   onStepAction: (id: string) => void;
   /** Told when a stage or step is opened, so its model requests can load. */
   onSelectStep?: ((id: string) => void) | undefined;

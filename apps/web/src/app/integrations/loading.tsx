@@ -6,11 +6,6 @@ import { IntegrationsView } from '#web/components/screens/integrations';
  */
 export default function Loading() {
   return (
-    <IntegrationsView
-      integrations={{ state: 'loading' }}
-      choices={[]}
-      canManage={false}
-      waitingCount={0}
-    />
+    <IntegrationsView integrations={{ state: 'loading' }} choices={[]} canManage waitingCount={0} />
   );
 }

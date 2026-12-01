@@ -1,4 +1,5 @@
 export { resolveMember, type ResolvedMember } from './request/member';
+export { markSeen } from './request/seen';
 export { resolveScope, withAccess, type AccessDependencies } from './request/handler';
 export {
   authorize,

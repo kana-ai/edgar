@@ -72,8 +72,8 @@ describe('integrationsOf', () => {
     expect(integrationsOf(extensions).extensions).toEqual([
       {
         id: 'work',
-        name: 'linear',
-        sub: 'tracker, feeder · mount work',
+        name: 'linear · work',
+        sub: 'tracker, feeder',
         logo: 'linear',
         kind: 'tracker',
         health: { kind: 'healthy' },
@@ -83,7 +83,7 @@ describe('integrationsOf', () => {
       {
         id: 'codex',
         name: 'codex',
-        sub: 'runtime · mount codex',
+        sub: 'runtime',
         logo: 'openai',
         kind: 'modelKey',
         health: {
@@ -98,8 +98,8 @@ describe('integrationsOf', () => {
       },
       {
         id: 'sign-in',
-        name: 'google-iap',
-        sub: 'authentication · mount sign-in',
+        name: 'google-iap · sign-in',
+        sub: 'authentication',
         logo: 'inbox',
         kind: 'signIn',
         health: {
@@ -112,6 +112,22 @@ describe('integrationsOf', () => {
         lastSignal: 'Version 0.3.0',
         end: { kind: 'none' },
       },
+    ]);
+  });
+
+  test('puts a notifier with the channels and a secret store under Other, never with the channels', () => {
+    const mount = extensions.mounts[0];
+    if (mount === undefined) throw new Error('the fixture has a first mount');
+    const rows = integrationsOf({
+      mounts: [
+        { ...mount, mountId: 'email', name: 'email', capabilities: ['notifier'] },
+        { ...mount, mountId: 'vault', name: 'vault', capabilities: ['secrets'] },
+      ],
+      count: 2,
+    }).extensions;
+    expect(rows.map((row) => [row.name, row.kind])).toEqual([
+      ['email', 'channel'],
+      ['vault', 'other'],
     ]);
   });
 

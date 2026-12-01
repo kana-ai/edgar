@@ -30,7 +30,7 @@ export const IntegrationsHeader = ({
     end={
       <>
         {meta === '' ? null : (
-          <span className="me-1.5 text-meta whitespace-nowrap text-muted">
+          <span className="me-1.5 text-meta whitespace-nowrap text-muted max-md:hidden">
             <CodeText text={meta} />
           </span>
         )}

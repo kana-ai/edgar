@@ -67,7 +67,7 @@ export const BudgetRow = ({ budget: b, canChange, runCount, onOpenRun }: BudgetR
           <span>Limits are set in edgar.toml</span>
         )}
       </div>
-      <div className="grid grid-cols-3 gap-x-8">
+      <div className="grid grid-cols-3 gap-x-8 gap-y-5 @max-lg:grid-cols-1">
         <BudgetMeter
           label="Today"
           value={formatCents(b.todayCents)}

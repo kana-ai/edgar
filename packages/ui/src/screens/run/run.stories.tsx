@@ -56,7 +56,7 @@ const meta = {
     onResume: fn<RunScreenProps['onResume']>(),
     onShare: fn<RunScreenProps['onShare']>(),
     onCancel: fn<RunScreenProps['onCancel']>(),
-    onMore: fn<RunScreenProps['onMore']>(),
+    onHistory: fn<RunScreenProps['onHistory']>(),
     onStepAction: fn<RunScreenProps['onStepAction']>(),
     onCopy: fn<RunScreenProps['onCopy']>(),
     onReload: fn<RunScreenProps['onReload']>(),

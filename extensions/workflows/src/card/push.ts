@@ -4,6 +4,7 @@ import {
   problem,
   protectedPaths,
   recordedPaths,
+  runBranchPrefix,
   untrusted,
   type CallFailure,
   type CommitFile,
@@ -50,10 +51,10 @@ export function forgeOf(ports: CardPorts, mount: string): Result<Forge, Stop> {
 /**
  * The branch a run pushes to; one per run, so nothing else moves it.
  * @param context The step's context.
- * @returns "edgar/" and the run id.
+ * @returns The run branch prefix and the run id.
  */
 function branchOf(context: StepContext): string {
-  return `edgar/${context.runId}`;
+  return `${runBranchPrefix}${context.runId}`;
 }
 
 /**

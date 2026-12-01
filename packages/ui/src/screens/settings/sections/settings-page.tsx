@@ -94,6 +94,7 @@ export const SettingsPageView = ({
           members={data.members}
           invites={data.invites}
           editing={editing}
+          workspace={data.profile.workspace}
           narrow={narrow}
           onRoleChange={props.onRoleChange}
           onInvite={() => {
@@ -145,16 +146,7 @@ export const SettingsPageView = ({
     case 'signin':
       return <SignInSection data={data.signIn} editing={editing} />;
     case 'files':
-      return (
-        <FilesSection
-          files={data.files}
-          written={data.filesWritten}
-          editing={editing}
-          onChange={props.onFileChange}
-          onSave={props.onFileSave}
-          onDiscard={props.onFileDiscard}
-        />
-      );
+      return <FilesSection files={data.files} editing={editing} />;
     case 'audit': {
       const { onAudit } = props;
       if (onAudit === undefined) throw new Error('Audit log is listed without its action');

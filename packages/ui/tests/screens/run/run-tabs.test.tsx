@@ -41,6 +41,16 @@ const props = (overrides: Partial<RunTabsProps>): RunTabsProps => ({
 });
 
 describe('RunTabs', () => {
+  test('an empty tab says "yet" only while the run can still fill it', () => {
+    const ended = { ...RUN, changes: undefined, status: { state: 'succeeded' as const } };
+    const { unmount } = render(<RunTabs {...props({ tab: 'changes', run: ended })} />);
+    expect(screen.getByText('No changes.')).toBeVisible();
+    unmount();
+    const going = { ...ended, status: { state: 'running' as const } };
+    render(<RunTabs {...props({ tab: 'changes', run: going })} />);
+    expect(screen.getByText('No changes yet.')).toBeVisible();
+  });
+
   test('a tab whose data did not load names why and offers Try again, not its empty text', () => {
     const reloads: string[] = [];
     render(

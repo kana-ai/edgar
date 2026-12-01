@@ -4,6 +4,7 @@ import { StatePage } from '#ui/feedback/index';
 import { Cancel01Icon, Icon } from '#ui/icon/index';
 import { usePaged } from '#ui/navigation/index';
 import { Figure } from '#ui/screens/figures/index';
+import { SIDE_PANEL } from '#ui/surfaces/index';
 
 export type HistoryPanelProps = {
   ticket: string;
@@ -30,10 +31,7 @@ export const HistoryPanel = ({ ticket, title, note, runs, failed, onClose }: His
     'Pages of this ticket’s runs',
   );
   return (
-    <aside
-      aria-label={`Runs of ${ticket}`}
-      className="flex w-92 min-h-0 shrink-0 flex-col overflow-hidden rounded-card bg-panel inset-ring inset-ring-line"
-    >
+    <aside aria-label={`Runs of ${ticket}`} className={SIDE_PANEL}>
       <header className="flex h-12 shrink-0 items-center gap-1.5 ps-4 pe-2">
         <span className="font-mono text-meta text-muted">{ticket}</span>
         <h2 className="m-0 min-w-0 flex-1 truncate text-body font-medium text-ink">{title}</h2>

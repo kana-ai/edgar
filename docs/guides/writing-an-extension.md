@@ -105,4 +105,4 @@ A new extension in `extensions/` follows the house rules in [AGENTS.md](../../AG
 
 ## What is not built yet
 
-`edgard` checks `channel`, `logs`, `tools`, `skills`, `screens` and `routes` when it loads a mount, but does not call them yet. See [Extensions](../concepts/extensions.md#what-a-capability-gets).
+`edgard` checks `tools`, `skills`, `screens` and `routes` when it loads a mount, but does not call them yet. See [Extensions](../concepts/extensions.md#what-a-capability-gets).

@@ -1,133 +1,125 @@
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Button } from '#ui/button/index';
-import { StatusIcon } from '#ui/data-display/index';
-import { StatePage } from '#ui/feedback/index';
+import { StatusChip } from '#ui/data-display/index';
 import { CodeEditor } from '#ui/field/index';
-import { Tab, TabList, Tabs } from '#ui/navigation/index';
-import { diffLines } from '#ui/screens/config-edit/index';
-import { Figure } from '#ui/screens/figures/index';
-import { KeyCap } from '#ui/screens/frame/index';
-import { type Editing, Mono, PageTitle } from '#ui/screens/settings/sections/settings-rows';
-import type { SettingsFile } from '#ui/screens/settings/types';
+import { type Editing, PageTitle, Row } from '#ui/screens/settings/sections/settings-rows';
+import type { FilesData, SettingsVariable } from '#ui/screens/settings/types';
 
-const changedLines = (file: SettingsFile): readonly number[] =>
-  file.draft === undefined
-    ? []
-    : diffLines(file.saved, file.draft, 0)
-        .lines.filter((line) => line.kind === 'add')
-        .map((line) => line.number);
+type FileName = 'edgar.config.ts' | 'edgar.toml' | '.env';
 
-const Footer = ({ file }: { file: SettingsFile }) => {
-  if (file.note !== undefined) return <span>{file.note}</span>;
-  if (file.problem !== undefined) {
-    return (
-      <>
-        <StatusIcon state="failed" />
-        <span>
-          Checked as you type · <b className="font-medium text-bad">1 problem</b> · Save is off
-          until it passes
-        </span>
-      </>
-    );
-  }
-  return (
-    <span>
-      {file.draft === undefined ? 'Matches the file on disk' : 'Checked as you type · no problems'}
-    </span>
-  );
-};
+const HELP = {
+  'edgar.config.ts': 'Projects, feeds and extensions',
+  'edgar.toml':
+    'Seeded the organization, roles and invitations at first setup. The database holds them now.',
+  '.env': 'Workspace secrets. Only names are shown, never values.',
+} as const satisfies Record<FileName, string>;
 
-export type FilesSectionProps = {
-  files: readonly SettingsFile[];
-  /** "Last written 10:14 by Ada Park, in Settings". */
-  written: string;
-  editing: Editing;
-  onChange: (name: string, text: string) => void;
-  onSave: (name: string) => void;
-  onDiscard: (name: string) => void;
-};
+/** The variables .env can set, by name, each with whether it is set; never a value. */
+const Names = ({ variables }: { variables: readonly SettingsVariable[] }) => (
+  <ul
+    aria-label=".env names"
+    className="m-0 mb-3 list-none rounded-[10px] bg-well px-3 py-1 inset-ring-[0.5px] inset-ring-line"
+  >
+    {variables.map((variable) => (
+      <li
+        key={variable.name}
+        className="flex min-h-8 items-center justify-between gap-3 py-1 not-first:border-t not-first:border-dashed not-first:border-rule"
+      >
+        <code className="min-w-0 font-mono text-meta break-all text-ink">{variable.name}</code>
+        {variable.set ? (
+          <StatusChip state="succeeded" label="Set" size="sm" />
+        ) : (
+          <StatusChip state="parked" label="Not set" size="sm" />
+        )}
+      </li>
+    ))}
+  </ul>
+);
 
-/** The two files behind every setting, editable as text with the same check as the CLI. */
-export const FilesSection = ({
-  files,
-  written,
-  editing,
-  onChange,
-  onSave,
-  onDiscard,
-}: FilesSectionProps) => {
-  const [name, setName] = useState(files[0]?.name ?? '');
-  const file = files.find((f) => f.name === name) ?? files[0];
+/**
+ * One file: its name and what it holds, with a button that opens it under the row, or a plain line when the deployment has none.
+ * @param props The file, what its button says, and what it opens.
+ * @returns The row, and what it shows while open.
+ */
+const FileRow = ({
+  name,
+  view,
+  children,
+}: {
+  name: FileName;
+  /** "View", or "View names" for .env. */
+  view: string;
+  /** What the button opens; left out when the deployment has no such file. */
+  children: ReactNode | undefined;
+}) => {
+  const [open, setOpen] = useState(false);
+  const absent = children === undefined;
   return (
     <>
-      <PageTitle title="Files" editing={editing}>
-        The two files behind every setting. Settings, <Mono>edgar config set</Mono> and a text
-        editor on the server all change them, and each change gets the same check.
-      </PageTitle>
-      <div className="mt-5 mb-2 flex items-center gap-2">
-        <Tabs value={name} onValueChange={setName}>
-          <TabList label="Settings files">
-            {files.map((f) => (
-              <Tab key={f.name} value={f.name}>
-                {f.name}
-              </Tab>
-            ))}
-          </TabList>
-        </Tabs>
-        {file?.note === undefined ? (
-          <span className="ms-auto text-meta text-muted">{written}</span>
-        ) : null}
-      </div>
-      {file?.absent === true ? (
-        <StatePage
-          size="section"
-          className="pt-10"
-          figure={<Figure name="drawer" label="An empty filing drawer" />}
-          title={`No ${file.name}`}
-        >
-          {file.note}
-        </StatePage>
-      ) : null}
-      {file === undefined || file.absent === true ? null : (
-        <>
-          <CodeEditor
-            label={file.name}
-            value={file.draft ?? file.saved}
-            language={file.language}
-            changedLines={changedLines(file)}
-            problem={file.problem}
-            readOnly={editing.readOnly || file.note !== undefined}
-            onValueChange={(text) => {
-              onChange(file.name, text);
+      <Row
+        label={<code className="font-mono text-body">{name}</code>}
+        help={HELP[name]}
+        hint={absent ? 'Not in this deployment' : undefined}
+      >
+        {absent ? undefined : (
+          <Button
+            aria-expanded={open}
+            aria-label={`${open ? 'Hide' : view}, ${name}`}
+            onClick={() => {
+              setOpen(!open);
             }}
-          />
-          <div className="mt-3 flex items-center gap-2 text-meta text-muted">
-            <Footer file={file} />
-            <span className="flex-1" />
-            {editing.readOnly || file.note !== undefined ? null : (
-              <>
-                <Button
-                  disabled={file.draft === undefined}
-                  onClick={() => {
-                    onDiscard(file.name);
-                  }}
-                >
-                  Discard
-                </Button>
-                <Button
-                  variant="primary"
-                  disabled={file.draft === undefined || file.problem !== undefined}
-                  onClick={() => {
-                    onSave(file.name);
-                  }}
-                >
-                  Save <KeyCap onPrimary>⌘S</KeyCap>
-                </Button>
-              </>
-            )}
-          </div>
-        </>
-      )}
+          >
+            {open ? 'Hide' : view}
+          </Button>
+        )}
+      </Row>
+      {open ? children : null}
     </>
   );
 };
+
+/** A file's text, read-only; a line wider than the page scrolls inside the box, not the page. */
+const Text = ({ name, text, toml }: { name: string; text: string; toml: boolean }) => (
+  <div className="mb-3 overflow-x-auto rounded-[10px]">
+    <CodeEditor
+      label={name}
+      value={text}
+      language={toml ? 'toml' : 'plain'}
+      readOnly
+      className="w-max min-w-full pe-3"
+    />
+  </div>
+);
+
+export type FilesSectionProps = {
+  files: FilesData;
+  editing: Editing;
+};
+
+/**
+ * The files this deployment reads at start, each shown read-only under its row; .env shows only its names.
+ * shortcut: edgar.config.ts shows as plain text, since the code editor knows no TypeScript; colour it when the editor learns it.
+ * @param props The files and the editing state.
+ * @returns The Files page.
+ */
+export const FilesSection = ({ files, editing }: FilesSectionProps) => (
+  <>
+    <PageTitle title="Files" editing={editing}>
+      The files this deployment reads at start. Shown read-only; change them where EDGAR is
+      deployed.
+    </PageTitle>
+    <div className="mt-5">
+      <FileRow name="edgar.config.ts" view="View">
+        {files.config === undefined ? undefined : (
+          <Text name="edgar.config.ts" text={files.config} toml={false} />
+        )}
+      </FileRow>
+      <FileRow name="edgar.toml" view="View">
+        {files.toml === undefined ? undefined : <Text name="edgar.toml" text={files.toml} toml />}
+      </FileRow>
+      <FileRow name=".env" view="View names">
+        {files.variables === undefined ? undefined : <Names variables={files.variables} />}
+      </FileRow>
+    </div>
+  </>
+);

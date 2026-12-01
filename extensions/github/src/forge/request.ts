@@ -9,7 +9,7 @@ import {
 } from '@edgar/core';
 import { z } from 'zod';
 import { badAnswer, notSent, type Call } from '../client/mapping';
-import { graphql, rest, type RestRequest } from '../client/rest';
+import { graphql, parsedRest, type RestRequest } from '../client/rest';
 import { credentialOf, type GithubVariables } from '../client/token';
 import { errors } from '../error';
 import { repositoryPattern } from '../feeder/poll';
@@ -112,10 +112,7 @@ export async function send<T>(
   };
   if (signal.aborted) return err(cancelled(call, signal));
   const token = credentialOf(context);
-  const answer = await rest({ ...shape, fetch: context.fetch, token, target: repository }, signal);
-  if (!answer.ok) return answer;
-  const parsed = schema.safeParse(answer.value.body);
-  return parsed.success ? ok(parsed.data) : err(badAnswer(call, parsed.error.issues));
+  return parsedRest({ ...shape, fetch: context.fetch, token, target: repository }, schema, signal);
 }
 
 /**

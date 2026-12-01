@@ -1,6 +1,7 @@
-import { resolveMember } from '@edgar/access';
+import { markSeen, resolveMember } from '@edgar/access';
 import { loadRegistry } from '@edgar/agents';
 import { loadConfiguration, type Workspace } from '@edgar/configuration';
+import { WorkspaceVariable } from '@edgar/contracts';
 import {
   err,
   ok,
@@ -21,6 +22,7 @@ import { spendCapsOf } from '@edgar/engine';
 import { resolveHostModule } from '@edgar/extensions';
 import { parseConfiguration } from '../configuration';
 import { createHandlers, type HandlerDependencies } from '../handlers';
+import { variableNames } from '../handlers/extensions';
 import type { Logger } from '../process/logger';
 import { mountHost, withSecrets } from '../process/mounts';
 import { vendorEnvironment } from '../sessions/proxy';
@@ -122,7 +124,7 @@ function sendersOf(
 }
 
 /**
- * Builds what the settings, doctor, extensions, agent and credential handlers read: the workspace root, its mounts, the doctor run on the same workspace, its agent registry with the skills edgar.toml forces, the key that seals members' credentials, the fetch that tests them, the model variables as the proxy resolves them with the last test of each, the cap of one Chat answer and the money caps of the UTC day and month from `[limits]`.
+ * Builds what the settings, doctor, extensions, agent and credential handlers read: the workspace root, its mounts, the doctor run on the same workspace, its agent registry with the skills edgar.toml forces, the key that seals members' credentials, the fetch that tests them, the model variables as the proxy resolves them with the last test of each, the cap of one Chat answer, the money caps of the UTC day and month from `[limits]`, and the variables the configuration declares by name (the database's, the secret key, the model keys and each mount's) with the variables edgard started with, for Settings to say which are set.
  * shortcut: the doctor gets the merged workspace variables, so a .env variable reads as coming from the process; pass the process's own variables when startApi takes them.
  * @param workspace The loaded workspace.
  * @param environment The workspace's variables.
@@ -146,8 +148,11 @@ function workspaceDependencies(
   | 'keyChecks'
   | 'chatAnswerUsd'
   | 'spendCaps'
+  | 'variables'
+  | 'environment'
 > {
   const forced = workspace.file.agents.skills;
+  const { database } = workspace.file;
   return {
     root: workspace.root,
     mounts,
@@ -160,6 +165,37 @@ function workspaceDependencies(
     keyChecks: new Map(),
     chatAnswerUsd: workspace.file.limits.chat_answer_usd,
     spendCaps: spendCapsOf(workspace.file.limits),
+    variables: [
+      database.url_variable,
+      database.application_url_variable,
+      'EDGAR_SECRET_KEY',
+      ...WorkspaceVariable.options,
+      ...mounts.flatMap(variableNames),
+    ],
+    environment,
+  };
+}
+
+/**
+ * Resolves the member of each signed-in request and records that they used EDGAR; a failed record is logged and never fails the request.
+ * @param database The typed database.
+ * @param access The parsed `[access]` section.
+ * @param gate The workspace's membership gate, when an extension provides one.
+ * @param logger The logger.
+ * @returns The pipeline's member lookup.
+ */
+function membersOf(
+  database: Database,
+  access: Parameters<typeof resolveMember>[2],
+  gate: MembershipGate | undefined,
+  logger: Logger,
+) {
+  return async (identity: Parameters<typeof resolveMember>[1]) => {
+    const found = await resolveMember(database, identity, access, gate);
+    if (!found.ok) return found;
+    const seen = await markSeen(database, found.value.id);
+    if (!seen.ok) logger.log('warn', 'member_seen_failed', { code: seen.error.code });
+    return found;
   };
 }
 
@@ -219,8 +255,7 @@ export async function startApi(
   const options = {
     access: {
       authentications: signIn.value.authentications,
-      members: (identity: Parameters<typeof resolveMember>[1]) =>
-        resolveMember(database, identity, access, signIn.value.gate),
+      members: membersOf(database, access, signIn.value.gate, logger),
       refused: (refusal: Problem) => {
         logger.log('warn', 'refused', { code: refusal.code });
       },

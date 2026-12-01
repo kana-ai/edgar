@@ -2,7 +2,13 @@ import { useEffect } from 'react';
 import { Button } from '#ui/button/index';
 import { StatePage } from '#ui/feedback/index';
 import { Figure } from '#ui/screens/figures/index';
-import { type Remote, ScreenFrame, type ScreenNav, useWidth } from '#ui/screens/frame/index';
+import {
+  type Fit,
+  type Remote,
+  ScreenFrame,
+  type ScreenNav,
+  useFit,
+} from '#ui/screens/frame/index';
 import {
   type ActiveFilters,
   FilterBar,
@@ -13,7 +19,7 @@ import {
 import { RunsHeader, type RunsTab } from './runs-header';
 import { RunsSkeleton } from './runs-skeleton';
 import type { RunActions } from './run-footer';
-import { type Fit, type RunRow, type RunsPage, RunsTable } from './runs-table';
+import { type RunRow, type RunsPage, RunsTable } from './runs-table';
 
 /** One page of the Runs table, the count of each tab and the tally. */
 export type RunsData = {
@@ -53,23 +59,9 @@ export type RunsScreenProps = {
   onPageChange: (page: number) => void;
   /** Shows another number of runs per page, from the first page. */
   onPageSizeChange: (size: number) => void;
-  onSetup: () => void;
+  /** Opens Integrations from the first-run page; left out for a person who may not open it, who then gets no button. */
+  onSetup?: (() => void) | undefined;
   onRetry: () => void;
-};
-
-/** Below this the table drops Started by, so the title keeps its room. */
-const NARROW_PX = 1000;
-/** Below this the table keeps a phone's title, status and cost. */
-const PHONE_PX = 560;
-
-/**
- * Picks the table's columns by its width, not the window's, so a side panel narrows it too.
- * @param width The width of the screen's body.
- * @returns The fit.
- */
-const fitOf = (width: number): Fit => {
-  if (width < PHONE_PX) return 'phone';
-  return width < NARROW_PX ? 'narrow' : 'wide';
 };
 
 /** J and K walk the run titles; Enter opens the focused one. */
@@ -178,7 +170,11 @@ const RunsBody = (props: RunsScreenProps & { fit: Fit }) => {
       <StatePage
         figure={<Figure name="basket" label="An empty basket" />}
         title="No runs yet"
-        action={<Button onClick={props.onSetup}>Open Integrations</Button>}
+        action={
+          props.onSetup === undefined ? undefined : (
+            <Button onClick={props.onSetup}>Open Integrations</Button>
+          )
+        }
       >
         Runs start from a Linear or GitHub ticket, or from the CLI.
       </StatePage>
@@ -207,8 +203,7 @@ const RunsBody = (props: RunsScreenProps & { fit: Fit }) => {
 
 /** Every run, newest first: counts in the tabs, one filter row, money and time right-aligned. */
 export const RunsScreen = (props: RunsScreenProps) => {
-  const [box, width] = useWidth();
-  const fit = fitOf(width);
+  const [box, fit] = useFit();
   useRowKeys(box);
   const counts =
     props.runs.state === 'loaded' && props.runs.result.ok

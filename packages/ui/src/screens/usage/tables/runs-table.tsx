@@ -1,11 +1,39 @@
 import { type Column, formatCents, StatusChip, Table, Ticket } from '#ui/data-display/index';
 import { Pagination } from '#ui/navigation/index';
+import type { Fit } from '#ui/screens/frame/index';
 import { cn } from '#ui/styling/index';
 import type { RunCost, RunsView } from '#ui/screens/usage/types';
 import { Estimate, Foot, MUTED } from './cells';
 import { LiveRunsTable } from './live-runs-table';
 
-const runColumns = (narrow: boolean): readonly Column<RunCost>[] => [
+const costColumn: Column<RunCost> = {
+  id: 'cost',
+  header: 'Cost',
+  width: '100px',
+  align: 'end',
+  cell: (r) =>
+    r.estimate ? (
+      <Estimate cents={r.cents} />
+    ) : (
+      <span className={cn(r.overLimit && 'text-bad')}>{formatCents(r.cents)}</span>
+    ),
+};
+
+const statusColumn = (width: string): Column<RunCost> => ({
+  id: 'status',
+  header: 'Status',
+  width,
+  cell: (r) => <StatusChip size="sm" state={r.status.state} label={r.status.label} />,
+});
+
+const titleColumn: Column<RunCost> = {
+  id: 'title',
+  header: 'Title',
+  primary: true,
+  cell: (r) => r.title,
+};
+
+const sideColumns = (narrow: boolean): readonly Column<RunCost>[] => [
   {
     id: 'card',
     header: 'Card',
@@ -23,7 +51,7 @@ const runColumns = (narrow: boolean): readonly Column<RunCost>[] => [
       </span>
     ),
   },
-  { id: 'title', header: 'Title', primary: true, cell: (r) => r.title },
+  titleColumn,
   ...(narrow
     ? []
     : [
@@ -40,12 +68,7 @@ const runColumns = (narrow: boolean): readonly Column<RunCost>[] => [
           cell: (r: RunCost) => <span className={MUTED}>{r.started}</span>,
         },
       ]),
-  {
-    id: 'status',
-    header: 'Status',
-    width: '168px',
-    cell: (r) => <StatusChip size="sm" state={r.status.state} label={r.status.label} />,
-  },
+  statusColumn('168px'),
   ...(narrow
     ? []
     : [
@@ -56,23 +79,23 @@ const runColumns = (narrow: boolean): readonly Column<RunCost>[] => [
           cell: (r: RunCost) => <span className={MUTED}>{r.tokens}</span>,
         },
       ]),
-  {
-    id: 'cost',
-    header: 'Cost',
-    width: '100px',
-    align: 'end',
-    cell: (r) =>
-      r.estimate ? (
-        <Estimate cents={r.cents} />
-      ) : (
-        <span className={cn(r.overLimit && 'text-bad')}>{formatCents(r.cents)}</span>
-      ),
-  },
+  costColumn,
 ];
+
+/**
+ * Picks the columns for the room the table has: a phone keeps the title, status and cost.
+ * @param fit How much room the table has.
+ * @returns The columns.
+ */
+const runColumns = (fit: Fit): readonly Column<RunCost>[] =>
+  fit === 'phone'
+    ? [titleColumn, statusColumn('128px'), { ...costColumn, width: '80px' }]
+    : sideColumns(fit === 'narrow');
 
 export type RunsTableProps = {
   view: RunsView;
-  narrow: boolean;
+  /** How much room the table has. */
+  fit: Fit;
   /** The settled and estimated parts of today, for the live footer. */
   todayCents: number;
   todayEstimateCents: number;
@@ -85,7 +108,7 @@ export type RunsTableProps = {
 
 export const RunsCostTable = ({
   view,
-  narrow,
+  fit,
   todayCents,
   todayEstimateCents,
   selectedTicket,
@@ -98,7 +121,7 @@ export const RunsCostTable = ({
         <>
           <Table
             label="Spend by run"
-            columns={runColumns(narrow)}
+            columns={runColumns(fit)}
             rows={view.rows}
             rowKey={(r) => r.ticket}
             selectedKey={selectedTicket}

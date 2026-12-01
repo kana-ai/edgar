@@ -1,5 +1,5 @@
 import { routes } from '@edgar/contracts';
-import { defineExtension, ok, type Authentication } from '@edgar/core';
+import { defineExtension, environmentSecrets, ok, type Authentication } from '@edgar/core';
 import type { Check } from '@edgar/doctor';
 import { builtInExtensions, builtInNames } from '@edgar/extensions';
 import { describe, expect, test } from 'bun:test';
@@ -22,6 +22,13 @@ const plain = defineExtension({
   version: '0.1.0',
   options: z.strictObject({}).default({}),
   environment: z.object({}),
+});
+const vault = defineExtension({
+  name: 'vault',
+  version: '0.2.0',
+  options: z.strictObject({}).default({}),
+  environment: z.object({}),
+  secrets: ({ environment }) => environmentSecrets(environment),
 });
 const mounts = [
   tracker(undefined, { id: 'work', environment: { TRACKER_TOKEN: 'WORK_TOKEN' } }),
@@ -49,6 +56,20 @@ async function listWith(
 }
 
 describe('extensions', () => {
+  test('names a secret store among what a mount provides', async () => {
+    const extensions = createExtensions({
+      mounts: [vault()],
+      runDoctor: async () => ({ root: '/srv/edgar', ok: true, checks: [] }),
+    });
+    const answer = await extensions(
+      { limit: 50 },
+      await contextOf('vic@example.com', { default_role: 'viewer' }),
+    );
+    expect(answer.ok ? answer.value.mounts.map((mount) => mount.capabilities) : answer).toEqual([
+      ['secrets'],
+    ]);
+  });
+
   test('lists every mount in order with its version, capabilities, screens, variables and status', async () => {
     const answer = await listWith([
       { name: 'environment', status: 'pass', detail: 'WORK_TOKEN set', variable: 'WORK_TOKEN' },

@@ -87,7 +87,7 @@ const meta = {
     },
     onPageChange: fn<RunsScreenProps['onPageChange']>(),
     onPageSizeChange: fn<RunsScreenProps['onPageSizeChange']>(),
-    onSetup: fn<RunsScreenProps['onSetup']>(),
+    onSetup: fn<() => void>(),
     onRetry: fn<RunsScreenProps['onRetry']>(),
   },
 } satisfies Meta<typeof Stateful>;
@@ -339,6 +339,16 @@ export const PickAFilter: Story = {
   },
 };
 
+/** No run on the page has a ticket owner, so Ticket owner is left out instead of opening a panel with nothing to pick. */
+export const NoTicketOwners: Story = {
+  args: { choices: { ...RUNS_CHOICES, ticketOwner: [] } },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('button', { name: 'Stage' })).toBeVisible();
+    await expect(canvas.queryByRole('button', { name: 'Ticket owner' })).toBeNull();
+  },
+};
+
 /** When the people did not load, Started by says so under its picker instead of offering only Me in silence. The panel fades in from opacity 0, so the note is awaited. */
 export const PeopleDidNotLoad: Story = {
   args: { notes: { startedBy: 'Other people didn’t load. Reload the page to try again.' } },
@@ -411,6 +421,16 @@ export const NoRunsYet: Story = {
   play: async ({ args, canvasElement }) => {
     await userEvent.click(within(canvasElement).getByRole('button', { name: 'Open Integrations' }));
     await expect(args.onSetup).toHaveBeenCalledOnce();
+  },
+};
+
+export const NoRunsYetMember: Story = {
+  name: 'No runs yet, not an Admin',
+  args: { runs: loaded(RUNS_NONE), onSetup: undefined },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('heading', { name: 'No runs yet' })).toBeVisible();
+    await expect(canvas.queryByRole('button', { name: 'Open Integrations' })).toBeNull();
   },
 };
 

@@ -1,6 +1,6 @@
 import { localEmail } from '@edgar/access';
 import { err, memberId, ok, type Authentication, type Problem } from '@edgar/core';
-import type { OutputOf } from '@edgar/contracts';
+import { routes, type OutputOf, type RouteName } from '@edgar/contracts';
 import { describe, expect, it } from 'bun:test';
 import { createPipeline, type Handlers } from '../../src/http/pipeline';
 import { createLimiter } from '../../src/http/rate';
@@ -135,6 +135,75 @@ describe('the API pipeline', () => {
     expect(ran).toBe(false);
   });
 
+  it('keeps the audit log, budgets, settings, invitations and member roles to admins, refusing a viewer and an operator before any handler runs', async () => {
+    const adminOnly = [
+      'audit',
+      'usage',
+      'settings',
+      'settingsPreview',
+      'settingsChange',
+      'invitations',
+      'invitationCreate',
+      'invitationRevoke',
+      'memberRole',
+      'memberRemove',
+    ] as const satisfies readonly RouteName[];
+    const ran: string[] = [];
+    const unused: Problem = { code: 'error_test_unused', kind: 'internal', message: 'm', fix: 'f' };
+    const handlers: Handlers = Object.fromEntries(
+      adminOnly.map((name) => [
+        name,
+        async () => {
+          ran.push(name);
+          return err(unused);
+        },
+      ]),
+    );
+    const statuses = async (role: 'viewer' | 'operator' | 'admin') => {
+      const { pipeline } = setup({ role, handlers });
+      const answers = [];
+      for (const name of adminOnly) {
+        const { method, path } = routes[name];
+        const body = method === 'GET' ? {} : { body: '{}' };
+        answers.push((await send(pipeline, path, { method, ...body })).status);
+      }
+      return answers;
+    };
+    const refused = adminOnly.map(() => 403);
+    expect([await statuses('viewer'), await statuses('operator'), ran]).toEqual([
+      refused,
+      refused,
+      [],
+    ]);
+    expect((await statuses('admin')).filter((status) => status === 403)).toEqual([]);
+  });
+
+  it('answers the integrations to an admin and refuses them to a viewer and an operator before any handler runs', async () => {
+    const ran: string[] = [];
+    const extensions: OutputOf<'extensions'> = {
+      mounts: [],
+      available: [],
+      count: 0,
+      nextCursor: null,
+    };
+    const handlers: Handlers = {
+      extensions: async () => {
+        ran.push('extensions');
+        return ok(extensions);
+      },
+    };
+    const answers = await Promise.all(
+      (['viewer', 'operator', 'admin'] as const).map((role) =>
+        send(setup({ role, handlers }).pipeline, '/v1/extensions'),
+      ),
+    );
+    expect([answers.map((answer) => answer.status), answers[0]?.body, ran]).toMatchObject([
+      [403, 403, 200],
+      { error: { code: 'not_permitted' } },
+      ['extensions'],
+    ]);
+  });
+
   it('refuses turning a feeder off or on and starting a card run to a viewer before any handler runs', async () => {
     const ran: string[] = [];
     const unused: Problem = { code: 'error_test_unused', kind: 'internal', message: 'm', fix: 'f' };
@@ -242,6 +311,39 @@ describe('the API pipeline', () => {
       200,
       { ok: true, value: usage },
       ['usage'],
+    ]);
+  });
+
+  it('answers the agents to an admin and refuses them to a viewer and an operator before any handler runs', async () => {
+    const ran: string[] = [];
+    const agents: OutputOf<'agentsList'> = { agents: [], nextCursor: null };
+    const unknown: Problem = {
+      code: 'error_agent_unknown',
+      kind: 'not_found',
+      message: 'No such agent.',
+      fix: 'x',
+    };
+    const handlers = {
+      agentsList: async () => {
+        ran.push('agentsList');
+        return ok(agents);
+      },
+      agentsGet: async () => {
+        ran.push('agentsGet');
+        return err(unknown);
+      },
+    };
+    const answers = await Promise.all(
+      (['viewer', 'operator', 'admin'] as const).flatMap((role) =>
+        ['/v1/agents', '/v1/agent?name=reviewer'].map((path) =>
+          send(setup({ role, handlers }).pipeline, path),
+        ),
+      ),
+    );
+    expect([answers.map((answer) => answer.status), answers[0]?.body, ran]).toMatchObject([
+      [403, 403, 403, 403, 200, 404],
+      { error: { code: 'not_permitted' } },
+      ['agentsList', 'agentsGet'],
     ]);
   });
 

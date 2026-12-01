@@ -66,7 +66,7 @@ const Approval = ({ page, step, ...panel }: ApprovalStoryProps) => {
       onResume={fn<RunScreenProps['onResume']>()}
       onShare={fn<RunScreenProps['onShare']>()}
       onCancel={fn<RunScreenProps['onCancel']>()}
-      onMore={fn<RunScreenProps['onMore']>()}
+      onHistory={fn<RunScreenProps['onHistory']>()}
       onStepAction={fn<RunScreenProps['onStepAction']>()}
       onCopy={fn<RunScreenProps['onCopy']>()}
       onDownloadTranscript={fn<RunScreenProps['onDownloadTranscript']>()}
@@ -121,6 +121,7 @@ const approval = (over: Partial<ApprovalStoryProps> = {}) => {
 
 const ask = answer();
 const askDark = answer();
+const askPhone = answer({ nav: storyNav({ collapsed: true }) });
 const stuck = answer({ question: STUCK_QUESTION });
 const sending = answer({ onAnswer: fn(() => new Promise<never>(() => {})) });
 const done = answer({ waitingCount: 3, summary: QUESTION_RUN_ANSWERED, answered: 'staging-eu-2' });
@@ -194,6 +195,18 @@ export const AnswerDark: Story = {
   name: 'Answer, dark',
   globals: { colorScheme: 'dark' },
   render: askDark.render,
+};
+
+/** On a phone the question keeps the screen; the run's summary, which cannot be closed here, steps aside. */
+export const AnswerPhone: Story = {
+  name: 'Answer, phone 375',
+  render: () => <div style={{ width: 375, height: 812 }}>{askPhone.render()}</div>,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const option = canvas.getByRole('radio', { name: /staging-eu-2/ }).closest('label');
+    await expect(option?.getBoundingClientRect().width).toBeGreaterThan(200);
+    await expect(canvas.queryByRole('complementary', { name: 'Run details' })).toBeNull();
+  },
 };
 
 /** A stuck run asks one short question; why it is stuck reads under it, and the check's log keeps its lines whole in a well that scrolls. */

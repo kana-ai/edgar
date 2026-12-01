@@ -21,7 +21,7 @@ export const AgentsSearch = ({ tab, query, onQueryChange, onSubmit }: AgentsSear
   const field = useSlashFocus();
   const label = tab === 'agents' ? 'Search agents' : 'Search memory';
   return (
-    <div className="flex h-7 w-70 items-center gap-1.5 rounded-control bg-panel ps-2 pe-1.5 text-body inset-ring-[0.5px] inset-ring-faint focus-within:inset-ring-1 focus-within:inset-ring-focus focus-within:ring-3 focus-within:ring-focus/18">
+    <div className="flex h-7 w-70 items-center max-md:w-40 gap-1.5 rounded-control bg-panel ps-2 pe-1.5 text-body inset-ring-[0.5px] inset-ring-faint focus-within:inset-ring-1 focus-within:inset-ring-focus focus-within:ring-3 focus-within:ring-focus/18">
       <Icon icon={Search01Icon} size={14} className="text-faint" />
       <input
         ref={field}

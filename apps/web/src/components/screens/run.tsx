@@ -326,7 +326,7 @@ export function RunView(props: RunViewProps) {
           say(outcome.ok ? 'Cancelled' : outcome.message, !outcome.ok);
         }, reportError);
       }}
-      onMore={() => {
+      onHistory={() => {
         setSideOpen(true);
         router.push(`/runs/${encodeURIComponent(runId)}?panel=history`);
       }}

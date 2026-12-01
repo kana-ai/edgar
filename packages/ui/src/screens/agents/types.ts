@@ -4,26 +4,54 @@ import type { CommandLine } from '#ui/screens/config-edit/index';
 
 export type AgentsTab = 'agents' | 'memory';
 
-/** Which tile an agent wears; standing agents by their stage, temporary ones by their task. */
-export type AgentIcon = 'triage' | 'plan' | 'impl' | 'review' | 'db' | 'timer';
+/** Which tile an agent wears, by what it does; temporary ones by their task. */
+export type AgentIcon =
+  | 'triage'
+  | 'plan'
+  | 'impl'
+  | 'review'
+  | 'db'
+  | 'timer'
+  | 'search'
+  | 'answer'
+  | 'guard'
+  | 'fix'
+  | 'merge'
+  | 'verify'
+  | 'edit';
 
 /** Standing agents come from the repository; a run makes a temporary one; retired ones stay 30 days. */
 export type AgentGroup = 'standing' | 'temporary' | 'retired';
+
+/** An agent's last seven days: sessions opened, how many ended, and how many of those completed. */
+export type AgentWeek = {
+  readonly sessions: number;
+  readonly finished: number;
+  readonly completed: number;
+};
 
 export type AgentRow = {
   readonly id: string;
   readonly name: string;
   readonly icon: AgentIcon;
   readonly group: AgentGroup;
-  /** Its role, or for a temporary agent the run it serves. */
+  /** What it does, or for a temporary agent the run it serves. */
   readonly role: string;
-  readonly runsOn: string;
-  readonly runsThisWeek: number;
-  /** "93%", or "—" before any run finished. */
-  readonly success: string;
+  /** The runtime it runs on, e.g. "claude-code". */
+  readonly runtime: string;
+  /** The model it asks, e.g. "opus". */
+  readonly model: string;
+  readonly week: AgentWeek;
   /** Left out for a person who may not see costs. */
   readonly costCents?: number | undefined;
   readonly lastRun: string;
+};
+
+/** What the list is narrowed to; a key left out is not filtered. */
+export type AgentFilters = {
+  readonly runtime?: string | undefined;
+  readonly model?: string | undefined;
+  readonly activity?: 'active' | 'idle' | undefined;
 };
 
 export type AgentsData = {
@@ -73,13 +101,17 @@ export type Round = {
 type AgentBase = {
   readonly id: string;
   readonly name: string;
-  readonly meta: readonly MetaPart[];
   readonly metrics: readonly Metric[];
 };
+
+/** One line of how a standing agent is set up; a list shows as tags, e.g. its tools. */
+export type SetupFact = { readonly label: string; readonly value: string | readonly string[] };
 
 export type StandingAgent = AgentBase & {
   readonly kind: 'standing';
   readonly file: string;
+  /** Runs on, tools, memory, where it is defined and its version, in the rail beside the tabs. */
+  readonly setup: readonly SetupFact[];
   readonly description: string;
   readonly instructions: string;
   readonly skills: readonly Skill[];
@@ -89,6 +121,7 @@ export type StandingAgent = AgentBase & {
 
 export type TemporaryAgent = AgentBase & {
   readonly kind: 'temporary';
+  readonly meta: readonly MetaPart[];
   readonly description: string;
   readonly instructions: string;
   readonly instructionsNote: string;
@@ -102,6 +135,7 @@ export type TemporaryAgent = AgentBase & {
 
 export type FailingAgent = AgentBase & {
   readonly kind: 'failing';
+  readonly meta: readonly MetaPart[];
   readonly alert: { readonly lead: string; readonly text: string };
   readonly cause: readonly CommandLine[];
   readonly causeNote: string;

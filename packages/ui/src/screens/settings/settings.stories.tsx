@@ -15,7 +15,7 @@ import {
   SETTINGS,
   SETTINGS_CHECKS,
   SETTINGS_CONFLICT,
-  SETTINGS_FILE_PROBLEM,
+  SETTINGS_FILES_ABSENT,
   SETTINGS_KEY_BROKEN,
   SETTINGS_KEY_LIMITED,
   SETTINGS_KEYS_MIXED,
@@ -91,18 +91,6 @@ const Stateful = ({ toast, tested = 'active', ...args }: StoryProps) => {
     if (toast !== undefined) s.show(toast);
     return s;
   });
-  const setFile = (name: string, draft: string | undefined) => {
-    if (settings.state !== 'loaded' || !settings.result.ok) return;
-    const data = settings.result.value;
-    setSettings(
-      loaded({
-        ...data,
-        files: data.files.map((file) =>
-          file.name === name ? { name, language: file.language, saved: file.saved, draft } : file,
-        ),
-      }),
-    );
-  };
   return (
     <>
       <SettingsScreen
@@ -206,14 +194,6 @@ const Stateful = ({ toast, tested = 'active', ...args }: StoryProps) => {
           setChange(undefined);
           args.onReloadTheirs();
         }}
-        onFileChange={(name, text) => {
-          setFile(name, text);
-          args.onFileChange(name, text);
-        }}
-        onFileDiscard={(name) => {
-          setFile(name, undefined);
-          args.onFileDiscard(name);
-        }}
       />
       <Toaster store={store} />
     </>
@@ -252,9 +232,6 @@ const meta = {
     onTestWorkspaceKey: fn(async (): Promise<void> => undefined),
     onPause: fn(async (): Promise<void> => undefined),
     onResume: fn(async (): Promise<void> => undefined),
-    onFileChange: fn<SettingsScreenProps['onFileChange']>(),
-    onFileSave: fn<SettingsScreenProps['onFileSave']>(),
-    onFileDiscard: fn<SettingsScreenProps['onFileDiscard']>(),
     onRetry: fn<SettingsScreenProps['onRetry']>(),
     onName: fn(done),
     onLeave: fn(done),
@@ -328,7 +305,7 @@ export const GeneralDark: Story = {
     const canvas = within(canvasElement);
     await userEvent.click(canvas.getByRole('button', { name: 'edgar.toml · edgar.config.ts' }));
     await expect(args.onPage).toHaveBeenCalledWith('files');
-    await expect(canvas.getByRole('tab', { name: 'edgar.toml' })).toBeVisible();
+    await expect(canvas.getByRole('button', { name: 'View, edgar.toml' })).toBeVisible();
   },
 };
 
@@ -380,6 +357,26 @@ export const GeneralPhone: Story = {
       }),
     );
     await expect(args.onPage).toHaveBeenCalledWith('members');
+    // The accessibility check runs after play; let the picker finish closing first.
+    await waitFor(() =>
+      expect(within(canvasElement.ownerDocument.body).queryByRole('listbox')).toBeNull(),
+    );
+  },
+};
+
+export const FilesPhone: Story = {
+  name: 'Files, on a phone',
+  args: { page: 'files' },
+  parameters: PHONE,
+  globals: { viewport: { value: 'phone' } },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole('button', { name: 'View, edgar.config.ts' }));
+    const button = canvas.getByRole('button', { name: 'View names, .env' });
+    await expect(button.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+    await expect(canvasElement.ownerDocument.documentElement.scrollWidth).toBeLessThanOrEqual(
+      window.innerWidth,
+    );
   },
 };
 
@@ -466,16 +463,46 @@ export const ChangedOnDisk: Story = {
   },
 };
 
-export const EditingFile: Story = {
-  name: 'Editing edgar.toml directly',
-  args: { page: 'files', settings: loaded(SETTINGS_FILE_PROBLEM) },
-  play: async ({ args, canvasElement }) => {
+export const Files: Story = {
+  name: 'Files, read only',
+  args: { page: 'files' },
+  play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByText(/limits\.monthly_usd must be a number/)).toBeVisible();
-    await expect(canvas.getByRole('button', { name: /^Save/ })).toBeDisabled();
-    await userEvent.click(canvas.getByRole('button', { name: 'Discard' }));
-    await expect(args.onFileDiscard).toHaveBeenCalledWith('edgar.toml');
-    await expect(canvas.getByText('Matches the file on disk')).toBeVisible();
+    await expect(
+      canvas.getByText(
+        'The files this deployment reads at start. Shown read-only; change them where EDGAR is deployed.',
+      ),
+    ).toBeVisible();
+    await expect(canvas.queryByRole('textbox')).toBeNull();
+    await userEvent.click(canvas.getByRole('button', { name: 'View, edgar.toml' }));
+    const toml = canvas.getByRole('textbox', { name: 'edgar.toml' });
+    await expect(toml).toHaveAttribute('readonly');
+    await expect(canvas.getByRole('button', { name: 'Hide, edgar.toml' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    await userEvent.click(canvas.getByRole('button', { name: 'View names, .env' }));
+    const names = within(canvas.getByRole('list', { name: '.env names' }));
+    await expect(names.getByText('EDGAR_DATABASE_URL')).toBeVisible();
+    await expect(names.getAllByText('Not set')).toHaveLength(2);
+    await expect(canvas.queryByRole('button', { name: /Save|Discard/ })).toBeNull();
+  },
+};
+
+export const FilesDark: Story = {
+  ...Files,
+  name: 'Files, read only, dark',
+  globals: { colorScheme: 'dark' },
+};
+
+export const FilesAbsent: Story = {
+  name: 'Files, no edgar.config.ts',
+  args: { page: 'files', settings: loaded(SETTINGS_FILES_ABSENT) },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText('Not in this deployment')).toBeVisible();
+    await expect(canvas.queryByRole('button', { name: 'View, edgar.config.ts' })).toBeNull();
+    await expect(canvas.getByRole('button', { name: 'View, edgar.toml' })).toBeVisible();
   },
 };
 
@@ -570,6 +597,25 @@ export const Members: Story = {
     await expect(canvas.getByText('Lena Roy')).toBeVisible();
     await userEvent.clear(canvas.getByRole('textbox', { name: 'Search members' }));
     await expect(canvas.queryByRole('heading', { name: 'Roles' })).toBeNull();
+  },
+};
+
+export const MembersPhone: Story = {
+  name: 'Members, on a phone',
+  args: { page: 'members' },
+  parameters: PHONE,
+  globals: { viewport: { value: 'phone' } },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    // The width is measured after the first frame.
+    await waitFor(() =>
+      expect(canvas.queryByRole('columnheader', { name: 'Last active' })).toBeNull(),
+    );
+    await expect(canvas.getByText('ada@acme.dev')).toBeVisible();
+    const invite = canvas.getByRole('button', { name: 'Invite' });
+    await expect(invite.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+    const name = canvas.getByText('ada@acme.dev').getBoundingClientRect();
+    await expect(name.width).toBeGreaterThan(80);
   },
 };
 

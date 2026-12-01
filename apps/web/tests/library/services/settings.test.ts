@@ -11,7 +11,6 @@ import {
   changeStateOf,
   conflictOf,
   deniedOf,
-  firstChangedLine,
   invitationsOf,
   keysOf,
   loadSettings,
@@ -19,7 +18,6 @@ import {
   pageOf,
   pauseOf,
   pauseReasonOf,
-  problemOf,
   savedOf,
   settingProblemOf,
   settingsOf,
@@ -63,6 +61,10 @@ const rule = 'Use lowercase letters, digits and dashes, starting with a letter o
 const settings: OutputOf<'settings'> = {
   deployment: { release: '2.14.0', publicAddress: 'https://edgar.example.com' },
   files: [{ file: 'edgar.toml', sha256, content }],
+  variables: [
+    { name: 'EDGAR_DATABASE_URL', set: true },
+    { name: 'OPENAI_API_KEY', set: false },
+  ],
   report: {
     ok: false,
     checks: [
@@ -117,8 +119,19 @@ describe('deniedOf', () => {
       deniedOf('keys', memberPages),
       deniedOf('members', adminPages),
       deniedOf('budgets', memberPages),
+      deniedOf('audit', memberPages),
+      deniedOf('signin', memberPages),
       deniedOf(undefined, memberPages),
-    ]).toEqual(['members', 'general', undefined, undefined, 'budgets', undefined]);
+    ]).toEqual([
+      'members',
+      'general',
+      undefined,
+      undefined,
+      'budgets',
+      'audit',
+      'signin',
+      undefined,
+    ]);
   });
 });
 
@@ -224,7 +237,6 @@ describe('settingsOf', () => {
       members: data.members,
       invites: data.invites,
       files: data.files,
-      filesWritten: data.filesWritten,
     }).toEqual({
       profile: { ...ada, workspace: 'acme' },
       lastChanged: 'edgar.toml',
@@ -281,21 +293,18 @@ describe('settingsOf', () => {
           addedBy: 'edgar.toml',
         },
       ],
-      files: [
-        { name: 'edgar.toml', language: 'toml', saved: content },
-        {
-          name: 'edgar.config.ts',
-          language: 'plain',
-          saved: '',
-          absent: true,
-          note: 'edgar.config.ts is not in the workspace root.',
-        },
-      ],
-      filesWritten: 'sha256 aaaaaaaaaaaa',
+      files: {
+        config: undefined,
+        toml: content,
+        variables: [
+          { name: 'EDGAR_DATABASE_URL', set: true },
+          { name: 'OPENAI_API_KEY', set: false },
+        ],
+      },
     });
   });
 
-  test('lists edgar.config.ts read-only with the line that says where it is changed', () => {
+  test('shows edgar.config.ts as the root holds it', () => {
     const code = 'export default {};\n';
     const data = settingsOf(
       {
@@ -304,6 +313,7 @@ describe('settingsOf', () => {
           { file: 'edgar.toml', sha256, content },
           { file: 'edgar.config.ts', sha256: 'b'.repeat(64), content: code },
         ],
+        variables: [],
         report: { ok: true, checks: [] },
       },
       undefined,
@@ -311,12 +321,7 @@ describe('settingsOf', () => {
       undefined,
       'UTC',
     );
-    expect(data.files[1]).toEqual({
-      name: 'edgar.config.ts',
-      language: 'plain',
-      saved: code,
-      note: 'edgar.config.ts is code, so it is changed on the server, then edgard restarts.',
-    });
+    expect(data.files).toEqual({ config: code, toml: content, variables: [] });
   });
 
   test('shows the title people read, in the page and the profile, and keeps the slug apart', () => {
@@ -330,6 +335,7 @@ describe('settingsOf', () => {
             content: '[workspace]\nname = "acme"\ntitle = "Acme Robotics"\n',
           },
         ],
+        variables: [],
         report: { ok: true, checks: [] },
       },
       undefined,
@@ -349,6 +355,7 @@ describe('settingsOf', () => {
       {
         deployment: { release: '2.14.0' },
         files: [{ file: 'edgar.toml', sha256, content: '[server]\nname = "x"\n' }],
+        variables: [],
         report: { ok: true, checks: [] },
       },
       undefined,
@@ -595,52 +602,6 @@ describe('savedOf', () => {
   test('passes on the refusal', async () => {
     const { client } = routedClient(() => refused);
     expect(await savedOf(client)).toMatchObject({ ok: false, error: { code: 'not_permitted' } });
-  });
-});
-
-describe('firstChangedLine', () => {
-  test('finds the first line a draft changes, counting from 1', () => {
-    expect([
-      firstChangedLine('a\nb\nc', 'a\nB\nc'),
-      firstChangedLine('a\nb', 'a\nb\nc'),
-      firstChangedLine('a', 'a'),
-    ]).toEqual([2, 3, 1]);
-  });
-});
-
-describe('problemOf', () => {
-  test('puts the first failing check on the first changed line, and a refusal there too', () => {
-    const failing: Outcome<OutputOf<'settingsPreview'>> = {
-      ok: true,
-      value: {
-        diff: '',
-        report: {
-          ok: false,
-          checks: [{ name: 'edgar.toml', status: 'fail', detail: 'bad name' }],
-        },
-      },
-    };
-    const passing: Outcome<OutputOf<'settingsPreview'>> = {
-      ok: true,
-      value: { diff: '', report: { ok: true, checks: [] } },
-    };
-    const stale: Outcome<OutputOf<'settingsPreview'>> = {
-      ok: false,
-      error: {
-        code: 'stale',
-        message: 'edgar.toml changed since you opened it.',
-        fix: 'Read it again.',
-      },
-    };
-    expect([
-      problemOf('a\nb', 'a\nc', failing),
-      problemOf('a\nb', 'a\nc', passing),
-      problemOf('a\nb', 'a\nc', stale),
-    ]).toEqual([
-      { line: 2, message: 'bad name' },
-      undefined,
-      { line: 2, message: 'edgar.toml changed since you opened it. Read it again.' },
-    ]);
   });
 });
 
