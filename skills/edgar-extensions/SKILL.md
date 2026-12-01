@@ -5,7 +5,11 @@ description: "Load when you write, change or review an EDGAR extension under ext
 
 # EDGAR extensions
 
+Reading order: 1. `edgar` → 2. `edgar-architecture` → 3. `edgar-engineering` → **4. `edgar-extensions`** → 5. `edgar-extension-authoring` → 6. `edgar-safety` → 7. `edgar-security` → 8. `edgar-debug-run`. Readers who only run EDGAR start at `edgar-quickstart`.
+
 Everything outside EDGAR's core comes from an extension: trackers, forges, chat, log sources, sign-in and coding-agent runtimes. An extension is a TypeScript package that calls `defineExtension` from `@edgar/core`, and a workspace mounts it in `edgar.config.ts`.
+
+This skill is the reference. To build a new extension or a new slot step by step, with the test list and the lessons real defects taught, follow `edgar-extension-authoring`.
 
 Judge in this order: correctness, then security, then data safety, then performance, then simplicity. Egress, secrets and the rules an extension must never break are in `edgar-security`; read them first. The mapping-table rules and test rules are in `edgar-engineering`. Delivery and crash rules for writes are in `edgar-safety`.
 
@@ -189,9 +193,13 @@ A paged read:
 - [ ] One mapping table with an `unexpected` fallback; only listed rows are `temporary`; a write that may have landed is not retried.
 - [ ] Every mapped row, the fallback, a timeout, a body over the cap and a refused host have tests with documented fixtures.
 - [ ] Positions and cursors are opaque, bounded and parsed back with a catalog problem on failure.
+- [ ] No refused input is echoed in a failure, and vendor answers are parsed with `z.object`, with fields the vendor leaves out when empty handled.
+- [ ] The port's contract holds in every edge case, the same as the port's other providers (an empty secret is `not_found` in every store).
 - [ ] The README covers the token, options, variables, hosts and limits.
 - [ ] A built-in is registered in `builtin.ts` and `packages/extensions/package.json`.
 
 ## Output shape
 
 For a new or changed extension: the slots it fills, its hosts, its variables, the files created or changed, the rows of its mapping table, the tests added (count), and each check with its exact command and pass or fail. For a review: findings in the `edgar-engineering` review shape, with security findings in the `edgar-security` shape.
+
+Next: `edgar-extension-authoring`.
