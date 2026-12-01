@@ -1,7 +1,7 @@
 import { UsageView } from '#web/components/screens/usage';
 import { Refused } from '#web/components/shell/states';
 import { requestClient, requestZone } from '#web/library/api/client';
-import { usagePagingOf } from '#web/library/rules/address';
+import { pagingOf } from '#web/library/rules/address';
 import { refusalStateOf, sentenceOf } from '#web/library/rules/outcome';
 import { loadUsage } from '#web/library/services/usage';
 import { shellOf } from '#web/library/services/shell';
@@ -36,6 +36,6 @@ export default async function Page(props: {
       />
     );
   }
-  const usage = await loadUsage(client, new Date(), await requestZone(), usagePagingOf(query));
+  const usage = await loadUsage(client, new Date(), await requestZone(), pagingOf(query));
   return <UsageView {...usage} waitingCount={shell.value.waitingCount} />;
 }

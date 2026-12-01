@@ -10,7 +10,7 @@ import {
   type Result,
 } from '@edgar/core';
 import { read, transaction, type Database } from '@edgar/database';
-import { cardOutcome, requestCard, switchFeeds, type FeedStatus } from '@edgar/engine';
+import { cardOutcome, requestCard, switchFeeds } from '@edgar/engine';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { errors } from '../error';
 import type { Handler, HandlerContext } from '../http/pipeline';
@@ -55,24 +55,22 @@ async function liveProject(
 }
 
 /**
- * Builds the handler that turns every feeder of a project's mount off or on.
+ * Builds the handler that pauses the feeders of a project's mount: they are not polled, and each keeps its place, with who paused them, when and why.
  * @param dependencies The database.
- * @param status paused to stop polling them, active to poll them again at once.
  * @returns The handler.
  */
-function switching(
-  dependencies: FeedsDependencies,
-  status: FeedStatus,
-): (
-  input: { readonly projectId: string; readonly mountId: string },
-  context: HandlerContext,
-) => Promise<Result<OutputOf<'feedsPause'>, Problem>> {
+export function createFeedsPause(dependencies: FeedsDependencies): Handler<'feedsPause'> {
   return async (input, context) => {
     const found = await liveProject(dependencies.database, context, input.projectId);
     if (!found.ok) return found;
     const target = { projectId: found.value, project: input.projectId, mount: input.mountId };
+    const change = {
+      status: 'paused',
+      member: memberOf(context.scope),
+      reason: input.reason ?? null,
+    } as const;
     const switched = await transaction(dependencies.database, (open) =>
-      switchFeeds(open, target, status),
+      switchFeeds(open, target, change),
     );
     return switched.ok
       ? ok({ project: input.projectId, mount: input.mountId, feeds: [...switched.value] })
@@ -81,22 +79,23 @@ function switching(
 }
 
 /**
- * Builds the handler that pauses the feeders of a project's mount: they are not polled, and each keeps its place.
- * @param dependencies The database.
- * @returns The handler.
- */
-export function createFeedsPause(dependencies: FeedsDependencies): Handler<'feedsPause'> {
-  return switching(dependencies, 'paused');
-}
-
-/**
  * Builds the handler that resumes the feeders of a project's mount: they are polled again at once, from where they stopped.
  * @param dependencies The database.
  * @returns The handler.
  */
 export function createFeedsResume(dependencies: FeedsDependencies): Handler<'feedsResume'> {
-  const resume = switching(dependencies, 'active');
-  return (input, context) => resume(input, context);
+  return async (input, context) => {
+    const found = await liveProject(dependencies.database, context, input.projectId);
+    if (!found.ok) return found;
+    const target = { projectId: found.value, project: input.projectId, mount: input.mountId };
+    const change = { status: 'active', member: memberOf(context.scope) } as const;
+    const switched = await transaction(dependencies.database, (open) =>
+      switchFeeds(open, target, change),
+    );
+    return switched.ok
+      ? ok({ project: input.projectId, mount: input.mountId, feeds: [...switched.value] })
+      : switched;
+  };
 }
 
 /**
