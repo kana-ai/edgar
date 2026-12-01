@@ -1,6 +1,7 @@
 import type { OutputOf } from '@edgar/contracts';
 import { describe, expect, test } from 'bun:test';
-import { feederOf, pausedOf, triageOf, whenOf } from '#web/library/services/feeder';
+import { feederOf, loadFeeder, pausedOf, triageOf, whenOf } from '#web/library/services/feeder';
+import { accepted, refused, routedClient } from '#tests/fixtures/runs';
 
 type Item = OutputOf<'feederItems'>['items'][number];
 
@@ -116,5 +117,51 @@ describe('feederOf', () => {
     expect(shown.page).toEqual({ index: 2, size: 20, total: 9 });
     expect(shown.meta).toBe('project `acme` · read 2m ago');
     expect(shown.paused).toBeUndefined();
+  });
+});
+
+describe('loadFeeder', () => {
+  const paging = { page: 3, size: 20 } as const;
+  const feeder = accepted({ mount: 'uptimerobot', projects: [project] });
+  const unavailable = {
+    body: { ok: false, error: { code: 'unavailable', message: 'Try again.' } },
+    status: 503,
+  };
+
+  test('reads the page asked for by its offset, for the first project the mount feeds', async () => {
+    const { client, asked } = routedClient((path) =>
+      path.startsWith('/v1/feeders/uptimerobot/items')
+        ? accepted({ items: [], count: 41 })
+        : feeder,
+    );
+    const load = await loadFeeder(client, 'uptimerobot', undefined, paging, now, 'UTC');
+    expect(asked.at(-1)).toBe('/v1/feeders/uptimerobot/items?project=acme&limit=20&offset=40');
+    expect(load.kind === 'loaded' && load.feeder.state === 'loaded' && load.feeder.result.ok).toBe(
+      true,
+    );
+  });
+
+  test('offers Retry when the server did not answer, and refuses a person it denies', async () => {
+    const down = await loadFeeder(
+      routedClient(() => unavailable).client,
+      'uptimerobot',
+      undefined,
+      paging,
+      now,
+      'UTC',
+    );
+    const denied = await loadFeeder(
+      routedClient(() => refused).client,
+      'uptimerobot',
+      undefined,
+      paging,
+      now,
+      'UTC',
+    );
+    expect(down).toEqual({
+      kind: 'loaded',
+      feeder: { state: 'loaded', result: { ok: false, error: 'unavailable' } },
+    });
+    expect(denied.kind === 'refused' ? denied.refusal.code : undefined).toBe('not_permitted');
   });
 });

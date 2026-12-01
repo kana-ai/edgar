@@ -26,7 +26,7 @@ import { ErrorsScreen, type ErrorsScreenProps } from './errors-screen';
 import { FeederScreen, type FeederScreenProps } from './feeder/feeder-screen';
 import { IntegrationsScreen, type IntegrationsScreenProps } from './integrations-screen';
 import { RESTART } from './panels/add-steps';
-import type { IntegrationsData } from './types';
+import type { FeederData, IntegrationsData } from './types';
 
 const loaded = (value: IntegrationsData): IntegrationsScreenProps['integrations'] => ({
   state: 'loaded',
@@ -338,6 +338,11 @@ export const RateLimited: Story = {
   },
 };
 
+const shownFeeder = (value: FeederData): FeederScreenProps['feeder'] => ({
+  state: 'loaded',
+  result: { ok: true, value },
+});
+
 const feederProps = (): Omit<FeederScreenProps, 'feeder'> => ({
   nav: storyNav(),
   waitingCount: 4,
@@ -351,6 +356,7 @@ const feederProps = (): Omit<FeederScreenProps, 'feeder'> => ({
   onPageChange: fn<FeederScreenProps['onPageChange']>(),
   onPageSizeChange: fn<FeederScreenProps['onPageSizeChange']>(),
   onProjectChange: fn<FeederScreenProps['onProjectChange']>(),
+  onRetry: fn<FeederScreenProps['onRetry']>(),
 });
 
 /** Keeps the open item and the pause dialog in the story. */
@@ -374,7 +380,7 @@ const FeederStateful = (props: FeederScreenProps) => {
   );
 };
 
-const feeder = { ...feederProps(), feeder: UPTIME_FEEDER };
+const feeder = { ...feederProps(), feeder: shownFeeder(UPTIME_FEEDER) };
 /** A feeder's items and what came of each; an item opens with its text and its run, the switch pauses it with a reason, and the pager asks for another page or size. */
 export const Feeder: Story = {
   name: 'A feeder and what came of its items',
@@ -420,7 +426,11 @@ export const Feeder: Story = {
   },
 };
 
-const closedItem = { ...feederProps(), feeder: UPTIME_FEEDER, selectedItemId: 'item-cdn' };
+const closedItem = {
+  ...feederProps(),
+  feeder: shownFeeder(UPTIME_FEEDER),
+  selectedItemId: 'item-cdn',
+};
 /** An item that started no run has no Open run button, and Escape closes its panel. */
 export const FeederItemWithoutRun: Story = {
   name: 'An item with no run',
@@ -441,13 +451,13 @@ export const FeederItemWithoutRun: Story = {
 
 const empty = {
   ...feederProps(),
-  feeder: {
+  feeder: shownFeeder({
     ...UPTIME_FEEDER,
     tiles: UPTIME_FEEDER.tiles.map((tile) => ({ ...tile, value: '0' })),
     items: [],
     details: {},
     page: { index: 1, size: 10, total: 0 },
-  },
+  }),
 };
 /** A feeder that has read nothing yet draws its empty figure in place of the table, with no pager. */
 export const FeederEmpty: Story = {
@@ -462,7 +472,36 @@ export const FeederEmpty: Story = {
   },
 };
 
-const paused = { ...feederProps(), feeder: UPTIME_FEEDER_PAUSED };
+const loadingFeeder = { ...feederProps(), feeder: { state: 'loading' } as const };
+/** A feeder while it loads draws its own skeleton under the Integrations crumb. */
+export const FeederLoading: Story = {
+  name: 'Feeder loading',
+  render: () => <FeederStateful {...loadingFeeder} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('status', { name: 'Loading the feeder' })).toBeVisible();
+    await expect(canvas.queryByRole('switch')).toBeNull();
+  },
+};
+
+const failedFeeder = {
+  ...feederProps(),
+  feeder: { state: 'loaded', result: { ok: false, error: 'unavailable' } } as const,
+};
+/** A feeder the server did not answer for offers Retry. */
+export const FeederFailed: Story = {
+  name: 'Feeder did not load',
+  globals: { colorScheme: 'dark' },
+  render: () => <FeederStateful {...failedFeeder} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText('The feeder didn’t load')).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Retry' }));
+    await expect(failedFeeder.onRetry).toHaveBeenCalledOnce();
+  },
+};
+
+const paused = { ...feederProps(), feeder: shownFeeder(UPTIME_FEEDER_PAUSED) };
 /** A paused feeder says who paused it, when and why; Resume and the switch turn it on, and a mount that feeds two projects offers the other. */
 export const FeederPaused: Story = {
   name: 'Feeder paused',
@@ -487,7 +526,11 @@ export const FeederPaused: Story = {
   },
 };
 
-const phoneFeeder = { ...feederProps(), nav: storyNav({ collapsed: true }), feeder: UPTIME_FEEDER };
+const phoneFeeder = {
+  ...feederProps(),
+  nav: storyNav({ collapsed: true }),
+  feeder: shownFeeder(UPTIME_FEEDER),
+};
 /** On a phone the header keeps the switch without its words, the table keeps each item and what came of it, and nothing runs past the screen. */
 export const FeederPhone: Story = {
   name: 'Feeder, phone, 390',

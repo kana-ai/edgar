@@ -43,10 +43,11 @@ export default async function Page(props: {
       />
     );
   }
+  const asked = firstOf(query['project']);
   const feeder = await loadFeeder(
     client,
     params.mountId,
-    firstOf(query['project']),
+    asked,
     pagingOf(query),
     new Date(),
     await requestZone(),
@@ -62,7 +63,5 @@ export default async function Page(props: {
       />
     );
   }
-  return (
-    <FeederView key={feeder.feeder.project} feeder={feeder.feeder} waitingCount={waitingCount} />
-  );
+  return <FeederView key={asked ?? ''} feeder={feeder.feeder} waitingCount={waitingCount} />;
 }

@@ -1,12 +1,13 @@
 import type { Client, OutputOf, Refusal, RunState } from '@edgar/contracts';
-import type { FeedItem, FeedItemDetail, FeederData, Triage } from '@edgar/ui/screens';
+import type { FeedItem, FeedItemDetail, FeederData, Remote, Triage } from '@edgar/ui/screens';
 import type { Paging } from '#web/library/rules/address';
 import { agoOf, clockOf, startedOf } from '#web/library/rules/format';
+import { refusalStateOf } from '#web/library/rules/outcome';
 
-/** One feeder for its page, or the refusal that denies it. */
+/** One feeder for its page, or `unavailable` when the server did not answer, or the refusal that denies it or finds nothing. */
 export type FeederLoad =
   | { readonly kind: 'refused'; readonly refusal: Refusal }
-  | { readonly kind: 'loaded'; readonly feeder: FeederData };
+  | { readonly kind: 'loaded'; readonly feeder: Remote<FeederData, 'unavailable'> };
 
 type Project = OutputOf<'feeder'>['projects'][number];
 
@@ -186,6 +187,17 @@ export function feederOf(
 }
 
 /**
+ * Turns a refusal into what the page shows: the screen's Retry when the server did not answer, else the refused page.
+ * @param refusal The refusal.
+ * @returns The feeder's load.
+ */
+function refusedOf(refusal: Refusal): FeederLoad {
+  return refusalStateOf(refusal) === 'failed'
+    ? { kind: 'loaded', feeder: { state: 'loaded', result: { ok: false, error: 'unavailable' } } }
+    : { kind: 'refused', refusal };
+}
+
+/**
  * Reads one feeder mount and one page of what it brought in to the project asked for, or to the first it feeds.
  * @param client The client for this request.
  * @param mount The mount id.
@@ -204,7 +216,7 @@ export async function loadFeeder(
   zone: string,
 ): Promise<FeederLoad> {
   const feeder = await client.call('feeder', { mountId: mount });
-  if (!feeder.ok) return { kind: 'refused', refusal: feeder.error };
+  if (!feeder.ok) return refusedOf(feeder.error);
   const project =
     feeder.value.projects.find((each) => each.project === asked) ?? feeder.value.projects[0];
   if (project === undefined)
@@ -218,9 +230,7 @@ export async function loadFeeder(
     limit: paging.size,
     offset: (paging.page - 1) * paging.size,
   });
-  if (!items.ok) return { kind: 'refused', refusal: items.error };
-  return {
-    kind: 'loaded',
-    feeder: feederOf(feeder.value, project, items.value, paging, now, zone),
-  };
+  if (!items.ok) return refusedOf(items.error);
+  const value = feederOf(feeder.value, project, items.value, paging, now, zone);
+  return { kind: 'loaded', feeder: { state: 'loaded', result: { ok: true, value } } };
 }

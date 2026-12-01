@@ -11,6 +11,7 @@ import {
   HREF,
   PageHeader,
   ScreenFrame,
+  type Remote,
   type ScreenNav,
   useFit,
 } from '#ui/screens/frame/index';
@@ -20,6 +21,7 @@ import type { FeederData } from '#ui/screens/integrations/types';
 import { DetailPanel } from '#ui/surfaces/index';
 import { useEffect } from 'react';
 import { feedColumns } from './feed-columns';
+import { FeederSkeleton } from './feeder-skeleton';
 import { PauseDialog } from './pause-dialog';
 
 export type FeederScreenProps = {
@@ -27,7 +29,7 @@ export type FeederScreenProps = {
   waitingCount: number;
   /** The signed-in person at the foot of the sidebar. */
   accountName: string;
-  feeder: FeederData;
+  feeder: Remote<FeederData, 'unavailable'>;
   selectedItemId?: string | undefined;
   confirmingPause: boolean;
   /** A pause or a resume is on its way: the switch waits for it. */
@@ -40,10 +42,13 @@ export type FeederScreenProps = {
   onPageChange: (page: number) => void;
   onPageSizeChange: (size: number) => void;
   onProjectChange: (project: string) => void;
+  onRetry: () => void;
 };
 
-/** One feeder mount: what it brought in, what came of each item, and the switch that pauses it, with who paused it and why; Escape closes an open item. */
-export const FeederScreen = (props: FeederScreenProps) => {
+/** A loaded feeder: what it brought in, what came of each item, and the switch that pauses it, with who paused it and why; Escape closes an open item. */
+const LoadedFeeder = (
+  props: Omit<FeederScreenProps, 'feeder'> & { readonly feeder: FeederData },
+) => {
   const { feeder } = props;
   const [box, fit] = useFit();
   const paused = feeder.paused !== undefined;
@@ -209,6 +214,37 @@ export const FeederScreen = (props: FeederScreenProps) => {
         onOpenChange={props.onConfirmingPauseChange}
         onPause={props.onPause}
       />
+    </ScreenFrame>
+  );
+};
+
+/** One feeder mount: its skeleton while it loads, a Retry when the server did not answer, else the feeder. */
+export const FeederScreen = (props: FeederScreenProps) => {
+  const { feeder } = props;
+  if (feeder.state === 'loaded' && feeder.result.ok) {
+    return <LoadedFeeder {...props} feeder={feeder.result.value} />;
+  }
+  return (
+    <ScreenFrame
+      current="integrations"
+      waitingCount={props.waitingCount}
+      accountName={props.accountName}
+      nav={props.nav}
+    >
+      <PageHeader>
+        <Crumb parent="Integrations" parentHref={HREF.integrations} current="Feeder" />
+      </PageHeader>
+      {feeder.state === 'loading' ? (
+        <FeederSkeleton />
+      ) : (
+        <StatePage
+          figure={<Figure name="plug" label="A plug pulled from its socket" />}
+          title="The feeder didn’t load"
+          action={<Button onClick={props.onRetry}>Retry</Button>}
+        >
+          The server didn’t answer. What the feeder brought in is kept; nothing is lost.
+        </StatePage>
+      )}
     </ScreenFrame>
   );
 };
