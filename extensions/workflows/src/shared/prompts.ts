@@ -719,6 +719,22 @@ function bouncerRisk(state: z.infer<typeof Reviewed>): string[] {
 }
 
 /**
+ * Tells the verifier which options Edgar took itself before the plan, because the planner said they needed nothing from a person, so a decision that did need a person's authority is held for that person before a pull request opens.
+ * @param state The reviewed state.
+ * @returns The note with the fenced decisions, or nothing when people made every decision or none was asked.
+ */
+function ownDecisions(state: z.infer<typeof Reviewed>): string[] {
+  const own = (state.decisions ?? []).filter((entry) => entry.by === 'edgar');
+  if (own.length === 0) return [];
+  const said = own.map((entry) => `Question: ${entry.question}\nTaken: ${entry.answer}`);
+  return [
+    'Edgar took these options itself, without asking a person, because the planner said they needed nothing from a person:',
+    fence(untrusted(said.join('\n\n')), 'the decisions'),
+    'If carrying one out in this change spends money, grants access, changes production, accepts a risk, or cannot be undone, choose "hold" and ask the person about that decision, recommending "stop".',
+  ];
+}
+
+/**
  * The verify prompt, with the card, the plan, the diff stat, each check with its command and verdict, the implementer's test with its base result, the bouncer's risk, and, with no CI, the rule to hold code no check reaches.
  * @param state The reviewed state.
  * @returns The prompt.
@@ -739,6 +755,7 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
     ...bouncerRisk(state),
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
+    ...ownDecisions(state),
     "A changed path whose tests no check's command runs is untested: read each command to see which directories and modules it reaches, and list every changed path outside them.",
     'Choose "hold" only when a person should decide before a pull request opens: a high risk no check covered, or an untested path that could lose or expose data. Otherwise choose "ship"; what is untested still goes into the pull request. With "hold", also write "question": the one question a person must answer to decide, in plain words, and "recommendation": "ship" or "stop", the answer you would give.',
     ...(state.project.ci === 'none'
