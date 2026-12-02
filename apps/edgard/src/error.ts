@@ -262,6 +262,11 @@ export const errors = {
     description: 'The session environment file #{path} could not be written: #{reason}',
     fix: 'Give the service user a writable session root.',
   },
+  error_credential_value_invalid: {
+    kind: 'invalid',
+    description: 'A #{provider} credential is one value, with no spaces or line breaks.',
+    fix: 'Send the value alone.',
+  },
   error_provider_not_mounted: {
     kind: 'invalid',
     description:

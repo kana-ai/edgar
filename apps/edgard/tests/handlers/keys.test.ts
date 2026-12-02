@@ -88,7 +88,7 @@ describe('createWorkspaceKeys', () => {
     const keys = await listed(dependencies);
     expect(keys.map((key) => [key.variable, key.label, key.set, key.check])).toEqual([
       ['CLAUDE_CODE_OAUTH_TOKEN', 'Claude subscription', true, null],
-      ['CLAUDE_CODE_OAUTH_TOKENS', 'Claude subscriptions', false, null],
+      ['CLAUDE_CODE_OAUTH_TOKENS', 'Claude subscription', false, null],
       ['ANTHROPIC_API_KEY', 'Anthropic API key', false, null],
       ['OPENAI_API_KEY', 'OpenAI API key', true, null],
     ]);
@@ -168,12 +168,23 @@ describe('createWorkspaceKeysTest', () => {
     ]);
   });
 
-  test('refuses a key of a provider no mounted runtime calls, and calls no provider', async () => {
+  test('refuses a variable no mounted provider reads, and calls no provider', async () => {
     const { dependencies, sent } = fakeOf({ OPENAI_API_KEY: apiKey });
     const answer = await tested({ ...dependencies, providers: [anthropic] }, 'OPENAI_API_KEY');
     expect([answer.ok ? 'ok' : answer.error.code, sent.length]).toEqual([
-      'error_provider_not_mounted',
+      'error_workspace_key_unset',
       0,
+    ]);
+  });
+
+  test('lists only the variables of the mounted providers, in mount order', async () => {
+    const { dependencies } = fakeOf({});
+    const keys = await listed({ ...dependencies, providers: [openai, anthropic] });
+    expect(keys.map((key) => [key.variable, key.provider, key.kind])).toEqual([
+      ['OPENAI_API_KEY', 'openai', 'api_key'],
+      ['CLAUDE_CODE_OAUTH_TOKEN', 'anthropic', 'subscription'],
+      ['CLAUDE_CODE_OAUTH_TOKENS', 'anthropic', 'subscription'],
+      ['ANTHROPIC_API_KEY', 'anthropic', 'api_key'],
     ]);
   });
 

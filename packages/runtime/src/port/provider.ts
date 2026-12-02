@@ -3,9 +3,8 @@ import type { CredentialKind } from '../proxy/credentials';
 import type { BodySchema } from '../proxy/request';
 import type { Usage } from './types';
 
-/** The ids of the model providers whose credentials the database, the API and the web app know.
- * shortcut: credential rows and the API still check these ids; they become ids of the mounted providers, and this list goes, when a third provider lands. */
-export type Vendor = 'anthropic' | 'openai';
+/** The id of a model provider, which stored credentials, the API and the proxy name it by, such as `anthropic`. */
+export type ProviderId = string;
 
 /** A call a provider's clients may make through the proxy, always a POST: the schema its body must match, and whether its answer carries usage, which a token count does not. */
 export interface ProviderCall {
@@ -71,9 +70,10 @@ export interface ProviderLogins {
   ) => Promise<Result<Login, Problem>>;
 }
 
-/** A model provider the proxy reaches for the runtimes that use it: its id, its upstream host, the proxy path its calls arrive under, the base path its clients are given, its variables, how its answers report usage, the calls it allows, how it signs a request, the smallest call that tests a credential, or none when the credential is checked by reading it, how it limits credentials, and, when its subscriptions are renewable logins, how to read and renew them. */
+/** A model provider the proxy reaches for the runtimes that use it: its id, how a person's credential of each kind is named, its upstream host, the proxy path its calls arrive under, the base path its clients are given, its variables, how its answers report usage, the calls it allows, how it signs a request, the smallest call that tests a credential, or none when the credential is checked by reading it, how it limits credentials, and, when its subscriptions are renewable logins, how to read and renew them. */
 export interface ModelProvider {
-  readonly id: Vendor;
+  readonly id: ProviderId;
+  readonly labels: Readonly<Record<CredentialKind, string>>;
   readonly host: string;
   readonly prefix: string;
   readonly base: string;
@@ -95,6 +95,7 @@ export function defineProvider(provider: ModelProvider): ModelProvider {
   return Object.freeze({
     ...provider,
     calls: new Map(provider.calls),
+    labels: Object.freeze({ ...provider.labels }),
     limits: Object.freeze({ ...provider.limits }),
     variables: Object.freeze({
       ...provider.variables,

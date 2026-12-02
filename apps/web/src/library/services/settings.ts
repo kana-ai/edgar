@@ -6,6 +6,7 @@ import type {
   DoctorCheck,
   FilesData,
   Invite,
+  KeyProvider,
   Member,
   ModelKey,
   NotificationsData,
@@ -618,6 +619,16 @@ async function everyCheck(client: Client): Promise<Outcome<OutputOf<'doctor'>>> 
 }
 
 /**
+ * Reads a provider id as one the settings screens name.
+ * shortcut: the settings screens name two providers by hand, so a key of any other provider is left out of them; they take names from the mounted providers in the next change.
+ * @param provider The provider id.
+ * @returns The provider, or undefined when the screens do not name it.
+ */
+function screenProviderOf(provider: string): KeyProvider | undefined {
+  return provider === 'anthropic' || provider === 'openai' ? provider : undefined;
+}
+
+/**
  * Maps your own stored credentials onto Model keys, never their values. A key is personal, so an Admin's list holds only their own too; a retired one is left out.
  * @param rows The credentials route's rows.
  * @param email The signed-in email, whose keys are kept.
@@ -631,13 +642,16 @@ export function keysOf(
   now: Date,
   zone: string,
 ): readonly ModelKey[] {
-  return rows.flatMap((row) =>
-    row.state === 'retired' || row.owner.toLowerCase() !== email.toLowerCase()
+  return rows.flatMap((row) => {
+    const provider = screenProviderOf(row.provider);
+    return provider === undefined ||
+      row.state === 'retired' ||
+      row.owner.toLowerCase() !== email.toLowerCase()
       ? []
       : [
           {
             id: row.credentialId,
-            provider: row.provider,
+            provider,
             kind: row.kind,
             state: row.state,
             ...(row.limitedUntil === null
@@ -648,8 +662,8 @@ export function keysOf(
               : { checked: startedOf(row.lastCheckedAt, now, zone) }),
             ...(row.hint === null ? {} : { hint: row.hint }),
           },
-        ],
-  );
+        ];
+  });
 }
 
 /** One workspace key as the workspace keys route answers it. */
@@ -667,18 +681,22 @@ export function workspaceKeysOf(
   now: Date,
   zone: string,
 ): readonly WorkspaceKey[] {
-  return rows.map(({ variable, label, provider, kind, set, check }): WorkspaceKey => {
+  return rows.flatMap(({ variable, label, provider: id, kind, set, check }): WorkspaceKey[] => {
+    const provider = screenProviderOf(id);
+    if (provider === undefined) return [];
     const key = { variable, label, provider, kind };
-    if (!set) return { ...key, state: 'unset' };
-    if (check === null) return { ...key, state: 'untested' };
-    return {
-      ...key,
-      state: check.state,
-      checked: startedOf(check.checkedAt, now, zone),
-      ...(check.limitedUntil === null
-        ? {}
-        : { limitedUntil: startedOf(check.limitedUntil, now, zone) }),
-    };
+    if (!set) return [{ ...key, state: 'unset' }];
+    if (check === null) return [{ ...key, state: 'untested' }];
+    return [
+      {
+        ...key,
+        state: check.state,
+        checked: startedOf(check.checkedAt, now, zone),
+        ...(check.limitedUntil === null
+          ? {}
+          : { limitedUntil: startedOf(check.limitedUntil, now, zone) }),
+      },
+    ];
   });
 }
 
