@@ -275,7 +275,8 @@ async function memberKeysOf(
   if (text === undefined || text === '') return ok(undefined);
   const key = sealingKey(text);
   if (!key.ok) return key;
-  const values = await credentialSecrets(context.database, key.value, (failure) => {
+  const providers = mountedProviders(context.mounts);
+  const values = await credentialSecrets(context.database, key.value, providers, (failure) => {
     context.logger.log('warn', 'credential unreadable', { code: failure.code });
   });
   if (!values.ok) return values;

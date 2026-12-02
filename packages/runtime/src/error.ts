@@ -133,8 +133,8 @@ export const errors = {
   },
   error_credential_login_invalid: {
     kind: 'invalid',
-    description: 'The ChatGPT login cannot be read: #{reason}.',
-    fix: 'Send the whole auth.json that codex login writes after you sign in with ChatGPT.',
+    description: 'The login cannot be read: #{reason}.',
+    fix: "Send the whole login file the provider's sign-in writes.",
   },
   error_credential_refused: {
     kind: 'rejected',

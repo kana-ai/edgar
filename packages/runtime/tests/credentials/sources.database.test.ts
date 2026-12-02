@@ -3,7 +3,6 @@ import { memberId, type MemberId, type Problem } from '@edgar/core';
 import { jsonb } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { sealingKey, unseal } from '../../src/credentials/cipher';
-import { parseLogin } from '../../src/credentials/login';
 import {
   retireCredential,
   storeCredential,
@@ -11,6 +10,7 @@ import {
 } from '../../src/credentials/records';
 import { credentialSecrets, memberCredentials } from '../../src/credentials/sources';
 import type { CredentialKind } from '../../src/proxy/credentials';
+import { testLoginFile, testLogins, testRenewUrl } from '../fixtures/provider';
 
 const fresh = await freshDatabase();
 const database = fresh.database;
@@ -150,58 +150,42 @@ await database
   .where('id', '=', hopper)
   .execute();
 
-const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
-
 /**
- * Builds the content of a Codex auth.json.
- * @param name What its tokens are named after.
- * @param access Its access token.
- * @returns The JSON text.
- */
-function authFile(name: string, access = `sentinel-${name}-access`): string {
-  return JSON.stringify({
-    auth_mode: 'chatgpt',
-    tokens: {
-      id_token: `${part({})}.${part({ sub: name })}.sig`,
-      access_token: access,
-      refresh_token: `sentinel-${name}-refresh`,
-      account_id: `account-${name}`,
-    },
-  });
-}
-
-/**
- * Stores an OpenAI credential a test needs.
+ * Stores a credential of the provider whose subscriptions are logins.
  * @param owner Its owner.
- * @param kind A ChatGPT login or an API key.
+ * @param kind A login or an API key.
  * @param value Its value.
  * @returns Its id.
  */
 async function storedOpenai(owner: MemberId, kind: CredentialKind, value: string): Promise<string> {
-  const result = await storeCredential(database, key, {
-    member: owner,
-    provider: 'openai',
-    kind,
-    value,
-    checked: { state: 'active' },
-    at: new Date(),
-  });
+  const result = await storeCredential(
+    database,
+    key,
+    {
+      member: owner,
+      provider: 'openai',
+      kind,
+      value,
+      checked: { state: 'active' },
+      at: new Date(),
+    },
+    testLogins.read,
+  );
   if (!result.ok) throw new Error(result.error.code);
   return result.value.id;
 }
 
-await storedOpenai(grace, 'subscription', authFile('grace'));
+await storedOpenai(grace, 'subscription', testLoginFile('grace'));
 await storedOpenai(ada, 'api_key', 'sentinel-ada-openai-key');
-await storedOpenai(ada, 'subscription', authFile('ada'));
+await storedOpenai(ada, 'subscription', testLoginFile('ada'));
 
-/** A login whose access token expired long ago, so its first use renews it. */
-const expired = `${part({ alg: 'none' })}.${part({ exp: 1 })}.sig`;
-const linusLogin = await storedOpenai(linus, 'subscription', authFile('linus', expired));
+/** A login whose renew-by time passed long ago, so its first use renews it. */
+const linusLogin = await storedOpenai(linus, 'subscription', testLoginFile('linus', 1));
 
 /** Every token the login of linus has held, which a renewal test changes. */
 const linusTokens = new Set([
-  `${part({})}.${part({ sub: 'linus' })}.sig`,
-  expired,
+  'sentinel-linus-id',
+  'sentinel-linus-access',
   'sentinel-linus-refresh',
   'sentinel-linus-renewed-access',
   'sentinel-linus-renewed-refresh',
@@ -231,7 +215,7 @@ async function rested(): Promise<void> {
 /**
  * Builds the store of one session over the test database.
  * @param ids The run and session.
- * @param renewal The upstream a ChatGPT login is renewed through.
+ * @param renewal The upstream a login is renewed through.
  * @returns The store, and the problems it reported.
  */
 function storeOf(
@@ -249,7 +233,7 @@ function storeOf(
       host === 'api.anthropic.com'
         ? { id: 'anthropic', limits: { perModel: false, reset: () => undefined } }
         : host === 'api.openai.com'
-          ? { id: 'openai', limits: { perModel: true, reset: () => undefined } }
+          ? { id: 'openai', limits: { perModel: true, reset: () => undefined }, logins: testLogins }
           : undefined,
     workspace: (host) =>
       host === 'api.anthropic.com'
@@ -437,8 +421,8 @@ describe('memberCredentials', () => {
   });
 });
 
-describe('memberCredentials with ChatGPT logins', () => {
-  test("sends the requester's own ChatGPT login with its account, then a teammate's, then the requester's API key, the workspace key last", async () => {
+describe('memberCredentials with logins', () => {
+  test("sends the requester's own login with its account, then a teammate's, then the requester's API key, the workspace key last", async () => {
     const { store, lost } = storeOf(await session(ada));
     const answers = upstream({
       'sentinel-ada-access': 429,
@@ -463,8 +447,8 @@ describe('memberCredentials with ChatGPT logins', () => {
       calls.push(url);
       return Promise.resolve(
         Response.json({
-          access_token: 'sentinel-linus-renewed-access',
-          refresh_token: 'sentinel-linus-renewed-refresh',
+          access: 'sentinel-linus-renewed-access',
+          refresh: 'sentinel-linus-renewed-refresh',
         }),
       );
     };
@@ -477,11 +461,11 @@ describe('memberCredentials with ChatGPT logins', () => {
       .where('id', '=', linusLogin)
       .executeTakeFirstOrThrow();
     const saved = unseal(key, row.sealed, linusLogin);
-    expect(calls).toEqual(['https://auth.openai.com/oauth/token']);
+    expect(calls).toEqual([testRenewUrl]);
     expect(answers.seen).toEqual(['sentinel-linus-renewed-access@account-linus']);
-    expect([row.state, saved.ok ? parseLogin(saved.value) : saved]).toMatchObject([
+    expect([row.state, saved.ok ? testLogins.read(saved.value) : saved]).toMatchObject([
       'active',
-      { ok: true, value: { refreshToken: 'sentinel-linus-renewed-refresh' } },
+      { ok: true, value: { renewal: 'sentinel-linus-renewed-refresh' } },
     ]);
     const secrets = new Set(store.secrets());
     expect(
@@ -494,13 +478,16 @@ describe('memberCredentials with ChatGPT logins', () => {
 });
 
 describe('credentialSecrets', () => {
-  test('decrypts every stored value, retired ones included, and each token of a ChatGPT login, for redaction', async () => {
-    const values = await credentialSecrets(database, key, () => undefined);
+  test('decrypts every stored value, retired ones included, and each secret of a login, for redaction', async () => {
+    const providers: Parameters<typeof credentialSecrets>[2] = [
+      { id: 'openai', logins: testLogins },
+    ];
+    const values = await credentialSecrets(database, key, providers, () => undefined);
     const shown = values.ok ? values.value.filter((value) => !linusTokens.has(value)) : [];
     expect(shown.toSorted()).toEqual(
       [
-        `${part({})}.${part({ sub: 'ada' })}.sig`,
-        `${part({})}.${part({ sub: 'grace' })}.sig`,
+        'sentinel-ada-id',
+        'sentinel-grace-id',
         'sentinel-ada-access',
         'sentinel-ada-openai-key',
         'sentinel-ada-own',

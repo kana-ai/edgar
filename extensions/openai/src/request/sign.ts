@@ -1,10 +1,6 @@
 import { ok, type Problem, type Result } from '@edgar/core';
-import {
-  parseLogin,
-  type Outgoing,
-  type ProviderCredential,
-  type ProviderRequest,
-} from '@edgar/runtime';
+import type { Outgoing, ProviderCredential, ProviderRequest } from '@edgar/runtime';
+import { readLogin } from '../login/file';
 
 /** OpenAI's API host. */
 export const host = 'api.openai.com';
@@ -44,7 +40,7 @@ export function outgoing(request: ProviderRequest, credential: ProviderCredentia
  */
 export function probe(credential: ProviderCredential): Result<Outgoing | undefined, Problem> {
   if (credential.kind === 'subscription') {
-    const login = parseLogin(credential.value);
+    const login = readLogin(credential.value);
     return login.ok ? ok(undefined) : login;
   }
   const body = { model: 'gpt-5-nano', input: 'Say ok.', max_output_tokens: 16, store: false };
