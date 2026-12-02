@@ -227,7 +227,7 @@ edgar account notifications
 
 Role: viewer.
 
-Shows where EDGAR tells you things and which events go to each place: your linked chat handle, or none, and the chat service the chat extension names, your sign-in address, and a chat and an email choice for each event (`waiting`, `finished`, `failed`, `keyRefused`, `dailySummary`). An event you never changed shows its default. API: `GET /v1/account/notifications`.
+Shows where EDGAR tells you things and which events go to each place: your linked chat handle, or none, and the chat service the chat extension names, your sign-in address, a chat and an email choice for each event (`waiting`, `finished`, `failed`, `keyRefused`, `dailySummary`), and the review level you picked for pull requests you write. An event you never changed shows its default, and a review level you never picked shows as `null`, which means the default, `just_fix_it`. API: `GET /v1/account/notifications`.
 
 #### edgar account notifications when
 
@@ -238,6 +238,16 @@ edgar account notifications when --event <event> --channel chat|email --on true|
 Role: viewer.
 
 Turns one event on or off in one place, for you only. API: `PUT /v1/account/notifications/when`.
+
+#### edgar account notifications review
+
+```text
+edgar account notifications review --level just_fix_it|ask_blockers|ask_everything|review_only
+```
+
+Role: viewer.
+
+Sets your review level, for you only: how much EDGAR may fix on a pull request you wrote before it asks you. `just_fix_it` fixes every finding and pushes, `ask_blockers` asks before it touches a blocker, `ask_everything` asks before every fix, and `review_only` reviews and pushes nothing. Any other value is refused with `invalid_input`. API: `PUT /v1/account/notifications/review`.
 
 #### edgar account notifications chat link
 
