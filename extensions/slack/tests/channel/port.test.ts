@@ -447,6 +447,35 @@ describe('slackChannel.listen', () => {
     },
   );
 
+  test('judges each reply of a thread anew, so one after the question closed is a message', async () => {
+    const stopper = new AbortController();
+    const { clock } = fakeClock(stopper);
+    const answers = [await fixture('identity'), await fixture('connection'), await fixture('user')];
+    const { channel, memory, sockets } = build(answers, { clock });
+    const ask = { thread, kind: 'question', id: 'q-1', people: [], at: clock.now() };
+    const open = [true, false];
+    const heard: string[] = [];
+    const listening = channel.listen(
+      async (event) => {
+        heard.push(event.kind);
+        if (heard.length === 2) stopper.abort();
+        return 'accepted';
+      },
+      stopper.signal,
+      undefined,
+      async () => ok(new Map(open.shift() ? [['q-1', { current: 'q-1', waits: true }]] : [])),
+    );
+    await opened(sockets);
+    memory.entries.set('asks', { value: [ask], version: 1 });
+    const text = await frame('reply');
+    sockets.handlers[0]?.message(text);
+    sockets.handlers[0]?.message(
+      text.replace('1795710000.000100', '1795710000.000200').replace('Ev0001', 'Ev0002'),
+    );
+    await listening;
+    expect(heard).toEqual(['answer', 'message']);
+  });
+
   test('closes the approval an accepted button decides when the host has a lookup', async () => {
     const stopper = new AbortController();
     const { clock } = fakeClock(stopper);

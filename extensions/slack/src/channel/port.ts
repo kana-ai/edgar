@@ -142,7 +142,7 @@ async function openAsks(listening: Listening, thread: string): Promise<readonly 
 }
 
 /**
- * Reads the open asks a message may answer, once per message for the last 1000: both events of a mention are judged on the same asks, so one of them is heard, never neither and never both.
+ * Reads the open asks a message may answer, once per message for the last 1000: both events of a mention are judged on the same asks, so within one worker one of them is heard, never neither and never both.
  * @param listening What this listen shares.
  * @param payload The events API payload.
  * @returns The asks, none for a message outside a thread.
