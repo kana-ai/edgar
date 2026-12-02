@@ -861,7 +861,7 @@ describe('pullReview', () => {
         '',
         "Or reply `fix it` or `skip` under a finding's note to apply or leave only that one.",
         '',
-        'Ask me anything about a finding in a reply, and I will answer here. Only the author of this pull request can approve changes.',
+        'Ask me anything about a finding in a reply, and I will answer here. Only the author of this pull request or a workspace Admin can approve changes.',
         '',
         'If you commit a suggestion yourself with its "Commit suggestion" button, the branch moves: what you choose after it goes on top of the new commit, which this review does not read.',
       ].join('\n'),

@@ -37,7 +37,7 @@ const applyComment = [
   '',
   "Or reply `fix it` or `skip` under a finding's note to apply or leave only that one.",
   '',
-  'Ask me anything about a finding in a reply, and I will answer here. Only the author of this pull request can approve changes.',
+  'Ask me anything about a finding in a reply, and I will answer here. Only the author of this pull request or a workspace Admin can approve changes.',
   '',
   'If you commit a suggestion yourself with its "Commit suggestion" button, the branch moves: what you choose after it goes on top of the new commit, which this review does not read.',
 ].join('\n');
@@ -46,8 +46,9 @@ const applyComment = [
 const againComment =
   'When you are ready, reply `Apply all`, `Apply` and the finding ids, or `Skip`.';
 
-/** What the run says to an approval from someone other than the pull request's author. */
-export const authorOnlyText = 'Only the author of this pull request can approve these changes.';
+/** What the run says to an approval from someone other than the pull request's author or a workspace Admin. */
+export const authorOnlyText =
+  'Only the author of this pull request or a workspace Admin can approve these changes.';
 
 /** What the run says to an approval from the web app or chat whose person's grant links no forge account, so it cannot be matched to the author. */
 export const unlinkedText =
