@@ -9,10 +9,9 @@ import {
   type RunId,
 } from '@edgar/core';
 import { read, transaction, type Database, type DatabaseFailure } from '@edgar/database';
-import { sql } from 'kysely';
 import { followThread } from '../delivery/notify';
 import { cancelRun } from '../store/cancel';
-import { startedBy } from './family';
+import { ofCards } from './family';
 
 /** What the journal keeps as the reason a run was cancelled when a person took its card. */
 const takenReason = 'A person took the card.';
@@ -55,15 +54,7 @@ async function waitingRuns(
           .where('extension', '=', feed.extension)
           .where('archived_at', 'is', null),
       )
-      .where((where) =>
-        where.or([
-          startedBy('trigger_key', sql<string>`${`${feed.extension}:`} || runs.ticket`),
-          where.and([
-            where('retry_of', 'is not', null),
-            sql<boolean>`EXISTS (SELECT 1 FROM runs card WHERE card.project_id = runs.project_id AND card.ticket = runs.ticket AND card.trigger_key = ${`${feed.extension}:`} || runs.ticket)`,
-          ]),
-        ]),
-      )
+      .where(ofCards(feed.extension))
       .orderBy('id')
       .limit(waitingLimit)
       .execute(),

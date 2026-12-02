@@ -1,8 +1,9 @@
-import type { FeedComment } from '@edgar/core';
+import { runId, type FeedComment } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
+import { cardNameOf } from '../delivery/endings';
 import { pullSignal } from '../store/signals';
-import { startedBy } from './family';
+import { ofCards } from './family';
 import type { CommentFeed } from './intake';
 
 /** A run a comment may revise: ready to merge or parked after its draft, with the pull request it opened, and its card's short key when its feeder gave one. */
@@ -10,11 +11,11 @@ interface Revisable {
   readonly id: string;
   readonly title: string;
   readonly ticket: string | null;
-  readonly key: string | null;
+  readonly key: string | undefined;
 }
 
 /**
- * Finds the run a comment can revise: in the feed's project, waiting for its pull request to merge or parked, holding a step output with the pull request it opened, and either started from the card the comment is on or owning the pull request it is on; revise and answer runs never count.
+ * Finds the run a comment can revise: in the feed's project, waiting for its pull request to merge or parked, holding a step output with the pull request it opened, and either started from the card the comment is on, or a retry of such a run, or owning the pull request it is on; revise and answer runs never count.
  * @param open The page's transaction.
  * @param feed The comment's feed.
  * @param comment The comment.
@@ -32,7 +33,6 @@ export async function revisableRun(
     .selectFrom('runs')
     .innerJoin('steps', 'steps.run_id', 'runs.id')
     .select(['runs.id', 'runs.title', 'runs.ticket'])
-    .select(sql<string | null>`runs.input->'item'->>'key'`.as('key'))
     .where('runs.project_id', '=', feed.project_id)
     .$if(triggered.length > 0, (query) => query.where('runs.workflow', 'not in', triggered))
     .where(pull, 'is not', null)
@@ -47,17 +47,16 @@ export async function revisableRun(
     )
     .where((where) =>
       where.or([
-        where.and([
-          where('runs.ticket', '=', comment.on),
-          startedBy('runs.trigger_key', `${feed.extension}:${comment.on}`),
-        ]),
+        where.and([where('runs.ticket', '=', comment.on), ofCards(feed.extension)]),
         where(pull, '=', comment.onUrl),
       ]),
     )
     .orderBy('runs.created_at', 'desc')
     .orderBy('steps.seq', 'desc')
     .executeTakeFirst();
-  return row;
+  if (row === undefined) return undefined;
+  const { key } = await cardNameOf(open, runId.parse(row.id));
+  return { ...row, key };
 }
 
 /** The comments of one page that revise one run, the feed of the run's project, the feed items that hold them, and the outcome slot of the newest. */

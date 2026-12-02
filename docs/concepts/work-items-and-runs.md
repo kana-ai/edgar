@@ -71,7 +71,7 @@ Once a card's newest run has ended as `succeeded`, `failed` or `cancelled`, a ne
 - its title or text changed;
 - or it was handed to someone else and then assigned to EDGAR's account again.
 
-A new version that changes none of these, such as a label, a status move or a comment, starts nothing and is linked to the newest run. So EDGAR's own writes on a card after its run never start another one. While the newest run is still going, every new version goes to it, as before.
+A new version that changes none of these, such as a label, a status move or a comment, starts nothing and is linked to the newest run. So EDGAR's own writes on a card after its run never start another one. A retry, from any stage, counts as working on the card its first run began with. While the newest run is still going, every new version goes to it, as before.
 
 The next run's trigger key is `<mount>:<upstream id>:recurrence:<n>`, counted with the recurrences of a fixed card that was seen again (see [Configuration](../reference/configuration.md#feeders)). Comments and answers on the card reach its newest run, a closed card cancels it, and each run keeps its own comments on the card, so the next run never replaces what an earlier one said. An incident or report that is seen again follows the recurrence rule instead.
 

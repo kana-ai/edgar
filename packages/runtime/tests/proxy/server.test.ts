@@ -257,6 +257,32 @@ describe('the model egress proxy', () => {
     ]);
   });
 
+  test('tells why the provider refused a call, with no key in it, and nothing of an answered call', async () => {
+    const leaked = `{"error":{"message":"role: bad value, sk-ant-${'a'.repeat(24)}"}}`;
+    const proxy = proxyWith(() => new Response(leaked, { status: 400 }));
+    const reply = await proxy.handle(call('/anthropic/v1/messages'));
+    expect([reply.status, await reply.text()]).toEqual([400, leaked]);
+    expect(proxy.refused).toMatchObject([
+      { sessionId: 's1', refusal: { code: 'error_proxy_upstream_refused' } },
+    ]);
+    const told = proxy.refused[0]?.refusal.message ?? '';
+    expect([told.includes('status 400'), told.includes('role: bad value')]).toEqual([true, true]);
+    expect(told).not.toContain('sk-ant-a');
+    const answered = proxyWith(sse);
+    await (await answered.handle(call('/anthropic/v1/messages'))).text();
+    expect(answered.refused).toEqual([]);
+  });
+
+  test('relays an error body that cannot be read as an empty one, and still tells of it', async () => {
+    const proxy = proxyWith(() => {
+      const broken = chunked(['{"err'], 'fail');
+      return new Response(broken.body, { status: 500 });
+    });
+    const reply = await proxy.handle(call('/anthropic/v1/messages'));
+    expect([reply.status, await reply.text()]).toEqual([500, '']);
+    expect(proxy.refused[0]?.refusal.message).toContain('no reason given');
+  });
+
   test('refuses a redirect', async () => {
     const proxy = proxyWith(
       () => new Response(null, { status: 302, headers: { location: 'https://elsewhere.example' } }),
