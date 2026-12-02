@@ -21,6 +21,7 @@ import { askLines } from '../../src/process/asks';
 import { createLogger } from '../../src/process/logger';
 import {
   refusalLines,
+  refusedLine,
   hearReplies,
   mayAsk,
   openSocket,
@@ -162,6 +163,24 @@ describe('replyHandler', () => {
     expect(lines.join('\n')).not.toContain('ana@example.com');
   });
 
+  test('tells the thread why it cannot take an answer from a colleague whose Slack address is no member, so the answer never vanishes', async () => {
+    const { handler, said } = harness();
+    const outcomes = [
+      await handler(answer(actor('new@example.com'))),
+      await handler(answer(actor('ana@example.com', 'outside'))),
+      await handler(answer(actor(undefined))),
+      await handler(answer(actor('ana@example.com'), { text: '   ' })),
+    ];
+    expect(outcomes).toEqual(['refused', 'refused', 'refused', 'refused']);
+    expect(said).toEqual([
+      `C1:1.0 ${refusalLines.not_member}`,
+      `C1:1.0 ${refusalLines.outside}`,
+      `C1:1.0 ${refusalLines.no_email}`,
+      `C1:1.0 ${refusalLines.unreadable}`,
+    ]);
+    expect(said.join('\n')).not.toContain('new@example.com');
+  });
+
   test('refuses an answer the route refuses, such as a closed question', async () => {
     const closed = problem(errors, 'error_question_closed', { question: 'q' });
     const { handler, calls, lines } = harness(err(closed));
@@ -186,7 +205,7 @@ describe('replyHandler', () => {
     expect(refusalLines.error_question_superseded).toContain('Answer the latest message');
   });
 
-  test('tells the thread an option the question no longer offers, and says nothing for any other refusal', async () => {
+  test('tells the thread an option the question no longer offers, and that the question is still open for any other refusal', async () => {
     const gone = harness(
       err(problem(errors, 'error_answer_option_unknown', { question: 'q', option: 'o' })),
     );
@@ -200,7 +219,7 @@ describe('replyHandler', () => {
     expect(outcomes).toEqual(['refused', 'refused']);
     expect([gone.said, other.said]).toEqual([
       [`C1:1.0 ${refusalLines.error_answer_option_unknown}`],
-      [],
+      [`C1:1.0 ${refusedLine}`],
     ]);
   });
 

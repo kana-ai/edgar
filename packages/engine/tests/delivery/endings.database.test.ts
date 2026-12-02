@@ -352,7 +352,7 @@ describe('tellEnded', () => {
           text: endedText('failed'),
           link: 'Open run',
           brief:
-            'My run stopped on a failure I could not get past; can someone look at it before it is retried?',
+            'My run stopped on a fault in me, not in this card. A retry from its page picks it up again.',
         },
       ],
     });
@@ -385,7 +385,7 @@ describe('tellEnded', () => {
           card: { id: 'ENG-412', title: 'Test run' },
           text: endedText({ stage: 'plan' }),
           link: 'Open run ENG-412',
-          brief: 'The plan step ran out of time; should someone give it longer and retry the run?',
+          brief: 'The plan step ran out of time. Its card says how to give it longer.',
         },
       ],
     });

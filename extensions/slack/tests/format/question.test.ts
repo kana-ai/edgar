@@ -114,9 +114,9 @@ describe('updateText, in the words earlier versions said in a thread', () => {
     expect(updateText(update, undefined)).toBeUndefined();
   });
 
-  test('says who answered and who took it, by name, never by address', () => {
+  test('says who answered, with the answer they chose, and who took it, by name, never by address', () => {
     expect(updateText({ kind: 'answered', by: ada, answer: 'Option A' }, undefined)).toBe(
-      'Answered by Ada Lovelace. Picking it back up.',
+      'Answered by Ada Lovelace: Option A. Picking it back up.',
     );
     expect(updateText({ kind: 'taken', by: ada }, undefined)).toBe(
       'This has been taken by Ada Lovelace.',
@@ -153,7 +153,7 @@ describe('updateText, in the words earlier versions said in a thread', () => {
       said: 'I stopped at the Ci 1 step. error_stack_helper_failed.',
       link: 'Open run ENG-412 · Ci 1',
       brief:
-        'My run stopped on a failure I could not get past; can someone look at it before it is retried?',
+        'My run stopped on a fault in me, not in this card. A retry from its page picks it up again.',
     } as const;
     expect(updateText(update, undefined)).toBe(update.brief);
   });

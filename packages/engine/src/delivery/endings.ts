@@ -12,55 +12,55 @@ import { trackerCard } from '../feeds/mirror';
 /** How a run's thread hears it ended. */
 type EndedOutcome = Extract<QuestionUpdate, { readonly kind: 'ended' }>['outcome'];
 
-/** Each way the engine itself ends a run: what the card is told, as earlier versions handed a card back (why it stopped, whose fault it is, and what a person does next: a failed run can be retried, a parked one waits for a person), what the run's thread hears, and the one sentence a chat channel asks a person. */
+/** Each way the engine itself ends a run: what the card is told, as earlier versions handed a card back (why it stopped, whose fault it is, and what a person does next: a failed run can be retried, a parked one waits for a person), what the run's thread hears, and the one sentence a chat channel shows, a statement and never a question. */
 const endings = {
   failed: {
     outcome: 'failed',
     text: 'I stopped: a step of this run failed, and I could not get past it. This is a fault in me rather than in this card. If it looks like a one-off, retry the run from its page and I will pick it up again.',
     brief:
-      'My run stopped on a failure I could not get past; can someone look at it before it is retried?',
+      'My run stopped on a fault in me, not in this card. A retry from its page picks it up again.',
   },
   deadline: {
     outcome: 'timed_out',
     text: 'I stopped: the run ran out of time. If it was just a slow day, retry the run from its page and I will try again with a fresh deadline.',
-    brief: 'My run ran out of time; should someone retry it with a fresh deadline?',
+    brief: 'My run ran out of time. A retry from its page starts it with a fresh deadline.',
   },
   budget: {
     outcome: 'failed',
     text: 'I stopped: the run spent its budget, and I was told not to spend more. It may simply be a big change. If it is worth more, retry the run from its page and it starts with a fresh budget.',
-    brief: 'My run spent its whole budget; is the change worth a retry with a fresh budget?',
+    brief: 'My run spent its whole budget. A retry from its page starts it with a fresh budget.',
   },
   unanswered: {
     outcome: 'timed_out',
     text: 'I stopped: what I was waiting for did not come in time. Once it has come, retry the run from its page and I will pick it up again.',
     brief:
-      'What my run was waiting for did not come in time; should someone retry it once it has come?',
+      'What my run was waiting for did not come in time. A retry once it has come picks it up.',
   },
   crashed: {
     outcome: 'failed',
     text: 'I stopped: the run broke off too many times, so a person needs to look at it. This is a fault in me rather than in this card, and its run page shows where it broke off.',
-    brief: 'My run broke off too many times; can someone look at it before it is retried?',
+    brief: 'My run broke off too many times. Its run page shows where.',
   },
   unknown: {
     outcome: 'failed',
     text: "I stopped: I can't tell whether my last change went through, so a person needs to check it. Look at the branch and the pull request before you decide on its run page.",
     brief:
-      "I can't tell whether my last change went through; can someone check the branch and the pull request?",
+      "I can't tell whether my last change went through. The branch and the pull request show what landed.",
   },
   changed: {
     outcome: 'failed',
     text: 'I stopped: EDGAR was updated, and this run cannot go on under the new version. Retry it to start again.',
     brief:
-      'EDGAR was updated and this run cannot go on under the new version; should someone retry it?',
+      'EDGAR was updated and this run cannot go on under the new version. A retry starts it again.',
   },
 } as const satisfies Record<
   string,
   { readonly outcome: EndedOutcome; readonly text: string; readonly brief: string }
 >;
 
-/** What a person is asked when a failed run's failure may pass on its own. */
+/** What a chat channel is told when a failed run's failure may pass on its own. */
 const passingBrief =
-  'My run stopped on a failure that may pass on its own; should someone retry it?';
+  'My run stopped on a failure that may pass on its own. A retry from its page picks it up again.';
 
 /** A way the engine itself ends a run: failed, out of time, out of budget, a wait that ran out, too many crashes, an outcome nobody knows, a changed workflow, or a step that reached its stage's time limit. */
 export type Ending = keyof typeof endings | { readonly stage: string };
@@ -68,7 +68,7 @@ export type Ending = keyof typeof endings | { readonly stage: string };
 /**
  * What the card and the thread are told when the engine ends its run this way: a step that reached its stage's limit ran out of time, and gets more under its stage.
  * @param ending How the engine ended the run.
- * @returns The outcome the thread hears, the comment's text and the question a chat channel asks.
+ * @returns The outcome the thread hears, the comment's text and the sentence a chat channel shows.
  */
 function saidOf(ending: Ending): {
   readonly outcome: EndedOutcome;
@@ -80,7 +80,7 @@ function saidOf(ending: Ending): {
   return {
     outcome: 'timed_out',
     text: `I stopped: the ${step} step ran out of time. If it needs longer, raise timeout_minutes under [stages.${step}] in the project's edgar.toml, then retry the run from its page.`,
-    brief: `The ${step} step ran out of time; should someone give it longer and retry the run?`,
+    brief: `The ${step} step ran out of time. Its card says how to give it longer.`,
   };
 }
 
@@ -109,7 +109,7 @@ interface CardName {
   readonly url: string | undefined;
 }
 
-/** What people are told when a run ends: the outcome its thread hears, the card comment's text, the run link's name and the question a chat channel asks. */
+/** What people are told when a run ends: the outcome its thread hears, the card comment's text, the run link's name and the sentence a chat channel shows. */
 interface Said {
   readonly outcome: EndedOutcome;
   readonly text: string;
@@ -218,11 +218,11 @@ function stoppedText(ending: Ending, stopped: Stopped): string {
 }
 
 /**
- * The question a chat channel asks when a run ends: a failed run whose failure may pass on its own asks for a retry, any other ending asks what its ending asks.
+ * The sentence a chat channel shows when a run ends: a failed run whose failure may pass on its own says a retry picks it up, any other ending says what its ending says.
  * @param ending How the engine ended the run.
  * @param stopped Where the run stopped.
- * @param brief What the ending asks.
- * @returns The question, in one sentence.
+ * @param brief The sentence the ending shows in a chat channel.
+ * @returns The sentence.
  */
 function briefOf(ending: Ending, stopped: Stopped, brief: string): string {
   return ending === 'failed' && stopped.temporary ? passingBrief : brief;
@@ -299,7 +299,7 @@ async function tellCard(open: DatabaseTransaction, run: RunId, text: string): Pr
  * Queues one ended notice for people: an update in the run's latest thread when it posted one, or else a notice of its own naming the run's card by its key and title, with the card comment's sentence.
  * @param open The transaction that ends the run.
  * @param run The run.
- * @param said The outcome the thread hears, the comment's text, the run link's name and the question a chat channel asks.
+ * @param said The outcome the thread hears, the comment's text, the run link's name and the sentence a chat channel shows.
  * @param stopped Where the run stopped, which names its card by its short key.
  * @returns Once the notice is queued; a repeat is kept once until a person sends the run back.
  */

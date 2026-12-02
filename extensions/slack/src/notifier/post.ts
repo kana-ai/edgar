@@ -14,7 +14,7 @@ import { badAnswer, notSent } from '../client/mapping';
 import { errors } from '../error';
 import { announcement } from '../format/announce';
 import { askBlocks, askText } from '../format/ask';
-import { questionText, updateText } from '../format/question';
+import { noticeLabels, questionText, updateText } from '../format/question';
 import { mentions, type Accounts, type SlackAccess } from './people';
 import { conversationPattern, placeOf, threadOf, type Channels, type SlackNotice } from './thread';
 
@@ -107,9 +107,9 @@ export async function textOf(
     case 'question':
       return ok(questionText(notice.card, notice.brief, notice.question));
     case 'declined':
-      return ok(questionText(notice.card, notice.brief, notice.reason));
+      return ok(questionText(notice.card, notice.brief, notice.reason, noticeLabels.declined));
     case 'ended':
-      return ok(questionText(notice.card, notice.brief, notice.text));
+      return ok(questionText(notice.card, notice.brief, notice.text, noticeLabels[notice.outcome]));
     case 'ask':
       return askOf(notice, people, signal);
     case 'question_update':

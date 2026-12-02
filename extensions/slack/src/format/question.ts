@@ -42,15 +42,30 @@ function headline(card: NoticeCard): string {
   return `${head}${from}`;
 }
 
+/** How a message names what it is: only a question a person is asked says it requires a human; a decline says a person must act, and an ending says how the run ended. */
+export const noticeLabels = {
+  question: 'Requires a human',
+  declined: 'Needs a person',
+  finished: 'Done',
+  stopped: 'Stopped',
+  cancelled: 'Cancelled',
+} as const satisfies Record<string, string>;
+
 /**
- * Writes what the channel is asked, the one shape a question, a decline and an ending share: the card's headline, then what a person must decide in one sentence.
+ * Writes a card's message, the one shape a question, a decline and an ending share: the card's headline, then what it is and its one sentence.
  * @param card The card the notice is about.
  * @param brief The one sentence brief, if the notice has one.
  * @param text The notice's full text, shown only when it has no brief.
+ * @param label What the message is; a question when not said.
  * @returns The message text.
  */
-export function questionText(card: NoticeCard, brief: string | undefined, text: string): string {
-  return `${headline(card)}\nRequires a human: ${decided(brief, text)}`;
+export function questionText(
+  card: NoticeCard,
+  brief: string | undefined,
+  text: string,
+  label: (typeof noticeLabels)[keyof typeof noticeLabels] = noticeLabels.question,
+): string {
+  return `${headline(card)}\n${label}: ${decided(brief, text)}`;
 }
 
 /**
@@ -81,7 +96,9 @@ export function updateText(
         : `Requires a human again (${who}): ${decided(update.brief, update.question)}`;
     }
     case 'answered':
-      return `Answered by ${shownName(update.by)}. Picking it back up.`;
+      return update.answer === undefined
+        ? `Answered by ${shownName(update.by)}. Picking it back up.`
+        : `Answered by ${shownName(update.by)}: ${escaped(update.answer)}. Picking it back up.`;
     case 'taken':
       return `This has been taken by ${shownName(update.by)}.`;
     case 'ended':
