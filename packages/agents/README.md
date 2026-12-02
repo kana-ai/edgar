@@ -7,7 +7,7 @@ Loads `AGENT.md` and `SKILL.md` files, and holds run modes, memory and the orche
 - Definitions: `parseAgent`, `AgentFrontmatter`, `loadRegistry`, `loadProjectSkills` and `syncPermanentAgents`.
 - Skills: `loadSkills` and `SkillFrontmatter`.
 - Run modes and gates: `runModes`, `resolveModes`, `effectiveTools`, `gatesFor` and `humanGates`.
-- Memory: `recallMemories`, `captureMemory` and `acceptMemory`.
+- Memory: `recallMemories`, `captureMemory`, `acceptMemory` and `embedMissing`.
 - The orchestrator: `parseProposal`, `Proposal`, `dispose` and `stageMoves`.
 - `errors`, its error catalog.
 

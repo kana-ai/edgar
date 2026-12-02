@@ -3,6 +3,7 @@ import { routesOf, type Workspace } from '@edgar/configuration';
 import {
   err,
   ok,
+  type Embedder,
   type Environment,
   type Problem,
   type Problems,
@@ -18,9 +19,12 @@ import {
   unknownWorkflowRuns,
   type Workflow,
 } from '@edgar/engine';
+import { mountedProviders } from '@edgar/runtime';
 import { cardWorkflows, secretsOf } from '../cards/ports';
+import { providerEnvironment } from '../sessions/proxy';
 import { unservedFeeders, unservedWindows } from './feeds';
 import { workerFloor } from './disk';
+import { embedderOf } from './embedding';
 import { warningsOf, type Logger } from './logger';
 import { gitOptions, startSessions, type RunningSessions } from './sessions';
 import { reminderPlanOf } from './reminders';
@@ -209,6 +213,18 @@ function watchedOf(
 }
 
 /**
+ * Builds the worker's embedder from the mounted runtimes' providers.
+ * @param mounts The mounted extensions.
+ * @param environment The workspace's variables.
+ * @returns The embedder, or undefined when no provider can embed.
+ */
+function embedderFor(mounts: Prepared['mounts'], environment: Environment): Embedder | undefined {
+  const providers = mountedProviders(mounts);
+  const keys = providerEnvironment(mounts, environment, providers);
+  return embedderOf(providers, keys, (url, init) => fetch(url, init));
+}
+
+/**
  * Prepares the feeds and agents, starts the sessions and runs the engine; a failure stops what already started.
  * @param input The workspace, its variables, the database, its URL and the release.
  * @param context Where the engine logs, where a bug goes, the mount loader and the session settings.
@@ -254,6 +270,7 @@ export async function launch(
       disk: workerFloor(input, context),
       ...watchedOf(workspace.file, context.timeZone ?? 'UTC'),
       secrets: secretsOf(environment),
+      embedder: embedderFor(prepared.value.mounts, environment),
     },
     context,
   );
