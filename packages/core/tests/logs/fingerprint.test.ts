@@ -25,7 +25,8 @@ describe('template', () => {
     ['2026-11-28T05:00:00.123456789Z failed', '<time> failed'],
     ['user 42 not found', 'user <number> not found'],
     ['balance -12 is low', 'balance <number> is low'],
-    ['Message (-748481946): failed', 'Message (<hex>): failed'],
+    ['Message (-748481946): failed', 'Message (<number>): failed'],
+    ['job 170459560 failed', 'job <number> failed'],
     ['pages 1-5 and retry-after 30', 'pages <number>-<number> and retry-after <number>'],
     ['request 3f2b1c9e-8a7d-4e6f-9b0a-1c2d3e4f5a6b failed', 'request <uuid> failed'],
     ['peer 10.0.12.7:5432 refused', 'peer <ip> refused'],
@@ -78,6 +79,11 @@ describe('fingerprint', () => {
     ],
     ['key "alpha" is unknown', 'key "beta gamma" is unknown'],
     ['boom\n  at a.ts:1', 'boom\n  at b.ts:99'],
+    ['Message (1): Error in generic exec call', 'Message (170459560): Error in generic exec call'],
+    [
+      'Message (-748481946): Error in generic exec call',
+      'Message (9999999): Error in generic exec call',
+    ],
     ['a  b', 'a b'],
   ])('gives %p and %p the same fingerprint', (left, right) => {
     expect(fingerprint(entry(left))).toBe(fingerprint(entry(right)));

@@ -104,7 +104,7 @@ None. The extension reaches no host on the network. It talks HTTP to the proxy o
 - Anything it skips for good, such as a container that went away, is recorded as a gap, not a failure.
 - Each call to the proxy times out after 15 seconds.
 - Severity comes from a JSON `level` or `severity` field, a `level=...` field, or words such as `ERROR`, `FATAL`, `panic:` or `Traceback`. Otherwise it comes from the stream: stderr is a warning, stdout is info.
-- The feeder groups lines by their message template, per service. Times, ids, addresses, quoted text and numbers, with or without a minus sign, do not count.
+- The feeder groups lines by their message template, per service. Times, ids, addresses, quoted text and numbers of any length, with or without a minus sign, do not count, so an id of 9 digits and one of 2 make one template.
 - Lines of one kind stay one incident while they keep coming within 60 minutes.
 - Past `dailyCap` new incidents in a day, new kinds are dropped until the next day, and `edgard` logs how many it dropped.
 - An incident's title names the source, the job and what happened, such as `Docker · api: Connection refused`. The job is a `job=`, `entrypoint=`, `service=`, `task=` or `worker=` field of the line, or else the service. What happened is the line's first line without ids, `name=value` fields or text in parentheses. The full lines stay in the body.
