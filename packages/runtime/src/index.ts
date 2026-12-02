@@ -151,6 +151,7 @@ export {
   type ProviderCredential,
   type Login,
   type ProviderLimits,
+  type ProviderJudge,
   type ProviderLogins,
   type ProviderRequest,
   type ProviderVariables,

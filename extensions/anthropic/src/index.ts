@@ -1,5 +1,6 @@
 import { defineProvider } from '@edgar/runtime';
 import { messagesBody } from './request/body';
+import { judge } from './request/judge';
 import { host, outgoing, probe } from './request/sign';
 import { foldUsage } from './usage/fold';
 import { limits } from './usage/limits';
@@ -27,4 +28,5 @@ export const anthropic = defineProvider({
   outgoing,
   probe,
   limits,
+  judge,
 });

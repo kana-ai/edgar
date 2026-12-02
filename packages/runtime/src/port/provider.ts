@@ -70,7 +70,25 @@ export interface ProviderLogins {
   ) => Promise<Result<Login, Problem>>;
 }
 
-/** A model provider the proxy reaches for the runtimes that use it: its id, its name as people write it, how a person's credential of each kind is named, its upstream host, the proxy path its calls arrive under, the base path its clients are given, its variables, how its answers report usage, the calls it allows, how it signs a request, the smallest call that tests a credential, or none when the credential is checked by reading it, how it limits credentials, and, when its subscriptions are renewable logins, how to read and renew them. */
+/** One question to a provider's judge: the prompt, the proxy token that signs the call, and the longest answer in tokens. */
+interface JudgeQuestion {
+  readonly prompt: string;
+  readonly token: string;
+  readonly maximumTokens: number;
+}
+
+/** How a provider judges a session's tool calls: its small and quick model, the call that asks it, whose path follows the proxy's base URL and is one of the provider's calls, and how to read the text of an answer, or none when the answer holds no text. */
+export interface ProviderJudge {
+  readonly model: string;
+  readonly request: (question: JudgeQuestion) => {
+    readonly path: string;
+    readonly headers: Readonly<Record<string, string>>;
+    readonly body: string;
+  };
+  readonly read: (answer: unknown) => string | undefined;
+}
+
+/** A model provider the proxy reaches for the runtimes that use it: its id, its name as people write it, how a person's credential of each kind is named, its upstream host, the proxy path its calls arrive under, the base path its clients are given, its variables, how its answers report usage, the calls it allows, how it signs a request, the smallest call that tests a credential, or none when the credential is checked by reading it, how it limits credentials, when its subscriptions are renewable logins, how to read and renew them, and, when its models can judge tool calls, how to ask one. */
 export interface ModelProvider {
   readonly id: ProviderId;
   readonly name: string;
@@ -85,6 +103,7 @@ export interface ModelProvider {
   readonly probe: (credential: ProviderCredential) => Result<Outgoing | undefined, Problem>;
   readonly limits: ProviderLimits;
   readonly logins?: ProviderLogins;
+  readonly judge?: ProviderJudge;
 }
 
 /**
