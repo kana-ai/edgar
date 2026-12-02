@@ -45,7 +45,7 @@ export type Plan = z.infer<typeof Plan>;
 export const PlanDecline = z.strictObject({ decline: prose(1000) });
 
 /** What carrying out an option needs beyond Edgar's own work: `nothing`, a value a person types (`input`), or an authority only a person holds. */
-const OptionNeeds = z.enum([
+export const OptionNeeds = z.enum([
   'nothing',
   'input',
   'money',

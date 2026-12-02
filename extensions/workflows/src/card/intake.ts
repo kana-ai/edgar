@@ -105,8 +105,13 @@ async function asking(
   asked: PlanAsk,
 ): Promise<Jump<'plan-ask', z.infer<typeof Deciding>>> {
   const { prompt, brief } = decisionQuestion(asked.ask);
-  const options = asked.options.map((option) => ({ optionId: option.id, label: option.label }));
-  const shown = options.map((option) => ({ ...option, label: plain(option.label) }));
+  const options = asked.options.map(({ id, label }) => ({ optionId: id, label }));
+  const shown = options.map(({ optionId, label }) => ({ optionId, label: plain(label) }));
+  const kept = asked.options.map(({ id, label, needs }) => ({
+    optionId: id,
+    label,
+    ...(needs === undefined ? {} : { needs }),
+  }));
   const count = (state.decisions?.length ?? 0) + 1;
   const comment = questionComment(`${plain(asked.ask)} ${answerWhere}`, shown);
   await raise(ports, context, state.input.item, {
@@ -118,14 +123,17 @@ async function asking(
     comment,
   });
   await moved(ports, context, state, 'waiting');
-  return new Jump('plan-ask', { ...state, question: { text: asked.ask, options } });
+  return new Jump('plan-ask', { ...state, question: { text: asked.ask, options: kept } });
 }
 
 /** The most times one run takes its planner's own recommendation without asking anyone; the next question goes to a person. */
 const ownDecisionLimit = 2;
 
+/** How many of the planner's questions people answer in a run before the next goes back to the planner once to decide itself. */
+const personQuestionLimit = 2;
+
 /**
- * Settles a team card's planner question the way a senior engineer would: an option that needs a person to type a value goes back to the planner once to look it up or plan without it; a recommended option that needs nothing from a person is taken and kept as Edgar's own decision, at most `ownDecisionLimit` times a run; anything else is asked.
+ * Settles a team card's planner question the way a senior engineer would: an option that needs a person to type a value goes back to the planner once to look it up or plan without it; once people answered `personQuestionLimit` questions, the next goes back to the planner once to decide itself; a recommended option that needs nothing from a person is taken and kept as Edgar's own decision, at most `ownDecisionLimit` times a run; anything else is asked.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param state The triaged state.
@@ -142,7 +150,10 @@ async function considered(
   if (typed && state.typedValueRefused === undefined)
     return new Jump('plan', { ...state, typedValueRefused: true });
   const decisions = state.decisions ?? [];
-  const own = decisions.filter((decision) => decision.by === 'edgar').length;
+  const answered = decisions.filter((decision) => decision.by === undefined).length;
+  if (answered >= personQuestionLimit && state.askLimitReached === undefined)
+    return new Jump('plan', { ...state, askLimitReached: true });
+  const own = decisions.length - answered;
   const pick = asked.options.find((option) => option.id === asked.recommended);
   if (pick?.needs !== 'nothing' || own >= ownDecisionLimit)
     return asking(ports, context, state, asked);
@@ -219,8 +230,12 @@ export async function planned(
   return started.ok ? ok(planned) : started;
 }
 
+/** What the planner is told when a person picked an option that needed a typed value and typed none. */
+const noValue =
+  'The person picked this option but gave no value. Do not ask for it again: look it up, or plan without it.';
+
 /**
- * Reads a person's answer to the planner's question: the option's label and their words become a decision the planner plans again with; an id the question did not offer stands as it is.
+ * Reads a person's answer to the planner's question: the option's label and their words become a decision the planner plans again with, noting when an option that needed a typed value came with none; an id the question did not offer stands as it is.
  * @param ports The ports.
  * @param context The step's context, whose transaction the card's move joins.
  * @param answer The person's answer.
@@ -235,8 +250,10 @@ export async function consulted(
   if (!stored.ok) return stored;
   const { question, decisions = [], ...state } = stored.value;
   const id = 'answer' in answer ? answer.answer : undefined;
-  const label = question.options.find((option) => option.optionId === id)?.label ?? id;
-  const said = [label, answer.text].filter((part) => part !== undefined).join('\n\n');
+  const option = question.options.find((entry) => entry.optionId === id);
+  const label = option?.label ?? id;
+  const missing = option?.needs === 'input' && answer.text === undefined ? [noValue] : [];
+  const said = [label, answer.text, ...missing].filter((part) => part !== undefined).join('\n\n');
   await moved(ports, context, state, 'working');
   const decision = { question: question.text, answer: said };
   return ok(new Jump('plan', { ...state, decisions: [...decisions, decision] }));
