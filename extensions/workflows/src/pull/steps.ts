@@ -19,7 +19,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { errors } from '../error';
 import { freeze, type Plan } from '../card/plan';
-import { forgeOf, pushed, pushFound, type PushTarget } from '../card/push';
+import { emptyChange, forgeOf, pushed, pushFound, type PushTarget } from '../card/push';
 import { bounded, verified } from '../card/checks';
 import { comment, halted } from '../card/tracker';
 import { FixAnswer } from '../card/loop';
@@ -777,7 +777,7 @@ function landed(
 }
 
 /**
- * Pushes what the fixer changed for the author's choice to the pull request's own branch, once, after the credential scan, with a trailer naming the run; a tree the fixer left as the review read it, as Edgar's last push left it, or as the run caught up with it, pushes nothing.
+ * Pushes what the fixer changed for the author's choice to the pull request's own branch, once, after the credential scan, with a trailer naming the run; a tree the fixer left as the review read it, as Edgar's last push left it, or as the run caught up with it, pushes nothing, and so does one that would leave the pull request with no change at all.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The posted state.
@@ -803,6 +803,7 @@ export async function pushedFixes(
   const message = `Apply the review suggestions ${ids}\n\n${runTrailer(context.runId)}`;
   const head = await pushed(ports, target.value, message, signal);
   if (head.ok) return ok(landed(state, head.value, now));
+  if (emptyChange(head.error)) return ok(landed(state, undefined, now));
   if (head.error.kind === 'conflict')
     return ok({ ...state, review: { ...state.review, moved: true } });
   return head;

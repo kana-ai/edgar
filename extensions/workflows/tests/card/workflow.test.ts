@@ -1317,6 +1317,20 @@ describe('push', () => {
     expect(state.log).not.toContain('forge:commit');
   });
 
+  test('a change the fixer emptied is never committed', async () => {
+    const state = world();
+    state.replies.bounce = upheld;
+    state.effects.fix = [
+      (fixing) => {
+        fixTo('tree-2', clean)(fixing);
+        fixing.tree = { ...fixing.tree, changed: [], text: '' };
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure?.code).toBe('error_change_empty');
+    expect(state.log).not.toContain('forge:commit');
+  });
+
   test('a path changed after the checks is never committed', async () => {
     const state = world();
     state.tree = { ...state.tree, changed: [...state.tree.changed, 'coverage/report.json'] };
@@ -3387,6 +3401,17 @@ const failedCatchUps: readonly (readonly [string, (state: World) => void, string
       state.effects['catch-up'] = [
         (next) => {
           next.verifyExit = { exitCode: 1, timedOut: false };
+        },
+      ];
+    },
+    resolved,
+  ],
+  [
+    'the merge would leave the pull request empty',
+    (state) => {
+      state.effects['catch-up'] = [
+        (next) => {
+          next.tree = { ...next.tree, changed: [] };
         },
       ];
     },

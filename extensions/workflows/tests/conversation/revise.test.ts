@@ -179,6 +179,15 @@ describe('cardRevise', () => {
     expect(state.log).not.toContain('forge:commit');
   });
 
+  test('a revision whose edits leave no change pushes no empty commit and says it made none', async () => {
+    const state = await revisable();
+    state.tree = { ...state.tree, changed: [] };
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).not.toContain('forge:commit');
+    expect(state.replied.get('reply:c-1')?.text).toStartWith('I made no change to the code.');
+  });
+
   test("a comment about a failing check carries the end of that check's log to the reviser", async () => {
     const state = await revisable();
     state.checks = [[{ id: '9', name: 'lint', verdict: 'failed' }]];

@@ -36,7 +36,7 @@ import {
 } from '../shared/messages';
 import { Plan } from '../card/plan';
 import { card, voice } from '../shared/prompts';
-import { forgeOf, pushed, pushFound } from '../card/push';
+import { emptyChange, forgeOf, pushed, pushFound } from '../card/push';
 import {
   checkVerdict,
   commitId,
@@ -340,7 +340,7 @@ function passed(state: z.infer<typeof Revised>): boolean {
 }
 
 /**
- * Pushes the edits to the pull request's branch with card.to-pr's commit, after the same credential scan; edits the checks refused are not pushed.
+ * Pushes the edits to the pull request's branch with card.to-pr's commit, after the same credential scan; edits the checks refused are not pushed, and edits that leave no change push nothing, so the reply says no change was made.
  * @param ports The ports.
  * @param state The checked state.
  * @param signal Stops the call.
@@ -353,7 +353,8 @@ async function committed(
 ): Promise<Result<z.infer<typeof Revised>, CallFailure>> {
   if (!passed(state)) return ok(state);
   const head = await pushed(ports, state, 'Apply the changes asked for in review', signal);
-  return head.ok ? ok({ ...state, head: head.value }) : head;
+  if (head.ok) return ok({ ...state, head: head.value });
+  return emptyChange(head.error) ? ok(state) : head;
 }
 
 /**
