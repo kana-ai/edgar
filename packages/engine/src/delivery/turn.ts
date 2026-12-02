@@ -2,20 +2,35 @@ import type { RunId } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { sql, type RawBuilder } from 'kysely';
 
-/**
- * Reads, inside a query, when a person last sent a run back to a stage; what the run told before then is about a stop it has left. A new version that adopts the run is no such return.
- * @param run The run.
- * @returns The time, or minus infinity for a run never sent back.
- */
-export function lastReturn(run: string): RawBuilder<Date> {
-  return sql<Date>`coalesce((
-    SELECT max(e.at) FROM step_events e
-    WHERE e.run_id = ${run} AND e.type = 'run_resumed' AND e.data->>'stage' IS NOT NULL
-  ), '-infinity'::timestamptz)`;
+/** A journal line that says a person sent the run back: it names the version its card comment then had. A new version that adopts the run, and a return an earlier release wrote, name none, so they open no new turn. */
+const sentBack = sql<boolean>`type = 'run_resumed' AND data->>'told' IS NOT NULL`;
+
+/** The returns a run has had: how many, and the version of its card comment at the last of them. */
+interface Turn {
+  readonly times: number;
+  readonly told: number;
 }
 
 /**
- * Keys what a run tells when it stops, so it is told once, and once more after each time a person sent it back.
+ * Reads which turn a run is in: a run has one for its start and one for each time a person sent it back.
+ * @param open The caller's transaction.
+ * @param run The run.
+ * @returns Its returns, and what its card had been told by the last; zero for a run never sent back.
+ */
+export async function turnOf(open: DatabaseTransaction, run: RunId): Promise<Turn> {
+  return open
+    .selectFrom('step_events')
+    .select([
+      sql<number>`count(*)::int`.as('times'),
+      sql<number>`coalesce(max((data->>'told')::int), 0)`.as('told'),
+    ])
+    .where('run_id', '=', run)
+    .where(sentBack)
+    .executeTakeFirstOrThrow();
+}
+
+/**
+ * Keys what a run tells when it stops, so it is told once in each of its turns.
  * @param open The transaction that stops the run.
  * @param run The run.
  * @param name What is told.
@@ -26,12 +41,21 @@ export async function stopKey(
   run: RunId,
   name: 'ended' | 'requester-ended',
 ): Promise<string> {
-  const returns = await open
-    .selectFrom('step_events')
-    .select(sql<number>`count(*)::int`.as('times'))
-    .where('run_id', '=', run)
-    .where('type', '=', 'run_resumed')
-    .where(sql`data->>'stage'`, 'is not', null)
-    .executeTakeFirstOrThrow();
-  return returns.times === 0 ? `${run}:${name}` : `${run}:${name}:${returns.times}`;
+  const { times } = await turnOf(open, run);
+  return times === 0 ? `${run}:${name}` : `${run}:${name}:${times}`;
+}
+
+/**
+ * Says, inside a query over a run's messages, whether each was queued in the same turn as one of them: no person sent the run back between the two.
+ * @param run The run.
+ * @param message The message's id.
+ * @returns The condition.
+ */
+export function sameTurn(run: RunId, message: string): RawBuilder<boolean> {
+  return sql<boolean>`NOT EXISTS (
+    SELECT FROM step_events, outbox AS own
+    WHERE own.id = ${message} AND step_events.run_id = ${run} AND ${sentBack}
+      AND step_events.at > least(outbox.created_at, own.created_at)
+      AND step_events.at <= greatest(outbox.created_at, own.created_at)
+  )`;
 }

@@ -1,6 +1,7 @@
 import { epoch, err, ok, problem, type Problem, type Result, type RunId } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
+import { endedComment } from '../delivery/endings';
 import { errors } from '../error';
 import { notifyWake, rearmed } from '../scheduler/wake';
 import { unfinishedStep } from './cancel';
@@ -58,7 +59,7 @@ async function returnable(
 }
 
 /**
- * Sends a run that waits for a person, parked or asking, back to the first step it ran in a stage: its open step is cancelled with a jump to that step, and the run goes back to the queue, where the next iteration starts there with the input the step had last. Nothing ships or fails on the way, and an asking run gets its deadline window again, as an answer would give it.
+ * Sends a run that waits for a person, parked or asking, back to the first step it ran in a stage: its open step is cancelled with a jump to that step, and the run goes back to the queue, where the next iteration starts there with the input the step had last. Nothing ships or fails on the way, and an asking run gets its deadline window again, as an answer would give it. The journal keeps the version its card's ending comment had, so what the run tells next is told anew.
  * @param transaction The caller's transaction.
  * @param request The run, the zero-based stage, who asks (a member id or local) and the release writing.
  * @returns Nothing, or error_run_not_found, error_run_not_parked, error_run_stage_unreached, error_run_step_closed or the commit's refusal.
@@ -70,6 +71,7 @@ export async function returnRun(
   const found = await returnable(transaction, request);
   if (!found.ok) return found;
   const { status, step, target } = found.value;
+  const comment = await endedComment(transaction, request.runId);
   const ready = { ready_at: sql<Date>`now()` };
   const base: Omit<Intent<'parked'>, 'run'> = {
     runId: request.runId,
@@ -78,7 +80,12 @@ export async function returnRun(
     step: { ...step, to: 'cancelled', set: { jump_to: target } },
     event: {
       type: 'run_resumed',
-      data: { by: request.by, stage: request.toStage + 1, step: target },
+      data: {
+        by: request.by,
+        stage: request.toStage + 1,
+        step: target,
+        told: comment?.version ?? 0,
+      },
     },
   };
   const parked = { park_reason: null, internal_retries: 0, ...ready };

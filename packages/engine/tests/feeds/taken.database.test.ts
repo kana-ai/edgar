@@ -20,7 +20,7 @@ import { sql } from 'kysely';
 import { pollFeed } from '../../src/feeds/poll';
 import type { PollOptions } from '../../src/feeds/types';
 import { syncFeeds } from '../../src/feeds/sync';
-import { placeRun, recordResume, release, seedProject, testWorkflow } from '../seed';
+import { placeRun, release, seedProject, sendBack, testWorkflow } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
 
@@ -262,7 +262,7 @@ describe('pollFeed on cards a person took', () => {
     );
     const project = await waitingOnPeople(source.feeder);
     const run = runId.parse((await runsOf(project))[0]?.id ?? '');
-    await recordResume(database(), run, 'member-1');
+    await sendBack(database(), run);
     await pollFeed(database(), options(source.feeder));
     const updates = await database()
       .selectFrom('outbox')

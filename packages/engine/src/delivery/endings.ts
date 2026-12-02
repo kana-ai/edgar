@@ -6,7 +6,7 @@ import { enqueueHealth, enqueueNotice, followThread, postedQuestion, type RunPag
 import { owe } from './owe';
 import { cancelledOf } from './cancelled';
 import { tellRequesterEnded } from './requester';
-import { lastReturn, stopKey } from './turn';
+import { stopKey, turnOf } from './turn';
 import { trackerCard } from '../feeds/mirror';
 
 /** How a run's thread hears it ended. */
@@ -247,32 +247,52 @@ function endedSlot(run: RunId): Slot {
   return `comment:ended:${run}`;
 }
 
+/** The comment on a run's card that says why it ended, and the version it was last owed at, zero when it never was. */
+interface EndedComment {
+  readonly write: { readonly extension: string; readonly target: string; readonly slot: Slot };
+  readonly version: number;
+}
+
 /**
- * Owes the run's card one comment that says why it ended, unless that slot is already owed since a person last sent the run back; a run with no card or no tracker owes nothing.
- * shortcut: a comment is dated by its row's id, which a step's own words do not renew while the park's comment is unsent, so the engine's words replace them then; date each owing once trackers are down that long in practice.
- * @param open The transaction that ends the run.
+ * Finds the comment on a run's card that says why it ended.
+ * @param open The caller's transaction.
  * @param run The run.
- * @param text What the comment says.
- * @returns Once the comment is owed or skipped.
+ * @returns The comment, or undefined for a run with no card or no tracker.
  */
-async function tellCard(open: DatabaseTransaction, run: RunId, text: string): Promise<void> {
+export async function endedComment(
+  open: DatabaseTransaction,
+  run: RunId,
+): Promise<EndedComment | undefined> {
   const row = await open
     .selectFrom('runs')
     .select(['ticket', 'settings'])
     .where('id', '=', run)
     .executeTakeFirst();
   const card = row === undefined ? undefined : trackerCard(row.settings, row.ticket);
-  if (card === undefined) return;
+  if (card === undefined) return undefined;
   const write = { ...card, slot: endedSlot(run) };
   const owed = await open
     .selectFrom('owed_writes')
-    .select('id')
+    .select('version')
     .where('extension', '=', write.extension)
     .where('target', '=', write.target)
     .where('slot', '=', write.slot)
-    .where(sql<Date>`uuid_extract_timestamp(id)`, '>', lastReturn(run))
     .executeTakeFirst();
-  if (owed === undefined) await owe(open, { ...write, desired: text, runId: run });
+  return { write, version: owed?.version ?? 0 };
+}
+
+/**
+ * Owes the run's card one comment that says why it ended, unless a step or the engine already owed it since a person last sent the run back; a run with no card or no tracker owes nothing.
+ * @param open The transaction that ends the run.
+ * @param run The run.
+ * @param text What the comment says.
+ * @returns Once the comment is owed or skipped.
+ */
+async function tellCard(open: DatabaseTransaction, run: RunId, text: string): Promise<void> {
+  const comment = await endedComment(open, run);
+  if (comment === undefined) return;
+  const { told } = await turnOf(open, run);
+  if (comment.version <= told) await owe(open, { ...comment.write, desired: text, runId: run });
 }
 
 /**
@@ -344,7 +364,7 @@ async function tellBudget(open: DatabaseTransaction, run: RunId): Promise<void> 
 }
 
 /**
- * Tells a run's card, once, why the engine ended it, and people, once, that it stopped: in its thread when it posted one, or else in a notice of its own, in the transaction that ends it, and people, once, when it spent its budget; a second pass owes nothing more.
+ * Tells a run's card, once, why the engine ended it, and people, once, that it stopped: in its thread when it posted one, or else in a notice of its own, in the transaction that ends it, and people, once, when it spent its budget; a second pass owes nothing more until a person sends the run back.
  * shortcut: only the run's own card is told, not the other cards its batch carries; tell those too once batched runs end this way often.
  * @param open The transaction that ends the run.
  * @param run The run.
@@ -370,7 +390,7 @@ export async function tellEnded(
 }
 
 /**
- * Tells a cancelled run's card, once, why it was cancelled when a step declined it or a member cancelled it, its latest thread that it was cancelled, and the person who started it why, unless they cancelled it; a run that never posted a thread is told nothing there, and a card closed or taken elsewhere is told nothing more.
+ * Tells a cancelled run's card, once, why it was cancelled when a step declined it or a member cancelled it, its latest thread that it was cancelled, and the person who started it why, unless they cancelled it; a run that never posted a thread is told nothing there, and a card closed or taken elsewhere is told nothing more; a second pass tells nothing until a person sends the run back.
  * @param open The transaction that cancels the run.
  * @param run The run.
  * @returns Once the update is queued or skipped.

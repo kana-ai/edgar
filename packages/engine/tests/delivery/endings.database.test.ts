@@ -5,16 +5,18 @@ import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { endedText, tellCancelled, tellEnded } from '../../src/delivery/endings';
 import { cancelRun } from '../../src/store/cancel';
+import { append } from '../../src/store/guard';
+import type { Fence } from '../../src/store/leases';
 import { owe } from '../../src/delivery/owe';
 import {
   endedNotice,
-  recordResume,
   release,
   runningRun,
   seedCardThread,
   seedProject,
   seedRun,
   seedStep,
+  sendBack,
   toldOf,
 } from '../seed';
 
@@ -68,6 +70,23 @@ async function askedBy(run: RunId): Promise<void> {
     .set({ requested_by: member.id })
     .where('id', '=', run)
     .execute();
+}
+
+/**
+ * Records that a new version adopted a run.
+ * @param fence The run's holder.
+ * @returns Once recorded.
+ */
+async function adopted(fence: Fence): Promise<void> {
+  const recorded = await transaction(database(), (open) =>
+    append(open, {
+      runId: fence.runId,
+      actor: { kind: 'engine', id: 'adopter' },
+      release,
+      event: { type: 'run_resumed', data: { adopted: { from: 'a', to: 'b' } } },
+    }),
+  );
+  if (!recorded.ok) throw new Error('the adoption was refused', { cause: recorded.error });
 }
 
 /**
@@ -168,11 +187,11 @@ describe('tellEnded', () => {
     await end('crashed');
     await end('crashed');
     await delivered(fence.runId);
-    await recordResume(database(), fence.runId, 'member-1');
+    await sendBack(database(), fence.runId);
     await end('crashed');
     await end('crashed');
     await delivered(fence.runId);
-    await recordResume(database(), fence.runId, 'member-1');
+    await sendBack(database(), fence.runId);
     await end('failed');
     await end('failed');
     const failed = endedNotice(fence.runId, 'failed');
@@ -192,7 +211,7 @@ describe('tellEnded', () => {
         return ok(undefined);
       });
     await end();
-    await recordResume(database(), fence.runId, undefined);
+    await adopted(fence);
     await end();
     expect(await toldOf(database(), fence.runId)).toEqual({
       comments: [1],
@@ -209,10 +228,56 @@ describe('tellEnded', () => {
         return ok(undefined);
       });
     await end('crashed');
-    await recordResume(database(), fence.runId, 'member-1');
+    await sendBack(database(), fence.runId);
     await delivered(fence.runId);
     await end('failed');
     expect((await toldOf(database(), fence.runId)).comments).toEqual([2]);
+  });
+
+  test('keeps what a halting step owed after a return, though no comment of the park had gone out', async () => {
+    const fence = await runningRun(database());
+    await seedCardThread(database(), fence.runId);
+    const end = (ending: 'crashed' | 'failed') =>
+      transaction(database(), async (open) => {
+        await tellEnded(open, fence.runId, ending);
+        return ok(undefined);
+      });
+    await end('crashed');
+    await sendBack(database(), fence.runId);
+    await transaction(database(), async (open) => {
+      await owe(open, {
+        extension: 'linear',
+        target: 'ENG-412',
+        slot: `comment:ended:${fence.runId}`,
+        desired: 'Halted by the workflow.',
+        runId: fence.runId,
+      });
+      return ok(undefined);
+    });
+    await end('failed');
+    const comment = await database()
+      .selectFrom('owed_writes')
+      .select(['desired', 'version'])
+      .where('run_id', '=', fence.runId)
+      .executeTakeFirstOrThrow();
+    expect(comment).toEqual({ desired: 'Halted by the workflow.', version: 2 });
+  });
+
+  test('a return of one run tells nothing again for another', async () => {
+    const [returned, parked] = [await runningRun(database()), await runningRun(database())];
+    await seedCardThread(database(), returned.runId);
+    await seedCardThread(database(), parked.runId);
+    const end = (run: RunId) =>
+      transaction(database(), async (open) => {
+        await tellEnded(open, run, 'crashed');
+        return ok(undefined);
+      });
+    await end(returned.runId);
+    await end(parked.runId);
+    await sendBack(database(), returned.runId);
+    await end(parked.runId);
+    expect((await toldOf(database(), parked.runId)).comments).toEqual([1]);
+    expect((await toldOf(database(), parked.runId)).notices).toHaveLength(1);
   });
 
   test('keeps the comment a halting step owed after the run was sent back, though the park owed one before', async () => {
@@ -225,7 +290,7 @@ describe('tellEnded', () => {
       });
     await end('crashed');
     await delivered(fence.runId);
-    await recordResume(database(), fence.runId, 'member-1');
+    await sendBack(database(), fence.runId);
     await transaction(database(), async (open) => {
       await owe(open, {
         extension: 'linear',
@@ -500,7 +565,7 @@ describe('tellCancelled', () => {
       await tellEnded(open, fence.runId, 'crashed');
       return ok(undefined);
     });
-    await recordResume(database(), fence.runId, 'member-1');
+    await sendBack(database(), fence.runId);
     await transaction(database(), async (open) => {
       await tellCancelled(open, fence.runId);
       return ok(undefined);

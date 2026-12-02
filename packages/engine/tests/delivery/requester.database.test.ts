@@ -5,7 +5,7 @@ import { freshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { tellRequester, tellRequesterEnded } from '../../src/delivery/requester';
 import { cancelRun } from '../../src/store/cancel';
-import { recordResume, release, seedProject, seedRun } from '../seed';
+import { release, seedProject, seedRun, sendBack } from '../seed';
 
 const fresh = await freshDatabase();
 
@@ -256,7 +256,7 @@ describe('notices for the person who started a run', () => {
   test('tells whoever asked how a run ended after it stopped once and was sent back, and the finished notice replaces no other', async () => {
     const run = await runOf(await personNamed(`sent-back-${crypto.randomUUID()}`));
     await end(run, 'failed');
-    await recordResume(fresh.database, run, 'member-1');
+    await sendBack(fresh.database, run);
     await end(run, 'succeeded');
     await end(run, 'succeeded');
     const told = await fresh.database

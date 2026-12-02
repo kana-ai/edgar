@@ -13,10 +13,11 @@ import {
 import { jsonb, transaction, type Database, type StepsTable } from '@edgar/database';
 import { sql, type Insertable, type RawBuilder } from 'kysely';
 import type { RunStatus } from '../src/machine/run';
-import { append, commit } from '../src/store/guard';
+import { commit } from '../src/store/guard';
 import type { Fence } from '../src/store/leases';
 import { z } from 'zod';
 import { claimRuns, type ClaimedRun } from '../src/store/claim';
+import { returnRun } from '../src/store/returns';
 import { createRun } from '../src/store/runs';
 import { defineLocalStep, defineWorkflow, type Workflow } from '../src/steps/define';
 
@@ -199,7 +200,7 @@ export async function startRun(database: Database, fence: Fence): Promise<void> 
 export async function seedStep(
   database: Database,
   values: Omit<Insertable<StepsTable>, 'seq' | 'stage' | 'display' | 'max_attempts'> &
-    Partial<Pick<Insertable<StepsTable>, 'max_attempts'>>,
+    Partial<Pick<Insertable<StepsTable>, 'seq' | 'max_attempts'>>,
 ): Promise<StepId> {
   const row = await database
     .insertInto('steps')
@@ -318,30 +319,26 @@ export async function seedCardThread(database: Database, run: RunId): Promise<vo
 }
 
 /**
- * Records that a member sent a run back to a stage, or, with none named, that a new version adopted it.
+ * Parks a run at a new open step and sends it back to its first stage, as a member does.
  * @param database The test database.
  * @param run The run.
- * @param by The member, or undefined for an adoption.
- * @returns Once recorded.
+ * @returns Once sent back; the run is left in the state it had before.
  */
-export async function recordResume(
-  database: Database,
-  run: RunId,
-  by: string | undefined,
-): Promise<void> {
-  const recorded = await transaction(database, (open) =>
-    append(open, {
-      runId: run,
-      actor: { kind: 'member', id: by ?? 'adopter' },
-      release,
-      event: {
-        type: 'run_resumed',
-        data:
-          by === undefined ? { adopted: { from: 'a', to: 'b' } } : { by, stage: 1, step: 'plan' },
-      },
-    }),
+export async function sendBack(database: Database, run: RunId): Promise<void> {
+  const before = await database
+    .selectFrom('runs')
+    .select('status')
+    .where('id', '=', run)
+    .executeTakeFirstOrThrow();
+  const steps = await database.selectFrom('steps').select('id').where('run_id', '=', run).execute();
+  const seq = steps.length;
+  await seedStep(database, { run_id: run, name: `stage-${seq}`, kind: 'local', seq });
+  await placeRun(database, run, 'parked');
+  const returned = await transaction(database, (open) =>
+    returnRun(open, { runId: run, toStage: 0, by: 'member-1', release }),
   );
-  if (!recorded.ok) throw new Error('the resume was refused', { cause: recorded.error });
+  if (!returned.ok) throw new Error('the return was refused', { cause: returned.error });
+  await placeRun(database, run, before.status);
 }
 
 /** What a run told about how it ended: the version of each comment owed in its ended slot, and each ended update queued for its thread. */
