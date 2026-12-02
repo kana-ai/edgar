@@ -74,6 +74,7 @@ export async function runDoctor(
     ...(await checkPrices(
       workspace.workspace,
       agents.agents,
+      extensions.mounts,
       environment,
       dependencies.readPrices,
     )),

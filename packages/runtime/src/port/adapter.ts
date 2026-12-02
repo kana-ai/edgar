@@ -66,3 +66,20 @@ export function runtimeOf(slot: object | undefined): Result<RuntimeAdapter, Prob
   const adapter = slot === undefined ? undefined : defined.get(slot);
   return adapter === undefined ? err(problem(errors, 'error_runtime_not_defined')) : ok(adapter);
 }
+
+/**
+ * Lists the model providers of the mounted runtimes, one per id, in mount order.
+ * @param mounts The mounted extensions.
+ * @returns The providers.
+ */
+export function mountedProviders(
+  mounts: readonly { readonly runtime?: object | undefined }[],
+): readonly ModelProvider[] {
+  const found = new Map<string, ModelProvider>();
+  for (const mount of mounts) {
+    const adapter = runtimeOf(mount.runtime);
+    const providers = adapter.ok ? (adapter.value.providers ?? []) : [];
+    for (const provider of providers) if (!found.has(provider.id)) found.set(provider.id, provider);
+  }
+  return [...found.values()];
+}

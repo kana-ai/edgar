@@ -15,6 +15,12 @@ export const anthropic = defineProvider({
   base: '/anthropic',
   name: 'Anthropic',
   labels: { api_key: 'Anthropic API key', subscription: 'Claude subscription' },
+  aliases: new Map([
+    ['opus', 'claude-opus-5-5'],
+    ['sonnet', 'claude-sonnet-5-5'],
+    ['fable', 'claude-fable-5-2'],
+    ['haiku', 'claude-haiku-5-5'],
+  ]),
   variables: {
     baseUrl: 'ANTHROPIC_BASE_URL',
     apiKey: 'ANTHROPIC_API_KEY',

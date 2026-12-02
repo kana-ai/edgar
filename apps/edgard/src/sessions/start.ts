@@ -1,4 +1,4 @@
-import { modelOf, type AgentDefinition } from '@edgar/agents';
+import type { AgentDefinition } from '@edgar/agents';
 import {
   err,
   ok,
@@ -12,6 +12,7 @@ import {
   redactor,
   watchTurn,
   type PermissionPolicy,
+  modelOf,
   type Runtime,
   type SessionHandle,
   type SessionSpec,
@@ -175,17 +176,20 @@ async function launch(
 
 /**
  * Picks the models a session starts on: the agent's model, and its fallback model unless the session resumes, since the fallback does not hold the conversation.
+ * @param providers The model providers of the mounted runtimes, whose short model names are read.
  * @param request The step's request.
  * @param definition The agent.
  * @returns The main model and the fallback model, or undefined.
  */
 function modelsOf(
+  providers: PortDependencies['proxy']['providers'],
   request: AgentRequest,
   definition: AgentDefinition,
 ): { readonly main: string; readonly fallback: string | undefined } {
   const { model, fallback_model: fallback } = definition.frontmatter;
-  const usable = fallback === undefined || request.resume ? undefined : modelOf(fallback);
-  return { main: modelOf(model), fallback: usable };
+  const usable =
+    fallback === undefined || request.resume ? undefined : modelOf(fallback, providers);
+  return { main: modelOf(model, providers), fallback: usable };
 }
 
 /**
@@ -211,7 +215,7 @@ export async function startSession(
   const spec = specOf(dependencies, prepared, { socket, policy });
   const launches: Launches = { request, runtime, spec, tokens: [] };
   const started = await startWithFallback({
-    ...modelsOf(request, definition),
+    ...modelsOf(proxy.providers, request, definition),
     launch: (model) => launch(proxy, launches, model, signal),
   });
   if (!started.ok) {
