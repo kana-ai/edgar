@@ -23,9 +23,10 @@ export const statusPage = defineExtension({
     {
       name: 'open_incidents',
       description: 'List the incidents on the status page that are not resolved yet.',
+      reads: true,
       input: z.strictObject({}),
-      run: async (_input, { fetch, options }) => {
-        const read = await readIncidents(fetch, options.path, AbortSignal.timeout(10_000));
+      run: async (_input, { fetch, options }, call) => {
+        const read = await readIncidents(fetch, options.path, call.signal);
         if (!read.ok) return read;
         return ok(
           read.value

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  ok,
   err,
   fromPromise,
   problem,
@@ -8,6 +9,7 @@ import {
   type ExtensionState,
   type Logger,
 } from '@edgar/core';
+import { z } from 'zod';
 import { errors } from '../../src/error';
 import { reminderCheck, slackChannel, type Clock } from '../../src/channel/port';
 import { fixture, replay } from '../fixtures/replay';
@@ -284,6 +286,233 @@ describe('slackChannel.listen', () => {
     expect(logger.lines).toContain(
       'error slack reminders not checked error_slack_reminders_unchecked',
     );
+  });
+
+  test('drops the questions the host says are closed while it listens, and logs how many', async () => {
+    const stopper = new AbortController();
+    const { clock } = fakeClock(stopper);
+    const answers = [await fixture('identity'), await fixture('connection')];
+    const { channel, memory, sockets, logger } = build(answers, { clock });
+    const closed = { thread, kind: 'question', id: 'q-1', people: [], at: clock.now() };
+    const open = { ...closed, id: 'q-2' };
+    memory.entries.set('asks', { value: [closed, open], version: 1 });
+    const standing = new Map([['q-2', { current: 'q-2', waits: true }]]);
+    const listening = channel.listen(
+      async () => 'accepted',
+      stopper.signal,
+      undefined,
+      async () => ok(standing),
+    );
+    await opened(sockets);
+    stopper.abort();
+    await listening;
+    expect(memory.entries.get('asks')?.value).toEqual([open]);
+    expect(logger.lines.filter((line) => line.includes('closed asks dropped'))).toHaveLength(1);
+  });
+
+  test.each([
+    [
+      'still open, as its answer, and keeps it',
+      new Map([['q-1', { current: 'q-1', waits: false }]]),
+      'answer',
+    ],
+    ['closed, as a message', new Map(), 'message'],
+    ['not known of now, as its answer', undefined, 'answer'],
+  ] as const)('hears a reply under a question that is %s', async (_case, standing, kind) => {
+    const stopper = new AbortController();
+    const { clock } = fakeClock(stopper);
+    const answers = [await fixture('identity'), await fixture('connection'), await fixture('user')];
+    const { channel, memory, sockets } = build(answers, { clock });
+    const ask = { thread, kind: 'question', id: 'q-1', people: [], at: clock.now() };
+    memory.entries.set('asks', { value: [], version: 1 });
+    const kinds: string[] = [];
+    const down = err(problem(errors, 'error_slack_unavailable', { operation: 'live' }));
+    const listening = channel.listen(
+      async (event) => {
+        kinds.push(event.kind);
+        stopper.abort();
+        return 'accepted';
+      },
+      stopper.signal,
+      undefined,
+      async () => (standing === undefined ? down : ok(standing)),
+    );
+    await opened(sockets);
+    memory.entries.set('asks', { value: [ask], version: 2 });
+    sockets.handlers[0]?.message(await frame('reply'));
+    await listening;
+    expect(kinds).toEqual([kind]);
+    expect(memory.entries.get('asks')?.value).toEqual([ask]);
+  });
+
+  test('asks the host only about the questions of the thread a reply is in', async () => {
+    const stopper = new AbortController();
+    const { clock } = fakeClock(stopper);
+    const answers = [await fixture('identity'), await fixture('connection'), await fixture('user')];
+    const { channel, memory, sockets } = build(answers, { clock });
+    const here = { thread, kind: 'question', id: 'q-1', people: [], at: clock.now() };
+    const there = { ...here, thread: 'C0QUESTION1:1795700000.000001', id: 'q-2' };
+    const calls: (readonly string[])[] = [];
+    const listening = channel.listen(
+      async () => {
+        stopper.abort();
+        return 'accepted';
+      },
+      stopper.signal,
+      undefined,
+      async (ids) => {
+        calls.push(ids);
+        return ok(new Map());
+      },
+    );
+    await opened(sockets);
+    memory.entries.set('asks', { value: [here, there], version: 1 });
+    sockets.handlers[0]?.message(await frame('reply'));
+    await listening;
+    expect(calls).toEqual([['q-1']]);
+  });
+
+  test('hears a reply as a message while its state is unreadable, and logs it', async () => {
+    const stopper = new AbortController();
+    const { clock } = fakeClock(stopper);
+    const answers = [await fixture('identity'), await fixture('connection'), await fixture('user')];
+    const state: ExtensionState = {
+      write: memoryState().state.write,
+      read: async () => err(problem(errors, 'error_slack_unavailable', { operation: 'state' })),
+    };
+    const { channel, sockets, logger } = build(answers, { clock, state });
+    const kinds: string[] = [];
+    const listening = channel.listen(async (event) => {
+      kinds.push(event.kind);
+      stopper.abort();
+      return 'accepted';
+    }, stopper.signal);
+    await opened(sockets);
+    sockets.handlers[0]?.message(await frame('reply'));
+    await listening;
+    expect(kinds).toEqual(['message']);
+    expect(logger.lines).toContain('warn slack asks unreadable error_slack_unavailable');
+  });
+
+  test.each([
+    ['the question closes in between', [true, false]],
+    ['the host cannot tell at first', [undefined, false]],
+    ['the question is closed, then read as open', [false, true]],
+  ] as const)(
+    'hears a mention under a question once, as both its events say the same, when %s',
+    async (_case, verdicts) => {
+      for (const order of [
+        ['message', 'app_mention'],
+        ['app_mention', 'message'],
+      ]) {
+        const stopper = new AbortController();
+        const { clock } = fakeClock(stopper);
+        const answers = [
+          await fixture('identity'),
+          await fixture('connection'),
+          await fixture('user'),
+        ];
+        const { channel, memory, sockets } = build(answers, { clock });
+        const ask = { thread, kind: 'question', id: 'q-1', people: [], at: clock.now() };
+        const left = [...verdicts];
+        const down = err(problem(errors, 'error_slack_unavailable', { operation: 'live' }));
+        const heard: string[] = [];
+        const listening = channel.listen(
+          async (event) => {
+            heard.push(event.kind);
+            return 'accepted';
+          },
+          stopper.signal,
+          undefined,
+          async () => {
+            const open = left.shift();
+            if (open === undefined) return down;
+            return ok(new Map(open ? [['q-1', { current: 'q-1', waits: true }]] : []));
+          },
+        );
+        await opened(sockets);
+        memory.entries.set('asks', { value: [ask], version: 1 });
+        const reply = z.looseObject({ payload: z.looseObject({ event: z.looseObject({}) }) });
+        const first = reply.parse(JSON.parse(await frame('reply')));
+        for (const [index, type] of order.entries()) {
+          const event = { ...first.payload.event, type, text: '<@U0BOT00001> yes' };
+          const payload = { ...first.payload, event_id: `Ev-${index}`, event };
+          sockets.handlers[0]?.message(JSON.stringify({ ...first, payload }));
+        }
+        await Bun.sleep(5);
+        stopper.abort();
+        await listening;
+        expect(heard).toHaveLength(1);
+      }
+    },
+  );
+
+  test('judges each reply of a thread anew, so one after the question closed is a message', async () => {
+    const stopper = new AbortController();
+    const { clock } = fakeClock(stopper);
+    const answers = [await fixture('identity'), await fixture('connection'), await fixture('user')];
+    const { channel, memory, sockets } = build(answers, { clock });
+    const ask = { thread, kind: 'question', id: 'q-1', people: [], at: clock.now() };
+    const open = [true, false];
+    const heard: string[] = [];
+    const listening = channel.listen(
+      async (event) => {
+        heard.push(event.kind);
+        if (heard.length === 2) stopper.abort();
+        return 'accepted';
+      },
+      stopper.signal,
+      undefined,
+      async () => ok(new Map(open.shift() ? [['q-1', { current: 'q-1', waits: true }]] : [])),
+    );
+    await opened(sockets);
+    memory.entries.set('asks', { value: [ask], version: 1 });
+    const text = await frame('reply');
+    sockets.handlers[0]?.message(text);
+    sockets.handlers[0]?.message(
+      text.replace('1795710000.000100', '1795710000.000200').replace('Ev0001', 'Ev0002'),
+    );
+    await listening;
+    expect(heard).toEqual(['answer', 'message']);
+  });
+
+  test('closes the approval an accepted button decides when the host has a lookup', async () => {
+    const stopper = new AbortController();
+    const { clock } = fakeClock(stopper);
+    const answers = [await fixture('identity'), await fixture('connection'), await fixture('user')];
+    const { channel, memory, sockets } = build(answers, { clock });
+    const ask = { thread, kind: 'approval', id: 'deploy-7:3', people: [], at: 0 };
+    memory.entries.set('asks', { value: [ask], version: 1 });
+    const listening = channel.listen(
+      async () => {
+        stopper.abort();
+        return 'accepted';
+      },
+      stopper.signal,
+      undefined,
+      async () => ok(new Map()),
+    );
+    await opened(sockets);
+    sockets.handlers[0]?.message(await frame('pressed'));
+    await listening;
+    expect(memory.entries.get('asks')?.value).toEqual([]);
+  });
+
+  test('closes the question an accepted reply answers when the host has no lookup', async () => {
+    const stopper = new AbortController();
+    const { clock } = fakeClock(stopper);
+    const answers = [await fixture('identity'), await fixture('connection'), await fixture('user')];
+    const { channel, memory, sockets } = build(answers, { clock });
+    const ask = { thread, kind: 'question', id: 'q-1', people: [], at: clock.now() };
+    memory.entries.set('asks', { value: [ask], version: 1 });
+    const listening = channel.listen(async () => {
+      stopper.abort();
+      return 'accepted';
+    }, stopper.signal);
+    await opened(sockets);
+    sockets.handlers[0]?.message(await frame('reply'));
+    await listening;
+    expect(memory.entries.get('asks')?.value).toEqual([]);
   });
 
   test('refuses to listen without an app token, sending nothing', async () => {
