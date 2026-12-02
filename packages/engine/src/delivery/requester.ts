@@ -9,12 +9,17 @@ const RunKey = z.object({
   item: z.object({ key: z.string().optional(), url: z.string().optional() }),
 });
 
-/** What the person who started a run hears when it ends, by the state it ended in. */
+/** What the person who started a run hears when it ends, by the state it ended in; `unfinished` is a run that succeeded with its work left undone, told under the event of a finished run, so it reaches the same channels as the plain ending it replaces. */
 const endedText = {
   succeeded: {
     event: 'finished',
     outcome: 'finished',
     text: 'It finished. Its page shows what it did.',
+  },
+  unfinished: {
+    event: 'finished',
+    outcome: 'stopped',
+    text: 'It stopped before its work was done. Its page says why.',
   },
   failed: {
     event: 'failed',
@@ -23,7 +28,7 @@ const endedText = {
   },
   cancelled: { event: 'failed', outcome: 'cancelled', text: 'It was cancelled.' },
 } as const satisfies Record<
-  'succeeded' | 'failed' | 'cancelled',
+  'succeeded' | 'unfinished' | 'failed' | 'cancelled',
   {
     readonly event: NotifyEvent;
     readonly outcome: Extract<Notice, { readonly kind: 'ended' }>['outcome'];
@@ -65,7 +70,7 @@ export async function tellRequester(
 }
 
 /**
- * Tells the person who started a run, once, that it finished, failed or was cancelled, naming its card by its key and title, and why when the caller knows; a cancel they made themselves tells them nothing.
+ * Tells the person who started a run, once, that it finished, left its work unfinished, failed or was cancelled, naming its card by its key and title, and why when the caller knows; a cancel they made themselves tells them nothing.
  * @param open The transaction that ends the run.
  * @param run The run.
  * @param to The state it ended in.

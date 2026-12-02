@@ -518,6 +518,16 @@ function commented(state: World): readonly string[] {
   return state.owed.map((write) => write.slot).filter((slot) => slot.startsWith('comment:'));
 }
 
+/**
+ * Expects that a stopped review told whoever asked for it why, once, and announced no review as done.
+ * @param state The world.
+ * @param why What the reason holds.
+ */
+function expectStopped(state: World, why: string): void {
+  expect(state.unfinished).toEqual([expect.stringContaining(why)]);
+  expect(state.notified.map((each) => each.notice.kind)).not.toContain('review_done');
+}
+
 describe('pullReview', () => {
   test('at the default level it fixes and pushes every finding with no question and no wait, then posts one review that names the fixing commit', async () => {
     const state = world();
@@ -542,6 +552,7 @@ describe('pullReview', () => {
       key: `review_done:${run}`,
       notice: { summary: `I applied F1 and F2 in ${made.slice(0, 7)}.` },
     });
+    expect(state.unfinished).toEqual([]);
   });
 
   test("reads the author's own level when it plans: Ask me about everything fixes nothing and asks about every finding", async () => {
@@ -613,6 +624,26 @@ describe('pullReview', () => {
       'I fixed F1, but these checks did not pass after the fix, so I pushed nothing: unit.',
     );
     expect(review?.verdict).toBe('changes');
+    expectStopped(
+      state,
+      'I fixed F1, but these checks did not pass after the fix, so I pushed nothing: unit. F1 is still open.',
+    );
+  });
+
+  test('at the default level a fixer that will not fix the findings posts the review with them open and says why', async () => {
+    const state = world();
+    reviewing(state, [onHunk]);
+    state.replies.fix = JSON.stringify({ refusal: 'The edit was refused.' });
+    const driven = await drive(fixing(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.commits).toEqual([]);
+    expect(state.reviews).toHaveLength(1);
+    expect(state.reviews[0]?.body).toContain('I did not fix F1: The edit was refused.');
+    expectStopped(
+      state,
+      'I did not fix F1: The edit was refused. I pushed nothing. F1 is still open.',
+    );
   });
 
   test('an unanswered question closes after 24 hours, and the review ends with what it asked still open', async () => {
@@ -638,6 +669,7 @@ describe('pullReview', () => {
       key: `review_done:${run}`,
       notice: { summary: `${fixed} No answer came within 24 hours. F2 is still open.` },
     });
+    expect(state.unfinished).toEqual([]);
   });
 
   test('a run stored before fix-first, waiting at apply with its review posted, still finishes under the new code', async () => {
@@ -1271,6 +1303,7 @@ describe('pullReview', () => {
     expect(state.reviews[0]?.body).toContain('Double submit on Enter. Open.');
     expect(state.reviews[0]?.body).toContain(movedText);
     expect(state.reviews[0]?.body).toContain(unread('3'.repeat(40)));
+    expectStopped(state, movedText);
   });
 
   test('a finding the newer commits already fixed is applied with nothing to change: no commit is pushed, also when the tree the fixer left is not the one the review read', async () => {
@@ -1403,6 +1436,7 @@ describe('pullReview', () => {
     expect(first.reviews[0]?.body).toContain(
       'I could not run the checks on the newer commits, so I fixed nothing:',
     );
+    expectStopped(first, 'I could not run the checks on the newer commits, so I fixed nothing:');
   });
 
   test.each([
@@ -1438,6 +1472,7 @@ describe('pullReview', () => {
       expect(first.reviews[0]?.body).toContain('Double submit on Enter. Open.');
       expect(first.reviews[0]?.body).toContain('and I could not apply F1 to its new head: ');
       expect([chosen.commits, first.commits]).toEqual([[], []]);
+      expectStopped(first, 'and I could not apply F1 to its new head: ');
       expect([...chosen.log, ...first.log]).not.toContain('agent:fix');
     },
   );
