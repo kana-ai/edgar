@@ -65,6 +65,18 @@ export async function slotted(
   });
 }
 
+/** The triaged state's fields alone: parsing a later stage's state with it drops what that stage added. */
+const triagedFields = z.object(Triaged.shape);
+
+/**
+ * Keeps what triage, the analyst and earlier decisions found, for a plan made again: every field of the triaged state, and none a later stage added.
+ * @param state A state past triage, which holds every field of the triaged state, so a failure to read it back is a bug.
+ * @returns The triaged state.
+ */
+function triagedOf(state: z.infer<typeof Triaged>): z.infer<typeof Triaged> {
+  return triagedFields.parse(state);
+}
+
 /** What the implementer answers: the test it added, what of the plan it left undone, a commit message and notes for the pull request, or why the plan is wrong. */
 const ImplementAnswer = z.union([
   Implemented.pick({ test: true }).extend({
@@ -77,7 +89,7 @@ const ImplementAnswer = z.union([
 ]);
 
 /**
- * Reads the test the implementer says it added, keeping its commit message and notes; work it says it left undone is refused with how many parts it listed, so the checks' decision sends it back while the list shrinks and parks on a person when it does not or the attempts run out; a plan it found wrong goes back to planning once with the reason, and a second time ends the run with a comment; a reply that does not match goes back to the implementer once.
+ * Reads the test the implementer says it added, keeping its commit message and notes; work it says it left undone is refused with how many parts it listed, so the checks' decision sends it back while the list shrinks and parks on a person when it does not or the attempts run out; a plan it found wrong goes back to planning once with the reason, keeping what triage, the analyst and earlier decisions found, and a second time ends the run with a comment; a reply that does not match goes back to the implementer once.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param reply The implementer's reply.
@@ -119,12 +131,10 @@ export async function implemented(
     return ok(new Jump('checked', { ...state, work, refusal, outputs: [] }));
   }
   const reason = named.replan;
-  const { input, project, others, movable, plan, slot, asked, instructions, decisions } = state;
   if (state.replan === null) {
+    const { plan, slot, asked, instructions } = state;
     const replan = { reason, previous: plan.summary, slot, asked, instructions };
-    const kept = decisions === undefined ? {} : { decisions };
-    const next = { input, project, others, movable, reason: state.reason, replan, ...kept };
-    return ok(new Jump('plan', next));
+    return ok(new Jump('plan', { ...triagedOf(state), replan }));
   }
   const found = problem(errors, 'error_plan_rejected', { reason });
   return ok(await halted(ports, context, state, planRejectedText(reason), found));
