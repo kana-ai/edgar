@@ -820,7 +820,9 @@ describe('[[investigate]] in a project file', () => {
     const text = `${project}[[investigate]]\nsource = "docker"\ntracker = "linear"\nevery_minutes = 30\n`;
     expect(parseTomlFile(path, text, ProjectFile)).toMatchObject({
       ok: true,
-      value: { investigate: [{ source: 'docker', tracker: 'linear', every_minutes: 30 }] },
+      value: {
+        investigate: [{ source: 'docker', tracker: 'linear', every_minutes: 30, agent: true }],
+      },
     });
   });
 
@@ -833,6 +835,18 @@ describe('[[investigate]] in a project file', () => {
     const parsed = parseTomlFile(path, text, ProjectFile);
     expect(parsed).toMatchObject({ ok: false });
     expect(JSON.stringify(parsed)).toContain(words);
+  });
+
+  test('takes agent = false only when the first repository is private', () => {
+    const entry =
+      '[[investigate]]\nsource = "docker"\ntracker = "linear"\nevery_minutes = 30\nagent = false\n';
+    const refused = parseTomlFile(path, `${project}${entry}`, ProjectFile);
+    expect(refused).toMatchObject({ ok: false });
+    expect(JSON.stringify(refused)).toContain('set private = true on the first repository');
+    expect(parseTomlFile(path, `${project}private = true\n${entry}`, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { investigate: [{ agent: false }] },
+    });
   });
 
   test('refuses two schedules on one source', () => {

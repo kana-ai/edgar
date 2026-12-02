@@ -30,7 +30,7 @@ export { cardAgents, cardAnswers, cardWorkflow, triageCap } from './card/catalog
 export { cardToPr } from './card/workflow';
 export { stageProblems } from './card/settings';
 export { knobProblems, knobsOf } from './card/knobs';
-export { windowAgents, windowInvestigate } from './investigate/window';
+export { windowAgents, windowFile, windowInvestigate } from './investigate/window';
 export { pullReview, pullReviewWorkflow } from './pull/workflow';
 export {
   evidenceLines,

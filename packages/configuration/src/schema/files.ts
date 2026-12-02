@@ -607,7 +607,7 @@ const ProjectStack = z
     path: ['screenshots'],
   });
 
-/** `projects/<name>/edgar.toml`. `protected` under `[project]` lists the path globs agents never edit: the session guard refuses an edit there, and a change that touches one waits for a person before its pull request; a repository without a branch uses its default branch, its `labels` go on every pull request Edgar opens there, and `private` lets those pull requests link the card; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; each `[[notices]]` entry is a line, such as Frontend affected, that the announcement of a ready pull request carries under its merge risk when the change touches one of its `paths`; `[stages.<step>]` gives an agent step its own `timeout_minutes`, `agent`, `approval` and `enabled`; `[approvals]` `add` lists the gates a person must clear before Edgar acts, `push_branch` or `open_pr`, and only adds to the gates that always hold; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker; `[releases]` names the extension mount, service and environment a merged fix waits to run in, and how many days before the team is asked to check; `[slot_environment]` names the extension mount that gives each run of the project a running environment, such as a dev stack, once its checkout is set up; `[stack]` runs a dev stack for each run from the project folder's `compose.yaml`, on a slot leased from a pool, in place of `[slot_environment]`; `[workflows."<name>"]` sets a workflow's knobs for this project, over edgar.toml's. */
+/** `projects/<name>/edgar.toml`. `protected` under `[project]` lists the path globs agents never edit: the session guard refuses an edit there, and a change that touches one waits for a person before its pull request; a repository without a branch uses its default branch, its `labels` go on every pull request Edgar opens there, and `private` lets those pull requests link the card; `[routing]` lists the aliases an item of a shared feeder mount names this project by; `[[setup]]` are the shell commands that build what the checks need, such as native libraries, into the project's cache once a checkout is made; `[[checks]]` are the shell commands run in the checkout before a pull request opens; each `[[notices]]` entry is a line, such as Frontend affected, that the announcement of a ready pull request carries under its merge risk when the change touches one of its `paths`; `[stages.<step>]` gives an agent step its own `timeout_minutes`, `agent`, `approval` and `enabled`; `[approvals]` `add` lists the gates a person must clear before Edgar acts, `push_branch` or `open_pr`, and only adds to the gates that always hold; each `[[investigate]]` entry reads a log source's last window every so many minutes and files what it finds on a tracker, where `agent = false` files each kind of error with no agent and needs a private first repository; `[releases]` names the extension mount, service and environment a merged fix waits to run in, and how many days before the team is asked to check; `[slot_environment]` names the extension mount that gives each run of the project a running environment, such as a dev stack, once its checkout is set up; `[stack]` runs a dev stack for each run from the project folder's `compose.yaml`, on a slot leased from a pool, in place of `[slot_environment]`; `[workflows."<name>"]` sets a workflow's knobs for this project, over edgar.toml's. */
 export const ProjectFile = z
   .strictObject({
     project: z.strictObject({
@@ -694,6 +694,7 @@ export const ProjectFile = z
             .int()
             .min(5, 'investigate at most every 5 minutes; set every_minutes to 5 or more')
             .max(1440, 'investigate at least once a day; set every_minutes to 1440 or less'),
+          agent: z.boolean().default(true),
         }),
       )
       .max(10)
@@ -738,6 +739,15 @@ export const ProjectFile = z
   .refine((file) => file.stack === undefined || file.slot_environment === undefined, {
     message: 'give a project [stack] or [slot_environment], not both',
     path: ['stack'],
-  });
+  })
+  .refine(
+    (file) =>
+      file.repositories[0]?.private === true || file.investigate.every((entry) => entry.agent),
+    {
+      message:
+        'a card filed with no agent shows the log lines, so set private = true on the first repository, or leave agent = false out',
+      path: ['investigate'],
+    },
+  );
 /** A project's `edgar.toml`, parsed. */
 export type ProjectFile = z.infer<typeof ProjectFile>;

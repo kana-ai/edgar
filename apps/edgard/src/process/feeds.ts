@@ -489,7 +489,7 @@ export function unservedFeeders(
 }
 
 /**
- * Lists the `[[investigate]]` entries a worker leaves unrun because it does not run window.investigate, as on a worker without agent sessions; their windows are never read on it.
+ * Lists the `[[investigate]]` entries a worker leaves unrun because it does not run the window workflows, as on a worker without agent sessions; their windows are never read on it.
  * @param projects The workspace's projects.
  * @param workflows The names of the workflows this worker runs.
  * @returns Each such entry as `<project>/investigate: <source>`.

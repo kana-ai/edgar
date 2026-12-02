@@ -1,6 +1,7 @@
 import type { OpenIncident, WindowFinding, WindowPorts } from '@edgar/extension-workflows';
 import { repositoryPrivate, type Project } from '@edgar/configuration';
 import {
+  codeBlock,
   err,
   incidentMarker,
   markedIncident,
@@ -37,9 +38,10 @@ const openCards = 100;
 /** How many pages of open incidents a window reads at most. */
 const openPages = 5;
 
-/** What a pass of the window watch starts runs with: the window.investigate workflow, the release, the time, the trackers that can file findings, and each run's money cap. */
+/** What a pass of the window watch starts runs with: the window workflows, the release, the time, the trackers that can file findings, and each run's money cap. */
 interface WindowPass {
-  readonly workflow: Pick<Workflow, 'name' | 'fingerprint'>;
+  readonly investigate: Pick<Workflow, 'name' | 'fingerprint'>;
+  readonly file: Pick<Workflow, 'name' | 'fingerprint'>;
   readonly release: string;
   readonly now: Date;
   readonly filing: ReadonlySet<string>;
@@ -162,7 +164,7 @@ function findingText(finding: WindowFinding, facts: CardFacts): string {
   return [
     ...summary,
     `Service ${finding.service}, severity ${finding.severity}.`,
-    ...(lines.length === 0 ? [] : ['Log lines:', '```', ...lines, '```']),
+    ...(lines.length === 0 ? [] : ['Log lines:', codeBlock(lines.join('\n'))]),
   ].join('\n\n');
 }
 
@@ -210,7 +212,7 @@ async function fileFinding(
 }
 
 /**
- * Builds every outside effect of window.investigate: the stored inputs, the logs read through the mounted log sources, the open incidents listed on the tracker, and each finding queued for it.
+ * Builds every outside effect of window.investigate and window.file: the stored inputs, the logs read through the mounted log sources, the open incidents listed on the tracker, and each finding queued for it.
  * @param database The worker's database.
  * @param logs The log sources the `[[investigate]]` entries read, by mount id.
  * @param trackers Every tracker built, by mount id.
@@ -242,7 +244,7 @@ export function windowPorts(
  * Starts the run of each `[[investigate]]` entry's last whole window that has none yet; the trigger key names the window, so a repeat in the same window starts none. An entry of a project with no row, or on a tracker that cannot file findings, is skipped.
  * @param database The worker's database.
  * @param projects The workspace's projects.
- * @param pass The workflow, the release, the time and the trackers that can file findings.
+ * @param pass The workflows, the release, the time and the trackers that can file findings.
  * @returns How many runs the pass started, as `checked`, or the database failure.
  */
 export async function startProjectWindows(
@@ -273,24 +275,25 @@ export async function startProjectWindows(
       .filter((entry) => pass.filing.has(entry.tracker))
       .map((entry) => ({
         projectId: id,
+        workflow: entry.agent ? pass.investigate : pass.file,
         source: entry.source,
         tracker: entry.tracker,
         everyMinutes: entry.every_minutes,
       }));
   });
-  const { workflow, release, now, budget } = pass;
-  const options = { workflow, release, now, budget, deadlineSeconds: pollBounds.deadlineSeconds };
+  const { release, now, budget } = pass;
+  const options = { release, now, budget, deadlineSeconds: pollBounds.deadlineSeconds };
   const started = await startWindows(database, schedules, options);
   return started.ok ? ok({ checked: started.value }) : started;
 }
 
 /**
- * Starts the windows of every `[[investigate]]` entry each minute until the signal aborts, when this worker runs window.investigate; an entry on a tracker that cannot file findings never starts one.
+ * Starts the windows of every `[[investigate]]` entry each minute until the signal aborts, when this worker runs the window workflows; an entry on a tracker that cannot file findings never starts one.
  * @param database The worker's database.
  * @param projects The workspace's projects.
  * @param options The workflows this worker runs, the release, each run's money cap, the stop signal and every tracker built.
  * @param logger Where passes and failures are logged.
- * @returns Once the signal aborted, or at once on a worker that does not run window.investigate.
+ * @returns Once the signal aborted, or at once on a worker that does not run the window workflows.
  */
 export async function windowLoop(
   database: Database,
@@ -304,11 +307,19 @@ export async function windowLoop(
   },
   logger: Logger,
 ): Promise<void> {
-  const workflow = options.workflows.find((entry) => entry.name === 'window.investigate');
-  if (workflow === undefined) return;
+  const investigate = options.workflows.find((entry) => entry.name === 'window.investigate');
+  const file = options.workflows.find((entry) => entry.name === 'window.file');
+  if (investigate === undefined || file === undefined) return;
   const { release, budget, signal } = options;
   const filing = filingTrackers(options.trackers);
   const pass = () =>
-    startProjectWindows(database, projects, { workflow, release, filing, budget, now: new Date() });
+    startProjectWindows(database, projects, {
+      investigate,
+      file,
+      release,
+      filing,
+      budget,
+      now: new Date(),
+    });
   await watchLoop('window', pass, signal, logger);
 }
