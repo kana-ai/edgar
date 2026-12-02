@@ -60,6 +60,7 @@ export type { SecretStore } from './secrets/store';
 export { workspaceSecrets } from './secrets/workspace';
 export type { MembershipGate, MembershipIntent } from './membership/gate';
 export { workspaceMembership } from './membership/workspace';
+export { defaultReviewLevel, reviewLevels, type ReviewLevel } from './membership/review';
 export {
   fanOut,
   type FanOutFailure,

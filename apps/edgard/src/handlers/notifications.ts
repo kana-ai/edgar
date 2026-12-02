@@ -45,7 +45,7 @@ function askerOf(context: HandlerContext): Result<MemberId, Problem> {
 }
 
 /**
- * Reads where a person hears notices and what they chose for each event, every choice they never changed at its default, with the name of the chat service when a chat extension is mounted.
+ * Reads where a person hears notices, what they chose for each event, every choice they never changed at its default, and the review level they picked, with the name of the chat service when a chat extension is mounted.
  * @param dependencies The database and the personal senders.
  * @param member The person.
  * @returns Their notifications, or the database failure; a person who left has none.
@@ -58,7 +58,7 @@ async function shownOf(
   const found = await read(database, async (reader) => {
     const row = await reader
       .selectFrom('members')
-      .select(['email', 'chat_handle'])
+      .select(['email', 'chat_handle', 'review_level'])
       .where('id', '=', member)
       .executeTakeFirst();
     const choices = await choicesOf(reader, [member]);
@@ -71,7 +71,7 @@ async function shownOf(
   const chat: Shown['chat'] =
     row.chat_handle === null ? { linked: false } : { linked: true, handle: row.chat_handle };
   const chatService = senderOf(dependencies.senders, 'chat')?.service ?? null;
-  return ok({ chat, chatService, email: row.email, when });
+  return ok({ chat, chatService, email: row.email, when, reviewLevel: row.review_level });
 }
 
 /**
@@ -126,6 +126,29 @@ export function createAccountNotificationsWhen(
             .columns(['member_id', 'event', 'channel'])
             .doUpdateSet({ enabled: input.on, updated_at: sql`now()` }),
         )
+        .execute();
+      return ok(undefined);
+    });
+    return stored.ok ? shownOf(dependencies, member.value) : stored;
+  };
+}
+
+/**
+ * Builds the handler that sets the caller's own review level, the one pr.review reads for pull requests they wrote, then answers their notifications.
+ * @param dependencies The database and the personal senders.
+ * @returns The handler.
+ */
+export function createAccountReviewLevel(
+  dependencies: NotificationsDependencies,
+): Handler<'accountReviewLevel'> {
+  return async (input, context) => {
+    const member = askerOf(context);
+    if (!member.ok) return member;
+    const stored = await transaction(dependencies.database, async (open) => {
+      await open
+        .updateTable('members')
+        .set({ review_level: input.level })
+        .where('id', '=', member.value)
         .execute();
       return ok(undefined);
     });

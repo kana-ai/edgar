@@ -63,6 +63,7 @@ export {
   NotifyChoice,
   NotifyEvent,
   NotifyTestSent,
+  ReviewLevelChoice,
 } from './wire/notifications';
 export { ReleaseNote, Releases, ReleasesQuery } from './wire/releases';
 export {
