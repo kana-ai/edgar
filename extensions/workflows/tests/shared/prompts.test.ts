@@ -8,7 +8,14 @@ import {
   reviewPrompt,
   triagePrompt,
 } from '../../src/shared/prompts';
-import { Findings, Reviewable, Reviewed, Seen, Triaged } from '../../src/shared/state';
+import {
+  Findings,
+  ProjectFacts,
+  Reviewable,
+  Reviewed,
+  Seen,
+  Triaged,
+} from '../../src/shared/state';
 import { run, world } from './world';
 
 /**
@@ -49,6 +56,26 @@ describe('triagePrompt', () => {
 
   test('says nothing of an earlier fix for a first run', () => {
     expect(triagePrompt(seenState())).not.toContain('did not hold');
+  });
+
+  test('offers the projects a finding can be moved to, and no move when there is none', () => {
+    const state = seenState();
+    const project = ProjectFacts.parse({
+      ...state.project,
+      neighbours: [{ project: 'api', repository: 'octo/api' }],
+    });
+    const prompt = triagePrompt({ ...state, project, movable: ['api', 'web'] });
+    expect(prompt).toContain('decide "move"');
+    expect(prompt).toContain('- api: octo/api\n- web: repository not listed');
+    expect(triagePrompt({ ...state, project })).not.toContain('"move"');
+  });
+
+  test('tells triage where a moved finding came from, fenced, and offers no second move', () => {
+    const moved = { of: run, repository: 'octo/web', reason: 'The image is built elsewhere.' };
+    const prompt = triagePrompt({ ...seenState({ moved }), movable: ['api'] });
+    expect(prompt).toContain('moved this finding here from octo/web');
+    expect(prompt).toContain('The image is built elsewhere.');
+    expect(prompt).not.toContain('decide "move"');
   });
 
   test('offers the review decision with the pull request it names', () => {

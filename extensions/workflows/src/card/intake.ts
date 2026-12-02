@@ -28,7 +28,7 @@ import { raise } from './questions';
 import { carried, Reply, reread } from '../shared/reply';
 
 /**
- * The first step: owes the "seen" reaction before any model runs, and reads the project and its other open cards Edgar has runs for; a run that is one part of a change another run planned goes straight to its checkout with the plan it was given, since that run saw the card, triaged and planned it.
+ * The first step: owes the "seen" reaction before any model runs, and reads the project, its other open cards Edgar has runs for and where its finding can be moved; a run that is one part of a change another run planned goes straight to its checkout with the plan it was given, since that run saw the card, triaged and planned it.
  * @param ports The ports.
  * @param context The step's context, whose transaction the owed write joins.
  * @param input The run input.
@@ -43,7 +43,10 @@ export async function seen(
   if (!project.ok) return project;
   if (input.part !== undefined)
     return ok(
-      new Jump('slot', partPlanned({ input, project: project.value, others: [] }, input.part)),
+      new Jump(
+        'slot',
+        partPlanned({ input, project: project.value, others: [], movable: [] }, input.part),
+      ),
     );
   for (const card of cardsOf(input)) {
     const operation =
@@ -52,7 +55,9 @@ export async function seen(
         : operationId(`${context.runId}:seen${card.suffix}`, 0);
     await ports.owe(context, seenWrite(card.target, operation, ports.now()));
   }
-  return ok({ input, project: project.value, others: [...(await ports.others(context))] });
+  const others = [...(await ports.others(context))];
+  const movable = input.moved === undefined ? [...(await ports.movable(context))] : [];
+  return ok({ input, project: project.value, others, movable });
 }
 
 /**

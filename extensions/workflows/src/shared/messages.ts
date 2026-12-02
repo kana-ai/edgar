@@ -351,6 +351,16 @@ export function reviewAskedText(link: string): string {
 }
 
 /**
+ * The comment a card gets when its finding is moved to another project of the workspace.
+ * @param project The project.
+ * @param reason Triage's reason.
+ * @returns The comment.
+ */
+export function movedText(project: string, reason: string): string {
+  return `I moved this to ${project}, where a new run works on it. ${sentence(reason)}`;
+}
+
+/**
  * The comment a card gets when the plan turned out wrong a second time.
  * @param reason The implementer's last reason.
  * @returns The comment.

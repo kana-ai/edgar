@@ -98,6 +98,7 @@ const decided = {
   nothing: 'Decided to change nothing.',
   person: 'Decided a person must act, not code.',
   review: 'Decided the card asks only for a review of a pull request.',
+  move: 'Decided the finding belongs to another project.',
 } as const satisfies Record<z.output<typeof TriageAnswer>['decision'], string>;
 
 /**

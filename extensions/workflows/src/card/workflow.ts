@@ -44,6 +44,7 @@ import {
   Findings,
   Halt,
   Handed,
+  Moved,
   Implemented,
   Planned,
   Proved,
@@ -93,7 +94,7 @@ function triageSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       kind: 'local',
       jumps: ['analyze', 'plan', 'ended', 'triage'],
       input: Confirmed,
-      output: z.union([Triaged, Asking, Halt, Handed, Seen]),
+      output: z.union([Triaged, Asking, Halt, Handed, Moved, Seen]),
       run: (context, reply) => triaged(ports, context, reply),
     }),
   ];

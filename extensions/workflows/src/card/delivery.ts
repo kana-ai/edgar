@@ -38,6 +38,7 @@ import {
   Drafted,
   Halt,
   Handed,
+  Moved,
   PullClosed,
   PullConflict,
   Vetted,
@@ -362,8 +363,8 @@ export function endSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 8,
       kind: 'local',
       show: true,
-      input: z.union([Halt, PullClosed, Handed]),
-      output: z.union([PullClosed, Handed]),
+      input: z.union([Halt, PullClosed, Handed, Moved]),
+      output: z.union([PullClosed, Handed, Moved]),
       run: async (_context, outcome) => ended(outcome),
     }),
   ];

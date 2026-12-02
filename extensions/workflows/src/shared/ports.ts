@@ -117,6 +117,13 @@ export interface CardPorts {
     context: LocalContext,
     part: { readonly project: string; readonly input: RunInput },
   ) => Promise<Result<undefined, CallFailure>>;
+  /** Lists the other projects the run's finding can be moved to, in the step's own transaction: those whose team feed reads the same mount into the same workflow and tracker, and that never ran it; none for a card a person wrote. */
+  readonly movable: (context: LocalContext) => Promise<readonly string[]>;
+  /** Starts the run of the same finding in one of those projects, in the step's own transaction, which its replies, closes and later versions then follow; false when it can no longer go there. */
+  readonly move: (
+    context: LocalContext,
+    move: { readonly project: string; readonly input: RunInput },
+  ) => Promise<Result<boolean, CallFailure>>;
   /** Reads the card filed on the tracker for the run's machine-written item, such as a scanner finding, which its pull request names in place of the item; none before it is filed and for a run of a person's card. */
   readonly filed: (context: StepContext) => Promise<Result<FiledCard | undefined, CallFailure>>;
   /** Lists the pull requests the other runs of this run's change opened so far, for a change across repositories. */
