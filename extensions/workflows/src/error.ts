@@ -73,8 +73,8 @@ export const errors = {
   },
   error_change_empty: {
     kind: 'rejected',
-    description: 'The implementer made no change to the code.',
-    fix: 'Plan a change the code can take, or decline with the reason no change is possible.',
+    description: 'The change holds no file to commit: the code is as it was.',
+    fix: 'Send the run back with what to change, if the code still needs a change.',
   },
   error_work_unfinished: {
     kind: 'invalid',

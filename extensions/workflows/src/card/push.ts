@@ -243,7 +243,7 @@ async function filesOf(
 }
 
 /**
- * Commits the recorded paths on a branch with the checkout's commit, or the commit it is pushed onto, as the expected head, after the credential scan, signed off when the project's repository asks for it; a protected path no person cleared, and a branch that moved, end the run.
+ * Commits the recorded paths on a branch with the checkout's commit, or the commit it is pushed onto, as the expected head, after the credential scan, signed off when the project's repository asks for it; an empty change, a protected path no person cleared, and a branch that moved, end the run.
  * @param ports The ports.
  * @param target Who asked, the project, the checkout and the branch.
  * @param message The commit message.
@@ -263,6 +263,7 @@ export async function pushed(
   const guarded = { globs: target.project.protected, cleared: target.cleared ?? [] };
   const files = await filesOf(ports, target.slot, guarded, signal);
   if (!files.ok) return files;
+  if (files.value.length === 0) return err(stop(problem(errors, 'error_change_empty')));
   const made = await forge.value.commit(
     {
       repository: target.project.repository,
@@ -276,6 +277,15 @@ export async function pushed(
     signal,
   );
   return made.ok ? ok(made.value.sha) : made;
+}
+
+/**
+ * Tells whether a push was refused because the change holds no file.
+ * @param failure The refusal.
+ * @returns True for an empty change.
+ */
+export function emptyChange(failure: CallFailure): boolean {
+  return 'code' in failure && failure.code === 'error_change_empty';
 }
 
 /**
@@ -355,6 +365,10 @@ function fresh(ports: Pick<CardPorts, 'now'>): z.infer<typeof Drafted>['ci'] {
   };
 }
 
+/** Why a catch-up whose merge leaves nothing of the change is not pushed. */
+const alreadyMerged =
+  'The default branch already holds the whole change, so the merge would leave this pull request empty.';
+
 /** The message of a commit that fixes a real CI failure. */
 const repairMessage = 'Fix the checks that failed in CI';
 
@@ -405,7 +419,8 @@ export async function repushed(
   const head = await pushed(ports, target, message, signal);
   if (head.ok) return ok(repushedTo(ports, state, head.value));
   if (catchUp.merging === null || head.error.retry !== 'permanent') return head;
-  return ok({ ...state, catchUp: { ...catchUp, failure: refusalOf(head.error) } });
+  const failure = emptyChange(head.error) ? alreadyMerged : refusalOf(head.error);
+  return ok({ ...state, catchUp: { ...catchUp, failure } });
 }
 
 /**

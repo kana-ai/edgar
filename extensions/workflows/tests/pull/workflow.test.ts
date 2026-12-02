@@ -609,6 +609,22 @@ describe('pullReview', () => {
     ]);
   });
 
+  test('a fix that would leave the pull request with no change at all pushes nothing and the run goes on', async () => {
+    const state = world();
+    reviewing(state, [onHunk]);
+    state.effects.fix = [
+      (fixing) => {
+        fixTo('tree-2')(fixing);
+        fixing.tree = { ...fixing.tree, changed: [] };
+      },
+    ];
+    const driven = await drive(fixing(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.commits).toEqual([]);
+    expect(state.log).not.toContain('forge:commit');
+    expect(state.reviews).toHaveLength(1);
+  });
+
   test('at the default level a fix whose checks fail pushes nothing, and the one review says so with every finding open', async () => {
     const state = world();
     reviewing(state, [{ ...onHunk, severity: 'blocker' }]);

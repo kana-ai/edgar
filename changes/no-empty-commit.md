@@ -1,0 +1,3 @@
+### Fixed
+
+- Edgar never pushes a change or opens a pull request that holds no file. Before, a change that became empty after the first check, for example when a fix undid the whole change or a person chose to ship an empty change, was still committed and opened as an empty pull request. Now a card run with an empty change ends with `error_change_empty` and tells its card, a revision that leaves no change replies that it made none, and a fix to a person's pull request that would undo the whole change pushes nothing. A merge of the default branch that would leave the pull request empty is not pushed and counts as a failed catch-up. The commit that re-runs CI is not changed.
