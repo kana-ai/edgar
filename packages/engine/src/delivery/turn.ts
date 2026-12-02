@@ -47,6 +47,7 @@ export async function stopKey(
 
 /**
  * Says, inside a query over a run's messages, whether each was queued in the same turn as one of them: no person sent the run back between the two.
+ * shortcut: both are dated by the start of their transaction, so a stop and a return that begin in the same moment can count as one turn, which skips that stop's chat notice; number the messages by turn once that happens.
  * @param run The run.
  * @param message The message's id.
  * @returns The condition.
