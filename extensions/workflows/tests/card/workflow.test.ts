@@ -1672,6 +1672,7 @@ describe('who may push', () => {
       ['ci-verify', checksSeconds],
       ['catch-up-merge', checksSeconds],
       ['pushed-slot', checksSeconds],
+      ['retake', evidenceSeconds],
       ['revet-read', checksSeconds],
     ]);
     expect([checksSeconds, evidenceSeconds]).toEqual([4 * 3600, 25 * 60]);
@@ -1702,6 +1703,7 @@ describe('who may push', () => {
       'idempotent',
       'idempotent',
       'lookup',
+      'idempotent',
       'idempotent',
       'idempotent',
       'idempotent',
@@ -3858,6 +3860,7 @@ const backToMerge = [
   'ci-2',
   'ci-3',
   'ci-next',
+  'retake',
   'revet-gate',
   'ready',
   'ready-next',
@@ -4569,6 +4572,130 @@ describe('evidence', () => {
     expect(after.failure).toBeUndefined();
     expect(state.kept).toHaveLength(1);
     expect(state.drafts[0]?.body).toContain(section);
+  });
+
+  /**
+   * Mounts a provider that shows one image, named anew each time it is asked.
+   * @param state The world.
+   * @param asked Hears each request.
+   */
+  function showing(state: World, asked: EvidenceRequest[]): void {
+    state.publicAddress = 'https://edgar.example.com';
+    state.evidence.set('screens', {
+      collect: async (request) => {
+        asked.push(request);
+        const name = `${String(asked.length).repeat(32)}.png`;
+        state.keep = ok({ 'desktop-light.png': name });
+        return ok({ section: '![desktop](evidence:desktop-light.png)', files: [shot] });
+      },
+    });
+  }
+
+  const names = [1, 2].map(
+    (time) => `https://edgar.example.com/pub/${String(time).repeat(32)}.png`,
+  );
+
+  test('a CI repair takes the evidence again of what it pushed, beside the first, and the body then shows only that', async () => {
+    const state = world();
+    const asked: EvidenceRequest[] = [];
+    const pushed = 'f'.repeat(40);
+    showing(state, asked);
+    state.checks = failingCi();
+    state.effects['ci-fix'] = [
+      (next) => {
+        next.checks = [[{ ...failedBuild, verdict: 'passed' }]];
+        next.commit = ok({ sha: pushed });
+        const changed = [...next.tree.changed, 'src/menu.ts'];
+        next.tree = { ...next.tree, recorded: changed, changed };
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const paths = ['src/button.ts', 'tests/button.test.ts'];
+    expect(asked.map((request) => request.changedPaths)).toEqual([
+      paths,
+      [...paths, 'src/menu.ts'],
+    ]);
+    const kept = { mount: 'screens', names: ['desktop-light.png'] };
+    expect(state.kept).toEqual([kept, { ...kept, take: pushed }]);
+    expect(state.drafts[0]?.body).toContain(`![desktop](${names[0]})`);
+    expect(state.edits).toHaveLength(1);
+    expect(state.edits[0]?.body).toContain(`![desktop](${names[1]})\n\nTaken at \`fffffff\`.\n\n`);
+    expect(state.edits[0]?.body).not.toContain(names[0]);
+    expect(state.log.lastIndexOf('keep:screens')).toBeLessThan(state.log.indexOf('forge:editBody'));
+    expect(state.stored.get('ready')).toMatchObject({ shown: pushed });
+  });
+
+  test('a catch-up with the base takes the evidence again, of the merged change against the new base', async () => {
+    const state = behind([]);
+    const asked: EvidenceRequest[] = [];
+    showing(state, asked);
+    state.trees.set(moved, { ...state.tree, changed: ['src/button.ts'] });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(asked.map((request) => request.changedPaths)).toEqual([
+      ['src/button.ts', 'tests/button.test.ts'],
+      ['src/button.ts'],
+    ]);
+    expect(state.edits.at(-1)?.body).toContain(`![desktop](${names[1]})`);
+  });
+
+  test('a pull request nothing was pushed to after it opened keeps its first evidence', async () => {
+    const state = world();
+    const asked: EvidenceRequest[] = [];
+    showing(state, asked);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached).toContain('retake');
+    expect(asked).toHaveLength(1);
+    expect(state.edits.at(-1)?.body).toContain(`![desktop](${names[0]})`);
+    expect(state.edits.at(-1)?.body).not.toContain('Taken at');
+  });
+
+  test('evidence that cannot be taken again leaves its code in place of an image of the older change', async () => {
+    const state = behind([]);
+    const asked: EvidenceRequest[] = [];
+    showing(state, asked);
+    state.effects.merge?.push(() => undefined);
+    const first = state.evidence.get('screens');
+    state.evidence.set('screens', {
+      collect: async (request) =>
+        asked.length === 0 && first !== undefined ? first.collect(request) : err(unreadable),
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.edits.at(-1)?.body).toContain(
+      'The evidence from `screens` could not be collected: `error_unexpected`.',
+    );
+    expect(state.edits.at(-1)?.body).not.toContain(names[0]);
+    expect(state.log).toContain('forge:ready');
+  });
+
+  test.each([
+    ['ci-3', null],
+    ['ci-next', 'ready'],
+    ['merge', null],
+  ])('a run at %s before evidence was taken again goes on under the new steps', (last, jumpTo) => {
+    const workflow = flow(world());
+    const before = workflow.steps.filter((step) => step.name !== 'retake');
+    const jump = before.findIndex((step) => step.name === 'ci-next');
+    const ready = before.findIndex((step) => step.name === 'ready');
+    const upTo = before.findIndex((step) => step.name === last);
+    const skipped = last === 'merge' ? before.slice(jump + 1, ready) : [];
+    const steps = before
+      .slice(0, upTo + 1)
+      .filter((step) => !skipped.includes(step))
+      .map((step): RecordedStep => ({
+        name: step.name,
+        stage: step.stage,
+        kind: step.kind,
+        status: step.name === 'merge' ? 'waiting' : 'succeeded',
+        jumpTo: step.name === 'ci-next' ? (jumpTo ?? 'ready') : null,
+      }));
+    const waits = last === 'merge' ? ('signal' as const) : null;
+    expect(adoptable(workflow, { steps, waitingOn: waits, waitSignal: waits && pullSignal })).toBe(
+      true,
+    );
   });
 
   test('no mounted provider changes nothing', async () => {
@@ -5425,6 +5552,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
       'ci-2',
       'ci-3',
       'ci-next',
+      'retake',
       'revet-gate',
       'ready',
       'ready-next',
@@ -5439,6 +5567,32 @@ describe('every push to its own pull request ends with one fresh decision on tha
     );
     expect(state.edits.at(-1)?.body).toContain('The new constant');
     expect(state.log).not.toContain('forge:toDraft');
+  });
+
+  test('a push a revision hands over has its evidence taken again by the run that holds the branch, before the body is written', async () => {
+    const state = pushedTo(shipVetting);
+    const asked: EvidenceRequest[] = [];
+    const shot = { name: 'desktop-light.png', contents: new Uint8Array([137, 80, 78, 71]) };
+    state.publicAddress = 'https://edgar.example.com';
+    state.evidence.set('screens', {
+      collect: async (request) => {
+        asked.push(request);
+        state.keep = ok({ 'desktop-light.png': `${String(asked.length).repeat(32)}.png` });
+        return ok({ section: '![desktop](evidence:desktop-light.png)', files: [shot] });
+      },
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(asked).toHaveLength(2);
+    const kept = { mount: 'screens', names: ['desktop-light.png'] };
+    expect(state.kept).toEqual([kept, { ...kept, take: revisedHead }]);
+    expect(state.edits.at(-1)?.body).toContain(
+      `https://edgar.example.com/pub/${'2'.repeat(32)}.png`,
+    );
+    expect(state.edits.at(-1)?.body).toContain('Taken at `eeeeeee`.');
+    expect(state.log.lastIndexOf('keep:screens')).toBeLessThan(
+      state.log.lastIndexOf('forge:editBody'),
+    );
   });
 
   test("a revision's hold turns the ready pull request back into a draft, after the verifier judges it again with CI, and the card hears why", async () => {

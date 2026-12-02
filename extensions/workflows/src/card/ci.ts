@@ -24,12 +24,12 @@ export async function recycled(
   state: z.infer<typeof Drafted>,
 ): Promise<
   Result<
-    z.infer<typeof Drafted> | Jump<'ci-3' | 'revet-gate' | 'ci-park', z.infer<typeof Drafted>>,
+    z.infer<typeof Drafted> | Jump<'ci-3' | 'retake' | 'ci-park', z.infer<typeof Drafted>>,
     CallFailure
   >
 > {
   const { failing } = state.ci;
-  if (failing === null) return ok(new Jump(settled(state.ci) ? 'revet-gate' : 'ci-3', state));
+  if (failing === null) return ok(new Jump(settled(state.ci) ? 'retake' : 'ci-3', state));
   if (state.repairs < ports.limits.maxRepairs) return ok(state);
   const asked = ciFailingQuestion(failing.check, state.repairs);
   const options = optionsOf(RetryOption.options);

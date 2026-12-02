@@ -460,7 +460,7 @@ function linked(
 }
 
 /**
- * What the providers gave, which the body shows at the top: one line with its code for each that gave none, and the sections of the others, each with what must never reach a pull request dropped, mentions put in code spans and each file reference linked, its lines, links and images kept.
+ * What the providers gave, which the body shows at the top: one line with its code for each that gave none, and the sections of the others, each with what must never reach a pull request dropped, mentions put in code spans and each file reference linked, its lines, links and images kept, and the commit it was taken at when a later push had it taken again.
  * @param evidence What the providers gave.
  * @param publicAddress The address kept images are linked under, or null.
  * @returns The lines, each section and note followed by a blank line, or none when no provider gave one.
@@ -477,7 +477,9 @@ function evidenceLines(evidence: BodyInput['evidence'], publicAddress: string | 
       (mention) => `\`${mention}\``,
     );
     const section = linked(quiet, entry.images ?? {}, publicAddress).trim();
-    return section === '' ? [] : [section, ''];
+    if (section === '') return [];
+    const taken = entry.take === undefined ? [] : [`Taken at ${code(entry.take.slice(0, 7))}.`, ''];
+    return [section, '', ...taken];
   });
 }
 

@@ -13,7 +13,13 @@ import {
   type Step,
 } from '@edgar/engine';
 import { z } from 'zod';
-import { cardAgents, cardAnswers, deployWaitSeconds, mergeWaitSeconds } from './catalog';
+import {
+  cardAgents,
+  cardAnswers,
+  deployWaitSeconds,
+  evidenceSeconds,
+  mergeWaitSeconds,
+} from './catalog';
 import { claimed, earlyClaimed, overlapCheckSeconds, overlapRechecked } from './claim';
 import { earlyLanded, landedChecked } from './landed';
 import { partEnded } from './parts';
@@ -32,6 +38,7 @@ import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shar
 import { deployed } from './deploy';
 import { again, conflicted, resolved, unstuck } from './catchup';
 import { recycled, repaired, unparked } from './ci';
+import { retaken } from './collect';
 import type { CardPorts } from '../shared/ports';
 import { catchUpPrompt, repairPrompt, revetPrompt } from '../shared/prompts';
 import { revetGate, revetRead, revetted } from './revet';
@@ -269,7 +276,7 @@ export function ciSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       name: 'ci-next',
       stage: 7,
       kind: 'local',
-      jumps: ['ci-3', 'revet-gate', 'ci-park'],
+      jumps: ['ci-3', 'retake', 'ci-park'],
       input: Drafted,
       output: Drafted,
       run: (context, state) => recycled(ports, context, state),
@@ -453,13 +460,21 @@ function handedSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * A handed-over push, the verifier's second look, ready, which goes straight back to the merge wait for a pull request merged or closed meanwhile, and the wait for a person to merge.
+ * A handed-over push, the evidence again when a push changed what it shows, the verifier's second look, ready, which goes straight back to the merge wait for a pull request merged or closed meanwhile, and the wait for a person to merge.
  * @param ports The ports.
  * @returns The steps.
  */
 export function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   return [
     ...handedSteps(ports),
+    idempotent(
+      'retake',
+      7,
+      { input: Drafted, output: Drafted },
+      (state) => state.head,
+      (context, state, signal) => retaken(ports, context, state, signal),
+      evidenceSeconds,
+    ),
     ...revetSteps(ports),
     idempotent(
       'ready',

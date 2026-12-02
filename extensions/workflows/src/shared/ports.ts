@@ -264,11 +264,12 @@ export interface CardPorts {
     changedPaths: readonly string[],
     signal: AbortSignal,
   ) => Sandbox & AsyncDisposable;
-  /** Writes one provider's files to the run's folder, in a folder of that mount's own, replacing what an earlier try wrote there, and gives each image among them a public name, returned by file name. */
+  /** Writes one provider's files to the run's folder, in a folder of that mount's own, or of the head they were taken again at in it, replacing what an earlier try wrote there, and gives each image among them a public name, returned by file name. */
   readonly keep: (
     context: StepContext,
     mount: string,
     files: RunEvidence['files'],
+    take?: string,
   ) => Promise<Result<Readonly<Record<string, string>>, Problem>>;
   /** Hears why a provider's evidence is missing, since the pull request shows only the code. */
   readonly missed: (

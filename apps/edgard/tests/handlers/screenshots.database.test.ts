@@ -123,6 +123,37 @@ describe('runsScreenshots', () => {
     });
   });
 
+  test('lists only what the newest evidence shows when it was taken again, and nothing old of a provider that failed', async () => {
+    const shown = await seedRun(database, alpha, done);
+    const take = 'c'.repeat(40);
+    const names = ['1', '2', '3', '4'].map((letter) => `${letter}${'d'.repeat(31)}.png`);
+    const [first, again, failed, apart] = names;
+    if (first === undefined || again === undefined || failed === undefined || apart === undefined)
+      throw new Error('four names were made');
+    await keep(shown, 'evidence/screens/home.png', first);
+    await keep(shown, `evidence/screens/${take}/home.png`, again);
+    await keep(shown, 'evidence/late/home.png', failed);
+    await keep(shown, 'evidence/other/home.png', apart);
+    const section = '![Home](evidence:home.png)';
+    await stepWith(shown, 'collect', 1, { evidence: [{ mount: 'screens', section }] });
+    await stepWith(shown, 'retake', 2, {
+      evidence: [
+        { mount: 'screens', section, take },
+        { mount: 'late', failure: 'error_evidence_late' },
+      ],
+    });
+    expect(await screenshots({ runId: shown }, viewer)).toEqual({
+      ok: true,
+      value: {
+        images: [
+          { name: 'Home', publicName: again },
+          { name: 'home.png', publicName: apart },
+        ],
+        notes: ['The evidence from late could not be collected: error_evidence_late.'],
+      },
+    });
+  });
+
   test('refuses evidence of another shape', async () => {
     const broken = await seedRun(database, alpha, done);
     await stepWith(broken, 'collect', 1, { evidence: [{ mount: 'screens' }] });

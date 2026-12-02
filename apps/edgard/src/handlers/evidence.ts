@@ -2,21 +2,23 @@ import { err, ok, problem, type Problem, type Result } from '@edgar/core';
 import { parseRow, read, stepRow, type Database } from '@edgar/database';
 import { sql, type SqlBool } from 'kysely';
 import { z } from 'zod';
+import { evidencePlace } from '../cards/evidence';
 import { errors } from '../error';
 
 /** What the latest step that carries evidence stores of it: each provider's section, or the code of the failure that left none. Only the fields read here are checked; the rest of the workflow state is dropped. */
 const StoredEvidence = z.object({
   evidence: z.array(
     z.union([
-      z.object({ mount: z.string(), section: z.string() }),
+      z.object({ mount: z.string(), section: z.string(), take: z.string().optional() }),
       z.object({ mount: z.string(), failure: z.string() }),
     ]),
   ),
 });
 
-/** What the providers said: the words of each image's mark by the image's place in the run's folder, in the order they show them, and the lines a reader reads beside them. */
+/** What the providers said: the words of each image's mark by the image's place in the run's folder, in the order they show them, the folder each provider's images are in, none when its evidence is missing, and the lines a reader reads beside them. */
 export interface Said {
   readonly labels: ReadonlyMap<string, string>;
+  readonly folders: ReadonlyMap<string, string | undefined>;
   readonly notes: readonly string[];
 }
 
@@ -51,15 +53,20 @@ function linesOf(section: string): string[] {
  */
 export function saidOf(evidence: z.output<typeof StoredEvidence>['evidence']): Said {
   const labels = new Map<string, string>();
+  const folders = new Map<string, string | undefined>();
   const notes = evidence.flatMap((entry) => {
-    if ('failure' in entry)
+    if ('failure' in entry) {
+      folders.set(entry.mount, undefined);
       return [`The evidence from ${entry.mount} could not be collected: ${entry.failure}.`];
+    }
+    const folder = evidencePlace(entry.mount, entry.take);
+    folders.set(entry.mount, folder);
     for (const [, label, file] of entry.section.matchAll(imageMark))
       if (label !== undefined && label.trim() !== '' && file !== undefined)
-        labels.set(`evidence/${entry.mount}/${file}`, label.trim().slice(0, limits.label));
+        labels.set(`${folder}/${file}`, label.trim().slice(0, limits.label));
     return linesOf(entry.section);
   });
-  return { labels, notes: notes.slice(0, limits.notes) };
+  return { labels, folders, notes: notes.slice(0, limits.notes) };
 }
 
 /**
@@ -77,14 +84,14 @@ export async function evidenceSaid(
       .selectFrom('steps')
       .selectAll()
       .where('run_id', '=', runId)
-      .where('name', 'in', ['collect', 'evidence'])
+      .where('name', 'in', ['collect', 'evidence', 'retake'])
       .where(sql<SqlBool>`output -> 'evidence' IS NOT NULL`)
       .orderBy('seq', 'desc')
       .limit(1)
       .executeTakeFirst(),
   );
   if (!found.ok) return found;
-  if (found.value === undefined) return ok({ labels: new Map(), notes: [] });
+  if (found.value === undefined) return ok({ labels: new Map(), folders: new Map(), notes: [] });
   const step = parseRow(stepRow, 'steps', found.value.id, found.value);
   if (!step.ok) return step;
   const parsed = StoredEvidence.safeParse(step.value.output);

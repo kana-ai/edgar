@@ -17,7 +17,7 @@ import type { StepContext } from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '../error';
 import type { CardPorts } from '../shared/ports';
-import type { EvidenceEntry, Reviewed } from '../shared/state';
+import type { EvidenceEntry, Drafted, Reviewed } from '../shared/state';
 import { collectSeconds } from './catalog';
 
 /** Why a provider's evidence is missing. */
@@ -80,6 +80,7 @@ async function answerOf(
  * @param context The step's context.
  * @param mount The provider's mount.
  * @param answer The provider's answer.
+ * @param take The head it was taken again at, undefined for the first time.
  * @returns The provider's entry.
  */
 async function entryOf(
@@ -87,6 +88,7 @@ async function entryOf(
   context: StepContext,
   mount: string,
   answer: Answer,
+  take: string | undefined,
 ): Promise<EvidenceEntry> {
   const missing = (failure: Missing): EvidenceEntry => {
     ports.missed(context, mount, failure);
@@ -103,32 +105,38 @@ async function entryOf(
     });
     return missing(found);
   }
-  const kept = await ports.keep(context, mount, parsed.data.files);
+  const kept = await ports.keep(context, mount, parsed.data.files, take);
   if (!kept.ok) return missing(kept.error);
   const files = parsed.data.files.map((entry) => entry.name);
   const images = Object.keys(kept.value).length === 0 ? {} : { images: kept.value };
-  return { mount, section: parsed.data.section, files, ...images };
+  const taken = take === undefined ? {} : { take };
+  return { mount, section: parsed.data.section, files, ...images, ...taken };
+}
+
+/** What the providers are asked to show: the state whose checkout holds the change, the paths it touched, and the head it is taken again at, if it is not the first time. */
+interface Shown<State> {
+  readonly state: State;
+  readonly changedPaths: readonly string[];
+  readonly take?: string;
 }
 
 /**
- * Asks every mounted evidence provider what it shows about the change, after the checks passed and the review ended, before the verifier reads it: each one's files go to the run's folder and its section to the pull request body. A provider that fails, throws, takes longer than its time, answers outside the contract, or whose files cannot be kept leaves a one-line note instead, and never stops the pull request. Each provider may take an even share of the time left, so one cannot use up the time of those after it.
+ * Asks every mounted evidence provider what it shows about the change: each one's files go to the run's folder and its section to the pull request body. A provider that fails, throws, takes longer than its time, answers outside the contract, or whose files cannot be kept leaves a one-line note instead, and never stops the pull request. Each provider may take an even share of the time left, so one cannot use up the time of those after it.
  * shortcut: the providers run one after another within the step's one call and get no variables; a provider that needs the slot's variables, as the stack screenshots do, builds them itself.
  * @param ports The ports.
  * @param context The step's context.
- * @param state The reviewed or vetted state; one that already has its evidence is left as it is.
+ * @param shown What they are asked to show.
  * @param signal Stops the providers.
  * @param seconds How long the providers may take together.
- * @returns The state with each provider's entry, or the state as it was when no provider is mounted or the evidence is there.
+ * @returns Each provider's entry.
  */
-export async function collected<State extends z.infer<typeof Reviewed>>(
+async function askedAll(
   ports: Pick<CardPorts, 'evidence' | 'keep' | 'missed' | 'sandbox'>,
   context: StepContext,
-  state: State,
+  { state, changedPaths, take }: Shown<z.infer<typeof Reviewed>>,
   signal: AbortSignal,
-  seconds: number = collectSeconds,
-): Promise<Result<State, CallFailure>> {
-  if (ports.evidence.size === 0 || state.evidence !== undefined) return ok(state);
-  const changedPaths = state.rounds.at(-1)?.changedPaths ?? state.plan.paths;
+  seconds: number,
+): Promise<EvidenceEntry[]> {
   const request = {
     runId: context.runId,
     repository: state.project.repository,
@@ -146,7 +154,74 @@ export async function collected<State extends z.infer<typeof Reviewed>>(
     const answer = await answerOf(mount, provider, asked, Math.floor(share), (ended) =>
       ports.sandbox(state.slot, changedPaths, ended),
     );
-    evidence.push(await entryOf(ports, context, mount, answer));
+    evidence.push(await entryOf(ports, context, mount, answer, take));
   }
+  return evidence;
+}
+
+/**
+ * Collects the evidence of the change, after the checks passed and the review ended, before the verifier reads it.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The reviewed or vetted state; one that already has its evidence is left as it is.
+ * @param signal Stops the providers.
+ * @param seconds How long the providers may take together.
+ * @returns The state with each provider's entry, or the state as it was when no provider is mounted or the evidence is there.
+ */
+export async function collected<State extends z.infer<typeof Reviewed>>(
+  ports: Pick<CardPorts, 'evidence' | 'keep' | 'missed' | 'sandbox'>,
+  context: StepContext,
+  state: State,
+  signal: AbortSignal,
+  seconds: number = collectSeconds,
+): Promise<Result<State, CallFailure>> {
+  if (ports.evidence.size === 0 || state.evidence !== undefined) return ok(state);
+  const changedPaths = state.rounds.at(-1)?.changedPaths ?? state.plan.paths;
+  const evidence = await askedAll(ports, context, { state, changedPaths }, signal, seconds);
   return ok({ ...state, evidence });
+}
+
+/**
+ * Tells the host that no provider could be asked again, since the change could not be read.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param failure Why it could not be read.
+ * @returns An entry with the code for each provider.
+ */
+function unread(
+  ports: Pick<CardPorts, 'evidence' | 'missed'>,
+  context: StepContext,
+  failure: CallFailure,
+): EvidenceEntry[] {
+  return [...ports.evidence.keys()].map((mount) => {
+    const found = problem(errors, 'error_evidence_unread', { mount, reason: failure.kind });
+    ports.missed(context, mount, found);
+    return { mount, failure: found.code };
+  });
+}
+
+/**
+ * Collects the evidence again once a CI repair, a catch-up or a push a revision or a review handed over changed what the pull request holds, before the verifier's second look and before its body is written, by the run that holds the branch: what the body shows is the newest head's. The files of an earlier time keep their public names, since the body shows them until then.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The drafted state; one whose evidence shows its head is left as it is.
+ * @param signal Stops the providers.
+ * @param seconds How long the providers may take together.
+ * @returns The state with each provider's new entry, or the state as it was; a change that cannot be read leaves each provider's code, never an older image.
+ */
+export async function retaken(
+  ports: Pick<CardPorts, 'evidence' | 'keep' | 'missed' | 'sandbox' | 'tree'>,
+  context: StepContext,
+  state: z.infer<typeof Drafted>,
+  signal: AbortSignal,
+  seconds: number = collectSeconds,
+): Promise<Result<z.infer<typeof Drafted>, CallFailure>> {
+  const { head } = state;
+  const untouched = state.repairs === 0 && state.catchUp.count === 0 && state.handed === undefined;
+  if (ports.evidence.size === 0 || untouched || state.shown === head) return ok(state);
+  const tree = await ports.tree(state.slot, signal);
+  if (!tree.ok) return ok({ ...state, evidence: unread(ports, context, tree.error), shown: head });
+  const asked = { state, changedPaths: tree.value.changed, take: head };
+  const evidence = await askedAll(ports, context, asked, signal, seconds);
+  return ok({ ...state, evidence, shown: head });
 }

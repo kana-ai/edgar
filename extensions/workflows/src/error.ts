@@ -245,6 +245,11 @@ export const errors = {
     description: 'The evidence provider #{mount} did not answer in its time.',
     fix: 'Make the provider faster, or unmount #{mount}.',
   },
+  error_evidence_unread: {
+    kind: 'unavailable',
+    description: 'The change #{mount} was asked to show again could not be read (#{reason}).',
+    fix: 'Nothing to do; the pull request says the evidence is missing, and the next push takes it again.',
+  },
   error_stage_required: {
     kind: 'invalid',
     description: 'Project #{project} turns off the #{stage} stage, which every run needs.',

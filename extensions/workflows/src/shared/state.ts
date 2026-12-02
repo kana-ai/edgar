@@ -589,13 +589,14 @@ export const Bounced = Findings.extend({
   personChecks: z.array(Finding).max(upheldLimit).exactOptional(),
 });
 
-/** What one evidence provider gave the run, by its mount: the markdown section for the pull request body with the names of its files kept in the run's folder and the public name of each image among them, or the code of the failure that leaves only a note; an entry from before public names has none. */
+/** What one evidence provider gave the run, by its mount: the markdown section for the pull request body with the names of its files kept in the run's folder and the public name of each image among them, and the head it was taken again at when a later push changed the pull request, or the code of the failure that leaves only a note; an entry from before public names has none. */
 export const EvidenceEntry = z.union([
   z.strictObject({
     mount: z.string().min(1).max(64),
     section: z.string().max(evidenceSectionLimit),
     files: z.array(z.string().min(1).max(100)).max(20),
     images: z.record(z.string().min(1).max(100), EvidenceImageName).exactOptional(),
+    take: commitId.exactOptional(),
   }),
   z.strictObject({ mount: z.string().min(1).max(64), failure: z.string().min(1).max(100) }),
 ]);
@@ -779,6 +780,7 @@ export const Drafted = Committed.extend({
   reports: CiEvidence.exactOptional(),
   unannounced: z.boolean().exactOptional(),
   asks: Asks.extend({ head: commitId }).exactOptional(),
+  shown: commitId.exactOptional(),
 });
 
 /** A person's instruction for the next round, given beside an option or alone. */

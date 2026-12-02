@@ -256,7 +256,11 @@ export interface World {
   readonly evidence: Map<string, EvidenceProvider>;
   keep: Result<Readonly<Record<string, string>>, Problem>;
   publicAddress: string | null;
-  readonly kept: { readonly mount: string; readonly names: readonly string[] }[];
+  readonly kept: {
+    readonly mount: string;
+    readonly names: readonly string[];
+    readonly take?: string;
+  }[];
   now: Date;
   readonly admins: Set<string>;
   readonly levels: Map<string, ReviewLevel>;
@@ -795,9 +799,10 @@ export function ports(state: World): CardPorts {
       run: () => Promise.reject(new Error('unused')),
       [Symbol.asyncDispose]: async () => undefined,
     }),
-    keep: async (_context, mount, files) => {
+    keep: async (_context, mount, files, take) => {
       state.log.push(`keep:${mount}`);
-      state.kept.push({ mount, names: files.map((entry) => entry.name) });
+      const names = files.map((entry) => entry.name);
+      state.kept.push({ mount, names, ...(take === undefined ? {} : { take }) });
       return state.keep;
     },
     missed: (_context, mount, failure) => {

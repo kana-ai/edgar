@@ -3,14 +3,15 @@ import {
   ok,
   type EvidenceProvider,
   type EvidenceRequest,
+  type ProviderError,
   type SandboxProgram,
 } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
 import { collectSeconds, evidenceSeconds } from '../../src/card/catalog';
-import { collected } from '../../src/card/collect';
+import { collected, retaken } from '../../src/card/collect';
 import { cardToPr } from '../../src/card/workflow';
-import { Vetted } from '../../src/shared/state';
-import { drive, ports, run, world } from '../shared/world';
+import { Drafted, Vetted } from '../../src/shared/state';
+import { base, drive, made, ports, run, world } from '../shared/world';
 
 const team = {
   trust: 'team',
@@ -42,6 +43,21 @@ const program: SandboxProgram = {
   files: [{ name: 'look.mjs', contents: '' }],
   arguments: [],
   timeoutSeconds: 60,
+};
+
+/** What a checkout that cannot be read answers. */
+const lost: ProviderError = {
+  code: 'error_unexpected',
+  kind: 'unavailable',
+  message: 'no checkout',
+  fix: 'none',
+  retry: 'permanent',
+  progress: 'refused',
+  provider: 'fake',
+  operation: 'checkout.read',
+  vendorCode: undefined,
+  target: undefined,
+  cause: undefined,
 };
 
 /** A provider that ignores its signal and never answers. */
@@ -93,6 +109,67 @@ async function evidenceOf(
   if (!answer.ok) throw new Error(answer.error.kind);
   return answer.value.evidence;
 }
+
+describe('retaken', () => {
+  /**
+   * Takes the evidence again of a ready pull request.
+   * @param change What the state says otherwise, and whether the checkout can be read.
+   * @returns The answer, and how often the provider was asked.
+   */
+  async function again(change: {
+    readonly repairs: number;
+    readonly shown?: string;
+    readonly unreadable?: boolean;
+  }) {
+    const state = world();
+    const flow = cardToPr(ports(state));
+    if (!flow.ok) throw new Error(flow.error.code);
+    state.evidence.set('plain', plain);
+    await drive(flow.value, state, team);
+    const ready = Drafted.parse(state.stored.get('ready'));
+    const { unreadable = false, ...facts } = change;
+    const asked: string[] = [];
+    const provider: EvidenceProvider = {
+      collect: async () => {
+        asked.push('asked');
+        return ok({ section: 'Seen again.', files: [] });
+      },
+    };
+    const from = ports(state);
+    const tree: typeof from.tree = async (slot, signal) =>
+      unreadable ? err(lost) : from.tree(slot, signal);
+    const answer = await retaken(
+      { ...from, tree, evidence: new Map([['plain', provider]]) },
+      { runId: run, step: 'retake' },
+      { ...ready, ...facts },
+      new AbortController().signal,
+    );
+    return { answer, asked, missed: state.log.filter((entry) => entry.startsWith('missed:')) };
+  }
+
+  test('asks again only when a push since the last time changed what the pull request holds', async () => {
+    const entries = { first: [shown], newer: [{ ...shown, section: 'Seen again.', take: made }] };
+    const untouched = await again({ repairs: 0 });
+    expect([untouched.asked, untouched.answer]).toMatchObject([
+      [],
+      { value: { evidence: entries.first } },
+    ]);
+    const repaired = await again({ repairs: 1, shown: base });
+    expect([repaired.asked, repaired.answer]).toMatchObject([
+      ['asked'],
+      { value: { evidence: entries.newer, shown: made } },
+    ]);
+    const known = await again({ repairs: 1, shown: made });
+    expect(known.asked).toEqual([]);
+  });
+
+  test('a change that cannot be read asks no provider and leaves its code in place of an older image', async () => {
+    const { answer, asked, missed } = await again({ repairs: 1, unreadable: true });
+    const evidence = [{ mount: 'plain', failure: 'error_evidence_unread' }];
+    expect([answer, asked]).toMatchObject([{ value: { evidence, shown: made } }, []]);
+    expect(missed).toEqual(['missed:plain:error_evidence_unread']);
+  });
+});
 
 describe('collected', () => {
   test('a change that has its evidence asks no provider again', async () => {
