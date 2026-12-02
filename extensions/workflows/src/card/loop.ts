@@ -15,12 +15,12 @@ import {
   Reviewed,
   Slotted,
   type Triaged,
-  type Reviewable,
+  Reviewable,
   type Halt,
   type ParkAnswer,
   type RetryAnswer,
   type Proved,
-  type Refused,
+  Refused,
 } from '../shared/state';
 import { triagedOf } from './implement';
 import { halted, moved } from './tracker';
@@ -280,37 +280,46 @@ export async function answered(
 }
 
 /**
- * Follows the answer to an implementer parked before this release: no answer, which the deploy that adopted the run leaves, ends the run declined when its refusals ran out, as they now do with no question, and otherwise, as when no check ran, tries once more; one more round goes back to the implementer with the person's instruction kept, stop tells the card and ends the run.
+ * Follows the answer to an implementer parked before this release: no answer, which the deploy that adopted the run leaves, ends the run declined when the last verify was a refusal, as spent refusals now do with no question, and otherwise, when no check ran, goes on to review as such a change now does, so its pull request stays a draft; one more round goes back to the implementer with the person's instruction kept, stop tells the card and ends the run. Which park it was is read from the last verify, never from the refusals, which an earlier park leaves behind.
  * shortcut: kept for runs waiting at the upgrade, remove once no unfinished run has one.
  * @param ports The ports.
  * @param context The step's context.
  * @param answer The person's answer, or null.
- * @returns A jump to the implementer or to the end, or the failure.
+ * @returns A jump to the implementer, to review or to the end, or the failure.
  */
 export async function unblocked(
   ports: CardPorts,
   context: LocalContext,
   answer: z.infer<typeof RetryAnswer> | null,
 ): Promise<
-  Result<Jump<'implement' | 'ended', z.infer<typeof Slotted> | z.infer<typeof Halt>>, CallFailure>
+  Result<
+    Jump<
+      'implement' | 'stage-review' | 'ended',
+      z.infer<typeof Slotted> | z.infer<typeof Reviewable> | z.infer<typeof Halt>
+    >,
+    CallFailure
+  >
 > {
   const state = await carried(ports, context, 'blocked', Slotted);
   if (!state.ok) return state;
-  const { failures } = state.value;
-  const last = failures.at(-1);
-  const before = failures.at(-2);
-  const repeated = before !== undefined && last !== undefined && stalled(before, last);
-  if (
-    answer === null &&
-    last !== undefined &&
-    (repeated || failures.length >= ports.limits.maxAttempts)
-  ) {
-    const text = refusedText(last.message, [], repeated ? undefined : failures.length);
+  if (answer === null) {
+    const verified = await carried(ports, context, 'checked', z.union([Refused, Reviewable]));
+    if (!verified.ok) return verified;
+    if (!('refusal' in verified.value)) return ok(new Jump('stage-review', verified.value));
+    const { failures } = state.value;
+    const before = failures.at(-2);
+    const repeated = before !== undefined && stalled(before, verified.value.refusal);
+    const { message } = verified.value.refusal;
+    const text = refusedText(
+      message,
+      verified.value.outputs,
+      repeated ? undefined : failures.length,
+    );
     return ok(await refusedOut(ports, context, state.value, text));
   }
-  if (answer?.answer !== 'stop') {
+  if (answer.answer !== 'stop') {
     await moved(ports, context, state.value, 'working');
-    return ok(new Jump('implement', heard(state.value, answer?.text)));
+    return ok(new Jump('implement', heard(state.value, answer.text)));
   }
   const found = problem(errors, 'error_flow_stopped', {
     step: 'the question after the same problem came back',

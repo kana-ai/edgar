@@ -3931,7 +3931,7 @@ describe('no question after implementation', () => {
     expect(guarded.owed).toEqual([]);
   });
 
-  test('a run that waited at blocked before this release ends declined once its refusals were spent, and tries once more otherwise', async () => {
+  test('a run that waited at blocked before this release after a refusal ends declined, asking nobody', async () => {
     const before = world();
     before.verifyExit = { exitCode: 1, timedOut: false };
     await drive(flow(before), before, team);
@@ -3939,22 +3939,58 @@ describe('no question after implementation', () => {
       .object({ failures: z.array(z.unknown()) })
       .loose()
       .parse(before.stored.get('implement'));
-    const failure = slotted.failures[0];
     const spent = world();
+    spent.stored.set('checked', before.stored.get('checked'));
     spent.answers.push(null);
-    const declined = await drive(
-      flow(spent),
-      spent,
-      { ...slotted, failures: [failure, failure] },
-      'blocked',
-    );
+    const failures = [slotted.failures[0], slotted.failures[0]];
+    const declined = await drive(flow(spent), spent, { ...slotted, failures }, 'blocked');
     expect(declined.cancelled?.code).toBe('error_flow_declined');
     expect(spent.asked).toEqual([]);
+    expect(comments(spent).at(-1)?.[1]).toStartWith(
+      'I stopped without a pull request: my change failed the same way twice in a row.',
+    );
+  });
+
+  test('a run that waited at blocked before this release because no check ran goes on to review and a draft, even when earlier refusals repeat', async () => {
+    const refused = world();
+    refused.verifyExit = { exitCode: 1, timedOut: false };
+    await drive(flow(refused), refused, team);
+    const { failures } = z
+      .object({ failures: z.array(z.unknown()) })
+      .loose()
+      .parse(refused.stored.get('implement'));
     const unchecked = world();
-    unchecked.answers.push(null);
-    const tried = await drive(flow(unchecked), unchecked, { ...slotted, failures: [] }, 'blocked');
-    expect(tried.failure).toBeUndefined();
-    expect(tried.reached.slice(0, 3)).toEqual(['blocked', 'unblocked', 'implement']);
-    expect(unchecked.log).toContain('forge:ready');
+    unchecked.project = { ...unchecked.project, ci: 'none', checks: [] };
+    unchecked.checks = [[]];
+    await drive(flow(unchecked), unchecked, team);
+    const verified = z
+      .object({ failures: z.array(z.unknown()) })
+      .loose()
+      .parse(unchecked.stored.get('checked'));
+    const {
+      proof: _proof,
+      test: _test,
+      verify: _verify,
+      diff: _diff,
+      ...slotted
+    } = z
+      .object({ proof: z.unknown(), test: z.unknown(), verify: z.unknown(), diff: z.unknown() })
+      .loose()
+      .parse(verified);
+    const stale = [failures[0], failures[0]];
+    const state = world();
+    state.project = { ...state.project, ci: 'none', checks: [] };
+    state.checks = [[]];
+    state.stored.set('checked', { ...verified, failures: stale });
+    state.answers.push(null);
+    const driven = await drive(flow(state), state, { ...slotted, failures: stale }, 'blocked');
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.asked).toEqual([]);
+    expect(driven.reached.slice(0, 3)).toEqual(['blocked', 'unblocked', 'stage-review']);
+    expect(driven.reached).not.toContain('implement');
+    expect(state.log).toContain('forge:openDraft');
+    expect(state.log).not.toContain('forge:ready');
+    expect(driven.reached).toContain('merge');
   });
 });

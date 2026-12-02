@@ -219,9 +219,9 @@ function implementSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       name: 'unblocked',
       stage: 4,
       kind: 'local',
-      jumps: ['implement', 'ended'],
+      jumps: ['implement', 'stage-review', 'ended'],
       input: cardAnswers.blocked.nullable(),
-      output: z.union([Slotted, Halt]),
+      output: z.union([Slotted, Reviewable, Halt]),
       run: (context, answer) => unblocked(ports, context, answer),
     }),
   ];

@@ -1,4 +1,15 @@
-import { epoch, err, ok, problem, runId, type Problem, type Result, type RunId } from '@edgar/core';
+import {
+  epoch,
+  err,
+  ok,
+  problem,
+  runId,
+  stepId,
+  type Problem,
+  type Result,
+  type RunId,
+  type StepId,
+} from '@edgar/core';
 import {
   read,
   transaction,
@@ -71,45 +82,75 @@ export function adoptable(workflow: Workflow, run: RecordedRun): boolean {
 }
 
 /**
- * Tells whether the step a run waits in is a person wait this definition closes when a deploy adopts the run.
+ * Finds the step a run waits in when it is a person wait this definition closes when a deploy adopts the run.
  * @param workflow The definition this release runs.
  * @param steps The run's step rows.
- * @returns True when adopting the run ends its wait with no answer.
+ * @returns The waiting row's id, or undefined when adopting the run leaves its wait alone.
  */
-function closing(workflow: Workflow, steps: readonly RecordedStep[]): boolean {
+function closing(workflow: Workflow, steps: readonly StoredStep[]): StepId | undefined {
   const waiting = steps.find((row) => row.status === 'waiting');
   const definition = workflow.steps.find((step) => step.name === waiting?.name);
-  return (
+  const closes =
     definition?.kind === 'wait' &&
     definition.on === 'person' &&
-    definition.closesOnAdoption === true
-  );
+    definition.closesOnAdoption === true;
+  return closes && waiting !== undefined ? stepId.parse(waiting.id) : undefined;
 }
 
 /**
- * The writes that adopt a run: its new fingerprint, and for a run waiting in a person wait the definition closes on adoption, the wait closed with no answer and the run queued again.
+ * Tells whether an answer to the run's wait is already kept, so the wait must take it rather than close with none.
+ * @param open The run's transaction.
+ * @param id The run.
+ * @param name The signal the run waits on.
+ * @returns True when a kept signal of that name waits for the run.
+ */
+async function answerKept(
+  open: DatabaseTransaction,
+  id: RunId,
+  name: string | null,
+): Promise<boolean> {
+  if (name === null) return false;
+  const kept = await open
+    .selectFrom('signals')
+    .select('id')
+    .where('run_id', '=', id)
+    .where('name', '=', name)
+    .where('status', '=', 'kept')
+    .executeTakeFirst();
+  return kept !== undefined;
+}
+
+/**
+ * The writes that adopt a run: its new fingerprint, and for a run waiting in a person wait the definition closes on adoption, the run queued again, with the waiting step closed with no answer, or left waiting when a person's answer is already kept, so the wait takes it.
  * @param open The run's transaction.
  * @param id The run.
  * @param workflow The definition this release runs.
  * @param steps The run's step rows.
- * @param status The run's status.
+ * @param run The run's status and the signal it waits on.
  * @returns The run write, and the step write when the wait closes.
  */
 async function adoption(
   open: DatabaseTransaction,
   id: RunId,
   workflow: Workflow,
-  steps: readonly RecordedStep[],
-  status: 'pending' | 'waiting' | 'parked',
+  steps: readonly StoredStep[],
+  run: { readonly status: 'pending' | 'waiting' | 'parked'; readonly signal: string | null },
 ): Promise<Pick<Intent<'pending' | 'waiting' | 'parked'>, 'run' | 'step'>> {
   const set = { workflow_fingerprint: workflow.fingerprint };
-  const step =
-    status === 'waiting' && closing(workflow, steps) ? await unfinishedStep(open, id) : undefined;
-  if (step === undefined) return { run: { from: status, set } };
-  return {
-    run: { from: 'waiting', to: 'pending', set: { ...set, ...unwaited, ...rearmed } },
-    step: { id: step.id, from: 'waiting', to: 'succeeded' },
+  const step = run.status === 'waiting' ? closing(workflow, steps) : undefined;
+  if (step === undefined) return { run: { from: run.status, set } };
+  const woken: Intent<'waiting'>['run'] = {
+    from: 'waiting',
+    to: 'pending',
+    set: { ...set, ...unwaited, ...rearmed },
   };
+  if (await answerKept(open, id, run.signal)) return { run: woken };
+  return { run: woken, step: { id: step, from: 'waiting', to: 'succeeded' } };
+}
+
+/** A step row as adoption reads it: what the compatibility check reads, and its id. */
+interface StoredStep extends RecordedStep {
+  readonly id: string;
 }
 
 /**
@@ -118,13 +159,10 @@ async function adoption(
  * @param id The run.
  * @returns The rows as the compatibility check reads them.
  */
-async function recordedSteps(
-  open: DatabaseTransaction,
-  id: RunId,
-): Promise<readonly RecordedStep[]> {
+async function recordedSteps(open: DatabaseTransaction, id: RunId): Promise<readonly StoredStep[]> {
   const rows = await open
     .selectFrom('steps')
-    .select(['name', 'stage', 'kind', 'status', 'jump_to'])
+    .select(['id', 'name', 'stage', 'kind', 'status', 'jump_to'])
     .where('run_id', '=', id)
     .orderBy('seq')
     .execute();
@@ -163,7 +201,7 @@ async function adoptOne(
       actor,
       release: options.release,
       event: { type: 'run_resumed', data: { adopted: fingerprints } },
-      ...(await adoption(open, id, workflow, steps, status)),
+      ...(await adoption(open, id, workflow, steps, { status, signal: run.wait_signal })),
     });
     return adopted.ok ? ok('adopted') : adopted;
   }

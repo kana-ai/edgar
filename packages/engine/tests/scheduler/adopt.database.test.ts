@@ -211,6 +211,101 @@ describe('adoptRuns', () => {
     expect(step).toEqual({ status: 'succeeded', output: null });
   });
 
+  test('leaves a wait the new definition closes on adoption to take an answer a person already gave: the run is queued again with the step still waiting and the answer kept', async () => {
+    const asked = defineWaitStep({
+      name: 'merge',
+      stage: 0,
+      kind: 'wait',
+      on: 'person',
+      input: z.unknown(),
+      output: z.unknown(),
+      timeoutSeconds: null,
+      closesOnAdoption: true,
+    });
+    const current = flow([prepare, asked, pace]);
+    const run = await waitingRun(current);
+    await database()
+      .updateTable('runs')
+      .set({ waiting_on: 'person', wake_at: null })
+      .where('id', '=', run)
+      .execute();
+    await database()
+      .insertInto('signals')
+      .values({
+        run_id: run,
+        name: 'merge',
+        dedupe_key: 'stop',
+        payload: { answer: 'stop' },
+        sent_by: 'test',
+        status: 'kept',
+      })
+      .execute();
+    const tally = await adoptRuns(database(), { release, workflows: [current] });
+    const after = await database()
+      .selectFrom('runs')
+      .select(['status', 'workflow_fingerprint', 'waiting_on', 'wait_signal'])
+      .where('id', '=', run)
+      .executeTakeFirstOrThrow();
+    const step = await database()
+      .selectFrom('steps')
+      .select(['status', 'output'])
+      .where('run_id', '=', run)
+      .executeTakeFirstOrThrow();
+    const signal = await database()
+      .selectFrom('signals')
+      .select('status')
+      .where('run_id', '=', run)
+      .executeTakeFirstOrThrow();
+    expect(tally).toEqual({ ok: true, value: { adopted: 1, failed: 0 } });
+    expect(after).toEqual({
+      status: 'pending',
+      workflow_fingerprint: current.fingerprint,
+      waiting_on: null,
+      wait_signal: null,
+    });
+    expect(step).toEqual({ status: 'waiting', output: null });
+    expect(signal).toEqual({ status: 'kept' });
+  });
+
+  test('closes the very step a run waits in when a later row of the run is still unfinished', async () => {
+    const asked = defineWaitStep({
+      name: 'merge',
+      stage: 0,
+      kind: 'wait',
+      on: 'person',
+      input: z.unknown(),
+      output: z.unknown(),
+      timeoutSeconds: null,
+      closesOnAdoption: true,
+    });
+    const current = flow([prepare, asked, pace]);
+    const run = await waitingRun(current);
+    await seedStep(database(), {
+      run_id: run,
+      name: 'pace',
+      kind: 'local',
+      status: 'pending',
+      seq: 1,
+    });
+    await database()
+      .updateTable('runs')
+      .set({ waiting_on: 'person', wake_at: null })
+      .where('id', '=', run)
+      .execute();
+    const tally = await adoptRuns(database(), { release, workflows: [current] });
+    const steps = await database()
+      .selectFrom('steps')
+      .select(['name', 'status'])
+      .where('run_id', '=', run)
+      .orderBy('seq')
+      .execute();
+    expect(tally).toEqual({ ok: true, value: { adopted: 1, failed: 0 } });
+    expect(steps).toEqual([
+      { name: 'merge', status: 'succeeded' },
+      { name: 'pace', status: 'pending' },
+    ]);
+  });
+
   test('fails a waiting run and a parked run whose steps changed, with the plain reason', async () => {
     const current = flow([prepare, pace]);
     const waiting = await waitingRun(current);
