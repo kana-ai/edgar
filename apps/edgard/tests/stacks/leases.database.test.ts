@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { ok, runId, type RunId } from '@edgar/core';
 import { freshDatabase } from '@edgar/database/harness';
+import type { RunColumns } from '../handlers/seed';
 import { freeSlot, heldLease, leaseSlot, releaseEnded } from '../../src/stacks/leases';
 import { seedProject, seedRun } from '../handlers/seed';
 
@@ -20,7 +21,65 @@ async function newRun(): Promise<RunId> {
   return runId.parse(await seedRun(fresh.database, project));
 }
 
+const at = new Date('2026-01-01T10:00:00Z');
+const failedRun = {
+  status: 'failed',
+  started_at: at,
+  finished_at: at,
+  failure: { code: 'error_test' },
+} as const;
+
+/**
+ * Seeds a run of the project with the given columns.
+ * @param columns The columns that differ from a pending run.
+ * @returns The run's id.
+ */
+async function runWith(columns: RunColumns): Promise<RunId> {
+  return runId.parse(await seedRun(fresh.database, project, columns));
+}
+
+/**
+ * Marks a run as ended with the given status.
+ * @param run The run.
+ * @param status How it ended.
+ * @returns Nothing.
+ */
+async function ended(run: RunId, status: 'succeeded' | 'failed'): Promise<void> {
+  await fresh.database
+    .updateTable('runs')
+    .set({
+      status,
+      started_at: at,
+      finished_at: at,
+      failure: status === 'failed' ? { code: 'error_test' } : null,
+    })
+    .where('id', '=', run)
+    .execute();
+}
+
 describe('leaseSlot', () => {
+  test('keeps the slot of a failed run while a retry of it still works in its checkout, and hands it on once the retry ends', async () => {
+    const first = await runWith(failedRun);
+    expect(await leaseSlot(fresh.database, { project: 'retried', run: first, pool: 1 })).toEqual(
+      ok(1),
+    );
+    const retry = await runWith({
+      status: 'running',
+      started_at: at,
+      retry_of: first,
+      retry_from_stage: 4,
+    });
+    const other = await newRun();
+    expect(await leaseSlot(fresh.database, { project: 'retried', run: other, pool: 1 })).toEqual(
+      ok(undefined),
+    );
+    expect(await heldLease(fresh.database, first)).toEqual(ok({ project: 'retried', slot: 1 }));
+    await ended(retry, 'succeeded');
+    expect(await leaseSlot(fresh.database, { project: 'retried', run: other, pool: 1 })).toEqual(
+      ok(1),
+    );
+  });
+
   test('leases the lowest free slot to each run, and none once the pool is full', async () => {
     const [first, second, third] = [await newRun(), await newRun(), await newRun()];
     expect(await leaseSlot(fresh.database, { project: 'full', run: first, pool: 2 })).toEqual(
@@ -102,6 +161,27 @@ describe('leaseSlot', () => {
 });
 
 describe('releaseEnded', () => {
+  test('leaves up the stack of a failed run while a retry of it still goes, and releases it once the retry ends', async () => {
+    const first = await runWith(failedRun);
+    await leaseSlot(fresh.database, { project: 'chain', run: first, pool: 1 });
+    const retry = await runWith({
+      status: 'running',
+      started_at: at,
+      retry_of: first,
+      retry_from_stage: 4,
+    });
+    const released: RunId[] = [];
+    const release = async (run: RunId): Promise<void> => {
+      released.push(run);
+    };
+    await releaseEnded(fresh.database, release);
+    expect(released).not.toContain(first);
+    await ended(retry, 'failed');
+    await releaseEnded(fresh.database, release);
+    expect(released).toContain(first);
+    expect(await freeSlot(fresh.database, first)).toEqual(ok(undefined));
+  });
+
   test("releases the stack of each run that ended, as when its worker restarted before it could, and leaves a running run's stack up", async () => {
     const at = new Date('2026-01-01T10:00:00Z');
     const ended = runId.parse(
