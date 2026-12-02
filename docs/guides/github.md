@@ -56,7 +56,7 @@ Mount the extension again with `feed: 'pulls'`, and point a feeder that runs `pr
 
 How a review goes:
 
-- Each pull request is one work item. An open draft is not offered; mark it ready for review first.
+- Each pull request is one work item. An open draft is offered once a person hands it over by the label, a review request or a mention, as a card does when it asks for a review; a draft nobody handed over is not.
 - A pull request from a fork is offered when it is handed over, but never checked out: its review stops at once and says on the pull request that EDGAR reviews only pull requests from a branch of the repository itself.
 - Each review answers one request. While the label or a review request hands the pull request over, the request is its head commit, so a new push starts a new review once the last one has ended. A new mention is a new request too. The same request starts nothing again, and EDGAR's own fixes pushed to the pull request start no second review, even when a mention or a card asked for the review. A new mention written after EDGAR's push asks for a new review of it.
 - A request that comes while a review of the same pull request is still going waits, and starts once that review has ended. A review that waits for its author's answer ends instead, and the new request starts at once.
@@ -317,7 +317,7 @@ Every code is in [Error codes](../reference/errors.md#github-extension).
 | `GITHUB_TOKEN is set but not valid` from `edgar doctor`          | Both sign-ins are set. Remove `GITHUB_TOKEN` or the `GITHUB_APP_` variables.                    |
 | No work items arrive                                             | Check `repos`, `label` and the feeder's `workflow`.                                             |
 | Issues from a person start read-only runs                        | Add their numeric `github_id` to their grant in `[access]`.                                     |
-| A `pulls` mount offers nothing                                   | Check the pull request is not a draft and is handed over as set up.                             |
+| A `pulls` mount offers nothing                                   | Check the pull request is handed over as set up.                                                |
 | `review_requests` does nothing on an App mount                   | GitHub cannot ask an App for a review. Use `review_label`, `review_teams` or `review_mentions`. |
 | `error_repository_forge_unnamed`                                 | Set `forge` on each `[[repositories]]` entry.                                                   |
 | Checks rerun with an empty commit                                | The App has no write on Actions or Checks. Grant it to rerun one check alone.                   |

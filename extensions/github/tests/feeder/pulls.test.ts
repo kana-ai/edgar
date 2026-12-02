@@ -301,9 +301,68 @@ describe('reviewFeeder', () => {
     ]);
   });
 
-  test('offers no open draft, but offers a handed pull request from a fork, so its run says why it is not reviewed, without reading who pushed it, and closes the item of a closed draft', async () => {
+  test('offers an open draft a person asked to have reviewed, and no open draft nobody asked about', async () => {
+    const asked = await openPull({ ...labelled, draft: true });
+    const quiet = await openPull({ number: 5, draft: true });
+    const { page } = await review([
+      answer(200, [asked, quiet]),
+      answer(200, edgar),
+      answer(200, []),
+      answer(200, []),
+      await fixture('pulls/commit'),
+    ]);
+    expect(requests(page)).toEqual([[`${repository}#1347`, head]]);
+  });
+
+  test('offers an open draft whose comment asks EDGAR for a review, the comment as its request', async () => {
+    const draft = await openPull({ draft: true });
+    const { page } = await review(
+      [
+        answer(200, [draft]),
+        answer(200, edgar),
+        answer(200, await comments(['@example-bot review'])),
+        answer(200, []),
+      ],
+      { review_mentions: true },
+    );
+    expect(requests(page)).toEqual([[`${repository}#1347`, 'comment:7000000001']]);
+  });
+
+  test("starts no review of EDGAR's own push on a labelled open draft", async () => {
+    const draft = await openPull({ ...labelled, draft: true });
+    const commit = z.looseObject({}).parse((await captured('pulls/commit')).body);
+    const { page } = await review([
+      answer(200, [draft]),
+      answer(200, edgar),
+      answer(200, []),
+      answer(200, []),
+      answer(200, { ...commit, author: { id: edgar.id } }),
+    ]);
+    expect(requests(page)).toEqual([]);
+  });
+
+  test('offers an open draft again for a mention kept from an earlier poll, while it waits', async () => {
+    const draft = await openPull({ draft: true });
+    const first = await review(
+      [
+        answer(200, [draft]),
+        answer(200, edgar),
+        answer(200, await comments(['@example-bot review'])),
+        answer(200, []),
+      ],
+      { review_mentions: true },
+    );
+    if (!first.page.ok) throw new Error(first.page.error.code);
+    const second = await review(
+      [answer(200, [draft]), answer(200, edgar), answer(200, []), answer(200, [])],
+      { review_mentions: true },
+      first.page.value.next,
+    );
+    expect(requests(second.page)).toEqual([[`${repository}#1347`, 'comment:7000000001']]);
+  });
+
+  test('offers a handed pull request from a fork, so its run says why it is not reviewed, without reading who pushed it, and closes the item of a closed draft', async () => {
     const pulls = [
-      await openPull({ ...labelled, draft: true }),
       await openPull({ ...labelled, number: 2, draft: true, state: 'closed' }),
       await openPull({
         ...labelled,
