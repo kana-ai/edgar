@@ -3,7 +3,6 @@ import {
   feedPosition,
   ok,
   savedPosition,
-  type FeedItem,
   type FeedPosition,
   type Feeder,
   type Logger,
@@ -16,8 +15,9 @@ import { z } from 'zod';
 import type { GithubReader } from '../client/github';
 import { badAnswer, type Call } from '../client/mapping';
 import type { Session } from '../client/token';
-import { changedAt, Entity, internal, stateOf, Test, testItem, type Failing } from './item';
-import { internalMerges } from './merges';
+import { changedAt, stateOf, Test } from './item';
+import { itemsOf, readItem } from './items';
+import { raisedCharacters, raisedLimit, type Changed } from './raised';
 import { deactivateFailing } from './silence';
 
 /** The tests whose failing pull requests merged in an internal repository without an approval are deactivated in Vanta, never filed, and the reason Vanta records. */
@@ -41,18 +41,17 @@ export interface VantaFeedContext {
 /** The tests asked for in one page. */
 export const pageSize = 100;
 
-/** The most tests whose failing resources one poll reads, to stay within Vanta's rate limit. */
-export const entityLimit = 10;
-
 /** How far back each sweep looks before the last one began, so a flip saved while it ran is not missed. */
 export const overlapMilliseconds = 300_000;
-
-const entityPageSize = 20;
 
 const Position = z.strictObject({
   since: z.iso.datetime().nullable(),
   started: z.iso.datetime().nullable(),
   cursor: z.string().min(1).max(1000).nullable(),
+  raised: z
+    .array(z.tuple([z.string().max(raisedCharacters), z.string().max(8)]))
+    .max(raisedLimit)
+    .default([]),
 });
 
 type Position = z.output<typeof Position>;
@@ -63,147 +62,32 @@ const Page = z.object({
   results: z.object({ data: z.array(z.unknown()).max(pageSize), pageInfo: PageInfo }),
 });
 
-const Entities = z.object({
-  results: z.object({ data: z.array(Entity).max(entityPageSize), pageInfo: PageInfo }),
-});
-
 const listCall: Call = { operation: 'tests.list', target: undefined };
 
-/** A test that becomes an item, and the state of that item. */
-interface Changed {
-  readonly test: Test;
-  readonly state: FeedItem['state'];
-}
-
 /**
- * Tells whether a test becomes an item in this sweep: the first sweep takes every failing test as history, later sweeps take every test that flipped since the last one began.
+ * Tells how a test takes part in this sweep: the first sweep takes every failing test as history; later sweeps take every test that flipped since the last one began, and every test that keeps failing, whose resources may have changed, except one that deactivates internal pull requests, since each read of it may cost GitHub searches.
+ * @param context The tests that deactivate internal pull requests.
  * @param test The test.
  * @param since When the last sweep began, less the overlap; null in the first sweep.
- * @returns The test and its item state, or nothing when it does not become an item.
+ * @returns The test, or nothing when it takes no part.
  */
-function changedOf(test: Test, since: string | null): readonly Changed[] {
+function changedOf(
+  { internalPulls }: VantaFeedContext,
+  test: Test,
+  since: string | null,
+): readonly Changed[] {
   const state = stateOf(test);
   if (state === undefined) return [];
-  if (since === null) return state === 'open' ? [{ test, state }] : [];
-  return Date.parse(changedAt(test)) >= Date.parse(since) ? [{ test, state }] : [];
+  const flipped =
+    since === null ? state === 'open' : Date.parse(changedAt(test)) >= Date.parse(since);
+  if (flipped) return [{ test, state, flipped }];
+  const keeps = state === 'open' && !internalPulls?.tests.includes(test.id);
+  return keeps ? [{ test, state, flipped }] : [];
 }
 
 /**
- * Reads one page of the resources failing a test.
- * @param context The session.
- * @param test The test.
- * @param signal Cancels the call.
- * @returns The failing resources, or the classified failure.
- */
-async function failingOf(
-  context: VantaFeedContext,
-  test: Test,
-  signal: AbortSignal,
-): Promise<Result<Failing, ProviderError>> {
-  const call: Call = { operation: 'tests.entities', target: test.id };
-  const query = new URLSearchParams({ entityStatus: 'FAILING', pageSize: String(entityPageSize) });
-  const path = `/v1/tests/${encodeURIComponent(test.id)}/entities`;
-  const answer = await context.session.get(call, path, query, signal);
-  if (!answer.ok) return answer;
-  const parsed = Entities.safeParse(answer.value.json);
-  if (!parsed.success) return err(badAnswer(call, parsed.error.issues));
-  return ok({ entities: parsed.data.results.data, more: parsed.data.results.pageInfo.hasNextPage });
-}
-
-/**
- * Leaves the resources of internal repositories out of what a test fails on.
- * @param failing The resources read.
- * @param repositories The internal repositories.
- * @returns The other resources, or undefined when every resource read was internal, so the test is not raised.
- */
-function outsideOf(failing: Failing, repositories: readonly string[]): Failing | undefined {
-  const entities = failing.entities.filter((entity) => !internal(entity, repositories));
-  const onlyInternal = entities.length === 0 && failing.entities.length > 0 && !failing.more;
-  return onlyInternal ? undefined : { entities, more: failing.more };
-}
-
-/**
- * Deactivates in Vanta, with the mount's reason, the pull requests a listed test fails on that were merged in an internal repository without an approval, and leaves them out of the test; a GitHub failure for now is returned so the poll asks again, one for good is logged and the test stays as read.
- * @param context The session, the GitHub reader, the internal repositories, the listed tests and the log.
- * @param test The test.
- * @param failing The resources read.
- * @param signal Cancels the calls.
- * @returns The other resources, undefined when none is left and no more were to read, or the temporary failure.
- */
-async function settledOf(
-  context: VantaFeedContext,
-  test: Test,
-  failing: Failing,
-  signal: AbortSignal,
-): Promise<Result<Failing | undefined, ProviderError>> {
-  const { internalPulls: pulls, github } = context;
-  if (pulls === undefined || github === undefined || context.upstream !== true) return ok(failing);
-  if (!pulls.tests.includes(test.id)) return ok(failing);
-  const found = await internalMerges(
-    github,
-    context.internalRepositories ?? [],
-    failing.entities,
-    signal,
-  );
-  if (!found.ok && found.error.retry === 'temporary') return found;
-  if (!found.ok)
-    context.log?.warn('vanta: GitHub could not say which pull requests are internal', {
-      test: test.id,
-      code: found.error.code,
-    });
-  const internal = found.ok ? found.value : new Set<string>();
-  const call: Call = { operation: 'tests.deactivate', target: test.id };
-  const kept: Entity[] = [];
-  for (const entity of failing.entities) {
-    if (!internal.has(entity.id)) {
-      kept.push(entity);
-      continue;
-    }
-    const path = `/v1/tests/${encodeURIComponent(test.id)}/entities/${encodeURIComponent(entity.id)}/deactivate`;
-    const sent = await context.session.post(call, path, { deactivateReason: pulls.reason }, signal);
-    if (!sent.ok && sent.error.retry === 'temporary') return sent;
-    if (!sent.ok && sent.error.code !== 'error_vanta_not_found') kept.push(entity);
-  }
-  const none = kept.length === 0 && failing.entities.length > 0 && !failing.more;
-  return ok(none ? undefined : { entities: kept, more: failing.more });
-}
-
-/**
- * Builds the items of the tests that changed, reading the failing resources of newly failing tests up to the bound; the first sweep reads none, since its items are history; a test that fails only on internal repositories, or only on internal merges it deactivated, is not raised.
- * @param context The session.
- * @param tests The tests that changed.
- * @param history Whether this is the first sweep.
- * @param signal Cancels the calls.
- * @returns The items, or the classified failure.
- */
-async function itemsOf(
-  context: VantaFeedContext,
-  tests: readonly Changed[],
-  history: boolean,
-  signal: AbortSignal,
-): Promise<Result<readonly FeedItem[], ProviderError>> {
-  const items: FeedItem[] = [];
-  const placement = context.placement ?? { places: {} };
-  let reads = 0;
-  for (const { test, state } of tests) {
-    let failing: Failing | undefined;
-    if (state === 'open' && !history && reads < entityLimit) {
-      reads += 1;
-      const read = await failingOf(context, test, signal);
-      if (!read.ok) return read;
-      const settled = await settledOf(context, test, read.value, signal);
-      if (!settled.ok) return settled;
-      if (settled.value === undefined) continue;
-      failing = outsideOf(settled.value, context.internalRepositories ?? []);
-      if (failing === undefined) continue;
-    }
-    items.push(testItem(test, state, failing, placement));
-  }
-  return ok(items);
-}
-
-/**
- * Reads one page of tests in the current sweep and makes items of the tests that flipped: failing tests open, passing tests archive.
+ * Reads one page of tests in the current sweep and makes items of the tests that flipped, or that keep failing with other resources: failing tests open, passing tests archive, and so does each project's part of a split test that no longer fails there.
+ * shortcut: the position remembers at most 80 open items, so past that a project's part is not archived when its test passes, and a test that keeps failing is not raised again; keep the set in mount state when a mount holds more.
  * @param context The session and the clock.
  * @param position Where the sweep stands.
  * @param signal Cancels the calls.
@@ -214,9 +98,15 @@ async function pollPage(
   position: FeedPosition | null,
   signal: AbortSignal,
 ): Promise<Result<PollPage, ProviderError>> {
-  const at = savedPosition(Position, position, { since: null, started: null, cursor: null });
+  const at = savedPosition(Position, position, {
+    since: null,
+    started: null,
+    cursor: null,
+    raised: [],
+  });
   const { since, cursor } = at;
-  const started = at.started ?? new Date(context.now()).toISOString();
+  const moment = new Date(context.now()).toISOString();
+  const started = at.started ?? moment;
   const query = new URLSearchParams({
     pageSize: String(pageSize),
     ...(cursor === null ? {} : { pageCursor: cursor }),
@@ -227,37 +117,46 @@ async function pollPage(
   if (!page.success) return err(badAnswer(listCall, page.error.issues));
   const tests = page.data.results.data.flatMap((test) => {
     const parsed = Test.safeParse(test);
-    return parsed.success ? changedOf(parsed.data, since) : [];
+    return parsed.success ? changedOf(context, parsed.data, since) : [];
   });
-  const items = await itemsOf(context, tests, since === null, signal);
-  if (!items.ok) return items;
+  const sweep = {
+    history: since === null,
+    raised: new Map(at.raised),
+    placement: context.placement ?? { places: {} },
+    at: moment,
+  };
+  const read = await itemsOf(context, tests, sweep, signal);
+  if (!read.ok) return read;
+  const kept = [...read.value.raised].filter(([id]) => id.length <= raisedCharacters);
+  const raised = kept.length === 0 ? {} : { raised: kept.slice(-raisedLimit) };
   const { hasNextPage, endCursor } = page.data.results.pageInfo;
   const more = hasNextPage && endCursor !== null && endCursor !== cursor;
   const next = more
-    ? { since, started, cursor: endCursor }
+    ? { since, started, cursor: endCursor, ...raised }
     : {
         since: new Date(Date.parse(started) - overlapMilliseconds).toISOString(),
         started: null,
         cursor: null,
+        ...raised,
       };
   return ok({
-    items: items.value,
+    items: read.value.items,
     next: feedPosition.parse(JSON.stringify(next)),
     complete: !more,
   });
 }
 
 /**
- * Builds the Vanta feeder: it sweeps every test, page by page, and turns each flip into a machine-written work item, open while the test fails and archived once it passes; with upstream set, a person's word deactivates the test's failing resources.
+ * Builds the Vanta feeder: it sweeps every test, page by page, and turns each flip, and each change of what fails a test, into machine-written work items, one per project its failing resources are in, open while the test fails and archived once it passes; it reads one failing test by its id or link; with upstream set, a person's word deactivates an item's failing resources.
  * @param context The session, the clock and the mount's routing, internal repositories and upstream option.
  * @returns The feeder.
  */
 export function vantaFeeder(context: VantaFeedContext): Feeder {
-  const poll: Feeder['poll'] = (position, signal) => pollPage(context, position, signal);
-  if (context.upstream !== true) return { machine: true, poll };
-  return {
+  const feeder: Feeder = {
     machine: true,
-    poll,
-    silence: (silence, signal) => deactivateFailing(context, silence, signal),
+    poll: (position, signal) => pollPage(context, position, signal),
+    item: (reference, signal) => readItem(context, reference, signal),
   };
+  if (context.upstream !== true) return feeder;
+  return { ...feeder, silence: (silence, signal) => deactivateFailing(context, silence, signal) };
 }

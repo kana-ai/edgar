@@ -1,6 +1,7 @@
 import {
   fence,
   findingAuthor,
+  placedProject,
   placeLabels,
   projectLabel,
   untrusted,
@@ -129,9 +130,6 @@ function whereOf(issue: Issue, place: string | undefined): string {
 /** Aikido's issue types that are a dependency to move, so one change may fix several of them; its code, secret and cloud findings are each worked alone. */
 const dependencyTypes = new Set(['open_source', 'docker_container']);
 
-/** The longest project name or alias, so a longer label names no project and is cut in an item id. */
-const projectLimit = 80;
-
 /** An issue with the place an item names it by, if any. */
 interface Listed {
   readonly issue: Issue;
@@ -153,12 +151,10 @@ interface Placed {
 export function placedOf(issue: Issue, places: Placement['places']): Placed {
   return {
     issue,
-    places: placesOf([issue]).flatMap((place) =>
-      placeLabels([place], { places }).map((label) => ({
-        place,
-        project: label.slice(projectLabel.length).toLowerCase().slice(0, projectLimit),
-      })),
-    ),
+    places: placesOf([issue]).flatMap((place) => {
+      const project = placedProject(place, places);
+      return project === undefined ? [] : [{ place, project }];
+    }),
   };
 }
 

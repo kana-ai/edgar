@@ -12,6 +12,7 @@ import {
   type PollPage,
 } from '../sources/feeder';
 import { fence, untrusted } from '../sources/fence';
+import { placeLabels, projectLabel, type Placement } from '../sources/routing';
 import {
   atLeast,
   logCursor,
@@ -31,7 +32,7 @@ export const incidentAuthor = 'logs:';
 /** The start of the author id of every finding a scanner feeder makes, such as `finding:scanner`; trust reads it like an incident's. */
 export const findingAuthor = 'finding:';
 
-/** How an incident feeder turns log lines into work: its source mount, the name people know the source by, such as Cloud Logging, the severity floor, the daily cap, the quiet window, where its items link to, and whether a quiet incident gets a closed version. */
+/** How an incident feeder turns log lines into work: its source mount, the name people know the source by, such as Cloud Logging, the severity floor, the daily cap, the quiet window, where its items link to, whether a quiet incident gets a closed version, and how services route to projects, by their own names when it says nothing. */
 export interface IncidentOptions {
   readonly source: string;
   readonly name: string;
@@ -41,6 +42,7 @@ export interface IncidentOptions {
   readonly log?: Logger | undefined;
   readonly link?: string | undefined;
   readonly resolve?: boolean | undefined;
+  readonly placement?: Placement | undefined;
 }
 
 const readLimit = 1000;
@@ -201,7 +203,20 @@ function titleOf(text: string, service: string, name: string): string {
 }
 
 /**
- * Builds the feed item of one incident: its kind and opening time as id, its kind as fingerprint, its last sighting as version and as when it was seen, its first sighting and how many lines it holds, the environment and build commit of its newest line when that line names them, and every log text untrusted and fenced.
+ * Builds an incident's routing labels: the project its service maps to, case aside, else the service's own whole name, then the default project.
+ * @param service The service.
+ * @param placement The map of services to projects and the default project, if any.
+ * @returns The labels.
+ */
+function serviceLabels(service: string, placement: Placement = { places: {} }): readonly string[] {
+  const name = service.trim().toLowerCase();
+  const [, project = service.trim()] =
+    Object.entries(placement.places).find(([place]) => place.trim().toLowerCase() === name) ?? [];
+  return [`${projectLabel}${project}`, ...placeLabels([], placement)];
+}
+
+/**
+ * Builds the feed item of one incident: its kind and opening time as id, its kind as fingerprint, its last sighting as version and as when it was seen, its first sighting and how many lines it holds, the environment and build commit of its newest line when that line names them, the routing labels of the service that wrote it, and every log text untrusted and fenced.
  * @param touched The incident.
  * @param gaps What the sweep skipped, named in the body.
  * @param options The feeder options.
@@ -229,7 +244,7 @@ function itemOf(touched: Touched, gaps: readonly Gap[], options: IncidentOptions
     author: { id: `${incidentAuthor}${options.source}`, email: undefined },
     title: untrusted(titleOf(first?.text ?? '', service, options.name)),
     body: untrusted(lines.join('\n')),
-    labels: ['incident', touched.top],
+    labels: ['incident', touched.top, ...serviceLabels(service, options.placement)],
     url: options.link ?? '',
     state: 'open',
     fingerprint: touched.kind,
