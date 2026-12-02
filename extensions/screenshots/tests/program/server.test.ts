@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
-import type { Server } from 'node:http';
+import { get, type IncomingMessage, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { served } from '../../src/program/server.ts';
@@ -36,6 +36,21 @@ async function ask(path: string): Promise<readonly [number, string | null, strin
   return [answer.status, answer.headers.get('content-type'), await answer.text()];
 }
 
+/**
+ * Asks the server for a path exactly as it is written, which fetch would tidy.
+ * @param path The path.
+ * @returns The answer.
+ */
+function raw(path: string): Promise<IncomingMessage> {
+  const { hostname, port } = new URL(site.address);
+  return new Promise((resolve, reject) => {
+    get({ hostname, port, path }, (response) => {
+      response.resume();
+      resolve(response);
+    }).once('error', reject);
+  });
+}
+
 describe('served', () => {
   test('serves files with their type, from the loopback alone', async () => {
     expect(site.address).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
@@ -48,11 +63,6 @@ describe('served', () => {
     expect((await ask('/team'))[2]).toBe('team');
   });
 
-  test('sends a folder to its own address, so its relative links work', async () => {
-    const answer = await fetch(`${site.address}/about`, { redirect: 'manual' });
-    expect([answer.status, answer.headers.get('location')]).toEqual([301, '/about/']);
-  });
-
   test('answers 404 for what is not there', async () => {
     expect((await ask('/nothing.html'))[0]).toBe(404);
   });
@@ -63,5 +73,15 @@ describe('served', () => {
     expect((await ask('/.git/config.html'))[0]).toBe(404);
     expect((await ask('/%E0%A4%A'))[0]).toBe(404);
     expect((await ask('/a%00b'))[0]).toBe(404);
+  });
+
+  test('sends a folder to its own address, so its relative links work, and never to another site', async () => {
+    for (const path of ['/about', '//about', '/about?x=1']) {
+      const response = await raw(path);
+      expect(response.statusCode).toBe(301);
+      const asked = `${site.address}${path}`;
+      const { host, pathname } = new URL(response.headers.location ?? '', asked);
+      expect([host, pathname.replace('//', '/')]).toEqual([new URL(site.address).host, '/about/']);
+    }
   });
 });

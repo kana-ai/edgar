@@ -1,6 +1,6 @@
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { createServer, type Server, type ServerResponse } from 'node:http';
-import { extname, join, sep } from 'node:path';
+import { basename, extname, resolve, sep } from 'node:path';
 
 /** The type of each file a page is made of. */
 const types = new Map([
@@ -48,7 +48,9 @@ async function placeOf(
   top: string,
   path: string,
 ): Promise<'folder' | { readonly file: string } | undefined> {
-  const real = await realpath(join(top, path)).catch(() => undefined);
+  const wanted = resolve(top, `.${path}`);
+  if (wanted !== top && !wanted.startsWith(`${top}${sep}`)) return undefined;
+  const real = await realpath(wanted).catch(() => undefined);
   if (real === undefined || (real !== top && !real.startsWith(`${top}${sep}`))) return undefined;
   const facts = await lstat(real).catch(() => undefined);
   if (facts?.isDirectory() === true) return 'folder';
@@ -74,7 +76,7 @@ async function answer(top: string, url: string, response: ServerResponse): Promi
   const path = pathOf(url);
   const direct = path === undefined ? undefined : await placeOf(top, path);
   if (direct === 'folder' && path !== undefined && !path.endsWith('/')) {
-    response.writeHead(301, { location: `${url.split(/[?#]/, 1)[0] ?? ''}/` }).end();
+    response.writeHead(301, { location: `./${encodeURIComponent(basename(path))}/` }).end();
     return;
   }
   const other = direct === 'folder' ? `${path ?? ''}index.html` : `${path ?? ''}.html`;
