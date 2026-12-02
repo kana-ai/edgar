@@ -289,6 +289,9 @@ describe('runtimeHost commands', () => {
 
   test('serves the session tools through the edgar CLI on the session socket', () => {
     expect(hostWith().host.toolsCommand('/srv/sessions/one.sock')).toEqual([
+      '/usr/bin/env',
+      '-C',
+      '/',
       '/usr/local/bin/edgar',
       'tools',
       '--socket',
