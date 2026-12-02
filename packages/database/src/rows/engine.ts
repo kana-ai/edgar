@@ -120,6 +120,7 @@ export const signalRow = z.strictObject({
   dedupe_key: z.string(),
   payload: jsonValue,
   sent_by: z.string(),
+  answered: jsonValue.nullable(),
   status: z.enum(signalStatuses),
   consumed_by: stepId.nullable(),
   created_at: timestamp,

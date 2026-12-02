@@ -272,6 +272,27 @@ describe('pollFeed', () => {
     );
   });
 
+  test('starts a team run only for the authors a feeder counts as the team by the start of their id', async () => {
+    const project = await oneFeed({ team_authors: ['user:'] });
+    const source = feeder([
+      ok(
+        page(
+          [
+            card('c-1', { author: { id: 'user:17', email: undefined } }),
+            card('c-2', { author: { id: 'visitor:17', email: undefined } }),
+          ],
+          'p-1',
+        ),
+      ),
+    ]);
+    await pollFeed(database(), options(source.feeder));
+    const stored = await storedFor(project);
+    expect(stored.runs.map((run) => [run.trigger_key, run.settings, run.input])).toMatchObject([
+      ['cards:c-1', { mode: 'feeder_team' }, { trust: 'team' }],
+      ['cards:c-2', { mode: 'feeder_outside' }, { trust: 'outside' }],
+    ]);
+  });
+
   test("names a machine-written finding's source by its feeder's label, when it sets one, instead of the mount", async () => {
     const project = await oneFeed({ trust: 'team', label: 'prod-error' });
     const finding = card('f-1', {

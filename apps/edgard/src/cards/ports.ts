@@ -61,6 +61,7 @@ import {
   reviewedOf,
   reviewLevelOf,
   storedOf,
+  unfinishedOf,
 } from './records';
 import { movableOf, moveOf } from './move';
 import { partsOf, startPartOf } from './parts';
@@ -233,6 +234,7 @@ export function cardPorts(context: CardContext): CardPorts {
     owe: oweOf(),
     ask: askOf(),
     notify: notifyOf(),
+    unfinished: unfinishedOf(),
     ...closingOf(context.silences),
     forges: context.forges,
     limits: limitsOf(workspace),

@@ -355,11 +355,29 @@ function triageReason(state: z.infer<typeof Triaged>): string {
  */
 function decided(state: z.infer<typeof Triaged>): string[] {
   const { decisions = [] } = state;
-  if (decisions.length === 0) return [];
-  const said = decisions.map((entry) => `Question: ${entry.question}\nDecision: ${entry.answer}`);
+  const refused =
+    state.typedValueRefused === true
+      ? [
+          'Your last question offered an option that needs a person to type a value, such as a version, a tag or a name. Look that value up with the tools you have, or plan without it. Offer only options a person can pick as they stand.',
+        ]
+      : [];
+  const answered = decisions.filter((entry) => entry.by === undefined).length;
+  const limit =
+    state.askLimitReached === true
+      ? [
+          `A person already answered ${answered} of your questions in this run. Do not ask again: plan with the decisions you have and your own recommendation, or decline only when no code change is needed. Ask once more only for an act that only a person may do, such as spending money, granting access, changing production or accepting a risk.`,
+        ]
+      : [];
+  if (decisions.length === 0) return [...refused, ...limit];
+  const said = decisions.map(
+    (entry) =>
+      `Question: ${entry.question}\nDecision: ${entry.answer}${entry.by === 'edgar' ? ' (Edgar took its own recommendation; no person was asked)' : ''}`,
+  );
   return [
-    'You asked a person to decide before this plan, and they answered, oldest first. Plan with their decision. When they decided to change nothing, reply with a decline that says so.',
-    fence(untrusted(said.join('\n\n')), 'the person'),
+    ...refused,
+    ...limit,
+    'Your questions before this plan were decided, oldest first: by a person, or by Edgar taking your own recommendation when it needed nothing from a person. Plan with each decision. When a person decided to change nothing, reply with a decline that says so.',
+    fence(untrusted(said.join('\n\n')), 'the decisions'),
   ];
 }
 
@@ -388,7 +406,7 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
     'Plan the change. The title is imperative, at most 72 characters, with no type prefix. riskReason says in one sentence why the risk is what it is. Set breaking to true only when people who use the project must change what they do, and then say in migration what they change.',
     voice,
     'Reply with one JSON object: {"title": string, "type": "bug-fix" | "improvement" | "security-fix" | "performance-fix", "paths": [repository paths], "tests": [tests to add], "risk": "low" | "medium" | "high", "riskReason": string, "summary": string, "breaking": boolean, "migration"?: string}. If the card should get no code change after all, reply {"decline": string} with the reason instead.',
-    'When a person must decide before you can plan, such as a trade-off, a risk only a person may accept, or a choice between valid options, reply {"ask": string, "options": [{"id": string, "label": string}]} instead: the question in plain words, and 2 to 6 options, each id lowercase letters, digits and dashes, each label a short choice a person picks. Say which option you recommend in the question by its label, never by its place, such as "the first", since chat shows the question without the list. Do not say where or how to answer; Edgar says that. Use "decline" only when the card needs no code change at all, never to ask a question.',
+    'When a person must decide before you can plan, such as a trade-off, a risk only a person may accept, or a choice between valid options, reply {"ask": string, "options": [{"id": string, "label": string, "needs": "nothing" | "input" | "money" | "access" | "production" | "risk" | "irreversible"}], "recommended": string} instead: the question in plain words, 2 to 6 options, each id lowercase letters, digits and dashes, each label a short choice a person picks, and in recommended the id of the option you recommend. needs says what carrying an option out takes beyond your own work: "nothing" when Edgar can do it in this change with no further fact, "input" when a person must type, name or choose a value, or the one authority only a person holds: spending money, granting access, changing production, accepting a risk, or an act that cannot be undone. When the option you recommend needs "nothing", Edgar takes it without asking anyone and you plan with it, so ask only when a person\'s authority is truly needed. Avoid "input" options: look a value such as a version or a tag up with your tools, or plan without it. Say which option you recommend in the question by its label, never by its place, such as "the first", since chat shows the question without the list. Do not say where or how to answer; Edgar says that. Use "decline" only when the card needs no code change at all, never to ask a question.',
     ...neighbourLines(state),
     ...protectedNote(
       state,

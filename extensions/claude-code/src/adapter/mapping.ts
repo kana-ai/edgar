@@ -26,6 +26,12 @@ const claudeCodeTable: readonly TextRow[] = [
     progress: 'refused',
   },
   {
+    pattern: /safeguards flagged this message|blocked by content filtering policy/i,
+    code: 'error_runtime_refused',
+    retry: 'permanent',
+    progress: 'refused',
+  },
+  {
     pattern: /prompt is too long|context window|context_length_exceeded/i,
     code: 'error_runtime_context_too_long',
     retry: 'permanent',

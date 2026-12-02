@@ -129,6 +129,7 @@ export interface World {
   closable: boolean;
   readonly silenced: CloseDecision[];
   readonly notified: { readonly key: string; readonly notice: QueuedNotice }[];
+  readonly unfinished: string[];
   readonly log: string[];
   readonly commits: CommitRequest[];
   readonly drafts: DraftRequest[];
@@ -273,6 +274,7 @@ export function world(): World {
     toSource: [],
     asked: [],
     notified: [],
+    unfinished: [],
     log: [],
     commits: [],
     drafts: [],
@@ -498,6 +500,9 @@ export function ports(state: World): CardPorts {
     },
     notify: async (_context, notice, key) => {
       state.notified.push({ key, notice });
+    },
+    unfinished: async (_context, reason) => {
+      state.unfinished.push(reason);
     },
     forges: new Map([['github', forge(state)]]),
     limits: state.limits,

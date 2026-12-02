@@ -9,7 +9,7 @@ import {
   type ProviderError,
   type Result,
 } from '@edgar/core';
-import { changeAsks, closesAsks, openAskOf } from '../channel/asks';
+import { changeAsks, closesAsk, openAskOf } from '../channel/asks';
 import { errors } from '../error';
 import { direct } from './direct';
 import { find } from './find';
@@ -26,7 +26,7 @@ export interface NotifierContext extends SlackContext {
 const noStore = 'error_extension_state_unavailable';
 
 /**
- * Records what a post in a thread changes about the open asks: an update that says its run stopped waiting closes the thread's asks, and an ask is remembered once.
+ * Records what a post in a thread changes about the open asks: an update closes the asks of the thread it closes, and an ask is remembered once.
  * @param state The mount's state.
  * @param notice The posted notice.
  * @param thread The thread of the post.
@@ -37,8 +37,10 @@ async function settle(
   notice: Notice,
   thread: string,
 ): Promise<Result<void, Problem>> {
-  if (closesAsks(notice))
-    return changeAsks(state, (asks) => asks.filter((ask) => ask.thread !== thread));
+  if (notice.kind === 'question_update' && notice.update.kind !== 'asked_again')
+    return changeAsks(state, (asks) =>
+      asks.filter((ask) => ask.thread !== thread || !closesAsk(notice, ask)),
+    );
   const open = openAskOf(notice, thread, Date.now());
   if (open === undefined) return ok(undefined);
   return changeAsks(state, (asks) =>
