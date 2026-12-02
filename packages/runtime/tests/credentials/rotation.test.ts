@@ -230,9 +230,23 @@ describe('rotatingStore', () => {
     ]);
   });
 
+  test("rests a limited credential until its provider's own reset when the answer has no retry-after", async () => {
+    const world = fake([own()], []);
+    const store = rotatingStore({
+      ...world.ports,
+      limitsOf: () => ({ perModel: false, reset: () => 45_000 }),
+    });
+    await store.use(host, () => Promise.resolve(new Response(null, { status: 429 })), 'r1');
+    expect([world.rows[0]?.state, (world.rows[0]?.until ?? 0) - now]).toEqual(['limited', 45_000]);
+  });
+
   test('on a host whose limits hold per model, a 429 rests the credential on that model only', async () => {
     const world = fake([own()], []);
-    const ports = { ...world.ports, perModel: (name: string) => name === host };
+    const ports = {
+      ...world.ports,
+      limitsOf: (name: string) =>
+        name === host ? { perModel: true, reset: () => undefined } : undefined,
+    };
     const store = rotatingStore(ports);
     const limited = upstream({ 'own-token': 429 });
     const first = await store.use(host, limited.send, 'r1', 'model-main');
@@ -541,15 +555,17 @@ describe('limitedUntil', () => {
   const at = (headers: Record<string, string>) =>
     limitedUntil(new Headers(headers), now).getTime() - now;
 
-  test('reads each reset header the providers send', () => {
+  test("reads retry-after in seconds or as a date first, then the provider's own reset", () => {
+    const reset = () => 45_000;
+    const until = (headers: Record<string, string>) =>
+      limitedUntil(new Headers(headers), now, reset).getTime() - now;
     expect([
       at({ 'retry-after': '12' }),
       at({ 'retry-after': new Date(now + 90_000).toUTCString() }),
-      at({ 'anthropic-ratelimit-unified-reset': String(now / 1000 + 3600) }),
-      at({ 'anthropic-ratelimit-tokens-reset': new Date(now + 5000).toISOString() }),
-      at({ 'x-ratelimit-reset-requests': '6m0s' }),
-      at({ 'x-ratelimit-reset-tokens': '1.5s' }),
-    ]).toEqual([12_000, 90_000, 3_600_000, 5000, 360_000, 1500]);
+      until({ 'retry-after': '12' }),
+      until({}),
+      until({ 'retry-after': 'soon' }),
+    ]).toEqual([12_000, 90_000, 12_000, 45_000, 45_000]);
   });
 
   test('rests a minute without a usable header, and at most a week', () => {

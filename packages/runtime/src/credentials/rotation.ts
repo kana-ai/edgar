@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { err, fromPromise, ok, problem, type Problem, type Result } from '@edgar/core';
 import { errors } from '../error';
+import type { ProviderLimits } from '../port/provider';
 import { expiresSoon, loginSecrets, type ChatgptLogin } from './login';
 import {
   inspectKey,
@@ -37,9 +38,9 @@ export type Mark =
   | { readonly state: 'broken' }
   | { readonly state: 'limited'; readonly until: Date };
 
-/** What a rotating store reads and writes: the stored candidates in order, the workspace credentials, the marks, who paid, the renewal of a stored ChatGPT login that saves it before it is used, the renewals in flight, the rests of workspace subscription tokens, and the hosts whose limits hold per model. */
+/** What a rotating store reads and writes: the stored candidates in order, the workspace credentials, the marks, who paid, the renewal of a stored ChatGPT login that saves it before it is used, the renewals in flight, the rests of workspace subscription tokens, and how the provider of each host limits its credentials. */
 export interface RotationPorts {
-  readonly perModel?: (host: string) => boolean;
+  readonly limitsOf?: (host: string) => ProviderLimits | undefined;
   readonly candidates: (host: string) => Promise<Result<readonly Candidate[], Problem>>;
   readonly workspace: (host: string) => readonly WorkspaceCredential[];
   readonly mark: (id: string, mark: Mark) => Promise<Result<void, Problem>>;
@@ -59,39 +60,19 @@ export const defaultRest = 60_000;
 const longestRest = 604_800_000;
 
 /**
- * Reads a Go-style duration such as `6m0s` or `20ms`, as OpenAI's reset headers send it.
- * @param text The header value.
- * @returns Milliseconds, or undefined when it is not a duration.
- */
-function duration(text: string): number | undefined {
-  const units: Readonly<Record<string, number>> = { h: 3_600_000, m: 60_000, s: 1000, ms: 1 };
-  const parts = [...text.matchAll(/(\d+(?:\.\d+)?)(ms|h|m|s)/g)];
-  if (parts.length === 0 || parts.map((part) => part[0]).join('') !== text) return undefined;
-  return parts.reduce((total, part) => total + Number(part[1]) * (units[part[2] ?? ''] ?? 0), 0);
-}
-
-/**
- * Reads when a limited credential may be tried again: retry-after (seconds or a date), Anthropic's unified reset (Unix seconds), Anthropic's per-limit resets (dates), then OpenAI's reset durations; else one minute.
+ * Reads when a limited credential may be tried again: retry-after (seconds or a date), then the provider's own reset headers; else one minute.
  * @param headers The provider's answer headers.
  * @param now The current time, in milliseconds.
+ * @param reset Reads the provider's own reset headers, when the answer's provider is known.
  * @returns The time the credential rests until, at most a week away.
  */
-export function limitedUntil(headers: Headers, now: number): Date {
-  const read = (name: string, parse: (text: string) => number): number | undefined => {
-    const text = headers.get(name);
-    const value = text === null ? Number.NaN : parse(text.trim());
-    return Number.isFinite(value) && value > 0 ? value : undefined;
-  };
-  const retry = (text: string) =>
-    /^\d+$/.test(text) ? Number(text) * 1000 : Date.parse(text) - now;
-  const rest =
-    read('retry-after', retry) ??
-    read('anthropic-ratelimit-unified-reset', (text) => Number(text) * 1000 - now) ??
-    read('anthropic-ratelimit-requests-reset', (text) => Date.parse(text) - now) ??
-    read('anthropic-ratelimit-tokens-reset', (text) => Date.parse(text) - now) ??
-    read('x-ratelimit-reset-requests', (text) => duration(text) ?? Number.NaN) ??
-    read('x-ratelimit-reset-tokens', (text) => duration(text) ?? Number.NaN) ??
-    defaultRest;
+export function limitedUntil(headers: Headers, now: number, reset?: ProviderLimits['reset']): Date {
+  const text = headers.get('retry-after')?.trim() ?? '';
+  const retry = /^\d+$/.test(text) ? Number(text) * 1000 : Date.parse(text) - now;
+  const own = reset?.(headers, now);
+  const usable = (value: number | undefined) =>
+    value !== undefined && Number.isFinite(value) && value > 0 ? value : undefined;
+  const rest = usable(retry) ?? usable(own) ?? defaultRest;
   return new Date(now + Math.min(rest, longestRest));
 }
 
@@ -201,7 +182,8 @@ async function rest(
   mark: Mark,
   call: Call,
 ): Promise<void> {
-  if (mark.state === 'limited' && call.model !== undefined && ports.perModel?.(call.host) === true)
+  const perModel = ports.limitsOf?.(call.host)?.perModel === true;
+  if (mark.state === 'limited' && call.model !== undefined && perModel)
     ports.rests.set(modelRest(candidate, call.model), mark.until.getTime());
   else await park(ports, candidate, mark);
 }
@@ -333,7 +315,10 @@ async function attempt(
   const { candidate, response } = sent.value;
   const mark: Mark | undefined =
     response.status === 429
-      ? { state: 'limited', until: limitedUntil(response.headers, ports.now()) }
+      ? {
+          state: 'limited',
+          until: limitedUntil(response.headers, ports.now(), ports.limitsOf?.(call.host)?.reset),
+        }
       : response.status === 401
         ? { state: 'broken' }
         : undefined;

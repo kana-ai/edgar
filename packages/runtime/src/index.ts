@@ -148,6 +148,7 @@ export {
   type Outgoing,
   type ProviderCall,
   type ProviderCredential,
+  type ProviderLimits,
   type ProviderRequest,
   type ProviderVariables,
   type UsageFold,
