@@ -6,7 +6,6 @@ import type {
   DoctorCheck,
   FilesData,
   Invite,
-  KeyProvider,
   Member,
   ModelKey,
   NotificationsData,
@@ -618,19 +617,37 @@ async function everyCheck(client: Client): Promise<Outcome<OutputOf<'doctor'>>> 
   };
 }
 
+/** A model provider as the credentials route answers it. */
+type ProviderRow = OutputOf<'credentialsList'>['providers'][number];
+
 /**
- * Reads a provider id as one the settings screens name.
- * shortcut: the settings screens name two providers by hand, so a key of any other provider is left out of them; they take names from the mounted providers in the next change.
- * @param provider The provider id.
- * @returns The provider, or undefined when the screens do not name it.
+ * Names a key by its provider, as the provider declares itself; a provider the list does not hold, such as one no longer mounted, is named by its id.
+ * @param providers The providers the credentials route lists.
+ * @param provider The key's provider id.
+ * @param kind The key's kind.
+ * @returns The provider's name and what its key of that kind is called.
  */
-function screenProviderOf(provider: string): KeyProvider | undefined {
-  return provider === 'anthropic' || provider === 'openai' ? provider : undefined;
+function namesOf(
+  providers: readonly ProviderRow[],
+  provider: string,
+  kind: CredentialRow['kind'],
+): { readonly providerName: string; readonly label: string } {
+  const found = providers.find((entry) => entry.id === provider);
+  if (found === undefined)
+    return { providerName: provider, label: `${provider} ${kindLabels[kind]}` };
+  return { providerName: found.name, label: found.labels[kind] };
 }
+
+/** What a key of each kind is called when its provider is not listed. */
+const kindLabels = {
+  api_key: 'API key',
+  subscription: 'subscription',
+} as const satisfies Record<CredentialRow['kind'], string>;
 
 /**
  * Maps your own stored credentials onto Model keys, never their values. A key is personal, so an Admin's list holds only their own too; a retired one is left out.
  * @param rows The credentials route's rows.
+ * @param providers The model providers the credentials route lists.
  * @param email The signed-in email, whose keys are kept.
  * @param now The moment the page is drawn.
  * @param zone The zone clocks are shown in.
@@ -638,20 +655,19 @@ function screenProviderOf(provider: string): KeyProvider | undefined {
  */
 export function keysOf(
   rows: readonly CredentialRow[],
+  providers: readonly ProviderRow[],
   email: string,
   now: Date,
   zone: string,
 ): readonly ModelKey[] {
-  return rows.flatMap((row) => {
-    const provider = screenProviderOf(row.provider);
-    return provider === undefined ||
-      row.state === 'retired' ||
-      row.owner.toLowerCase() !== email.toLowerCase()
+  return rows.flatMap((row) =>
+    row.state === 'retired' || row.owner.toLowerCase() !== email.toLowerCase()
       ? []
       : [
           {
             id: row.credentialId,
-            provider,
+            provider: row.provider,
+            ...namesOf(providers, row.provider, row.kind),
             kind: row.kind,
             state: row.state,
             ...(row.limitedUntil === null
@@ -662,8 +678,8 @@ export function keysOf(
               : { checked: startedOf(row.lastCheckedAt, now, zone) }),
             ...(row.hint === null ? {} : { hint: row.hint }),
           },
-        ];
-  });
+        ],
+  );
 }
 
 /** One workspace key as the workspace keys route answers it. */
@@ -672,31 +688,30 @@ type WorkspaceKeyRow = OutputOf<'workspaceKeys'>['keys'][number];
 /**
  * Maps the workspace's model keys onto Model access: not set, not tested yet, or what the last test found, never a value.
  * @param rows The workspace keys route's rows.
+ * @param providers The model providers the credentials route lists.
  * @param now The moment the page is drawn.
  * @param zone The zone clocks are shown in.
  * @returns The keys.
  */
 export function workspaceKeysOf(
   rows: readonly WorkspaceKeyRow[],
+  providers: readonly ProviderRow[],
   now: Date,
   zone: string,
 ): readonly WorkspaceKey[] {
-  return rows.flatMap(({ variable, label, provider: id, kind, set, check }): WorkspaceKey[] => {
-    const provider = screenProviderOf(id);
-    if (provider === undefined) return [];
-    const key = { variable, label, provider, kind };
-    if (!set) return [{ ...key, state: 'unset' }];
-    if (check === null) return [{ ...key, state: 'untested' }];
-    return [
-      {
-        ...key,
-        state: check.state,
-        checked: startedOf(check.checkedAt, now, zone),
-        ...(check.limitedUntil === null
-          ? {}
-          : { limitedUntil: startedOf(check.limitedUntil, now, zone) }),
-      },
-    ];
+  return rows.map(({ variable, label, provider, kind, set, check }): WorkspaceKey => {
+    const { providerName } = namesOf(providers, provider, kind);
+    const key = { variable, label, provider, providerName, kind };
+    if (!set) return { ...key, state: 'unset' };
+    if (check === null) return { ...key, state: 'untested' };
+    return {
+      ...key,
+      state: check.state,
+      checked: startedOf(check.checkedAt, now, zone),
+      ...(check.limitedUntil === null
+        ? {}
+        : { limitedUntil: startedOf(check.limitedUntil, now, zone) }),
+    };
   });
 }
 
@@ -734,13 +749,13 @@ export function testNoteOf(
 
 /**
  * Builds Settings for someone the settings route refuses: only their profile, preferences, notifications and model keys.
- * @param keys Their keys.
+ * @param loaded Their keys, and the model providers a key may be stored for.
  * @param profile The signed-in person.
  * @param notifications Their notifications route's answer.
  * @returns The screen's data with their own pages.
  */
 function keysOnly(
-  keys: readonly ModelKey[],
+  loaded: Pick<SettingsData, 'keys' | 'providers'>,
   profile: ProfileData,
   notifications: Outcome<NotificationsData>,
 ): SettingsLoad {
@@ -752,7 +767,7 @@ function keysOnly(
   };
   const value = {
     ...settingsOf(nothing, undefined, profile, undefined, ''),
-    keys,
+    ...loaded,
     notifications: valueOf(notifications),
   };
   return {
@@ -786,7 +801,14 @@ export async function loadSettings(
       client.call('accountNotifications', {}),
     ]);
     return own.ok
-      ? keysOnly(keysOf(own.value.credentials, email, now, zone), profile, notifications)
+      ? keysOnly(
+          {
+            keys: keysOf(own.value.credentials, own.value.providers, email, now, zone),
+            providers: own.value.providers,
+          },
+          profile,
+          notifications,
+        )
       : { kind: 'refused', refusal: own.error };
   }
   const today = now.toISOString().slice(0, 10);
@@ -815,11 +837,16 @@ export async function loadSettings(
     everyExtension(client),
     client.call('audit', auditInputOf(firstAudit, now)),
   ]);
-  const keys = credentials.ok ? keysOf(credentials.value.credentials, email, now, zone) : undefined;
+  const { keys, providers } = credentials.ok
+    ? {
+        keys: keysOf(credentials.value.credentials, credentials.value.providers, email, now, zone),
+        providers: credentials.value.providers,
+      }
+    : { keys: undefined, providers: undefined };
   if (!settings.ok && refusalStateOf(settings.error) === 'denied') {
     return keys === undefined
       ? { kind: 'refused', refusal: settings.error }
-      : keysOnly(keys, profile, notifications);
+      : keysOnly({ keys, providers }, profile, notifications);
   }
   const file = settings.ok
     ? settings.value.files.find((entry) => entry.file === 'edgar.toml')
@@ -845,9 +872,10 @@ export async function loadSettings(
       signIn,
       invites: invitationsOf(valueOf(invitations), data.invites, now),
       keys,
+      providers,
       notifications: valueOf(notifications),
       workspaceKeys: workspaceKeys.ok
-        ? workspaceKeysOf(workspaceKeys.value.keys, now, zone)
+        ? workspaceKeysOf(workspaceKeys.value.keys, providers ?? [], now, zone)
         : undefined,
       ...(pause.ok ? { pause: pauseOf(pause.value, now, zone) } : {}),
       audit: audit.ok

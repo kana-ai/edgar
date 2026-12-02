@@ -3,7 +3,7 @@ import { StatusChip } from '#ui/data-display/index';
 import { Notice, StatePage } from '#ui/feedback/index';
 import { Icon } from '#ui/icon/index';
 import { Figure } from '#ui/screens/figures/index';
-import { BRAND, KeyState, TestButton } from '#ui/screens/settings/sections/keys-section';
+import { brandOf, KeyState, TestButton } from '#ui/screens/settings/sections/keys-section';
 import {
   type Editing,
   Mono,
@@ -11,7 +11,6 @@ import {
   Row,
   Section,
 } from '#ui/screens/settings/sections/settings-rows';
-import { PROVIDER_NAMES } from '#ui/screens/settings/settings-logic';
 import type { WorkspaceKey } from '#ui/screens/settings/types';
 
 const KINDS = { subscription: 'Subscription', api_key: 'API key' } as const satisfies Record<
@@ -57,7 +56,7 @@ const WorkspaceKeyRow = ({
     <Row
       lead={
         <span className="inline-flex h-7 w-5 shrink-0 items-center justify-center text-ink">
-          <Icon icon={BRAND[workspaceKey.provider]} size={16} />
+          <Icon icon={brandOf(workspaceKey.provider)} size={16} />
         </span>
       }
       label={workspaceKey.label}
@@ -75,7 +74,7 @@ const WorkspaceKeyRow = ({
     </Row>
     {workspaceKey.state === 'broken' ? (
       <Notice tone="bad" className="-mt-1.5 pb-3 text-[12.5px] leading-[18px]">
-        {`${PROVIDER_NAMES[workspaceKey.provider]} refused this key. Change it in .env, then restart EDGAR.`}
+        {`${workspaceKey.providerName} refused this key. Change it in .env, then restart EDGAR.`}
       </Notice>
     ) : null}
   </>

@@ -6,7 +6,7 @@ import {
   dollarsShown,
   dollarsWritten,
   emailsIn,
-  keyName,
+  kindsFor,
   matchMembers,
   membersMeta,
   pageMeta,
@@ -106,11 +106,25 @@ describe('model keys', () => {
   const loaded = (value: SettingsData) =>
     ({ state: 'loaded', result: { ok: true, value } }) as const;
 
-  test('names an API key by its provider, and a subscription by its product', () => {
-    expect(keyName({ provider: 'anthropic', kind: 'subscription' })).toBe('Claude subscription');
-    expect(keyName({ provider: 'openai', kind: 'subscription' })).toBe('ChatGPT subscription');
-    expect(keyName({ provider: 'anthropic', kind: 'api_key' })).toBe('Anthropic API key');
-    expect(keyName({ provider: 'openai', kind: 'api_key' })).toBe('OpenAI API key');
+  test('offers a subscription only for a provider whose subscription is a token, not a login file', () => {
+    const kinds = (subscription: 'token' | 'login') =>
+      kindsFor({
+        id: 'acme',
+        name: 'Acme',
+        labels: { api_key: 'Acme API key', subscription: 'Acme plan' },
+        subscription,
+      }).map((kind) => [kind.value, kind.disabled === true, kind.description]);
+    expect([kinds('token'), kinds('login'), kindsFor(undefined).length]).toEqual([
+      [
+        ['api_key', false, 'From the provider console'],
+        ['subscription', false, 'Acme plan token'],
+      ],
+      [
+        ['api_key', false, 'From the provider console'],
+        ['subscription', true, 'Acme plan token'],
+      ],
+      2,
+    ]);
   });
 
   test('counts the keys in the header, and says nothing when they did not load', () => {

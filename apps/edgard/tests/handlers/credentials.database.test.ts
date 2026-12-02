@@ -176,6 +176,26 @@ describe('the credential routes', () => {
     expect(await owners(local)).toBe('error_credential_member_only');
   });
 
+  test('list names the mounted providers a credential may be stored for, and which take a login file as a subscription', async () => {
+    const listed = await handlers(200).list({}, joan);
+    if (!listed.ok) throw new Error(listed.error.code);
+    expect(listed.value.providers).toEqual([
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        labels: { api_key: 'Anthropic API key', subscription: 'Claude subscription' },
+        subscription: 'token',
+      },
+      {
+        id: 'openai',
+        name: 'OpenAI',
+        labels: { api_key: 'OpenAI API key', subscription: 'ChatGPT login' },
+        subscription: 'login',
+      },
+    ]);
+    expect(Credentials.parse(listed.value)).toEqual(listed.value);
+  });
+
   test('add and list show an API key by its last four characters only, and a subscription with no hint', async () => {
     const apiKey = 'sentinel-api-key-value-4F2a';
     const routes = handlers(200);

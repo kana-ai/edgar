@@ -28,7 +28,10 @@ export interface CredentialsDependencies {
   readonly database: Database;
   readonly secretKey: string | undefined;
   readonly upstream: (url: string, init: RequestInit) => Promise<Response>;
-  readonly providers: readonly Pick<ModelProvider, 'id' | 'probe' | 'limits' | 'logins'>[];
+  readonly providers: readonly Pick<
+    ModelProvider,
+    'id' | 'name' | 'labels' | 'probe' | 'limits' | 'logins'
+  >[];
 }
 
 /**
@@ -80,18 +83,27 @@ function memberOf(scope: Scope): Result<MemberId, Problem> {
 }
 
 /**
- * Builds the handler that lists the caller's own credentials without their values, for every role, an admin's too, since a key is personal; the local socket owns none and is refused.
- * @param dependencies The database.
+ * Builds the handler that lists the caller's own credentials without their values, for every role, an admin's too, since a key is personal, with the mounted model providers a credential may name; the local socket owns none and is refused.
+ * @param dependencies The database and the mounted model providers.
  * @returns The handler.
  */
 export function createCredentialsList(
-  dependencies: Pick<CredentialsDependencies, 'database'>,
+  dependencies: Pick<CredentialsDependencies, 'database' | 'providers'>,
 ): Handler<'credentialsList'> {
   return async (_input, context) => {
     const owner = memberOf(context.scope);
     if (!owner.ok) return owner;
     const listed = await listCredentials(dependencies.database, owner.value);
-    return listed.ok ? ok({ credentials: listed.value.map(shown) }) : listed;
+    if (!listed.ok) return listed;
+    const providers = dependencies.providers.map(
+      ({ id, name, labels, logins }): OutputOf<'credentialsList'>['providers'][number] => ({
+        id,
+        name,
+        labels: { ...labels },
+        subscription: logins === undefined ? 'token' : 'login',
+      }),
+    );
+    return ok({ credentials: listed.value.map(shown), providers });
   };
 }
 
