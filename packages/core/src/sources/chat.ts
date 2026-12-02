@@ -1,4 +1,5 @@
 import type { ProviderError } from '../errors/provider';
+import type { Problem } from '../result/problem';
 import type { Result } from '../result/value';
 import type { Trust } from './feeder';
 import type { UntrustedText } from './fence';
@@ -59,15 +60,27 @@ export type ChannelEvent =
 /** What the handler did with an event: took it, or refused it, as for an outside actor, a stale version or a person not allowed; the channel closes an ask only for an accepted event. */
 export type ChannelOutcome = 'accepted' | 'refused';
 
+/** How a question that can still take an answer stands: the question its run asks at the same wait now, itself unless the run asked again, and whether the run waits on a person there at this moment. */
+export interface LiveQuestion {
+  readonly current: string;
+  readonly waits: boolean;
+}
+
+/** Tells which of some questions can still take an answer; an id it leaves out, such as one whose run ended or went on, is closed for good. It must not reject: a host that cannot tell returns why. */
+export type LiveQuestions = (
+  questionIds: readonly string[],
+) => Promise<Result<ReadonlyMap<string, LiveQuestion>, Problem>>;
+
 /** Hears people in a chat: answers by button, thread reply or direct message, approvals, and other messages. */
 export interface Channel {
   /** What people call the chat service, such as "Slack", for notices that it stopped or came back. */
   readonly service: string;
-  /** Hears events until the signal aborts, reconnecting on its own, and calls `connected` each time a connection is up; it ends early only on a failure retrying cannot fix. A handler must not reject. */
+  /** Hears events until the signal aborts, reconnecting on its own, calls `connected` each time a connection is up, and asks `live` which of the questions it posted still wait before it reminds about one; it ends early only on a failure retrying cannot fix. A handler must not reject. */
   readonly listen: (
     handler: (event: ChannelEvent) => Promise<ChannelOutcome>,
     signal: AbortSignal,
     connected?: () => void,
+    live?: LiveQuestions,
   ) => Promise<Result<void, ProviderError>>;
   /** Posts plain text under a thread an event named; an `operation`, when given, rides along on the post so `replied` can find it again. */
   readonly reply: (

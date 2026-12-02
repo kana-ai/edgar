@@ -38,6 +38,11 @@ export interface BodyInput {
   readonly evidence: readonly EvidenceEntry[];
   readonly publicAddress: string | null;
   readonly reviewOff: boolean;
+  readonly decisions: readonly {
+    readonly question: string;
+    readonly answer: string;
+    readonly by?: 'edgar';
+  }[];
 }
 
 const typePrefix =
@@ -448,7 +453,19 @@ function partLines(parts: BodyInput['parts']): string[] {
 }
 
 /**
- * The folded details: why, the cause, the other cards it fixes, a notice when the change is large, the rest of what changed and the files, how it was checked, the review, the implementer's notes, the risk and the new tests a reviewer should read.
+ * One line per question the planner asked before the plan, with its answer and who gave it.
+ * @param decisions The decisions, oldest first.
+ * @returns The lines, none when nothing was asked.
+ */
+function decisionLines(decisions: BodyInput['decisions']): string[] {
+  return decisions.map(
+    (decision) =>
+      `- ${plain(decision.question)} ${plain(decision.answer)} (${decision.by === 'edgar' ? "Edgar's own recommendation; nobody was asked" : 'a person decided'})`,
+  );
+}
+
+/**
+ * The folded details: why, the cause, the decisions taken before the plan, the other cards it fixes, a notice when the change is large, the rest of what changed and the files, how it was checked, the review, the implementer's notes, the risk and the new tests a reviewer should read.
  * @param input The body input.
  * @param rest The paragraphs of what changed after the first.
  * @returns The lines inside the fold.
@@ -461,6 +478,7 @@ function detailLines(input: BodyInput, rest: readonly string[]): string[] {
   return [
     ...section('Why', [`This change answers the request ${code(input.cardTitle)}.`]),
     ...section('Cause', cause === '' ? [] : [cause]),
+    ...section('Decisions before the plan', decisionLines(input.decisions)),
     ...section(
       'Also fixes',
       input.alsoFixes.map((other) => `- ${code(other.title)}: ${scrub(other.url)}`),

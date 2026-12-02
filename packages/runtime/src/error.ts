@@ -22,6 +22,11 @@ export const errors = {
     description: 'The model provider of #{runtime} is overloaded.',
     fix: 'Try again later.',
   },
+  error_runtime_refused: {
+    kind: 'rejected',
+    description: "The model of #{runtime} refused the task under its provider's usage policy.",
+    fix: 'Nothing to change in the run: Edgar tries the fallback model first. When that refuses too, a person does the task or rewords the card.',
+  },
   error_runtime_context_too_long: {
     kind: 'invalid',
     description: 'The conversation of #{runtime} no longer fits the model context.',

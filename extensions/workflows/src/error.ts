@@ -71,6 +71,11 @@ export const errors = {
       'The checks fail without my change too, so their environment is broken, not the change: #{checks} failed on the base commit with #{lines}.',
     fix: 'Fix the environment the checks run in, such as a service or a tool they need, then retry the run from its page.',
   },
+  error_change_empty: {
+    kind: 'rejected',
+    description: 'The implementer made no change to the code.',
+    fix: 'Plan a change the code can take, or decline with the reason no change is possible.',
+  },
   error_work_unfinished: {
     kind: 'invalid',
     description: 'The implementer left part of the plan undone: #{items}.',
@@ -81,6 +86,11 @@ export const errors = {
     description:
       'The check #{check} could not start: the program it runs was not found or cannot be executed.',
     fix: "Install the program the check runs, make it executable, or correct the check's command in the project file.",
+  },
+  error_fix_refused: {
+    kind: 'rejected',
+    description: 'The review found a problem the fixer could not fix: #{reason}',
+    fix: 'Retry the run from its page once the problem can be fixed, or change the card.',
   },
   error_flow_stopped: {
     kind: 'rejected',

@@ -447,16 +447,12 @@ export const uncheckedQuestion: Asking = {
 };
 
 /**
- * The question a fixer's refusal parks the review loop with.
+ * The comment a card gets when the fixer could not fix what the review found, and the run ends without a pull request.
  * @param reason The fixer's reason.
- * @returns The question, with where to answer, and its brief.
+ * @returns The comment.
  */
-export function refusedQuestion(reason: string): Asking {
-  const opening = "I couldn't fix what the review found.";
-  return {
-    prompt: `${opening} ${sentence(clip(reason, 120))} ${parkChoice} ${answerWhere}`,
-    brief: briefOf(parkChoice, opening),
-  };
+export function fixRefusedText(reason: string): string {
+  return `I stopped without a pull request: I couldn't fix what the review found. ${sentence(clip(reason, 300))}`;
 }
 
 /**
@@ -731,6 +727,23 @@ export function closeQuestion(reason: string, note: string): Asking {
   return {
     prompt: `${sentence(plain(reason))} ${keeps} ${closeChoice} ${answerWhere}`,
     brief: briefOf(closeChoice, note, 'I think this finding needs no code change'),
+  };
+}
+
+/** The choice a question asks when triage says only a person can resolve the card. */
+const personChoice = 'Should I work on it after all, or stop?';
+
+/**
+ * The question triage asks when only a person can resolve the card: why, the one act it names when it named one, and the choice once that is done or not needed.
+ * @param reason Triage's reason.
+ * @param act What the person must do, in one sentence, when triage said it.
+ * @returns The question, with where to answer, and its brief.
+ */
+export function personQuestion(reason: string, act: string | undefined): Asking {
+  const asked = act === undefined ? '' : ` What a person must do: ${sentence(plain(act))}`;
+  return {
+    prompt: `${sentence(plain(reason))}${asked} ${personChoice} ${answerWhere}`,
+    brief: briefOf(personChoice, ...(act === undefined ? [] : [act]), reason),
   };
 }
 

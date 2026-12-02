@@ -1,5 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { memberId, microUsd, ok, type Problem, type Result, type RunId } from '@edgar/core';
+import {
+  memberId,
+  microUsd,
+  ok,
+  type Problem,
+  type ProjectId,
+  type Result,
+  type RunId,
+} from '@edgar/core';
 import { transaction, type Database, type JsonValue } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql, TableNode, type RootOperationNode } from 'kysely';
@@ -100,18 +108,20 @@ function workflowOf(name: string, step: Step<unknown, unknown>): Workflow {
 }
 
 /**
- * Starts a run of a test workflow in a new project and wakes the engine.
+ * Starts a run of a test workflow and wakes the engine.
  * @param workflow The workflow.
  * @param input The run's input.
  * @param deadline When the run must be done.
+ * @param projectId Its project, a new one when left out.
  * @returns The run id.
  */
 async function startRun(
   workflow: Workflow,
   input: JsonValue,
   deadline: Date = new Date(Date.now() + 3_600_000),
+  projectId?: ProjectId,
 ): Promise<RunId> {
-  const project = await seedProject(current().database);
+  const project = projectId ?? (await seedProject(current().database));
   const created = await transaction(current().database, async (open) => {
     const run = await createRun(open, {
       projectId: project,
@@ -192,6 +202,57 @@ async function eventsOf(
     .where('run_id', 'in', runs)
     .orderBy('at')
     .execute();
+}
+
+/**
+ * Runs two runs in each of some projects, on one slot unless the setup says more.
+ * @param name The workflow's name, unique per test.
+ * @param call What each run's one step does.
+ * @param setup The engine's setup.
+ * @param count How many projects.
+ * @returns The place of the claimed run's project, from 0, in claim order.
+ */
+async function projectTurns(
+  name: string,
+  call: RemoteStep<unknown, unknown>['call'],
+  setup: EngineSetup,
+  count = 2,
+): Promise<readonly number[]> {
+  const step = defineRemoteStep({
+    name: 'work',
+    stage: 0,
+    kind: 'remote',
+    delivery: 'idempotent',
+    retry: defaultRetryPolicy,
+    input: z.unknown(),
+    output: z.unknown(),
+    target: () => 'work',
+    call,
+  });
+  const workflow = workflowOf(name, step);
+  const seeded = Array.from({ length: count }, () => seedProject(current().database));
+  const projects = (await Promise.all(seeded)).toSorted();
+  const runs: RunId[] = [];
+  for (const project of [...projects, ...projects])
+    runs.push(await startRun(workflow, null, undefined, project));
+  const controller = new AbortController();
+  const running = await engine(controller, { slots: 1, ...setup, workflows: [workflow] });
+  await until(
+    () => Promise.all(runs.map(statusOf)),
+    (statuses) => statuses.every((value) => value === 'succeeded'),
+    15_000,
+  );
+  controller.abort();
+  await running.stopped;
+  const claims = await current()
+    .database.selectFrom('step_events')
+    .innerJoin('runs', 'runs.id', 'step_events.run_id')
+    .select('runs.project_id')
+    .where('step_events.run_id', 'in', runs)
+    .where('step_events.type', '=', 'run_claimed')
+    .orderBy('step_events.at')
+    .execute();
+  return claims.map((claim) => projects.findIndex((project) => project === claim.project_id));
 }
 
 /**
@@ -456,6 +517,59 @@ describe('startEngine', () => {
     const firstDone = events.find((event) => event.type === 'run_succeeded');
     expect(claims).toHaveLength(2);
     expect((claims[1]?.at.getTime() ?? 0) - (firstDone?.at.getTime() ?? 0)).toBeLessThan(500);
+  });
+
+  test('keeps the projects taking turns when a pass finds no free slot', async () => {
+    const passes = { count: 0 };
+    const sawFullPass: boolean[] = [];
+    const turns = await projectTurns(
+      'test.turns.full',
+      async () => {
+        const before = passes.count;
+        const count = await until(
+          async () => passes.count,
+          (value) => value > before,
+          5_000,
+        );
+        sawFullPass.push(count > before);
+        return ok(null);
+      },
+      {
+        room: () => {
+          passes.count += 1;
+          return true;
+        },
+      },
+    );
+    expect(sawFullPass).toEqual([true, true, true, true]);
+    expect(turns).toEqual([0, 1, 0, 1]);
+  });
+
+  test('keeps the projects taking turns when the database fails a claim', async () => {
+    const leases = { inserted: 0 };
+    const database = faulty((kind, table) => {
+      const claim = kind === 'InsertQueryNode' && table === 'leases';
+      leases.inserted += claim ? 1 : 0;
+      return claim && leases.inserted === 2;
+    });
+    const turns = await projectTurns('test.turns.failed', async () => ok(null), { database });
+    expect(leases.inserted).toBe(5);
+    expect(turns).toEqual([0, 1, 0, 1]);
+  });
+
+  test('goes on after the last project a pass claimed, not the first', async () => {
+    const calls = { count: 0 };
+    const turns = await projectTurns(
+      'test.turns.last',
+      async (_context, _input, _key, signal) => {
+        calls.count += 1;
+        if (calls.count === 2) await pause(3_000, signal);
+        return ok(null);
+      },
+      { slots: 2 },
+      3,
+    );
+    expect(turns[2]).toBe(2);
   });
 
   test('cancels instead of requeueing when the process stops after a cancel was asked', async () => {

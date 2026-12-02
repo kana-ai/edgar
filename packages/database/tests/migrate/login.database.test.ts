@@ -60,6 +60,18 @@ describe('provisionApplicationLogin', () => {
     expect(signedIn.rows).toEqual([{ name: 'edgar_application' }]);
   });
 
+  test('every worker that starts at the same time provisions the login', async () => {
+    const workers = Array.from({ length: 8 }, () => openMigrationDatabase(fresh.url));
+    const url = secret.parse(applicationUrl);
+    const rounds = [];
+    for (let round = 0; round < 5; round += 1) {
+      const started = workers.map(async (worker) => provisionApplicationLogin(worker, url));
+      rounds.push(...(await Promise.all(started)));
+    }
+    await Promise.all(workers.map(async (worker) => worker.destroy()));
+    expect(rounds.filter((provisioned) => !provisioned.ok)).toEqual([]);
+  });
+
   test('refuses a connection that signs in as edgar_application', async () => {
     await provisionApplicationLogin(owner, secret.parse(applicationUrl));
     expect(

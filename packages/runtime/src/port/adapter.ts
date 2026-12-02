@@ -12,11 +12,12 @@ export interface SessionPipe {
   readonly kill: () => Promise<void>;
 }
 
-/** What edgard gives a runtime: the processes of a session, a piped process in the session's unit for runtimes that talk over stdin, the guard hook command for a socket, a binary's version, and the model proxy's base URL for a model provider; the proxy reads the session token from the auth header, so no URL or argv ever holds it. */
+/** What edgard gives a runtime: the processes of a session, a piped process in the session's unit for runtimes that talk over stdin, the guard hook command and the tool server command for a socket, a binary's version, and the model proxy's base URL for a model provider; the proxy reads the session token from the auth header, so no URL or argv ever holds it. */
 export interface RuntimeHost {
   readonly processes: (spec: SessionSpec) => SessionProcesses;
   readonly spawn: (spec: SessionSpec, command: readonly string[]) => Result<SessionPipe, Problem>;
   readonly guardCommand: (socket: string) => readonly string[];
+  readonly toolsCommand: (socket: string) => readonly string[];
   readonly binaryVersion: (binary: string) => Promise<Result<string, Problem>>;
   readonly proxyBaseUrl: (provider: ModelProvider) => string;
 }

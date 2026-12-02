@@ -272,6 +272,27 @@ describe('pollFeed', () => {
     );
   });
 
+  test('starts a team run only for the authors a feeder counts as the team by the start of their id', async () => {
+    const project = await oneFeed({ team_authors: ['user:'] });
+    const source = feeder([
+      ok(
+        page(
+          [
+            card('c-1', { author: { id: 'user:17', email: undefined } }),
+            card('c-2', { author: { id: 'visitor:17', email: undefined } }),
+          ],
+          'p-1',
+        ),
+      ),
+    ]);
+    await pollFeed(database(), options(source.feeder));
+    const stored = await storedFor(project);
+    expect(stored.runs.map((run) => [run.trigger_key, run.settings, run.input])).toMatchObject([
+      ['cards:c-1', { mode: 'feeder_team' }, { trust: 'team' }],
+      ['cards:c-2', { mode: 'feeder_outside' }, { trust: 'outside' }],
+    ]);
+  });
+
   test("names a machine-written finding's source by its feeder's label, when it sets one, instead of the mount", async () => {
     const project = await oneFeed({ trust: 'team', label: 'prod-error' });
     const finding = card('f-1', {
@@ -2065,5 +2086,314 @@ describe('pollFeed on an item that names its request', () => {
       ['c-2', day(2), 'cards:c-2'],
     ]);
     expect(runs[1]?.input).not.toHaveProperty('item.request');
+  });
+});
+
+describe('pollFeed on a card whose declined run was purged', () => {
+  /**
+   * Ends a project's first run declined, then adds a retry of it declined as well, and dates the first 100 days back and the retry 10 days back.
+   * @param project The project.
+   * @param stage The stage the retry starts from; a later stage keeps the stage's own state as input.
+   * @returns Nothing once both are in place.
+   */
+  async function declinedTwice(project: ProjectId, stage: 0 | 3): Promise<void> {
+    const first = await database()
+      .selectFrom('runs')
+      .select(['id', 'ticket', 'input'])
+      .where('project_id', '=', project)
+      .executeTakeFirstOrThrow();
+    await placeRun(database(), runId.parse(first.id), 'running');
+    const declined = {
+      status: 'cancelled',
+      finished_at: sql<Date>`now()`,
+      failure: jsonb({ code: 'error_flow_declined', message: 'r' }),
+    } as const;
+    await database().updateTable('runs').set(declined).where('id', '=', first.id).execute();
+    const retry = await seedRun(database(), project, `retry:${first.id}:1:${stage}`);
+    const input = stage === 0 ? first.input : { input: first.input, plan: {} };
+    await database()
+      .updateTable('runs')
+      .set({
+        ticket: first.ticket,
+        retry_of: first.id,
+        retry_from_stage: stage,
+        input: jsonb(input),
+      })
+      .where('id', '=', retry)
+      .execute();
+    await placeRun(database(), retry, 'running');
+    await database().updateTable('runs').set(declined).where('id', '=', retry).execute();
+    await sql`UPDATE runs SET created_at = now() - interval '10 days', finished_at = now() - interval '10 days' WHERE id = ${retry}`.execute(
+      database(),
+    );
+    await sql`UPDATE runs SET created_at = now() - interval '100 days', finished_at = now() - interval '100 days' WHERE id = ${first.id}`.execute(
+      database(),
+    );
+    await sql`SELECT purge_finished_runs(now() - interval '90 days', 500)`.execute(database());
+  }
+
+  test.each([0, 3] as const)(
+    'keeps the decline of a retry from stage %d once retention purged the run it retried, for a sighting',
+    async (stage) => {
+      const project = await oneFeed();
+      const kind = crypto.randomUUID().replaceAll('-', '').slice(0, 16);
+      const sighting = (n: number) =>
+        card(`${kind}-${n}`, {
+          fingerprint: kind,
+          seenAt: `2099-0${n}-01T00:00:00.000Z`,
+          version: `2099-0${n}-01T00:00:00.000Z`,
+        });
+      const source = feeder([ok(page([sighting(1)], 'p-1')), ok(page([sighting(2)], 'p-2'))]);
+      const { checks } = fixChecks(shippedEverywhere);
+      await pollFeed(database(), { ...options(source.feeder), fixes: checks });
+      await declinedTwice(project, stage);
+      await due(project);
+      const tally = await pollFeed(database(), { ...options(source.feeder), fixes: checks });
+      expect(tally).toMatchObject(ok({ started: 0 }));
+    },
+  );
+
+  test('keeps the decline of a retry once retention purged the run it retried, for a new version of the same card', async () => {
+    const project = await oneFeed();
+    const source = feeder([
+      ok(page([card('c-1')], 'p-1')),
+      ok(page([card('c-1', { version: day(2) })], 'p-2')),
+    ]);
+    await pollFeed(database(), options(source.feeder));
+    await declinedTwice(project, 0);
+    await due(project);
+    expect(await pollFeed(database(), options(source.feeder))).toMatchObject(ok({ started: 0 }));
+  });
+
+  test('starts a card again when its only runs were all purged', async () => {
+    const project = await oneFeed();
+    const source = feeder([
+      ok(page([card('c-2')], 'p-1')),
+      ok(
+        page(
+          [card('c-2', { version: day(2), body: untrusted('Now it also fails on save.') })],
+          'p-2',
+        ),
+      ),
+    ]);
+    await pollFeed(database(), options(source.feeder));
+    await declinedTwice(project, 0);
+    await sql`UPDATE runs SET created_at = now() - interval '100 days', finished_at = now() - interval '100 days' WHERE project_id = ${project}`.execute(
+      database(),
+    );
+    await sql`SELECT purge_finished_runs(now() - interval '90 days', 500)`.execute(database());
+    await due(project);
+    expect(await pollFeed(database(), options(source.feeder))).toMatchObject(ok({ started: 1 }));
+  });
+});
+
+describe('pollFeed on a scanner finding whose run ended', () => {
+  const batch = { max: 2, wait_minutes: 15 };
+  const open = (id: string, overrides: Partial<FeedItem> = {}): FeedItem =>
+    card(id, { author: { id: 'finding:aikido', email: undefined }, ...overrides });
+  async function end(
+    project: ProjectId,
+    code: string | null,
+    status: 'cancelled' | 'failed' | 'succeeded' = 'cancelled',
+  ) {
+    const row = await database()
+      .selectFrom('runs')
+      .select('id')
+      .where('project_id', '=', project)
+      .orderBy('created_at')
+      .executeTakeFirstOrThrow();
+    const id = runId.parse(row.id);
+    await placeRun(database(), id, 'running');
+    await database()
+      .updateTable('runs')
+      .set({
+        status,
+        finished_at: sql<Date>`now()`,
+        ...(code === null ? {} : { failure: jsonb({ code, message: 'x' }) }),
+      })
+      .where('id', '=', row.id)
+      .execute();
+  }
+  async function endNewest(project: ProjectId) {
+    const row = await database()
+      .selectFrom('runs')
+      .select('id')
+      .where('project_id', '=', project)
+      .orderBy('created_at', 'desc')
+      .executeTakeFirstOrThrow();
+    await placeRun(database(), runId.parse(row.id), 'running');
+    await database()
+      .updateTable('runs')
+      .set({
+        status: 'cancelled',
+        finished_at: sql<Date>`now()`,
+        failure: jsonb({ code: 'error_flow_declined', message: 'x' }),
+      })
+      .where('id', '=', row.id)
+      .execute();
+  }
+  const changed = {
+    version: '2099-02-02T00:00:00.000Z',
+    title: untrusted('critical open_source: lodash'),
+    body: untrusted('severity critical, patched 4.17.99, now with a public exploit'),
+  };
+
+  for (const [name, b] of [
+    ['alone', undefined],
+    ['batched', batch],
+  ] as const)
+    for (const [code, status] of [
+      ['error_flow_declined', 'cancelled'],
+      ['error_runtime_unexpected', 'failed'],
+      [null, 'succeeded'],
+    ] as const)
+      test(`${name}: after ${status} (${code}), a finding whose facts changed starts a run`, async () => {
+        const project = await oneFeed({
+          trust: 'team',
+          ...(b === undefined ? {} : { batch: b }),
+        } as Partial<FeederEntry>);
+        const kind = b === undefined ? {} : { batch: 'dependencies' };
+        const id = `f-${crypto.randomUUID().slice(0, 8)}`;
+        const source = feeder([
+          ok(page([open(id, kind)], 'p-1')),
+          ok(page([open(id, { ...kind, ...changed })], 'p-2')),
+        ]);
+        await pollFeed(database(), options(source.feeder));
+        await end(project, code, status);
+        await due(project);
+        const tally = await pollFeed(database(), options(source.feeder));
+        expect(tally).toMatchObject(ok({ stored: 1, started: 1 }));
+      });
+
+  for (const [name, b] of [
+    ['alone', undefined],
+    ['batched', batch],
+  ] as const)
+    test(`${name}: a declined finding closed upstream and open again starts a run`, async () => {
+      const project = await oneFeed({
+        trust: 'team',
+        ...(b === undefined ? {} : { batch: b }),
+      } as Partial<FeederEntry>);
+      const kind = b === undefined ? {} : { batch: 'dependencies' };
+      const id = `g-${crypto.randomUUID().slice(0, 8)}`;
+      const source = feeder([
+        ok(page([open(id, kind)], 'p-1')),
+        ok(
+          page(
+            [open(id, { ...kind, state: 'closed', version: '2099-02-01T00:00:00.000Z' })],
+            'p-2',
+          ),
+        ),
+        ok(page([open(id, { ...kind, version: '2099-02-03T00:00:00.000Z' })], 'p-3')),
+      ]);
+      await pollFeed(database(), options(source.feeder));
+      await end(project, 'error_flow_declined');
+      await due(project);
+      await pollFeed(database(), options(source.feeder));
+      await due(project);
+      const tally = await pollFeed(database(), options(source.feeder));
+      expect(tally).toMatchObject(ok({ stored: 1, started: 1 }));
+    });
+
+  test('alone: a declined finding with the same facts starts a run after 30 days', async () => {
+    const project = await oneFeed({ trust: 'team' } as Partial<FeederEntry>);
+    const id = `h-${crypto.randomUUID().slice(0, 8)}`;
+    const source = feeder([
+      ok(page([open(id)], 'p-1')),
+      ok(page([open(id, { version: '2099-03-05T00:00:00.000Z' })], 'p-2')),
+    ]);
+    await pollFeed(database(), options(source.feeder));
+    await end(project, 'error_flow_declined');
+    await sql`UPDATE runs SET created_at = now() - interval '45 days', finished_at = now() - interval '45 days' WHERE project_id = ${project}`.execute(
+      database(),
+    );
+    await due(project);
+    const tally = await pollFeed(database(), options(source.feeder));
+    expect(tally).toMatchObject(ok({ stored: 1, started: 1 }));
+  });
+  test('fingerprinted: a declined incident whose facts changed, 45 days later, starts a run', async () => {
+    const project = await oneFeed({ trust: 'team' } as Partial<FeederEntry>);
+    const kind = crypto.randomUUID().replaceAll('-', '').slice(0, 16);
+    const source = feeder([
+      ok(
+        page([open(`${kind}-1`, { fingerprint: kind, seenAt: '2026-06-01T00:00:00.000Z' })], 'p-1'),
+      ),
+      ok(
+        page(
+          [
+            open(`${kind}-2`, {
+              fingerprint: kind,
+              seenAt: '2026-08-01T00:00:00.000Z',
+              title: untrusted('Now customer data is lost'),
+            }),
+          ],
+          'p-2',
+        ),
+      ),
+    ]);
+    const { checks } = fixChecks(shippedEverywhere);
+    await pollFeed(database(), { ...options(source.feeder), fixes: checks });
+    await end(project, 'error_flow_declined');
+    await sql`UPDATE runs SET created_at = now() - interval '45 days', finished_at = now() - interval '45 days' WHERE project_id = ${project}`.execute(
+      database(),
+    );
+    await due(project);
+    const tally = await pollFeed(database(), { ...options(source.feeder), fixes: checks });
+    expect(tally).toMatchObject(ok({ stored: 1, started: 1 }));
+  });
+
+  test('alone: a declined finding with the same facts starts again only once after 30 days, never twice for the same facts', async () => {
+    const project = await oneFeed({ trust: 'team' } as Partial<FeederEntry>);
+    const id = `k-${crypto.randomUUID().slice(0, 8)}`;
+    const source = feeder([
+      ok(page([open(id)], 'p-1')),
+      ok(page([open(id, { version: '2099-03-05T00:00:00.000Z' })], 'p-2')),
+      ok(page([open(id, { version: '2099-04-05T00:00:00.000Z' })], 'p-3')),
+    ]);
+    await pollFeed(database(), options(source.feeder));
+    await end(project, 'error_flow_declined');
+    await sql`UPDATE runs SET created_at = now() - interval '45 days', finished_at = now() - interval '45 days' WHERE project_id = ${project}`.execute(
+      database(),
+    );
+    await due(project);
+    expect(await pollFeed(database(), options(source.feeder))).toMatchObject(ok({ started: 1 }));
+    await endNewest(project);
+    await sql`UPDATE runs SET created_at = now() - interval '40 days', finished_at = now() - interval '40 days' WHERE project_id = ${project} AND created_at > now() - interval '1 day'`.execute(
+      database(),
+    );
+    await due(project);
+    expect(await pollFeed(database(), options(source.feeder))).toMatchObject(ok({ started: 0 }));
+  });
+
+  test('alone: a declined finding with the same facts starts nothing before 30 days', async () => {
+    const project = await oneFeed({ trust: 'team' } as Partial<FeederEntry>);
+    const id = `m-${crypto.randomUUID().slice(0, 8)}`;
+    const source = feeder([
+      ok(page([open(id)], 'p-1')),
+      ok(page([open(id, { version: '2099-03-05T00:00:00.000Z' })], 'p-2')),
+    ]);
+    await pollFeed(database(), options(source.feeder));
+    await end(project, 'error_flow_declined');
+    await sql`UPDATE runs SET created_at = now() - interval '20 days', finished_at = now() - interval '20 days' WHERE project_id = ${project}`.execute(
+      database(),
+    );
+    await due(project);
+    expect(await pollFeed(database(), options(source.feeder))).toMatchObject(ok({ started: 0 }));
+  });
+
+  test('a team card a person wrote with the same text starts nothing after 30 days', async () => {
+    const project = await oneFeed({ trust: 'team' } as Partial<FeederEntry>);
+    const id = `p-${crypto.randomUUID().slice(0, 8)}`;
+    const source = feeder([
+      ok(page([card(id)], 'p-1')),
+      ok(page([card(id, { version: '2099-03-05T00:00:00.000Z' })], 'p-2')),
+    ]);
+    await pollFeed(database(), options(source.feeder));
+    await end(project, 'error_flow_declined');
+    await sql`UPDATE runs SET created_at = now() - interval '45 days', finished_at = now() - interval '45 days' WHERE project_id = ${project}`.execute(
+      database(),
+    );
+    await due(project);
+    expect(await pollFeed(database(), options(source.feeder))).toMatchObject(ok({ started: 0 }));
   });
 });

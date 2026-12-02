@@ -8,14 +8,14 @@ const placeholders: readonly (readonly [RegExp, string])[] = [
   [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<uuid>'],
   [/\b\d{1,3}(\.\d{1,3}){3}(:\d+)?\b/g, '<ip>'],
   [/(?<![\w-])-(?=\d)/g, ''],
-  [/\b(0x)?(?=[0-9a-f]*\d)[0-9a-f]{8,}\b/gi, '<hex>'],
+  [/\b(?:0x[0-9a-f]{8,}|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,})\b/gi, '<hex>'],
   [/"([^"\\]|\\.)*"|(?<!\w)'[^'\n]*'(?!\w)/g, '<string>'],
   [/\d+(\.\d+)?/g, '<number>'],
   [/\s+/g, ' '],
 ];
 
 /**
- * Reduces a log line to its message template: the first line, with times, uuids, addresses, long hex, quoted strings and numbers replaced by placeholders, a minus sign dropped from a number that stands alone so `-42` and `42` read alike, spaces collapsed and the length capped.
+ * Reduces a log line to its message template: the first line, with times, uuids, addresses, long hex that holds a letter, quoted strings and numbers of any length replaced by placeholders, so an id of 9 digits and one of 2 read alike, a minus sign dropped from a number that stands alone so `-42` and `42` read alike, spaces collapsed and the length capped.
  * @param text The log line.
  * @returns The template.
  */

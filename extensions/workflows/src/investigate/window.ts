@@ -20,6 +20,7 @@ import {
 } from './evidence';
 import type { WindowPorts } from '../shared/ports';
 import { stop } from '../shared/state';
+import { unreadFindings } from './lines';
 import { carried, Reply } from '../shared/reply';
 import { agentStep } from '../shared/define';
 
@@ -91,6 +92,48 @@ async function filed(
 }
 
 /**
+ * The step both window workflows start with: it reads the window's lines and the incidents still open.
+ * @param ports The ports.
+ * @returns The step.
+ */
+function evidenceStep(ports: WindowPorts) {
+  return defineRemoteStep({
+    name: 'evidence',
+    stage: 0,
+    kind: 'remote',
+    delivery: 'idempotent',
+    retry: defaultRetryPolicy,
+    input: WindowInput,
+    output: Evidence,
+    target: (input) => `${input.source}:${input.since}:${input.until}`,
+    call: (context, input, _key, signal) => gathered(ports, context, input, signal),
+  });
+}
+
+/**
+ * The window.file workflow: each kind of error in one window of a log source becomes a new tracker card, assigned to nobody, or a note on its open incident, with no agent.
+ * @param ports Every outside effect.
+ * @returns The checked workflow, or the first problem with its definition.
+ */
+export function windowFile(ports: WindowPorts): Result<Workflow, Problem> {
+  return defineWorkflow({
+    name: 'window.file',
+    steps: [
+      evidenceStep(ports),
+      defineLocalStep({
+        name: 'filed',
+        stage: 1,
+        kind: 'local',
+        show: true,
+        input: Evidence,
+        output: Filed,
+        run: (context, evidence) => filed(ports, context, unreadFindings(evidence)),
+      }),
+    ],
+  });
+}
+
+/**
  * The window.investigate workflow: a read-only investigator reads one window of a log source, fenced as untrusted text, and each finding, one per incident fingerprint, becomes a new tracker card or a note on its open incident.
  * @param ports Every outside effect.
  * @returns The checked workflow, or the first problem with its definition.
@@ -99,17 +142,7 @@ export function windowInvestigate(ports: WindowPorts): Result<Workflow, Problem>
   return defineWorkflow({
     name: 'window.investigate',
     steps: [
-      defineRemoteStep({
-        name: 'evidence',
-        stage: 0,
-        kind: 'remote',
-        delivery: 'idempotent',
-        retry: defaultRetryPolicy,
-        input: WindowInput,
-        output: Evidence,
-        target: (input) => `${input.source}:${input.since}:${input.until}`,
-        call: (context, input, _key, signal) => gathered(ports, context, input, signal),
-      }),
+      evidenceStep(ports),
       agentStep('investigate', 1, windowAgents.investigate, Evidence, windowPrompt),
       defineLocalStep({
         name: 'investigated',

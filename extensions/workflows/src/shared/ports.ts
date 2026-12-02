@@ -106,6 +106,8 @@ export interface CardPorts {
   readonly close: (context: LocalContext, decision: CloseDecision) => Promise<boolean>;
   /** Queues a notice for people, such as a Slack post, in the step's own transaction; a repeat of the same key in the run is kept once. */
   readonly notify: (context: LocalContext, notice: QueuedNotice, key: string) => Promise<void>;
+  /** Tells the person who asked for the run, in the step's own transaction, that it stopped before its work was done and why, in place of the plain ending; a run nobody asked for tells nobody. */
+  readonly unfinished: (context: LocalContext, reason: string) => Promise<void>;
   /** The forges by mount id. */
   readonly forges: ReadonlyMap<string, Forge>;
   /** The run limits. */
@@ -196,7 +198,7 @@ export interface CardPorts {
   ) => Promise<Result<ReviewLevel, CallFailure>>;
 }
 
-/** Every outside effect of window.investigate; edgard provides them, tests fake them. The investigator only reads: the logs are read here on the host, and filing is queued in a step's own transaction. */
+/** Every outside effect of window.investigate and window.file; edgard provides them, tests fake them. The investigator only reads: the logs are read here on the host, and filing is queued in a step's own transaction. */
 export interface WindowPorts {
   /** Reads the input an earlier step of this run was stored with. */
   readonly stored: CardPorts['stored'];

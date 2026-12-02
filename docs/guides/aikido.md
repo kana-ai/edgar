@@ -6,6 +6,7 @@ The `aikido` extension turns open Aikido security issues into work items, and fi
 
 - Each issue group, as Aikido groups them, is one work item, or one per project when its places name several. Code, dependency, cloud and container findings are all included.
 - The item carries the worst severity of the group, its type, and every place Aikido found it: repository, image or cloud, file and line, package, installed and fixed versions, and CVE.
+- The worst severity sets how soon the card wants work: `critical` is urgent, `high` is high, `medium` is normal and `low` is low. A severity Aikido adds later leaves the card normal.
 - When a group is no longer open, because it was fixed, ignored or snoozed, its work item is archived.
 - It only reads, unless you let a person's word close a finding in Aikido. See [Close a finding on a person's word](#close-a-finding-on-a-persons-word).
 
@@ -22,7 +23,7 @@ The `aikido` extension turns open Aikido security issues into work items, and fi
 ### Routing to projects
 
 - Each item is labelled `svc:<project>` for every place it names, mapped through `locations` or else by the place's last path segment. It is also labelled `default:<project>` when `defaultProject` is set. The engine routes a shared mount's items by these labels, so several projects can share one mount through [`[routing]`](../reference/configuration.md#routing).
-- When a group's places name more than one project, it becomes one work item per project. Each has the upstream id `<group>:<project>`, that project's places, the issues that name no place, and only that project's `svc:` label.
+- When a group's places name more than one project, it becomes one work item per project. Each has the upstream id `<group>:<project>`, that project's places and only that project's `svc:` label. The issues that name no place go once into one more item, with the group's own id, which routes by their names, so no issue is worked by two projects.
 - A group whose places name one project keeps its plain `<group>` id.
 - Once split, a group stays split while it is open. A project that no longer has open issues in it has its item archived.
 - Two aliases of one project, or a place that names no project, still make items of their own. Map such places in `locations` to the project's name, so they make one item.
