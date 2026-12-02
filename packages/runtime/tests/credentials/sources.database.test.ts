@@ -246,7 +246,11 @@ function storeOf(
     key,
     ...ids,
     providerOf: (host) =>
-      host === 'api.anthropic.com' ? 'anthropic' : host === 'api.openai.com' ? 'openai' : undefined,
+      host === 'api.anthropic.com'
+        ? { id: 'anthropic', limits: { perModel: false, reset: () => undefined } }
+        : host === 'api.openai.com'
+          ? { id: 'openai', limits: { perModel: true, reset: () => undefined } }
+          : undefined,
     workspace: (host) =>
       host === 'api.anthropic.com'
         ? [

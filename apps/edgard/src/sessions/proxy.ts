@@ -279,7 +279,7 @@ function memberStoreOf(
       ...members,
       runId: holder.runId,
       sessionId: session.sessionId,
-      providerOf: (host) => dependencies.providers.find((entry) => entry.host === host)?.id,
+      providerOf: (host) => dependencies.providers.find((entry) => entry.host === host),
       workspace: (host) =>
         workspaceCredentials(dependencies.environment, dependencies.providers, host),
       upstream: dependencies.upstream,

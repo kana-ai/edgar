@@ -10,7 +10,8 @@ It tells EDGAR's model proxy:
 - which calls clients may make, the Messages call and its token count, and the schema each body must match, which refuses server tools, MCP servers and any source the provider would fetch;
 - how a request is signed: an API key in `x-api-key`, a subscription token as a bearer with its beta flag and the Claude Code system line, and only the allowed beta flags passed on;
 - the smallest call that tests a credential;
-- how an answer reports the tokens it used, so each call is priced.
+- how an answer reports the tokens it used, so each call is priced;
+- how a limited credential rests: across every model, until the reset Anthropic's rate-limit headers name.
 
 ```ts
 import { anthropic } from '@edgar/extension-anthropic';

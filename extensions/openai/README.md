@@ -10,7 +10,8 @@ It tells EDGAR's model proxy:
 - which calls clients may make, the Responses call, and the schema its body must match, which refuses hosted tools and stored references;
 - how a request is signed: an API key goes to the OpenAI API, a member's ChatGPT login to the ChatGPT backend with its account;
 - how a credential is tested: an API key with a small call, a ChatGPT login by reading it;
-- how an answer reports the tokens it used, so each call is priced.
+- how an answer reports the tokens it used, so each call is priced;
+- how a limited credential rests: on the one model it was limited on, until the reset durations OpenAI's rate-limit headers name.
 
 ```ts
 import { openai } from '@edgar/extension-openai';

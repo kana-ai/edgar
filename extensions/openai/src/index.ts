@@ -2,6 +2,7 @@ import { defineProvider } from '@edgar/runtime';
 import { responsesBody } from './request/body';
 import { host, outgoing, probe } from './request/sign';
 import { foldUsage } from './usage/fold';
+import { limits } from './usage/limits';
 
 export { foldUsage } from './usage/fold';
 
@@ -16,4 +17,5 @@ export const openai = defineProvider({
   calls: new Map([['/v1/responses', { body: responsesBody, metered: true }]]),
   outgoing,
   probe,
+  limits,
 });
