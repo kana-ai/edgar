@@ -59,7 +59,7 @@ import * as credentialProviders from '../../migrations/0057_credential_providers
 import * as sessionRuntimes from '../../migrations/0058_session_runtimes';
 import * as memoryVectors from '../../migrations/0059_memory_vectors';
 import * as alertAuthors from '../../migrations/0060_alert_authors';
-import * as orphanRetries from '../../migrations/0061_orphan_retries';
+import * as orphanRetries from '../../migrations/0062_orphan_retries';
 
 /** Every migration by name, imported statically so a bundled release carries them. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -123,5 +123,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0058_session_runtimes': sessionRuntimes,
   '0059_memory_vectors': memoryVectors,
   '0060_alert_authors': alertAuthors,
-  '0061_orphan_retries': orphanRetries,
+  '0062_orphan_retries': orphanRetries,
 };
