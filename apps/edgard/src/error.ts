@@ -50,7 +50,7 @@ export const errors = {
     kind: 'denied',
     description:
       "Run #{run} of project #{project} was not started by the team, so it gets no stack: a stack runs the run's code with network access.",
-    fix: 'Run the card as a team member, or from a feeder with trust = "team", to give it a stack.',
+    fix: "Run the card as a team member, or from a feeder that counts its author as the team's, to give it a stack.",
   },
   error_stack_ports_public: {
     kind: 'invalid',
@@ -251,6 +251,11 @@ export const errors = {
     description:
       'Agent #{agent} names the skills #{skills}, which the workspace does not hold, so its session does not start.',
     fix: 'Add skills/<name>/SKILL.md for each one, or drop them from the AGENT.md of #{agent}, then restart the worker.',
+  },
+  error_session_tool_unmounted: {
+    kind: 'not_found',
+    description: 'In this workspace, #{where} names the tools #{tools}, which no mount offers.',
+    fix: 'Mount the extension that offers each one in edgar.config.ts, or drop the names.',
   },
   error_session_guard_unavailable: {
     kind: 'unavailable',

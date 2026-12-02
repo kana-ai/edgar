@@ -8,6 +8,7 @@ import {
   upstreamId,
   type FeedItem,
   type Placement,
+  type Priority,
 } from '@edgar/core';
 import { z } from 'zod';
 
@@ -52,6 +53,24 @@ export const severities = ['low', 'medium', 'high', 'critical'] as const;
 
 /** One of Aikido's severities. */
 export type Severity = (typeof severities)[number];
+
+/** How soon a group of each worst severity wants work, in the engine's neutral words. */
+const priorities = {
+  low: 'low',
+  medium: 'normal',
+  high: 'high',
+  critical: 'urgent',
+} as const satisfies Record<Severity, Priority>;
+
+/**
+ * Names how soon a group wants work from its worst severity; a severity Aikido may add later names none, so the card stays normal.
+ * @param severity The severity text.
+ * @returns The priority, or undefined.
+ */
+function priorityOf(severity: string): Priority | undefined {
+  const known = severities.find((each) => each === severity.toLowerCase());
+  return known === undefined ? undefined : priorities[known];
+}
 
 /**
  * Ranks a severity Aikido sends; one it may add later ranks as low.
@@ -180,6 +199,7 @@ function itemOf(
     ...issues.map((issue) => Math.max(issue.actionable_at, issue.first_detected_at)),
   );
   const headline = worst.rule ?? worst.affected_package ?? worst.cve_id ?? 'an issue Aikido found';
+  const priority = priorityOf(worst.severity);
   const places = listed.slice(0, listedLimit).map((entry) => whereOf(entry.issue, entry.place));
   const more = listed.length - places.length;
   const body = [
@@ -201,6 +221,7 @@ function itemOf(
     state: 'open',
     findings: [upstream],
     ...(dependencyTypes.has(worst.type) ? { batch: 'dependencies' } : {}),
+    ...(priority === undefined ? {} : { priority }),
   };
 }
 

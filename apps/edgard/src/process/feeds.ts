@@ -12,6 +12,7 @@ import {
   type Forge,
   type LogSource,
   type MountContext,
+  type MountedTool,
   type Notifier,
   type Problem,
   type Problems,
@@ -56,6 +57,7 @@ export interface Sources {
   readonly logs: ReadonlyMap<string, LogSource>;
   readonly trackers: ReadonlyMap<string, Tracker>;
   readonly schedules: ReadonlyMap<string, Schedule>;
+  readonly tools: readonly MountedTool[];
 }
 
 /** The bounds of each poll tick and of the runs it starts; a run's money cap comes from `[limits] run_usd`. */
@@ -295,7 +297,8 @@ export function sourcesOf(
   const sourced = logsOf(mounts, context, projects);
   const { notifiers, channel, ...heard } = noticesOf(mounts, context);
   const timed = schedulesOf(mounts, context);
-  const parts = [built, shown, sourced, heard, projected, timed];
+  const offered = toolsOf(mounts, context);
+  const parts = [built, shown, sourced, heard, projected, timed, offered];
   const problems: Problem[] = parts.flatMap((part) => part.problems);
   const feeders = new Map<string, { readonly feeder: Feeder; readonly kind: string }>();
   const trackers = new Map<string, Tracker>();
@@ -331,6 +334,7 @@ export function sourcesOf(
     logs: sourced.logs,
     trackers: new Map([...trackers, ...conversations]),
     schedules: timed.schedules,
+    tools: offered.tools,
   });
 }
 
@@ -387,6 +391,20 @@ function schedulesOf(mounts: readonly ExtensionMount[], context: MountContext) {
     if (built?.ok === false) problems.push(built.error);
   }
   return { schedules, problems };
+}
+
+/**
+ * Builds the tools every mount offers agents, in mount order, each named after its mount.
+ * @param mounts The mounts.
+ * @param context What a mount is built from.
+ * @returns The tools, and the problems of the mounts whose tools failed to build.
+ */
+function toolsOf(mounts: readonly ExtensionMount[], context: MountContext) {
+  const built = mounts.flatMap((mount) => mount.tools?.(context) ?? []);
+  return {
+    tools: built.flatMap((tools) => (tools.ok ? tools.value : [])),
+    problems: built.flatMap((tools) => (tools.ok ? [] : [tools.error])),
+  };
 }
 
 /**

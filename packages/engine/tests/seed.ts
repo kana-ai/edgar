@@ -348,6 +348,39 @@ export async function toldOf(database: Database, run: RunId): Promise<Told> {
   };
 }
 
+/**
+ * Stores a member who can answer.
+ * @param database The test database.
+ * @returns The member's email.
+ */
+export async function seedAnswerer(database: Database): Promise<string> {
+  const email = `${crypto.randomUUID()}@example.com`;
+  await database
+    .insertInto('members')
+    .values({ identity: `test:${email}`, email, display_name: 'Jane Doe' })
+    .execute();
+  return email;
+}
+
+/**
+ * Reads the answers a run's thread was told about.
+ * @param database The test database.
+ * @param run The run.
+ * @returns Each update's own key and what it says, oldest first.
+ */
+export async function answersTold(
+  database: Database,
+  run: RunId,
+): Promise<readonly { readonly dedupe_key: string; readonly payload: unknown }[]> {
+  return database
+    .selectFrom('outbox')
+    .select(['dedupe_key', 'payload'])
+    .where('run_id', '=', run)
+    .where('dedupe_key', 'like', '%:answered:%')
+    .orderBy('created_at')
+    .execute();
+}
+
 /** Matches any text, for the sentence and link name an ending carries. */
 const someText: unknown = expect.any(String);
 

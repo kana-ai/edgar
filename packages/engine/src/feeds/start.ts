@@ -122,6 +122,7 @@ export function rulesOf(
     project: feed.slug,
     kind: feed.kind,
     teamIncidents: feed.settings.trust === 'team',
+    teamAuthors: feed.settings.team_authors,
   };
 }
 

@@ -9,6 +9,7 @@ import {
   type Channel,
   type ChannelEvent,
   type ChannelOutcome,
+  type LiveQuestions,
   type MemberId,
   type Problem,
   type Result,
@@ -19,6 +20,7 @@ import { enqueueHealth } from '@edgar/engine';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createQuestionsAnswer } from '../handlers/answers';
 import { createChatAsk, type ChatAsk } from '../handlers/chat';
+import { liveQuestions } from '../handlers/questions';
 import type { Handler } from '../http/pipeline';
 import { takeAsk, type AskDependencies } from './asks';
 import type { Logger } from './logger';
@@ -183,10 +185,11 @@ interface Spoken {
   readonly service: string;
 }
 
-/** What keeps the listener going: where it logs, its state, how an outage and its end are reported, and how it waits before it listens again. */
+/** What keeps the listener going: where it logs, its state, how it tells which questions still wait, how an outage and its end are reported, and how it waits before it listens again. */
 export interface ReplyCare {
   readonly logger: Logger;
   readonly state: ReplyState;
+  readonly live: LiveQuestions;
   readonly unwell: (code: string | undefined) => Promise<void>;
   readonly well: () => Promise<void>;
   readonly pause: (milliseconds: number, signal: AbortSignal) => Promise<void>;
@@ -223,7 +226,7 @@ export async function hearReplies(
   care: ReplyCare,
 ): Promise<void> {
   if (channel === undefined) return;
-  const { logger, state } = care;
+  const { logger, state, live } = care;
   let stops = 0;
   let told = Promise.resolve();
   const connected = (): void => {
@@ -236,7 +239,7 @@ export async function hearReplies(
   while (!signal.aborted) {
     const began = Date.now();
     const heard = await fromPromise(
-      () => channel.listen(handler, signal, connected),
+      () => channel.listen(handler, signal, connected, live),
       () => undefined,
     );
     await told;
@@ -301,11 +304,12 @@ export function startReplies(
     );
     if (!slept.ok) return;
   };
+  const live = liveQuestions(database);
   const said = { release, service: state.service };
   const unwell = (code: string | undefined) => reportStop(database, said, code, logger);
   const well = () => reportHeard(database, said, logger);
   return {
-    heard: hearReplies(channel, handler, signal, { logger, state, unwell, well, pause }),
+    heard: hearReplies(channel, handler, signal, { logger, state, live, unwell, well, pause }),
     state,
   };
 }

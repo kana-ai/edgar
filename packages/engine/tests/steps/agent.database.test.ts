@@ -28,10 +28,12 @@ import type { StepOutcome, StepRow } from '../../src/steps/settle';
 import type { Fence } from '../../src/store/leases';
 import { sendSignal } from '../../src/store/signals';
 import {
+  answersTold,
   claimRun,
   endedNotice,
   release,
   runningRun,
+  seedAnswerer,
   seedCardThread,
   startRun,
   toldOf,
@@ -250,13 +252,16 @@ function transcript(session: string) {
  * Answers a budget question, then claims and starts the woken run again as a new holder.
  * @param fence The old holder's fence.
  * @param payload The answer.
+ * @param answeredBy The email of the person who answered, when one is named.
  * @returns The new holder's fence.
  */
 async function answer(
   fence: Fence,
   payload:
     | { readonly decision: 'continue'; readonly addMicroUsd: number }
-    | { readonly decision: 'stop' },
+    | { readonly decision: 'stop' }
+    | { readonly decision: 'unreadable' },
+  answeredBy?: string,
 ): Promise<Fence> {
   const sent = await transaction(database, (open) =>
     sendSignal(open, {
@@ -266,6 +271,7 @@ async function answer(
       payload,
       sender: { kind: 'member', id: 'member-1' },
       release,
+      ...(answeredBy === undefined ? {} : { answeredBy, answer: payload.decision }),
     }),
   );
   if (!sent.ok) throw new Error('the answer was refused', { cause: sent.error });
@@ -727,6 +733,39 @@ describe('the agent step', () => {
       code: 'error_run_budget_spent',
     });
   });
+
+  test.each([
+    [{ decision: 'continue', addMicroUsd: 500_000 }, ['answered']],
+    [{ decision: 'stop' }, ['answered', 'ended']],
+    [{ decision: 'unreadable' }, []],
+  ] as const)(
+    'a budget answer of %j is told to the thread only once it is taken',
+    async (payload, told) => {
+      const fence = await runningRun(database);
+      await seedCardThread(database, fence.runId);
+      const email = await seedAnswerer(database);
+      const step = await stepOf(fence);
+      const stopped = () =>
+        fakePort(scripted([], { type: 'turn.ended', outcome: 'budget_stopped' }));
+      await execute(fence, step, stopped().port);
+      const again = await answer(fence, payload, email);
+      expect(await answersTold(database, fence.runId)).toEqual([]);
+      await execute(again, step, stopped().port);
+      const updates = await database
+        .selectFrom('outbox')
+        .select(sql<string | null>`payload->'update'->>'kind'`.as('kind'))
+        .where('run_id', '=', fence.runId)
+        .where('subscriber', '=', 'notifier')
+        .where('dedupe_key', '<>', `${fence.runId}:question`)
+        .orderBy('id')
+        .execute();
+      expect(updates.map((row) => row.kind).filter((kind) => kind !== null)).toEqual([...told]);
+      const by = { name: 'Jane Doe', email };
+      expect((await answersTold(database, fence.runId)).map((row) => row.payload)).toMatchObject(
+        told.length === 0 ? [] : [{ update: { kind: 'answered', by, answer: payload.decision } }],
+      );
+    },
+  );
 
   test('a spent budget asks a person before any session opens', async () => {
     const fence = await runningRun(database);

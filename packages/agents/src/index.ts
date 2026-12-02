@@ -11,6 +11,8 @@ export {
   skillName,
   ToolName,
   toolNames,
+  isOwnTool,
+  type OwnTool,
   type AgentName,
   type ModelAlias,
   type SkillName,

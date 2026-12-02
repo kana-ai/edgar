@@ -272,6 +272,27 @@ describe('pollFeed', () => {
     );
   });
 
+  test('starts a team run only for the authors a feeder counts as the team by the start of their id', async () => {
+    const project = await oneFeed({ team_authors: ['user:'] });
+    const source = feeder([
+      ok(
+        page(
+          [
+            card('c-1', { author: { id: 'user:17', email: undefined } }),
+            card('c-2', { author: { id: 'visitor:17', email: undefined } }),
+          ],
+          'p-1',
+        ),
+      ),
+    ]);
+    await pollFeed(database(), options(source.feeder));
+    const stored = await storedFor(project);
+    expect(stored.runs.map((run) => [run.trigger_key, run.settings, run.input])).toMatchObject([
+      ['cards:c-1', { mode: 'feeder_team' }, { trust: 'team' }],
+      ['cards:c-2', { mode: 'feeder_outside' }, { trust: 'outside' }],
+    ]);
+  });
+
   test("names a machine-written finding's source by its feeder's label, when it sets one, instead of the mount", async () => {
     const project = await oneFeed({ trust: 'team', label: 'prod-error' });
     const finding = card('f-1', {
@@ -2065,6 +2086,104 @@ describe('pollFeed on an item that names its request', () => {
       ['c-2', day(2), 'cards:c-2'],
     ]);
     expect(runs[1]?.input).not.toHaveProperty('item.request');
+  });
+});
+
+describe('pollFeed on a card whose declined run was purged', () => {
+  /**
+   * Ends a project's first run declined, then adds a retry of it declined as well, and dates the first 100 days back and the retry 10 days back.
+   * @param project The project.
+   * @param stage The stage the retry starts from; a later stage keeps the stage's own state as input.
+   * @returns Nothing once both are in place.
+   */
+  async function declinedTwice(project: ProjectId, stage: 0 | 3): Promise<void> {
+    const first = await database()
+      .selectFrom('runs')
+      .select(['id', 'ticket', 'input'])
+      .where('project_id', '=', project)
+      .executeTakeFirstOrThrow();
+    await placeRun(database(), runId.parse(first.id), 'running');
+    const declined = {
+      status: 'cancelled',
+      finished_at: sql<Date>`now()`,
+      failure: jsonb({ code: 'error_flow_declined', message: 'r' }),
+    } as const;
+    await database().updateTable('runs').set(declined).where('id', '=', first.id).execute();
+    const retry = await seedRun(database(), project, `retry:${first.id}:1:${stage}`);
+    const input = stage === 0 ? first.input : { input: first.input, plan: {} };
+    await database()
+      .updateTable('runs')
+      .set({
+        ticket: first.ticket,
+        retry_of: first.id,
+        retry_from_stage: stage,
+        input: jsonb(input),
+      })
+      .where('id', '=', retry)
+      .execute();
+    await placeRun(database(), retry, 'running');
+    await database().updateTable('runs').set(declined).where('id', '=', retry).execute();
+    await sql`UPDATE runs SET created_at = now() - interval '10 days', finished_at = now() - interval '10 days' WHERE id = ${retry}`.execute(
+      database(),
+    );
+    await sql`UPDATE runs SET created_at = now() - interval '100 days', finished_at = now() - interval '100 days' WHERE id = ${first.id}`.execute(
+      database(),
+    );
+    await sql`SELECT purge_finished_runs(now() - interval '90 days', 500)`.execute(database());
+  }
+
+  test.each([0, 3] as const)(
+    'keeps the decline of a retry from stage %d once retention purged the run it retried, for a sighting',
+    async (stage) => {
+      const project = await oneFeed();
+      const kind = crypto.randomUUID().replaceAll('-', '').slice(0, 16);
+      const sighting = (n: number) =>
+        card(`${kind}-${n}`, {
+          fingerprint: kind,
+          seenAt: `2099-0${n}-01T00:00:00.000Z`,
+          version: `2099-0${n}-01T00:00:00.000Z`,
+        });
+      const source = feeder([ok(page([sighting(1)], 'p-1')), ok(page([sighting(2)], 'p-2'))]);
+      const { checks } = fixChecks(shippedEverywhere);
+      await pollFeed(database(), { ...options(source.feeder), fixes: checks });
+      await declinedTwice(project, stage);
+      await due(project);
+      const tally = await pollFeed(database(), { ...options(source.feeder), fixes: checks });
+      expect(tally).toMatchObject(ok({ started: 0 }));
+    },
+  );
+
+  test('keeps the decline of a retry once retention purged the run it retried, for a new version of the same card', async () => {
+    const project = await oneFeed();
+    const source = feeder([
+      ok(page([card('c-1')], 'p-1')),
+      ok(page([card('c-1', { version: day(2) })], 'p-2')),
+    ]);
+    await pollFeed(database(), options(source.feeder));
+    await declinedTwice(project, 0);
+    await due(project);
+    expect(await pollFeed(database(), options(source.feeder))).toMatchObject(ok({ started: 0 }));
+  });
+
+  test('starts a card again when its only runs were all purged', async () => {
+    const project = await oneFeed();
+    const source = feeder([
+      ok(page([card('c-2')], 'p-1')),
+      ok(
+        page(
+          [card('c-2', { version: day(2), body: untrusted('Now it also fails on save.') })],
+          'p-2',
+        ),
+      ),
+    ]);
+    await pollFeed(database(), options(source.feeder));
+    await declinedTwice(project, 0);
+    await sql`UPDATE runs SET created_at = now() - interval '100 days', finished_at = now() - interval '100 days' WHERE project_id = ${project}`.execute(
+      database(),
+    );
+    await sql`SELECT purge_finished_runs(now() - interval '90 days', 500)`.execute(database());
+    await due(project);
+    expect(await pollFeed(database(), options(source.feeder))).toMatchObject(ok({ started: 1 }));
   });
 });
 
