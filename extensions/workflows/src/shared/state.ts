@@ -181,7 +181,10 @@ export const Seen = z.strictObject({
 /** A run's checkout: its folder and the commit it was made at. */
 export const slotFacts = z.strictObject({ path: z.string().min(1), base: commitId });
 
-/** Which person wait each question so far was for, oldest first, so a repeat of a wait's question goes under the first one's notice. */
+/**
+ * Which person wait each question so far was for, oldest first, so a repeat of a wait's question goes under the first one's notice.
+ * shortcut: `blocked`, `park` and `hold` stay for runs waiting at the upgrade, remove once no unfinished run has one; no new question names `blocked` or `park`, and `hold` now only asks for a protected path or an approval.
+ */
 const asked = z.array(
   z.enum([
     'blocked',
@@ -342,11 +345,12 @@ export const PullContext = z.strictObject({
 /** What a review of a person's pull request reads besides its diff. */
 export type PullContext = z.infer<typeof PullContext>;
 
-/** After the run's checkout was made at its base commit, with the loops' history: the implementer's refusals and the review rounds, and what its last reply said for the commit and the pull request; `context` is what pr.review read of the pull request, which card.to-pr has none of; `basePassed` names the checks that passed on the base commit, which verify does not run there again in the run. */
+/** After the run's checkout was made at its base commit, with the loops' history: the implementer's refusals and the review rounds, and what its last reply said for the commit and the pull request; `context` is what pr.review read of the pull request, which card.to-pr has none of; `basePassed` names the checks that passed on the base commit, which verify does not run there again in the run; `extraRound` is set once the review loop stopped short of clean and Edgar gave the fixer its one more round by itself, so the next such stop ends the run declined. */
 export const Slotted = Planned.extend({
   slot: slotFacts,
   failures: z.array(Failure),
   rounds: z.array(RoundFacts),
+  extraRound: z.literal(true).exactOptional(),
   asked,
   instructions,
   work,
@@ -442,10 +446,10 @@ export const Reviewed = Verified.extend({
   evidence: z.array(EvidenceEntry).max(32).exactOptional(),
 });
 
-/** The options of a change the verifier held. */
+/** The options of a change that waits for a person before the branch, for a protected path or an approval: open the pull request, or stop. */
 export const HoldOption = z.enum(['ship', 'stop']);
 
-/** What the verifier answers: what no check proved, the risk with its reason, whether the change may go to a pull request without a person first, what the diff does in its words, and for a hold the question a person must answer with the answer it recommends; a reply from before those last fields has none. */
+/** What the verifier answers: what no check proved, the risk with its reason, whether the change may go to a ready pull request or must stay a draft, what the diff does in its words, and for a hold what a person reviewing the draft must check, as a question, with the answer it recommends; a reply from before those last fields has none. */
 export const Vetting = z.strictObject({
   untested: z
     .array(z.strictObject({ what: z.string().min(1).max(300), why: z.string().min(1).max(1000) }))
@@ -548,19 +552,25 @@ function instructed<A extends string>(go: A) {
     .transform(({ text, by }) => ({ answer: go, text, ...(by === undefined ? {} : { by }) }));
 }
 
-/** The options of a parked review loop. */
+/**
+ * The options of a parked review loop.
+ * shortcut: kept for runs waiting at the upgrade, remove once no unfinished run has one; no review loop parks on a person any more.
+ */
 export const ParkOption = z.enum(['one_more_round', 'ship', 'stop']);
 
-/** What a person answers a parked review loop: one of its options with an optional instruction, or an instruction alone, which means one more round. */
+/**
+ * What a person answers a parked review loop: one of its options with an optional instruction, or an instruction alone, which means one more round.
+ * shortcut: kept for runs waiting at the upgrade, remove once no unfinished run has one.
+ */
 export const ParkAnswer = z.union([picked(ParkOption), instructed(ParkOption.enum.one_more_round)]);
 
-/** What a person answers a change the verifier held: open the pull request as it is, or stop, with an optional note; it has no choice to go on, so an instruction alone is refused. */
+/** What a person answers a change that waits before the branch: open the pull request, or stop, with an optional note; it has no choice to go on, so an instruction alone is refused. */
 export const HoldAnswer = picked(HoldOption);
 
-/** The options of a parked implementer. */
+/** The options of a parked CI repair or catch-up, and of a parked implementer a run waiting at the upgrade still holds. */
 export const RetryOption = z.enum(['one_more_round', 'stop']);
 
-/** What a person answers a parked implementer: one more attempt or stop with an optional instruction, or an instruction alone, which means one more attempt. */
+/** What a person answers a parked CI repair, catch-up or implementer: one more attempt or stop with an optional instruction, or an instruction alone, which means one more attempt. */
 export const RetryAnswer = z.union([
   picked(RetryOption),
   instructed(RetryOption.enum.one_more_round),

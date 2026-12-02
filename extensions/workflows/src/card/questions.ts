@@ -15,7 +15,7 @@ import { moved } from './tracker';
 /** How each answer a person may give reads, keyed by the value its wait parses. */
 export const answerLabels = {
   one_more_round: 'One more round',
-  ship: 'Ship as it is',
+  ship: 'Open the pull request',
   close: 'Close it in the scanner',
   work: 'Work on it',
   go: 'Go on',

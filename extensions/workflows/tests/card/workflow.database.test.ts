@@ -4,6 +4,7 @@ import { transaction } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { adoptRuns, claimRuns, createRun, type Workflow } from '@edgar/engine';
 import { sql } from 'kysely';
+import { z } from 'zod';
 import { cardToPr } from '../../src/card/workflow';
 import { drive, ports, world, type World } from '../shared/world';
 
@@ -31,7 +32,7 @@ const team = {
   },
 };
 
-/** The bouncer upholding the reviewer's finding each round, so the review loop parks on a person. */
+/** The bouncer upholding the reviewer's finding each round, so the review loop stops short of clean, where the release before this one parked on a person. */
 const upheld = JSON.stringify({
   upheld: ['f1'],
   dropped: [],
@@ -187,12 +188,19 @@ async function carryOn(state: World, stored: ReadonlyMap<string, unknown>, at: s
 }
 
 describe('a deploy of the stage settings', () => {
-  test('adopts a card run waiting on CI, waiting on a person after the review, or mid-implement, and each carries on past the gates ahead of it', async () => {
+  test('adopts a card run waiting on CI, waiting on a person after the review, or mid-implement, closes the question after the review at once, and each carries on past the gates ahead of it', async () => {
     const happy = world();
     const whole = await drive(flow(happy), happy, team);
     const looped = world();
     looped.replies.bounce = upheld;
-    const parked = await drive(flow(looped), looped, team);
+    const declined = await drive(flow(looped), looped, team);
+    const stuck = declined.reached.indexOf('decided', declined.reached.indexOf('decided') + 1);
+    const parked = { reached: [...declined.reached.slice(0, stuck + 1), 'park'] };
+    const { extraRound: _extraRound, ...round } = z
+      .object({ extraRound: z.unknown() })
+      .loose()
+      .parse(looped.stored.get('decided'));
+    const stored = new Map([...looped.stored, ['park', { ...round, asked: ['park'] }]]);
     const points = {
       ci: { at: 'ci-1', run: { status: 'waiting', waitingOn: 'time' }, step: 'waiting' },
       park: { at: 'park', run: { status: 'waiting', waitingOn: 'person' }, step: 'waiting' },
@@ -239,14 +247,23 @@ describe('a deploy of the stage settings', () => {
         }),
       ),
     );
-    looped.answers.push({ answer: 'ship' });
+    const closed = await database
+      .selectFrom('steps')
+      .select(['status', 'output'])
+      .where('run_id', '=', runs.park)
+      .where('name', '=', 'park')
+      .executeTakeFirstOrThrow();
+    const resumed = world();
+    resumed.answers.push(null);
     const after = {
       ci: await carryOn(world(), happy.stored, 'ci-1'),
-      park: await carryOn(looped, looped.stored, 'park'),
+      park: await carryOn(resumed, stored, 'park'),
       implement: await carryOn(world(), happy.stored, 'implement'),
     };
-    expect(parked.waiting).toBe('park');
-    expect(parked.reached.filter((name) => name === 'review').length).toBeGreaterThan(1);
+    expect(declined.cancelled?.code).toBe('error_flow_declined');
+    expect(parked.reached.filter((name) => name === 'review')).toHaveLength(2);
+    expect(closed).toEqual({ status: 'succeeded', output: null });
+    expect(resumed.asked).toEqual([]);
     expect(tally).toEqual({ ok: true, value: { adopted: 3, failed: 0 } });
     expect(rows.map((row) => row.workflow_fingerprint)).toEqual([
       workflow.fingerprint,
@@ -255,17 +272,20 @@ describe('a deploy of the stage settings', () => {
     ]);
     expect(Object.fromEntries(rows.map((row) => [row.id, row.status]))).toEqual({
       [runs.ci]: 'waiting',
-      [runs.park]: 'waiting',
+      [runs.park]: 'pending',
       [runs.implement]: 'pending',
     });
-    expect(claimed.ok && claimed.value.map((held) => held.fence.runId)).toEqual([runs.implement]);
+    expect(claimed.ok && claimed.value.map((held) => held.fence.runId).toSorted()).toEqual(
+      [runs.park, runs.implement].toSorted(),
+    );
     expect(Object.values(after).map((driven) => [driven.failure, driven.waiting])).toEqual([
       [undefined, undefined],
       [undefined, undefined],
       [undefined, undefined],
     ]);
     expect(after.ci.reached.filter(gate)).toEqual([]);
-    expect(after.park.reached.filter(gate)).toEqual(['stage-vet']);
+    expect(after.park.reached.filter(gate)).toEqual(['stage-review', 'stage-bounce', 'stage-vet']);
+    expect(after.park.reached.at(-1)).toBe('ended');
     expect(after.implement.reached.filter(gate)).toEqual([
       'stage-review',
       'stage-bounce',

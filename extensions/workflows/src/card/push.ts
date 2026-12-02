@@ -15,7 +15,7 @@ import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '../error';
 import { pullText, pullTitle, type CardReference, type CiState } from './body';
-import { pullsLimitedText } from '../shared/messages';
+import { heldBecause, pullsLimitedText } from '../shared/messages';
 import { partsOf } from './parts';
 import type { CardPorts, FiledCard, PartPull, SlotFacts } from '../shared/ports';
 import { current, teamOnly } from './guards';
@@ -87,7 +87,7 @@ function cardReference(
 }
 
 /**
- * The title and body of the run's pull request; what changed is the verifier's account of the diff, or the plan's summary when it gave none; the body gives the analyst's cause, or else triage's reason, the verifier's risk, the CI as it stands, what the verifier found untested, and the card's link when the project says its repository is private and the forge agreed when the pull request opened, so the body opened with has no link and the update after CI adds it.
+ * The title and body of the run's pull request; what changed is the verifier's account of the diff, or the plan's summary when it gave none; the body gives why it stays a draft when the verifier held it, the analyst's cause, or else triage's reason, the verifier's risk, the CI as it stands, what the verifier found untested, and the card's link when the project says its repository is private and the forge agreed when the pull request opened, so the body opened with has no link and the update after CI adds it.
  * @param state A vetted state, with its pull request once one is open.
  * @param ports The run limits, with the diff lines past which the body calls the change large, and the address the body links kept images under.
  * @param ci The CI as the body reports it.
@@ -131,6 +131,10 @@ export function textOf(
     publicAddress: ports.publicAddress,
     reviewOff: state.project.stages.review?.enabled === false,
     decisions: state.decisions ?? [],
+    held:
+      state.vetting.verdict === 'hold'
+        ? `I chose to open this as a draft ${heldBecause(state.vetting.riskReason, state.vetting.question)}`
+        : null,
   });
 }
 

@@ -37,6 +37,14 @@ export const rearmed = {
   deadline_at: sql<Date>`now() + make_interval(secs => ${deadlineWindow})`,
 };
 
+/** What a wait that ends sets on its run besides the deadline window: nothing to wait on, and ready at once. */
+export const unwaited = {
+  waiting_on: null,
+  wait_signal: null,
+  wake_at: null,
+  ready_at: sql<Date>`now()`,
+};
+
 /** The channel a queued run, a kept signal or a cancel request is announced on. */
 export const wakeChannel = 'edgar_wake';
 
@@ -290,7 +298,6 @@ async function wokenUp(
   },
 ): Promise<Result<'woken', Problem>> {
   const { step, wait } = woken;
-  const ready = { waiting_on: null, wait_signal: null, wake_at: null, ready_at: sql<Date>`now()` };
   const moved = await commit(open, {
     runId: woken.id,
     actor: woken.actor,
@@ -298,7 +305,7 @@ async function wokenUp(
     run: {
       from: 'waiting',
       to: 'pending',
-      set: { ...ready, ...(wait === 'person' ? rearmed : {}) },
+      set: { ...unwaited, ...(wait === 'person' ? rearmed : {}) },
     },
     ...(step === undefined ? {} : { step: { id: step, from: 'waiting', to: 'succeeded' } }),
     event: { type: 'run_woken', data: { wait } },

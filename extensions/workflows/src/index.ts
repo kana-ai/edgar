@@ -55,7 +55,7 @@ export type { ProjectFacts, RunInput } from './shared/state';
 export {
   isTestFile,
   nextRound,
-  parkQuestion,
+  parkReason,
   reviewLimits,
   type DroppedFinding,
   type Finding,
@@ -63,8 +63,6 @@ export {
   type LoopStop,
   type NextRound,
   type ParkedStop,
-  type ParkOption,
-  type ParkQuestion,
   type ReviewLimits,
   type RoundFacts,
 } from './verdicts/review';
