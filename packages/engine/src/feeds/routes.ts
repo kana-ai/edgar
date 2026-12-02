@@ -144,7 +144,7 @@ export function leadOf(routing: Routing): string | undefined {
 }
 
 /**
- * Finds the project that already ran a card of a shared mount, so a card stays with the project that first took it even when its labels change later.
+ * Finds the project that already ran a card of a shared mount, so a card stays with the project that took it even when its labels change later: the one that ran it last, since a finding can be moved to another project.
  * @param open The page's transaction.
  * @param mount The mount the card came from.
  * @param card The card's upstream id.
@@ -167,7 +167,8 @@ export async function ownerOf(
       'in',
       routing.projects.map((project) => project.name),
     )
-    .orderBy('runs.created_at')
+    .orderBy('runs.created_at', 'desc')
+    .orderBy('runs.id', 'desc')
     .executeTakeFirst();
   return row?.slug;
 }

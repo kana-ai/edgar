@@ -62,6 +62,7 @@ import {
   reviewLevelOf,
   storedOf,
 } from './records';
+import { movableOf, moveOf } from './move';
 import { partsOf, startPartOf } from './parts';
 
 /** What the card.to-pr ports are built from, all of which the worker already holds: the database, the loaded workspace and its variables, the session settings, the forges and the evidence providers by mount, the mounts whose feeder can close findings in their scanner, the git options, the logger, the registry tunnel's URL, the runs' slot environments, and the address pull requests link kept images under, when it is set. */
@@ -237,6 +238,8 @@ export function cardPorts(context: CardContext): CardPorts {
     limits: limitsOf(workspace),
     others: othersOf(),
     startPart: startPartOf(),
+    movable: movableOf(),
+    move: moveOf(),
     filed: filedOf(database),
     parts: partsOf(database, workspace.projects),
     pace: paceOf(),

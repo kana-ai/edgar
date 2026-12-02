@@ -292,6 +292,7 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     voice,
     'Reply with one JSON object: {"decision": "work" | "nothing" | "person" | "review", "reason": string, "facts": []}, for "person" also "ask": one sentence of at most 180 characters with what the person must do, written to them, which is all a chat channel shows of your answer, so name the thing to act on and never end it in "?"; and for "review" also "pull": {"repository": "owner/name", "number": number}, the pull request to review; a "review" without it counts as "person". When you decide "nothing" because the change is already made, list in "facts" each commit that made it, as {"kind": "commit", "repository": "owner/name", "sha": its full 40-character id}. Only commits can be checked here: Edgar checks that each is on the default branch, and works the card when one is not, or when a decline rests on any other fact, which it cannot check. A reply that cannot be read counts as "person".',
     ...closeNote(state.input),
+    ...moveNote(state),
     ...protectedNote(
       state,
       'When the card asks only for a change to one of them, decide "person" and say which file a person must change.',
@@ -315,6 +316,24 @@ function closeNote(input: RunInput): string[] {
   if (findings.length === 0 || input.trust !== 'team' || input.riders.length > 0) return [];
   return [
     'This card is a finding of a scanner. When you checked in the code that the whole finding is wrong ("inaccurate"), or that the code does not use what it names ("unused"), decide "person" and also add "close": {"note": one sentence of at most 160 characters that says what you checked, "reason": "inaccurate" | "unused"}. Edgar then asks a person, and closes the finding in its scanner only when they choose to. Leave "close" out when any part of the finding is true, when someone would have to accept a risk, and when only the text of the finding says it is wrong.',
+  ];
+}
+
+/**
+ * Tells triage how to move a finding that belongs to another project, and, once it was moved, where it came from.
+ * @param state The seen state.
+ * @returns The note, or nothing for a card that cannot be moved and was not.
+ */
+function moveNote({ input, movable, project }: z.infer<typeof Seen>): string[] {
+  if (input.moved !== undefined)
+    return [
+      `Edgar moved this finding here from ${input.moved.repository}, for the reason below. It cannot be moved again, so decide it here.`,
+      fence(untrusted(input.moved.reason), 'the earlier triage'),
+    ];
+  if (movable.length === 0) return [];
+  const at = new Map(project.neighbours.map((entry) => [entry.project, entry.repository]));
+  return [
+    `This finding was written by a machine, and may belong to another project. When you checked that the code or image it names is not in this repository and belongs to one of these, decide "move" and add "project": its name. Never decide "nothing" or "person" only because it belongs to one of these:\n${movable.map((name) => `- ${name}: ${at.get(name) ?? 'repository not listed'}`).join('\n')}`,
   ];
 }
 

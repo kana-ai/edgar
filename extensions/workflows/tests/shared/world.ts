@@ -161,6 +161,9 @@ export interface World {
   paces: PullPace[];
   others: OtherCard[];
   readonly started: { readonly project: string; readonly input: RunInput }[];
+  readonly moves: { readonly project: string; readonly input: RunInput }[];
+  movable: readonly string[];
+  moveTaken: boolean;
   partPulls: PartPull[];
   filed: FiledCard | undefined;
   readonly evidence: Map<string, EvidenceProvider>;
@@ -306,6 +309,9 @@ export function world(): World {
     paces: [{ lastHour: 0, lastDay: 0, deadline: new Date('2026-01-03T03:04:05Z') }],
     others: [],
     started: [],
+    moves: [],
+    movable: [],
+    moveTaken: false,
     partPulls: [],
     filed: undefined,
     evidence: new Map(),
@@ -500,6 +506,11 @@ export function ports(state: World): CardPorts {
       state.log.push(`part:${part.project}`);
       state.started.push(part);
       return ok(undefined);
+    },
+    movable: async () => state.movable,
+    move: async (_context, move) => {
+      state.moves.push(move);
+      return ok(state.movable.includes(move.project) && !state.moveTaken);
     },
     filed: async () => ok(state.filed),
     parts: async () => ok(state.partPulls),

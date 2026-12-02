@@ -1031,6 +1031,46 @@ describe('pollFeed on a mount several projects share', () => {
     expect(await keysOf(shared.second)).toEqual(['cards:c-1']);
   });
 
+  test('gives a later version to the project that ran the card last, where it was moved', async () => {
+    const shared = await sharedFeeds();
+    const [, two] = shared.slugs;
+    await pollBoth(shared, [card('c-1', { labels: [two] })], routesFor(shared));
+    const first = (await storedFor(shared.second)).runs[0];
+    if (first === undefined) throw new Error('no run started');
+    const copied = await database()
+      .selectFrom('runs')
+      .selectAll()
+      .where('id', '=', first.id)
+      .executeTakeFirstOrThrow();
+    const { id } = await database()
+      .insertInto('runs')
+      .values({
+        project_id: shared.first,
+        workflow: copied.workflow,
+        workflow_fingerprint: copied.workflow_fingerprint,
+        release: copied.release,
+        trigger_key: copied.trigger_key,
+        title: copied.title,
+        ticket: copied.ticket,
+        budget_micro_usd: copied.budget_micro_usd,
+        deadline_at: copied.deadline_at,
+        settings: jsonb({ mode: 'feeder_team', feed: 'cards', tracker: 'none' }),
+        input: jsonb({}),
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    const later = card('c-1', { labels: [two], version: '2099-01-02T00:00:00.000Z' });
+    await pollBoth(shared, [later], routesFor(shared));
+    const items = await database()
+      .selectFrom('feed_items')
+      .select(['upstream_version', 'run_id'])
+      .where('upstream_id', '=', 'c-1')
+      .where('upstream_version', '=', '2099-01-02T00:00:00.000Z')
+      .where('run_id', 'in', [id, first.id])
+      .execute();
+    expect(items.map((item) => item.run_id)).toEqual([id]);
+  });
+
   test('starts a run in every project without routing, which is why a shared mount needs it', async () => {
     const shared = await sharedFeeds();
     await pollBoth(shared, [card('c-1')], new Map());
