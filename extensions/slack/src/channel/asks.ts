@@ -13,7 +13,7 @@ import { z } from 'zod';
 /** The state key that holds the open asks of a mount. */
 const key = 'asks';
 
-/** The most open asks kept; the oldest is forgotten first. */
+/** The most open asks kept; the oldest is forgotten first. shortcut: while the channel does not listen, answered questions stay kept and can push out an older live one; raise it once a mount nears 100 open asks. */
 const maximumAsks = 100;
 
 const OpenAsk = z.strictObject({

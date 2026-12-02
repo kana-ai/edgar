@@ -118,15 +118,19 @@ export function pressed(payload: unknown): Heard | undefined {
 const mentionMarkup = /<@[A-Z0-9]+>/g;
 
 /**
- * Reads the thread a message replies in.
+ * Reads which message replies in which thread; Slack sends a mention as two events of one message.
  * @param payload The events API payload.
- * @returns The thread, or undefined for a message outside a thread and anything else.
+ * @returns The message and its thread, or undefined for a message outside a thread and anything else.
  */
-export function repliedThread(payload: unknown): string | undefined {
+export function replyOf(
+  payload: unknown,
+): { readonly id: string; readonly thread: string } | undefined {
   const parsed = Callback.safeParse(payload);
   if (!parsed.success) return undefined;
-  const { channel, thread_ts: parent } = parsed.data.event;
-  return parent === undefined ? undefined : threadOf(channel, parent);
+  const { channel, ts, thread_ts: parent } = parsed.data.event;
+  return parent === undefined
+    ? undefined
+    : { id: threadOf(channel, ts), thread: threadOf(channel, parent) };
 }
 
 /**

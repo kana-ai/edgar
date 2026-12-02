@@ -9,6 +9,7 @@ import {
   type ExtensionState,
   type Logger,
 } from '@edgar/core';
+import { z } from 'zod';
 import { errors } from '../../src/error';
 import { reminderCheck, slackChannel, type Clock } from '../../src/channel/port';
 import { fixture, replay } from '../fixtures/replay';
@@ -391,6 +392,81 @@ describe('slackChannel.listen', () => {
     await listening;
     expect(kinds).toEqual(['message']);
     expect(logger.lines).toContain('warn slack asks unreadable error_slack_unavailable');
+  });
+
+  test.each([
+    ['the question closes in between', [true, false]],
+    ['the host cannot tell at first', [undefined, false]],
+    ['the question is closed, then read as open', [false, true]],
+  ] as const)(
+    'hears a mention under a question once, as both its events say the same, when %s',
+    async (_case, verdicts) => {
+      for (const order of [
+        ['message', 'app_mention'],
+        ['app_mention', 'message'],
+      ]) {
+        const stopper = new AbortController();
+        const { clock } = fakeClock(stopper);
+        const answers = [
+          await fixture('identity'),
+          await fixture('connection'),
+          await fixture('user'),
+        ];
+        const { channel, memory, sockets } = build(answers, { clock });
+        const ask = { thread, kind: 'question', id: 'q-1', people: [], at: clock.now() };
+        const left = [...verdicts];
+        const down = err(problem(errors, 'error_slack_unavailable', { operation: 'live' }));
+        const heard: string[] = [];
+        const listening = channel.listen(
+          async (event) => {
+            heard.push(event.kind);
+            return 'accepted';
+          },
+          stopper.signal,
+          undefined,
+          async () => {
+            const open = left.shift();
+            if (open === undefined) return down;
+            return ok(new Map(open ? [['q-1', { current: 'q-1', waits: true }]] : []));
+          },
+        );
+        await opened(sockets);
+        memory.entries.set('asks', { value: [ask], version: 1 });
+        const reply = z.looseObject({ payload: z.looseObject({ event: z.looseObject({}) }) });
+        const first = reply.parse(JSON.parse(await frame('reply')));
+        for (const [index, type] of order.entries()) {
+          const event = { ...first.payload.event, type, text: '<@U0BOT00001> yes' };
+          const payload = { ...first.payload, event_id: `Ev-${index}`, event };
+          sockets.handlers[0]?.message(JSON.stringify({ ...first, payload }));
+        }
+        await Bun.sleep(5);
+        stopper.abort();
+        await listening;
+        expect(heard).toHaveLength(1);
+      }
+    },
+  );
+
+  test('closes the approval an accepted button decides when the host has a lookup', async () => {
+    const stopper = new AbortController();
+    const { clock } = fakeClock(stopper);
+    const answers = [await fixture('identity'), await fixture('connection'), await fixture('user')];
+    const { channel, memory, sockets } = build(answers, { clock });
+    const ask = { thread, kind: 'approval', id: 'deploy-7:3', people: [], at: 0 };
+    memory.entries.set('asks', { value: [ask], version: 1 });
+    const listening = channel.listen(
+      async () => {
+        stopper.abort();
+        return 'accepted';
+      },
+      stopper.signal,
+      undefined,
+      async () => ok(new Map()),
+    );
+    await opened(sockets);
+    sockets.handlers[0]?.message(await frame('pressed'));
+    await listening;
+    expect(memory.entries.get('asks')?.value).toEqual([]);
   });
 
   test('closes the question an accepted reply answers when the host has no lookup', async () => {

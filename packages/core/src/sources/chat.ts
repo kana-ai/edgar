@@ -66,7 +66,7 @@ export interface LiveQuestion {
   readonly waits: boolean;
 }
 
-/** Tells which of some questions can still take an answer; an id it leaves out, such as one whose run ended or went on, is closed for good. */
+/** Tells which of some questions can still take an answer; an id it leaves out, such as one whose run ended or went on, is closed for good. It must not reject: a host that cannot tell returns why. */
 export type LiveQuestions = (
   questionIds: readonly string[],
 ) => Promise<Result<ReadonlyMap<string, LiveQuestion>, Problem>>;

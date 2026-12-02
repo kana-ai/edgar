@@ -23,7 +23,7 @@ import {
   eventTypeOf,
   firstSight,
   pressed,
-  repliedThread,
+  replyOf,
   said,
   type Envelope,
   type Heard,
@@ -109,29 +109,29 @@ function actors(
   };
 }
 
-/** The pieces one listen shares: its context, actor lookup, Edgar's own user id, the handler and the host's lookup of how questions stand. */
+/** The pieces one listen shares: its context, actor lookup, Edgar's own user id, the handler, the host's lookup of how questions stand, and the asks each message was judged on. */
 interface Listening {
   readonly context: ChannelContext;
   readonly actorOf: (user: string, signal: AbortSignal) => Promise<ChatActor>;
   readonly self: string;
   readonly handler: (event: ChannelEvent) => Promise<ChannelOutcome>;
   readonly live: LiveQuestions | undefined;
+  readonly judged: Map<string, readonly OpenAsk[]>;
 }
 
 /**
- * Reads the open asks a message may answer: those kept, without the questions of its thread the host says are closed; a host that cannot tell leaves them all.
+ * Reads the open asks of a thread: those kept, without the questions the host says are closed; a host that cannot tell leaves them all.
  * @param listening What this listen shares.
- * @param payload The events API payload.
+ * @param thread The thread.
  * @returns The asks, none when the state is unreadable.
  */
-async function openAsks(listening: Listening, payload: unknown): Promise<readonly OpenAsk[]> {
+async function openAsks(listening: Listening, thread: string): Promise<readonly OpenAsk[]> {
   const { context, live } = listening;
   const read = await readAsks(context.state);
   if (!read.ok) {
     context.log.warn('slack asks unreadable', { code: read.error.code });
     return [];
   }
-  const thread = repliedThread(payload);
   const asks = read.value.asks.filter((ask) => ask.thread === thread);
   const standing = await standingOf(asks, live);
   if (!standing.ok) {
@@ -139,6 +139,22 @@ async function openAsks(listening: Listening, payload: unknown): Promise<readonl
     return asks;
   }
   return asks.filter((ask) => !isClosed(ask, standing.value));
+}
+
+/**
+ * Reads the open asks a message may answer, once per message for the last 1000: both events of a mention are judged on the same asks, so one of them is heard, never neither and never both.
+ * @param listening What this listen shares.
+ * @param payload The events API payload.
+ * @returns The asks, none for a message outside a thread.
+ */
+async function answerable(listening: Listening, payload: unknown): Promise<readonly OpenAsk[]> {
+  const { judged } = listening;
+  const message = replyOf(payload);
+  if (message === undefined) return [];
+  const asks = judged.get(message.id) ?? (await openAsks(listening, message.thread));
+  if (judged.size >= 1000) judged.delete(judged.keys().next().value ?? '');
+  judged.set(message.id, asks);
+  return asks;
 }
 
 /**
@@ -157,7 +173,7 @@ async function handle(
   let heard: Heard | undefined =
     envelope.type === 'interactive' ? pressed(envelope.payload) : undefined;
   if (envelope.type === 'events_api') {
-    const asks = await openAsks(listening, envelope.payload);
+    const asks = await answerable(listening, envelope.payload);
     heard = said(envelope.payload, listening.self, asks);
   }
   const event = eventTypeOf(envelope.payload);
@@ -282,6 +298,7 @@ export function slackChannel(context: ChannelContext, clock: Clock = systemClock
   const people = accounts(context);
   const actorOf = actors(context);
   const fresh = firstSight();
+  const judged = new Map<string, readonly OpenAsk[]>();
   return {
     service: 'Slack',
     listen: async (handler, signal, connected = () => undefined, live) => {
@@ -295,7 +312,14 @@ export function slackChannel(context: ChannelContext, clock: Clock = systemClock
       if (!own.ok) return own;
       const inner = new AbortController();
       const stop = AbortSignal.any([signal, inner.signal]);
-      const listening: Listening = { context, actorOf, self: own.value.userId, handler, live };
+      const listening: Listening = {
+        context,
+        actorOf,
+        self: own.value.userId,
+        handler,
+        live,
+        judged,
+      };
       let chain = Promise.resolve();
       const deliver = (envelope: Envelope): void => {
         if (!fresh(envelope))
