@@ -1,4 +1,4 @@
-import { ok, type Result } from '@edgar/core';
+import { ok, type Embedder, type Embedding, type Result } from '@edgar/core';
 import {
   memoryKinds,
   parseRow,
@@ -10,7 +10,7 @@ import {
 import { sql, type RawBuilder } from 'kysely';
 import { z } from 'zod';
 import { memoryId, type MemoryId } from '../definitions/names';
-import { vectorText, type Embedder, type Embedding } from './embedder';
+import { vectorText } from './vector';
 import type { MemoryKind, MemoryScope } from './slots';
 
 /** One recalled entry and its fused rank score. */

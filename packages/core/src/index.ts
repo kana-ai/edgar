@@ -174,6 +174,7 @@ export {
   type EvidenceProvider,
   type EvidenceRequest,
 } from './sources/evidence';
+export type { Embedder, Embedding } from './sources/embedder';
 export type { EnvironmentLease, EnvironmentRequest, SlotEnvironment } from './sources/environment';
 export {
   groupChange,

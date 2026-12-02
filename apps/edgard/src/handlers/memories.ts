@@ -5,7 +5,6 @@ import {
   recallMemories,
   writeCapture,
   type CaptureInput,
-  type Embedder,
   type Recalled,
 } from '@edgar/agents';
 import { ProjectName } from '@edgar/configuration';
@@ -16,6 +15,7 @@ import {
   ok,
   problem,
   projectId,
+  type Embedder,
   type Problem,
   type ProjectId,
   type Result,

@@ -61,8 +61,7 @@ export {
   type ModeTable,
   type RunMode,
 } from './policy/modes';
-export { vectorText, type Embedder, type Embedding } from './memory/embedder';
-export { openAiEmbedder, openAiEmbeddingModel, type Send } from './memory/openai';
+export { vectorText } from './memory/vector';
 export {
   labelRecalled,
   recallMemories,

@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { openAiEmbedder, type Send } from '../../src/memory/openai';
+import { openai } from '../../src';
+import { embedder } from '../../src/embedding/embedder';
+
+/** The fake transport's shape. */
+type Send = Parameters<typeof embedder>[1];
 
 const key = 'sk-test-0000';
 const signal = new AbortController().signal;
@@ -80,14 +84,14 @@ const failures = [
   { status: 200, body: { data: [] }, code: 'error_embedding_bad_answer', retry: 'permanent' },
 ] as const;
 
-describe('openAiEmbedder', () => {
+describe('embedder', () => {
   test('embeds a text, sending the model and the key only in the header', async () => {
     const fake = answering(200, {
       object: 'list',
       data: [{ object: 'embedding', index: 0, embedding: [0.5, -0.25] }],
       model: 'text-embedding-3-small',
     });
-    const result = await openAiEmbedder(key, fake.send).embed('hello', signal);
+    const result = await embedder(key, fake.send).embed('hello', signal);
     expect(result).toEqual({
       ok: true,
       value: { model: 'text-embedding-3-small', vector: [0.5, -0.25] },
@@ -97,15 +101,23 @@ describe('openAiEmbedder', () => {
     ]);
   });
 
+  test('is what the OpenAI provider embeds with, and sends the key as a bearer token', async () => {
+    const fake = answering(200, { data: [{ embedding: [1] }] });
+    const built = openai.embedder?.(key, fake.send);
+    expect(built?.model).toBe('text-embedding-3-small');
+    expect(await built?.embed('hello', signal)).toMatchObject({ ok: true });
+    expect(new Headers(fake.seen[0]?.headers).get('authorization')).toBe(`Bearer ${key}`);
+  });
+
   test.each(failures)('maps status $status to $code', async ({ status, body, code, retry }) => {
-    const result = await openAiEmbedder(key, answering(status, body).send).embed('hello', signal);
+    const result = await embedder(key, answering(status, body).send).embed('hello', signal);
     expect(result).toMatchObject({ ok: false, error: { code, retry, provider: 'openai' } });
     expect(JSON.stringify(result).includes(key)).toBe(false);
   });
 
   test('maps a request that never got an answer to a temporary outage', async () => {
     const refused: Send = () => Promise.reject(new TypeError('fetch failed'));
-    expect(await openAiEmbedder(key, refused).embed('hello', signal)).toMatchObject({
+    expect(await embedder(key, refused).embed('hello', signal)).toMatchObject({
       ok: false,
       error: {
         code: 'error_embedding_unavailable',
