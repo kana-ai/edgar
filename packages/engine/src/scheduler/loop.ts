@@ -196,7 +196,7 @@ async function claimLoop(
       });
       active.add(holder);
     }
-    rotation.after = claimed.ok ? (runs.at(-1)?.projectId ?? null) : rotation.after;
+    rotation.after = runs.at(-1)?.projectId ?? rotation.after;
     if (runs.length === 0 || active.size >= options.slots) await waker.next(options.signal);
   }
   await Promise.all(active);

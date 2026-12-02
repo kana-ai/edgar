@@ -10,6 +10,7 @@ import {
   type Channel,
   type ChannelEvent,
   type ChatActor,
+  type LiveQuestions,
   type ProviderError,
   type Result,
 } from '@edgar/core';
@@ -314,6 +315,9 @@ describe('mayAsk', () => {
   });
 });
 
+/** What the listener tells a channel of its questions. */
+const live: LiveQuestions = async () => ok(new Map());
+
 /**
  * Builds what the listener is cared for with: its log lines, its state, the outages it reported and the pauses it took; a pause aborts the signal once the listener has paused the given number of times.
  * @param controller Stops the listener.
@@ -331,6 +335,7 @@ function care(controller: AbortController, pauses: number) {
       lines.push(line);
     }),
     state,
+    live,
     unwell: async (code) => {
       unwell.push(code);
     },
@@ -354,14 +359,16 @@ describe('hearReplies', () => {
     expect(state.stopped).toBe(false);
   });
 
-  test('listens until the signal aborts, handing each event to the handler', async () => {
+  test('listens until the signal aborts, handing each event to the handler and the channel what tells it which questions still wait', async () => {
     const controller = new AbortController();
     const seen: string[] = [];
+    const asked: (LiveQuestions | undefined)[] = [];
     const stopped: boolean[] = [];
     const { cared, unwell, waited } = care(controller, 1);
     const channel: Channel = {
       service: 'Slack',
-      listen: async (handler, signal) => {
+      listen: async (handler, signal, _connected, given) => {
+        asked.push(given);
         const ended = new Promise<Result<void, ProviderError>>((resolve) => {
           signal.addEventListener('abort', () => {
             resolve(ok(undefined));
@@ -377,6 +384,7 @@ describe('hearReplies', () => {
     controller.abort();
     await hearing;
     expect([seen, stopped, unwell, waited]).toEqual([['accepted'], [false], [], []]);
+    expect(asked).toEqual([live]);
   });
 
   test('listens again after a stop, waiting longer each time, and reports the outage once', async () => {

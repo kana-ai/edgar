@@ -1,4 +1,4 @@
-import { skillName } from '@edgar/core';
+import { findingAuthor, incidentAuthor, skillName } from '@edgar/core';
 import { z } from 'zod';
 import { MountId, ProjectName, VariableName, WorkspaceName, WorkspaceTitle } from './names';
 
@@ -279,7 +279,7 @@ const ModesSection = z.record(
       /^[a-z][a-z0-9_]{0,39}$/,
       'use a built-in mode name: interactive, feeder_team, feeder_outside, reviewer, bouncer or investigate',
     ),
-  z.array(z.string().min(1).max(40), 'list the tools of a mode, such as ["fs.read"]').max(16),
+  z.array(z.string().min(1).max(113), 'list the tools of a mode, such as ["fs.read"]').max(64),
 );
 
 /** The root `edgar.toml` of a workspace. Unknown keys are refused; `[workflows."<name>"]` sets a workflow's knobs for every project, and `[modes]` the tools each run mode allows. */
@@ -355,6 +355,9 @@ const FeederBatch = z.strictObject({
     .default(15),
 });
 
+/** The starts of the author ids only a machine writes, which `trust = "team"` covers. */
+const machineStarts: ReadonlySet<string> = new Set([incidentAuthor, findingAuthor]);
+
 const feeder = z
   .strictObject({
     mount: MountId.refine(
@@ -375,6 +378,23 @@ const feeder = z
         'use authors, or team for a log feeder whose incidents come from your own services',
       )
       .default('authors'),
+    team_authors: z
+      .array(
+        z
+          .string()
+          .max(64, 'keep an author start to 64 characters')
+          .regex(
+            /^[a-z][a-z0-9-]*:$/,
+            'name the start of an author id with its colon, such as user:',
+          )
+          .refine(
+            (start) => !machineStarts.has(start),
+            'a machine writes these items; set trust = "team" instead',
+          ),
+      )
+      .min(1, 'name at least one author start, or leave team_authors out')
+      .max(5, 'name at most 5 author starts')
+      .optional(),
     mentions: z
       .array(z.string().min(1).max(100, 'keep a mention to 100 characters'))
       .min(1, 'name at least one handle or word, or leave mentions out for @edgar')

@@ -1,6 +1,7 @@
-import { fromPromise, fromThrowing, problem, type Problem, type Result } from '@edgar/core';
+import { fromPromise, problem, type Problem, type Result } from '@edgar/core';
 import type { ClearedBy, ToolDecided } from '../port/types';
 import { errors } from '../error';
+import type { Desk } from './desk';
 import { lexShell, type Redirect } from './lexer';
 import {
   decide,
@@ -10,14 +11,7 @@ import {
   type ParsedCall,
   type PermissionPolicy,
 } from './policy';
-import {
-  GuardRequest,
-  decodeLine,
-  denied,
-  encodeLine,
-  requestLimit,
-  type GuardAnswer,
-} from './protocol';
+import { denied, type GuardAnswer, type GuardRequest } from './protocol';
 
 /** The tools whose `command` input is a shell line, read by the lexer. */
 export const shellTools: ReadonlySet<string> = new Set([
@@ -48,7 +42,7 @@ export interface DeclaredChecks {
   readonly commands: readonly DeclaredCheck[];
 }
 
-/** How a session's guard decides and where its decisions go; `checks` are shell lines it allows without the policy or the asker. */
+/** How a session's guard decides and where its decisions go; `checks` are shell lines it allows without the policy or the asker, and `desk` runs the calls the session asks the host to run. */
 export interface GuardOptions {
   readonly socket: string;
   readonly policy: PermissionPolicy;
@@ -56,11 +50,7 @@ export interface GuardOptions {
   readonly record: (event: ToolDecided, reason: string) => void;
   readonly askTimeoutMilliseconds: number;
   readonly checks?: DeclaredChecks;
-}
-
-/** A listening guard; disposing it stops listening. */
-export interface GuardServer extends AsyncDisposable {
-  readonly socket: string;
+  readonly desk?: Desk;
 }
 
 /**
@@ -249,77 +239,4 @@ export async function judge(options: GuardOptions, request: GuardRequest): Promi
     answer.reason,
   );
   return answer;
-}
-
-/** The decisions a guard already made, by call id, with the input each was made for. */
-type Decided = Map<string, { readonly input: string; readonly answer: Promise<GuardAnswer> }>;
-
-/**
- * Answers one request line; a call id asked again with the same input gets the same answer, judged and recorded once, and with another input is denied; a malformed line is denied and, having no call id, not recorded.
- * @param options The guard's options.
- * @param decided The decisions so far.
- * @param line The request line.
- * @returns The answer line.
- */
-async function answerLine(options: GuardOptions, decided: Decided, line: string): Promise<string> {
-  const request = decodeLine(GuardRequest, line);
-  if (!request.ok) return encodeLine(denied('the request is malformed'));
-  const input = JSON.stringify(request.value.input);
-  const earlier = decided.get(request.value.callId);
-  if (earlier !== undefined)
-    return encodeLine(
-      earlier.input === input
-        ? await earlier.answer
-        : denied('this call id was already decided for another input'),
-    );
-  const answer = judge(options, request.value);
-  decided.set(request.value.callId, { input, answer });
-  return encodeLine(await answer);
-}
-
-/**
- * Starts a session's guard on a unix socket: one request line per connection, one answer line back; a guard bug answers deny, then crashes the process.
- * @param options The guard's options.
- * @returns The listening guard, or why the socket could not be opened.
- */
-export function startGuard(options: GuardOptions): Result<GuardServer, string> {
-  const decided: Decided = new Map();
-  const listening = fromThrowing(
-    () =>
-      Bun.listen<{ buffer: string }>({
-        unix: options.socket,
-        socket: {
-          open: (socket) => {
-            socket.data = { buffer: '' };
-          },
-          data: (socket, chunk) => {
-            socket.data.buffer += chunk.toString();
-            const end = socket.data.buffer.indexOf('\n');
-            if (end === -1 && socket.data.buffer.length <= requestLimit) return;
-            const line = end === -1 ? '' : socket.data.buffer.slice(0, end);
-            socket.data.buffer = '';
-            answerLine(options, decided, line).then(
-              (answer) => socket.end(answer),
-              (thrown: unknown) => {
-                socket.end(encodeLine(denied('the guard failed')));
-                throw thrown;
-              },
-            );
-          },
-        },
-      }),
-    (thrown) => (thrown instanceof Error ? thrown.message : String(thrown)),
-  );
-  if (!listening.ok) return listening;
-  const server = listening.value;
-  return {
-    ok: true,
-    value: {
-      socket: options.socket,
-      [Symbol.asyncDispose]: () => {
-        server.stop(true);
-        return Promise.resolve();
-      },
-    },
-  };
 }

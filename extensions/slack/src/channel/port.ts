@@ -8,6 +8,7 @@ import {
   type ChannelOutcome,
   type ChatActor,
   type Connector,
+  type LiveQuestions,
   type ProviderError,
   type Result,
   type Secret,
@@ -17,8 +18,16 @@ import { slack } from '../client/api';
 import { notSent } from '../client/mapping';
 import { errors } from '../error';
 import { accounts, type Accounts } from '../notifier/people';
-import { changeAsks, readAsks } from './asks';
-import { eventTypeOf, firstSight, pressed, said, type Envelope, type Heard } from './events';
+import { changeAsks, isClosed, readAsks, standingOf, type OpenAsk } from './asks';
+import {
+  eventTypeOf,
+  firstSight,
+  pressed,
+  replyOf,
+  said,
+  type Envelope,
+  type Heard,
+} from './events';
 import { replied, reply } from './reply';
 import { remind, type ReminderContext } from './remind';
 import { backoff, connection, socketUrl } from './socket';
@@ -100,16 +109,56 @@ function actors(
   };
 }
 
-/** The pieces one listen shares: its context, accounts, actor lookup and Edgar's own user id. */
+/** The pieces one listen shares: its context, actor lookup, Edgar's own user id, the handler, the host's lookup of how questions stand, and the asks each message was judged on. */
 interface Listening {
   readonly context: ChannelContext;
   readonly actorOf: (user: string, signal: AbortSignal) => Promise<ChatActor>;
   readonly self: string;
   readonly handler: (event: ChannelEvent) => Promise<ChannelOutcome>;
+  readonly live: LiveQuestions | undefined;
+  readonly judged: Map<string, readonly OpenAsk[]>;
 }
 
 /**
- * Hands one envelope to the handler as an event, then closes the ask it answered when the handler accepted it; each envelope is logged by its type and event type, and each event by its kind and outcome, never by its text.
+ * Reads the open asks of a thread: those kept, without the questions the host says are closed; a host that cannot tell leaves them all.
+ * @param listening What this listen shares.
+ * @param thread The thread.
+ * @returns The asks, none when the state is unreadable.
+ */
+async function openAsks(listening: Listening, thread: string): Promise<readonly OpenAsk[]> {
+  const { context, live } = listening;
+  const read = await readAsks(context.state);
+  if (!read.ok) {
+    context.log.warn('slack asks unreadable', { code: read.error.code });
+    return [];
+  }
+  const asks = read.value.asks.filter((ask) => ask.thread === thread);
+  const standing = await standingOf(asks, live);
+  if (!standing.ok) {
+    context.log.warn('slack questions unreadable', { code: standing.error.code });
+    return asks;
+  }
+  return asks.filter((ask) => !isClosed(ask, standing.value));
+}
+
+/**
+ * Reads the open asks a message may answer, once per message for the last 1000: both events of a mention are judged on the same asks, so within one worker one of them is heard, never neither and never both.
+ * @param listening What this listen shares.
+ * @param payload The events API payload.
+ * @returns The asks, none for a message outside a thread.
+ */
+async function answerable(listening: Listening, payload: unknown): Promise<readonly OpenAsk[]> {
+  const { judged } = listening;
+  const message = replyOf(payload);
+  if (message === undefined) return [];
+  const asks = judged.get(message.id) ?? (await openAsks(listening, message.thread));
+  if (judged.size >= 1000) judged.delete(judged.keys().next().value ?? '');
+  judged.set(message.id, asks);
+  return asks;
+}
+
+/**
+ * Hands one envelope to the handler as an event, then closes the approval it decided when the handler accepted it; each envelope is logged by its type and event type, and each event by its kind and outcome, never by its text.
  * @param listening What this listen shares.
  * @param envelope The envelope, already acknowledged.
  * @param signal Cancels the lookups.
@@ -124,9 +173,8 @@ async function handle(
   let heard: Heard | undefined =
     envelope.type === 'interactive' ? pressed(envelope.payload) : undefined;
   if (envelope.type === 'events_api') {
-    const read = await readAsks(context.state);
-    if (!read.ok) context.log.warn('slack asks unreadable', { code: read.error.code });
-    heard = said(envelope.payload, listening.self, read.ok ? read.value.asks : []);
+    const asks = await answerable(listening, envelope.payload);
+    heard = said(envelope.payload, listening.self, asks);
   }
   const event = eventTypeOf(envelope.payload);
   context.log.info('slack envelope', {
@@ -139,7 +187,7 @@ async function handle(
 }
 
 /**
- * Finishes a heard event with its actor, hands it to the handler, and closes the ask an accepted answer or decision settles; a close that fails is only logged, since the update the run then posts in the thread closes the ask again.
+ * Finishes a heard event with its actor, hands it to the handler, and closes the approval an accepted decision settles; a close that fails is only logged, since the update the run then posts in the thread closes it again. A question stays kept after an accepted answer, since its wait may refuse the words; a host with no lookup of how questions stand has it closed here, as nothing else would.
  * @param listening What this listen shares.
  * @param heard What the person did.
  * @param signal Cancels the lookups.
@@ -150,11 +198,12 @@ async function deliverHeard(
   heard: Heard,
   signal: AbortSignal,
 ): Promise<void> {
-  const { context, handler } = listening;
+  const { context, handler, live } = listening;
   const event = heard.event(await listening.actorOf(heard.user, signal));
   const outcome = await handler(event);
   context.log.info('slack event handled', { kind: event.kind, outcome });
   if (outcome === 'refused' || event.kind === 'message') return;
+  if (event.kind === 'answer' && live !== undefined) return;
   const id = event.kind === 'answer' ? event.questionId : `${event.approvalId}:${event.version}`;
   const closed = await changeAsks(context.state, (asks) =>
     asks.filter((ask) => ask.thread !== event.thread || ask.id !== id),
@@ -218,6 +267,7 @@ async function stayConnected(
  * @param people The mount's accounts.
  * @param clock The clock.
  * @param signal Stops it.
+ * @param live The host's lookup of how questions stand, if it has one.
  * @returns Nothing.
  */
 async function keepReminding(
@@ -225,10 +275,11 @@ async function keepReminding(
   people: Accounts,
   clock: Clock,
   signal: AbortSignal,
+  live: LiveQuestions | undefined,
 ): Promise<void> {
   while (!signal.aborted) {
     const checked = await fromPromise(
-      () => remind(context, people, clock.now(), signal),
+      () => remind(context, people, clock.now(), signal, live),
       () => problem(errors, 'error_slack_reminders_unchecked'),
     );
     if (!checked.ok) context.log.error('slack reminders not checked', { code: checked.error.code });
@@ -247,9 +298,10 @@ export function slackChannel(context: ChannelContext, clock: Clock = systemClock
   const people = accounts(context);
   const actorOf = actors(context);
   const fresh = firstSight();
+  const judged = new Map<string, readonly OpenAsk[]>();
   return {
     service: 'Slack',
-    listen: async (handler, signal, connected = () => undefined) => {
+    listen: async (handler, signal, connected = () => undefined, live) => {
       const token = context.environment.SLACK_APP_TOKEN;
       const operation = 'apps.connections.open';
       if (token === undefined) {
@@ -260,14 +312,21 @@ export function slackChannel(context: ChannelContext, clock: Clock = systemClock
       if (!own.ok) return own;
       const inner = new AbortController();
       const stop = AbortSignal.any([signal, inner.signal]);
-      const listening: Listening = { context, actorOf, self: own.value.userId, handler };
+      const listening: Listening = {
+        context,
+        actorOf,
+        self: own.value.userId,
+        handler,
+        live,
+        judged,
+      };
       let chain = Promise.resolve();
       const deliver = (envelope: Envelope): void => {
         if (!fresh(envelope))
           return context.log.info('slack envelope repeated', { type: envelope.type });
         chain = chain.then(() => handle(listening, envelope, stop));
       };
-      const reminding = keepReminding(context, people, clock, stop);
+      const reminding = keepReminding(context, people, clock, stop, live);
       const result = await stayConnected(context, token, deliver, clock, stop, connected);
       inner.abort();
       await Promise.all([chain, reminding]);
