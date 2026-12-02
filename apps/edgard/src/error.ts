@@ -180,6 +180,11 @@ export const errors = {
     description: 'Question #{question} is no longer waiting for an answer.',
     fix: 'Read the run again; someone may have answered, or the run moved on.',
   },
+  error_question_superseded: {
+    kind: 'conflict',
+    description: 'Question #{question} is closed: the run now waits on a newer question.',
+    fix: 'Answer the latest question of the run.',
+  },
   error_step_not_found: {
     kind: 'not_found',
     description: 'Run #{run} has no step #{step}.',

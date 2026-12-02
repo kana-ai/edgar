@@ -11,30 +11,42 @@ import { act, type ActionDependencies } from './actions';
 import { budgetAnswer, budgetQuestion } from './budget';
 import { openQuestion } from './runs';
 
+/** The question an answer goes to, and the signal the run waits on. */
+interface Asking {
+  readonly questionId: string;
+  readonly signal: string;
+}
+
 /**
- * Checks, under the run's lock, that the question is still open: the run waits on a person and the question's step is not finished.
+ * Finds, under the run's lock, the question an answer goes to: the one it names while that is open, else the question the run asks again at the same wait, since a button of an earlier message answers the same wait.
  * @param open The transaction.
  * @param questionId The question, the id of the step that asks it.
- * @returns The signal name the answer goes to, or error_question_closed.
+ * @returns The open question and its signal, error_question_superseded while the run waits on a person at another wait, or error_question_closed.
  */
 async function openSignal(
   open: DatabaseTransaction,
   questionId: string,
-): Promise<Result<string, Problem>> {
+): Promise<Result<Asking, Problem>> {
   const row = await open
     .selectFrom('steps')
     .innerJoin('runs', 'runs.id', 'steps.run_id')
-    .select(['steps.status', 'runs.status as run_status', 'runs.waiting_on', 'runs.wait_signal'])
+    .select(['steps.run_id', 'steps.name', 'runs.status', 'runs.waiting_on', 'runs.wait_signal'])
     .where('steps.id', '=', questionId)
     .executeTakeFirst();
-  const asking =
-    row !== undefined &&
-    row.run_status === 'waiting' &&
-    row.waiting_on === 'person' &&
-    (row.status === 'waiting' || row.status === 'running');
-  return asking && row.wait_signal !== null
-    ? ok(row.wait_signal)
-    : err(problem(errors, 'error_question_closed', { question: questionId }));
+  const signal = row?.status === 'waiting' && row.waiting_on === 'person' ? row.wait_signal : null;
+  if (row === undefined || signal === null)
+    return err(problem(errors, 'error_question_closed', { question: questionId }));
+  const current = await open
+    .selectFrom('steps')
+    .select('id')
+    .where('run_id', '=', row.run_id)
+    .where('name', '=', row.name)
+    .where('status', 'in', ['waiting', 'running'])
+    .orderBy('iteration', 'desc')
+    .executeTakeFirst();
+  return current === undefined
+    ? err(problem(errors, 'error_question_superseded', { question: questionId }))
+    : ok({ questionId: current.id, signal });
 }
 
 /** The answer each person wait reads, by workflow and wait step; a wait missing here takes any option its question offers, or text. */
@@ -142,7 +154,7 @@ function answeredBy(access: AccessSection, email: string): { readonly by?: strin
 }
 
 /**
- * Builds the answer handler. A question is the step a run waits on a person at, so its id is that step's id; the answer is a signal on the run's wait signal, kept once per question, carrying `{answer: optionId}`, `{text}` or both, with `by`, the forge account the person's grant links, when it links one, or for a budget question the decision to continue with more money or stop; an option the question does not offer, or an answer the waiting step cannot read, is refused before anything is kept. A question of a hidden run is not found.
+ * Builds the answer handler. A question is the step a run waits on a person at, so its id is that step's id; the answer is a signal on the run's wait signal, kept once per question, carrying `{answer: optionId}`, `{text}` or both, with `by`, the forge account the person's grant links, when it links one, or for a budget question the decision to continue with more money or stop; an option the question does not offer, or an answer the waiting step cannot read, is refused before anything is kept. A question the run asks again at the same wait takes the answers of its earlier messages, and a question of a hidden run is not found.
  * @param dependencies The database, release and `[access]`.
  * @returns The handler.
  */
@@ -168,21 +180,22 @@ export function createQuestionsAnswer(
       { runId: id },
       'question.answer',
       async (open) => {
-        const name = await openSignal(open, questionId);
-        if (!name.ok) return name;
+        const asking = await openSignal(open, questionId);
+        if (!asking.ok) return asking;
+        const current = asking.value.questionId;
         const question = await openQuestion(open, id);
         if (!question.ok) return question;
-        const asked = question.value?.questionId === questionId ? question.value : undefined;
-        const readable = readableAnswer(questionId, asked, schema, input.optionId, payload);
+        const asked = question.value?.questionId === current ? question.value : undefined;
+        const readable = readableAnswer(current, asked, schema, input.optionId, payload);
         if (!readable.ok) return readable;
-        const signal = await signalOf(open, id, name.value, input.optionId, {
+        const signal = await signalOf(open, id, asking.value.signal, input.optionId, {
           payload,
-          dedupeKey: `question:${questionId}`,
+          dedupeKey: `question:${current}`,
         });
         if (!signal.ok) return signal;
         const sent = await sendSignal(open, {
           runId: id,
-          name: name.value,
+          name: asking.value.signal,
           ...signal.value,
           sender: { kind: 'member', id: context.scope.key },
           release: dependencies.release,
