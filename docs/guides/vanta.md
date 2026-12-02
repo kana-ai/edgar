@@ -22,6 +22,8 @@ The `vanta` extension turns failing Vanta tests into work items, and fills one s
 
 ### Routing to projects
 
+A failing test's remediation deadline sets how soon its card wants work: `OVERDUE` is urgent, `DUE_SOON` is high, and any other status leaves it normal.
+
 A test that fails on vulnerabilities becomes one item per project its assets are in, with the id `<test>:<project>` and the label `svc:<project>`. Each holds that project's resources, and those with no known asset. A project comes from the asset's name through `assets`, or else from its last path segment without a tag or digest. An item is archived when the test no longer fails in its project.
 
 Any other test stays one item, labelled `svc:<project>` for every failing resource read, mapped through `assets` or else by its last path segment without a tag, digest or number. It is also labelled `default:<project>` when `defaultProject` is set. So several projects can share one mount through [`[routing]`](../reference/configuration.md#routing). A test whose resources were not read gets only the `default:` label.

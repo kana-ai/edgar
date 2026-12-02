@@ -6,6 +6,7 @@ The `aikido` extension turns open Aikido security issues into work items, and fi
 
 - Each issue group, as Aikido groups them, is one work item, or one per project when its places name several. Code, dependency, cloud and container findings are all included.
 - The item carries the worst severity of the group, its type, and every place Aikido found it: repository, image or cloud, file and line, package, installed and fixed versions, and CVE.
+- The worst severity sets how soon the card wants work: `critical` is urgent, `high` is high, `medium` is normal and `low` is low. A severity Aikido adds later leaves the card normal.
 - When a group is no longer open, because it was fixed, ignored or snoozed, its work item is archived.
 - It only reads, unless you let a person's word close a finding in Aikido. See [Close a finding on a person's word](#close-a-finding-on-a-persons-word).
 

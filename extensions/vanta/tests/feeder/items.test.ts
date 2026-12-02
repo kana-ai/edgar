@@ -7,6 +7,7 @@ import {
   type FeedItem,
   type Logger,
   type ProviderError,
+  type Priority,
 } from '@edgar/core';
 import { z } from 'zod';
 import { refusedWrite } from '../../src/client/mapping';
@@ -218,6 +219,16 @@ describe('a test that fails on vulnerabilities', () => {
     expect(items[1]?.body).toContain('images/web');
     expect(items[1]?.body).toContain('zlib');
     expect(ids).toEqual([`${testId}:api`, `${testId}:web`]);
+  });
+
+  test.each<readonly [string, Priority | undefined]>([
+    ['OVERDUE', 'urgent'],
+    ['DUE_SOON', 'high'],
+    ['NEEDS_WORK', undefined],
+  ])('gives a test whose remediation is %s the card priority %s', async (status, priority) => {
+    const remediationStatusInfo = { status, soonestRemediateByDate: null, itemCount: 3 };
+    const { items } = await poll({ tests: [vantaTest({ remediationStatusInfo })], ...images });
+    expect(items.map((item) => item.priority)).toEqual([priority, priority]);
   });
 
   test('says that more resources fail it, in each project, and names no findings then', async () => {
