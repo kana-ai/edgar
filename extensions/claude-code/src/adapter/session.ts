@@ -33,6 +33,13 @@ const claudeCodeCapabilities = { resume: true, preToolHook: true, osSandboxOnly:
 /** How long the hook may run: longer than the guard's 120 s wait for a reviewer or a person. */
 const hookTimeoutSeconds = 150;
 
+/** One hook command, as Claude Code's settings write it. */
+interface HookCommand {
+  readonly type: 'command';
+  readonly command: string;
+  readonly timeout: number;
+}
+
 /**
  * Quotes one word for the hook's shell command line.
  * @param word The word.
@@ -53,7 +60,7 @@ export function shellToolOf(spec: SessionSpec): string {
 }
 
 /**
- * Builds the argv of one turn: permission mode default, only the session's tools exist and none is pre-allowed, no user, project or local settings or MCP, so a repository's own hooks, settings and CLAUDE.md never load, the guard as the PreToolUse hook, which blocks the call when it fails or times out, the prefix appended to Claude Code's own system prompt rather than replacing it, and `--effort` only when the agent sets one.
+ * Builds the argv of one turn: permission mode default, only the session's tools exist and none is pre-allowed, no user, project or local settings or MCP, so a repository's own hooks, settings and CLAUDE.md never load, the guard as the PreToolUse hook, which blocks the call when it fails or times out, a PermissionRequest hook for a session with a checkout that answers Claude Code's question about an edit of a file it protects, which nobody else answers in a session, the prefix appended to Claude Code's own system prompt rather than replacing it, and `--effort` only when the agent sets one.
  * @param options The runtime options.
  * @param spec The session.
  * @param first Whether this is the session's first turn.
@@ -66,18 +73,24 @@ export function claudeCodeArgv(
   first: boolean,
   message: string,
 ): readonly string[] {
-  const hook = [...options.guardCommand(spec.guardSocket), '--shell', shellToolOf(spec)]
-    .map(quoted)
-    .join(' ');
+  const guard = [...options.guardCommand(spec.guardSocket), '--shell', shellToolOf(spec)];
+  const hook = (command: readonly string[]): HookCommand => ({
+    type: 'command',
+    command: command.map(quoted).join(' '),
+    timeout: hookTimeoutSeconds,
+  });
+  const permission =
+    spec.slot === null
+      ? {}
+      : {
+          PermissionRequest: [
+            { matcher: 'Edit|MultiEdit|Write', hooks: [hook([...guard, '--checkout', spec.slot])] },
+          ],
+        };
   const settings = {
     hooks: {
-      PreToolUse: [
-        {
-          matcher: '*',
-          onFailure: 'block',
-          hooks: [{ type: 'command', command: hook, timeout: hookTimeoutSeconds }],
-        },
-      ],
+      PreToolUse: [{ matcher: '*', onFailure: 'block', hooks: [hook(guard)] }],
+      ...permission,
     },
   };
   return [
