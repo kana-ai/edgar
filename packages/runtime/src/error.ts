@@ -176,6 +176,11 @@ export const errors = {
     description: 'The model request is #{bytes} bytes, over the proxy limit of #{limit} bytes.',
     fix: 'Send a smaller request: compact the conversation or attach fewer or smaller images.',
   },
+  error_proxy_upstream_refused: {
+    kind: 'rejected',
+    description: 'The model provider answered a session call with status #{status}: #{reason}.',
+    fix: 'Read the reason; a client that retries the call without what was refused needs no action.',
+  },
   error_price_missing: {
     kind: 'not_found',
     description: 'No price for #{model} is in force at #{at}.',

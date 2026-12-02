@@ -1,5 +1,6 @@
 import { describeThrown, fromPromise, problem, type Problem } from '@edgar/core';
 import { errors } from '../error';
+import { vendorExcerpt } from '../port/failure';
 import type { Usage } from '../port/types';
 import type { Authorized, CredentialStore } from './credentials';
 import { checkBody } from './request';
@@ -36,6 +37,7 @@ export interface ProxyOptions {
   readonly priced: (model: string) => boolean;
   readonly record: (session: ProxySession, requestKey: string, usage: Usage) => Promise<void>;
   readonly lost: (requestKey: string, reason: string) => void;
+  /** Told of each request the proxy refuses, and of each one its provider answers with an error. */
   readonly refused?: (session: ProxySession, refusal: Problem) => void;
   readonly bodyLimit: number;
 }
@@ -180,6 +182,27 @@ function senderOf(options: ProxyOptions, admitted: Admitted): Authorized {
 }
 
 /**
+ * Reads an error answer whole and tells of it with a short redacted excerpt, since it carries no usage that would say why the call was lost; any other answer passes as it is.
+ * @param options The proxy options.
+ * @param session The session that made the call.
+ * @param response The provider's answer.
+ * @returns The answer to relay, with the same status, headers and body; an error body that cannot be read is relayed empty.
+ */
+async function toldIfRefused(
+  options: ProxyOptions,
+  session: ProxySession,
+  response: Response,
+): Promise<Response> {
+  if (response.status < 400) return response;
+  const read = await fromPromise(() => response.text(), describeThrown);
+  const text = read.ok ? read.value : '';
+  const status = String(response.status);
+  const reason = vendorExcerpt(text) ?? 'no reason given';
+  options.refused?.(session, problem(errors, 'error_proxy_upstream_refused', { status, reason }));
+  return new Response(text, { status: response.status, headers: response.headers });
+}
+
+/**
  * Forwards one admitted request with the real credential of the exact upstream host, refusing redirects, and records its usage however the body ends.
  * @param options The proxy options.
  * @param admitted The request.
@@ -195,14 +218,15 @@ async function forward(
   const requestKey = crypto.randomUUID();
   const store = options.credentialsOf?.(session) ?? options.credentials;
   const sent = await store.use(route.host, senderOf(options, admitted), requestKey, model);
-  const response =
+  const answer =
     sent.ok && (sent.value.status < 300 || sent.value.status >= 400) ? sent.value : undefined;
-  if (response === undefined) {
+  if (answer === undefined) {
     release();
     return sent.ok
       ? refusal(502, 'redirect_refused', 'the upstream answered with a redirect')
       : refusal(502, 'upstream_unreachable', sent.error.message);
   }
+  const response = await toldIfRefused(options, session, answer);
   const meter = usageMeter(route.usage, options.bodyLimit);
   const finish = (whole: boolean): void => {
     release();
