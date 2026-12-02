@@ -271,7 +271,7 @@ async function answer(
       payload,
       sender: { kind: 'member', id: 'member-1' },
       release,
-      ...(answeredBy === undefined ? {} : { answeredBy }),
+      ...(answeredBy === undefined ? {} : { answeredBy, answer: payload.decision }),
     }),
   );
   if (!sent.ok) throw new Error('the answer was refused', { cause: sent.error });
@@ -735,9 +735,9 @@ describe('the agent step', () => {
   });
 
   test.each([
-    [{ decision: 'continue', addMicroUsd: 500_000 }, 1],
-    [{ decision: 'stop' }, 1],
-    [{ decision: 'unreadable' }, 0],
+    [{ decision: 'continue', addMicroUsd: 500_000 }, ['answered']],
+    [{ decision: 'stop' }, ['answered', 'ended']],
+    [{ decision: 'unreadable' }, []],
   ] as const)(
     'a budget answer of %j is told to the thread only once it is taken',
     async (payload, told) => {
@@ -751,7 +751,19 @@ describe('the agent step', () => {
       const again = await answer(fence, payload, email);
       expect(await answersTold(database, fence.runId)).toEqual([]);
       await execute(again, step, stopped().port);
-      expect(await answersTold(database, fence.runId)).toHaveLength(told);
+      const updates = await database
+        .selectFrom('outbox')
+        .select(sql<string | null>`payload->'update'->>'kind'`.as('kind'))
+        .where('run_id', '=', fence.runId)
+        .where('subscriber', '=', 'notifier')
+        .where('dedupe_key', '<>', `${fence.runId}:question`)
+        .orderBy('id')
+        .execute();
+      expect(updates.map((row) => row.kind).filter((kind) => kind !== null)).toEqual([...told]);
+      const by = { name: 'Jane Doe', email };
+      expect((await answersTold(database, fence.runId)).map((row) => row.payload)).toMatchObject(
+        told.length === 0 ? [] : [{ update: { kind: 'answered', by, answer: payload.decision } }],
+      );
     },
   );
 

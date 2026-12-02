@@ -71,6 +71,22 @@ function execution(fence: Fence): Execution {
 }
 
 /**
+ * A wait on a person that takes any text.
+ * @returns The step definition.
+ */
+function approval() {
+  return defineWaitStep({
+    name: 'approve',
+    stage: 0,
+    kind: 'wait',
+    on: 'person',
+    timeoutSeconds: null,
+    input: z.string(),
+    output: z.string(),
+  });
+}
+
+/**
  * Creates a step row for a held run and reads it back as the executor does.
  * @param fence The holder's fence.
  * @param definition The step definition.
@@ -754,9 +770,8 @@ describe('executeStep', () => {
       { status: 'refused', consumed_by: null },
       { status: 'consumed', consumed_by: row.id },
     ]);
-    expect(await answersTold(database(), fence.runId)).toEqual([
+    expect(await answersTold(database(), fence.runId)).toMatchObject([
       {
-        dedupe_key: `${fence.runId}:answered:question:blocked`,
         payload: {
           kind: 'question_update',
           question: `${fence.runId}:question`,
@@ -764,6 +779,73 @@ describe('executeStep', () => {
         },
       },
     ]);
+  });
+
+  test('tells an answer once when it was clicked twice, also after the release before told a refused answer of the same question', async () => {
+    const fence = await runningRun(database());
+    await seedCardThread(database(), fence.runId);
+    await database()
+      .insertInto('outbox')
+      .values({
+        subscriber: 'notifier',
+        run_id: fence.runId,
+        dedupe_key: `${fence.runId}:answered:question:1`,
+        payload: jsonb({ kind: 'question_update' }),
+        max_attempts: 5,
+      })
+      .execute();
+    const email = await seedAnswerer(database());
+    const click = () =>
+      transaction(database(), (open) =>
+        sendSignal(open, {
+          runId: fence.runId,
+          name: 'approve',
+          dedupeKey: 'question:1',
+          payload: 'yes',
+          sender: { kind: 'member', id: 'someone' },
+          release,
+          answeredBy: email,
+        }),
+      );
+    await click();
+    expect(await click()).toMatchObject({ ok: true, value: { repeated: true } });
+    const approve = approval();
+    await executeStep(execution(fence), approve, await stepOf(fence, approve));
+    expect((await answersTold(database(), fence.runId)).map((row) => row.payload)).toEqual([
+      { kind: 'question_update' },
+      {
+        kind: 'question_update',
+        question: `${fence.runId}:question`,
+        update: { kind: 'answered', by: { name: 'Jane Doe', email } },
+      },
+    ]);
+  });
+
+  test('tells nobody when the wait lost its fence, and keeps the answer for the next holder', async () => {
+    const fence = await runningRun(database());
+    await seedCardThread(database(), fence.runId);
+    const email = await seedAnswerer(database());
+    await transaction(database(), (open) =>
+      sendSignal(open, {
+        runId: fence.runId,
+        name: 'approve',
+        dedupeKey: 'question:1',
+        payload: 'yes',
+        sender: { kind: 'member', id: 'someone' },
+        release,
+        answeredBy: email,
+      }),
+    );
+    const approve = approval();
+    const row = await stepOf(fence, approve);
+    const forged = { ...fence, token: newLeaseToken() };
+    const refused = await executeStep(execution(forged), approve, row);
+    expect(refused).toMatchObject({ ok: false, error: { code: 'error_run_moved' } });
+    expect(await answersTold(database(), fence.runId)).toEqual([]);
+    expect(await executeStep(execution(fence), approve, row)).toEqual(
+      ok({ step: 'succeeded', run: 'running' }),
+    );
+    expect(await answersTold(database(), fence.runId)).toHaveLength(1);
   });
 
   test.each([
@@ -794,15 +876,7 @@ describe('executeStep', () => {
         ...(who === 'unnamed' ? {} : { answeredBy: email, answer: words }),
       }),
     );
-    const approve = defineWaitStep({
-      name: 'approve',
-      stage: 0,
-      kind: 'wait',
-      on: 'person',
-      timeoutSeconds: null,
-      input: z.string(),
-      output: z.string(),
-    });
+    const approve = approval();
     const taken = await executeStep(execution(fence), approve, await stepOf(fence, approve));
     const quote = `Option A, because ${'it fits '.repeat(35).trim()}…`;
     const update = { kind: 'answered', by: { name: 'Jane Doe', email }, answer: quote };

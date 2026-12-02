@@ -129,7 +129,7 @@ async function wake(
 }
 
 /** Who sent an answer, by email, and the words the thread quotes, as a kept signal holds them. */
-const Answered = z.strictObject({ email: z.string(), answer: z.string().exactOptional() });
+const KeptAnswer = z.strictObject({ email: z.string(), answer: z.string().exactOptional() });
 
 /**
  * Reads who a signal's answer is from, to keep with it.
@@ -162,13 +162,12 @@ function quoteOf(text: string | undefined): string | undefined {
 export interface ConsumedSignal {
   readonly signalId: string;
   readonly payload: JsonValue;
-  readonly dedupeKey: string;
   /** Who sent the answer, as it was kept, or null when no person is named. */
   readonly answered: JsonValue | null;
 }
 
 /**
- * Queues who answered, with their words, to the run's latest thread, once per answer, when a wait takes it and the email belongs to an active member; nobody else is named.
+ * Queues who answered, with their words, to the run's latest thread, once per kept signal, so a refused answer to the same question never silences it, when a wait takes it and the email belongs to an active member; nobody else is named.
  * @param transaction The holder's transaction, in which the wait takes the answer.
  * @param run The run.
  * @param signal The taken signal.
@@ -179,7 +178,7 @@ export async function tellAnswered(
   run: RunId,
   signal: ConsumedSignal,
 ): Promise<void> {
-  const kept = Answered.safeParse(signal.answered);
+  const kept = KeptAnswer.safeParse(signal.answered);
   if (!kept.success) return;
   const { email, answer } = kept.data;
   const member = await transaction
@@ -189,7 +188,7 @@ export async function tellAnswered(
     .where('archived_at', 'is', null)
     .executeTakeFirst();
   if (member === undefined) return;
-  await followThread(transaction, run, `${run}:answered:${signal.dedupeKey}`, {
+  await followThread(transaction, run, `${run}:answered:${signal.signalId}`, {
     kind: 'answered',
     by: { name: member.display_name, email: member.email },
     ...(answer === undefined ? {} : { answer }),
@@ -256,6 +255,6 @@ export async function consumeSignal(
         .limit(1)
         .forUpdate(),
     )
-    .returning(['id as signalId', 'payload', 'dedupe_key as dedupeKey', 'answered'])
+    .returning(['id as signalId', 'payload', 'answered'])
     .executeTakeFirst();
 }
