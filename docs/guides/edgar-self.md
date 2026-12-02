@@ -4,7 +4,7 @@ The `edgar-self` extension turns EDGAR's own failed runs into incidents, so EDGA
 
 ## What it does
 
-- A run counts when it failed and its failure kind is `internal`: a bug in EDGAR or in an extension, such as an answer EDGAR cannot read or a status no mapping table knows. Expected failures, such as a refused token or a service that did not answer, never count.
+- A run counts when it failed and its failure kind is `internal`: a bug in EDGAR or in an extension, such as an answer EDGAR cannot read or a status no mapping table knows. A run that failed because a step could not read the input EDGAR stored for it (`error_step_input_invalid`) counts too. Expected failures, such as a refused token or a service that did not answer, never count.
 - It writes one line per failed run: the workflow and its last failed step, such as `card.to-pr/verify`, then the error code and the message. The message is fenced as untrusted, since it can quote a vendor's answer.
 - Lines with the same workflow, step and code are one incident while they keep coming within 60 minutes. The incident counts them.
 - An incident closes once 60 minutes pass with no new occurrence.
