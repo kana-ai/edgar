@@ -1,0 +1,3 @@
+### Changed
+
+- A question, a card only a person can resolve, and how a run ended now go to one place. A person who started the run, linked their chat account and did not turn that notice off gets it as a direct message, with the answer buttons and later updates in its thread. Before, the direct message had no buttons, and the same text was also posted in the `questions` channel. The channel still gets it when nobody asked for the run, when that person cannot be reached in chat, or when Slack refuses the direct message for good. A notifier that can hold such a thread sets the new optional `holds` on its `personal` sender and reads the new optional `to` of a delivery. See [Slack](docs/guides/slack.md#direct-messages-for-one-person).

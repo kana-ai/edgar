@@ -52,7 +52,7 @@ export function deliveryOf(
     if (message.subscriber.startsWith(extraNotifiers))
       return deliverNotice(database, extras.get(message.subscriber), message, signal, page);
     if (personOf(message.subscriber) !== undefined)
-      return deliverPersonal(database, senders, message, signal, page);
+      return deliverPersonal(database, senders, message, signal, page, first?.[1]);
     return builtInDelivery(message);
   };
 }

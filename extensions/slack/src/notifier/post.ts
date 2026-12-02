@@ -16,7 +16,7 @@ import { announcement } from '../format/announce';
 import { askBlocks, askText } from '../format/ask';
 import { questionText, updateText } from '../format/question';
 import { mentions, type Accounts, type SlackAccess } from './people';
-import { channelPattern, placeOf, threadOf, type Channels, type SlackNotice } from './thread';
+import { conversationPattern, placeOf, threadOf, type Channels, type SlackNotice } from './thread';
 
 /** What posting needs: the token, the fetcher and the mount's channels. */
 export interface SlackContext extends SlackAccess {
@@ -31,7 +31,7 @@ const operation = 'chat.postMessage';
 const askPeopleLimit = 20;
 
 const Posted = z.object({
-  channel: z.string().regex(channelPattern),
+  channel: z.string().regex(conversationPattern),
   ts: z.string().regex(/^[0-9]{10}\.[0-9]{6}$/),
 });
 
@@ -135,7 +135,7 @@ export async function post(
   signal: AbortSignal,
 ): Promise<Result<{ readonly thread: string }, ProviderError>> {
   if (delivery.notice.kind === 'health') return ok({ thread: delivery.operationId });
-  const place = placeOf(delivery.notice, context.options, operation);
+  const place = placeOf(delivery.notice, context.options, operation, delivery.to?.chatUser);
   if (!place.ok) return place;
   const written = await textOf(delivery.notice, people, signal);
   if (!written.ok) return written;

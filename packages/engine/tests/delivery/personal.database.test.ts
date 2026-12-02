@@ -11,8 +11,8 @@ import {
 import { transaction } from '@edgar/database';
 import { freshDatabase, runStatement } from '@edgar/database/harness';
 import { sql } from 'kysely';
+import { choicesOf } from '../../src/delivery/people';
 import {
-  choicesOf,
   deliverPersonal,
   enqueuePersonal,
   personalSubscriber,

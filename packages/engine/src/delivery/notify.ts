@@ -9,6 +9,7 @@ import {
   type NoticeContext,
   type NoticeDelivery,
   type NoticePerson,
+  type NoticeRecipient,
   type Notifier,
   type QuestionUpdate,
   type Result,
@@ -23,6 +24,7 @@ import { errors } from '../error';
 import { filedNotice } from '../feeds/mirror';
 import { enqueue, type OutboxMessage, type OutboxSent } from './outbox';
 import { outward } from './owe';
+import { askerOf } from './people';
 
 /** The outbox subscriber that posts notices for people through the first notifier mount, whose threads carry a question's updates. */
 export const notifierSubscriber = 'notifier';
@@ -562,7 +564,36 @@ export async function deliveryFrom(
 }
 
 /**
- * Delivers one notice once: with no notifier it is skipped; a held update is never posted, as the ask after it says it, and settles in its question's thread; a first notifier's row is first copied to every other notifier mount, on each attempt, so its failure never stops theirs; a retried row first asks the notifier whether its operation id was already posted, so a crash between the post and the settle never posts twice.
+ * Finds the one person the first notifier posts a notice to instead of its channel: the person who started the run, when the notifier can hold their thread; an ask in a thread goes there.
+ * @param database The typed database.
+ * @param notifier The notifier of the row's mount.
+ * @param message The claimed outbox message.
+ * @param notice The notice.
+ * @returns The person, undefined for the channel, or the database failure.
+ */
+async function postedTo(
+  database: Database,
+  notifier: Notifier,
+  message: OutboxMessage,
+  notice: Notice,
+): Promise<Result<NoticeRecipient | undefined, CallFailure>> {
+  const threaded = notice.kind === 'ask' && notice.thread !== undefined;
+  if (message.subscriber !== notifierSubscriber || threaded || !postsToPeople(notifier))
+    return ok(undefined);
+  return askerOf(database, message.runId, notice.kind);
+}
+
+/**
+ * Says whether a notifier can post a notice to one person in chat and follow it in that thread.
+ * @param notifier The notifier, if one is mounted.
+ * @returns True when it can.
+ */
+export function postsToPeople(notifier: Notifier | undefined): boolean {
+  return notifier?.personal?.channel === 'chat' && notifier.personal.holds !== undefined;
+}
+
+/**
+ * Delivers one notice once: with no notifier it is skipped; a held update is never posted, as the ask after it says it, and settles in its question's thread; a first notifier's row is first copied to every other notifier mount, on each attempt, so its failure never stops theirs; a retried row first asks the notifier whether its operation id was already posted, so a crash between the post and the settle never posts twice; a question, a decline or an ending of a run goes to the person who started it when they hear it in chat, and to the notifier's channel when they cannot be reached there.
  * @param database The typed database.
  * @param notifier The notifier extension of the row's mount, or undefined when none is mounted.
  * @param message The claimed outbox message, whose id is the operation id.
@@ -586,15 +617,23 @@ export async function deliverNotice(
   if (!copied.ok) return copied;
   const built = await deliveryFrom(database, message, queued.data, runPage);
   if (!built.ok) return built;
-  const delivery = built.value;
-  const { notice } = delivery;
+  const { notice } = built.value;
   const held = queued.data.kind === 'question_update' && queued.data.held === true;
   if (held && notice.kind === 'question_update') return ok({ thread: notice.thread });
+  const to = await postedTo(database, notifier, message, notice);
+  if (!to.ok) return to;
+  const delivery = to.value === undefined ? built.value : { ...built.value, to: to.value };
   if (message.attempts > 1) {
     const found = await notifier.find(delivery, signal);
     if (!found.ok) return found;
     if (found.value !== 'absent') return ok({ thread: found.value.thread });
   }
-  const posted = await notifier.post(delivery, signal);
+  const sent = await notifier.post(delivery, signal);
+  const unreachable =
+    to.value !== undefined &&
+    !sent.ok &&
+    sent.error.retry === 'permanent' &&
+    sent.error.progress === 'refused';
+  const posted = unreachable ? await notifier.post(built.value, signal) : sent;
   return posted.ok ? ok({ thread: posted.value.thread }) : posted;
 }
