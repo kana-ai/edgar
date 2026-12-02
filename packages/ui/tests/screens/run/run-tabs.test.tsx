@@ -75,6 +75,22 @@ describe('RunTabs', () => {
     expect(reloads).toEqual(['reload']);
   });
 
+  test('the Screenshots tab says why there is no image, and shows the images in order under what was written', () => {
+    const note = 'There is no picture of web: with this change, its build failed.';
+    const ended = { ...RUN, status: { state: 'succeeded' as const } };
+    const noted = { ...ended, screenshotNotes: [note, note] };
+    const { unmount } = render(<RunTabs {...props({ tab: 'screenshots', run: noted })} />);
+    expect(screen.getAllByText(note)).toHaveLength(1);
+    expect(screen.queryByText('No screenshots.')).toBeNull();
+    expect(screen.queryByRole('list', { name: 'Images' })).toBeNull();
+    unmount();
+    const images = ['Before: /', 'After: /'].map((name, index) => ({ name, src: `/pub/${index}` }));
+    render(<RunTabs {...props({ tab: 'screenshots', run: { ...ended, screenshots: images } })} />);
+    const items = within(screen.getByRole('list', { name: 'Images' })).getAllByRole('listitem');
+    expect(items.map((item) => item.textContent)).toEqual(['Before: /', 'After: /']);
+    expect(screen.queryByRole('list', { name: 'Notes' })).toBeNull();
+  });
+
   test('the file list pages 10 files at a time with the same pager as every list', () => {
     render(<RunTabs {...props({ tab: 'changes' })} />);
     const list = screen.getByRole('list', { name: 'Changed files' });

@@ -6,7 +6,7 @@ const LINK =
   'inline-flex h-8 items-center gap-1.5 rounded-control px-2.5 text-body font-medium text-ink no-underline outline-none hover-fine:hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus';
 
 /**
- * An image sent with a message: a fixed 240 by 150 thumbnail, so the thread never jumps as it loads, that opens the whole image; Escape closes it.
+ * An image sent with a message: a fixed 240 by 150 thumbnail, so the thread never jumps as it loads, with an edge over it that shows around an image of the surface's own colour, that opens the whole image; Escape closes it.
  * @param props The image.
  * @returns The thumbnail and its viewer.
  */
@@ -14,7 +14,7 @@ export const Attachment = ({ image }: { image: Image }) => (
   <Dialog.Root>
     <Dialog.Trigger
       aria-label={`Open ${image.alt}`}
-      className="relative block h-[150px] w-60 shrink-0 cursor-zoom-in overflow-hidden rounded-[12px] border-0 bg-canvas p-0 inset-ring-[0.5px] inset-ring-faint outline-none focus-visible:ring-2 focus-visible:ring-focus"
+      className="relative block h-[150px] w-60 shrink-0 cursor-zoom-in overflow-hidden rounded-[12px] border-0 bg-canvas p-0 outline-none after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:inset-ring after:inset-ring-faint focus-visible:ring-2 focus-visible:ring-focus"
     >
       <img src={image.src} alt={image.alt} className="block size-full object-cover" />
       {image.progress < 1 ? (

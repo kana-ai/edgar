@@ -75,20 +75,38 @@ const Loaded = ({ run, tab, onReload, children }: LoadedProps) => {
   );
 };
 
+type ScreenshotsPanelProps = {
+  images: NonNullable<RunPage['screenshots']>;
+  notes: NonNullable<RunPage['screenshotNotes']>;
+};
+
 /**
- * The images a run kept, each a thumbnail that opens the whole image, with its file name under it.
- * @param props The images.
- * @returns The list.
+ * What was written beside the images a run kept, then the images, each a thumbnail that opens the whole image, with its words under it.
+ * @param props The images and the lines.
+ * @returns The lines and the list.
  */
-const ScreenshotsPanel = ({ images }: { images: NonNullable<RunPage['screenshots']> }) => (
-  <ul className="m-0 flex list-none flex-wrap gap-4 px-2.5 py-2">
-    {images.map((image) => (
-      <li key={image.src} className="flex flex-col gap-1.5">
-        <Attachment image={{ src: image.src, alt: image.name, progress: 1 }} />
-        <span className="text-body text-muted">{image.name}</span>
-      </li>
-    ))}
-  </ul>
+const ScreenshotsPanel = ({ images, notes }: ScreenshotsPanelProps) => (
+  <>
+    {notes.length > 0 && (
+      <ul aria-label="Notes" className="m-0 flex list-none flex-col gap-1 px-2.5 py-2">
+        {[...new Set(notes)].map((note) => (
+          <li key={note} className="text-body text-muted">
+            {note}
+          </li>
+        ))}
+      </ul>
+    )}
+    {images.length > 0 && (
+      <ul aria-label="Images" className="m-0 flex list-none flex-wrap gap-4 px-2.5 py-2">
+        {images.map((image) => (
+          <li key={image.src} className="flex w-60 flex-col gap-1.5">
+            <Attachment image={{ src: image.src, alt: image.name, progress: 1 }} />
+            <span className="text-body text-muted wrap-anywhere">{image.name}</span>
+          </li>
+        ))}
+      </ul>
+    )}
+  </>
 );
 
 /** The later pages of a transcript, read in the background after the first. */
@@ -243,10 +261,10 @@ export const RunTabs = ({
     </TabPanel>
     <TabPanel value="screenshots" className="min-h-0 flex-1 overflow-y-auto">
       <Loaded run={run} tab="screenshots" onReload={onReload}>
-        {run.screenshots === undefined ? (
+        {run.screenshots === undefined && run.screenshotNotes === undefined ? (
           <Quiet>{emptyLine(run, 'No screenshots yet.', 'No screenshots.')}</Quiet>
         ) : (
-          <ScreenshotsPanel images={run.screenshots} />
+          <ScreenshotsPanel images={run.screenshots ?? []} notes={run.screenshotNotes ?? []} />
         )}
       </Loaded>
     </TabPanel>

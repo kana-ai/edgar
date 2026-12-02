@@ -315,7 +315,12 @@ describe('pageOf', () => {
     expect(page.counts.screenshots).toBe('1');
     const none = pageOf({ ...parts, screenshots: Screenshots.parse({ images: [] }) }, 'UTC');
     expect(none.screenshots).toBeUndefined();
+    expect(none.screenshotNotes).toBeUndefined();
     expect(none.counts.screenshots).toBeUndefined();
+    const noted = Screenshots.parse({ images: [], notes: ['Its build failed.'] });
+    expect(pageOf({ ...parts, screenshots: noted }, 'UTC').screenshotNotes).toEqual([
+      'Its build failed.',
+    ]);
   });
 
   test('parts that did not load, or are empty, leave their tabs out', () => {

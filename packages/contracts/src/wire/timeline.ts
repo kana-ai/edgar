@@ -133,11 +133,12 @@ export const Checks = z.strictObject({
   listed: z.boolean().optional(),
 });
 
-/** The images a run kept as evidence, such as screenshots of its stack, in path order: each by its file name and the public name `/pub/` serves it under. */
+/** The images a run kept as evidence, such as screenshots, in the order the providers showed them: each by the words it was shown with, or its file name, and the public name `/pub/` serves it under; `notes` are the lines the providers wrote beside them, such as why there is no image. */
 export const Screenshots = z.strictObject({
   images: z
     .array(z.strictObject({ name: z.string().min(1).max(255), publicName: EvidenceImageName }))
     .max(200),
+  notes: z.array(z.string().max(1000)).max(100).default([]),
 });
 
 /** The files a run changed, with lines added and removed; `truncated` says the server cut the list at its limit. */
