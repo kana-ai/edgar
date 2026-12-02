@@ -48,7 +48,7 @@ const program: SandboxProgram = {
 const stuck: EvidenceProvider = { collect: () => new Promise(() => undefined) };
 
 /**
- * Asks providers for the evidence of a vetted change.
+ * Asks providers for the evidence of a vetted change that has none.
  * @param providers The providers, by mount id.
  * @param seconds How long they may take together.
  * @param signal Stops the step.
@@ -66,7 +66,6 @@ async function evidenceOf(
   const state = world();
   const flow = cardToPr(ports(state));
   if (!flow.ok) throw new Error(flow.error.code);
-  state.evidence.set('first', plain);
   await drive(flow.value, state, team);
   const vetted = Vetted.parse(state.stored.get('evidence'));
   const answer = await collected(
@@ -96,6 +95,23 @@ async function evidenceOf(
 }
 
 describe('collected', () => {
+  test('a change that has its evidence asks no provider again', async () => {
+    const state = world();
+    const flow = cardToPr(ports(state));
+    if (!flow.ok) throw new Error(flow.error.code);
+    state.evidence.set('plain', plain);
+    await drive(flow.value, state, team);
+    const vetted = Vetted.parse(state.stored.get('evidence'));
+    const asked = ports(state);
+    const answer = await collected(
+      { ...asked, evidence: new Map([['again', stuck]]) },
+      { runId: run, step: 'evidence' },
+      vetted,
+      new AbortController().signal,
+    );
+    expect(answer.ok ? answer.value.evidence : undefined).toEqual([shown]);
+  });
+
   test('a provider that throws, at once or later, leaves its code, and the next one still shows', async () => {
     const evidence = await evidenceOf({
       now: {

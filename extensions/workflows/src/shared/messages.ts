@@ -9,7 +9,18 @@ import type { QueuedNotice } from '@edgar/engine';
 import { z } from 'zod';
 import type { Plan } from '../card/plan';
 import type { QuestionOption } from './ports';
-import type { RunInput } from './state';
+import type { EvidenceEntry, RunInput } from './state';
+
+/**
+ * Adds sentences to a question, just before where to answer.
+ * @param prompt The question.
+ * @param said The sentences.
+ * @returns The question with the sentences.
+ */
+function added(prompt: string, said: string): string {
+  const at = prompt.lastIndexOf(answerWhere);
+  return at === -1 ? `${prompt} ${said}` : `${prompt.slice(0, at)}${said} ${prompt.slice(at)}`;
+}
 
 /**
  * Adds Edgar's recommended answer to a question, just before where to answer.
@@ -18,9 +29,7 @@ import type { RunInput } from './state';
  * @returns The question with the recommendation.
  */
 export function recommended(prompt: string, label: string): string {
-  const said = `I recommend: ${label}.`;
-  const at = prompt.lastIndexOf(answerWhere);
-  return at === -1 ? `${prompt} ${said}` : `${prompt.slice(0, at)}${said} ${prompt.slice(at)}`;
+  return added(prompt, `I recommend: ${label}.`);
 }
 
 /** A question a person is asked: the full text the card and the web app show, and the one sentence a chat channel shows instead. */
@@ -481,6 +490,37 @@ export function holdQuestion(riskReason: string, question?: string): Asking {
     prompt: `${opening}. ${sentence(clip(riskReason, 160))}${asked} ${choice} ${answerWhere}`,
     brief: question === undefined ? risk : ownBrief(question, risk),
   };
+}
+
+/**
+ * Says how many files show the change.
+ * @param count How many.
+ * @returns The words.
+ */
+export function filesText(count: number): string {
+  if (count === 0) return 'no file';
+  return count === 1 ? '1 file that shows the change' : `${count} files that show the change`;
+}
+
+/**
+ * Adds to a question what the run collected that a person should look at, and what it could not collect.
+ * @param asking The question.
+ * @param evidence What the evidence providers gave.
+ * @returns The question.
+ */
+export function withEvidence(asking: Asking, evidence: readonly EvidenceEntry[] = []): Asking {
+  const count = evidence.reduce(
+    (files, entry) => files + ('files' in entry ? entry.files.length : 0),
+    0,
+  );
+  const missing = evidence.flatMap((entry) => ('failure' in entry ? [entry.mount] : []));
+  const said = [
+    ...(count === 0 ? [] : [`The run's page has ${filesText(count)}.`]),
+    ...(missing.length === 0
+      ? []
+      : [`The evidence from ${clip(missing.join(', '), 200)} could not be collected.`]),
+  ];
+  return said.length === 0 ? asking : { ...asking, prompt: added(asking.prompt, said.join(' ')) };
 }
 
 /**

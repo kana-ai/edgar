@@ -2,7 +2,13 @@ import { ok, problem, type CallFailure, type Result } from '@edgar/core';
 import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
-import { approvalQuestion, holdQuestion, stoppedText } from '../shared/messages';
+import {
+  approvalQuestion,
+  holdQuestion,
+  stoppedText,
+  withEvidence,
+  type Asking,
+} from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { touchedProtected } from './push';
 import { HoldOption, Reviewed, Vetted, Vetting, type Halt, type HoldAnswer } from '../shared/state';
@@ -69,10 +75,11 @@ export async function cleared(
     touched.length === 0
       ? vetting.riskReason
       : problem(errors, 'error_protected_path', { paths: touched.join(', ') }).message;
+  const shown = (asking: Asking): Asking => withEvidence(asking, next.evidence);
   const advice =
     vetting.verdict === 'hold'
-      ? advised(holdQuestion(reason, vetting.question), vetting.recommendation)
-      : advised(touched.length === 0 ? approvalQuestion : holdQuestion(reason), 'ship');
+      ? advised(shown(holdQuestion(reason, vetting.question)), vetting.recommendation)
+      : advised(shown(touched.length === 0 ? approvalQuestion : holdQuestion(reason)), 'ship');
   const options = optionsOf(HoldOption.options);
   return ask(ports, context, next, { waitStep: 'hold', options, ...advice });
 }

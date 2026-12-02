@@ -17,7 +17,7 @@ import type { StepContext } from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '../error';
 import type { CardPorts } from '../shared/ports';
-import type { EvidenceEntry, Vetted } from '../shared/state';
+import type { EvidenceEntry, Reviewed } from '../shared/state';
 import { collectSeconds } from './catalog';
 
 /** Why a provider's evidence is missing. */
@@ -111,23 +111,23 @@ async function entryOf(
 }
 
 /**
- * Asks every mounted evidence provider what it shows about the change, after the checks passed and before the branch: each one's files go to the run's folder and its section to the pull request body. A provider that fails, throws, takes longer than its time, answers outside the contract, or whose files cannot be kept leaves a one-line note instead, and never stops the pull request. Each provider may take an even share of the time left, so one cannot use up the time of those after it.
+ * Asks every mounted evidence provider what it shows about the change, after the checks passed and the review ended, before the verifier reads it: each one's files go to the run's folder and its section to the pull request body. A provider that fails, throws, takes longer than its time, answers outside the contract, or whose files cannot be kept leaves a one-line note instead, and never stops the pull request. Each provider may take an even share of the time left, so one cannot use up the time of those after it.
  * shortcut: the providers run one after another within the step's one call and get no variables; a provider that needs the slot's variables, as the stack screenshots do, builds them itself.
  * @param ports The ports.
  * @param context The step's context.
- * @param state The vetted state.
+ * @param state The reviewed or vetted state; one that already has its evidence is left as it is.
  * @param signal Stops the providers.
  * @param seconds How long the providers may take together.
- * @returns The state with each provider's entry, or the state as it was when no provider is mounted.
+ * @returns The state with each provider's entry, or the state as it was when no provider is mounted or the evidence is there.
  */
-export async function collected(
+export async function collected<State extends z.infer<typeof Reviewed>>(
   ports: Pick<CardPorts, 'evidence' | 'keep' | 'missed' | 'sandbox'>,
   context: StepContext,
-  state: z.infer<typeof Vetted>,
+  state: State,
   signal: AbortSignal,
   seconds: number = collectSeconds,
-): Promise<Result<z.infer<typeof Vetted>, CallFailure>> {
-  if (ports.evidence.size === 0) return ok(state);
+): Promise<Result<State, CallFailure>> {
+  if (ports.evidence.size === 0 || state.evidence !== undefined) return ok(state);
   const changedPaths = state.rounds.at(-1)?.changedPaths ?? state.plan.paths;
   const request = {
     runId: context.runId,

@@ -422,8 +422,24 @@ export const Bounced = Findings.extend({
   risk: BouncerRisk.exactOptional(),
 });
 
-/** After a review round was recorded. */
-export const Reviewed = Verified.extend({ rounds: z.array(RoundFacts).min(1) });
+/** What one evidence provider gave the run, by its mount: the markdown section for the pull request body with the names of its files kept in the run's folder and the public name of each image among them, or the code of the failure that leaves only a note; an entry from before public names has none. */
+export const EvidenceEntry = z.union([
+  z.strictObject({
+    mount: z.string().min(1).max(64),
+    section: z.string().max(evidenceSectionLimit),
+    files: z.array(z.string().min(1).max(100)).max(20),
+    images: z.record(z.string().min(1).max(100), EvidenceImageName).exactOptional(),
+  }),
+  z.strictObject({ mount: z.string().min(1).max(64), failure: z.string().min(1).max(100) }),
+]);
+/** What one evidence provider gave the run. */
+export type EvidenceEntry = z.infer<typeof EvidenceEntry>;
+
+/** After a review round was recorded, with what the evidence providers gave once it was collected; a state from before that, or a workspace that mounts no provider, has none. */
+export const Reviewed = Verified.extend({
+  rounds: z.array(RoundFacts).min(1),
+  evidence: z.array(EvidenceEntry).max(32).exactOptional(),
+});
 
 /** The options of a change the verifier held. */
 export const HoldOption = z.enum(['ship', 'stop']);
@@ -441,24 +457,8 @@ export const Vetting = z.strictObject({
   recommendation: HoldOption.optional(),
 });
 
-/** What one evidence provider gave the run, by its mount: the markdown section for the pull request body with the names of its files kept in the run's folder and the public name of each image among them, or the code of the failure that leaves only a note; an entry from before public names has none. */
-export const EvidenceEntry = z.union([
-  z.strictObject({
-    mount: z.string().min(1).max(64),
-    section: z.string().max(evidenceSectionLimit),
-    files: z.array(z.string().min(1).max(100)).max(20),
-    images: z.record(z.string().min(1).max(100), EvidenceImageName).exactOptional(),
-  }),
-  z.strictObject({ mount: z.string().min(1).max(64), failure: z.string().min(1).max(100) }),
-]);
-/** What one evidence provider gave the run. */
-export type EvidenceEntry = z.infer<typeof EvidenceEntry>;
-
-/** After the verifier read the change, with what the evidence providers gave once it was collected; a state from before evidence, or a workspace that mounts no provider, has none. */
-export const Vetted = Reviewed.extend({
-  vetting: Vetting,
-  evidence: z.array(EvidenceEntry).max(32).exactOptional(),
-});
+/** After the verifier read the change. */
+export const Vetted = Reviewed.extend({ vetting: Vetting });
 
 /** After the run's branch was created at the base commit. */
 export const Branched = Vetted.extend({ branch: z.string().min(1) });

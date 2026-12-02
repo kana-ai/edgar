@@ -376,7 +376,7 @@ function reviewSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 5,
       kind: 'local',
       show: true,
-      jumps: ['vet', 'park'],
+      jumps: ['collect', 'park'],
       input: Reviewed,
       output: Reviewed,
       run: (context, state) => decided(ports, context, state),
@@ -417,12 +417,20 @@ function fixSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The verifier, after the checks passed and the review loop ended: ship goes on to the evidence the mounted providers collect, then the branch; hold parks on a person with no limit.
+ * The verifier, after the checks passed and the review loop ended: first the evidence the mounted providers collect, which the verifier and the person asked are told of; ship goes on to the branch, and hold parks on a person with no limit. The evidence step collects only for a run that was past the first when this release adopted it.
  * @param ports The ports.
  * @returns The steps.
  */
 function vetSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   return [
+    idempotent(
+      'collect',
+      6,
+      { input: Reviewed, output: Reviewed },
+      (state) => state.slot.path,
+      (context, state, signal) => collected(ports, context, state, signal),
+      evidenceSeconds,
+    ),
     ...gateSteps(ports, 'vet'),
     agentStep('vet', 6, cardAgents.verify, Reviewed, vetPrompt),
     carry(

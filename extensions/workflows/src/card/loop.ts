@@ -152,21 +152,18 @@ function stalled(
 }
 
 /**
- * Decides after a review round with nextRound: blocking findings go on to the fixer, clean jumps to the verifier's stage settings, and a stuck loop owes its question and parks on a person.
+ * Decides after a review round with nextRound: blocking findings go on to the fixer, clean jumps to the evidence, which the verifier's stage follows, and a stuck loop owes its question and parks on a person.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The reviewed state.
- * @returns The state for the fixer, or a jump to the branch or the park.
+ * @returns The state for the fixer, or a jump to the evidence or the park.
  */
 export async function decided(
   ports: CardPorts,
   context: LocalContext,
   state: z.infer<typeof Reviewed>,
 ): Promise<
-  Result<
-    z.infer<typeof Reviewed> | Jump<'stage-vet' | 'park', z.infer<typeof Reviewed>>,
-    CallFailure
-  >
+  Result<z.infer<typeof Reviewed> | Jump<'collect' | 'park', z.infer<typeof Reviewed>>, CallFailure>
 > {
   const { growthRatio, extraFiles } = state.project.knobs;
   const limits = {
@@ -177,7 +174,7 @@ export async function decided(
   };
   const next = nextRound(state.rounds, limits, state.plan.paths);
   if (next.continue) return ok(state);
-  if (next.stop.kind === 'clean') return ok(new Jump('stage-vet', state));
+  if (next.stop.kind === 'clean') return ok(new Jump('collect', state));
   const { question } = parkQuestion(next.stop, state.rounds.at(-1)?.upheld ?? []);
   const advice = advised(question, parkRecommendation(next.stop, state.rounds));
   const options = optionsOf(ParkOption.options);
