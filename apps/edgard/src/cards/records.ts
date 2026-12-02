@@ -31,6 +31,7 @@ import {
   cardStage,
   enqueueNotice,
   tellRequester,
+  tellRequesterEnded,
   enqueueQuestion,
   feedStatuses,
   filedCard,
@@ -551,6 +552,15 @@ export function notifyOf(): CardPorts['notify'] {
       dedupeKey: queued.dedupeKey,
     });
   };
+}
+
+/**
+ * Builds the port that tells the person who asked for a run, in the step's own transaction, that it stopped before its work was done and why.
+ * @returns The port.
+ */
+export function unfinishedOf(): CardPorts['unfinished'] {
+  return async (context, reason) =>
+    tellRequesterEnded(context.transaction, context.runId, 'unfinished', { text: reason });
 }
 
 /**

@@ -9,6 +9,7 @@ import {
   upstreamId,
   type FeedItem,
   type Placement,
+  type Priority,
 } from '@edgar/core';
 import { z } from 'zod';
 import type { Place } from './places';
@@ -141,8 +142,14 @@ interface Part {
   readonly version?: string | undefined;
 }
 
+/** How soon a test wants work from how close its remediation deadline is, in the engine's neutral words; any other status names none, so the card stays normal. */
+const urgency: ReadonlyMap<string, Priority> = new Map([
+  ['OVERDUE', 'urgent'],
+  ['DUE_SOON', 'high'],
+]);
+
 /**
- * Builds the work item of a Vanta test, or of one project's part of it: its id names it, its last flip versions it unless the part names a version, every text Vanta wrote is fenced as data, its failing resources become routing labels, and, when every one was read and is the item's own, its findings.
+ * Builds the work item of a Vanta test, or of one project's part of it: its id names it, its remediation deadline sets how soon it wants work, its last flip versions it unless the part names a version, every text Vanta wrote is fenced as data, its failing resources become routing labels, and, when every one was read, its findings.
  * @param test The test.
  * @param part What the item holds of it.
  * @returns The feed item.
@@ -150,9 +157,10 @@ interface Part {
 export function testItem(test: Test, part: Part): FeedItem {
   const { state, failing, project } = part;
   const remediation = test.remediationStatusInfo;
+  const priority =
+    remediation === null || remediation === undefined ? undefined : urgency.get(remediation.status);
   const due = remediation?.soonestRemediateByDate ?? 'none';
-  const shared = project !== undefined && failing?.entities.some((each) => !each.place) === true;
-  const findings = shared ? undefined : findingsOf(test, failing);
+  const findings = findingsOf(test, failing);
   const body = [
     state === 'open'
       ? 'A Vanta test is failing.'
@@ -176,6 +184,7 @@ export function testItem(test: Test, part: Part): FeedItem {
     url: `https://app.vanta.com/tests/${encodeURIComponent(test.id)}`,
     state,
     ...(findings === undefined ? {} : { findings }),
+    ...(priority === undefined ? {} : { priority }),
   };
 }
 
@@ -214,7 +223,7 @@ export interface OpenPart {
 }
 
 /**
- * Splits a failing test into the parts its items hold: one per project its resources are in, with that project's resources and those with no place; one, with no project, when no resource has a place.
+ * Splits a failing test into the parts its items hold: one per project its resources are in, with that project's resources only, and one more, with no project, for the resources with no place, so a resource Vanta cannot place is listed once and routes by its name instead of being copied into every project's item; one, with no project, when no resource has a place.
  * shortcut: a test splits by the names its assets label, so two aliases of one project, or an asset that names no project, make items of their own; map such assets in `assets`, until the feeder can see the workspace's projects.
  * @param test The test.
  * @param failing The resources failing it.
@@ -226,13 +235,11 @@ export function openParts(test: Test, failing: Failing, placement: Placement): r
     failing.entities.flatMap((entity) => projectIn(entity, placement) ?? []),
   );
   if (projects.size === 0 || test.id.includes(':')) return [{ failing }];
-  return [...projects].map((project) => ({
-    project,
-    failing: {
-      entities: failing.entities.filter(
-        (entity) => (projectIn(entity, placement) ?? project) === project,
-      ),
-      more: failing.more,
-    },
-  }));
+  const partOf = (project: string | undefined): Failing => ({
+    entities: failing.entities.filter((entity) => projectIn(entity, placement) === project),
+    more: failing.more,
+  });
+  const placed = [...projects].map((project) => ({ project, failing: partOf(project) }));
+  const unplaced = partOf(undefined);
+  return unplaced.entities.length === 0 ? placed : [...placed, { failing: unplaced }];
 }

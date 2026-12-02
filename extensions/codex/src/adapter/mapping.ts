@@ -27,6 +27,12 @@ const codexTable: readonly TextRow[] = [
     progress: 'refused',
   },
   {
+    pattern: /flagged as potentially violating our usage policy|"code":\s*"invalid_prompt"/i,
+    code: 'error_runtime_refused',
+    retry: 'permanent',
+    progress: 'refused',
+  },
+  {
     pattern: /context_length_exceeded|exceeds the context window/i,
     code: 'error_runtime_context_too_long',
     retry: 'permanent',

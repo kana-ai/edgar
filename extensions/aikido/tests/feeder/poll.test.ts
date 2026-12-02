@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { feedPosition, ok, err, type ProviderError } from '@edgar/core';
+import { feedPosition, ok, err, type ProviderError, type Priority } from '@edgar/core';
 import { aikidoFeeder, pageSize, type AikidoFeedContext } from '../../src/feeder/poll';
 import type { Session } from '../../src/client/token';
 import type { Answer } from '../../src/client/rest';
@@ -132,7 +132,9 @@ describe('aikidoFeeder', () => {
       labels: ['security', 'critical', 'open_source', 'svc:api'],
       url: 'https://app.aikido.dev/issues/24/detail',
       state: 'open',
+      priority: 'urgent',
     });
+    expect(unnamed?.priority).toBe('high');
     expect(first?.body).toContain('<<<data-');
     expect(first?.body).toContain(
       '- Acme/API package-lock.json lodash at 4.17.20 fixed in 4.17.21 CVE-2026-12345',
@@ -237,6 +239,18 @@ describe('aikidoFeeder', () => {
       ['24:api', 'open'],
     ]);
     expect(JSON.parse(result.value.next)).toEqual({ open: [], split: ['24:web', '24:api'] });
+  });
+
+  test.each<readonly [string, Priority | undefined]>([
+    ['critical', 'urgent'],
+    ['high', 'high'],
+    ['medium', 'normal'],
+    ['low', 'low'],
+    ['severe', undefined],
+  ])('gives a group of worst severity %s the card priority %s', async (severity, priority) => {
+    const { result } = await poll([[issue({ severity })]], null, { minSeverity: 'low' });
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.items[0]?.priority).toBe(priority);
   });
 
   test('is machine-written, so a feeder entry may trust its findings', () => {

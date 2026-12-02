@@ -12,6 +12,7 @@ import {
   type FeedPosition,
   type Feeder,
   type PollPage,
+  type Priority,
   type ProviderError,
   type Result,
 } from '@edgar/core';
@@ -100,6 +101,14 @@ function oneLine(text: string, most: number): string {
   return Array.from(text.replace(/\s+/g, ' ').trim()).slice(0, most).join('');
 }
 
+/** How soon an alert of each severity GitHub sends wants work, in the engine's neutral words; a severity it may add later names none, so the card stays normal. */
+const priorities: ReadonlyMap<string, Priority> = new Map([
+  ['critical', 'urgent'],
+  ['high', 'high'],
+  ['medium', 'normal'],
+  ['low', 'low'],
+]);
+
 /**
  * Maps one Dependabot alert to a feed item: its advisory text untrusted, the description fenced as data, its link built on github.com, a dismissed or fixed alert closed, and a svc: label with the repository's name, so a mount several projects share routes the alert to the project of that name or alias; every alert is a dependency to move, so one change may fix several, and its finding is its repository, advisory and manifest, which a newer alert for them shares.
  * @param repo The repository.
@@ -114,6 +123,7 @@ function alertItem(repo: string, alert: Alert): FeedItem {
     300,
   );
   const severity = oneLine(advisory.severity, 30);
+  const priority = priorities.get(severity.toLowerCase());
   const url = `https://github.com/${repo}/security/dependabot/${alert.number}`;
   const ids = [advisory.ghsa_id, advisory.cve_id ?? ''].filter((id) => id !== '').join(', ');
   const lines = [
@@ -138,6 +148,7 @@ function alertItem(repo: string, alert: Alert): FeedItem {
     findings: [`${repo}|${advisory.ghsa_id}|${alert.dependency.manifest_path}`],
     url,
     state: alert.state === 'open' ? 'open' : 'closed',
+    ...(priority === undefined ? {} : { priority }),
   };
 }
 

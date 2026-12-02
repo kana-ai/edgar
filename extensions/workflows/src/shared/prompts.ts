@@ -290,7 +290,7 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     ...recurrenceNote(state.input),
     'This card was assigned to Edgar, so Edgar works on it: "work" is the default, and no person is asked first. Decide "nothing" only when the card asks for no code change at all, and "person" when no code change can resolve it and a person must act instead, such as recording a justification or changing a setting outside the code. Say why, and for "person" say what the person must do. Decide "review" only when the card asks for nothing but a review of one existing pull request in a repository of this workspace, not for a change: Edgar then asks for that review on the pull request and ends the run. When the card asks for a review but names no pull request, only another card, decide "person" and ask in the reason for the pull request\'s link on the card.',
     voice,
-    'Reply with one JSON object: {"decision": "work" | "nothing" | "person" | "review", "reason": string, "facts": []}, for "person" also "ask": one sentence of at most 180 characters with what the person must do, written to them, which is all a chat channel shows of your answer, so name the thing to act on and never end it in "?"; and for "review" also "pull": {"repository": "owner/name", "number": number}, the pull request to review; a "review" without it counts as "person". When you decide "nothing" because the change is already made, list in "facts" each commit that made it, as {"kind": "commit", "repository": "owner/name", "sha": its full 40-character id}. Only commits can be checked here: Edgar checks that each is on the default branch, and works the card when one is not, or when a decline rests on any other fact, which it cannot check. A reply that cannot be read counts as "person".',
+    'Reply with one JSON object: {"decision": "work" | "nothing" | "person" | "review", "reason": string, "facts": []}, for "person" also "ask": one sentence of at most 180 characters with what the person must do, written to them, which is all a chat channel shows of your answer, so name the thing to act on and never end it in "?"; and for "review" also "pull": {"repository": "owner/name", "number": number}, the pull request to review; a "review" without it counts as "person". When you decide "nothing" because the change is already made, list in "facts" each commit that made it, as {"kind": "commit", "repository": "owner/name", "sha": its full 40-character id}. Only commits can be checked here: Edgar checks that each is on the default branch, and works the card when one is not, or when a decline rests on any other fact, which it cannot check. A scanner finding is declined only with such a commit: a "nothing" for a finding that cites none is worked, so read the code and decide "work", or "person" with the one act only a person can do. A reply that cannot be read counts as "person".',
     ...closeNote(state.input),
     ...moveNote(state),
     ...protectedNote(
@@ -355,11 +355,29 @@ function triageReason(state: z.infer<typeof Triaged>): string {
  */
 function decided(state: z.infer<typeof Triaged>): string[] {
   const { decisions = [] } = state;
-  if (decisions.length === 0) return [];
-  const said = decisions.map((entry) => `Question: ${entry.question}\nDecision: ${entry.answer}`);
+  const refused =
+    state.typedValueRefused === true
+      ? [
+          'Your last question offered an option that needs a person to type a value, such as a version, a tag or a name. Look that value up with the tools you have, or plan without it. Offer only options a person can pick as they stand.',
+        ]
+      : [];
+  const answered = decisions.filter((entry) => entry.by === undefined).length;
+  const limit =
+    state.askLimitReached === true
+      ? [
+          `A person already answered ${answered} of your questions in this run. Do not ask again: plan with the decisions you have and your own recommendation, or decline only when no code change is needed. Ask once more only for an act that only a person may do, such as spending money, granting access, changing production or accepting a risk.`,
+        ]
+      : [];
+  if (decisions.length === 0) return [...refused, ...limit];
+  const said = decisions.map(
+    (entry) =>
+      `Question: ${entry.question}\nDecision: ${entry.answer}${entry.by === 'edgar' ? ' (Edgar took its own recommendation; no person was asked)' : ''}`,
+  );
   return [
-    'You asked a person to decide before this plan, and they answered, oldest first. Plan with their decision. When they decided to change nothing, reply with a decline that says so.',
-    fence(untrusted(said.join('\n\n')), 'the person'),
+    ...refused,
+    ...limit,
+    'Your questions before this plan were decided, oldest first: by a person, or by Edgar taking your own recommendation when it needed nothing from a person. Plan with each decision. When a person decided to change nothing, reply with a decline that says so.',
+    fence(untrusted(said.join('\n\n')), 'the decisions'),
   ];
 }
 
@@ -388,7 +406,7 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
     'Plan the change. The title is imperative, at most 72 characters, with no type prefix. riskReason says in one sentence why the risk is what it is. Set breaking to true only when people who use the project must change what they do, and then say in migration what they change.',
     voice,
     'Reply with one JSON object: {"title": string, "type": "bug-fix" | "improvement" | "security-fix" | "performance-fix", "paths": [repository paths], "tests": [tests to add], "risk": "low" | "medium" | "high", "riskReason": string, "summary": string, "breaking": boolean, "migration"?: string}. If the card should get no code change after all, reply {"decline": string} with the reason instead.',
-    'When a person must decide before you can plan, such as a trade-off, a risk only a person may accept, or a choice between valid options, reply {"ask": string, "options": [{"id": string, "label": string}]} instead: the question in plain words, and 2 to 6 options, each id lowercase letters, digits and dashes, each label a short choice a person picks. Say which option you recommend in the question by its label, never by its place, such as "the first", since chat shows the question without the list. Do not say where or how to answer; Edgar says that. Use "decline" only when the card needs no code change at all, never to ask a question.',
+    'When a person must decide before you can plan, such as a trade-off, a risk only a person may accept, or a choice between valid options, reply {"ask": string, "options": [{"id": string, "label": string, "needs": "nothing" | "input" | "money" | "access" | "production" | "risk" | "irreversible"}], "recommended": string} instead: the question in plain words, 2 to 6 options, each id lowercase letters, digits and dashes, each label a short choice a person picks, and in recommended the id of the option you recommend. needs says what carrying an option out takes beyond your own work: "nothing" when Edgar can do it in this change with no further fact, "input" when a person must type, name or choose a value, or the one authority only a person holds: spending money, granting access, changing production, accepting a risk, or an act that cannot be undone. When the option you recommend needs "nothing", Edgar takes it without asking anyone and you plan with it, so ask only when a person\'s authority is truly needed. Avoid "input" options: look a value such as a version or a tag up with your tools, or plan without it. Say which option you recommend in the question by its label, never by its place, such as "the first", since chat shows the question without the list. Do not say where or how to answer; Edgar says that. Use "decline" only when the card needs no code change at all, never to ask a question.',
     ...neighbourLines(state),
     ...protectedNote(
       state,

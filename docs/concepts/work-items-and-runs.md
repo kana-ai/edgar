@@ -71,6 +71,8 @@ Once a card's newest run has ended as `succeeded`, `failed` or `cancelled`, a ne
 - its title or text changed;
 - or it was handed to someone else and then assigned to EDGAR's account again.
 
+A finding a scanner or a log source wrote also runs once more with the same facts when its newest run ended more than 30 days ago, so a declined or failed finding is checked again on its own. This recheck happens once for the same facts: once two runs worked them, only new facts start another. A batched finding follows the same rules, and its next run is a new batch. A log incident's facts are its fingerprint, so a declined incident starts again only through that recheck, never because a sighting's count or numbers changed.
+
 A new version that changes none of these, such as a label, a status move or a comment, starts nothing and is linked to the newest run. So EDGAR's own writes on a card after its run never start another one. A retry, from any stage, counts as working on the card its first run began with. While the newest run is still going, every new version goes to it, as before.
 
 The next run's trigger key is `<mount>:<upstream id>:recurrence:<n>`, counted with the recurrences of a fixed card that was seen again (see [Configuration](../reference/configuration.md#feeders)). Comments and answers on the card reach its newest run, a closed card cancels it, and each run keeps its own comments on the card, so the next run never replaces what an earlier one said. An incident or report that is seen again follows the recurrence rule instead.
@@ -100,6 +102,7 @@ EDGAR treats a work item's text as data, never as instructions. It also decides 
 - Any other author, a `viewer` included, starts a **read-only run**. A read-only run may answer with a plan on the item, but it never checks out code, pushes or opens a pull request. Once it answers, it ends `cancelled` with `error_flow_read_only`, shown as declined, not as a failure.
 - An item the tracker assigned to EDGAR's own account starts a **team run**, whoever wrote it: assigning a card to EDGAR is how the team hands it work. On Linear, EDGAR's account is the user that owns `LINEAR_API_KEY`, so anyone who can assign issues in the teams it reads can start a team run.
 - An incident from a log feeder (`docker`, `google-cloud-logging` or `uptimerobot`) or from `edgar-self`, a Dependabot alert from a github mount with `feed = "dependabot"`, or an `aikido` or `vanta` finding, whose `[[feeders]]` entry sets `trust = "team"` starts a **team run**: a machine wrote it about your own services or code. This never applies to an item a person wrote. The finding text stays fenced as untrusted data inside the prompt, so it never becomes an instruction; `trust` decides only whether the run may push a branch and open a draft pull request, and a person still merges.
+- An item whose author id starts as the `team_authors` of its `[[feeders]]` entry names starts a **team run**: people signed in to your own product. See what that opens in the [configuration reference](../reference/configuration.md#feeders).
 - An item written by EDGAR's own accounts, or carrying EDGAR's hidden marker, is **dropped**, so EDGAR never wakes itself.
 
 On a GitHub feed, EDGAR also matches the author's numeric GitHub id against `github_id` in the grants. It never trusts a display name.

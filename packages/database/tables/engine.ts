@@ -175,6 +175,7 @@ export interface SignalsTable {
   readonly dedupe_key: string;
   readonly payload: Json;
   readonly sent_by: string;
+  readonly answered: Json | null;
   readonly status: Generated<(typeof signalStatuses)[number]>;
   readonly consumed_by: string | null;
   readonly created_at: Generated<Date>;
