@@ -659,6 +659,30 @@ describe('agent tools', () => {
     ]);
   });
 
+  test('refuses a tool whose input has no JSON schema, as the worker starts', () => {
+    const twin = defineExtension({
+      ...vendor.definition,
+      name: 'twin',
+      environment: z.object({}),
+      tools: [
+        {
+          name: 'look',
+          description: 'Looks one thing up.',
+          reads: true,
+          input: z.strictObject({
+            left: z.string().meta({ id: 'side' }),
+            right: z.number().meta({ id: 'side' }),
+          }),
+          run: () => Promise.resolve(ok('found')),
+        },
+      ],
+    });
+    expect(sourcesOf([twin()], context, [])).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_capability_invalid' }],
+    });
+  });
+
   test('refuses the tools of a mount that cannot be built', () => {
     expect(sourcesOf([vendor()], context, [])).toMatchObject({
       ok: false,

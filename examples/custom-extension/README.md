@@ -3,7 +3,7 @@
 This example writes a small extension of your own and mounts it from a workspace. The extension reads a status page:
 
 - its **feeder** turns each incident into a work item;
-- its **tool**, `open_incidents`, lists the incidents that are not resolved yet. Agents cannot call extension tools yet; the tool is here to show the shape.
+- its **tool**, `open_incidents`, lists the incidents that are not resolved yet. An agent may call it once its `AGENT.md` and a mode name it.
 
 All the code is here, about 200 lines. It passes `edgar doctor` and type-checks against `@edgar/core`.
 

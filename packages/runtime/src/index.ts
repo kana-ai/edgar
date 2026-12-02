@@ -32,6 +32,7 @@ export {
   GuardAnswer,
   GuardRequest,
   denied,
+  type HostCall,
   type ListedTool,
   type ToolAnswer,
 } from './admission/protocol';

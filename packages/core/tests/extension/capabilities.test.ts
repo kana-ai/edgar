@@ -20,7 +20,7 @@ const board = defineExtension({
       name: 'find_card',
       description: 'Finds a card by number.',
       reads: true,
-      input: z.strictObject({ number: z.int().min(1) }),
+      input: z.strictObject({ number: z.int().min(1), list: z.string().default('open') }),
       run: async (input: { readonly number: number }, context, call) =>
         call.signal.aborted
           ? ok('stopped')
@@ -76,6 +76,14 @@ function mounted(id: string) {
 }
 
 describe('a mounted tool', () => {
+  test('has the JSON schema of its input, in which a field with a default may be left out', () => {
+    expect(mounted('board').tool.inputSchema).toMatchObject({
+      type: 'object',
+      properties: { number: { type: 'integer' }, list: { type: 'string' } },
+      required: ['number'],
+    });
+  });
+
   test('is namespaced by its mount and runs with its context and parsed input', async () => {
     const { tool } = mounted('board-two');
     expect(tool.name).toBe('board-two__find_card');

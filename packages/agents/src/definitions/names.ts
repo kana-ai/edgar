@@ -31,7 +31,7 @@ export type OwnTool = (typeof toolNames)[number];
 
 /** Parses the name of a tool a mount offers: the mount id, two underscores, and the tool's own name. */
 const MountedToolName = z.templateLiteral([
-  z.string().regex(/[a-z0-9]+(-[a-z0-9]+)*/),
+  z.string().regex(/[a-z0-9][a-z0-9-]{0,62}/),
   '__',
   z.string().regex(/[a-z][a-z0-9]*(_[a-z0-9]+)*/),
 ]);

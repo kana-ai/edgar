@@ -1101,6 +1101,25 @@ describe('[modes]', () => {
     });
   });
 
+  test('take as many tools as a mode of several mounts lists', () => {
+    const names = Array.from({ length: 64 }, (_, index) => `vendor__look_${index}`);
+    const list = names.map((name) => `"${name}"`).join(', ');
+    expect(
+      parseTomlFile('edgar.toml', `${workspace}[modes]\nfeeder_team = [${list}]\n`, WorkspaceFile),
+    ).toMatchObject({ ok: true, value: { modes: { feeder_team: names } } });
+  });
+
+  test('take the longest name a mounted tool may have', () => {
+    const name = `${'m'.repeat(63)}__${'t'.repeat(48)}`;
+    expect(
+      parseTomlFile(
+        'edgar.toml',
+        `${workspace}[modes]\nfeeder_team = ["${name}"]\n`,
+        WorkspaceFile,
+      ),
+    ).toMatchObject({ ok: true, value: { modes: { feeder_team: [name] } } });
+  });
+
   test.each([
     ['a mode name that is not one', '[modes]\n"Triage Mode" = ["fs.read"]\n'],
     ['a tool list that is a text', '[modes]\ntriage = "fs.read"\n'],

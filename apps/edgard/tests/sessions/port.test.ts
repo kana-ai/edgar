@@ -474,6 +474,7 @@ function portWith(
     modeOf: () => Promise.resolve(ok(accessOf('feeder_team'))),
     logs: () => [],
     tools: [],
+    secrets: ['sentinel-vendor-credential'],
     ...overrides(trace),
   });
   return { sessions, trace, proxy };
@@ -1105,11 +1106,17 @@ describe('tools a mount offers', () => {
     expect(trace.lines.join('')).not.toContain('needle');
   });
 
-  test('refuses an input that holds a credential or the session token', async () => {
+  test('admits only the session token, and refuses an input that holds it or a credential', async () => {
     const trace = await looked('feeder_team', ['vendor__look']);
     const token = /ANTHROPIC_API_KEY="(.+)"/.exec([...trace.files.values()].join('\n'))?.[1];
     expect(token?.length).toBe(43);
-    for (const secret of ['sentinel-anthropic-credential', token ?? ''])
+    expect(trace.guards[0]?.desk?.admits(token ?? '')).toBe(true);
+    expect(trace.guards[0]?.desk?.admits('another-session-token')).toBe(false);
+    for (const secret of [
+      'sentinel-anthropic-credential',
+      'sentinel-vendor-credential',
+      token ?? '',
+    ])
       expect(await trace.guards[0]?.desk?.run('vendor__look', { q: secret }, signal)).toMatchObject(
         {
           ok: false,
@@ -1132,7 +1139,7 @@ describe('tools a mount offers', () => {
   test("logs a tool's bug as an error with no credential in it", async () => {
     const broken = tools.map((tool) => ({
       ...tool,
-      run: () => Promise.reject(new Error('lost sentinel-anthropic-credential')),
+      run: () => Promise.reject(new Error('lost sentinel-vendor-credential')),
     }));
     const { sessions, trace } = portWith(() => ({
       tools: broken,
@@ -1143,7 +1150,7 @@ describe('tools a mount offers', () => {
     await trace.guards[0]?.desk?.run('vendor__look', { q: 'x' }, signal);
     expect(callsOf(trace)).toMatchObject([{ level: 'error', outcome: 'crashed' }]);
     expect(trace.lines.join('')).toContain('[redacted]');
-    expect(trace.lines.join('')).not.toContain('sentinel-anthropic-credential');
+    expect(trace.lines.join('')).not.toContain('sentinel-vendor-credential');
   });
 });
 

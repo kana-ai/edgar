@@ -106,7 +106,14 @@ const commands = {
   tools: (parsed) =>
     parsed.socket === undefined
       ? usageError('edgar tools needs --socket.')
-      : tools({ socket: parsed.socket, lines: console }, terminal),
+      : tools(
+          {
+            socket: parsed.socket,
+            key: process.env['EDGAR_SESSION_TOKEN'] ?? '',
+            lines: console,
+          },
+          terminal,
+        ),
   help: () => {
     terminal.print(usage);
     return Promise.resolve(exitCodes.ok);

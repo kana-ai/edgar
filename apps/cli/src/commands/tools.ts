@@ -3,9 +3,10 @@ import { callTool, listTools } from '@edgar/runtime';
 import { z } from 'zod';
 import { exitCodes, type Output } from './terminal';
 
-/** What `edgar tools` needs: the session's guard socket, and the messages, one a line. */
+/** What `edgar tools` needs: the session's guard socket, the session's key, and the messages, one a line. */
 interface ToolsInput {
   readonly socket: string;
+  readonly key: string;
   readonly lines: AsyncIterable<string>;
 }
 
@@ -15,8 +16,8 @@ export interface ToolHost {
   readonly call: typeof callTool;
 }
 
-/** The protocol versions spoken, newest first. */
-const versions = ['2025-06-18', '2025-03-26'] as const;
+/** The protocol version spoken. */
+const protocolVersion = '2025-06-18';
 
 /** How long the guard may take to list the tools. */
 const listMilliseconds = 10_000;
@@ -53,50 +54,53 @@ function refusal(code: number, message: string): Reply {
 
 /**
  * Asks the host to run one call, under a call id of its own.
- * @param socket The guard's socket.
+ * @param input The guard's socket and the session's key.
  * @param params The call's parameters.
  * @param host How the guard is reached.
  * @returns The reply; a call the host did not run is a tool error the agent reads.
  */
-async function ran(socket: string, params: unknown, host: ToolHost): Promise<Reply> {
+async function ran(input: ToolsInput, params: unknown, host: ToolHost): Promise<Reply> {
   const call = Call.safeParse(params);
   if (!call.success) return refusal(-32602, 'Invalid params');
   const request = {
+    key: input.key,
     callId: crypto.randomUUID(),
     tool: call.data.name,
     input: call.data.arguments,
   };
-  const answer = await host.call(socket, request, callMilliseconds);
+  const answer = await host.call(input.socket, request, callMilliseconds);
   return { result: { content: [{ type: 'text', text: answer.text }], isError: !answer.ok } };
 }
 
 /**
  * Answers one request.
- * @param socket The guard's socket.
+ * @param input The guard's socket and the session's key.
  * @param message The request.
  * @param host How the guard is reached.
  * @returns The reply.
  */
 async function replyTo(
-  socket: string,
+  input: ToolsInput,
   message: z.infer<typeof Message>,
   host: ToolHost,
 ): Promise<Reply> {
   switch (message.method) {
-    case 'initialize': {
-      const asked = message.params?.['protocolVersion'];
-      const protocolVersion = versions.find((version) => version === asked) ?? versions[0];
-      const serverInfo = { name: 'edgar', version: '1' };
-      return { result: { protocolVersion, capabilities: { tools: {} }, serverInfo } };
-    }
+    case 'initialize':
+      return {
+        result: {
+          protocolVersion,
+          capabilities: { tools: {} },
+          serverInfo: { name: 'edgar', version: '1' },
+        },
+      };
     case 'ping':
       return { result: {} };
     case 'tools/list': {
-      const listed = await host.list(socket, listMilliseconds);
+      const listed = await host.list(input.socket, input.key, listMilliseconds);
       return listed.ok ? { result: { tools: listed.value } } : refusal(-32603, listed.error);
     }
     case 'tools/call':
-      return ran(socket, message.params, host);
+      return ran(input, message.params, host);
     default:
       return refusal(-32601, 'Method not found');
   }
@@ -128,13 +132,13 @@ async function answer(
   }
   const { id } = message.data;
   if (id === undefined) return;
-  const reply = await replyTo(input.socket, message.data, host);
+  const reply = await replyTo(input, message.data, host);
   output.print(JSON.stringify({ jsonrpc: '2.0', id, ...reply }));
 }
 
 /**
  * Serves a session's tools over stdin and stdout as an MCP server; the host judges and runs each call, so this program holds no credential. A call that runs does not hold up the next message.
- * @param input The guard's socket and the messages.
+ * @param input The guard's socket, the session's key and the messages.
  * @param output Where to write.
  * @param host How the guard is reached; the socket client unless a test passes a fake.
  * @returns The exit code, once the messages end and every call is answered.

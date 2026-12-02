@@ -7,7 +7,6 @@ import {
   type MountedTool,
   type Result,
 } from '@edgar/core';
-import { z } from 'zod';
 import { inputSha256, stopped } from '../port/process';
 import type { Redact } from '../transcript/redact';
 import type { ListedTool, ToolAnswer } from './protocol';
@@ -32,8 +31,9 @@ export interface DeskCall {
   readonly reason?: string;
 }
 
-/** A session's desk: the tools it holds as its agent is told of them, and the run of one call on the host, which answers whatever the tool does. */
+/** A session's desk: whether a caller's key is the session's, the tools it holds as its agent is told of them, and the run of one call on the host, which answers whatever the tool does. */
 export interface Desk {
+  readonly admits: (key: string) => boolean;
   readonly tools: readonly ListedTool[];
   readonly run: (
     tool: string,
@@ -42,9 +42,10 @@ export interface Desk {
   ) => Promise<ToolAnswer>;
 }
 
-/** What a session's desk holds: its tools, the redactor of everything that goes in and out, where its calls are recorded, and its limits. */
+/** What a session's desk holds: its tools, whether a caller's key is the session's, the redactor of everything that goes in and out, where its calls are recorded, and its limits. */
 export interface DeskOptions {
   readonly tools: readonly MountedTool[];
+  readonly admits: (key: string) => boolean;
   readonly redact: Redact;
   readonly record: (call: DeskCall) => void;
   readonly limits: DeskLimits;
@@ -155,16 +156,17 @@ async function runOrRefuse(
 
 /**
  * Opens a session's desk, which runs the tools the session holds on the host, where their credentials stay, and records every call; everything a tool says is redacted, clipped and fenced.
- * @param options The tools, the redactor, the record and the limits.
+ * @param options The tools, the check of a caller's key, the redactor, the record and the limits.
  * @returns The desk.
  */
 export function openDesk(options: DeskOptions): Desk {
   let made = 0;
   return {
-    tools: options.tools.map(({ name, description, input }) => ({
+    admits: options.admits,
+    tools: options.tools.map(({ name, description, inputSchema }) => ({
       name,
       description,
-      inputSchema: z.toJSONSchema(input, { io: 'input', unrepresentable: 'any' }),
+      inputSchema,
     })),
     run: async (name, input, signal) => {
       const began = performance.now();

@@ -66,6 +66,8 @@ export interface PortDependencies {
   readonly modeOf: (runId: RunId) => Promise<Result<RunAccess, Problem>>;
   readonly logs: (project: string) => readonly ProjectLog[];
   readonly tools: readonly MountedTool[];
+  /** The values of the workspace's credentials, which no tool call may carry out or answer. */
+  readonly secrets: readonly string[];
 }
 
 /** One session's reviewer of guard asks, and its dispose, which ends what it holds such as its own proxy token. */

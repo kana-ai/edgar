@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { err, ok } from '@edgar/core';
-import type { GuardRequest, ToolAnswer } from '@edgar/runtime';
+import type { ToolAnswer, HostCall } from '@edgar/runtime';
 import { tools, type ToolHost } from '../../src/commands/tools';
 
 const listed = [{ name: 'vendor__look', description: 'Looks one thing up.', inputSchema: {} }];
@@ -14,9 +14,9 @@ const listed = [{ name: 'vendor__look', description: 'Looks one thing up.', inpu
 async function played(messages: readonly unknown[], changed: Partial<ToolHost> = {}) {
   const answers = new Map<unknown, unknown>();
   const printed: string[] = [];
-  const asked: GuardRequest[] = [];
+  const asked: HostCall[] = [];
   const host: ToolHost = {
-    list: async () => ok(listed),
+    list: async (_socket, key) => (key === 'the-key' ? ok(listed) : ok([])),
     call: async (_socket, request): Promise<ToolAnswer> => {
       asked.push(request);
       return { ok: true, text: 'found' };
@@ -36,7 +36,7 @@ async function played(messages: readonly unknown[], changed: Partial<ToolHost> =
     },
     fail: () => undefined,
   };
-  const code = await tools({ socket: '/run/guard.sock', lines }, output, host);
+  const code = await tools({ socket: '/run/guard.sock', key: 'the-key', lines }, output, host);
   return { code, answers, printed, asked };
 }
 
@@ -48,7 +48,7 @@ const call = (id: number, name = 'vendor__look') => ({
 });
 
 describe('edgar tools', () => {
-  test('introduces itself in the version asked for, and in its newest for one it does not know', async () => {
+  test('introduces itself in the one version it speaks, whatever is asked for', async () => {
     const hello = (id: number, protocolVersion: string) => ({
       jsonrpc: '2.0',
       id,
@@ -60,7 +60,7 @@ describe('edgar tools', () => {
       { jsonrpc: '2.0', method: 'notifications/initialized' },
       hello(2, '1999-01-01'),
     ]);
-    expect(answers.get(1)).toMatchObject({ result: { protocolVersion: '2025-03-26' } });
+    expect(answers.get(1)).toMatchObject({ result: { protocolVersion: '2025-06-18' } });
     expect(answers.get(2)).toMatchObject({ result: { protocolVersion: '2025-06-18' } });
     expect(printed).toHaveLength(2);
     expect(code).toBe(0);
@@ -82,10 +82,8 @@ describe('edgar tools', () => {
     expect(answers.get(1)).toMatchObject({
       result: { content: [{ type: 'text', text: 'found' }], isError: false },
     });
-    expect(asked.map(({ tool, input }) => ({ tool, input }))).toEqual([
-      { tool: 'vendor__look', input: { q: 'alpha' } },
-      { tool: 'vendor__look', input: { q: 'alpha' } },
-    ]);
+    const sent = { key: 'the-key', tool: 'vendor__look', input: { q: 'alpha' } };
+    expect(asked).toMatchObject([sent, sent]);
     expect(new Set(asked.map((request) => request.callId)).size).toBe(2);
   });
 
@@ -108,7 +106,7 @@ describe('edgar tools', () => {
     })();
     const output = { print: (line: string) => seen.push(line), fail: () => undefined };
     const host = { list: async () => ok(listed), call: () => release.promise };
-    await tools({ socket: '/run/guard.sock', lines }, output, host);
+    await tools({ socket: '/run/guard.sock', key: 'the-key', lines }, output, host);
     expect(seen.map((line) => line.includes('late'))).toEqual([false, true]);
   });
 

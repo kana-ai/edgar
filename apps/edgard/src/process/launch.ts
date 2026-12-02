@@ -71,6 +71,7 @@ async function sessionsOf(
     environments,
     logs,
     tools,
+    secrets: secretsOf(environment),
   });
 }
 

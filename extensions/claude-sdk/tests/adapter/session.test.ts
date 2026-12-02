@@ -195,7 +195,12 @@ describe('the Claude Agent SDK session', () => {
     const spec = specFor('/s.sock');
     const holding = { ...spec, tools: [...spec.tools, 'vendor__look'] };
     expect(sdkOptions(options, holding, true, new AbortController()).mcpServers).toEqual({
-      edgar: { type: 'stdio', command: 'edgar', args: ['tools', '--socket', '/s.sock'] },
+      edgar: {
+        type: 'stdio',
+        alwaysLoad: true,
+        command: 'edgar',
+        args: ['tools', '--socket', '/s.sock'],
+      },
     });
     expect(sdkOptions(options, spec, true, new AbortController()).mcpServers).toEqual({});
   });

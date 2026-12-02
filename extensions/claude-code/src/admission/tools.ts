@@ -47,7 +47,7 @@ export function readsOnly(name: string): boolean {
 }
 
 /**
- * Builds the MCP servers of a session: the host's tool server when the session holds a tool a mount offers, else none.
+ * Builds the MCP servers of a session: the host's tool server, loaded before the first turn and never behind a tool search, when the session holds a tool a mount offers, else none.
  * @param tools The session's Edgar tools.
  * @param command The command that serves the session's tools.
  * @returns The servers by name.
@@ -55,10 +55,10 @@ export function readsOnly(name: string): boolean {
 export function toolServersFor(
   tools: readonly string[],
   command: readonly string[],
-): Record<string, { type: 'stdio'; command: string; args: string[] }> {
+): Record<string, { type: 'stdio'; alwaysLoad: true; command: string; args: string[] }> {
   const [program, ...args] = command;
   if (program === undefined || !tools.some(isMounted)) return {};
-  return { [toolServer]: { type: 'stdio', command: program, args } };
+  return { [toolServer]: { type: 'stdio', alwaysLoad: true, command: program, args } };
 }
 
 /**

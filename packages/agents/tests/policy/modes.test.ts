@@ -57,6 +57,10 @@ describe('a tool a mount offers', () => {
     expect(modes.ok ? modes.value.feeder_team : modes).toEqual(['fs.read', 'vendor-two__find_tag']);
   });
 
+  test.each(['a--b__find', 'a-__find', '9__find'])('takes %s, as any mount id may be', (name) => {
+    expect(resolveModes({ feeder_team: [name] }).ok).toBe(true);
+  });
+
   test("is never allowed in the outside author's mode", () => {
     const modes = resolveModes({ feeder_outside: ['vendor__find_tag'] });
     expect(modes.ok ? 'ok' : modes.error.code).toBe('error_mode_outside_write');

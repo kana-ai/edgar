@@ -90,6 +90,7 @@ export function sessionEnvironment(input: EnvironmentInput): Readonly<Record<str
     LANG: 'C.UTF-8',
     TZ: 'UTC',
     EDGAR_AUTOMATED: '1',
+    EDGAR_SESSION_TOKEN: input.sessionToken,
     ...Object.fromEntries(
       input.providers.flatMap(({ variables, url }) => [
         [variables.baseUrl, url],

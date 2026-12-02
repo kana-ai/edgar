@@ -7,6 +7,7 @@ import {
   denied,
   encodeLine,
   type GuardRequest,
+  type HostCall,
   type ListedTool,
 } from './protocol';
 
@@ -79,13 +80,13 @@ export async function askGuard(
 /**
  * Asks the host to run one call for a session, through the session's guard; every failure is an answer that says why.
  * @param socket The guard's unix socket path.
- * @param request The call.
+ * @param request The call, with the session's key.
  * @param timeoutMilliseconds How long to wait for the answer.
  * @returns What the tool answered, or why it did not.
  */
 export async function callTool(
   socket: string,
-  request: GuardRequest,
+  request: HostCall,
   timeoutMilliseconds: number,
 ): Promise<ToolAnswer> {
   const line = await exchange(socket, encodeLine({ run: true, ...request }), timeoutMilliseconds);
@@ -97,14 +98,16 @@ export async function callTool(
 /**
  * Asks a session's guard what tools the session holds.
  * @param socket The guard's unix socket path.
+ * @param key The session's key.
  * @param timeoutMilliseconds How long to wait for the answer.
  * @returns The tools, or why none came.
  */
 export async function listTools(
   socket: string,
+  key: string,
   timeoutMilliseconds: number,
 ): Promise<Result<readonly ListedTool[], string>> {
-  const line = await exchange(socket, encodeLine({ list: true }), timeoutMilliseconds);
+  const line = await exchange(socket, encodeLine({ list: true, key }), timeoutMilliseconds);
   if (!line.ok) return line;
   const decoded = decodeLine(ToolList, line.value);
   return decoded.ok ? ok(decoded.value.tools) : err('the answer is malformed');

@@ -89,6 +89,8 @@ export interface SessionContext {
   readonly environments: RunEnvironments;
   readonly logs: ReadonlyMap<string, LogSource>;
   readonly tools: readonly MountedTool[];
+  /** The values of the workspace's credentials. */
+  readonly secrets: readonly string[];
 }
 
 /** The part of a project that names its log sources: its name, its repositories and its `[[investigate]]` entries. */
@@ -416,7 +418,7 @@ export function workflowKnobProblems(workspace: {
  * @param tools The tools the mounts offer.
  * @returns The modes, the registry and the skills by project, or every problem found.
  */
-async function catalogsOf(
+export async function catalogsOf(
   workspace: Workspace,
   tools: readonly MountedTool[],
 ): Promise<
@@ -496,6 +498,7 @@ export async function startSessions(
     modeOf: modeOf(database, catalogs.value.modes),
     logs: projectLogs(workspace.projects, context.logs),
     tools: context.tools,
+    secrets: context.secrets,
   });
   const providers = proxy.providers.map((provider) => provider.id).join(', ');
   logger.log('info', 'sessions ready', { providers });

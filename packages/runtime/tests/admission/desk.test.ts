@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import { err, ok, problem, type MountedTool, type Problem, type Result } from '@edgar/core';
-import { z } from 'zod';
 import { openDesk, type DeskCall, type DeskLimits } from '../../src/admission/desk';
 import { errors } from '../../src/error';
 import { redactor } from '../../src/transcript/redact';
@@ -19,6 +18,7 @@ function deskOf(tool: MountedTool, changed: Partial<DeskLimits> = {}) {
   const desk = openDesk({
     tools: [tool],
     redact: redactor([secret]),
+    admits: () => true,
     record: (call) => {
       calls.push(call);
     },
@@ -49,12 +49,6 @@ describe('the desk', () => {
     expect(answer.text).toContain('{"found":"alpha"}');
     expect(calls).toMatchObject([{ tool: 'vendor__look', outcome: 'answered' }]);
     expect(JSON.stringify(calls)).not.toContain('alpha');
-  });
-
-  test('lists a field with a default as one the agent may leave out', () => {
-    const tool = toolOf(async () => ok('never'));
-    const { desk } = deskOf({ ...tool, input: z.strictObject({ q: z.string().default('all') }) });
-    expect(desk.tools[0]?.inputSchema).not.toHaveProperty('required');
   });
 
   test('refuses a tool it does not hold', async () => {

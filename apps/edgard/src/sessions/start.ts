@@ -76,29 +76,30 @@ interface OpenGuard {
  * @param dependencies The session root, the guard starter, the reviewer and the logger.
  * @param prepared The request, the slot and the project's checks.
  * @param policy The session's permission policy.
- * @param redact The redactor of the session's secrets.
+ * @param tokens The session's proxy tokens, added to as its runtime starts; each is also the key its desk admits.
  * @returns The open guard, or `error_session_guard_unavailable`.
  */
 async function guardFor(
   dependencies: PortDependencies,
   prepared: Prepared,
   policy: PermissionPolicy,
-  redact: Redact,
+  tokens: readonly string[],
 ): Promise<Result<OpenGuard, ProviderError>> {
-  const { logger, tools: offered } = dependencies;
+  const { logger, proxy, secrets, tools: offered } = dependencies;
   const sessionId = prepared.request.sessionId;
   const reviewer = dependencies.reviewer?.(prepared.request);
   const ask = askerOf(reviewer?.ask, logger, sessionId);
   const name = `${sessionId}.${crypto.randomUUID().slice(0, 8)}.sock`;
   const socket = join(dependencies.guardRoot, name);
   const denials: ToolDecided[] = [];
+  const redact: Redact = (value) => redactor([...secrets, ...proxy.secrets(), ...tokens])(value);
   const guard = openGuard(dependencies.listen, {
     socket,
     policy,
     ask,
     logger,
     sessionId,
-    desk: deskOf({ offered, held: prepared.tools, redact, logger, sessionId }),
+    desk: deskOf({ offered, held: prepared.tools, tokens, redact, logger, sessionId }),
     checks: { folder: prepared.slot, commands: prepared.checks },
     journal: (event) => {
       denials.push(event);
@@ -215,8 +216,7 @@ export async function startSession(
   const { proxy } = dependencies;
   const policy = policyOf(prepared.tools, { root: prepared.slot, globs: prepared.protected });
   const tokens: string[] = [];
-  const redact: Redact = (value) => redactor([...proxy.secrets(), ...tokens])(value);
-  const guard = await guardFor(dependencies, prepared, policy, redact);
+  const guard = await guardFor(dependencies, prepared, policy, tokens);
   if (!guard.ok) return guard;
   const { socket, stop: stopGuard, denials } = guard.value;
   const spec = specOf(dependencies, prepared, { socket, policy });
@@ -247,7 +247,7 @@ export async function startSession(
     definitionSha256: definition.definitionSha256,
     handle: closing(guided, close, state.live, denials, watchOf(dependencies, prepared)),
     runFolder: join(dependencies.runsRoot, request.runId),
-    redact,
+    redact: (value) => redactor([...proxy.secrets(), ...tokens])(value),
     answered,
   });
 }

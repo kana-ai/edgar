@@ -1,16 +1,30 @@
 import { isOwnTool, type RunMode, type ToolName } from '@edgar/agents';
 import { problem, type MountedTool, type Problems } from '@edgar/core';
 import { deskLimits, openDesk, type Desk, type Redact } from '@edgar/runtime';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { errors } from '../error';
 import type { Logger } from '../process/logger';
 
-/** What a session's desk is opened from: the tools the mounts offer, the tools the session holds, the redactor of its secrets, and where its calls are logged. */
+/** What a session's desk is opened from: the tools the mounts offer, the tools the session holds, the session's proxy tokens, added to as its runtime starts, each of which its desk admits, the redactor of the workspace's secrets and the session's, and where its calls are logged. */
 interface DeskSession {
   readonly offered: readonly MountedTool[];
   readonly held: readonly ToolName[];
+  readonly tokens: readonly string[];
   readonly redact: Redact;
   readonly logger: Logger;
   readonly sessionId: string;
+}
+
+/**
+ * Tells whether a key is one of the session's tokens, in a time that tells nothing of them.
+ * @param tokens The tokens.
+ * @param key The key.
+ * @returns Whether it is.
+ */
+function admits(tokens: readonly string[], key: string): boolean {
+  const digest = (text: string) => createHash('sha256').update(text).digest();
+  const given = digest(key);
+  return tokens.some((token) => timingSafeEqual(digest(token), given));
 }
 
 /**
@@ -19,11 +33,12 @@ interface DeskSession {
  * @returns The desk, or undefined for a session that holds none.
  */
 export function deskOf(session: DeskSession): Desk | undefined {
-  const { logger, redact, sessionId } = session;
-  const tools = session.offered.filter((tool) => session.held.some((name) => name === tool.name));
-  if (tools.length === 0) return undefined;
+  const { logger, redact, sessionId, tokens } = session;
+  const held = session.offered.filter((tool) => session.held.some((name) => name === tool.name));
+  if (held.length === 0) return undefined;
   return openDesk({
-    tools,
+    tools: held,
+    admits: (key) => admits(tokens, key),
     redact,
     limits: deskLimits,
     record: ({ reason, ...call }) => {

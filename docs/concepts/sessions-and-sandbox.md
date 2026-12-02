@@ -11,7 +11,7 @@ Sessions need Linux with systemd. Without the six session variables (see [Enviro
 | **Slot**        | A fresh Git checkout of the repository for one run, cloned from a local mirror.                                                                |
 | **Runtime**     | The coding agent: `claude-code`, `claude-sdk` or `codex`, from an extension.                                                                   |
 | **Launcher**    | `/usr/local/sbin/edgar-session-run`, a root-owned script. `edgard` calls it through `sudo`. It starts the session as a transient systemd unit. |
-| **Guard**       | Checks every tool call before it runs, over a socket that only that session can reach.                                                         |
+| **Guard**       | Checks every tool call before it runs, over a socket in a folder only agent sessions enter.                                                    |
 | **Model proxy** | A server on loopback that forwards model calls to the provider with the real key, and meters the spend.                                        |
 
 The launcher, its systemd slice and its sudoers lines are in `packages/runtime/host/`, with the stack helper `edgar-stack-run`, which runs a project's dev stack for a run with Docker Compose on rootless Docker, as a dedicated stack user and never as root (see [`[stack]`](../reference/configuration.md#stack)). Sessions and checks never reach Docker; only `edgard` calls the helper, and the stack's services reach them on loopback. The launcher also removes a finished run's slot (`edgar-session-run remove <run-id>`), since the files an agent user wrote there belong to that user and `edgard` cannot delete them itself.
@@ -74,9 +74,9 @@ Claude Code also protects some files itself, and asks a person before it edits o
 An extension may offer read tools, such as a lookup at a vendor. A session holds one when its `AGENT.md` names it, its run's mode lists it (see [`[modes]`](../reference/configuration.md#modes)), and its runtime can offer it. Claude Code and the Claude Agent SDK can. On another runtime the session starts without these tools, and the log names the ones left out.
 
 - The tool runs in `edgard`, so its credential never enters the session. The session reaches it through its guard's socket, by `edgar tools`, the only MCP server it has.
-- The guard judges each call first, as any other call.
-- A session makes at most 30 of these calls. Each one has 20 seconds, and answers at most 32 KiB, cut with a mark.
-- A call whose input holds a known secret is refused. The answer is redacted, and fenced as data that grants no authority.
+- A session proves itself with its own session token, so no other session can use its tools. The guard then judges each call, as any other call.
+- A session makes at most 30 of these calls each time it is opened. Each one has 20 seconds, and answers at most 32 KiB, cut with a mark.
+- A call whose input holds a workspace credential, the session token or the shape of a known key is refused. The answer is redacted the same way, and fenced as data that grants no authority.
 - `edgard` logs `tool call ended` for each call: the tool, its outcome, its size, its time and a hash of its input, never the input or the answer.
 
 ## What is recorded

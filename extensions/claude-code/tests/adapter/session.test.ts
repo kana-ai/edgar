@@ -215,7 +215,12 @@ describe('the Claude Code session', () => {
     const configuration: unknown = JSON.parse(holding[holding.indexOf('--mcp-config') + 1] ?? '{}');
     expect(configuration).toEqual({
       mcpServers: {
-        edgar: { type: 'stdio', command: 'edgar', args: ['tools', '--socket', '/s.sock'] },
+        edgar: {
+          type: 'stdio',
+          alwaysLoad: true,
+          command: 'edgar',
+          args: ['tools', '--socket', '/s.sock'],
+        },
       },
     });
     expect(holding).toContain('--strict-mcp-config');
