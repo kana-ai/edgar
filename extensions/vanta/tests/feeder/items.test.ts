@@ -13,7 +13,7 @@ import { refusedWrite } from '../../src/client/mapping';
 import type { Answer } from '../../src/client/rest';
 import type { Session } from '../../src/client/token';
 import { entityLimit } from '../../src/feeder/items';
-import { placePages } from '../../src/feeder/places';
+import { lookupLimit, placePages } from '../../src/feeder/places';
 import { vantaFeeder, type VantaFeedContext } from '../../src/feeder/poll';
 
 const signal = new AbortController().signal;
@@ -38,6 +38,10 @@ interface Account {
   readonly failures?: Readonly<Record<string, ProviderError>>;
   readonly endless?: boolean;
   readonly moreTests?: boolean;
+  readonly byIdOnly?: {
+    readonly vulnerabilities: readonly unknown[];
+    readonly assets: readonly unknown[];
+  };
 }
 
 /**
@@ -115,6 +119,12 @@ function sessionOf(account: Account) {
     if (path.endsWith('/entities')) return page(account.entities ?? [], account.moreEntities);
     if (path === '/v1/vulnerabilities') return page(account.vulnerabilities ?? [], account.endless);
     if (path === '/v1/vulnerable-assets') return page(account.assets ?? []);
+    const [, kind, id] = /^\/v1\/(vulnerabilities|vulnerable-assets)\/(.+)$/.exec(path) ?? [];
+    if (kind !== undefined) {
+      const { vulnerabilities = [], assets = [] } = account.byIdOnly ?? {};
+      const listed = kind === 'vulnerabilities' ? vulnerabilities : assets;
+      return listed.find((each) => z.object({ id: z.string() }).safeParse(each).data?.id === id);
+    }
     return account.tests.find((each) => path === `/v1/tests/${String(each['id'])}`);
   };
   const session: Session = {
@@ -123,7 +133,9 @@ function sessionOf(account: Account) {
       if (path.endsWith('/entities')) sizes.push(query.get('pageSize'));
       if (path === '/v1/vulnerabilities') cursors.push(query.get('pageCursor'));
       const failure = account.failures?.[path];
-      return failure === undefined ? ok(answer(bodyOf(path))) : err(failure);
+      if (failure !== undefined) return err(failure);
+      const body = bodyOf(path);
+      return body === undefined && path.startsWith('/v1/vulner') ? err(notFound) : ok(answer(body));
     },
     post: async (_call, path) => {
       posts.push(path);
@@ -201,6 +213,9 @@ function failure(retry: 'temporary' | 'permanent'): ProviderError {
     retry,
   };
 }
+
+/** What Vanta answers for a vulnerability or an asset it does not know. */
+const notFound: ProviderError = { ...failure('permanent'), code: 'error_vanta_not_found' };
 
 describe('a test that fails on vulnerabilities', () => {
   test('is one item per project, each with its own resources, where they are and the version that fixes them', async () => {
@@ -316,6 +331,39 @@ describe('a test that fails on vulnerabilities', () => {
     expect(empty.reads.filter((path) => path.startsWith('/v1/vulner'))).toEqual([]);
     const other = await poll({ tests: [vantaTest()], entities: [entity('v-1')] });
     expect(other.reads).not.toContain('/v1/vulnerable-assets');
+  });
+
+  test('places a resource the lists left out by reading it, and its asset, by id', async () => {
+    const entities = [...images.entities, entity('v-9', 'curl:8/CVE-2026-3')];
+    const byIdOnly = {
+      vulnerabilities: [{ id: 'v-9', targetId: 'a-9', fixedVersion: '8.1' }],
+      assets: [{ id: 'a-9', name: 'registry.example.com/images/web:2' }],
+    };
+    const { items, reads } = await poll({ tests: [vantaTest()], ...images, entities, byIdOnly });
+    expect(named(items)).toEqual([`${testId}:api open`, `${testId}:web open`]);
+    expect(items[1]?.body).toContain(
+      'curl:8/CVE-2026-3 (Container Vulnerability) in registry.example.com/images/web:2, fixed in 8.1',
+    );
+    expect(reads).toContain('/v1/vulnerabilities/v-9');
+    expect(reads).toContain('/v1/vulnerable-assets/a-9');
+  });
+
+  test('reads at most the lookup bound by id in one poll, and keeps a resource Vanta does not know unplaced', async () => {
+    const extra = Array.from({ length: lookupLimit + 10 }, (_, index) =>
+      entity(`u-${index}`, `pkg${index}:1/CVE-2026-${index}`),
+    );
+    const entities = [...images.entities, ...extra];
+    const { items, reads } = await poll({ tests: [vantaTest()], ...images, entities });
+    const byId = reads.filter((path) => /^\/v1\/vulner[a-z-]+\/./.test(path));
+    expect(byId).toHaveLength(lookupLimit);
+    expect(named(items)).toEqual([`${testId}:api open`, `${testId}:web open`, `${testId} open`]);
+  });
+
+  test('is read again on the next poll when a read by id fails for now', async () => {
+    const entities = [...images.entities, entity('v-9', 'curl:8/CVE-2026-3')];
+    const failures = { '/v1/vulnerabilities/v-9': failure('temporary') };
+    const { failure: found } = await poll({ tests: [vantaTest()], ...images, entities, failures });
+    expect(found?.retry).toBe('temporary');
   });
 
   test('reads each page of the vulnerabilities from where the last one ended', async () => {
