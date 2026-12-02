@@ -1,6 +1,6 @@
 ### Added
 
-- Tools an extension gives agents get a place to run: on the host, where their credentials stay, with each call judged by the session's guard, limited in number, time and size, and its answer redacted and fenced. No session is offered one yet.
+- Tools an extension gives agents get a place to run: on the host, where their credentials stay, with each call judged by the session's guard, limited in number, time and size, and its answer redacted and fenced.
 
 ### Changed
 

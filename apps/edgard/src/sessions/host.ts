@@ -180,7 +180,7 @@ function pipeOf(
 }
 
 /**
- * Builds what edgard gives one runtime: session processes and pipes in their units, the guard hook through the edgar CLI, version probes, and the proxy's base URLs, which hold no token.
+ * Builds what edgard gives one runtime: session processes and pipes in their units, the guard hook and the tool server through the edgar CLI, version probes, and the proxy's base URLs, which hold no token.
  * @param dependencies The proxy, host facts, session root, limits, CLI and effects.
  * @param runtime The runtime, named in its failures, whose fixed variables its sessions get.
  * @returns The host.
@@ -206,6 +206,7 @@ export function runtimeHost(dependencies: HostDependencies, runtime: HostedRunti
       '--socket',
       socket,
     ],
+    toolsCommand: (socket) => [...dependencies.cli, 'tools', '--socket', socket],
     binaryVersion: async (binary) => {
       const read = await effects.read([binary, '--version'], commandEnvironment);
       return read.ok

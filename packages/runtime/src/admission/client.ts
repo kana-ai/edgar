@@ -2,10 +2,12 @@ import { err, fromPromise, ok, type Result } from '@edgar/core';
 import {
   GuardAnswer,
   ToolAnswer,
+  ToolList,
   decodeLine,
   denied,
   encodeLine,
   type GuardRequest,
+  type ListedTool,
 } from './protocol';
 
 /**
@@ -90,6 +92,22 @@ export async function callTool(
   if (!line.ok) return { ok: false, text: line.error };
   const decoded = decodeLine(ToolAnswer, line.value);
   return decoded.ok ? decoded.value : { ok: false, text: 'the answer is malformed' };
+}
+
+/**
+ * Asks a session's guard what tools the session holds.
+ * @param socket The guard's unix socket path.
+ * @param timeoutMilliseconds How long to wait for the answer.
+ * @returns The tools, or why none came.
+ */
+export async function listTools(
+  socket: string,
+  timeoutMilliseconds: number,
+): Promise<Result<readonly ListedTool[], string>> {
+  const line = await exchange(socket, encodeLine({ list: true }), timeoutMilliseconds);
+  if (!line.ok) return line;
+  const decoded = decodeLine(ToolList, line.value);
+  return decoded.ok ? ok(decoded.value.tools) : err('the answer is malformed');
 }
 
 /**

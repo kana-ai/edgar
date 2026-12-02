@@ -7,9 +7,10 @@ import {
   type MountedTool,
   type Result,
 } from '@edgar/core';
+import { z } from 'zod';
 import { inputSha256, stopped } from '../port/process';
 import type { Redact } from '../transcript/redact';
-import type { ToolAnswer } from './protocol';
+import type { ListedTool, ToolAnswer } from './protocol';
 
 /** How much a session's desk does: the calls a session may make, how long one may take, and the bytes one may answer. */
 export interface DeskLimits {
@@ -31,12 +32,15 @@ export interface DeskCall {
   readonly reason?: string;
 }
 
-/** Runs one call of a session on the host and answers it, whatever the tool does. */
-export type Desk = (
-  tool: string,
-  input: Readonly<Record<string, unknown>>,
-  signal: AbortSignal,
-) => Promise<ToolAnswer>;
+/** A session's desk: the tools it holds as its agent is told of them, and the run of one call on the host, which answers whatever the tool does. */
+export interface Desk {
+  readonly tools: readonly ListedTool[];
+  readonly run: (
+    tool: string,
+    input: Readonly<Record<string, unknown>>,
+    signal: AbortSignal,
+  ) => Promise<ToolAnswer>;
+}
 
 /** What a session's desk holds: its tools, the redactor of everything that goes in and out, where its calls are recorded, and its limits. */
 export interface DeskOptions {
@@ -156,18 +160,25 @@ async function runOrRefuse(
  */
 export function openDesk(options: DeskOptions): Desk {
   let made = 0;
-  return async (name, input, signal) => {
-    const began = performance.now();
-    made += 1;
-    const end = await runOrRefuse(options, made, { name, input }, signal);
-    options.record({
-      tool: name,
-      inputSha256: inputSha256(input),
-      outcome: end.outcome,
-      bytes: Buffer.byteLength(end.answer.text),
-      milliseconds: Math.round(performance.now() - began),
-      ...(end.reason === undefined ? {} : { reason: end.reason }),
-    });
-    return end.answer;
+  return {
+    tools: options.tools.map(({ name, description, input }) => ({
+      name,
+      description,
+      inputSchema: z.toJSONSchema(input, { io: 'input', unrepresentable: 'any' }),
+    })),
+    run: async (name, input, signal) => {
+      const began = performance.now();
+      made += 1;
+      const end = await runOrRefuse(options, made, { name, input }, signal);
+      options.record({
+        tool: name,
+        inputSha256: inputSha256(input),
+        outcome: end.outcome,
+        bytes: Buffer.byteLength(end.answer.text),
+        milliseconds: Math.round(performance.now() - began),
+        ...(end.reason === undefined ? {} : { reason: end.reason }),
+      });
+      return end.answer;
+    },
   };
 }

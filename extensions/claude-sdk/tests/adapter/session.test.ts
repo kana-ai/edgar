@@ -139,6 +139,7 @@ function optionsWith(
     query: fakeQuery(messages),
     executable: '/usr/local/bin/claude',
     askTimeoutMilliseconds: 1_000,
+    toolsCommand: (socket) => ['edgar', 'tools', '--socket', socket],
     spawn: (spec, command) => {
       spawned.push(command);
       return ok(fakePipe([], spec));
@@ -188,6 +189,15 @@ describe('the Claude Agent SDK session', () => {
     expect(
       sdkOptions(options, specFor('/s.sock'), false, new AbortController()).resume,
     ).toBeString();
+  });
+
+  test('serves the tools a mount offers through the host, as the only MCP server', () => {
+    const spec = specFor('/s.sock');
+    const holding = { ...spec, tools: [...spec.tools, 'vendor__look'] };
+    expect(sdkOptions(options, holding, true, new AbortController()).mcpServers).toEqual({
+      edgar: { type: 'stdio', command: 'edgar', args: ['tools', '--socket', '/s.sock'] },
+    });
+    expect(sdkOptions(options, spec, true, new AbortController()).mcpServers).toEqual({});
   });
 
   test("passes the agent effort as the SDK's effort, and none when the agent sets none", () => {

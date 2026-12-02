@@ -4,6 +4,7 @@ import { judge, type GuardOptions } from './guard';
 import {
   GuardRequest,
   ToolCallRequest,
+  ToolListRequest,
   decodeLine,
   denied,
   encodeLine,
@@ -58,7 +59,7 @@ async function runCall(
   const { decision, reason } = await judge(options, { callId, tool, input });
   if (decision === 'deny') return { ok: false, text: `denied: ${reason}` };
   if (options.desk === undefined) return { ok: false, text: 'This session holds no such tool.' };
-  return options.desk(tool, input, signal);
+  return options.desk.run(tool, input, signal);
 }
 
 /** One open connection: what it sent so far, what it is still owed, and the abort of the call it waits for. */
@@ -82,7 +83,7 @@ function flush(socket: Socket<Connection>): void {
 }
 
 /**
- * Answers one line: a call to run, or else a call to judge.
+ * Answers one line: the session's tools, a call to run, or else a call to judge.
  * @param options The guard's options.
  * @param decided The decisions so far.
  * @param line The line.
@@ -95,6 +96,8 @@ async function replyTo(
   line: string,
   signal: AbortSignal,
 ): Promise<string> {
+  if (decodeLine(ToolListRequest, line).ok)
+    return encodeLine({ tools: [...(options.desk?.tools ?? [])] });
   const call = decodeLine(ToolCallRequest, line);
   return call.ok
     ? encodeLine(await runCall(options, call.value, signal))

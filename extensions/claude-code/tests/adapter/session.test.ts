@@ -97,6 +97,7 @@ function optionsFor(
   return {
     binary: 'claude',
     guardCommand: (socket) => ['edgar', 'guard', '--socket', socket],
+    toolsCommand: (socket) => ['edgar', 'tools', '--socket', socket],
     version: () => Promise.resolve(version),
     processes: (spec) => ({
       launch: () => ok(replay()),
@@ -201,6 +202,24 @@ describe('the Claude Code session', () => {
       'xhigh',
       false,
     ]);
+  });
+
+  test('serves the tools a mount offers through the host, as the only MCP server', () => {
+    const spec = specFor('/s.sock');
+    const holding = claudeCodeArgv(
+      optionsFor([]),
+      { ...spec, tools: [...spec.tools, 'vendor__look'] },
+      true,
+      'Go.',
+    );
+    const configuration: unknown = JSON.parse(holding[holding.indexOf('--mcp-config') + 1] ?? '{}');
+    expect(configuration).toEqual({
+      mcpServers: {
+        edgar: { type: 'stdio', command: 'edgar', args: ['tools', '--socket', '/s.sock'] },
+      },
+    });
+    expect(holding).toContain('--strict-mcp-config');
+    expect(claudeCodeArgv(optionsFor([]), spec, true, 'Go.')).not.toContain('--mcp-config');
   });
 
   test('a later turn resumes the session', () => {

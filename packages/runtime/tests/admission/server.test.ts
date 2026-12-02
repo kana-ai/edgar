@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { ok, type MountedTool, type Problem, type Result } from '@edgar/core';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { callTool } from '../../src/admission/client';
+import { callTool, listTools } from '../../src/admission/client';
 import { deskLimits, openDesk, type DeskCall } from '../../src/admission/desk';
 import type { GuardOptions } from '../../src/admission/guard';
 import { ToolAnswer } from '../../src/admission/protocol';
@@ -155,4 +155,23 @@ describe('a tool call on the guard socket', () => {
       expect(calls).toEqual([]);
     },
   );
+});
+
+describe('the tool list', () => {
+  test('names the tools the session holds', async () => {
+    const { socket } = served(toolOf(async () => ok('never')));
+    const listed = await listTools(socket, 1_000);
+    expect(listed.ok && listed.value.map((tool) => tool.name)).toEqual(['vendor__look']);
+  });
+
+  test('is empty for a session that holds none', async () => {
+    const { socket } = served(undefined);
+    expect(await listTools(socket, 1_000)).toEqual({ ok: true, value: [] });
+  });
+
+  test('says why none came', async () => {
+    const { socket, guard } = served(undefined);
+    await guard[Symbol.asyncDispose]();
+    expect(await listTools(socket, 1_000)).toMatchObject({ ok: false });
+  });
 });

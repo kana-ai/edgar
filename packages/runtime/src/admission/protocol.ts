@@ -27,6 +27,21 @@ export const ToolAnswer = z.strictObject({ ok: z.boolean(), text: z.string() });
 /** What a call the host ran answers. */
 export type ToolAnswer = z.infer<typeof ToolAnswer>;
 
+/** A session asks what its tools are: one JSON line on the session's guard socket. */
+export const ToolListRequest = z.strictObject({ list: z.literal(true) });
+
+/** One tool as an agent is told of it: its name, what it does, and the JSON schema of its input. */
+export const ListedTool = z.strictObject({
+  name: z.string(),
+  description: z.string(),
+  inputSchema: z.record(z.string(), z.unknown()),
+});
+/** One tool as an agent is told of it. */
+export type ListedTool = z.infer<typeof ListedTool>;
+
+/** The tools a session holds: one JSON line back. */
+export const ToolList = z.strictObject({ tools: z.array(ListedTool) });
+
 /** The largest request line the guard reads, in bytes; a longer one is denied. */
 export const requestLimit = 1_048_576;
 
@@ -45,7 +60,13 @@ export function denied(reason: string): GuardAnswer {
  * @returns The JSON text and a newline.
  */
 export function encodeLine(
-  value: GuardRequest | GuardAnswer | ToolAnswer | z.infer<typeof ToolCallRequest>,
+  value:
+    | GuardRequest
+    | GuardAnswer
+    | ToolAnswer
+    | z.infer<typeof ToolCallRequest>
+    | z.infer<typeof ToolListRequest>
+    | z.infer<typeof ToolList>,
 ): string {
   return `${JSON.stringify(value)}\n`;
 }

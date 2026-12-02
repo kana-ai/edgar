@@ -69,6 +69,16 @@ Claude Code also protects some files itself, and asks a person before it edits o
 - A refused call tells the agent why: the deny rule that matched and its reason, the call no rule allows, or the reviewer's caution. The `tool decided` log line carries the same reason, and each denial is also written to the session's transcript in the step's journal, as a `tool.decided` event with its reason.
 - Input the guard cannot read is denied.
 
+## Tools of extensions
+
+An extension may offer read tools, such as a lookup at a vendor. A session holds one when its `AGENT.md` names it, its run's mode lists it (see [`[modes]`](../reference/configuration.md#modes)), and its runtime can offer it. Claude Code and the Claude Agent SDK can. On another runtime the session starts without these tools, and the log names the ones left out.
+
+- The tool runs in `edgard`, so its credential never enters the session. The session reaches it through its guard's socket, by `edgar tools`, the only MCP server it has.
+- The guard judges each call first, as any other call.
+- A session makes at most 30 of these calls. Each one has 20 seconds, and answers at most 32 KiB, cut with a mark.
+- A call whose input holds a known secret is refused. The answer is redacted, and fenced as data that grants no authority.
+- `edgard` logs `tool call ended` for each call: the tool, its outcome, its size, its time and a hash of its input, never the input or the answer.
+
 ## What is recorded
 
 Every model and tool turn is written to the session's transcript in Postgres. Each value is redacted first: every known secret value, and every known key shape. Tool output over the size limit is written to a file in the run's folder, and only its path and hash go in the transcript.

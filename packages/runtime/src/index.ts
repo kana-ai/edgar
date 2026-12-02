@@ -1,4 +1,4 @@
-export { askGuard, callTool, guardReachable } from './admission/client';
+export { askGuard, callTool, guardReachable, listTools } from './admission/client';
 export {
   deskLimits,
   openDesk,
@@ -28,7 +28,13 @@ export {
   type PermissionPolicy,
   type Rule,
 } from './admission/policy';
-export { GuardAnswer, GuardRequest, denied, type ToolAnswer } from './admission/protocol';
+export {
+  GuardAnswer,
+  GuardRequest,
+  denied,
+  type ListedTool,
+  type ToolAnswer,
+} from './admission/protocol';
 export {
   reviewerAsker,
   reviewerPrompt,

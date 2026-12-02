@@ -287,6 +287,15 @@ describe('runtimeHost commands', () => {
     ]);
   });
 
+  test('serves the session tools through the edgar CLI on the session socket', () => {
+    expect(hostWith().host.toolsCommand('/srv/sessions/one.sock')).toEqual([
+      '/usr/local/bin/edgar',
+      'tools',
+      '--socket',
+      '/srv/sessions/one.sock',
+    ]);
+  });
+
   test('reads a binary version through the runner', async () => {
     const { host, steps } = hostWith();
     expect(await host.binaryVersion('claude')).toEqual(ok('claude 9.9.9\n'));
