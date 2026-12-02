@@ -40,3 +40,16 @@ export function rolesOf(
 export function holdsAnyRole(roles: Roles): boolean {
   return roles.workspace !== 'none' || [...roles.projects.values()].some((role) => role !== 'none');
 }
+
+/**
+ * Caps every role at Viewer, for a proof that only reads; a place with no role keeps none.
+ * @param roles The roles the member holds.
+ * @returns The same places, each at most Viewer.
+ */
+export function readOnlyRoles(roles: Roles): Roles {
+  const cap = (role: Standing): Standing => (role === 'none' ? 'none' : 'viewer');
+  return {
+    workspace: cap(roles.workspace),
+    projects: new Map([...roles.projects].map(([project, role]) => [project, cap(role)])),
+  };
+}

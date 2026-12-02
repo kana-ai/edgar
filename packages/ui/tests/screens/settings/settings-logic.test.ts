@@ -131,6 +131,8 @@ describe('model keys', () => {
     expect(pageMeta(loaded(SETTINGS), 'keys')).toBe('2 keys');
     expect(pageMeta(loaded({ ...SETTINGS, keys: [] }), 'keys')).toBe('0 keys');
     expect(pageMeta(loaded({ ...SETTINGS, keys: undefined }), 'keys')).toBe('');
+    expect(pageMeta(loaded(SETTINGS), 'connections')).toBe('2 tokens');
+    expect(pageMeta(loaded({ ...SETTINGS, connections: undefined }), 'connections')).toBe('');
   });
 
   test('counts the changes the audit filters keep, one in the singular, and says nothing when they did not load', () => {

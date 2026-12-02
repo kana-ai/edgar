@@ -10,6 +10,7 @@ import {
 } from '@edgar/database';
 import { recordAudit } from '@edgar/engine';
 import { listCredentials, retireCredential } from '@edgar/runtime';
+import { sql } from 'kysely';
 import { errors } from '../error';
 import type { Handler } from '../http/pipeline';
 import { memberOf } from './access';
@@ -129,7 +130,7 @@ async function retireKeys(database: Database, member: MemberId): Promise<Result<
 }
 
 /**
- * Takes a member out of the workspace: their roles become none, then their stored model keys are retired. Runs they started keep going and stay in history; a run that paid with their key finds no key at its next model call.
+ * Takes a member out of the workspace: their roles become none and their access tokens are revoked in the same transaction, then their stored model keys are retired. Runs they started keep going and stay in history; a run that paid with their key finds no key at its next model call.
  * @param dependencies The database and `[access]`.
  * @param email The member's email.
  * @param actor Who takes them out, null for the server's command line.
@@ -148,7 +149,13 @@ async function removeMember(
       return err(problem(errors, 'error_member_not_found', { email }));
     }
     const set = await setRole(open, access, member.value, { role: 'none', actor });
-    return set.ok ? ok(member.value.id) : set;
+    if (!set.ok) return set;
+    await open
+      .updateTable('access_tokens')
+      .set({ revoked_at: sql<Date>`coalesce(revoked_at, now())` })
+      .where('member_id', '=', member.value.id)
+      .execute();
+    return ok(member.value.id);
   });
   return removed.ok ? retireKeys(database, removed.value) : removed;
 }

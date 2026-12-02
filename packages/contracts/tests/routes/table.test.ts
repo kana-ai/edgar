@@ -48,12 +48,16 @@ describe('route table', () => {
     expect(new Set(commands).size).toBe(commands.length);
   });
 
-  it('reads every secret field from stdin and keeps those routes and the credential routes off the tool list', () => {
+  it('reads every secret field from stdin and keeps those routes, the credential routes and the token routes off the tool list', () => {
     for (const [name, route] of entries) {
       const stdin = route.cli !== false && 'stdin' in route.cli ? route.cli.stdin : undefined;
       if (stdin !== undefined) expect(Object.keys(route.input.shape)).toContain(stdin);
-      if (stdin !== undefined || name.startsWith('credentials')) expect(route.mcp).toBe(false);
+      if (stdin !== undefined || name.startsWith('credentials') || name.startsWith('tokens'))
+        expect(route.mcp).toBe(false);
     }
     expect(routes.credentialsAdd.cli.stdin).toBe('value');
+    expect(['tokensList', 'tokensCreate', 'tokensRevoke'].every((name) => name in routes)).toBe(
+      true,
+    );
   });
 });

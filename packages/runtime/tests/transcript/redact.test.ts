@@ -6,6 +6,14 @@ const token = 'session-token-Qw8zN2';
 const redact = redactor([credential, token, '']);
 
 describe('redactor', () => {
+  test('redacts a bare EDGAR access token in text, and not a longer word that only starts like one', () => {
+    const pat = `edgar_pat_${'J'.repeat(21)}-${'j'.repeat(21)}`;
+    expect([redact(`token:${pat}.`), redact(`edgar_pat_${'J'.repeat(50)}`)]).toEqual([
+      'token:[redacted].',
+      `edgar_pat_${'J'.repeat(50)}`,
+    ]);
+  });
+
   test('redacts store values and the session token in text', () => {
     expect(redact(`key=${credential} token ${token}.`)).toBe('key=[redacted] token [redacted].');
   });
@@ -54,6 +62,7 @@ describe('redactor', () => {
     `sk_live_${'G'.repeat(24)}`,
     `rk_live_${'G'.repeat(24)}`,
     `npm_${'H'.repeat(36)}`,
+    `edgar_pat_${'J'.repeat(21)}_${'j'.repeat(21)}`,
     'Bearer abcdefghijklmnopqrstuvwxyz',
   ])('redacts the known key shape %s', (key) => {
     expect(JSON.stringify(redact({ text: `use ${key} now` }))).toBe(

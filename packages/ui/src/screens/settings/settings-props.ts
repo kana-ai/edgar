@@ -4,7 +4,9 @@ import type { Remote, ScreenNav } from '#ui/screens/frame/index';
 import type { ConfirmationOutcome } from '#ui/surfaces/index';
 import type {
   AuditQuery,
+  MadeToken,
   NewModelKey,
+  NewToken,
   NotifyChannel,
   NotifyEvent,
   ReviewLevel,
@@ -21,6 +23,8 @@ export type SettingsDialog =
   | { readonly kind: 'remove'; readonly memberId: string }
   | { readonly kind: 'addKey' }
   | { readonly kind: 'removeKey'; readonly keyId: string }
+  | { readonly kind: 'makeToken' }
+  | { readonly kind: 'revokeToken'; readonly tokenId: string }
   | { readonly kind: 'leave' };
 
 /** The file changed on disk while a change was open here. */
@@ -91,6 +95,10 @@ export type SettingsScreenProps = {
   onChatUnlink?: (() => void) | undefined;
   /** Sends a test email to your address; settles when it is sent. */
   onEmailTest?: (() => Promise<void>) | undefined;
+  /** Makes a personal access token and answers its text once; left out where Connections is not listed. */
+  onMakeToken?: ((token: NewToken) => Promise<MadeToken>) | undefined;
+  /** Revokes one of your tokens at once; left out where Connections is not listed. */
+  onRevokeToken?: ((tokenId: string) => Outcome) | undefined;
   /** Loads the audit log with other filters or another page; left out where Audit log is not listed. */
   onAudit?: ((query: AuditQuery) => void) | undefined;
   /** A dialog already open, as when arriving from ⌘K. */

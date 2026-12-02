@@ -4,12 +4,14 @@ import { routes } from '@edgar/contracts';
 import { memberId, type MemberId } from '@edgar/core';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { createMembers } from '../../src/handlers/account';
 import {
   createAccountLeave,
   createMemberRemove,
   createMemberRole,
 } from '../../src/handlers/membership';
+import { createFindToken, createTokenAuthentication } from '../../src/handlers/tokens';
 import { contextOf } from './seed';
 
 const fresh = await freshDatabase();
@@ -320,5 +322,71 @@ describe('an Admin changing roles', () => {
       [],
       false,
     ]);
+  });
+});
+
+describe('access tokens of a member taken out', () => {
+  const authenticate = createTokenAuthentication(
+    createFindToken(database, { log: () => undefined }),
+  );
+
+  /**
+   * Stores an access token of a member, as making one does.
+   * @param member The owner.
+   * @param token The token's text.
+   * @returns Nothing.
+   */
+  async function tokenOf(member: MemberId, token: string): Promise<void> {
+    await database
+      .insertInto('access_tokens')
+      .values({
+        member_id: member,
+        name: 'laptop',
+        hash: createHash('sha256').update(token).digest(),
+        access: 'write',
+      })
+      .execute();
+  }
+
+  /**
+   * Signs in with a token.
+   * @param token The token's text.
+   * @returns The sign-in's code, or `accepted`.
+   */
+  async function signIn(token: string): Promise<string> {
+    const result = await authenticate(new Headers({ authorization: `Bearer ${token}` }));
+    return result.ok ? 'accepted' : result.error.code;
+  }
+
+  test('are revoked when an Admin removes the member or they leave, and stay refused once they get a role again', async () => {
+    const access = accessWith({
+      'boss@example.com': 'admin',
+      'gone@example.com': 'operator',
+      'quit@example.com': 'operator',
+    });
+    const [boss, gone, quit] = [
+      await memberWith('boss@example.com'),
+      await memberWith('gone@example.com'),
+      await memberWith('quit@example.com'),
+    ];
+    const removedToken = `edgar_pat_${'R'.repeat(43)}`;
+    const leftToken = `edgar_pat_${'L'.repeat(43)}`;
+    await tokenOf(gone, removedToken);
+    await tokenOf(quit, leftToken);
+    const admin = await contextOf('boss@example.com', access, boss);
+    const before = [await signIn(removedToken), await signIn(leftToken)];
+    await createMemberRemove({ database, access })({ email: 'gone@example.com' }, admin);
+    await leave(access, 'quit@example.com', quit);
+    for (const email of ['gone@example.com', 'quit@example.com'])
+      await createMemberRole({ database, access })({ email, role: 'operator' }, admin);
+    expect({
+      before,
+      after: [await signIn(removedToken), await signIn(leftToken)],
+      roles: await rolesNow(access, ['gone@example.com', 'quit@example.com']),
+    }).toEqual({
+      before: ['accepted', 'accepted'],
+      after: ['error_token_invalid', 'error_token_invalid'],
+      roles: ['operator', 'operator'],
+    });
   });
 });

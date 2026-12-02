@@ -7,7 +7,15 @@ import {
   type Scope,
 } from '@edgar/access';
 import { routes, type InputOf, type OutputOf, type RouteName } from '@edgar/contracts';
-import { err, fromPromise, fromThrowing, ok, type Problem, type Result } from '@edgar/core';
+import {
+  err,
+  fromPromise,
+  fromThrowing,
+  ok,
+  type Authentication,
+  type Problem,
+  type Result,
+} from '@edgar/core';
 import type { z } from 'zod';
 import type { Logger } from '../process/logger';
 import {
@@ -49,6 +57,8 @@ export interface PipelineOptions {
   readonly maxBodyBytes: number;
   /** True on the local socket: every request is the local principal, whom only the service user can reach. */
   readonly local?: boolean;
+  /** The one sign-in still tried for an address past its failed sign-ins, so a valid sign-in is never refused for an address it shares with others; `/mcp` sets its cheap token lookup, and no extension sign-in runs for a blocked address. */
+  readonly blockedSignIn?: Authentication;
   /** Answers a request no core route matches, such as an extension's route; a 404 without it. */
   readonly fallback?: (request: Request, address: string) => Promise<Response>;
 }
@@ -78,7 +88,7 @@ export function sameSiteJson(request: Request): Answer | undefined {
   return undefined;
 }
 
-/** Routes that record a human decision; the local principal is refused them here, whatever their handlers check. */
+/** Routes that record a human decision; the local principal and a token sign-in are refused them here, whatever their handlers check. */
 const decisions: { readonly [Name in RouteName]?: Action } = {
   questionsAnswer: 'question.answer',
   approvalsDecide: 'approval.decide',
@@ -178,7 +188,10 @@ export async function routeResult<Name extends RouteName>(
     if (!allowed.ok) return allowed;
   }
   const decision = decisions[name];
-  if (decision !== undefined && context.scope.principal.kind === 'local') {
+  if (
+    decision !== undefined &&
+    (context.scope.principal.kind === 'local' || context.scope.viaToken)
+  ) {
     const refused = authorize(context.scope, decision, undefined);
     if (!refused.ok) return refused;
   }
@@ -258,7 +271,7 @@ function tooMany(seconds: number): Answer {
 }
 
 /**
- * Admits one request: an address past its failed sign-ins is refused before signing in again, a failed sign-in counts against its address, and every signed-in request counts against its member alone, so members behind one shared proxy never share a limit.
+ * Admits one request: an address past its failed sign-ins is refused before signing in again, or, when `blockedSignIn` is set, tried with that sign-in alone and refused only once it fails, a failed sign-in counts against its address, and every signed-in request counts against its member alone, so members behind one shared proxy never share a limit.
  * @param request The request.
  * @param address The client address.
  * @param options The pipeline's options.
@@ -274,9 +287,13 @@ export async function admit(
     return own.ok ? ok(localScope()) : err(tooMany(own.retryAfterSeconds));
   }
   const blocked = options.limits.failures.check(address);
-  if (!blocked.ok) return err(tooMany(blocked.retryAfterSeconds));
-  const scope = await resolveScope(options.access, request);
+  const only = blocked.ok ? undefined : options.blockedSignIn;
+  if (!blocked.ok && only === undefined) return err(tooMany(blocked.retryAfterSeconds));
+  const access =
+    only === undefined ? options.access : { ...options.access, authentications: [only] };
+  const scope = await resolveScope(access, request);
   if (!scope.ok) {
+    if (!blocked.ok) return err(tooMany(blocked.retryAfterSeconds));
     options.limits.failures.take(address);
     options.access.refused(scope.error);
     return err(signInAnswer(scope.error));

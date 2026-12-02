@@ -9,6 +9,7 @@ import {
 } from '@edgar/core';
 import { errors } from '../error';
 import { openScope, type Scope } from '../scope/authorize';
+import { readOnlyRoles } from '../scope/grants';
 import type { ResolvedMember } from './member';
 
 /** What the access check of a request needs: the mounted authentications, member resolution with the roles the member holds now, and where refusals are logged. */
@@ -42,7 +43,7 @@ const generic = {
  * Proves who sent a request with each mounted authentication in turn.
  * @param authentications The mounted authentications, in configuration order.
  * @param headers The request headers.
- * @returns The first identity proved, else the first refusal.
+ * @returns The first identity proved, else the first refusal that is an outage, so a store that is down answers 503 rather than hiding behind an earlier sign-in's 401, else the first refusal.
  */
 async function identify(
   authentications: readonly Authentication[],
@@ -54,11 +55,14 @@ async function identify(
     if (result.ok) return result;
     refusals.push(result.error);
   }
-  return err(refusals[0] ?? problem(errors, 'error_access_unconfigured'));
+  const outage = refusals.find(
+    (refusal) => refusal.kind === 'unavailable' || refusal.kind === 'internal',
+  );
+  return err(outage ?? refusals[0] ?? problem(errors, 'error_access_unconfigured'));
 }
 
 /**
- * Resolves the scope of a request: who sent it, their member row and the roles they hold now; someone with no role is refused before any row is written.
+ * Resolves the scope of a request: who sent it, their member row and the roles they hold now, capped at Viewer when the proof only reads; someone with no role is refused before any row is written.
  * @param dependencies What the check needs.
  * @param request The request.
  * @returns The scope, or why the request is refused.
@@ -74,7 +78,13 @@ export async function resolveScope(
   }
   const member = await dependencies.members(identity.value);
   if (!member.ok) return member;
-  return openScope(member.value.id, identity.value.email, member.value.roles);
+  const { roles } = member.value;
+  return openScope(
+    member.value.id,
+    identity.value.email,
+    identity.value.readOnly === true ? readOnlyRoles(roles) : roles,
+    identity.value.viaToken === true,
+  );
 }
 
 /**

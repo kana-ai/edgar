@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'bun:test';
-import { Credential, CredentialInput, WorkspaceKey } from '../../src/wire/credentials';
+import {
+  AccessTokenCreated,
+  Credential,
+  CredentialInput,
+  TokenInput,
+  WorkspaceKey,
+} from '../../src/wire/credentials';
 
 const authFile = JSON.stringify({ auth_mode: 'chatgpt', tokens: { access_token: 'a' } }, null, 2);
 
@@ -84,5 +90,38 @@ describe('WorkspaceKey', () => {
       { ...key, hint: '4F2a' },
     ].map((workspaceKey) => WorkspaceKey.safeParse(workspaceKey).success);
     expect(results).toEqual([true, true, false, false, false]);
+  });
+});
+
+describe('TokenInput', () => {
+  it('takes a trimmed name of 1 to 60 characters and read or write, and refuses anything else', () => {
+    const results = [
+      { name: ' laptop ', access: 'read' },
+      { name: 'x'.repeat(60), access: 'write' },
+      { name: '   ', access: 'read' },
+      { name: 'x'.repeat(61), access: 'read' },
+      { name: 'line\nbreak', access: 'read' },
+      { name: 'laptop', access: 'admin' },
+    ].map((input) => TokenInput.safeParse(input).success);
+    expect(results).toEqual([true, true, false, false, false, false]);
+  });
+});
+
+describe('AccessTokenCreated', () => {
+  it('takes only a token with the edgar_pat_ prefix and 32 bytes of base64url', () => {
+    const base = {
+      tokenId: '0195f0a0-0000-7000-8000-000000000001',
+      name: 'laptop',
+      access: 'read',
+      createdAt: '2026-01-01T10:00:00.000Z',
+      lastUsedAt: null,
+      revokedAt: null,
+    };
+    const results = [
+      `edgar_pat_${'A'.repeat(43)}`,
+      `edgar_pat_${'A'.repeat(42)}`,
+      'A'.repeat(53),
+    ].map((token) => AccessTokenCreated.safeParse({ ...base, token }).success);
+    expect(results).toEqual([true, false, false]);
   });
 });

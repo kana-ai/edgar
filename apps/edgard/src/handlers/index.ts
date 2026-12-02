@@ -70,6 +70,7 @@ import {
 } from './settings';
 import { titlesOf } from './format';
 import { createChatThreads } from './threads';
+import { createTokensCreate, createTokensList, createTokensRevoke } from './tokens';
 import { createRunsStep, createRunsTimeline } from './timeline';
 import { createRunsTranscript } from './transcript';
 import { createUsage, type UsageDependencies } from './usage';
@@ -261,5 +262,8 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     chatThreads: createChatThreads(dependencies),
     chatMessages: createChatMessages(dependencies),
     chatSend: createChatSend(dependencies),
+    tokensList: createTokensList(dependencies),
+    tokensCreate: createTokensCreate(dependencies),
+    tokensRevoke: createTokensRevoke(dependencies),
   };
 }

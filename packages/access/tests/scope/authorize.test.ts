@@ -127,3 +127,16 @@ describe('openScope', () => {
     ]);
   });
 });
+
+describe('holdsAtLeast', () => {
+  test('finds a role in the workspace or in any one project', () => {
+    const scopeOf = (workspace: Standing, project: Standing) =>
+      openScope(member, 'one@example.com', { workspace, projects: new Map([[web, project]]) });
+    const cases = [
+      scopeOf('viewer', 'operator'),
+      scopeOf('admin', 'none'),
+      scopeOf('viewer', 'viewer'),
+    ].map((scope) => scope.ok && scope.value.holdsAtLeast('operator'));
+    expect(cases).toEqual([true, true, false]);
+  });
+});

@@ -3,6 +3,7 @@ import type { Client, Outcome, OutputOf, Refusal } from '@edgar/contracts';
 import type {
   BudgetsData,
   ChangeState,
+  ConnectionsData,
   DoctorCheck,
   FilesData,
   Invite,
@@ -46,6 +47,7 @@ export type ShownPage =
   | 'budgets'
   | 'reminders'
   | 'keys'
+  | 'connections'
   | 'pause'
   | 'files'
   | 'audit';
@@ -59,6 +61,7 @@ export const adminPages = [
   'preferences',
   'notifications',
   'keys',
+  'connections',
   'general',
   'members',
   'signin',
@@ -70,12 +73,13 @@ export const adminPages = [
   'audit',
 ] as const satisfies ShownPages;
 
-/** Anyone else's pages: their own profile, preferences, notifications and model keys, since the settings route is for admins. */
+/** Anyone else's pages: their own profile, preferences, notifications, model keys and connections, since the settings route is for admins. */
 export const memberPages = [
   'profile',
   'preferences',
   'notifications',
   'keys',
+  'connections',
 ] as const satisfies ShownPages;
 
 /** One stored credential as the credentials route answers it. */
@@ -682,6 +686,38 @@ export function keysOf(
   );
 }
 
+/**
+ * Maps your personal access tokens onto Connections, never their text; a revoked one is left out, since it never works again.
+ * @param listed The tokens route's answer.
+ * @param now The moment the page is drawn.
+ * @param zone The zone clocks are shown in.
+ * @returns The tokens and the address of /mcp.
+ */
+export function connectionsOf(
+  listed: OutputOf<'tokensList'>,
+  now: Date,
+  zone: string,
+): ConnectionsData {
+  return {
+    address: listed.address,
+    tokens: listed.tokens.flatMap((token) =>
+      token.revokedAt !== null
+        ? []
+        : [
+            {
+              id: token.tokenId,
+              name: token.name,
+              access: token.access,
+              created: startedOf(token.createdAt, now, zone),
+              ...(token.lastUsedAt === null
+                ? {}
+                : { lastUsed: startedOf(token.lastUsedAt, now, zone) }),
+            },
+          ],
+    ),
+  };
+}
+
 /** One workspace key as the workspace keys route answers it. */
 type WorkspaceKeyRow = OutputOf<'workspaceKeys'>['keys'][number];
 
@@ -748,14 +784,14 @@ export function testNoteOf(
 }
 
 /**
- * Builds Settings for someone the settings route refuses: only their profile, preferences, notifications and model keys.
- * @param loaded Their keys, and the model providers a key may be stored for.
+ * Builds Settings for someone the settings route refuses: only their profile, preferences, notifications, model keys and connections.
+ * @param loaded Their keys, the model providers a key may be stored for, and their access tokens.
  * @param profile The signed-in person.
  * @param notifications Their notifications route's answer.
  * @returns The screen's data with their own pages.
  */
 function keysOnly(
-  loaded: Pick<SettingsData, 'keys' | 'providers'>,
+  loaded: Pick<SettingsData, 'keys' | 'providers' | 'connections'>,
   profile: ProfileData,
   notifications: Outcome<NotificationsData>,
 ): SettingsLoad {
@@ -779,7 +815,7 @@ function keysOnly(
 }
 
 /**
- * Reads the settings, every member and waiting invitation, every check of the doctor, your model keys and the workspace's, the pause, today's spend and the first page of the audit log for the Settings screen; the settings route is for admins, so anyone else reads only their keys, or gets the refusal when those fail.
+ * Reads the settings, every member and waiting invitation, every check of the doctor, your model keys and the workspace's, your access tokens, the pause, today's spend and the first page of the audit log for the Settings screen; the settings route is for admins, so anyone else reads only their keys, or gets the refusal when those fail.
  * @param client The client for this request.
  * @param profile The signed-in person, with their workspace role.
  * @param now The moment the page is drawn.
@@ -796,15 +832,17 @@ export async function loadSettings(
 ): Promise<SettingsLoad> {
   const { email } = profile;
   if (profile.role !== 'admin') {
-    const [own, notifications] = await Promise.all([
+    const [own, notifications, tokens] = await Promise.all([
       client.call('credentialsList', {}),
       client.call('accountNotifications', {}),
+      client.call('tokensList', {}),
     ]);
     return own.ok
       ? keysOnly(
           {
             keys: keysOf(own.value.credentials, own.value.providers, email, now, zone),
             providers: own.value.providers,
+            connections: tokens.ok ? connectionsOf(tokens.value, now, zone) : undefined,
           },
           profile,
           notifications,
@@ -824,6 +862,7 @@ export async function loadSettings(
     notifications,
     extensions,
     audit,
+    tokens,
   ] = await Promise.all([
     client.call('settings', {}),
     everyMember(client),
@@ -836,7 +875,9 @@ export async function loadSettings(
     client.call('accountNotifications', {}),
     everyExtension(client),
     client.call('audit', auditInputOf(firstAudit, now)),
+    client.call('tokensList', {}),
   ]);
+  const connections = tokens.ok ? connectionsOf(tokens.value, now, zone) : undefined;
   const { keys, providers } = credentials.ok
     ? {
         keys: keysOf(credentials.value.credentials, credentials.value.providers, email, now, zone),
@@ -846,7 +887,7 @@ export async function loadSettings(
   if (!settings.ok && refusalStateOf(settings.error) === 'denied') {
     return keys === undefined
       ? { kind: 'refused', refusal: settings.error }
-      : keysOnly({ keys, providers }, profile, notifications);
+      : keysOnly({ keys, providers, connections }, profile, notifications);
   }
   const file = settings.ok
     ? settings.value.files.find((entry) => entry.file === 'edgar.toml')
@@ -873,6 +914,7 @@ export async function loadSettings(
       invites: invitationsOf(valueOf(invitations), data.invites, now),
       keys,
       providers,
+      connections,
       notifications: valueOf(notifications),
       workspaceKeys: workspaceKeys.ok
         ? workspaceKeysOf(workspaceKeys.value.keys, providers ?? [], now, zone)

@@ -47,6 +47,12 @@ export const errors = {
     description: '#{email} uses a reserved domain that no person can sign in with.',
     fix: 'Sign in with your own work address.',
   },
+  error_access_token_decision: {
+    kind: 'denied',
+    description:
+      'A personal access token cannot take #{action}: a decision must come from the person, signed in to EDGAR.',
+    fix: 'Answer or approve in the web console or in chat, signed in as yourself.',
+  },
   error_access_local_decision: {
     kind: 'denied',
     description:

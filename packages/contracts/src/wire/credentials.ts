@@ -78,3 +78,42 @@ export const WorkspaceKey = z.strictObject({
 
 /** Every workspace model key, set or not. */
 export const WorkspaceKeys = z.strictObject({ keys: z.array(WorkspaceKey).max(16) });
+
+/** Whether a personal access token only reads, capping its owner at Viewer, or acts with every role its owner holds. */
+const TokenAccess = z.enum(['read', 'write']);
+
+/** A personal access token to make: a name to know it by, and what it may do. */
+export const TokenInput = z.strictObject({
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(60)
+    .regex(/^\P{Cc}*$/u, 'use no control characters'),
+  access: TokenAccess,
+});
+
+/** One of the caller's own access tokens. */
+export const TokenRef = z.strictObject({ tokenId: Identifier });
+
+/** A personal access token as its owner sees it, never its text. */
+export const AccessToken = z.strictObject({
+  tokenId: Identifier,
+  name: z.string().min(1).max(60),
+  access: TokenAccess,
+  createdAt: Instant,
+  lastUsedAt: Instant.nullable(),
+  revokedAt: Instant.nullable(),
+});
+
+/** The caller's own access tokens, newest first, and the address of `/mcp` when the server knows its public address. */
+export const AccessTokens = z.strictObject({
+  tokens: z.array(AccessToken).max(200),
+  address: z.url().max(2100).nullable(),
+});
+
+/** A token just made, with its text: shown this once, since the server keeps only its hash. */
+export const AccessTokenCreated = z.strictObject({
+  ...AccessToken.shape,
+  token: z.string().regex(/^edgar_pat_[A-Za-z0-9_-]{43}$/),
+});

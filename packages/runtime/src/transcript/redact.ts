@@ -18,6 +18,7 @@ export const keyShapes = {
   google: /\bAIza[0-9A-Za-z_-]{35}/,
   stripe: /\b[rs]k_live_[0-9A-Za-z]{24,}/,
   npm: /\bnpm_[A-Za-z0-9]{36}/,
+  edgar_pat: /\bedgar_pat_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/,
 } as const satisfies Record<string, RegExp>;
 
 /** The name of one key shape. */

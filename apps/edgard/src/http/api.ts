@@ -26,6 +26,7 @@ import { createFindName } from '../handlers/access';
 import { variableNames } from '../handlers/extensions';
 import { workspaceKeysOf } from '../handlers/keys';
 import { createFindShare, createShare, createUnshare, shareSecrets } from '../handlers/shares';
+import { createFindToken, createTokenAuthentication } from '../handlers/tokens';
 import { createWrite, createWriting } from '../handlers/writings';
 import type { Logger } from '../process/logger';
 import { mountHost, withSecrets } from '../process/mounts';
@@ -208,12 +209,24 @@ function membersOf(
 }
 
 /**
- * Builds the API and tool endpoints of one listener.
+ * Builds the API and tool endpoints of one listener; only `/mcp` also takes personal access tokens, after the extensions' sign-in, so `/v1` never does and a request with no token is refused as before. `/mcp` counts failed sign-ins in a limiter of its own, and only after a sign-in fails, since every caller behind the proxy shares one address: junk tokens on `/mcp` never block `/v1` or a valid token.
  * @param options The pipeline's options.
+ * @param tokens The sign-in of personal access tokens.
  * @returns The endpoints.
  */
-function endpointsOf(options: Parameters<typeof createPipeline>[0]): Endpoints {
-  return { api: createPipeline(options), mcp: createMcp({ ...options, version: '2' }) };
+export function endpointsOf(options: PipelineOptions, tokens: Authentication): Endpoints {
+  const authentications = [...options.access.authentications, tokens];
+  const failures = createLimiter({ limit: 60, windowMs: 60_000 });
+  return {
+    api: createPipeline(options),
+    mcp: createMcp({
+      ...options,
+      access: { ...options.access, authentications },
+      limits: { ...options.limits, failures },
+      blockedSignIn: tokens,
+      version: '2',
+    }),
+  };
 }
 
 /**
@@ -309,10 +322,15 @@ function servingOf(
  * Builds the API and tool endpoints of one listener, with the extension routes behind the core ones.
  * @param options The pipeline's options.
  * @param serving The extension routes and their ports.
+ * @param tokens The sign-in of personal access tokens, for `/mcp`.
  * @returns The endpoints.
  */
-function servedOf(options: PipelineOptions, serving: ExtensionServing): Endpoints {
-  return endpointsOf({ ...options, fallback: serveExtensions(serving, options) });
+function servedOf(
+  options: PipelineOptions,
+  serving: ExtensionServing,
+  tokens: Authentication,
+): Endpoints {
+  return endpointsOf({ ...options, fallback: serveExtensions(serving, options) }, tokens);
 }
 
 /**
@@ -368,9 +386,10 @@ export async function startApi(
     maxBodyBytes: 64 * 1024,
   };
   const { serving, pub } = servingOf(held, runsRoot);
+  const tokens = createTokenAuthentication(createFindToken(database, logger));
   return ok({
-    endpoints: { ...servedOf(options, serving), pub },
-    local: servedOf({ ...options, local: true }, serving),
+    endpoints: { ...servedOf(options, serving, tokens), pub },
+    local: servedOf({ ...options, local: true }, serving, tokens),
     stop: () => database.destroy(),
   });
 }
