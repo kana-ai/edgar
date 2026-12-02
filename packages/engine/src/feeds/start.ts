@@ -6,6 +6,7 @@ import {
   type FeedItem,
   type MemberId,
   type Problem,
+  type ProjectId,
   type Result,
   type RunId,
   type Trust,
@@ -14,7 +15,7 @@ import type { DatabaseTransaction } from '@edgar/database';
 import { owe } from '../delivery/owe';
 import { errors } from '../error';
 import { createRun, type CreatedRun, type NewRun } from '../store/runs';
-import { againOf, repeatKey } from './family';
+import { againOf, familyRuns, nextNumber, repeatKey } from './family';
 import { batchingOf, joinBatch, type Batching } from './batches';
 import { clean } from './text';
 import { mirrorOf, type Mirror } from './mirror';
@@ -169,6 +170,75 @@ export async function startCard(
 }
 
 /**
+ * Numbers the next run of a batched finding that was worked before, so its new batch never reuses the trigger key an earlier run of it holds.
+ * @param open The page's transaction.
+ * @param place The finding's id, the mount its runs are keyed by and the project that runs it.
+ * @returns The run's number, or undefined when no run of the finding holds its key yet, as when it only rode in another finding's batch.
+ */
+async function laterRun(
+  open: DatabaseTransaction,
+  place: { readonly upstreamId: string; readonly extension: string; readonly projectId: ProjectId },
+): Promise<{ readonly n: number } | undefined> {
+  const family = { key: `${place.extension}:${place.upstreamId}`, ticket: place.upstreamId };
+  const runs = await familyRuns(open, family, place.projectId);
+  return runs.length === 0 ? undefined : { n: nextNumber(runs) };
+}
+
+/**
+ * Decides where a stored item goes: the batch it joins or the card's run that takes it, or the run to start, with its number when it is not the card's first: a recurrence of a fixed run, the next run of a card that came back, or a later batch of a finding worked before.
+ * @param open The page's transaction.
+ * @param feeds The polled feed, the feed that runs it, and the item's recurrence when it is one.
+ * @param item The item, its text cleaned.
+ * @param trust Whether its author is on the team.
+ * @returns The batching, the run that takes it, if any, and the new run's number.
+ */
+async function placeOf(
+  open: DatabaseTransaction,
+  feeds: Parameters<typeof runFor>[1],
+  item: StoredItem,
+  trust: Trust,
+): Promise<{
+  readonly batching: Batching | undefined;
+  readonly joined: RunId | undefined;
+  readonly repeat: { readonly n: number; readonly of?: RunId } | undefined;
+}> {
+  const { recurrence } = feeds;
+  const batching =
+    recurrence === undefined ? batchingOf(feeds.runs.settings, item, trust) : undefined;
+  const place = {
+    storedBy: feeds.polled.feed_id,
+    upstreamId: item.upstreamId,
+    projectId: feeds.runs.project_id,
+    feed: feeds.runs.name,
+  };
+  const keyed = { ...place, extension: feeds.runs.extension };
+  if (recurrence !== undefined) {
+    const repeat =
+      recurrence.kind === 'again'
+        ? { n: recurrence.n }
+        : { n: recurrence.n, of: recurrence.fixed.id };
+    return { batching, joined: undefined, repeat };
+  }
+  if (batching === undefined) {
+    const card = Object.keys(seenOf(item)).length === 0;
+    const again = card ? await againOf(open, keyed, item) : undefined;
+    if (again?.kind === 'newest') return { batching, joined: again.run, repeat: undefined };
+    return {
+      batching,
+      joined: undefined,
+      repeat: again === undefined ? undefined : { n: again.n },
+    };
+  }
+  const batched = await joinBatch(open, place, batching, { item, rider: itemInput(item) });
+  if (batched.kind === 'joined') return { batching, joined: batched.run, repeat: undefined };
+  return {
+    batching,
+    joined: undefined,
+    repeat: batched.again ? await laterRun(open, keyed) : undefined,
+  };
+}
+
+/**
  * Starts the run a stored item wakes, or puts a batched finding into the run of its batch, and links the item's row to that run; a sighting whose fix did not hold starts a recurrence of the fixed run, never batched; a card that already ran links to its newest run, or starts its next run when it came back after that run finished.
  * @param open The page's transaction.
  * @param feeds The polled feed, which stored the item, the feed that runs it, and the item's recurrence when it is one.
@@ -183,39 +253,14 @@ export async function runFor(
   feeds: {
     readonly polled: PolledFeed;
     readonly runs: PolledFeed;
-    readonly recurrence: Extract<Sighting, { readonly kind: 'recurred' }> | undefined;
+    readonly recurrence: Exclude<Sighting, { readonly kind: 'told' }> | undefined;
   },
   item: StoredItem,
   trust: Trust,
   options: PollOptions,
   row: string,
 ): Promise<'stored' | 'started'> {
-  const { recurrence } = feeds;
-  const batching =
-    recurrence === undefined ? batchingOf(feeds.runs.settings, item, trust) : undefined;
-  const place = {
-    storedBy: feeds.polled.feed_id,
-    upstreamId: item.upstreamId,
-    projectId: feeds.runs.project_id,
-    feed: feeds.runs.name,
-  };
-  const card = batching === undefined && Object.keys(seenOf(item)).length === 0;
-  const again =
-    card && recurrence === undefined
-      ? await againOf(open, { ...place, extension: feeds.runs.extension }, item)
-      : undefined;
-  const joined =
-    batching === undefined
-      ? again?.kind === 'newest'
-        ? again.run
-        : undefined
-      : await joinBatch(open, place, batching, itemInput(item));
-  const repeat =
-    recurrence === undefined
-      ? again?.kind === 'again'
-        ? { n: again.n }
-        : undefined
-      : { n: recurrence.n, of: recurrence.fixed.id };
+  const { batching, joined, repeat } = await placeOf(open, feeds, item, trust);
   const run =
     joined === undefined
       ? await startRun(open, runOf(feeds.runs, item, trust, options, batching, repeat))
