@@ -37,7 +37,17 @@ describe('failureEntry', () => {
     expect(failureEntry('edgar-self', { ...run, step: null })?.service).toBe('card.to-pr/run');
   });
 
+  test('reads a stored step input EDGAR cannot read as its own bug', () => {
+    const stored = { ...failure, code: 'error_step_input_invalid', kind: 'invalid' };
+    const entry = failureEntry('edgar-self', { ...run, failure: stored });
+    expect(entry?.text.split('\n')[0]).toBe('error_step_input_invalid');
+  });
+
   test.each([
+    [
+      'an answer that does not match',
+      { ...failure, code: 'error_flow_answer_invalid', kind: 'invalid' },
+    ],
     ['a failure that is not a bug', { ...failure, kind: 'unavailable' }],
     ['a failure with an unknown field', { ...failure, cause: 'vendor text' }],
     ['no failure at all', null],
