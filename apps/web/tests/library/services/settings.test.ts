@@ -672,8 +672,18 @@ const credential = (overrides: Partial<CredentialRow> = {}): CredentialRow => ({
 });
 const now = new Date('2026-11-28T10:00:00Z');
 
+/** The model providers the credentials route lists, without OpenAI, so a key of a provider no longer mounted is named by its id. */
+const providers: OutputOf<'credentialsList'>['providers'] = [
+  {
+    id: 'anthropic',
+    name: 'Anthropic',
+    labels: { api_key: 'Anthropic API key', subscription: 'Claude subscription' },
+    subscription: 'token',
+  },
+];
+
 describe('keysOf', () => {
-  test("keeps only your own keys, even for an Admin, shows clocks in the zone and an API key's last four characters, and leaves a retired key out", () => {
+  test("keeps only your own keys, even for an Admin, shows clocks in the zone and an API key's last four characters, and leaves a retired key out, and names each by its provider, or by its id when the provider is not mounted", () => {
     const keys = keysOf(
       [
         credential(),
@@ -692,6 +702,7 @@ describe('keysOf', () => {
           owner: 'Sam@Example.com',
         }),
       ],
+      providers,
       'ADA@example.com',
       now,
       'UTC',
@@ -700,6 +711,8 @@ describe('keysOf', () => {
       {
         id: '00000000-0000-4000-8000-0000000000c1',
         provider: 'anthropic',
+        providerName: 'Anthropic',
+        label: 'Anthropic API key',
         kind: 'api_key',
         state: 'active',
         checked: '09:02',
@@ -708,6 +721,8 @@ describe('keysOf', () => {
       {
         id: '00000000-0000-4000-8000-0000000000c2',
         provider: 'openai',
+        providerName: 'openai',
+        label: 'openai subscription',
         kind: 'subscription',
         state: 'limited',
         limitedUntil: '16:00',
@@ -735,7 +750,7 @@ describe('workspaceKeysOf', () => {
       },
     } as const;
     expect(
-      workspaceKeysOf([{ ...row, set: false }, row, checked], now, 'UTC').map((key) => [
+      workspaceKeysOf([{ ...row, set: false }, row, checked], providers, now, 'UTC').map((key) => [
         key.state,
         key.checked,
         key.limitedUntil,
@@ -793,6 +808,7 @@ describe('loadSettings', () => {
               owner: 'sam@example.com',
             }),
           ],
+          providers,
         }),
       ),
     );
@@ -802,7 +818,13 @@ describe('loadSettings', () => {
       pages: adminPages,
       settings: {
         state: 'loaded',
-        result: { ok: true, value: { keys: [{ id: '00000000-0000-4000-8000-0000000000c1' }] } },
+        result: {
+          ok: true,
+          value: {
+            keys: [{ id: '00000000-0000-4000-8000-0000000000c1', label: 'Anthropic API key' }],
+            providers,
+          },
+        },
       },
     });
   });
@@ -832,7 +854,7 @@ describe('loadSettings', () => {
             : doctor,
         );
       }
-      return answer(accepted(settings), accepted({ credentials: [] }))(path);
+      return answer(accepted(settings), accepted({ credentials: [], providers }))(path);
     });
     const load = await loadSettings(client, ada, now, 'UTC', 'UTC');
     const data =
@@ -857,9 +879,11 @@ describe('loadSettings', () => {
     const { client, asked } = routedClient((path) =>
       path.startsWith('/v1/usage')
         ? accepted(usage)
-        : answer(accepted(settings), accepted({ credentials: [] }))(path),
+        : answer(accepted(settings), accepted({ credentials: [], providers }))(path),
     );
-    const refusing = routedClient(answer(accepted(settings), accepted({ credentials: [] })));
+    const refusing = routedClient(
+      answer(accepted(settings), accepted({ credentials: [], providers })),
+    );
     expect([
       spent(await loadSettings(client, ada, now, 'Europe/Berlin', 'UTC')),
       asked.filter((path) => path.startsWith('/v1/usage')),
@@ -880,7 +904,7 @@ describe('loadSettings', () => {
       const { client } = routedClient((path) =>
         path.startsWith('/v1/workspace/keys')
           ? keysAnswer
-          : answer(accepted(settings), accepted({ credentials: [] }))(path),
+          : answer(accepted(settings), accepted({ credentials: [], providers }))(path),
       );
       const load = await loadSettings(client, ada, now, 'UTC', 'UTC');
       return load.kind === 'loaded' && load.settings.state === 'loaded' && load.settings.result.ok
@@ -893,6 +917,7 @@ describe('loadSettings', () => {
           variable: 'OPENAI_API_KEY',
           label: 'OpenAI API key',
           provider: 'openai',
+          providerName: 'openai',
           kind: 'api_key',
           state: 'unset',
         },
@@ -913,7 +938,7 @@ describe('loadSettings', () => {
 
   test('reads only the keys and notifications of a member who is not an admin, asking for nothing else', async () => {
     const { client, asked } = routedClient(
-      answer(accepted(settings), accepted({ credentials: [credential()] })),
+      answer(accepted(settings), accepted({ credentials: [credential()], providers })),
     );
     const load = await loadSettings(client, { ...ada, role: 'operator' }, now, 'UTC', 'UTC');
     expect([load, asked]).toMatchObject([
@@ -927,6 +952,7 @@ describe('loadSettings', () => {
             value: {
               profile: { ...ada, role: 'operator' },
               keys: [{ id: '00000000-0000-4000-8000-0000000000c1' }],
+              providers,
             },
           },
         },
@@ -957,7 +983,7 @@ describe('loadSettings', () => {
       const { client } = routedClient((path) =>
         path.startsWith('/v1/account/notifications')
           ? notificationsAnswer
-          : answer(accepted(settings), accepted({ credentials: [] }))(path),
+          : answer(accepted(settings), accepted({ credentials: [], providers }))(path),
       );
       const load = await loadSettings(client, { ...ada, role }, now, 'UTC', 'UTC');
       return load.kind === 'loaded' && load.settings.state === 'loaded' && load.settings.result.ok
@@ -979,7 +1005,9 @@ describe('loadSettings', () => {
   });
 
   test('gives an admin the settings route refuses only their own keys', async () => {
-    const { client } = routedClient(answer(refused, accepted({ credentials: [credential()] })));
+    const { client } = routedClient(
+      answer(refused, accepted({ credentials: [credential()], providers })),
+    );
     const load = await loadSettings(client, ada, now, 'UTC', 'UTC');
     expect(load).toMatchObject({
       kind: 'loaded',
@@ -987,7 +1015,10 @@ describe('loadSettings', () => {
       saved: undefined,
       settings: {
         state: 'loaded',
-        result: { ok: true, value: { keys: [{ id: '00000000-0000-4000-8000-0000000000c1' }] } },
+        result: {
+          ok: true,
+          value: { keys: [{ id: '00000000-0000-4000-8000-0000000000c1' }], providers },
+        },
       },
     });
   });

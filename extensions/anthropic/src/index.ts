@@ -12,6 +12,7 @@ export const anthropic = defineProvider({
   host,
   prefix: '/anthropic',
   base: '/anthropic',
+  name: 'Anthropic',
   labels: { api_key: 'Anthropic API key', subscription: 'Claude subscription' },
   variables: {
     baseUrl: 'ANTHROPIC_BASE_URL',

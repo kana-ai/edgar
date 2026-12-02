@@ -3,17 +3,23 @@ import { Button } from '#ui/button/index';
 import { StatusChip } from '#ui/data-display/index';
 import { Notice, StatePage } from '#ui/feedback/index';
 import { usePaged } from '#ui/navigation/index';
-import { Add01Icon, ChatGptIcon, ClaudeIcon, Icon } from '#ui/icon/index';
+import { Add01Icon, ChatGptIcon, ClaudeIcon, Icon, Key01Icon } from '#ui/icon/index';
 import { Figure } from '#ui/screens/figures/index';
 import { type Editing, PageTitle, Row, Section } from '#ui/screens/settings/sections/settings-rows';
-import { keyName, PROVIDER_NAMES } from '#ui/screens/settings/settings-logic';
-import type { KeyProvider, ModelKey } from '#ui/screens/settings/types';
+import type { ModelKey } from '#ui/screens/settings/types';
 
-/** Each provider's mark, the tile before a key's name. */
-export const BRAND = { anthropic: ClaudeIcon, openai: ChatGptIcon } as const satisfies Record<
-  KeyProvider,
-  typeof ClaudeIcon
->;
+/** The marks of the providers EDGAR ships, by provider id. */
+const BRANDS: ReadonlyMap<string, typeof ClaudeIcon> = new Map([
+  ['anthropic', ClaudeIcon],
+  ['openai', ChatGptIcon],
+]);
+
+/**
+ * Finds a provider's mark, the tile before a key's name; a provider with none shows a key.
+ * @param provider The provider id.
+ * @returns The icon.
+ */
+export const brandOf = (provider: string): typeof ClaudeIcon => BRANDS.get(provider) ?? Key01Icon;
 
 /** What a key's last check found: works, limited or refused. */
 export const KeyState = ({
@@ -87,13 +93,13 @@ const KeyRow = ({
   onTest: (keyId: string) => Promise<void>;
   onRemove: (keyId: string) => void;
 }) => {
-  const name = keyName(modelKey);
+  const name = modelKey.label;
   return (
     <>
       <Row
         lead={
           <span className="inline-flex h-7 w-5 shrink-0 items-center justify-center text-ink">
-            <Icon icon={BRAND[modelKey.provider]} size={16} />
+            <Icon icon={brandOf(modelKey.provider)} size={16} />
           </span>
         }
         label={name}
@@ -113,7 +119,7 @@ const KeyRow = ({
       </Row>
       {modelKey.state === 'broken' ? (
         <Notice tone="bad" className="-mt-1.5 pb-3 text-[12.5px] leading-[18px]">
-          {`${PROVIDER_NAMES[modelKey.provider]} refused this key. Runs skip it. Add a new key, then remove this one.`}
+          {`${modelKey.providerName} refused this key. Runs skip it. Add a new key, then remove this one.`}
         </Notice>
       ) : null}
     </>

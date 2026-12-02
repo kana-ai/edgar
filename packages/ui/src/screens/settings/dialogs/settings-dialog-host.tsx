@@ -50,7 +50,12 @@ export const SettingsDialogs = ({
         />
       ) : null}
       {dialog?.kind === 'addKey' ? (
-        <AddKeyDialog open onOpenChange={close} onAdd={props.onAddKey} />
+        <AddKeyDialog
+          open
+          onOpenChange={close}
+          providers={data.providers ?? []}
+          onAdd={props.onAddKey}
+        />
       ) : null}
     </>
   );

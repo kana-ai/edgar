@@ -132,8 +132,13 @@ export type Invite = {
   readonly addedBy: string;
 };
 
-/** A model provider a key calls. */
-export type KeyProvider = 'anthropic' | 'openai';
+/** A model provider a key may be stored for: its id, its name, what its API key and subscription are called, and whether a subscription is one token, which Settings takes, or a login file, which only the command line takes. */
+export type KeyProvider = {
+  readonly id: string;
+  readonly name: string;
+  readonly labels: { readonly api_key: string; readonly subscription: string };
+  readonly subscription: 'token' | 'login';
+};
 
 /** A subscription token, or a plain API key. */
 export type KeyKind = 'subscription' | 'api_key';
@@ -141,7 +146,11 @@ export type KeyKind = 'subscription' | 'api_key';
 /** A stored model key as the server lists it, never its value. */
 export type ModelKey = {
   readonly id: string;
-  readonly provider: KeyProvider;
+  readonly provider: string;
+  /** "Anthropic". */
+  readonly providerName: string;
+  /** "Claude subscription". */
+  readonly label: string;
   readonly kind: KeyKind;
   readonly state: 'active' | 'limited' | 'broken';
   /** When a limited key works again: "16:00", "Tue". */
@@ -158,7 +167,9 @@ export type WorkspaceKey = {
   readonly variable: string;
   /** "Claude subscription". */
   readonly label: string;
-  readonly provider: KeyProvider;
+  readonly provider: string;
+  /** "Anthropic". */
+  readonly providerName: string;
   readonly kind: KeyKind;
   /** Unset when .env does not set it, untested until someone tests it, else what the last test found. */
   readonly state: 'unset' | 'untested' | ModelKey['state'];
@@ -170,7 +181,7 @@ export type WorkspaceKey = {
 
 /** A key to add; its value goes to the server once and is never shown again. */
 export type NewModelKey = {
-  readonly provider: KeyProvider;
+  readonly provider: string;
   readonly kind: KeyKind;
   readonly value: string;
 };
@@ -279,6 +290,8 @@ export type SettingsData = {
   readonly invites: readonly Invite[];
   /** Model keys; left out when they did not load. */
   readonly keys?: readonly ModelKey[] | undefined;
+  /** The model providers a key may be stored for; left out when the keys did not load. */
+  readonly providers?: readonly KeyProvider[] | undefined;
   /** The workspace's model keys; left out when they did not load. */
   readonly workspaceKeys?: readonly WorkspaceKey[] | undefined;
   readonly pause: PauseData;
