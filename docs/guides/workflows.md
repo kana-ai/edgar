@@ -106,7 +106,7 @@ None. Each workflow reaches the outside only through the mounts it uses: the for
 
 ## Limits
 
-- The loops of `card.to-pr` stop at the `[limits]` it reads: `max_attempts` for verify, `review_passes` for review and `max_repairs` for CI. When the verify or review loop reaches its limit, or stops making progress, the run ends declined, the review loop after one more round; the CI loop waits for a person.
+- The loops of `card.to-pr` stop at the `[limits]` it reads: `max_attempts` for verify, `review_passes` for review and `max_repairs` for CI. When the verify or review loop reaches its limit, or stops making progress, the plan goes back to the planner, at most twice a run, and the run ends declined only after that; the CI loop waits for a person.
 - `pr.review` checks out only a team member's pull request. A review by comments only, with no checkout, is not yet built.
 - Workflows are TypeScript code. There is no workflow file format.
 
@@ -119,7 +119,7 @@ None. Each workflow reaches the outside only through the mounts it uses: the for
 | `error_plan_invalid`               | The planner's plan does not match its schema.                                                      | The planner replies with one plan object.                                                      |
 | `error_plan_drifted`               | The project added a protected path or an approval after the plan froze.                            | Start a new run from the card.                                                                 |
 | `error_flow_declined`              | EDGAR declined the card.                                                                           | Nothing; a changed card starts a new run.                                                      |
-| `error_plan_rejected`              | The plan turned out wrong twice.                                                                   | Say more about the change on the card, then start a new run.                                   |
+| `error_plan_rejected`              | The plan still turned out wrong after planning again twice.                                        | Say more about the change on the card, then start a new run.                                   |
 | `error_flow_decided`               | EDGAR asked a person, who decided to change nothing, or to close the finding in its scanner.       | Nothing; start a new run from the card if the decision changes.                                |
 | `error_flow_read_only`             | The card's author is outside the team.                                                             | A team member opens the card again.                                                            |
 | `error_window_source_unknown`      | No log source is mounted under the entry's `source`.                                               | Mount it, or fix `source` in `[[investigate]]`.                                                |

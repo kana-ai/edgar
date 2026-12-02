@@ -406,7 +406,7 @@ function planMoveNote({ input, movable, moveRefused, project }: z.infer<typeof T
 }
 
 /**
- * The plan prompt; after the implementer sent a plan back, it carries that plan and the reason, and after a person decided, their decision.
+ * The plan prompt; after a plan went back, it carries that plan and what was learned, such as the implementer's reason, its spent refusals or the findings a review loop could not close, and after a person decided, their decision.
  * @param state The triaged state.
  * @returns The prompt.
  */
@@ -419,9 +419,9 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
     ...(replan === null
       ? []
       : [
-          'Your last plan turned out wrong while it was implemented; plan again with this in mind.',
+          'Your last plan did not get the change done; plan again with what was learned. The checkout keeps the work done so far, and the next implementer builds on it, so plan from there. When review findings are listed, the new plan must cover every one, and its paths name every file they need, files outside the last plan included.',
           fence(
-            untrusted(`Plan: ${replan.previous}\nWhy it was wrong: ${replan.reason}`),
+            untrusted(`Plan: ${replan.previous}\nWhat was learned: ${replan.reason}`),
             'the last plan',
           ),
           ...instructed(replan.instructions),
@@ -454,6 +454,11 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
 export function implementPrompt(state: z.infer<typeof Slotted>): string {
   return [
     'Implement the plan in the checkout. A bug fix adds a test that fails before the fix.',
+    ...(state.replan === null
+      ? []
+      : [
+          'The checkout already holds the work done under an earlier plan. Build on it: keep what still serves this plan and change what does not.',
+        ]),
     planned(state),
     ...analysed(state),
     ...refused(state, 'Your last attempt was refused; fix that first.'),
@@ -665,13 +670,13 @@ export function fixPrompt(state: z.infer<typeof Reviewed>): string {
     (finding) => `- ${findingLine(finding)}`,
   );
   return [
-    'Fix each upheld review finding in the checkout. Change only what the findings need, inside the plan.',
+    'Fix each upheld review finding in the checkout. Change only what the findings need; when a finding needs a file outside the plan, change it too, and Edgar adds it to the plan.',
     planned(state),
     fence(untrusted(findings.join('\n')), 'the reviewer'),
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
     voice,
-    'Reply with one JSON object: {"changed": string} saying what you changed, or {"refusal": string} with the reason when a finding cannot or should not be fixed; a refusal goes to a person.',
+    'Reply with one JSON object: {"changed": string} saying what you changed, or {"refusal": string} with the reason when a finding cannot or should not be fixed; your edits stay, and a refusal sends the change back to the planner with your reason and the findings.',
   ].join('\n\n');
 }
 

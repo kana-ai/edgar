@@ -364,12 +364,12 @@ export function movedText(project: string, reason: string): string {
 }
 
 /**
- * The comment a card gets when the plan turned out wrong a second time.
+ * The comment a card gets when the plan still turned out wrong after the run planned again as often as it may.
  * @param reason The implementer's last reason.
  * @returns The comment.
  */
 export function planRejectedText(reason: string): string {
-  return `I stopped because my plan turned out wrong twice. ${sentence(reason)}`;
+  return `I stopped because my plan still turned out wrong after I planned the change again twice. ${sentence(reason)}`;
 }
 
 /** The most characters a comment on the card about failed checks holds, as a recorded question did. */
@@ -419,12 +419,12 @@ export function refusedText(
 }
 
 /**
- * The comment a card gets when the review loop still stopped short of clean after the one more round Edgar gave it by itself, and the run ends declined.
+ * The comment a card gets when the review loop still stopped short of clean after the run planned the change again as often as it may, and the run ends declined.
  * @param reason Why the loop stopped, with the findings left.
  * @returns The comment.
  */
 export function blockedText(reason: string): string {
-  return `I stopped without a pull request after one more round. ${sentence(clip(reason, 600))}`;
+  return `I stopped without a pull request after planning the change again twice, the most a run may. ${sentence(clip(reason, 600))}`;
 }
 
 /**
@@ -445,15 +445,6 @@ export function heldBecause(riskReason: string, question: string | undefined): s
       ? ''
       : ` What to check: ${sentence(plain(question)).replace(/[.!]$/, '?')}`;
   return `because ${lower}.${check}`;
-}
-
-/**
- * The comment a card gets when the fixer could not fix what the review found, and the run ends without a pull request.
- * @param reason The fixer's reason.
- * @returns The comment.
- */
-export function fixRefusedText(reason: string): string {
-  return `I stopped without a pull request: I couldn't fix what the review found. ${sentence(clip(reason, 300))}`;
 }
 
 /**

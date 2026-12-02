@@ -2,9 +2,8 @@ import type { z } from 'zod';
 import { sentence } from '../shared/messages';
 import type { Finding as FindingSchema, RoundFacts as RoundSchema } from '../shared/state';
 
-/** The review loop's limits: scope fixed by design, growth as the project's `[workflows."card.to-pr"]` knobs set it, and the rounds before it stops, which `review_passes` sets. */
+/** The review loop's limits: growth as the project's `[workflows."card.to-pr"]` knobs set it, and the rounds after which only findings that shrink keep it going, which `review_passes` sets. */
 export type ReviewLimits = {
-  readonly scope: 'plan_paths_plus_round1';
   readonly maxGrowthRatio: number;
   readonly maxExtraFiles: number;
   readonly passes: number;
@@ -12,7 +11,6 @@ export type ReviewLimits = {
 
 /** The review loop's limits, with the default growth and three rounds. */
 export const reviewLimits: ReviewLimits = {
-  scope: 'plan_paths_plus_round1',
   maxGrowthRatio: 1.5,
   maxExtraFiles: 2,
   passes: 3,
@@ -43,16 +41,16 @@ export type DroppedFinding = RoundFacts['dropped'][number];
 /** The fingerprint of the slot's tree after a round, or a marker that it failed to compute. */
 export type Fingerprint = RoundFacts['fingerprint'];
 
-/** Why the review loop stopped: clean, a review that could not read the change, stuck on scope, growth or a tree seen before, or out of rounds. */
+/** Why the review loop stopped: clean, a review that could not read the change, stuck on growth, a tree seen before or the same findings again, or out of rounds with findings that did not shrink. */
 export type LoopStop =
   | { readonly kind: 'clean' }
   | { readonly kind: 'passes'; readonly rounds: number }
   | { readonly kind: 'unreviewed'; readonly reason: string }
-  | { readonly kind: 'scope'; readonly paths: readonly string[] }
   | { readonly kind: 'growth'; readonly lines: number; readonly files: number }
-  | { readonly kind: 'no_progress'; readonly fingerprint: string };
+  | { readonly kind: 'no_progress'; readonly fingerprint: string }
+  | { readonly kind: 'repeated' };
 
-/** A stop short of clean: Edgar gives the fixer one more round by itself, and the next such stop ends the run declined. */
+/** A stop short of clean: Edgar plans the change again with what the loop learned, until the run has planned again as often as it may. */
 export type ParkedStop = Exclude<LoopStop, { readonly kind: 'clean' }>;
 
 /** What the loop does next. */
@@ -77,18 +75,6 @@ export function isTestFile(path: string): boolean {
     parts.slice(0, -1).some((part) => testFolders.has(part)) ||
     testNames.some((pattern) => pattern.test(name))
   );
-}
-
-/**
- * Lists the paths the fixer touched outside the plan's paths, round 1's paths and test files.
- * @param history The rounds so far, never empty.
- * @param plan The plan's expected paths.
- * @returns The paths outside the scope.
- */
-function outsideScope(history: readonly RoundFacts[], plan: ReadonlySet<string>): string[] {
-  const first = new Set(history[0]?.changedPaths);
-  const last = history.at(-1)?.changedPaths ?? [];
-  return last.filter((path) => !plan.has(path) && !first.has(path) && !isTestFile(path));
 }
 
 /**
@@ -130,9 +116,42 @@ function noProgress(history: readonly RoundFacts[]): LoopStop | undefined {
 }
 
 /**
- * Decides the next review round from recorded facts only. Clean wins, then scope, growth and no
- * progress, then the round limit, so a loop with findings left after its last allowed round stops. Takes the plan's paths beside the design's two arguments, since scope and growth
- * are measured against them.
+ * Names a round's upheld findings by path and summary, so two rounds compare by what they found, not by the ids the reviewer gave.
+ * @param facts The round.
+ * @returns The findings as one sorted list.
+ */
+function foundIn(facts: RoundFacts | undefined): string {
+  return (facts?.upheld ?? [])
+    .map((finding) => `${finding.path}\n${finding.summary}`)
+    .sort()
+    .join('\n\n');
+}
+
+/**
+ * Finds a review that upheld the same findings as the round before, so a fix that changed nothing the reviewer cares about stops.
+ * @param history The rounds so far.
+ * @returns The repeated stop, or undefined.
+ */
+function repeated(history: readonly RoundFacts[]): LoopStop | undefined {
+  const before = history.at(-2);
+  if (before === undefined) return undefined;
+  const found = foundIn(history.at(-1));
+  return found !== '' && found === foundIn(before) ? { kind: 'repeated' } : undefined;
+}
+
+/**
+ * Tells whether the last round upheld fewer findings than the round before, so the fixer is still getting somewhere.
+ * @param history The rounds so far.
+ * @returns True when the findings shrank.
+ */
+function shrinking(history: readonly RoundFacts[]): boolean {
+  const before = history.at(-2);
+  const last = history.at(-1);
+  return before !== undefined && last !== undefined && last.upheld.length < before.upheld.length;
+}
+
+/**
+ * Decides the next review round from recorded facts only. Clean wins, then growth, a tree seen before and the same findings again, then the round limit, past which only findings that shrink every round keep the loop going. Takes the plan's paths beside the design's two arguments, since growth is measured against them.
  * @param history The rounds so far, numbered from 1 in order; anything else is a bug and throws.
  * @param limits The loop's limits.
  * @param planPaths The plan's expected paths.
@@ -152,25 +171,11 @@ export function nextRound(
   if (last.reReviewed && last.upheld.length === 0)
     return { continue: false, stop: { kind: 'clean' } };
   const plan = new Set(planPaths);
-  const paths = outsideScope(history, plan);
-  const stop: LoopStop | undefined =
-    paths.length > 0
-      ? { kind: 'scope', paths }
-      : (growth(history, limits, plan) ?? noProgress(history));
+  const stop = growth(history, limits, plan) ?? noProgress(history) ?? repeated(history);
   if (stop !== undefined) return { continue: false, stop };
-  if (history.length >= limits.passes)
+  if (history.length >= limits.passes && !shrinking(history))
     return { continue: false, stop: { kind: 'passes', rounds: history.length } };
   return { continue: true };
-}
-
-/**
- * Names up to three paths, then how many more, so a question stays short.
- * @param paths The paths.
- * @returns The paths as words.
- */
-function namePaths(paths: readonly string[]): string {
-  const shown = paths.slice(0, 3).join(', ');
-  return paths.length > 3 ? `${shown} and ${paths.length - 3} more` : shown;
 }
 
 /**
@@ -180,8 +185,6 @@ function namePaths(paths: readonly string[]): string {
  */
 function describeStop(stop: Exclude<ParkedStop, { readonly kind: 'unreviewed' }>): string {
   switch (stop.kind) {
-    case 'scope':
-      return `My fixes changed files outside the plan (${namePaths(stop.paths)})`;
     case 'growth': {
       const files = stop.files === 1 ? '1 file' : `${stop.files} files`;
       const outside = stop.files === 0 ? '' : ` and ${files} outside the plan`;
@@ -189,8 +192,10 @@ function describeStop(stop: Exclude<ParkedStop, { readonly kind: 'unreviewed' }>
     }
     case 'no_progress':
       return 'My last fix brought the code back to an earlier version';
+    case 'repeated':
+      return 'The review found the same problems again after my fix';
     case 'passes':
-      return `I ran ${stop.rounds} review rounds, as many as this workspace allows`;
+      return `I ran ${stop.rounds} review rounds, as many as this workspace allows while the findings do not shrink`;
     default:
       stop satisfies never;
       throw new Error('unreachable');
@@ -209,7 +214,7 @@ function findingsLeft(count: number): string {
 }
 
 /**
- * Says why the review loop stopped short of clean, for the card when the run ends declined: a review that could not read the change says why; any other stop says what stopped it, how many findings are left, and the first of them.
+ * Says why the review loop stopped short of clean, for the planner that plans again and for the card when the run ends declined: a review that could not read the change says why; any other stop says what stopped it, how many findings are left, and the first of them.
  * @param stop The stop.
  * @param left The findings still upheld.
  * @returns The reason, one or two sentences.

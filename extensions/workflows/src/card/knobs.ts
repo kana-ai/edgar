@@ -8,7 +8,7 @@ import { cardWorkflow } from './catalog';
 /** The knobs of every workflow a file names, by workflow name, as `[workflows."<name>"]` tables give them. */
 type FileKnobs = Readonly<Record<string, Readonly<Record<string, unknown>>>>;
 
-/** card.to-pr's knobs as `[workflows."card.to-pr"]` names them: how many times round 1's changed lines a review round may grow to, and how many files beyond the plan, tests not counted, it may touch, before the loop parks on a person. */
+/** card.to-pr's knobs as `[workflows."card.to-pr"]` names them: how many times round 1's changed lines a review round may grow to, and how many new files beyond the plan, tests not counted, it may touch, before the plan goes back to the planner. */
 const CardKnobs = z.strictObject({
   review_growth_ratio: z.number().min(1).max(10).optional(),
   review_extra_files: z.int().min(0).max(50).optional(),
