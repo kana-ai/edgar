@@ -1,9 +1,6 @@
 import type { Generated } from 'kysely';
 import type { Json } from './json';
 
-/** The runtimes the `sessions_runtime_check` constraint allows; each is also an extension and AGENT.md name. */
-export const sessionRuntimes = ['claude-code', 'claude-sdk', 'codex', 'edgar'] as const;
-
 /** The session states the `sessions_status_check` constraint allows. */
 export const sessionStatuses = ['open', 'closed', 'lost'] as const;
 
@@ -48,7 +45,7 @@ export interface SessionsTable {
   readonly step_id: string;
   readonly parent_session_id: string | null;
   readonly agent_id: string | null;
-  readonly runtime: (typeof sessionRuntimes)[number];
+  readonly runtime: string;
   readonly model: string;
   readonly provider_session: string | null;
   readonly prefix_sha256: Buffer;

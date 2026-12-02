@@ -1,10 +1,12 @@
 import { ProjectFile, WorkspaceFile, type Workspace } from '@edgar/configuration';
+import { parseAgent, type AgentDefinition } from '@edgar/agents';
 import { err, ok, skillName } from '@edgar/core';
+import { defineRuntime } from '@edgar/runtime';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkAgents } from '../../src/checks/agents';
+import { checkAgents, checkRuntimes } from '../../src/checks/agents';
 
 const workspace: Workspace = {
   root: '/w',
@@ -105,6 +107,56 @@ describe('checkAgents', () => {
   test('skips when the workspace did not load', async () => {
     expect((await checkAgents(undefined)).checks).toMatchObject([
       { name: 'agents', status: 'skip' },
+    ]);
+  });
+});
+
+/**
+ * Reads an agent that runs on a runtime.
+ * @param name The agent's name.
+ * @param runtime The runtime it names.
+ * @returns The agent.
+ */
+function agentOn(name: string, runtime: string): AgentDefinition {
+  const text = `---\nname: ${name}\ndescription: Works.\nruntime: ${runtime}\nmodel: sonnet\nmemory: {}\n---\nWork.\n`;
+  const parsed = parseAgent(`agents/${name}/AGENT.md`, name, text);
+  if (!parsed.ok) throw new Error(parsed.error.map((found) => found.code).join(', '));
+  return parsed.value;
+}
+
+describe('checkRuntimes', () => {
+  const acme = {
+    runtime: defineRuntime({
+      name: 'acme-agent',
+      capabilities: { resume: false, preToolHook: false, osSandboxOnly: true },
+      create: () => err({ code: 'error_unused', kind: 'internal', message: '', fix: '' }),
+    }),
+  };
+
+  test('names the runtimes when mounted extensions, or EDGAR itself, provide them all', () => {
+    const agents = [agentOn('coder', 'acme-agent'), agentOn('reader', 'edgar')];
+    expect(checkRuntimes(agents, [{ runtime: undefined }, acme])).toEqual([
+      { name: 'agent runtimes', status: 'pass', detail: 'acme-agent, edgar' },
+    ]);
+  });
+
+  test('warns of each agent on a runtime no mounted extension provides', () => {
+    const agents = [agentOn('coder', 'acme-agnet'), agentOn('reader', 'acme-agent')];
+    expect(checkRuntimes(agents, [acme])).toMatchObject([
+      {
+        name: 'agent runtimes',
+        status: 'warn',
+        code: 'error_agent_runtime_missing',
+        detail:
+          'Agent coder runs on acme-agnet, and no mounted extension provides it, so its sessions cannot start.',
+      },
+    ]);
+  });
+
+  test('skips until the agents and the extensions load', () => {
+    expect([checkRuntimes(undefined, [acme]), checkRuntimes([], undefined)]).toMatchObject([
+      [{ status: 'skip' }],
+      [{ status: 'skip' }],
     ]);
   });
 });

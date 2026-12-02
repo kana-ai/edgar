@@ -1,6 +1,6 @@
 import { artifactId, microUsd, projectId, runId, stepId } from '@edgar/core';
 import { z } from 'zod';
-import { sessionEventTypes, sessionOutcomes, sessionRuntimes, sessionStatuses } from '../../tables';
+import { sessionEventTypes, sessionOutcomes, sessionStatuses } from '../../tables';
 import { bytes, integer, jsonValue, timestamp } from './parse';
 
 const tokens = z.int().min(0);
@@ -25,7 +25,7 @@ export const sessionRow = z.strictObject({
   step_id: stepId,
   parent_session_id: z.uuid().nullable(),
   agent_id: z.uuid().nullable(),
-  runtime: z.enum(sessionRuntimes),
+  runtime: z.string(),
   model: z.string(),
   provider_session: z.string().nullable(),
   prefix_sha256: bytes,

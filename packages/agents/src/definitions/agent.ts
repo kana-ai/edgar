@@ -8,7 +8,7 @@ import {
   modelAlias,
   reservedPrefix,
   reservedPrefixes,
-  runtimeNames,
+  runtimeName,
   skillName,
   ToolName,
 } from './names';
@@ -19,7 +19,7 @@ const memoryAccess = z.enum(['none', 'recall', 'recall+capture']);
 export const AgentFrontmatter = z.strictObject({
   name: agentName,
   description: z.string().min(1).max(300),
-  runtime: z.enum(runtimeNames),
+  runtime: runtimeName,
   model: modelAlias,
   fallback_model: modelAlias.optional(),
   effort: z.enum(effortLevels).optional(),

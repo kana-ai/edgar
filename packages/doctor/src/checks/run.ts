@@ -2,7 +2,7 @@ import { readWorkspaceEnvironment, type ResolveHostModule } from '@edgar/configu
 import type { Environment } from '@edgar/core';
 import { report, type DoctorReport } from '../report/check';
 import { checkAccess } from './access';
-import { checkAgents, type LoadRegistry } from './agents';
+import { checkAgents, checkRuntimes, type LoadRegistry } from './agents';
 import { checkApplicationDatabase, checkDatabase, type InspectDatabase } from './database';
 import { checkEnvironment } from './environment';
 import { checkExtensions, type LoadConfiguration } from './extensions';
@@ -59,6 +59,7 @@ export async function runDoctor(
     ...(await checkScripts(workspace.workspace)),
     ...agents.checks,
     ...extensions.checks,
+    ...checkRuntimes(agents.agents, extensions.mounts),
     ...checkForges(workspace.workspace, extensions.forges),
     ...variables,
     ...access,
