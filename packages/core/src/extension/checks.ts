@@ -74,6 +74,7 @@ const declarations = {
           .max(48)
           .regex(/^[a-z][a-z0-9]*(_[a-z0-9]+)*$/, 'use snake_case'),
         description: z.string().min(1).max(1024),
+        reads: z.literal(true, { error: 'a tool only reads' }),
         input: strictObject,
         run: callable,
       }),

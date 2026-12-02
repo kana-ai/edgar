@@ -13,7 +13,7 @@ export {
   type SkillName,
 } from '@edgar/core';
 
-/** Every tool an agent can name; an agent holds none unless it names them. `logs.read` reads a mounted logs slot within that slot's byte caps, reporting the gaps. */
+/** Every tool of EDGAR's own an agent can name; an agent holds none unless it names them. `logs.read` reads a mounted logs slot within that slot's byte caps, reporting the gaps. */
 export const toolNames = [
   'fs.read',
   'fs.search',
@@ -26,10 +26,29 @@ export const toolNames = [
   'logs.read',
 ] as const;
 
-/** Parses a tool name. */
-export const ToolName = z.enum(toolNames);
+/** One of EDGAR's own tools. */
+export type OwnTool = (typeof toolNames)[number];
+
+/** Parses the name of a tool a mount offers: the mount id, two underscores, and the tool's own name. */
+const MountedToolName = z.templateLiteral([
+  z.string().regex(/[a-z0-9][a-z0-9-]{0,62}/),
+  '__',
+  z.string().regex(/[a-z][a-z0-9]*(_[a-z0-9]+)*/),
+]);
+
+/** Parses a tool name: one of EDGAR's own, or one a mount offers. */
+export const ToolName = z.union([z.enum(toolNames), MountedToolName]);
 /** One tool name. */
 export type ToolName = z.infer<typeof ToolName>;
+
+/**
+ * Tells one of EDGAR's own tools from a tool a mount offers.
+ * @param tool The tool.
+ * @returns Whether it is EDGAR's own.
+ */
+export function isOwnTool(tool: ToolName): tool is OwnTool {
+  return toolNames.some((own) => own === tool);
+}
 
 /** Parses the name of the runtime an agent runs on, which a mounted extension provides, or `edgar`, the built-in one. */
 export const runtimeName = z

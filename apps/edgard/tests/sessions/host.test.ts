@@ -275,10 +275,25 @@ describe('runtimeHost spawn', () => {
 });
 
 describe('runtimeHost commands', () => {
-  test('hooks the guard through the edgar CLI on the session socket', () => {
+  test('hooks the guard through the edgar CLI on the session socket, started outside the checkout', () => {
     expect(hostWith().host.guardCommand('/srv/sessions/one.sock')).toEqual([
+      '/usr/bin/env',
+      '-C',
+      '/',
       '/usr/local/bin/edgar',
       'guard',
+      '--socket',
+      '/srv/sessions/one.sock',
+    ]);
+  });
+
+  test('serves the session tools through the edgar CLI on the session socket', () => {
+    expect(hostWith().host.toolsCommand('/srv/sessions/one.sock')).toEqual([
+      '/usr/bin/env',
+      '-C',
+      '/',
+      '/usr/local/bin/edgar',
+      'tools',
       '--socket',
       '/srv/sessions/one.sock',
     ]);
