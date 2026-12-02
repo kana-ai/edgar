@@ -19,6 +19,7 @@ import {
   type Workflow,
 } from '@edgar/engine';
 import { cardWorkflows, secretsOf } from '../cards/ports';
+import { deskSecrets } from '../sessions/desk';
 import { unservedFeeders, unservedWindows } from './feeds';
 import { workerFloor } from './disk';
 import { warningsOf, type Logger } from './logger';
@@ -60,9 +61,19 @@ async function sessionsOf(
   const { workspace, environment, database } = input;
   const logger = context.logger;
   const { mounts, environments } = prepared;
-  const { logs, forges } = prepared.sources;
-  const sessions = { workspace, environment, database, mounts, forges, logger, environments, logs };
-  return startSessions(context.sessions, sessions);
+  const { logs, forges, tools } = prepared.sources;
+  return startSessions(context.sessions, {
+    workspace,
+    environment,
+    database,
+    mounts,
+    forges,
+    logger,
+    environments,
+    logs,
+    tools,
+    secrets: deskSecrets(secretsOf(environment), mounts, environment),
+  });
 }
 
 /**

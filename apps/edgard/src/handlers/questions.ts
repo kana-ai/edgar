@@ -1,5 +1,5 @@
 import { AskedQuestion } from '@edgar/contracts';
-import { ok, type Problem, type Result } from '@edgar/core';
+import { ok, type LiveQuestions, type Problem, type Result } from '@edgar/core';
 import { parseRow, read, type Database } from '@edgar/database';
 import { sql } from 'kysely';
 import { z } from 'zod';
@@ -77,4 +77,43 @@ export async function askedQuestions(
     asked.push(parsed.value);
   }
   return ok(asked);
+}
+
+/**
+ * Builds how a channel tells which of its questions can still take an answer. A question is closed only once its run ended or no step of its wait is open, so a run that woke on words its wait then refuses, and waits again at the same step, keeps its question; an id that is no id is closed.
+ * @param database The worker's database.
+ * @returns The lookup.
+ */
+export function liveQuestions(database: Database): LiveQuestions {
+  return async (questionIds) => {
+    const ids = questionIds.filter((id) => z.uuid().safeParse(id).success);
+    if (ids.length === 0) return ok(new Map());
+    const rows = await read(database, (reader) =>
+      reader
+        .selectFrom('steps as asked')
+        .innerJoin('runs', 'runs.id', 'asked.run_id')
+        .innerJoin('steps as current', (join) =>
+          join
+            .onRef('current.run_id', '=', 'asked.run_id')
+            .onRef('current.name', '=', 'asked.name'),
+        )
+        .distinctOn('asked.id')
+        .select(['asked.id', 'current.id as current', 'runs.status', 'runs.waiting_on'])
+        .where('asked.id', 'in', ids)
+        .where('runs.status', 'not in', ['succeeded', 'failed', 'cancelled'])
+        .where('current.status', 'in', ['waiting', 'running'])
+        .orderBy('asked.id')
+        .orderBy('current.iteration', 'desc')
+        .execute(),
+    );
+    if (!rows.ok) return rows;
+    return ok(
+      new Map(
+        rows.value.map(({ id, current, status, waiting_on }) => [
+          id,
+          { current, waits: status === 'waiting' && waiting_on === 'person' },
+        ]),
+      ),
+    );
+  };
 }
