@@ -1,5 +1,4 @@
-import { modelOf } from '@edgar/agents';
-import { buildPrefix, type PermissionPolicy, type SessionSpec } from '@edgar/runtime';
+import { buildPrefix, modelOf, type PermissionPolicy, type SessionSpec } from '@edgar/runtime';
 import { join } from 'node:path';
 import { accessOf } from './guard';
 import type { PortDependencies, Prepared } from './opening';
@@ -43,7 +42,7 @@ export function specOf(
     parent: null,
     agent: {
       name: front.name,
-      model: modelOf(front.model),
+      model: modelOf(front.model, dependencies.proxy.providers),
       ...(front.effort === undefined ? {} : { effort: front.effort }),
       definitionSha256: definition.definitionSha256,
     },

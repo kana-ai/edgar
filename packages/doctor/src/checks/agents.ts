@@ -60,6 +60,21 @@ export async function checkAgents(
 const builtIn = 'edgar';
 
 /**
+ * Lists the runtimes agents can run on: EDGAR's own and those mounted extensions provide.
+ * @param mounts The mounted extensions.
+ * @returns Their names.
+ */
+export function providedRuntimes(
+  mounts: readonly Pick<ExtensionMount, 'runtime'>[],
+): ReadonlySet<string> {
+  const mounted = mounts.flatMap((mount) => {
+    const adapter = runtimeOf(mount.runtime);
+    return adapter.ok ? [adapter.value.name] : [];
+  });
+  return new Set([builtIn, ...mounted]);
+}
+
+/**
  * Checks that a mounted extension provides the runtime each agent names, since an agent on any other runtime cannot start a session; a workspace that mounts fewer runtimes than its agents name still works for the rest, so this only warns.
  * @param agents The agents, or undefined when they did not load.
  * @param mounts The mounted extensions, or undefined when the configuration did not load.
@@ -72,13 +87,7 @@ export function checkRuntimes(
   const name = 'agent runtimes';
   if (agents === undefined) return [skip(name, 'skipped until the agents load')];
   if (mounts === undefined) return [skip(name, 'the extensions did not load')];
-  const provided = new Set([
-    builtIn,
-    ...mounts.flatMap((mount) => {
-      const adapter = runtimeOf(mount.runtime);
-      return adapter.ok ? [adapter.value.name] : [];
-    }),
-  ]);
+  const provided = providedRuntimes(mounts);
   const named = agents.map(({ frontmatter }) => ({
     agent: frontmatter.name,
     runtime: frontmatter.runtime,

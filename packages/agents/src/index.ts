@@ -7,7 +7,6 @@ export {
 export {
   agentName,
   modelAlias,
-  modelOf,
   reservedPrefixes,
   skillName,
   ToolName,

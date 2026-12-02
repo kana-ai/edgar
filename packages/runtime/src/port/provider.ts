@@ -93,6 +93,8 @@ export interface ModelProvider {
   readonly id: ProviderId;
   readonly name: string;
   readonly labels: Readonly<Record<CredentialKind, string>>;
+  /** The model ids its short model names stand for, such as `sonnet`; none when it has no short names. */
+  readonly aliases?: ReadonlyMap<string, string>;
   readonly host: string;
   readonly prefix: string;
   readonly base: string;
@@ -115,6 +117,7 @@ export function defineProvider(provider: ModelProvider): ModelProvider {
   return Object.freeze({
     ...provider,
     calls: new Map(provider.calls),
+    ...(provider.aliases === undefined ? {} : { aliases: new Map(provider.aliases) }),
     labels: Object.freeze({ ...provider.labels }),
     limits: Object.freeze({ ...provider.limits }),
     variables: Object.freeze({
@@ -122,4 +125,21 @@ export function defineProvider(provider: ModelProvider): ModelProvider {
       subscriptions: Object.freeze([...provider.variables.subscriptions]),
     }),
   });
+}
+
+/**
+ * Turns an agent's model name into the model id a runtime's client sends, so the proxy's exact model check and the price lookup see the same name the call carries; the first provider that has the name wins.
+ * @param model The agent's model, a short name or already an id.
+ * @param providers The model providers of the mounted runtimes.
+ * @returns The model id.
+ */
+export function modelOf(
+  model: string,
+  providers: readonly Pick<ModelProvider, 'aliases'>[],
+): string {
+  for (const { aliases } of providers) {
+    const id = aliases?.get(model);
+    if (id !== undefined) return id;
+  }
+  return model;
 }

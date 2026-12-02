@@ -1,9 +1,19 @@
-import { modelOf, type AgentDefinition } from '@edgar/agents';
+import type { AgentDefinition } from '@edgar/agents';
 import type { Workspace } from '@edgar/configuration';
-import { err, ok, problem, type Environment, type Problems, type Result } from '@edgar/core';
+import {
+  err,
+  ok,
+  problem,
+  type Environment,
+  type ExtensionMount,
+  type Problems,
+  type Result,
+} from '@edgar/core';
 import { parseDatabaseURL, withConnection, type DatabaseURL } from '@edgar/database';
+import { modelOf, mountedProviders, type ModelProvider } from '@edgar/runtime';
 import { errors } from '../error';
 import { failures, pass, skip, type Check } from '../report/check';
+import { providedRuntimes } from './agents';
 
 /** Reads the models with a price in force, or undefined when the database has no prices yet because edgard never migrated it; replaced in tests. */
 export type ReadPricedModels = (
@@ -49,20 +59,27 @@ async function readPricedModels(
 /**
  * Lists each agent with the model ids it names: its model and its fallback model.
  * @param agents The agents.
+ * @param providers The model providers of the mounted runtimes, whose short model names are read.
  * @returns One pair per agent and model.
  */
-function namedModels(agents: readonly AgentDefinition[]): readonly [string, string][] {
+function namedModels(
+  agents: readonly AgentDefinition[],
+  providers: readonly ModelProvider[],
+): readonly [string, string][] {
   return agents.flatMap(({ frontmatter }) =>
     [frontmatter.model, frontmatter.fallback_model].flatMap((model) =>
-      model === undefined ? [] : [[frontmatter.name, modelOf(model)] satisfies [string, string]],
+      model === undefined
+        ? []
+        : [[frontmatter.name, modelOf(model, providers)] satisfies [string, string]],
     ),
   );
 }
 
 /**
- * Checks that every model an agent names has a price in force, since the model proxy refuses a call to an unpriced model.
+ * Checks that every model an agent names has a price in force, since the model proxy refuses a call to an unpriced model; an agent on a runtime nothing provides is left to its own check, since its provider's short model names are not known.
  * @param workspace The loaded workspace, or undefined when it did not load.
  * @param agents The agents, or undefined when they did not load.
+ * @param mounts The mounted extensions, or undefined when the configuration did not load.
  * @param environment The workspace's variables.
  * @param read Reads the priced models.
  * @returns One pass, one failure per agent and unpriced model, or one skip.
@@ -70,14 +87,18 @@ function namedModels(agents: readonly AgentDefinition[]): readonly [string, stri
 export async function checkPrices(
   workspace: Workspace | undefined,
   agents: readonly AgentDefinition[] | undefined,
+  mounts: readonly Pick<ExtensionMount, 'runtime'>[] | undefined,
   environment: Environment,
   read: ReadPricedModels = readPricedModels,
 ): Promise<readonly Check[]> {
   const name = 'model prices';
   if (workspace === undefined) return [skip(name, 'skipped until the workspace loads')];
   if (agents === undefined) return [skip(name, 'skipped until the agents load')];
-  const named = namedModels(agents);
-  if (named.length === 0) return [skip(name, 'no agent names a model')];
+  if (mounts === undefined) return [skip(name, 'skipped until the extensions load')];
+  const provided = providedRuntimes(mounts);
+  const runnable = agents.filter(({ frontmatter }) => provided.has(frontmatter.runtime));
+  const named = namedModels(runnable, mountedProviders(mounts));
+  if (named.length === 0) return [skip(name, 'no agent on a mounted runtime names a model')];
   const variable = workspace.file.database.url_variable;
   const url = parseDatabaseURL(environment[variable] ?? '', variable);
   if (!url.ok) return [skip(name, 'skipped until the database URL is set')];

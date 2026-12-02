@@ -1,7 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { ok } from '@edgar/core';
 import { edgarRuntime } from '../../src/edgar/loop';
-import { defineRuntime, runtimeOf, type RuntimeAdapter } from '../../src/port/adapter';
+import {
+  defineRuntime,
+  mountedProviders,
+  runtimeOf,
+  type RuntimeAdapter,
+} from '../../src/port/adapter';
+import { testProvider } from '../fixtures/provider';
 import { createdOn, fakeHost } from './conformance';
 
 const adapter: RuntimeAdapter = {
@@ -78,5 +84,27 @@ describe('defineRuntime', () => {
       runtime.name,
       runtime.capabilities,
     ]).toEqual([true, 'edgar', false, 'edgar', edgar.capabilities]);
+  });
+});
+
+describe('mountedProviders', () => {
+  test('lists the providers of the mounted runtimes once each, in mount order, and skips a mount without a runtime', () => {
+    const first = testProvider('first');
+    const second = testProvider('second');
+    const mounts = [
+      { runtime: defineRuntime({ ...adapter, providers: [first] }) },
+      { runtime: undefined },
+      {},
+      {
+        runtime: defineRuntime({
+          ...adapter,
+          name: 'other',
+          providers: [second, testProvider('first')],
+        }),
+      },
+    ];
+    const listed = mountedProviders(mounts);
+    expect(listed.map((provider) => provider.id)).toEqual(['first', 'second']);
+    expect(listed[0]).toBe(first);
   });
 });

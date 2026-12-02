@@ -49,6 +49,7 @@ export { editText, fileTools, insideRoot, type ToolDescriptor } from './edgar/to
 export { errors } from './error';
 export {
   defineRuntime,
+  mountedProviders,
   runtimeOf,
   type RuntimeAdapter,
   type RuntimeHost,
@@ -144,6 +145,7 @@ export {
 export { addUsage, emptyUsage, usageMeter } from './proxy/usage';
 export {
   defineProvider,
+  modelOf,
   type ModelProvider,
   type Outgoing,
   type ProviderCall,

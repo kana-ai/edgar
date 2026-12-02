@@ -19,6 +19,7 @@ import { createDatabase, defaultSessionLimits, type Database } from '@edgar/data
 import { databaseURLs, runDoctor } from '@edgar/doctor';
 import { spendCapsOf } from '@edgar/engine';
 import { resolveHostModule } from '@edgar/extensions';
+import { mountedProviders } from '@edgar/runtime';
 import { parseConfiguration } from '../configuration';
 import { createHandlers, type HandlerDependencies } from '../handlers';
 import { createFindName } from '../handlers/access';
@@ -28,7 +29,7 @@ import { createFindShare, createShare, createUnshare, shareSecrets } from '../ha
 import { createWrite, createWriting } from '../handlers/writings';
 import type { Logger } from '../process/logger';
 import { mountHost, withSecrets } from '../process/mounts';
-import { mountedProviders, providerEnvironment } from '../sessions/proxy';
+import { providerEnvironment } from '../sessions/proxy';
 import { findOf, publicImages } from './evidence';
 import { extensionEntries, serveExtensions, type ExtensionServing } from './extension';
 import { createMcp } from './mcp';

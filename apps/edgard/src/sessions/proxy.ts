@@ -13,7 +13,6 @@ import type { AgentRequest } from '@edgar/engine';
 import {
   memberCredentials,
   rotatingStore,
-  runtimeOf,
   type CredentialStore,
   type ModelProvider,
   type ProxyOptions,
@@ -92,23 +91,6 @@ interface Sessions {
   readonly holders: WeakMap<ProxySession, Holder>;
   readonly rests: Rests;
   readonly renewals: Renewals;
-}
-
-/**
- * Lists the model providers of the mounted runtimes, one per id, in mount order.
- * @param mounts The mounted extensions.
- * @returns The providers.
- */
-export function mountedProviders(
-  mounts: readonly Pick<ExtensionMount, 'runtime'>[],
-): readonly ModelProvider[] {
-  const found = new Map<string, ModelProvider>();
-  for (const mount of mounts) {
-    const adapter = runtimeOf(mount.runtime);
-    const providers = adapter.ok ? (adapter.value.providers ?? []) : [];
-    for (const provider of providers) if (!found.has(provider.id)) found.set(provider.id, provider);
-  }
-  return [...found.values()];
 }
 
 /**

@@ -12,20 +12,12 @@ import {
   type Problem,
   type Result,
 } from '@edgar/core';
-import {
-  defineRuntime,
-  proxyHandler,
-  type ModelProvider,
-  type ProxyOptions,
-  type RuntimeName,
-  type Usage,
-} from '@edgar/runtime';
+import { proxyHandler, type ProxyOptions, type Usage } from '@edgar/runtime';
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { errors } from '../../src/error';
 import {
   startModelProxy,
-  mountedProviders,
   providerEnvironment,
   type ProxyDependencies,
 } from '../../src/sessions/proxy';
@@ -330,33 +322,5 @@ describe('providerEnvironment', () => {
         OPENAI_API_KEY: 'plain',
       },
     );
-  });
-});
-
-describe('mountedProviders', () => {
-  /**
-   * Defines a runtime that calls the given model providers.
-   * @param name The runtime's name.
-   * @param providers The providers it calls.
-   * @returns The runtime.
-   */
-  const calling = (name: RuntimeName, providers: readonly ModelProvider[]) =>
-    defineRuntime({
-      name,
-      capabilities: { resume: false, preToolHook: false, osSandboxOnly: false },
-      providers,
-      create: () => err(problem(errors, 'error_session_closed', { session: name })),
-    });
-
-  test('lists the providers of the mounted runtimes once each, in mount order, and skips a mount without a runtime', () => {
-    const mounts = [
-      { runtime: calling('claude-code', [anthropic]) },
-      { runtime: undefined },
-      { runtime: calling('codex', [openai, anthropic]) },
-    ];
-    expect(mountedProviders(mounts).map((provider) => provider.id)).toEqual([
-      'anthropic',
-      'openai',
-    ]);
   });
 });
