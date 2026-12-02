@@ -674,6 +674,43 @@ describe('cardToPr', () => {
     expect(Triaged.parse(stored)).not.toHaveProperty('facts');
   });
 
+  test.each([
+    ['no fact', []],
+    ['a fact Edgar cannot check', [{ kind: 'check', checkRunId: 'run-7' }]],
+  ])(
+    'a scanner finding triage declines with %s is worked, never declined without proof',
+    async (_case, facts) => {
+      const state = world();
+      const finding = { ...team, item: { ...team.item, findings: ['scanner/1'] } };
+      state.replies.triage = JSON.stringify({
+        decision: 'nothing',
+        reason: 'Not reachable.',
+        facts,
+      });
+      const driven = await drive(flow(state), state, finding);
+      expect(driven.cancelled).toBeUndefined();
+      expect(driven.reached).toContain('plan');
+      expect(state.prompts[1]).toContain('Not reachable.');
+      expect(state.prompts[1]).toContain(
+        facts.length === 0 ? 'without a fact Edgar could check' : 'cannot be checked at triage',
+      );
+    },
+  );
+
+  test('a scanner finding triage declines as already done on a commit of the default branch still ends declined', async () => {
+    const state = world();
+    const sha = 'd'.repeat(40);
+    state.onMain.add(sha);
+    const finding = { ...team, item: { ...team.item, findings: ['scanner/1'] } };
+    state.replies.triage = JSON.stringify({
+      decision: 'nothing',
+      reason: 'Fixed by the commit that bumps the package',
+      facts: [{ kind: 'commit', repository: 'octo/example', sha }],
+    });
+    const driven = await drive(flow(state), state, finding);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+  });
+
   test('a fenced triage decline still has its commit checked, and a commit not on the default branch works the card', async () => {
     const state = world();
     const reply = JSON.stringify({
