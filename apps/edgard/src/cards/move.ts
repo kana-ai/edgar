@@ -37,34 +37,18 @@ interface Place {
 }
 
 /**
- * Reads a run and the other projects its team item can be moved to: those whose active feed reads the same mount into the same workflow and tracker, takes the item as the team's, and never ran it. A batch and a retry have none.
+ * Reads the active feeds of a mount, in projects that are not archived and never ran an item's key, oldest first.
  * @param open The transaction.
- * @param run The run.
- * @returns The run, its settings and the places, none when the finding cannot be moved.
+ * @param extension The mount the feeds read.
+ * @param key The item's key.
+ * @returns The feeds, with their project's slug and id.
  */
-async function placesOf(open: DatabaseTransaction, run: string) {
-  const parent = await open
-    .selectFrom('runs')
-    .selectAll()
-    .where('id', '=', run)
-    .executeTakeFirstOrThrow();
-  const settings = TeamRun.safeParse(parent.settings);
-  const none = { parent, settings: undefined, key: '', places: [] };
-  if (!settings.success || 'batch' in settings.data || parent.ticket === null) return none;
-  const own = await open
-    .selectFrom('feeds')
-    .select('extension')
-    .where('project_id', '=', parent.project_id)
-    .where('name', '=', settings.data.feed)
-    .where('archived_at', 'is', null)
-    .executeTakeFirst();
-  const key = `${own?.extension ?? ''}:${parent.ticket}`;
-  if (own === undefined || parent.trigger_key !== key) return none;
-  const rows = await open
+async function activeFeeds(open: DatabaseTransaction, extension: string, key: string) {
+  return open
     .selectFrom('feeds')
     .innerJoin('projects', 'projects.id', 'feeds.project_id')
     .select(['projects.slug', 'feeds.project_id', 'feeds.name', 'feeds.settings'])
-    .where('feeds.extension', '=', own.extension)
+    .where('feeds.extension', '=', extension)
     .where('feeds.archived_at', 'is', null)
     .where('feeds.status', '=', 'active')
     .where('projects.archived_at', 'is', null)
@@ -81,6 +65,35 @@ async function placesOf(open: DatabaseTransaction, run: string) {
     )
     .orderBy('feeds.created_at')
     .execute();
+}
+
+/**
+ * Reads a run and the other projects its team item can be moved to: those whose active feed reads the same mount into the same workflow and tracker, takes the item as the team's, and never ran it. A retry moves as the run the item started does, which it follows back through what it retries; a batch, and a run the item never started, have none.
+ * @param open The transaction.
+ * @param run The run.
+ * @returns The run, its settings and the places, none when the finding cannot be moved.
+ */
+async function placesOf(open: DatabaseTransaction, run: string) {
+  const parent = await open
+    .selectFrom('runs')
+    .selectAll()
+    .where('id', '=', run)
+    .executeTakeFirstOrThrow();
+  const settings = TeamRun.safeParse(parent.settings);
+  const none = { parent, origin: undefined, settings: undefined, key: '', places: [] };
+  if (!settings.success || 'batch' in settings.data || parent.ticket === null) return none;
+  const own = await open
+    .selectFrom('feeds')
+    .select('extension')
+    .where('project_id', '=', parent.project_id)
+    .where('name', '=', settings.data.feed)
+    .where('archived_at', 'is', null)
+    .executeTakeFirst();
+  const key = `${own?.extension ?? ''}:${parent.ticket}`;
+  if (own === undefined) return none;
+  const origin = await startedBy(open, parent, key);
+  if (origin === undefined) return none;
+  const rows = await activeFeeds(open, own.extension, key);
   const written = CardAuthor.safeParse(parent.settings);
   const author =
     (settings.data.source ?? undefined) === undefined && written.success
@@ -92,7 +105,37 @@ async function placesOf(open: DatabaseTransaction, run: string) {
     if (!same || !trusts(read, author)) return [];
     return [{ project: row.slug, projectId: row.project_id, feed: row.name }];
   });
-  return { parent, settings: settings.data, key, places };
+  return { parent, origin, settings: settings.data, key, places };
+}
+
+/** The most retries a run is followed back through to the run its item started. */
+const retryDepth = 20;
+
+/**
+ * Finds the run an item started that a run is, or retries: the run itself when the item started it, else the first run it retries, back through earlier retries, whose key is the item's.
+ * @param open The transaction.
+ * @param run The run.
+ * @param key The item's key.
+ * @returns The run's id, or undefined when the item started none of them.
+ */
+async function startedBy(
+  open: DatabaseTransaction,
+  run: { readonly id: string; readonly trigger_key: string; readonly retry_of: string | null },
+  key: string,
+): Promise<string | undefined> {
+  let at = run;
+  for (let hop = 0; hop <= retryDepth; hop += 1) {
+    if (at.trigger_key === key) return at.id;
+    if (at.retry_of === null) return undefined;
+    const earlier = await open
+      .selectFrom('runs')
+      .select(['id', 'trigger_key', 'retry_of'])
+      .where('id', '=', at.retry_of)
+      .executeTakeFirst();
+    if (earlier === undefined) return undefined;
+    at = earlier;
+  }
+  return undefined;
 }
 
 /**
@@ -113,9 +156,9 @@ export function movableOf(): CardPorts['movable'] {
 export function moveOf(): CardPorts['move'] {
   return async (context, move) => {
     const open = context.transaction;
-    const { parent, settings, key, places } = await placesOf(open, context.runId);
+    const { parent, origin, settings, key, places } = await placesOf(open, context.runId);
     const place = places.find((each) => each.project === move.project);
-    if (settings === undefined || place === undefined) return ok(false);
+    if (settings === undefined || origin === undefined || place === undefined) return ok(false);
     const run = await createRun(open, {
       projectId: projectId.parse(place.projectId),
       workflow: { name: parent.workflow, fingerprint: parent.workflow_fingerprint },
@@ -134,7 +177,7 @@ export function moveOf(): CardPorts['move'] {
     await open
       .updateTable('feed_items')
       .set({ run_id: run.runId })
-      .where('run_id', '=', context.runId)
+      .where('run_id', 'in', [context.runId, origin])
       .execute();
     return ok(true);
   };

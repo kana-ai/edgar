@@ -194,11 +194,60 @@ describe('movable', () => {
   test.each([
     ["an outside author's item", { mode: 'feeder_outside' }, undefined],
     ['a batch', { batch: 'dependencies' }, undefined],
-    ['a run the finding did not start itself, such as a retry', {}, 'retry:1'],
+    ['a run the finding did not start itself, and that retries none it started', {}, 'retry:1'],
   ])('lists nothing for %s', async (_name, kept, key) => {
     const { mount, run } = await found(kept, key);
     await projectWith(mount);
     expect(await places(run)).toEqual([]);
+  });
+});
+
+/**
+ * Seeds a retry of a run, as a retry from the run's page makes it: its own key, the same card and settings, and what it retries.
+ * @param of The run it retries.
+ * @returns The retry.
+ */
+async function retryOf(of: RunId): Promise<RunId> {
+  const parent = await fresh.database
+    .selectFrom('runs')
+    .select(['project_id', 'settings'])
+    .where('id', '=', of)
+    .executeTakeFirstOrThrow();
+  const run = await seedRun(fresh.database, parent.project_id, {
+    ticket: 'finding-1',
+    title: 'A finding',
+    trigger_key: `retry:${crypto.randomUUID()}`,
+  });
+  await fresh.database
+    .updateTable('runs')
+    .set({ settings: jsonb(parent.settings), retry_of: of, retry_from_stage: 1 })
+    .where('id', '=', run)
+    .execute();
+  return runId.parse(run);
+}
+
+describe('a retry', () => {
+  test('lists the places of the run the finding started, through earlier retries, and moves the finding there with its item', async () => {
+    const { mount, from, run } = await found();
+    const to = await projectWith(mount);
+    const retry = await retryOf(await retryOf(run));
+    expect(await places(retry)).toEqual([to.slug]);
+    const started = await inStep(retry, async (context) =>
+      moveOf()(context, { project: to.slug, input: inputOf(retry) }),
+    );
+    expect(started).toEqual(ok(true));
+    const moved = await fresh.database
+      .selectFrom('runs')
+      .select(['id', 'trigger_key'])
+      .where('project_id', '=', to.id)
+      .executeTakeFirstOrThrow();
+    expect(moved.trigger_key).toBe(`${mount}:finding-1`);
+    const item = await fresh.database
+      .selectFrom('feed_items')
+      .select('run_id')
+      .where('feed_id', '=', from.feed)
+      .executeTakeFirstOrThrow();
+    expect(item.run_id).toBe(moved.id);
   });
 });
 
