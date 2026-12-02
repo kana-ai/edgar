@@ -1,4 +1,6 @@
 import { err, memberId, ok, problem } from '@edgar/core';
+import { anthropic } from '@edgar/extension-anthropic';
+import { openai } from '@edgar/extension-openai';
 import type { AuditEntry } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import type { AuditKeeping } from '../../src/handlers/audit';
@@ -41,7 +43,17 @@ function fakeOf(
     logged.push(...entries);
     return ok(undefined);
   };
-  return { dependencies: { modelVariables, upstream, keyChecks, keepAudit }, sent, logged };
+  return {
+    dependencies: {
+      modelVariables,
+      upstream,
+      providers: [anthropic, openai],
+      keyChecks,
+      keepAudit,
+    },
+    sent,
+    logged,
+  };
 }
 
 /**
@@ -152,6 +164,15 @@ describe('createWorkspaceKeysTest', () => {
     const answer = await tested(dependencies, 'CLAUDE_CODE_OAUTH_TOKEN');
     expect([answer.ok ? 'ok' : answer.error.code, sent.length]).toEqual([
       'error_workspace_key_unset',
+      0,
+    ]);
+  });
+
+  test('refuses a key of a provider no mounted runtime calls, and calls no provider', async () => {
+    const { dependencies, sent } = fakeOf({ OPENAI_API_KEY: apiKey });
+    const answer = await tested({ ...dependencies, providers: [anthropic] }, 'OPENAI_API_KEY');
+    expect([answer.ok ? 'ok' : answer.error.code, sent.length]).toEqual([
+      'error_provider_not_mounted',
       0,
     ]);
   });

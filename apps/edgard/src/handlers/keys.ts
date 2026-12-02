@@ -1,9 +1,10 @@
 import { WorkspaceVariable, type OutputOf } from '@edgar/contracts';
 import { err, ok, problem, type Environment, type Problem, type Result } from '@edgar/core';
-import { checkCredential, type Mark } from '@edgar/runtime';
+import type { Mark } from '@edgar/runtime';
 import { errors } from '../error';
 import type { Handler } from '../http/pipeline';
 import type { AuditKeeping } from './audit';
+import { checkWith, type CredentialsDependencies } from './credentials';
 import { memberOf } from './pause';
 
 /** A workspace key as the API shows it. */
@@ -22,6 +23,7 @@ export type KeyChecks = Map<Variable, NonNullable<WorkspaceKey['check']>>;
 export interface WorkspaceKeysDependencies {
   readonly modelVariables: Environment;
   readonly upstream: (url: string, init: RequestInit) => Promise<Response>;
+  readonly providers: CredentialsDependencies['providers'];
   readonly keyChecks: KeyChecks;
 }
 
@@ -87,20 +89,20 @@ export function createWorkspaceKeys(
 
 /**
  * Tests each value of a variable in turn with one tiny model call, and keeps the worst: refused, then limited, then working.
- * @param upstream The fetch that sends the call.
+ * @param dependencies The fetch that sends the call and the mounted providers.
  * @param variable The variable.
  * @param values Its values.
  * @returns What the tests found, or why a test could not be made.
  */
 async function checkEach(
-  upstream: WorkspaceKeysDependencies['upstream'],
+  dependencies: Pick<WorkspaceKeysDependencies, 'upstream' | 'providers'>,
   variable: Variable,
   values: readonly string[],
 ): Promise<Result<Mark, Problem>> {
   const { provider, kind } = workspaceKeys[variable];
   let worst: Mark = { state: 'active' };
   for (const value of values) {
-    const checked = await checkCredential(upstream, { provider, kind, value }, Date.now());
+    const checked = await checkWith(dependencies, provider, { kind, value });
     if (!checked.ok && checked.error.code !== 'error_credential_refused') return checked;
     if (!checked.ok) return ok({ state: 'broken' });
     if (checked.value.state === 'limited' && worst.state === 'active') worst = checked.value;
@@ -127,7 +129,7 @@ export function createWorkspaceKeysTest(
     const variable = input.keyId;
     const values = valuesOf(dependencies.modelVariables, variable);
     if (values.length === 0) return err(problem(errors, 'error_workspace_key_unset', { variable }));
-    const mark = await checkEach(dependencies.upstream, variable, values);
+    const mark = await checkEach(dependencies, variable, values);
     if (!mark.ok) return mark;
     dependencies.keyChecks.set(variable, {
       state: mark.value.state,

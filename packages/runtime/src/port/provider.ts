@@ -1,8 +1,39 @@
+import type { Problem, Result } from '@edgar/core';
+import type { CredentialKind } from '../proxy/credentials';
+import type { BodySchema } from '../proxy/request';
 import type { Usage } from './types';
 
-/** The ids of the model providers whose requests the proxy knows how to check and sign.
- * shortcut: request checks and signing still branch on these ids; they move into each provider, and this list goes, when a third provider lands. */
+/** The ids of the model providers whose credentials the database, the API and the web app know.
+ * shortcut: credential rows and the API still check these ids; they become ids of the mounted providers, and this list goes, when a third provider lands. */
 export type Vendor = 'anthropic' | 'openai';
+
+/** A call a provider's clients may make through the proxy, always a POST: the schema its body must match, and whether its answer carries usage, which a token count does not. */
+export interface ProviderCall {
+  readonly body: BodySchema;
+  readonly metered: boolean;
+}
+
+/** A credential a provider signs a request with: its value, its kind, and for a login the account it belongs to. */
+export interface ProviderCredential {
+  readonly value: string;
+  readonly kind: CredentialKind;
+  readonly account?: string | undefined;
+}
+
+/** A request the proxy admitted: the call's path, its query, its checked body and the client's headers, none of which is passed on unless the provider says so. */
+export interface ProviderRequest {
+  readonly call: string;
+  readonly search: string;
+  readonly body: string;
+  readonly headers: Headers;
+}
+
+/** What a provider sends upstream: the URL, the headers it adds to content-type, accept and user-agent, with the credential's auth, and the body. */
+export interface Outgoing {
+  readonly url: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: string;
+}
 
 /** Reads one event or whole answer of a model provider into the usage counted so far; anything it does not recognise leaves the usage as it was. */
 export type UsageFold = (usage: Usage, payload: unknown) => Usage;
@@ -14,7 +45,7 @@ export interface ProviderVariables {
   readonly subscriptions: readonly string[];
 }
 
-/** A model provider the proxy reaches for the runtimes that use it: its id, its upstream host, the proxy path its calls arrive under, the base path its clients are given, its variables, and how its answers report usage. */
+/** A model provider the proxy reaches for the runtimes that use it: its id, its upstream host, the proxy path its calls arrive under, the base path its clients are given, its variables, how its answers report usage, the calls it allows, how it signs a request, and the smallest call that tests a credential, or none when the credential is checked by reading it. */
 export interface ModelProvider {
   readonly id: Vendor;
   readonly host: string;
@@ -22,6 +53,9 @@ export interface ModelProvider {
   readonly base: string;
   readonly variables: ProviderVariables;
   readonly usage: UsageFold;
+  readonly calls: ReadonlyMap<string, ProviderCall>;
+  readonly outgoing: (request: ProviderRequest, credential: ProviderCredential) => Outgoing;
+  readonly probe: (credential: ProviderCredential) => Result<Outgoing | undefined, Problem>;
 }
 
 /**
@@ -32,6 +66,7 @@ export interface ModelProvider {
 export function defineProvider(provider: ModelProvider): ModelProvider {
   return Object.freeze({
     ...provider,
+    calls: new Map(provider.calls),
     variables: Object.freeze({
       ...provider.variables,
       subscriptions: Object.freeze([...provider.variables.subscriptions]),

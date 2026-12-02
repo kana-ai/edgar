@@ -1,4 +1,6 @@
 import { defineProvider } from '@edgar/runtime';
+import { messagesBody } from './request/body';
+import { host, outgoing, probe } from './request/sign';
 import { foldUsage } from './usage/fold';
 
 export { foldUsage } from './usage/fold';
@@ -6,7 +8,7 @@ export { foldUsage } from './usage/fold';
 /** Anthropic's Messages API, which Claude runtimes call through the proxy with an API key or a Claude subscription token. */
 export const anthropic = defineProvider({
   id: 'anthropic',
-  host: 'api.anthropic.com',
+  host,
   prefix: '/anthropic',
   base: '/anthropic',
   variables: {
@@ -15,4 +17,10 @@ export const anthropic = defineProvider({
     subscriptions: ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKENS'],
   },
   usage: foldUsage,
+  calls: new Map([
+    ['/v1/messages', { body: messagesBody, metered: true }],
+    ['/v1/messages/count_tokens', { body: messagesBody, metered: false }],
+  ]),
+  outgoing,
+  probe,
 });

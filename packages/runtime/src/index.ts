@@ -145,23 +145,25 @@ export { addUsage, emptyUsage, usageMeter } from './proxy/usage';
 export {
   defineProvider,
   type ModelProvider,
+  type Outgoing,
+  type ProviderCall,
+  type ProviderCredential,
+  type ProviderRequest,
   type ProviderVariables,
   type UsageFold,
   type Vendor,
 } from './port/provider';
 export {
-  authorize,
   credentialStore,
   inspectKey,
   secretMark,
-  subscriptionBeta,
   type Authorized,
   type CredentialKind,
   type CredentialLoader,
   type CredentialStore,
 } from './proxy/credentials';
 export { sealingKey } from './credentials/cipher';
-export { checkCredential, type Checked, type Probe } from './credentials/probe';
+export { checkCredential, type Checked } from './credentials/probe';
 export { parseLogin, renewLogin, type ChatgptLogin } from './credentials/login';
 export {
   listCredentials,

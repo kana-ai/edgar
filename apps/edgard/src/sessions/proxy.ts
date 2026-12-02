@@ -305,12 +305,7 @@ function memberStoreOf(
 function proxyOptions(dependencies: ProxyDependencies, sessions: Sessions): ProxyOptions {
   const { logger } = dependencies;
   return {
-    routes: dependencies.providers.map(({ prefix, host, id, usage }) => ({
-      prefix,
-      host,
-      vendor: id,
-      usage,
-    })),
+    routes: dependencies.providers,
     sessionOf: (token) => sessions.byToken.get(token),
     spendOf: (session) => spendOf(dependencies, sessions.holders.get(session)),
     credentials: workspaceStore(dependencies.environment, dependencies.providers, sessions.rests),

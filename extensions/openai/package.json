@@ -18,6 +18,7 @@
     "test": "bun test --randomize"
   },
   "dependencies": {
+    "@edgar/core": "workspace:*",
     "@edgar/runtime": "workspace:*",
     "zod": "catalog:"
   },
