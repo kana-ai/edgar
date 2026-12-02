@@ -110,7 +110,7 @@ describe('alertsFeeder', () => {
     expect(item).toMatchObject({
       upstreamId: `${repo}/dependabot/2`,
       version: '2022-06-15T07:43:03Z',
-      author: { id: `dependabot:${repo}` },
+      author: { id: `finding:dependabot:${repo}` },
       labels: ['dependabot', 'high', 'svc:hello-world'],
       batch: 'dependencies',
       findings: [`${repo}|GHSA-rf4j-j272-fj86|path/to/requirements.txt`],

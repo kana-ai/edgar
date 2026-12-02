@@ -260,7 +260,6 @@ export {
 } from './logs/entry';
 export { fingerprint, template } from './logs/fingerprint';
 export {
-  alertAuthor,
   findingAuthor,
   incidentAuthor,
   incidentFeeder,

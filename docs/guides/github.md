@@ -27,7 +27,7 @@ Mount the extension a second time with `feed: 'dependabot'`, and point a feeder 
 - Each alert is one work item. The title is the advisory summary and the package. The body holds the severity, manifest path, vulnerable versions, first patched version, advisory ids and a link to the alert. The advisory's description is fenced as untrusted data.
 - A dismissed or fixed alert closes its item. Only alerts that change after the feeder starts start runs.
 - Each alert carries the label `svc:<repository name>`. When several projects read the mount, the alert goes to the project with that name or alias. See [`[routing]`](../reference/configuration.md#routing).
-- An alert's author is `dependabot:<owner/name>`. No person wrote it, so by default it starts a read-only run. Set `trust = "team"` on the feeder to let alerts start team runs that may open a pull request. A person still merges.
+- An alert's author is `finding:dependabot:<owner/name>`. No person wrote it, so by default it starts a read-only run. Set `trust = "team"` on the feeder to let alerts start team runs that may open a pull request. A person still merges.
 - Every alert is a dependency to move. With `batch` on a team feeder, the alerts of one sweep for a project share one run and one pull request. See `batch` in [`[[feeders]]`](../reference/configuration.md#feeders).
 
 ### Close an alert on a person's word

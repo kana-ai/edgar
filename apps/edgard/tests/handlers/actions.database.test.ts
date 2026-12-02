@@ -588,8 +588,8 @@ describe('runsRetry trust', () => {
       { trust: 'team', item: { authorId: 'u-2' } },
     );
     const alert = await failedWith(
-      { ...pulls, feed: 'alerts', intake: { author: { id: 'dependabot:acme/app' } } },
-      { trust: 'outside', item: { authorId: 'dependabot:acme/app' } },
+      { ...pulls, feed: 'alerts', intake: { author: { id: 'finding:dependabot:acme/app' } } },
+      { trust: 'outside', item: { authorId: 'finding:dependabot:acme/app' } },
     );
     const team = { started: true, mode: 'feeder_team', trust: 'team' };
     const none = retryUnder([]);
