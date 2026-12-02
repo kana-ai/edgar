@@ -27,6 +27,21 @@ describe('agent wire types', () => {
     ]);
   });
 
+  it('carries the longest name a mounted tool may have', () => {
+    const agent = {
+      name: 'planner',
+      description: 'Plans.',
+      file: 'agents/planner/AGENT.md',
+      runtime: 'claude-code',
+      model: 'claude-sonnet-5-5',
+      memory: { project: 'none', agent: 'none' },
+      tools: [`${'m'.repeat(63)}__${'t'.repeat(48)}`],
+      definitionSha256: hash,
+      week: { sessions: 0, finished: 0, completed: 0, costCents: null, lastAt: null },
+    };
+    expect(Agents.safeParse({ agents: [agent], nextCursor: null }).success).toBe(true);
+  });
+
   it('pages the agents by the last name shown, 50 at a time by default', () => {
     expect([
       AgentsQuery.parse({}),

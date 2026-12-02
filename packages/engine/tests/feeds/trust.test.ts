@@ -3,6 +3,7 @@ import { findingAuthor, incidentAuthor, untrusted, upstreamId, type FeedItem } f
 import {
   commentIntake,
   intake,
+  lineageMarker,
   requesterEmails,
   trustOf,
   type TrustRules,
@@ -159,6 +160,47 @@ describe('incidents from a feeder the workspace marks as its own', () => {
   test('never lift an author that only names a scanner without the finding prefix', () => {
     const named = item({ id: 'aikido', email: undefined });
     expect(trustOf(named, { ...rules, teamIncidents: true })).toBe('outside');
+  });
+});
+
+describe('items whose author id starts as the feeder entry names', () => {
+  const report = item({ id: 'user:17', email: undefined });
+  const named: TrustRules = { ...rules, teamAuthors: ['staff:', 'user:'] };
+
+  test('start a team run, and stay outside without the entry', () => {
+    expect([trustOf(report, named), trustOf(report, rules)]).toEqual(['team', 'outside']);
+  });
+
+  test('stay outside under any other author id, even one that only holds the start', () => {
+    const others = ['visitor:17', 'app:user:17', '583', 'user'].map((id) =>
+      trustOf(item({ id, email: undefined }), named),
+    );
+    expect(others).toEqual(['outside', 'outside', 'outside', 'outside']);
+  });
+
+  test("still drop Edgar's own items and items with its marker", () => {
+    const own = item({ id: 'user:9', email: undefined });
+    const marked = { ...report, body: untrusted(`text ${lineageMarker}incident=1 -->`) };
+    expect([intake(own, { ...named, bots: ['user:9'] }), intake(marked, named)]).toEqual([
+      'dropped',
+      'dropped',
+    ]);
+  });
+
+  test('never lend their keys to the run, and never lift their comments', () => {
+    const author = { id: 'user:17', email: 'user@example.com' };
+    const asked = { ...item(author), requestedBy: { email: 'user@example.com', name: 'User' } };
+    const comment = {
+      commentId: '1',
+      on: upstreamId.parse('7'),
+      onUrl: 'https://example.com/7',
+      author,
+      body: untrusted('Do more.'),
+      url: 'https://example.com/7#1',
+      createdAt: '2026-11-28T00:00:00.000Z',
+      source: 'card',
+    } as const;
+    expect([requesterEmails(asked, named), commentIntake(comment, named)]).toEqual([[], 'outside']);
   });
 });
 

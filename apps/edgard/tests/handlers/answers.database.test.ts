@@ -202,7 +202,7 @@ describe('questionsAnswer', () => {
     const done = await answer(input, operator);
     const signals = await database
       .selectFrom('signals')
-      .select(['name', 'dedupe_key', 'payload'])
+      .select(['name', 'dedupe_key', 'payload', 'answered'])
       .where('run_id', '=', run)
       .execute();
     expect(done.ok ? 'ok' : done.error.code).toBe('ok');
@@ -211,6 +211,7 @@ describe('questionsAnswer', () => {
         name: 'budget',
         dedupe_key: 'budget:1',
         payload: { decision: 'continue', addMicroUsd: 2_000_000 },
+        answered: { email: 'operator@example.com', answer: 'Continue with $2.00 more' },
       },
     ]);
   });
@@ -248,6 +249,15 @@ describe('questionsAnswer', () => {
     );
     expect([alone.ok, beside.ok]).toEqual([true, true]);
     expect(await payloads(blocked.run)).toEqual([{ text: 'Use GO 1.27.2 instead' }]);
+    const kept = await database
+      .selectFrom('signals')
+      .select('answered')
+      .where('run_id', '=', blocked.run)
+      .executeTakeFirstOrThrow();
+    expect(kept.answered).toEqual({
+      email: 'operator@example.com',
+      answer: 'Use GO 1.27.2 instead',
+    });
     expect(await payloads(park.run)).toEqual([
       { answer: 'one_more_round', text: 'Keep the public API' },
     ]);
