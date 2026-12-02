@@ -72,18 +72,19 @@ None. The extension reaches no host itself. A session reaches the model only thr
 
 The extension has no error catalog of its own. It shares the failure table of the [Claude Code](claude-code.md) extension and returns these codes of `@edgar/runtime`, from `packages/runtime/src/error.ts`:
 
-| Code                              | When                                             | Fix                                                    |
-| --------------------------------- | ------------------------------------------------ | ------------------------------------------------------ |
-| `error_sandbox_invalid`           | The session has no checkout.                     | Report it. A session step always has one.              |
-| `error_guard_unreachable`         | The session's guard does not answer.             | Check the worker's log for the guard.                  |
-| `error_runtime_unauthenticated`   | The provider refused the credential.             | Set a valid token or key.                              |
-| `error_runtime_rate_limited`      | The provider is limiting requests.               | Wait. EDGAR tries again.                               |
-| `error_runtime_overloaded`        | The provider is overloaded.                      | Wait. EDGAR tries again.                               |
-| `error_runtime_context_too_long`  | The conversation no longer fits the model.       | Split the task, or use a model with a larger context.  |
-| `error_runtime_conversation_lost` | Claude Code no longer has the session to resume. | Nothing. EDGAR opens a new session.                    |
-| `error_runtime_budget_stopped`    | The session reached its spending cap.            | Raise the cap, or narrow the task.                     |
-| `error_runtime_unexpected`        | The SDK failed in a way EDGAR cannot place.      | Report it with the logged cause.                       |
-| `error_credential_missing`        | The proxy has no Claude credential, or all rest. | Set `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKENS`. |
+| Code                              | When                                                          | Fix                                                                                     |
+| --------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `error_sandbox_invalid`           | The session has no checkout.                                  | Report it. A session step always has one.                                               |
+| `error_guard_unreachable`         | The session's guard does not answer.                          | Check the worker's log for the guard.                                                   |
+| `error_runtime_unauthenticated`   | The provider refused the credential.                          | Set a valid token or key.                                                               |
+| `error_runtime_rate_limited`      | The provider is limiting requests.                            | Wait. EDGAR tries again.                                                                |
+| `error_runtime_overloaded`        | The provider is overloaded.                                   | Wait. EDGAR tries again.                                                                |
+| `error_runtime_refused`           | The model refused the task under its provider's usage policy. | Nothing. EDGAR tries the fallback model; when that refuses too, a person does the task. |
+| `error_runtime_context_too_long`  | The conversation no longer fits the model.                    | Split the task, or use a model with a larger context.                                   |
+| `error_runtime_conversation_lost` | Claude Code no longer has the session to resume.              | Nothing. EDGAR opens a new session.                                                     |
+| `error_runtime_budget_stopped`    | The session reached its spending cap.                         | Raise the cap, or narrow the task.                                                      |
+| `error_runtime_unexpected`        | The SDK failed in a way EDGAR cannot place.                   | Report it with the logged cause.                                                        |
+| `error_credential_missing`        | The proxy has no Claude credential, or all rest.              | Set `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKENS`.                                  |
 
 `error_credential_missing` names `api.anthropic.com`. It means no Claude subscription token or Anthropic key is set, or every one rests after a limit. Set `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKENS` or `ANTHROPIC_API_KEY` in the workspace `.env`, or wait for the limit to reset. Every code is in [Error codes](../reference/errors.md#edgarruntime).
 
