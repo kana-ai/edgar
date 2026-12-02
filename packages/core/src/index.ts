@@ -32,6 +32,7 @@ export {
   type RouteRequest,
   type ScreenDefinition,
   type SkillEntry,
+  type ToolCallContext,
   type ToolDefinition,
   type WriteOrder,
   type Writing,

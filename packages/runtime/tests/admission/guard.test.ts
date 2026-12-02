@@ -2,13 +2,8 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { askGuard, guardReachable } from '../../src/admission/client';
-import {
-  callsOf,
-  judge,
-  startGuard,
-  type Asker,
-  type GuardOptions,
-} from '../../src/admission/guard';
+import { callsOf, judge, type Asker, type GuardOptions } from '../../src/admission/guard';
+import { startGuard } from '../../src/admission/server';
 import type { PermissionPolicy } from '../../src/admission/policy';
 import type { ToolDecided } from '../../src/port/types';
 

@@ -19,6 +19,14 @@ export const GuardAnswer = z.strictObject({
 /** The guard's answer. */
 export type GuardAnswer = z.infer<typeof GuardAnswer>;
 
+/** A call the host is asked to run for a session: one JSON line on the session's guard socket. */
+export const ToolCallRequest = GuardRequest.extend({ run: z.literal(true) });
+
+/** What a call the host ran answers: one JSON line back, `ok` telling whether the tool answered. */
+export const ToolAnswer = z.strictObject({ ok: z.boolean(), text: z.string() });
+/** What a call the host ran answers. */
+export type ToolAnswer = z.infer<typeof ToolAnswer>;
+
 /** The largest request line the guard reads, in bytes; a longer one is denied. */
 export const requestLimit = 1_048_576;
 
@@ -36,7 +44,9 @@ export function denied(reason: string): GuardAnswer {
  * @param value The request or answer.
  * @returns The JSON text and a newline.
  */
-export function encodeLine(value: GuardRequest | GuardAnswer): string {
+export function encodeLine(
+  value: GuardRequest | GuardAnswer | ToolAnswer | z.infer<typeof ToolCallRequest>,
+): string {
   return `${JSON.stringify(value)}\n`;
 }
 

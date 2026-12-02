@@ -10,7 +10,7 @@ import {
 } from '@edgar/core';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { startGuard } from '../../src/admission/guard';
+import { startGuard } from '../../src/admission/server';
 import { errors } from '../../src/error';
 import type { RuntimeAdapter, RuntimeHost } from '../../src/port/adapter';
 import type {
