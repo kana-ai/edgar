@@ -3,7 +3,7 @@
 This example writes a small extension of your own and mounts it from a workspace. The extension reads a status page:
 
 - its **feeder** turns each incident into a work item;
-- its **tool**, `open_incidents`, lists the incidents that are not resolved yet. Agents cannot call extension tools yet; the tool is here to show the shape.
+- its **tool**, `open_incidents`, lists the incidents that are not resolved yet. An agent may call it once its `AGENT.md` and a mode name it.
 
 All the code is here, about 200 lines. It passes `edgar doctor` and type-checks against `@edgar/core`.
 
@@ -68,7 +68,7 @@ export default defineConfig({
 
 EDGAR points `@edgar/core` at its own copy when it loads `edgar.config.ts`. Any other import, here `zod`, must be installed in the workspace.
 
-EDGAR checks the tool when it loads the mount, and names it `status-page__open_incidents`: the mount id, two underscores, and the tool name. Handing extension tools to agent sessions is not built yet, so no agent calls it today.
+EDGAR checks the tool when it loads the mount, and names it `status-page__open_incidents`: the mount id, two underscores, and the tool name. An agent may call it once its `AGENT.md` and a mode under `[modes]` name it.
 
 ## Try it
 

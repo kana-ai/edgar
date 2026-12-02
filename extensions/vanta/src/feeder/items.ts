@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { badAnswer, type Call } from '../client/mapping';
 import { Entity, internal, stateOf, Test, type Failing, type Resource } from './item';
 import { internalMerges } from './merges';
-import { placesOf, type Places } from './places';
+import { placeLookup, placesOf, type PlaceLookup, type Places } from './places';
 import type { VantaFeedContext } from './poll';
 import { fits, madeRead, madeUnread, passed, type Changed, type Made, type Sweep } from './raised';
 
@@ -125,17 +125,20 @@ async function knownPlaces(
 }
 
 /**
- * Reads the resources failing a test that its items hold: those of internal repositories and the internal merges it deactivated are left out, and each has its place when Vanta says where it is.
+ * Reads the resources failing a test that its items hold: those of internal repositories and the internal merges it deactivated are left out, and each has its place when Vanta says where it is, from its lists or, past their bound, read by id.
  * @param context The session.
  * @param test The test.
- * @param places Reads the places, once for every test of a poll.
+ * @param places Reads the places: the lists once for every test of a poll, then by id what they left out.
  * @param signal Cancels the calls.
  * @returns The resources, undefined when none is left and no more were to read, or the classified failure.
  */
 async function heldOf(
   context: VantaFeedContext,
   test: Test,
-  places: () => Promise<Result<Places, ProviderError>>,
+  places: {
+    readonly listed: () => Promise<Result<Places, ProviderError>>;
+    readonly lookup: PlaceLookup;
+  },
   signal: AbortSignal,
 ): Promise<Result<Failing | undefined, ProviderError>> {
   const read = await failingOf(context, test, signal);
@@ -145,11 +148,16 @@ async function heldOf(
   const repositories = context.internalRepositories ?? [];
   const named = outsideOf(settled.value, repositories);
   if (named === undefined || named.entities.length === 0) return ok(named);
-  const known = await places();
+  const known = await places.listed();
   if (!known.ok) return known;
+  const missing = named.entities.flatMap((entity) =>
+    known.value.has(entity.id) ? [] : [entity.id],
+  );
+  const looked = await places.lookup(missing, signal);
+  if (!looked.ok) return looked;
   const entities = named.entities.map((entity) => ({
     ...entity,
-    place: known.value.get(entity.id),
+    place: known.value.get(entity.id) ?? looked.value.get(entity.id),
   }));
   return ok(outsideOf({ entities, more: named.more }, repositories));
 }
@@ -205,7 +213,10 @@ export async function itemsOf(
   let { raised } = sweep;
   let reads = 0;
   let known: ReturnType<typeof knownPlaces> | undefined;
-  const places = () => (known ??= knownPlaces(context, signal));
+  const places = {
+    listed: () => (known ??= knownPlaces(context, signal)),
+    lookup: placeLookup(context),
+  };
   for (const changed of ordered(tests, sweep)) {
     const read = changed.state === 'open' && !sweep.history && reads < entityLimit;
     if (!read && !changed.flipped) continue;

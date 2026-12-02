@@ -3,6 +3,7 @@ import type { DatabaseTransaction } from '@edgar/database';
 import { sql, type RawBuilder } from 'kysely';
 import { runMoves } from '../machine/run';
 import { cancelRun, type Canceller } from '../store/cancel';
+import { machineWritten } from './trust';
 
 /** The runs a family holds: those its card started, by the card's trigger key and its numbered runs, or, for a sighting with a fingerprint, those of the mount whose item had that fingerprint. */
 export type Family =
@@ -54,8 +55,23 @@ export function nextNumber(runs: readonly { readonly trigger_key: string }[]): n
   return Math.max(0, ...used) + 1;
 }
 
+/** A retry whose retried run the retention purge deleted, which leaves its trigger key and clears its link: it stands as a root of its card's family, so what it decided still holds once the run it retried is gone. */
+const orphaned = sql<boolean>`(retry_of IS NULL AND starts_with(trigger_key, 'retry:'))`;
+
 /**
- * Reads a family's runs, newest first: the runs its trigger key or fingerprint names, and every retry of them down the retry chain, since a retry copies the run's card under a trigger key of its own.
+ * Matches the runs that root a family: those its trigger key started for its card, or those of its fingerprint its mount started; and, for either, a retry the purge left without the run it retried.
+ * @param family The trigger key and card, or the mount and fingerprint.
+ * @returns The condition.
+ */
+function rootOf(family: Family): RawBuilder<boolean> {
+  if ('key' in family)
+    return sql<boolean>`(ticket = ${family.ticket} AND (${startedBy('trigger_key', family.key)} OR ${orphaned}))`;
+  const started = sql<boolean>`(input->'item'->>'fingerprint' = ${family.fingerprint} AND starts_with(trigger_key, ${`${family.extension}:`}))`;
+  return sql<boolean>`(${started} OR (coalesce(input->'item', input->'input'->'item')->>'fingerprint' = ${family.fingerprint} AND ${orphaned}))`;
+}
+
+/**
+ * Reads a family's runs, newest first: the runs its trigger key or fingerprint names, and every retry of them down the retry chain, since a retry copies the run's card under a trigger key of its own. A retry whose retried run the retention purge deleted is found by its own card or fingerprint, so its decision outlives the run it retried.
  * @param open The transaction.
  * @param family The trigger key, or the mount and fingerprint.
  * @param project The project whose runs count, or undefined on a mount several projects share.
@@ -68,17 +84,7 @@ export async function familyRuns(
 ) {
   return open
     .withRecursive('family(id)', (creator) => {
-      const named = creator
-        .selectFrom('runs')
-        .select('id')
-        .where((where) =>
-          'key' in family
-            ? where.and([where('ticket', '=', family.ticket), startedBy('trigger_key', family.key)])
-            : where.and([
-                sql<boolean>`input->'item'->>'fingerprint' = ${family.fingerprint}`,
-                sql<boolean>`starts_with(trigger_key, ${`${family.extension}:`})`,
-              ]),
-        );
+      const named = creator.selectFrom('runs').select('id').where(rootOf(family));
       const roots = project === undefined ? named : named.where('project_id', '=', project);
       return roots.union(
         creator
@@ -88,7 +94,16 @@ export async function familyRuns(
       );
     })
     .selectFrom('runs')
-    .select(['id', 'status', 'ticket', 'settings', 'trigger_key', 'retry_of', 'created_at'])
+    .select([
+      'id',
+      'status',
+      'ticket',
+      'settings',
+      'trigger_key',
+      'retry_of',
+      'created_at',
+      'finished_at',
+    ])
     .select(sql<string | null>`input->'item'->>'title'`.as('title'))
     .select(sql<string | null>`input->'item'->>'body'`.as('body'))
     .select(sql<string | null>`input->'item'->>'request'`.as('request'))
@@ -113,6 +128,43 @@ function firstOf<Run extends { readonly id: string; readonly retry_of: string | 
   return before === undefined ? run : firstOf(runs, before);
 }
 
+/** How many days the ended run of a machine-written card holds before the same card, with the same text, is worked once more. */
+const recheckDays = 30;
+
+/**
+ * Tells whether a machine-written card whose newest run ended is worked once more with the same text: that run ended more than `recheckDays` days ago, and fewer than two runs of the card worked this text, so the same facts are checked again once and never twice.
+ * @param ended When the newest run ended, or null while it has not.
+ * @param worked How many runs of the card worked this same text.
+ * @param now The time now.
+ * @returns True when it is worked once more.
+ */
+export function stale(ended: Date | null, worked: number, now: Date): boolean {
+  return ended !== null && worked < 2 && now.getTime() - ended.getTime() > recheckDays * 86_400_000;
+}
+
+/**
+ * Counts the runs of a family that worked a text: the runs its feeds started, not the retries a person asked for.
+ * @param runs The family's runs.
+ * @param text The card's title and body, cleaned; with neither, every run the feeds started, as for a sighting, whose fingerprint is its facts.
+ * @returns How many.
+ */
+export function workedText(
+  runs: readonly {
+    readonly trigger_key: string;
+    readonly retry_of: string | null;
+    readonly title: string | null;
+    readonly body: string | null;
+  }[],
+  text: { readonly title: string; readonly body: string } | undefined,
+): number {
+  return runs.filter(
+    (run) =>
+      run.retry_of === null &&
+      !run.trigger_key.startsWith('retry:') &&
+      (text === undefined || (run.title === text.title && run.body === text.body)),
+  ).length;
+}
+
 /** What a new open version of a card that already ran means: the card's newest run takes it, or the card came back after that run finished, so run `n` of its family starts. */
 type Again =
   | { readonly kind: 'newest'; readonly run: RunId }
@@ -126,13 +178,13 @@ interface AgainFeed {
 }
 
 /** The parts of a version that tell whether a card came back: its id, its cleaned text, whether it is assigned to Edgar, and the request that asked for it, if its feeder names one. */
-type Version = Pick<FeedItem, 'upstreamId' | 'assignedToEdgar' | 'request'> & {
+type Version = Pick<FeedItem, 'upstreamId' | 'assignedToEdgar' | 'request' | 'author'> & {
   readonly title: string;
   readonly body: string;
 };
 
 /**
- * Decides what a new open version of a card means once the card has a run: when its newest run, retries counted, finished, and the version names a request other than the one that run works on, or names none and its title or text differs from the card that run works on, or since that run started a version of it was closed, or was not assigned to Edgar while this one is, the next run of the card starts; otherwise the newest run takes the version, so Edgar's own comments and labels after a run start nothing.
+ * Decides what a new open version of a card means once the card has a run: when its newest run, retries counted, finished, and the version names a request other than the one that run works on, or names none and its title or text differs from the card that run works on, or since that run started a version of it was closed, or was not assigned to Edgar while this one is, or a machine-written card's same text is due for its one recheck (`stale`), the next run of the card starts; otherwise the newest run takes the version, so Edgar's own comments and labels after a run start nothing.
  * shortcut: a feed that reads only the cards assigned to Edgar never sees one handed to a person, so handing it back starts nothing unless it was also edited or reopened; carry the hand-over time on the item if that is ever needed.
  * @param open The page's transaction.
  * @param feed The feed that stored the version, the card's mount and the project that runs it.
@@ -154,8 +206,9 @@ export async function againOf(
   const worked = firstOf(runs, newest);
   if (item.request !== undefined) return worked.request === item.request ? stays : again;
   const edited = worked.title !== item.title || worked.body !== item.body;
-  if (!edited && !(await leftSince(open, feed.storedBy, item, newest.created_at))) return stays;
-  return again;
+  if (edited || (await leftSince(open, feed.storedBy, item, newest.created_at))) return again;
+  if (!machineWritten(item)) return stays;
+  return stale(newest.finished_at, workedText(runs, item), new Date()) ? again : stays;
 }
 
 /** What the journal keeps as the reason a run waiting on a person ended when its card named a new request. */
@@ -206,7 +259,7 @@ export async function waits(
  * @param since When the card's newest run started.
  * @returns Whether it left.
  */
-async function leftSince(
+export async function leftSince(
   open: DatabaseTransaction,
   stored: string,
   item: Version,

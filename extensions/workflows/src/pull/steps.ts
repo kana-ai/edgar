@@ -592,7 +592,7 @@ export async function passed(
   const { review } = posted.value;
   if (review.id !== undefined)
     return refusedChecks(ports, context, state, unreadText(posted.value));
-  const stopped = unpushedText(state, review.chosen ?? []);
+  const stopped = unpushedText(state, review.chosen ?? []).slice(0, 1000);
   return ok(new Jump('threaded', { ...posted.value, review: { ...review, stopped } }));
 }
 
@@ -695,7 +695,8 @@ export async function applied(
   if (read.value instanceof Jump) return ok(read.value);
   const { value: said, state } = read.value;
   if ('refusal' in said && state.review.id === undefined) {
-    const stopped = `I did not fix ${listed(state.review.chosen ?? [])}: ${plain(said.refusal)} I pushed nothing.`;
+    const refused = `I did not fix ${listed(state.review.chosen ?? [])}: ${plain(said.refusal)} I pushed nothing.`;
+    const stopped = refused.slice(0, 1000);
     return ok(new Jump('threaded', { ...state, review: { ...state.review, stopped } }));
   }
   if ('refusal' in said) {
@@ -969,7 +970,7 @@ function summaryOf(state: Posted): readonly string[] {
 }
 
 /**
- * After a fix round that left findings to ask about, goes back to read the author's answers written since before the fix, so the review stays open; otherwise owes the summary of the review on the pull request, escaped, with how to go on once it ended, and queues the review_done notice with it. A review with no finding, and a review posted after its fix that asked nothing since, said all on the pull request already. A push the branch's move refused goes back to catch up with the new head; one that moved more often than the run catches up is given up.
+ * After a fix round that left findings to ask about, goes back to read the author's answers written since before the fix, so the review stays open; otherwise owes the summary of the review on the pull request, escaped, with how to go on once it ended, and queues the review_done notice with it, or, for a review that stopped, tells only whoever asked for it why. A review with no finding, and a review posted after its fix that asked nothing since, said all on the pull request already. A push the branch's move refused goes back to catch up with the new head; one that moved more often than the run catches up is given up.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment and the notice join.
  * @param state The posted state.
@@ -1008,7 +1009,13 @@ export async function replied(
   const unread = (state.rounds.at(-1)?.unreviewed ?? null) !== null;
   const none = unread ? 'Could not review it.' : 'Reviewed it and found nothing to change.';
   const said = lines.join(' ') || none;
-  await ports.notify(context, reviewDone(state.input, pull, said), `review_done:${context.runId}`);
+  if (review.stopped === undefined)
+    await ports.notify(
+      context,
+      reviewDone(state.input, pull, said),
+      `review_done:${context.runId}`,
+    );
+  else await ports.unfinished(context, said);
   return ok(state);
 }
 

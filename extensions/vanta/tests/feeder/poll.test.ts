@@ -94,6 +94,21 @@ const assets = '/v1/vulnerable-assets';
 /** A Vanta account with no vulnerabilities. */
 const nowhere = { [vulnerabilities]: page([]), [assets]: page([]) };
 
+/** What Vanta answers a read by id of a vulnerability or an asset it does not know. */
+const unknown: ProviderError = {
+  code: 'error_vanta_not_found',
+  kind: 'not_found',
+  message: 'not found',
+  fix: 'none',
+  retry: 'permanent',
+  progress: 'refused',
+  provider: 'vanta',
+  operation: 'vulnerabilities.get',
+  vendorCode: undefined,
+  target: undefined,
+  cause: undefined,
+};
+
 /**
  * Polls once with the given answers.
  * @param answers The bodies or failures, in order.
@@ -117,7 +132,8 @@ async function poll(
   const reader: Session = {
     get: async (_call, path, query) => {
       queries.push(`${path}?${query.toString()}`);
-      const next = path in places ? places[path] : queue.shift();
+      const byId = path.startsWith(`${vulnerabilities}/`) || path.startsWith(`${assets}/`);
+      const next = path in places ? places[path] : byId ? unknown : queue.shift();
       if (isFailure(next)) return err(next);
       const answer: Answer = { json: next, headers: new Headers(), bytes: 0 };
       return ok(answer);

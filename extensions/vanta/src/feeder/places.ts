@@ -68,9 +68,92 @@ async function entriesOf<T>(
   return ok(entries);
 }
 
+/** The most reads by id, of vulnerabilities and assets together, one poll makes for the resources the lists left without a place. */
+export const lookupLimit = 50;
+
+/** Reads the places of resources one by one, remembering each answer for the rest of the poll and stopping at `lookupLimit` reads. */
+export type PlaceLookup = (
+  ids: readonly string[],
+  signal: AbortSignal,
+) => Promise<Result<Places, ProviderError>>;
+
+/**
+ * Reads one of Vanta's entries by id: one it does not know, or that does not parse, is none; a failure for now is returned.
+ * @param context The session.
+ * @param call The operation and its path.
+ * @param entry What the entry must hold.
+ * @param signal Cancels the call.
+ * @returns The entry, none, or the temporary failure.
+ */
+async function entryOf<T>(
+  context: VantaFeedContext,
+  call: { readonly operation: string; readonly path: string },
+  entry: z.ZodType<T>,
+  signal: AbortSignal,
+): Promise<Result<T | undefined, ProviderError>> {
+  const read = await context.session.get(
+    { operation: call.operation, target: undefined },
+    call.path,
+    new URLSearchParams(),
+    signal,
+  );
+  if (!read.ok) return read.error.retry === 'temporary' ? read : ok(undefined);
+  return ok(entry.safeParse(read.value.json).data);
+}
+
+/**
+ * Builds the lookup of one poll: a resource with no place after the lists were read is read by id, its vulnerability then its asset, each id at most once a poll, and never past `lookupLimit` reads, so a large account costs a bounded number of calls.
+ * @param context The session.
+ * @returns The lookup.
+ */
+export function placeLookup(context: VantaFeedContext): PlaceLookup {
+  const vulnerabilities = new Map<string, z.infer<typeof Vulnerability> | undefined>();
+  const assets = new Map<string, string | undefined>();
+  let reads = 0;
+  const cached = async <T>(
+    seen: Map<string, T | undefined>,
+    id: string,
+    read: () => Promise<Result<T | undefined, ProviderError>>,
+  ): Promise<Result<T | undefined, ProviderError>> => {
+    if (seen.has(id) || reads >= lookupLimit) return ok(seen.get(id));
+    reads += 1;
+    const found = await read();
+    if (found.ok) seen.set(id, found.value);
+    return found;
+  };
+  return async (ids, signal) => {
+    const places = new Map<string, Place>();
+    for (const id of ids) {
+      const path = `/v1/vulnerabilities/${encodeURIComponent(id)}`;
+      const operation = 'vulnerabilities.get';
+      const found = await cached(vulnerabilities, id, () =>
+        entryOf(context, { operation, path }, Vulnerability, signal),
+      );
+      if (!found.ok) return found;
+      if (found.value === undefined) continue;
+      const { targetId, fixedVersion } = found.value;
+      const where = `/v1/vulnerable-assets/${encodeURIComponent(targetId)}`;
+      const asset = await cached(assets, targetId, async () => {
+        const named = await entryOf(
+          context,
+          { operation: 'assets.get', path: where },
+          Asset,
+          signal,
+        );
+        return named.ok ? ok(named.value?.name) : named;
+      });
+      if (!asset.ok) return asset;
+      if (asset.value === undefined) continue;
+      const fixed = fixedVersion === null || fixedVersion === undefined ? {} : { fixedVersion };
+      places.set(id, { asset: asset.value, ...fixed });
+    }
+    return ok(places);
+  };
+}
+
 /**
  * Reads where each resource that is a vulnerability is: Vanta gives such a resource the vulnerability's id, and the vulnerability names its asset. A resource that is no vulnerability has no place.
- * shortcut: reads at most 500 vulnerabilities and 500 assets, so past that a resource may have no place and routes by its name; read them by id when a mount holds more.
+ * The lists are read up to `placePages` pages each; a resource past that is read by id through `placeLookup`.
  * @param context The session.
  * @param signal Cancels the calls.
  * @returns The places, or the classified failure.

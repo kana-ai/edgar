@@ -15,7 +15,7 @@ import {
   type SessionSpec,
   type TurnInput,
 } from '@edgar/runtime';
-import { claudeToolsFor } from '../admission/tools';
+import { claudeToolsFor, toolServersFor } from '../admission/tools';
 import { readClaudeLine } from './events';
 import { claudeCodeFailure, minimumVersion } from './mapping';
 
@@ -23,12 +23,18 @@ import { claudeCodeFailure, minimumVersion } from './mapping';
 export interface ClaudeCodeOptions {
   readonly binary: string;
   readonly guardCommand: (socket: string) => readonly string[];
+  readonly toolsCommand: (socket: string) => readonly string[];
   readonly version: () => Promise<string | null>;
   readonly processes: (spec: SessionSpec) => SessionProcesses;
 }
 
 /** What the Claude Code runtime can do. */
-const claudeCodeCapabilities = { resume: true, preToolHook: true, osSandboxOnly: false };
+const claudeCodeCapabilities = {
+  resume: true,
+  preToolHook: true,
+  osSandboxOnly: false,
+  mountedTools: true,
+};
 
 /** How long the hook may run: longer than the guard's 120 s wait for a reviewer or a person. */
 const hookTimeoutSeconds = 150;
@@ -60,19 +66,12 @@ export function shellToolOf(spec: SessionSpec): string {
 }
 
 /**
- * Builds the argv of one turn: permission mode default, only the session's tools exist and none is pre-allowed, no user, project or local settings or MCP, so a repository's own hooks, settings and CLAUDE.md never load, the guard as the PreToolUse hook, which blocks the call when it fails or times out, a PermissionRequest hook for a session with a checkout that answers Claude Code's question about an edit of a file it protects, which nobody else answers in a session, the prefix appended to Claude Code's own system prompt rather than replacing it, and `--effort` only when the agent sets one.
+ * Builds the settings of a session: the guard as the PreToolUse hook, which blocks the call when it fails or times out, and, for a session with a checkout, a PermissionRequest hook that answers Claude Code's question about an edit of a file it protects, which nobody else answers in a session.
  * @param options The runtime options.
  * @param spec The session.
- * @param first Whether this is the session's first turn.
- * @param message The turn's message.
- * @returns The command.
+ * @returns The settings.
  */
-export function claudeCodeArgv(
-  options: ClaudeCodeOptions,
-  spec: SessionSpec,
-  first: boolean,
-  message: string,
-): readonly string[] {
+function settingsOf(options: ClaudeCodeOptions, spec: SessionSpec) {
   const guard = [...options.guardCommand(spec.guardSocket), '--shell', shellToolOf(spec)];
   const hook = (command: readonly string[]): HookCommand => ({
     type: 'command',
@@ -87,12 +86,29 @@ export function claudeCodeArgv(
             { matcher: 'Edit|MultiEdit|Write', hooks: [hook([...guard, '--checkout', spec.slot])] },
           ],
         };
-  const settings = {
+  return {
     hooks: {
       PreToolUse: [{ matcher: '*', onFailure: 'block', hooks: [hook(guard)] }],
       ...permission,
     },
   };
+}
+
+/**
+ * Builds the argv of one turn: permission mode default, only the session's tools exist and none is pre-allowed, the host's tool server as the only MCP server when the session holds a tool a mount offers, no user, project or local settings or MCP, so a repository's own hooks, settings and CLAUDE.md never load, the settings that put every call on the guard, the prefix appended to Claude Code's own system prompt rather than replacing it, and `--effort` only when the agent sets one.
+ * @param options The runtime options.
+ * @param spec The session.
+ * @param first Whether this is the session's first turn.
+ * @param message The turn's message.
+ * @returns The command.
+ */
+export function claudeCodeArgv(
+  options: ClaudeCodeOptions,
+  spec: SessionSpec,
+  first: boolean,
+  message: string,
+): readonly string[] {
+  const mcpServers = toolServersFor(spec.tools, options.toolsCommand(spec.guardSocket));
   return [
     options.binary,
     '-p',
@@ -107,10 +123,13 @@ export function claudeCodeArgv(
     '--tools',
     claudeToolsFor(spec.tools).join(','),
     '--strict-mcp-config',
+    ...(Object.keys(mcpServers).length === 0
+      ? []
+      : ['--mcp-config', JSON.stringify({ mcpServers })]),
     '--setting-sources',
     '',
     '--settings',
-    JSON.stringify(settings),
+    JSON.stringify(settingsOf(options, spec)),
     '--append-system-prompt',
     new TextDecoder().decode(spec.prefix.bytes),
     ...(first ? ['--session-id', spec.sessionId] : ['--resume', spec.sessionId]),
@@ -188,6 +207,7 @@ export const claudeCodeAdapter: RuntimeAdapter = defineRuntime({
       claudeCodeRuntime({
         binary,
         guardCommand: host.guardCommand,
+        toolsCommand: host.toolsCommand,
         version: async () => {
           const found = await host.binaryVersion(binary);
           return found.ok ? found.value : null;
