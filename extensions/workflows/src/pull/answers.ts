@@ -1,4 +1,12 @@
-import { ok, operationId, problem, type CallFailure, type Forge, type Result } from '@edgar/core';
+import {
+  codeBlock,
+  ok,
+  operationId,
+  problem,
+  type CallFailure,
+  type Forge,
+  type Result,
+} from '@edgar/core';
 import { answerWords, Jump, replyAnswer, type LocalContext, type StepContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
@@ -771,17 +779,6 @@ export async function chosen(
 }
 
 /**
- * Puts code in a fence longer than every run of backticks inside it, so the code cannot close the fence early, as a forge fences a suggestion.
- * @param code The code.
- * @returns The fenced block.
- */
-function fenced(code: string): string {
-  const longest = (code.match(/`+/g) ?? []).reduce((most, run) => Math.max(most, run.length), 0);
-  const fence = '`'.repeat(Math.max(3, longest + 1));
-  return `${fence}\n${code === '' || code.endsWith('\n') ? code : `${code}\n`}${fence}`;
-}
-
-/**
  * Shows a suggestion the reviewer changed for a finding with no note, which has no thread to go in: why, escaped, then the code, fenced.
  * shortcut: the reply holds every such suggestion in full, so one past the forge's comment limit is refused; cut them if a reviewer ever revises that much at once.
  * @param revision The changed suggestion.
@@ -792,7 +789,7 @@ function suggestionText(revision: {
   readonly suggestion: string;
   readonly why: string;
 }): string {
-  return `Here is a new suggestion for ${revision.id}. ${plain(revision.why)}\n\n${fenced(revision.suggestion)}`;
+  return `Here is a new suggestion for ${revision.id}. ${plain(revision.why)}\n\n${codeBlock(revision.suggestion)}`;
 }
 
 /**

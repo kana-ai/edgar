@@ -65,3 +65,14 @@ export function fence(
   ].join('\n');
   return fenced.parse(block);
 }
+
+/**
+ * Puts code in a fence longer than every run of backticks inside it, so the code cannot close the fence early, as a forge fences a suggestion.
+ * @param code The code.
+ * @returns The fenced block.
+ */
+export function codeBlock(code: string): string {
+  const longest = (code.match(/`+/g) ?? []).reduce((most, run) => Math.max(most, run.length), 0);
+  const mark = '`'.repeat(Math.max(3, longest + 1));
+  return `${mark}\n${code === '' || code.endsWith('\n') ? code : `${code}\n`}${mark}`;
+}

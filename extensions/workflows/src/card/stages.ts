@@ -19,6 +19,7 @@ const stageLabels: ReadonlyMap<string, readonly string[]> = new Map([
   ],
   ['card.revise', ['Checkout', 'Revise', 'Push', 'Reply']],
   ['card.answer', ['Checkout', 'Answer']],
+  ['window.file', ['Evidence', 'File']],
   ['window.investigate', ['Evidence', 'Investigate', 'File']],
   [
     pullReviewWorkflow,

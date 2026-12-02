@@ -1,4 +1,4 @@
-import { cardWorkflow, triageCap, windowInvestigate } from '@edgar/extension-workflows';
+import { cardWorkflow, triageCap, windowFile, windowInvestigate } from '@edgar/extension-workflows';
 import { routesOf, type Workspace } from '@edgar/configuration';
 import {
   err,
@@ -66,7 +66,7 @@ async function sessionsOf(
 }
 
 /**
- * Lists the workflows this worker runs: the built-in ones, and card.to-pr, card.revise, card.answer, pr.review and window.investigate when it runs agent sessions, since their agent steps need them.
+ * Lists the workflows this worker runs: the built-in ones, and card.to-pr, card.revise, card.answer, pr.review, window.investigate and window.file when it runs agent sessions, since their agent steps need them.
  * @param input The workspace, its variables and the database.
  * @param prepared The forges the card workflow pushes through, the runs' slot environments its checks get, and the log sources the windows read.
  * @param sessions The running sessions, whose registry tunnel the card's checks use.
@@ -101,11 +101,12 @@ function workflowsOf(
     publicAddress: context.publicAddress,
   });
   if (!cards.ok) return cards;
-  const windows = windowInvestigate(
-    windowPorts(database, sources.logs, sources.trackers, workspace.projects),
-  );
-  if (!windows.ok) return windows;
-  const workflows = [...builtIn, ...cards.value, windows.value];
+  const ports = windowPorts(database, sources.logs, sources.trackers, workspace.projects);
+  const investigate = windowInvestigate(ports);
+  if (!investigate.ok) return investigate;
+  const file = windowFile(ports);
+  if (!file.ok) return file;
+  const workflows = [...builtIn, ...cards.value, investigate.value, file.value];
   const triggers = checkTriggers(workflows);
   return triggers.ok ? ok(workflows) : triggers;
 }
