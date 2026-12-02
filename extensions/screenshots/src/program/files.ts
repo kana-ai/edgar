@@ -1,11 +1,14 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+/** The most files of a copy that are listed. */
+export const fileLimit = 50_000;
+
 /** Folders whose files a project did not write. */
 const foreign = new Set(['node_modules', 'bower_components', 'vendor']);
 
 /** The scripts of a package that make or serve pages. */
-const buildScripts = ['build', 'dev', 'start', 'storybook', 'build-storybook'];
+const buildScripts = ['build', 'dev', 'start', 'preview', 'storybook', 'build-storybook'];
 
 /**
  * Lists the files of a folder by path, in one stable order, without hidden ones, installed packages or anything behind a link.
@@ -43,11 +46,10 @@ export function isFields(value: unknown): value is Readonly<Record<string, unkno
  * @param path The file.
  * @returns The value, or undefined when there is none to read.
  */
-async function jsonOf(path: string): Promise<unknown> {
-  return readFile(path, 'utf8').then(
-    (text): unknown => JSON.parse(text),
-    () => undefined,
-  );
+export async function jsonOf(path: string): Promise<unknown> {
+  return readFile(path, 'utf8')
+    .then((text): unknown => JSON.parse(text))
+    .catch(() => undefined);
 }
 
 /**
@@ -60,7 +62,7 @@ export async function buildersOf(top: string, files: readonly string[]): Promise
   const found: string[] = [];
   for (const file of files) {
     if (file !== 'package.json' && !file.endsWith('/package.json')) continue;
-    const read = await jsonOf(join(top, file)).catch(() => undefined);
+    const read = await jsonOf(join(top, file));
     const scripts = isFields(read) ? read['scripts'] : undefined;
     if (isFields(scripts) && buildScripts.some((name) => typeof scripts[name] === 'string'))
       found.push(file === 'package.json' ? '.' : file.slice(0, -'/package.json'.length));

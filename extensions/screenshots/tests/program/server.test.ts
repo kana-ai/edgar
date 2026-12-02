@@ -19,7 +19,7 @@ beforeAll(async () => {
   await writeFile(join(top, 'web/a b.css'), 'a{}');
   await writeFile(join(top, 'web/.git/config.html'), 'hidden');
   await symlink(join(top, 'secret.html'), join(top, 'web/link.html'));
-  site = await served(join(top, 'web'));
+  site = await served(join(top, 'web'), false);
 });
 afterAll(async () => {
   site.server.close();
@@ -65,6 +65,7 @@ describe('served', () => {
 
   test('answers 404 for what is not there', async () => {
     expect((await ask('/nothing.html'))[0]).toBe(404);
+    expect((await ask('/team/7'))[0]).toBe(404);
   });
 
   test('serves nothing outside its folder, hidden, behind a link or badly named', async () => {
@@ -83,5 +84,19 @@ describe('served', () => {
       const { host, pathname } = new URL(response.headers.location ?? '', asked);
       expect([host, pathname.replace('//', '/')]).toEqual([new URL(site.address).host, '/about/']);
     }
+  });
+
+  test('answers every address with the one page of a single-page site, but never a missing file', async () => {
+    const single = await served(join(top, 'web'), true);
+    for (const [path, status, body] of [
+      ['/team/7', 200, 'home'],
+      ['/team', 200, 'team'],
+      ['/gone.css', 404, 'not found'],
+      ['/.git/config', 404, 'not found'],
+    ] as const) {
+      const given = await fetch(`${single.address}${path}`);
+      expect([given.status, await given.text()]).toEqual([status, body]);
+    }
+    single.server.close();
   });
 });

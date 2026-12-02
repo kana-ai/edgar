@@ -49,7 +49,8 @@ async function placeOf(
   path: string,
 ): Promise<'folder' | { readonly file: string } | undefined> {
   const wanted = resolve(top, `.${path}`);
-  if (wanted !== top && !wanted.startsWith(`${top}${sep}`)) return undefined;
+  if (wanted === top) return 'folder';
+  if (!wanted.startsWith(`${top}${sep}`)) return undefined;
   const real = await realpath(wanted).catch(() => undefined);
   if (real === undefined || (real !== top && !real.startsWith(`${top}${sep}`))) return undefined;
   const facts = await lstat(real).catch(() => undefined);
@@ -67,12 +68,18 @@ function notFound(response: ServerResponse): void {
 }
 
 /**
- * Answers one request with a file, a folder's index page, or a page named without its ending.
+ * Answers one request with a file, a folder's index page, a page named without its ending, or, where one page draws every address, that page.
  * @param top The folder's real path.
+ * @param single Whether one page draws every address.
  * @param url What is asked for.
  * @param response The answer.
  */
-async function answer(top: string, url: string, response: ServerResponse): Promise<void> {
+async function answer(
+  top: string,
+  single: boolean,
+  url: string,
+  response: ServerResponse,
+): Promise<void> {
   const path = pathOf(url);
   const direct = path === undefined ? undefined : await placeOf(top, path);
   if (direct === 'folder' && path !== undefined && !path.endsWith('/')) {
@@ -80,10 +87,12 @@ async function answer(top: string, url: string, response: ServerResponse): Promi
     return;
   }
   const other = direct === 'folder' ? `${path ?? ''}index.html` : `${path ?? ''}.html`;
-  const found =
+  const near =
     path !== undefined && (direct === undefined || direct === 'folder')
       ? await placeOf(top, other)
       : direct;
+  const drawn = single && near === undefined && path !== undefined && extname(path) === '';
+  const found = drawn ? await placeOf(top, '/index.html') : near;
   const file = found === undefined || found === 'folder' ? undefined : found.file;
   const bytes = file === undefined ? undefined : await readFile(file).catch(() => undefined);
   if (file === undefined || bytes === undefined) {
@@ -97,14 +106,16 @@ async function answer(top: string, url: string, response: ServerResponse): Promi
 /**
  * Serves a folder's files to this machine alone, at a port the system picks.
  * @param folder The folder.
+ * @param single Whether one page draws every address.
  * @returns The server and its address.
  */
 export async function served(
   folder: string,
+  single: boolean,
 ): Promise<{ readonly server: Server; readonly address: string }> {
   const top = await realpath(folder);
   const server = createServer((request, response) => {
-    void answer(top, request.url ?? '/', response).catch(() => notFound(response));
+    void answer(top, single, request.url ?? '/', response).catch(() => notFound(response));
   });
   await new Promise<void>((resolve) => {
     server.listen(0, '127.0.0.1', resolve);

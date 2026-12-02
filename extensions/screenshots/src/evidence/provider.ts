@@ -1,6 +1,8 @@
 import {
   badAnswerError,
+  describeThrown,
   err,
+  fromPromise,
   notSentError,
   ok,
   problem,
@@ -13,13 +15,16 @@ import {
   type SandboxAnswer,
   type SandboxProgram,
 } from '@edgar/core';
+import { readdir } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { errors } from '../error';
-import type { Found, Plan } from '../program/shapes';
-import { drawn } from '../program/site';
+import type { Built, Plan, Source } from '../program/shapes';
+import { drawn, within } from '../program/site';
 import { addressOf } from '../program/walk';
 import { programSources } from '../source/files';
-import { foundOf, lookOf } from './answer';
+import { builtOf, foundOf, lookOf } from './answer';
 import { compared, type Looked } from './compare';
+import { unseen } from './failure';
 import { shown } from './section';
 
 /** Where a host keeps the programs the sandbox runs. */
@@ -32,7 +37,7 @@ export interface Programs {
 type Log = Pick<Logger, 'warn'>;
 
 /** How long a program may take, in seconds. */
-const seconds = { find: 60, look: 240 };
+const seconds = { find: 60, build: 240, look: 200 };
 
 /** The most changed files, and characters of them, a plan names. */
 const planned = { files: 4000, characters: 500_000 };
@@ -47,8 +52,21 @@ interface Work {
   readonly request: EvidenceRequest;
 }
 
+/** Where the pages of both copies come from, and the paths of the pages whose own file changed. */
+interface Walk {
+  readonly base: Source | Gone;
+  readonly change: Source | Gone;
+  readonly first: readonly string[];
+}
+
+/** A copy that has no such package. */
+type Gone = Extract<Built, { kind: 'gone' }>;
+
+/** What a look at a copy with no such package sees. */
+const emptyLook: Looked = { pages: [], pictures: new Map(), full: false, served: true };
+
 /**
- * Runs the program on a copy, with no network.
+ * Runs the program on a copy, with no network unless it builds.
  * @param work The collection.
  * @param copy The copy.
  * @param plan What the program is asked to do.
@@ -63,7 +81,7 @@ async function ran(
     {
       name: plan.task,
       copy,
-      network: 'none',
+      network: plan.task === 'build' ? 'registries' : 'none',
       interpreter: [programs.node],
       main: 'main.ts',
       files: [
@@ -125,60 +143,122 @@ function readOf<Value>(
  * Looks at the pages of one copy.
  * @param work The collection.
  * @param copy The copy.
- * @param site The pages.
+ * @param source Where its pages come from.
  * @returns What was seen.
  */
 async function lookedAt(
   work: Work,
   copy: SandboxProgram['copy'],
-  site: Extract<Found, { kind: 'site' }>,
+  source: Source | Gone,
 ): Promise<Result<Looked, ProviderError>> {
-  const { root, entries } = site;
+  if (source.kind === 'gone') return ok(emptyLook);
   const { browser } = work.programs;
-  const answer = await ran(work, copy, { task: 'look', browser, root, entries });
+  const answer = await ran(work, copy, { task: 'look', browser, source });
   return answer.ok ? readOf(copy, 'look', answer.value, lookOf) : answer;
+}
+
+/**
+ * Says that a copy's own server was not ready.
+ * @param copy The copy.
+ * @param source Where its pages come from.
+ * @returns The evidence.
+ */
+function unready(copy: SandboxProgram['copy'], source: Source | Gone): RunEvidence {
+  if (source.kind !== 'server') return nothing;
+  const { folder, program } = source;
+  return unseen(folder, copy, { step: 'server', program, late: false });
 }
 
 /**
  * Looks at the base, the change and, when a page differs, the base again, and shows what the change did. A second look that fails leaves the difference unconfirmed.
  * @param work The collection.
- * @param site The pages.
+ * @param walk Where the pages come from.
  * @returns The evidence.
  */
-async function walkedThrough(
-  work: Work,
-  site: Extract<Found, { kind: 'site' }>,
-): Promise<Result<RunEvidence, ProviderError>> {
-  const base = await lookedAt(work, 'base', site);
+async function walkedThrough(work: Work, walk: Walk): Promise<Result<RunEvidence, ProviderError>> {
+  const base = await lookedAt(work, 'base', walk.base);
   if (!base.ok) return base;
-  const change = await lookedAt(work, 'change', site);
+  if (!base.value.served) return ok(unready('base', walk.base));
+  const change = await lookedAt(work, 'change', walk.change);
   if (!change.ok) return change;
-  const start = site.root === '.' ? '' : `${site.root}/`;
-  const first = work.request.changedPaths
-    .filter((path) => path.startsWith(start))
-    .map((path) => addressOf(path.slice(start.length)));
-  const once = compared(base.value, change.value, undefined, first);
+  if (!change.value.served) return ok(unready('change', walk.change));
+  const once = compared(base.value, change.value, undefined, walk.first);
   const full = base.value.full || change.value.full;
   if (!once.some((page) => page.outcome === 'unconfirmed')) return ok(shown(once, full));
-  const again = await lookedAt(work, 'base', site);
+  const again = await lookedAt(work, 'base', walk.base);
   if (!again.ok) return ok(shown(once, full));
-  return ok(shown(compared(base.value, change.value, again.value, first), full));
+  return ok(shown(compared(base.value, change.value, again.value, walk.first), full));
+}
+
+/**
+ * Builds a package on both copies, over the package registries, and looks at what each made.
+ * @param work The collection.
+ * @param folder The package's folder.
+ * @returns The evidence, which says why when a build failed.
+ */
+async function builtThrough(
+  work: Work,
+  folder: string,
+): Promise<Result<RunEvidence, ProviderError>> {
+  const made: (Source | Gone)[] = [];
+  for (const copy of ['base', 'change'] as const) {
+    const answer = await ran(work, copy, { task: 'build', folder });
+    if (!answer.ok) return answer;
+    const read = readOf(copy, 'build', answer.value, builtOf);
+    if (!read.ok) return read;
+    if (read.value.kind === 'failed') {
+      const { step, program } = read.value;
+      return ok(unseen(folder, copy, { step, program, late: answer.value.timedOut }));
+    }
+    made.push(read.value);
+  }
+  const [base, change] = made;
+  if (base === undefined || change === undefined) return ok(nothing);
+  return walkedThrough(work, { base, change, first: [] });
+}
+
+/**
+ * Lists the addresses of the changed files of a folder, whose pages are shown first.
+ * @param work The collection.
+ * @param root The folder.
+ * @returns The addresses.
+ */
+function changedIn(work: Work, root: string): string[] {
+  return work.request.changedPaths.flatMap((path) => {
+    const name = within(root, path);
+    return name === undefined ? [] : [addressOf(name)];
+  });
+}
+
+/**
+ * Tells whether a changed file can draw a page: a script only where the files of a page are beside it, which are read by their names alone.
+ * @param checkout The run's checkout.
+ * @param path The file.
+ * @returns True when it can.
+ */
+async function draws(checkout: string, path: string): Promise<boolean> {
+  const does = drawn(path);
+  if (does !== 'script') return does !== 'none';
+  const names = await fromPromise(() => readdir(join(checkout, dirname(path))), describeThrown);
+  return names.ok && names.value.some((name) => drawn(name) === 'page');
 }
 
 /**
  * Keeps the changed files that can draw a page, as many as a plan may name.
- * @param changedPaths The changed files.
+ * @param request The change.
  * @returns The files.
  */
-function drawing(changedPaths: readonly string[]): string[] {
+async function drawing({ checkout, changedPaths }: EvidenceRequest): Promise<string[]> {
+  const kept: string[] = [];
   let characters = 0;
-  return changedPaths
-    .filter((path) => drawn(path) !== 'none')
-    .slice(0, planned.files)
-    .filter((path) => {
-      characters += path.length;
-      return characters <= planned.characters;
-    });
+  for (const path of changedPaths) {
+    if (kept.length === planned.files) break;
+    if (!(await draws(checkout, path))) continue;
+    characters += path.length;
+    if (characters > planned.characters) break;
+    kept.push(path);
+  }
+  return kept;
 }
 
 /**
@@ -187,7 +267,7 @@ function drawing(changedPaths: readonly string[]): string[] {
  * @returns The evidence, or why it could not be taken.
  */
 async function collected(work: Work): Promise<Result<RunEvidence, ProviderError>> {
-  const changed = drawing(work.request.changedPaths);
+  const changed = await drawing(work.request);
   if (changed.length === 0) return ok(nothing);
   const answer = await ran(work, 'change', { task: 'find', changed });
   if (!answer.ok) return answer;
@@ -196,13 +276,13 @@ async function collected(work: Work): Promise<Result<RunEvidence, ProviderError>
   switch (found.value.kind) {
     case 'none':
       return ok(nothing);
-    case 'build': {
-      const folder = found.value.folder.replaceAll(/[^A-Za-z0-9/._-]/g, '?').slice(0, 80);
-      const why = `There is no picture: \`${folder}\` builds its pages, which is not supported yet.`;
-      return ok({ section: `### Screenshots\n\n${why}`, files: [] });
+    case 'build':
+      return builtThrough(work, found.value.folder);
+    case 'site': {
+      const { root, entries } = found.value;
+      const source = { kind: 'files', root, entries, single: false } as const;
+      return walkedThrough(work, { base: source, change: source, first: changedIn(work, root) });
     }
-    case 'site':
-      return walkedThrough(work, found.value);
     default:
       found.value satisfies never;
       throw new Error('unreachable');

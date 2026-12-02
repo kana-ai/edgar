@@ -78,7 +78,7 @@ export async function walked(
         queue.push(link);
       }
     full = pages.length >= limits.pages && queue.length > 0;
-    await keep.report({ pages: [...pages], texts: { ...texts }, full });
+    await keep.report({ pages: [...pages], texts: { ...texts }, full, served: true });
   }
-  return { pages, texts, full };
+  return { pages, texts, full, served: true };
 }

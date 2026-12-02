@@ -9,17 +9,21 @@ const pageFile = /\.(?:html?|css|scss|sass|less|jsx|tsx|vue|svelte|astro)$/i;
 /** A file a page may be made of, which a program with no page has too. */
 const partFile = /\.(?:m?js|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf)$/i;
 
+/** A script, which draws a page only beside the files of one. */
+const scriptFile = /\.(?:m?ts|m?js)$/i;
+
 /** A file a browser opens as a page. */
 const htmlFile = /\.html?$/i;
 
 /**
  * Says what a file does for a page, by its name.
  * @param path The file.
- * @returns `page` when only a page is made of it, `part` when a page may be, `none` otherwise.
+ * @returns `page` when only a page is made of it, `part` when a page may be, `script` when one that is built may be, `none` otherwise.
  */
-export function drawn(path: string): 'page' | 'part' | 'none' {
+export function drawn(path: string): 'page' | 'part' | 'script' | 'none' {
   if (pageFile.test(path)) return 'page';
-  return partFile.test(path) ? 'part' : 'none';
+  if (partFile.test(path)) return 'part';
+  return scriptFile.test(path) ? 'script' : 'none';
 }
 
 /**
@@ -27,7 +31,7 @@ export function drawn(path: string): 'page' | 'part' | 'none' {
  * @param path The file.
  * @returns The folders, `.` first.
  */
-function foldersOf(path: string): string[] {
+export function foldersOf(path: string): string[] {
   const parts = path.split('/').slice(0, -1);
   return ['.', ...parts.map((_, index) => parts.slice(0, index + 1).join('/'))];
 }
@@ -38,7 +42,7 @@ function foldersOf(path: string): string[] {
  * @param name The file's path in it.
  * @returns The file's path from the top.
  */
-function inside(folder: string, name: string): string {
+export function inside(folder: string, name: string): string {
   return folder === '.' ? name : `${folder}/${name}`;
 }
 
@@ -48,9 +52,26 @@ function inside(folder: string, name: string): string {
  * @param path The file's path from the top.
  * @returns The path in the folder, or undefined when the file is not in it.
  */
-function within(folder: string, path: string): string | undefined {
+export function within(folder: string, path: string): string | undefined {
   if (folder === '.') return path;
   return path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : undefined;
+}
+
+/**
+ * Tells whether a changed file of a folder that builds its pages can draw one: a page's file always, a script beside a page's file, and a picture or font where the folder has any.
+ * @param files The files of the copy.
+ * @param builder The folder.
+ * @param path The changed file.
+ * @returns True when it can.
+ */
+function reaches(files: ReadonlySet<string>, builder: string, path: string): boolean {
+  if (pageFile.test(path)) return true;
+  const script = scriptFile.test(path);
+  const top = script ? (foldersOf(path).at(-1) ?? '.') : builder;
+  return [...files].some((file) => {
+    const name = within(top, file);
+    return name !== undefined && pageFile.test(name) && !(script && name.includes('/'));
+  });
 }
 
 /**
@@ -69,10 +90,39 @@ function placeOf(
   if (does === 'none') return undefined;
   const folders = foldersOf(path);
   const builder = folders.findLast((folder) => built.has(folder));
-  if (builder !== undefined) return does === 'page' ? { folder: builder, build: true } : undefined;
+  if (builder !== undefined)
+    return reaches(files, builder, path) ? { folder: builder, build: true } : undefined;
+  if (does === 'script') return undefined;
   const indexed = folders.find((folder) => files.has(inside(folder, 'index.html')));
   if (indexed !== undefined) return { folder: indexed, build: false };
   return does === 'page' ? { folder: '.', build: false } : undefined;
+}
+
+/**
+ * Lists the pages of a folder, nearest first, its index page before the others beside it.
+ * @param files The files of the copy.
+ * @param folder The folder.
+ * @returns At most as many as a look starts from, as the folder sees them.
+ */
+export function pagesOf(files: readonly string[], folder: string): string[] {
+  const order = (name: string): number =>
+    name.split('/').length * 2 + (name.endsWith('index.html') ? 0 : 1);
+  return namedIn(files, folder)
+    .toSorted((left, right) => order(left) - order(right) || (left < right ? -1 : 1))
+    .slice(0, pageLimit);
+}
+
+/**
+ * Picks the pages that are in a folder.
+ * @param files The files.
+ * @param folder The folder.
+ * @returns The pages, as the folder sees them.
+ */
+function namedIn(files: readonly string[], folder: string): string[] {
+  return files.flatMap((path) => {
+    const name = within(folder, path);
+    return name !== undefined && htmlFile.test(name) ? [name] : [];
+  });
 }
 
 /**
@@ -87,20 +137,9 @@ function entriesOf(
   changed: readonly string[],
   folder: string,
 ): readonly string[] {
-  const pages = (paths: readonly string[]): string[] =>
-    paths.flatMap((path) => {
-      const name = within(folder, path);
-      return name !== undefined && htmlFile.test(name) ? [name] : [];
-    });
   const index = files.includes(inside(folder, 'index.html')) ? ['index.html'] : [];
-  const depth = (name: string): number => name.split('/').length;
-  const every =
-    index.length > 0
-      ? []
-      : pages(files).toSorted(
-          (left, right) => depth(left) - depth(right) || (left < right ? -1 : 1),
-        );
-  return [...new Set([...index, ...pages(changed), ...every])].slice(0, pageLimit);
+  const every = index.length > 0 ? [] : pagesOf(files, folder);
+  return [...new Set([...index, ...namedIn(changed, folder), ...every])].slice(0, pageLimit);
 }
 
 /**

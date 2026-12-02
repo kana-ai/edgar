@@ -8,11 +8,12 @@ export interface Viewed extends Omit<Seen, 'withheld' | 'picture'> {
   readonly withheld: Reason | null;
 }
 
-/** One look: its pages, the pictures it may show by path, and whether pages were left out. */
+/** One look: its pages, the pictures it may show by path, whether pages were left out, and whether the project's own server answered, true for files. */
 export interface Looked {
   readonly pages: readonly Viewed[];
   readonly pictures: ReadonlyMap<string, Uint8Array>;
   readonly full: boolean;
+  readonly served: boolean;
 }
 
 /** What a change did to a page: nothing, a difference two looks at the base confirm, one the base was looked at only once for, a page that differs by itself, a new page, one that had no picture before, one that is gone, one that lost its picture, or one with no picture in either. */

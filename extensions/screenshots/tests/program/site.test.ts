@@ -56,6 +56,18 @@ describe('siteOf', () => {
     });
   });
 
+  test('counts a script of a built folder only beside the files of a page, and a picture where there are any', () => {
+    const files = ['app/package.json', 'app/src/a.tsx', 'app/src/a.ts', 'app/server/b.ts'];
+    const built = { kind: 'build', folder: 'app' } as const;
+    expect(siteOf(files, ['app/src/a.ts'], ['app'])).toEqual(built);
+    expect(siteOf(files, ['app/src/gone.js'], ['app'])).toEqual(built);
+    expect(siteOf(files, ['app/server/b.ts'], ['app'])).toEqual({ kind: 'none' });
+    expect(siteOf(files, ['app/c.ts'], ['app'])).toEqual({ kind: 'none' });
+    expect(siteOf(files, ['app/public/logo.svg'], ['app'])).toEqual(built);
+    expect(siteOf(['app/package.json'], ['app/logo.svg'], ['app'])).toEqual({ kind: 'none' });
+    expect(siteOf(['index.html', 'a.ts'], ['a.ts'], [])).toEqual({ kind: 'none' });
+  });
+
   test('takes a plain page beside a built folder as it is', () => {
     const files = ['site/index.html', 'app/package.json'];
     expect(siteOf(files, ['site/index.html'], ['app'])).toMatchObject({ kind: 'site' });

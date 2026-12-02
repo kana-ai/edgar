@@ -1,12 +1,33 @@
-/** What the program is asked to do: find the pages a change reaches, or look at them. */
-export type Plan =
-  | { readonly task: 'find'; readonly changed: readonly string[] }
+/** Where the pages of a copy come from: a folder of files, whose one page draws every address when it is single, or a script of a package that serves them. */
+export type Source =
   | {
-      readonly task: 'look';
-      readonly browser: string;
+      readonly kind: 'files';
       readonly root: string;
       readonly entries: readonly string[];
+      readonly single: boolean;
+    }
+  | {
+      readonly kind: 'server';
+      readonly folder: string;
+      readonly program: string;
+      readonly script: string;
     };
+
+/** What a build made, that the copy has no such package, or the step that failed and the program it ran: the program is not there, the packages come from a private registry or were not installed, the build failed, or nothing makes or serves a page. */
+export type Built =
+  | Source
+  | { readonly kind: 'gone' }
+  | {
+      readonly kind: 'failed';
+      readonly step: 'program' | 'registry' | 'install' | 'build' | 'page';
+      readonly program: string;
+    };
+
+/** What the program is asked to do: find the pages a change reaches, build them, or look at them. */
+export type Plan =
+  | { readonly task: 'find'; readonly changed: readonly string[] }
+  | { readonly task: 'build'; readonly folder: string }
+  | { readonly task: 'look'; readonly browser: string; readonly source: Source };
 
 /** What was found: a folder of pages to look at with the pages to start from, a folder that must be built first, or nothing that draws a page. */
 export type Found =
@@ -14,8 +35,8 @@ export type Found =
   | { readonly kind: 'build'; readonly folder: string }
   | { readonly kind: 'none' };
 
-/** Why a page has no picture: its status is not 200, it shows nothing, it is a template no server filled, it took too long, the browser could not draw it, or its picture or text is too large. */
-export type Withheld = 'status' | 'blank' | 'template' | 'late' | 'failed' | 'large';
+/** Why a page has no picture: its status is not 200, it asks for a sign-in, it shows nothing, it is a template no server filled, it took too long, the browser could not draw it, or its picture or text is too large. */
+export type Withheld = 'status' | 'login' | 'blank' | 'template' | 'late' | 'failed' | 'large';
 
 /** One page as it was seen: its path, the status it answered, its picture's file or why it has none, the files it asked for and did not get, and how many errors its scripts threw. */
 export interface Seen {
@@ -27,9 +48,10 @@ export interface Seen {
   readonly errors: number;
 }
 
-/** What one look saw: the pages in the order they were walked, the text of each by path, and whether pages were left out. */
+/** What one look saw: the pages in the order they were walked, the text of each by path, whether pages were left out, and whether the project's own server answered, true for files. */
 export interface Look {
   readonly pages: readonly Seen[];
   readonly texts: Readonly<Record<string, string>>;
   readonly full: boolean;
+  readonly served: boolean;
 }

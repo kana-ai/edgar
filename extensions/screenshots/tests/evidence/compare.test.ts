@@ -25,7 +25,7 @@ function look(pages: Readonly<Record<string, number | Seen['withheld']>>, full =
       typeof given === 'number' ? [[path, new Uint8Array([given])] as const] : [],
     ),
   );
-  return { pages: seen, pictures, full };
+  return { pages: seen, pictures, full, served: true };
 }
 
 /**

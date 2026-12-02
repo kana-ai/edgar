@@ -175,3 +175,5 @@ EDGAR's own Git commands, never a session or a check, get `EDGAR_GIT_USERNAME` a
 The compose file of a project's [`[stack]`](configuration.md#stack) gets `EDGAR_STACK_SLOT` and `EDGAR_STACK_CHECKOUT`. A stack variable cannot start with `EDGAR_STACK_`, `COMPOSE_` or `DOCKER_`.
 
 A check of a run's change also gets `EDGAR_CHANGED_PATHS`: the paths the change touched, relative to the checkout, one per line, so a check can work only on the part that moved, such as building one service of many. It is set and empty when the change touched nothing. It is unset for a setup step and for a check on a copy of the base commit, where the change is not known: a check should then do everything.
+
+A program an evidence provider runs in the sandbox gets a check's variables and `EDGAR_OUTPUT`: the folder it leaves its files in, which EDGAR hands to the provider. It does not get `EDGAR_CHANGED_PATHS`. See [Evidence](../concepts/extensions.md#evidence).
