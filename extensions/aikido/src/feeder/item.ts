@@ -226,7 +226,7 @@ function itemOf(
 }
 
 /**
- * Builds the work items of one open Aikido issue group: one item, with the group's id, when its places label at most one project and it was never split; else one item per project, with the id <group>:<project>, holding that project's places, the issues that name no place, and only that project's label.
+ * Builds the work items of one open Aikido issue group: one item, with the group's id, when its places label at most one project and it was never split; else one item per project, with the id <group>:<project>, holding that project's places and only that project's label, and, when some issues name no place, one more item with the group's id that lists them once and routes by their names, so no issue is copied into every project's item.
  * shortcut: a group splits by the names its places label, so two aliases of one project, or a place that names no project, make items of their own; map such places in `locations` to the project's name, until the feeder can see the workspace's projects.
  * @param group The issue group id.
  * @param issues The group's open issues, at least one.
@@ -245,16 +245,19 @@ export function openItems(
     const labels = placeLabels(placesOf(issues), context.placement);
     return [itemOf(String(group), group, listed, { app: context.app, labels })];
   }
-  return projects.map((project) => {
+  const parts = projects.map((project) => {
     const listed = placed.flatMap((entry) => {
       const own = entry.places.find((at) => at.project === project);
-      return own === undefined && entry.places.length > 0
-        ? []
-        : [{ issue: entry.issue, place: own?.place }];
+      return own === undefined ? [] : [{ issue: entry.issue, place: own.place }];
     });
     const labels = [`${projectLabel}${project}`];
     return itemOf(`${group}:${project}`, group, listed, { app: context.app, labels });
   });
+  const placeless = placed.filter((entry) => entry.places.length === 0).map((entry) => entry.issue);
+  if (placeless.length === 0) return parts;
+  const listed = placeless.map((issue) => ({ issue, place: undefined }));
+  const labels = placeLabels(placesOf(placeless), context.placement);
+  return [...parts, itemOf(String(group), group, listed, { app: context.app, labels })];
 }
 
 /**

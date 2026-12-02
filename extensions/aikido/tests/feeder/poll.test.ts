@@ -170,7 +170,7 @@ describe('aikidoFeeder', () => {
     expect(listed.result.value.items.map((item) => String(item.upstreamId))).toEqual(['40', '42']);
   });
 
-  test('makes one item per project when a group names places of several, each with only its own places and label', async () => {
+  test("makes one item per project when a group names places of several, each with only its own places and label, and lists an issue with no place once, in the group's own item", async () => {
     const { result } = await poll(
       [
         [
@@ -198,7 +198,7 @@ describe('aikidoFeeder', () => {
       state: 'open',
     });
     expect(api?.body).toContain('- acme/api package-lock.json');
-    expect(api?.body).toContain('- package-lock.json left-pad');
+    expect(api?.body).not.toContain('left-pad');
     expect(api?.body).not.toContain('acme/web');
     expect(web).toMatchObject({
       upstreamId: '24:web',
@@ -206,12 +206,11 @@ describe('aikidoFeeder', () => {
       labels: ['security', 'critical', 'open_source', 'svc:web'],
     });
     expect(web?.body).not.toContain('acme/api');
-    expect(plain).toMatchObject({
-      upstreamId: '24',
-      state: 'closed',
-      title: 'An Aikido issue is no longer open',
-    });
-    expect(JSON.parse(result.value.next)).toEqual({ open: [], split: ['24:api', '24:web'] });
+    expect(web?.body).not.toContain('left-pad');
+    expect(plain).toMatchObject({ upstreamId: '24', state: 'open' });
+    expect(plain?.body).toContain('- package-lock.json left-pad');
+    expect(plain?.body).not.toContain('acme/');
+    expect(JSON.parse(result.value.next)).toEqual({ open: [24], split: ['24:api', '24:web'] });
   });
 
   test('closes the item of a project that drops out of a group, and every item of a group that is gone', async () => {
