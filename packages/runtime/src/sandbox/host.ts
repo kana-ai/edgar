@@ -1,5 +1,5 @@
 import { fromPromise } from '@edgar/core';
-import { agentUser, unitProperties, type UnitProperty } from './unit';
+import { agentUser, networkProperties, unitProperties, type UnitProperty } from './unit';
 
 interface Requirement {
   readonly since: number;
@@ -31,6 +31,8 @@ const requirements = {
   MemoryMax: { since: 231, controller: 'memory' },
   TasksMax: { since: 228, controller: 'pids' },
   RuntimeMaxSec: { since: 229, controller: null },
+  PrivateNetwork: { since: 33, controller: null },
+  TemporaryFileSystem: { since: 238, controller: null },
 } as const satisfies Record<UnitProperty, Requirement>;
 
 /**
@@ -74,7 +76,7 @@ export function workerUnitOf(text: string | null): string | null {
 export function enforceable(facts: HostFacts): ReadonlySet<UnitProperty> {
   const version = facts.systemd ?? 0;
   return new Set(
-    unitProperties.filter((name) => {
+    [...unitProperties, ...networkProperties].filter((name) => {
       const requirement: Requirement = requirements[name];
       const controller =
         requirement.controller === null || facts.controllers.has(requirement.controller);
