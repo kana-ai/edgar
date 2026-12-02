@@ -1,4 +1,4 @@
-import { ok, type Embedder, type Embedding, type Result } from '@edgar/core';
+import { ok, type Embedding, type ProviderError, type Result } from '@edgar/core';
 import {
   memoryKinds,
   parseRow,
@@ -93,16 +93,19 @@ export interface RecallResult {
  * @param database The database.
  * @param scope The scope.
  * @param text The search text.
- * @param options The embedder, the cancel signal and how many entries to return.
+ * @param options The embedding of the text or why it failed, none when nothing embeds, and how many entries to return.
  * @returns The entries, best first, with the degradation if any, or the database or corrupt row failure.
  */
 export async function recallMemories(
   database: Database,
   scope: MemoryScope,
   text: string,
-  options: { readonly embedder?: Embedder; readonly signal: AbortSignal; readonly limit?: number },
+  options: {
+    readonly embedded?: Result<Embedding, ProviderError>;
+    readonly limit?: number;
+  } = {},
 ): Promise<Result<RecallResult, DatabaseFailure | CorruptRow>> {
-  const embedded = await options.embedder?.embed(text, options.signal);
+  const { embedded } = options;
   const embedding = embedded?.ok === true ? embedded.value : undefined;
   const degraded: RecallDegraded | null =
     embedded?.ok === false ? { reason: 'embedding_unavailable', code: embedded.error.code } : null;

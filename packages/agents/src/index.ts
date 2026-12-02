@@ -61,7 +61,7 @@ export {
   type ModeTable,
   type RunMode,
 } from './policy/modes';
-export { vectorText } from './memory/vector';
+export { embedMissing, type EmbedTally } from './memory/backfill';
 export {
   labelRecalled,
   recallMemories,

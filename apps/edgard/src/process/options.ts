@@ -4,7 +4,7 @@ import {
   type MountRouting,
   type Workspace,
 } from '@edgar/configuration';
-import { ok, type MicroUsd, type Problems, type Result } from '@edgar/core';
+import { ok, type Embedder, type MicroUsd, type Problems, type Result } from '@edgar/core';
 import type { Database, DatabaseURL } from '@edgar/database';
 import type {
   AgentPort,
@@ -85,6 +85,7 @@ export interface RunOptions {
   readonly reminders: ReminderPlan | undefined;
   readonly stacks: Stacks;
   readonly secrets: readonly string[];
+  readonly embedder: Embedder | undefined;
 }
 
 /**

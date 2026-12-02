@@ -37,6 +37,9 @@ type Found = OutputOf<'memoriesSearch'>['memories'][number];
 
 const maxBodyBytes = 65_536;
 
+/** How long a search waits for its text's embedding before it matches by words only. */
+const searchMilliseconds = 3_000;
+
 /**
  * Turns a recalled entry into a search row; the title leads the content unless the body already starts with it.
  * @param entry The recalled entry.
@@ -70,7 +73,7 @@ function rankOf(cursor: string | undefined): Result<number, Problem> {
 }
 
 /**
- * Builds the memory search: the accepted memory of each visible project, or of the one asked for, best first by fused rank. Each project is recalled on its own and the rows are merged by score; the cursor is the rank the next page starts at.
+ * Builds the memory search: the accepted memory of each visible project, or of the one asked for, best first by fused rank. The text is embedded once, each project is recalled on its own and the rows are merged by score; the cursor is the rank the next page starts at.
  * @param dependencies The database and the embedder.
  * @returns The handler.
  */
@@ -81,6 +84,10 @@ export function createMemoriesSearch(dependencies: MemoryDependencies): Handler<
     if (!rank.ok) return rank;
     const visible = await visibleProjects(database, context.scope);
     if (!visible.ok) return visible;
+    const embedded = await embedder?.embed(
+      input.q,
+      AbortSignal.any([context.signal, AbortSignal.timeout(searchMilliseconds)]),
+    );
     const end = rank.value + input.limit;
     const found: Found[] = [];
     let degraded: string | null = null;
@@ -90,7 +97,7 @@ export function createMemoriesSearch(dependencies: MemoryDependencies): Handler<
         database,
         { projectId: projectId.parse(id), agentId: null },
         input.q,
-        { signal: context.signal, limit: end + 1, ...(embedder === undefined ? {} : { embedder }) },
+        { limit: end + 1, ...(embedded === undefined ? {} : { embedded }) },
       );
       if (!recalled.ok) return recalled;
       const lost = recalled.value.degraded;
@@ -173,13 +180,13 @@ async function lockedRevision(open: DatabaseTransaction, project: ProjectId): Pr
 
 /**
  * Builds the capture handler: an operator of the project proposes a memory, which waits as proposed until someone accepts it. The scope's revision is read under its lock in the same transaction as the write, so a capture never loses a race to a stale revision, and the same content twice is refused as a duplicate.
- * @param dependencies The database, the release and the embedder.
+ * @param dependencies The database and the release.
  * @returns The handler.
  */
 export function createMemoriesCapture(
   dependencies: MemoryDependencies,
 ): Handler<'memoriesCapture'> {
-  const { database, embedder, release } = dependencies;
+  const { database, release } = dependencies;
   return async (input, context) => {
     const bytes = Buffer.byteLength(input.content);
     if (bytes > maxBodyBytes)
@@ -189,13 +196,9 @@ export function createMemoriesCapture(
     const scope = { projectId: target.value, agentId: null };
     const actor: CaptureInput['actor'] = { principal: 'member', id: context.scope.key, release };
     const entry = entryOf(input.content, input.tags ?? [], actor);
-    const embedded = await embedder?.embed(`${entry.title}\n\n${entry.body}`, context.signal);
-    if (embedded !== undefined && !embedded.ok) return embedded;
-    const write = embedded === undefined ? {} : { embedding: embedded.value };
     const captured = await transaction(
       database,
-      async (open) =>
-        writeCapture(open, scope, entry, await lockedRevision(open, target.value), write),
+      async (open) => writeCapture(open, scope, entry, await lockedRevision(open, target.value)),
       { signal: context.signal },
     );
     return captured.ok
