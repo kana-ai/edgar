@@ -51,6 +51,26 @@ describe('resolveModes', () => {
   });
 });
 
+describe('a tool a mount offers', () => {
+  test('may be listed by a mode, under its mounted name', () => {
+    const modes = resolveModes({ feeder_team: ['vendor-two__find_tag', 'fs.read'] });
+    expect(modes.ok ? modes.value.feeder_team : modes).toEqual(['fs.read', 'vendor-two__find_tag']);
+  });
+
+  test("is never allowed in the outside author's mode", () => {
+    const modes = resolveModes({ feeder_outside: ['vendor__find_tag'] });
+    expect(modes.ok ? 'ok' : modes.error.code).toBe('error_mode_outside_write');
+  });
+
+  test.each(['vendor_find', '__find', 'vendor__', 'Vendor__find', 'vendor__find__more', 'a b__c'])(
+    'is refused under the name %s',
+    (name) => {
+      const modes = resolveModes({ feeder_team: [name] });
+      expect(modes.ok ? 'ok' : modes.error.code).toBe('error_mode_tool_unknown');
+    },
+  );
+});
+
 describe('effectiveTools', () => {
   test("is the agent's tools that the mode allows, sorted and once", () => {
     const modes = resolveModes({ reviewer: ['fs.read'] });

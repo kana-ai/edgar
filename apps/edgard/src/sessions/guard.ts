@@ -1,4 +1,4 @@
-import type { ToolName } from '@edgar/agents';
+import { isOwnTool, type OwnTool, type ToolName } from '@edgar/agents';
 import { err, problem, type Problem, type Result } from '@edgar/core';
 import {
   shellTools,
@@ -23,7 +23,7 @@ export type Listen = (options: GuardOptions) => Result<GuardServer, string>;
 /** How long the guard waits for the reviewer; less than the 120 s the guard hook waits for the guard. */
 const askTimeoutMilliseconds = 100_000;
 
-/** What the guard does with each tool an agent names: every named tool is allowed, the sandbox being the boundary, and an unnamed tool is denied; a tool set to `ask` here would go to the reviewer. */
+/** What the guard does with each of EDGAR's own tools an agent names, a mounted tool being allowed: every named tool is allowed, the sandbox being the boundary, and an unnamed tool is denied; a tool set to `ask` here would go to the reviewer. */
 const toolEffects = {
   'fs.read': 'allow',
   'fs.search': 'allow',
@@ -34,9 +34,9 @@ const toolEffects = {
   'memory.recall': 'allow',
   'memory.capture': 'allow',
   'logs.read': 'allow',
-} as const satisfies Record<ToolName, Effect>;
+} as const satisfies Record<OwnTool, Effect>;
 
-/** Whether each tool writes the slot; an agent holding none of these gets the slot read-only. */
+/** Whether each of EDGAR's own tools writes the slot, which a mounted tool never does; an agent holding none of these gets the slot read-only. */
 const writesSlot = {
   'fs.read': false,
   'fs.search': false,
@@ -47,7 +47,7 @@ const writesSlot = {
   'memory.recall': false,
   'memory.capture': false,
   'logs.read': false,
-} as const satisfies Record<ToolName, boolean>;
+} as const satisfies Record<OwnTool, boolean>;
 
 /**
  * The shell commands every shell tool is denied, by why; a rule's first word must lead the command and the rest may come anywhere after it; shortcut: words only, so a command run through another (`env`, `sh -c`, a script) is not seen, and the sandbox stays the boundary; read the shell's syntax tree if a deny must hold on its own.
@@ -187,7 +187,7 @@ function protectedRules(tools: readonly ToolName[], paths: PathGlobs): readonly 
  * @returns The tools that only read.
  */
 export function pinnedTools(tools: readonly ToolName[]): readonly ToolName[] {
-  return tools.filter((tool) => !writesSlot[tool] && !shellTools.has(tool));
+  return tools.filter((tool) => !(isOwnTool(tool) && writesSlot[tool]) && !shellTools.has(tool));
 }
 
 /**
@@ -213,7 +213,7 @@ export function policyOf(
 ): PermissionPolicy {
   const allows = tools.map((tool): Rule => ({ effect: 'allow', tool }));
   const narrowed = tools.flatMap((tool): readonly Rule[] => {
-    const effect: Effect = toolEffects[tool];
+    const effect: Effect = isOwnTool(tool) ? toolEffects[tool] : 'allow';
     return effect === 'allow' ? [] : [{ effect, tool }];
   });
   const denies = tools.filter((tool) => shellTools.has(tool)).flatMap(shellDenyRules);
@@ -229,7 +229,7 @@ export function policyOf(
  * @returns `read-write` when a tool writes the slot, otherwise `read-only`.
  */
 export function accessOf(tools: readonly ToolName[]): SlotAccess {
-  return tools.some((tool) => writesSlot[tool]) ? 'read-write' : 'read-only';
+  return tools.some((tool) => isOwnTool(tool) && writesSlot[tool]) ? 'read-write' : 'read-only';
 }
 
 /**
