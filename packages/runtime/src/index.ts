@@ -227,6 +227,7 @@ export {
   toolchainFolder,
   scriptsFolder,
   sessionPath,
+  sessionTokenVariable,
   type EnvironmentInput,
 } from './sandbox/environment';
 export {

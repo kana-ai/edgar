@@ -76,7 +76,7 @@ An extension may offer read tools, such as a lookup at a vendor. A session holds
 - The tool runs in `edgard`, so its credential never enters the session. The session reaches it through its guard's socket, by `edgar tools`, the only MCP server it has.
 - A session proves itself with its own session token, so no other session can use its tools. The guard then judges each call, as any other call.
 - A session makes at most 30 of these calls each time it is opened. Each one has 20 seconds, and answers at most 32 KiB, cut with a mark.
-- A call whose input holds a workspace credential, the session token or the shape of a known key is refused. The answer is redacted the same way, and fenced as data that grants no authority.
+- A call whose input holds a workspace secret of eight characters or more, the session token or the shape of a known key is refused. The answer is redacted the same way, and fenced as data that grants no authority.
 - `edgard` logs `tool call ended` for each call: the tool, its outcome, its size, its time and a hash of its input, never the input or the answer.
 
 ## What is recorded

@@ -66,7 +66,7 @@ export interface PortDependencies {
   readonly modeOf: (runId: RunId) => Promise<Result<RunAccess, Problem>>;
   readonly logs: (project: string) => readonly ProjectLog[];
   readonly tools: readonly MountedTool[];
-  /** The values of the workspace's credentials, which no tool call may carry out or answer. */
+  /** The workspace's secret values of at least eight characters, which no tool call may carry out or answer. */
   readonly secrets: readonly string[];
 }
 

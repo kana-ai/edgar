@@ -61,6 +61,10 @@ describe('a tool a mount offers', () => {
     expect(resolveModes({ feeder_team: [name] }).ok).toBe(true);
   });
 
+  test('is refused under a mount id longer than one may be', () => {
+    expect(resolveModes({ feeder_team: [`${'m'.repeat(64)}__find`] }).ok).toBe(false);
+  });
+
   test("is never allowed in the outside author's mode", () => {
     const modes = resolveModes({ feeder_outside: ['vendor__find_tag'] });
     expect(modes.ok ? 'ok' : modes.error.code).toBe('error_mode_outside_write');

@@ -2,6 +2,7 @@
 import { describeThrown, fromThrowing } from '@edgar/core';
 import { demoHoldLimitSeconds } from '@edgar/engine';
 import { createClient, refused, type Client } from '@edgar/contracts';
+import { sessionTokenVariable } from '@edgar/runtime';
 import { parseArgs } from 'node:util';
 import { doctor } from './commands/doctor';
 import { events } from './commands/events';
@@ -109,7 +110,7 @@ const commands = {
       : tools(
           {
             socket: parsed.socket,
-            key: process.env['EDGAR_SESSION_TOKEN'] ?? '',
+            key: process.env[sessionTokenVariable] ?? '',
             lines: console,
           },
           terminal,

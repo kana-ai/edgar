@@ -4,6 +4,9 @@ import type { ProviderVariables } from '../port/provider';
 /** The only PATH a session sees. */
 export const sessionPath = '/usr/local/bin:/usr/bin:/bin';
 
+/** The variable a session's own token is in, which `edgar tools` proves itself with. */
+export const sessionTokenVariable = 'EDGAR_SESSION_TOKEN';
+
 /** What a session's environment is built from; nothing of edgard's own environment is read. */
 export interface EnvironmentInput {
   readonly slot: string;
@@ -90,7 +93,7 @@ export function sessionEnvironment(input: EnvironmentInput): Readonly<Record<str
     LANG: 'C.UTF-8',
     TZ: 'UTC',
     EDGAR_AUTOMATED: '1',
-    EDGAR_SESSION_TOKEN: input.sessionToken,
+    [sessionTokenVariable]: input.sessionToken,
     ...Object.fromEntries(
       input.providers.flatMap(({ variables, url }) => [
         [variables.baseUrl, url],

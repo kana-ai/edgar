@@ -1,7 +1,16 @@
 import { isOwnTool, type RunMode, type ToolName } from '@edgar/agents';
-import { problem, type MountedTool, type Problems } from '@edgar/core';
+import {
+  mountVariables,
+  problem,
+  Secret,
+  type Environment,
+  type ExtensionMount,
+  type MountedTool,
+  type Problems,
+} from '@edgar/core';
 import { deskLimits, openDesk, type Desk, type Redact } from '@edgar/runtime';
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { z } from 'zod';
 import { errors } from '../error';
 import type { Logger } from '../process/logger';
 
@@ -13,6 +22,31 @@ interface DeskSession {
   readonly redact: Redact;
   readonly logger: Logger;
   readonly sessionId: string;
+}
+
+/** The shortest secret a tool call is checked for; a shorter value, such as `on`, would refuse ordinary text. */
+const shortestSecret = 8;
+
+/**
+ * Lists the values no tool call may carry out or answer: the held credentials, and the variables each mount declares as secrets, each of at least eight characters.
+ * @param held The values of the workspace's credential variables.
+ * @param mounts The mounts.
+ * @param environment The workspace's variables.
+ * @returns The values, each once, never logged.
+ */
+export function deskSecrets(
+  held: readonly string[],
+  mounts: readonly Pick<ExtensionMount, 'definition' | 'environment'>[],
+  environment: Environment,
+): readonly string[] {
+  const declared = mounts.flatMap(({ definition, environment: map }) =>
+    Object.entries(mountVariables(definition, map ?? {}, environment)).flatMap(([name, value]) => {
+      const field: unknown = definition.environment.shape[name];
+      const parsed = field instanceof z.ZodType ? field.safeParse(value).data : undefined;
+      return parsed instanceof Secret ? [parsed.reveal()] : [];
+    }),
+  );
+  return [...new Set([...held, ...declared])].filter((value) => value.length >= shortestSecret);
 }
 
 /**

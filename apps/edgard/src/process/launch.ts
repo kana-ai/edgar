@@ -19,6 +19,7 @@ import {
   type Workflow,
 } from '@edgar/engine';
 import { cardWorkflows, secretsOf } from '../cards/ports';
+import { deskSecrets } from '../sessions/desk';
 import { unservedFeeders, unservedWindows } from './feeds';
 import { workerFloor } from './disk';
 import { warningsOf, type Logger } from './logger';
@@ -71,7 +72,7 @@ async function sessionsOf(
     environments,
     logs,
     tools,
-    secrets: secretsOf(environment),
+    secrets: deskSecrets(secretsOf(environment), mounts, environment),
   });
 }
 

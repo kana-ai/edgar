@@ -89,7 +89,7 @@ export interface SessionContext {
   readonly environments: RunEnvironments;
   readonly logs: ReadonlyMap<string, LogSource>;
   readonly tools: readonly MountedTool[];
-  /** The values of the workspace's credentials. */
+  /** The workspace's secret values that no tool call may carry out or answer. */
   readonly secrets: readonly string[];
 }
 
