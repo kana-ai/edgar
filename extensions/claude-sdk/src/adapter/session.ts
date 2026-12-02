@@ -14,9 +14,13 @@ import {
   type Result,
 } from '@edgar/core';
 import { anthropic } from '@edgar/extension-anthropic';
-import { claudeCodeFailure, readClaudeMessage, shellToolOf } from '@edgar/extension-claude-code';
 import {
+  claudeCodeFailure,
   claudeToolsFor,
+  readClaudeMessage,
+  shellToolOf,
+} from '@edgar/extension-claude-code';
+import {
   guardReachable,
   errors,
   guardUnreachable,

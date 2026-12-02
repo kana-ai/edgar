@@ -1745,6 +1745,34 @@ async function waitOnPerson(project: ProjectId): Promise<void> {
 }
 
 /**
+ * Retries a project's newest run from a later stage, whose input is that stage's state with the run's input inside it, and leaves the retry as given.
+ * @param project The project.
+ * @param status How the retry stands.
+ * @returns Once the retry stands so.
+ */
+async function retryLater(project: ProjectId, status: 'failed' | 'waiting'): Promise<void> {
+  const ended = await database()
+    .selectFrom('runs')
+    .select(['id', 'ticket', 'input'])
+    .where('project_id', '=', project)
+    .orderBy('created_at', 'desc')
+    .executeTakeFirstOrThrow();
+  const retry = await seedRun(database(), project, `retry:${ended.id}:1:3`);
+  await database()
+    .updateTable('runs')
+    .set({
+      ticket: ended.ticket,
+      retry_of: ended.id,
+      retry_from_stage: 3,
+      input: jsonb({ input: ended.input, plan: {} }),
+    })
+    .where('id', '=', retry)
+    .execute();
+  if (status === 'waiting') return placeRun(database(), retry, 'waiting');
+  return finish(project, status);
+}
+
+/**
  * Reads a project's runs, oldest first, and the run each stored version of its cards went to.
  * @param project The project.
  * @returns The trigger key, status and input of each run, and each version's run by trigger key.
@@ -1827,6 +1855,22 @@ describe('pollFeed on a card whose run finished', () => {
     expect(family.versions).toEqual([
       [day(1), 'cards:c-1'],
       [day(2), 'cards:c-1'],
+    ]);
+  });
+
+  test('starts nothing for a version that changes no text after a retry from a later stage failed, and starts the next run once the text is edited', async () => {
+    const project = await oneFeed();
+    await pollOnce(project, [card('c-1')]);
+    await finish(project, 'failed');
+    await retryLater(project, 'failed');
+    expect(await pollOnce(project, [card('c-1', { version: day(2), labels: ['done'] })])).toBe(0);
+    const retried = (await familyOf(project)).runs[1]?.[0];
+    const edited = card('c-1', { version: day(3), body: untrusted('Please fix the footer too.') });
+    expect(await pollOnce(project, [edited])).toBe(1);
+    expect((await familyOf(project)).versions).toEqual([
+      [day(1), 'cards:c-1'],
+      [day(2), retried ?? null],
+      [day(3), 'cards:c-1:recurrence:1'],
     ]);
   });
 
@@ -1930,6 +1974,27 @@ describe('pollFeed on an item that names its request', () => {
       )
       .executeTakeFirst();
     expect(ended?.data).toMatchObject({ reason: 'Superseded by a new request.' });
+  });
+
+  test('leaves a retry from a later stage that waits on a person alone for a version with the request it works on', async () => {
+    const project = await oneFeed();
+    await pollOnce(project, [card('c-1', { request: 'head-a' })]);
+    await finish(project, 'failed');
+    await retryLater(project, 'waiting');
+    expect(await pollOnce(project, [card('c-1', { version: day(2), request: 'head-a' })])).toBe(0);
+    expect((await familyOf(project)).runs.map(([, status]) => status)).toEqual([
+      'failed',
+      'waiting',
+    ]);
+  });
+
+  test('starts nothing for the request a failed retry from a later stage worked on', async () => {
+    const project = await oneFeed();
+    await pollOnce(project, [card('c-1', { request: 'head-a' })]);
+    await finish(project, 'failed');
+    await retryLater(project, 'failed');
+    expect(await pollOnce(project, [card('c-1', { version: day(2), request: 'head-a' })])).toBe(0);
+    expect((await familyOf(project)).runs).toHaveLength(2);
   });
 
   test('leaves a run that waits on a person alone for a version of its card without a request', async () => {
