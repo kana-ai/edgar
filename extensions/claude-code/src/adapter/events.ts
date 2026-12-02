@@ -1,8 +1,6 @@
 import { fromThrowing } from '@edgar/core';
 import {
-  claudeReadOnly,
   conversationLost,
-  guardToolOf,
   inputSha256,
   type LineRead,
   type RuntimeEvent,
@@ -10,6 +8,7 @@ import {
   vendorExcerpt,
 } from '@edgar/runtime';
 import { z } from 'zod';
+import { claudeReadOnly, guardToolOf } from '../admission/tools';
 import { claudeCodeFailure } from './mapping';
 
 const block = z.union([

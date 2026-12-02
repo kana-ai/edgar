@@ -2,6 +2,8 @@ import { defineExtension, secret } from '@edgar/core';
 import { z } from 'zod';
 import { claudeCodeAdapter } from './adapter/session';
 
+export { blockingExit, hookOutput, hookRequest } from './admission/hook';
+export { claudeToolsFor, guardToolOf } from './admission/tools';
 export { readClaudeMessage } from './adapter/events';
 export { claudeCodeFailure } from './adapter/mapping';
 export {

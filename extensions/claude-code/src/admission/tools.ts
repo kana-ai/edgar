@@ -1,7 +1,7 @@
-import { shellTools } from './guard';
+import { shellTools } from '@edgar/runtime';
 
 /** Claude's file tools and the Edgar tool each one is admitted as; Bash is the session's shell tool. */
-export const claudeTools: Readonly<Record<string, string | undefined>> = {
+const claudeTools: Readonly<Record<string, string | undefined>> = {
   Read: 'fs.read',
   Glob: 'fs.search',
   Grep: 'fs.search',
