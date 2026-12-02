@@ -84,6 +84,9 @@ export interface HostDependencies {
   readonly variables: (run: RunId) => RunVariables;
 }
 
+/** What starts EDGAR's own program in a session from the root folder, as a helper of the host and not of the checkout. */
+const outsideCheckout = ['/usr/bin/env', '-C', '/'];
+
 /** What a host needs of the runtime it serves. */
 type HostedRuntime = Pick<RuntimeAdapter, 'name' | 'environment'>;
 
@@ -196,7 +199,13 @@ export function runtimeHost(dependencies: HostDependencies, runtime: HostedRunti
         run: effects.run,
       }),
     spawn: (spec, command) => pipeOf(dependencies, runtime, properties, spec, command),
-    guardCommand: (socket) => [...dependencies.cli, 'guard', '--socket', socket],
+    guardCommand: (socket) => [
+      ...outsideCheckout,
+      ...dependencies.cli,
+      'guard',
+      '--socket',
+      socket,
+    ],
     binaryVersion: async (binary) => {
       const read = await effects.read([binary, '--version'], commandEnvironment);
       return read.ok
