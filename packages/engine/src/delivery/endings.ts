@@ -131,7 +131,7 @@ const retryDepth = 20;
  * @param run The run, a retry or not.
  * @returns The card's short key and link, each undefined when the first run's card has none.
  */
-async function cardNameOf(open: DatabaseTransaction, run: RunId): Promise<CardName> {
+export async function cardNameOf(open: DatabaseTransaction, run: RunId): Promise<CardName> {
   const found = await sql<{ readonly key: string | null; readonly url: string | null }>`
     WITH RECURSIVE chain(id, retry_of, depth) AS (
       SELECT id, retry_of, 0 FROM runs WHERE id = ${run}
