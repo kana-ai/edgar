@@ -1,0 +1,3 @@
+### Fixed
+
+- A draft pull request is reviewed once a person asks for it, by the review label, a review request or a mention. Before, the review feeder skipped every open draft before it looked at how it was handed over, so a review asked for from a card on a draft pull request never started, and the card said the review was on its way. A draft nobody handed over is still not offered. A draft handed over by the label or a review request is reviewed on each new push, as a ready pull request is. After the upgrade, an open draft that already carries the label, or a mention that asked for a review of a draft, starts one review.

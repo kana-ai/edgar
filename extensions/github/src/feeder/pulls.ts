@@ -100,12 +100,13 @@ function requested(
 }
 
 /**
- * Whether a pull request may be offered at all: it is not an open draft. A pull request from a fork is offered too, so its run tells the person why it is not reviewed, and stops before any checkout.
+ * Whether a pull request may be offered at all: it is not an open draft, unless a person asked for its review by label, review request or mention, since a draft is often where a review is wanted first. A pull request from a fork is offered too, so its run tells the person why it is not reviewed, and stops before any checkout.
  * @param pull The pull request.
+ * @param asked Whether a person asked for its review.
  * @returns True when it may be offered.
  */
-function offerable(pull: Listed): boolean {
-  return !(pull.draft && pull.state === 'open');
+function offerable(pull: Listed, asked: boolean): boolean {
+  return asked || !(pull.draft && pull.state === 'open');
 }
 
 /**
@@ -336,9 +337,7 @@ function readsViewer(
 ): boolean {
   const { options } = context;
   if (options.review_requests === true || options.review_mentions === true) return true;
-  return pulls.some(
-    (pull) => offerable(pull) && pushable(repository, pull) && requested(pull, options, undefined),
-  );
+  return pulls.some((pull) => pushable(repository, pull) && requested(pull, options, undefined));
 }
 
 /**
@@ -360,7 +359,10 @@ async function itemsOf(
   viewer: number | undefined,
   signal: AbortSignal,
 ): Promise<Result<readonly FeedItem[], ProviderError>> {
-  const offered = pulls.filter(offerable);
+  const mentioned = new Set(mentions.asked.map((each) => each.number));
+  const offered = pulls.filter((pull) =>
+    offerable(pull, mentioned.has(pull.number) || requested(pull, context.options, viewer)),
+  );
   const handed = offered.filter((pull) => requested(pull, context.options, viewer));
   const open = handed.filter((pull) => pushable(repository, pull));
   const own =
