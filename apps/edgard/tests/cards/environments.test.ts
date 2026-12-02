@@ -174,6 +174,23 @@ describe('runEnvironments', () => {
     expect(log).toEqual([`acquire web ${run} ${slot.path}`, `release ${run}`]);
   });
 
+  test('acquires an environment again when asked for a fresh one, and keeps the lease it held when that fails', async () => {
+    const log: string[] = [];
+    const later = { API_URL: 'http://127.0.0.1:3002' };
+    const provider = providerOf(log, [stackUrl, later, 'down']);
+    const environments = runEnvironments(new Map([['web', provider]]), quiet);
+    const request = { project: 'web', runId: run, checkout: slot.path, signal };
+    expect(await environments.fresh(request)).toEqual(ok(stackUrl));
+    expect(await environments.fresh(request)).toEqual(ok(later));
+    expect(environments.known(run)).toEqual(later);
+    const failed = await environments.fresh(request);
+    expect(failed.ok ? undefined : failed.error.code).toBe('error_slot_environment_failed');
+    await environments.release(run);
+    const asked = `acquire web ${run} ${slot.path}`;
+    expect(log).toEqual([asked, asked, asked, `release ${run}`]);
+    expect(await environments.fresh({ ...request, project: 'api' })).toEqual(ok({}));
+  });
+
   test("gives back a run's environment before its slot is removed", async () => {
     const log: string[] = [];
     const environments = runEnvironments(new Map([['web', providerOf(log, [stackUrl])]]), quiet);
@@ -275,10 +292,29 @@ describe('a run with a slot environment', () => {
     expect(log).toEqual([
       'make deps without the stack',
       `acquire web ${run} ${slot.path}`,
+      `acquire web ${run} ${slot.path}`,
       'bun test with the stack',
       'bun run live with the stack',
       `release ${run}`,
     ]);
+  });
+
+  test('acquires the environment again before the checks of each verify, once, so they run against the change', async () => {
+    await mkdir(slot.path, { recursive: true });
+    const log: string[] = [];
+    const environments = runEnvironments(new Map([['web', providerOf(log, [stackUrl])]]), quiet);
+    await environments.acquire({ project: 'web', runId: run, checkout: slot.path, signal });
+    const verify = checksOf(checksContext(environments, log));
+    for (const check of [verify(slot), verify(slot)]) {
+      await check({ name: 'unit', run: 'bun test' }, signal);
+      await check({ name: 'live', run: 'bun run live' }, signal);
+    }
+    const verified = [
+      `acquire web ${run} ${slot.path}`,
+      'bun test with the stack',
+      'bun run live with the stack',
+    ];
+    expect(log.slice(1)).toEqual([...verified, ...verified]);
   });
 
   test('fails every check of the verify with error_slot_environment_failed, and launches none, when the run gets no environment', async () => {

@@ -10,7 +10,8 @@
 #        edgar-stack-run health <project> <slot> <run-id>
 #        edgar-stack-run down <project> <slot> <run-id>
 #        edgar-stack-run capture <project> <slot> <run-id> <name> <port> <path>
-# up starts the stack in the background, then takes it down again and exits 65 when a container
+# up builds the stack and starts its containers anew from the checkout, keeping its volumes, in the
+# background, then takes it down again and exits 65 when a container
 # publishes a port beyond 127.0.0.1 or uses the host's network. health exits 0 when every service runs, healthy when
 # it has a health check, or has exited 0, and 75 while one is not there yet. down removes the
 # stack's containers, networks and volumes, and the run's screenshots. capture opens
@@ -80,7 +81,7 @@ verb_up() {
   local open
   real_path "$checkout" 'the checkout of the run'
   [[ -d $checkout ]] || refuse 'the checkout of the run is not a folder'
-  compose up --detach --remove-orphans
+  compose up --detach --build --force-recreate --remove-orphans
   open=$(open_ports)
   [[ -n $open ]] || return 0
   compose down --volumes --remove-orphans >/dev/null 2>&1 || :

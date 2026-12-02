@@ -20,6 +20,8 @@ export type RunVariables = Readonly<Record<string, string>>;
 export interface RunEnvironments {
   /** Acquires the run's environment from its project's provider, or none when the project names no provider; a second call for the run gets the first one's lease, and a failed acquire is asked again next time. */
   readonly acquire: (request: EnvironmentRequest) => Promise<Result<RunVariables, Problem>>;
+  /** Acquires the run's environment from its project's provider again, even when this worker holds its lease, so one that runs the checkout's code runs it as it is now; when that fails, the lease held before stays, to be given back. */
+  readonly fresh: (request: EnvironmentRequest) => Promise<Result<RunVariables, Problem>>;
   /** The variables of the run's lease this worker holds, none when it holds none. */
   readonly known: (run: RunId) => RunVariables;
   /** Gives back the run's lease, once; a run with no lease on this worker has nothing to give back. */
@@ -107,6 +109,14 @@ export function runEnvironments(
     logger.log('warn', 'slot environment failed', { run: request.runId, code, reason });
     return lease;
   };
+  const fresh = async (request: EnvironmentRequest): Promise<Result<RunVariables, Problem>> => {
+    const before = leases.get(request.runId);
+    leases.delete(request.runId);
+    const lease = await acquire(request);
+    if (!lease.ok && before !== undefined && !leases.has(request.runId))
+      leases.set(request.runId, before);
+    return lease;
+  };
   const release = async (run: RunId): Promise<void> => {
     const pending = leases.get(run);
     if (pending === undefined) return;
@@ -118,5 +128,5 @@ export function runEnvironments(
     if (!released.ok)
       logger.log('warn', 'slot environment release failed', { run, code: released.error.code });
   };
-  return { acquire, known: (run) => held.get(run) ?? {}, release };
+  return { acquire, fresh, known: (run) => held.get(run) ?? {}, release };
 }
