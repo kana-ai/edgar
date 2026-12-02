@@ -32,6 +32,8 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@edgar/extension-anthropic": "workspace:*",
+    "@edgar/extension-openai": "workspace:*",
     "@edgar/typescript-config": "workspace:*",
     "@types/bun": "catalog:"
   }

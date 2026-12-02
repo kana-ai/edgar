@@ -3,7 +3,7 @@ import { ok, type Problem, type Result } from '@edgar/core';
 import { read, type Database } from '@edgar/database';
 import { sql } from 'kysely';
 import type { CredentialStore } from '../proxy/credentials';
-import type { Vendor } from '../proxy/usage';
+import type { Vendor } from '../port/provider';
 import { unseal } from './cipher';
 import { loginSecrets, parseLogin, renewLogin } from './login';
 import { markCredential, renewStoredLogin, type MarkTold } from './records';

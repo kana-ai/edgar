@@ -13,6 +13,7 @@ import { loginSecrets, type ChatgptLogin } from '../../src/credentials/login';
 import { errors } from '../../src/error';
 import { credentialStore, type CredentialKind } from '../../src/proxy/credentials';
 import { proxyHandler, type ProxySession } from '../../src/proxy/server';
+import { streamFold } from '../fixtures/usage';
 
 const host = 'api.anthropic.com';
 const now = Date.parse('2026-11-28T10:00:00Z');
@@ -502,7 +503,7 @@ describe('the proxy with a rotating store', () => {
     const bodies: unknown[] = [];
     const recorded: string[] = [];
     const handle = proxyHandler({
-      routes: [{ prefix: '/anthropic', host, vendor: 'anthropic' }],
+      routes: [{ prefix: '/anthropic', host, vendor: 'anthropic', usage: streamFold }],
       sessionOf: (token) => (token === 'token' ? session : undefined),
       spendOf: () => Promise.resolve({ session: 0, run: 0 }),
       credentials: credentialStore(() => Promise.resolve(ok('unused'))),

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { ok, type Problem } from '@edgar/core';
 import { readFile } from 'node:fs/promises';
 import type { Usage } from '../../src/port/types';
+import { streamFold } from '../fixtures/usage';
 import { credentialStore } from '../../src/proxy/credentials';
 import {
   inFlightLimit,
@@ -65,8 +66,8 @@ function proxyWith(answer: () => Response, overrides: Partial<ProxyOptions> = {}
   };
   const options: ProxyOptions = {
     routes: [
-      { prefix: '/anthropic', host: 'api.anthropic.com', vendor: 'anthropic' },
-      { prefix: '/openai', host: 'api.openai.com', vendor: 'openai' },
+      { prefix: '/anthropic', host: 'api.anthropic.com', vendor: 'anthropic', usage: streamFold },
+      { prefix: '/openai', host: 'api.openai.com', vendor: 'openai', usage: streamFold },
     ],
     sessionOf: (token) => sessions.get(token),
     spendOf: (session) => Promise.resolve({ session: session.sessionId === 's3' ? 10 : 0, run: 0 }),

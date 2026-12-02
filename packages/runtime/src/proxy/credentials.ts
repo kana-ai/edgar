@@ -1,6 +1,6 @@
 import { err, fromPromise, ok, problem, type Problem, type Result } from '@edgar/core';
 import { errors } from '../error';
-import type { Vendor } from './usage';
+import type { Vendor } from '../port/provider';
 
 /** How a credential is sent upstream: an API key, or a subscription: a Claude token from `claude setup-token` or a ChatGPT login from `codex login`. */
 export type CredentialKind = 'api_key' | 'subscription';

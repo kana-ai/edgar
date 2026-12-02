@@ -1,4 +1,5 @@
 import { err, ok } from '@edgar/core';
+import { openai } from '@edgar/extension-openai';
 import {
   binaryMissing,
   checkVersion,
@@ -110,11 +111,12 @@ export const codexAdapter: RuntimeAdapter = defineRuntime({
   capabilities: codexCapabilities,
   binary,
   minimumVersion,
+  providers: [openai],
   create: (host) =>
     ok(
       codexRuntime({
         binary,
-        baseUrl: host.proxyBaseUrl('openai'),
+        baseUrl: host.proxyBaseUrl(openai),
         version: async () => {
           const found = await host.binaryVersion(binary);
           return found.ok ? found.value : null;

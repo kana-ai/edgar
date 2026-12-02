@@ -1,4 +1,5 @@
 import { err, ok, type SessionId } from '@edgar/core';
+import { anthropic } from '@edgar/extension-anthropic';
 import {
   binaryMissing,
   checkVersion,
@@ -168,6 +169,7 @@ export const claudeCodeAdapter: RuntimeAdapter = defineRuntime({
   capabilities: claudeCodeCapabilities,
   binary,
   minimumVersion,
+  providers: [anthropic],
   create: (host) =>
     ok(
       claudeCodeRuntime({

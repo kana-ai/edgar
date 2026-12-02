@@ -1,0 +1,14 @@
+# @edgar/extension-openai
+
+The OpenAI model provider. The `codex` runtime calls OpenAI's Responses API through it, so mounting `codex` brings it along.
+
+It tells EDGAR's model proxy:
+
+- where calls go: `api.openai.com`, under the proxy path `/openai`, with clients given `/openai/v1`;
+- which variables a session's client reads, `OPENAI_BASE_URL` and `OPENAI_API_KEY`, which hold the proxy's URL and the session token, never a real key;
+- which workspace variable holds the API key: `OPENAI_API_KEY`;
+- how an answer reports the tokens it used, so each call is priced.
+
+```ts
+import { openai } from '@edgar/extension-openai';
+```

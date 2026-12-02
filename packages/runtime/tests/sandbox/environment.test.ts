@@ -3,6 +3,14 @@ import { scriptsFolder, sessionEnvironment, toolchainFolder } from '../../src/sa
 
 Bun.env['EDGAR_TEST_PARENT_SECRET'] = 'parent-secret-value';
 
+/** One model provider, whose base URL and API key variables a session is given. */
+const providers = [
+  {
+    variables: { baseUrl: 'MODEL_BASE_URL', apiKey: 'MODEL_API_KEY', subscriptions: [] },
+    url: 'http://127.0.0.1:7001/model',
+  },
+];
+
 afterAll(() => {
   delete Bun.env['EDGAR_TEST_PARENT_SECRET'];
 });
@@ -11,8 +19,7 @@ describe('sessionEnvironment', () => {
   test('holds exactly the allowed variables, whatever the parent environment holds', () => {
     const environment = sessionEnvironment({
       slot: '/srv/slots/run-1',
-      anthropicBaseUrl: 'http://127.0.0.1:7001/anthropic',
-      openaiBaseUrl: 'http://127.0.0.1:7001/openai/v1',
+      providers,
       sessionToken: 'session-token',
     });
     expect(environment).toEqual({
@@ -21,10 +28,8 @@ describe('sessionEnvironment', () => {
       LANG: 'C.UTF-8',
       TZ: 'UTC',
       EDGAR_AUTOMATED: '1',
-      ANTHROPIC_BASE_URL: 'http://127.0.0.1:7001/anthropic',
-      OPENAI_BASE_URL: 'http://127.0.0.1:7001/openai/v1',
-      ANTHROPIC_API_KEY: 'session-token',
-      OPENAI_API_KEY: 'session-token',
+      MODEL_BASE_URL: 'http://127.0.0.1:7001/model',
+      MODEL_API_KEY: 'session-token',
       CODEX_HOME: '/var/tmp',
       GIT_CONFIG_COUNT: '1',
       GIT_CONFIG_KEY_0: 'safe.directory',
@@ -36,8 +41,7 @@ describe('sessionEnvironment', () => {
   test("gives Codex the unit's private /var/tmp as its home, never the slot home other agent users wrote", () => {
     const environment = sessionEnvironment({
       slot: '/srv/slots/run-1',
-      anthropicBaseUrl: 'http://127.0.0.1:7001/anthropic',
-      openaiBaseUrl: 'http://127.0.0.1:7001/openai/v1',
+      providers,
       sessionToken: 'session-token',
     });
     expect(environment['CODEX_HOME']).toBe('/var/tmp');
@@ -47,8 +51,7 @@ describe('sessionEnvironment', () => {
   test('sends HTTPS through the registry tunnel and Go modules through the Go proxy only', () => {
     const environment = sessionEnvironment({
       slot: '/srv/slots/run-1',
-      anthropicBaseUrl: 'http://127.0.0.1:7001/anthropic',
-      openaiBaseUrl: 'http://127.0.0.1:7001/openai/v1',
+      providers,
       sessionToken: 'session-token',
       registryProxyUrl: 'http://127.0.0.1:7002',
     });
@@ -68,8 +71,7 @@ describe('sessionEnvironment', () => {
   test('with a module cache Edgar filled, Go reads only that cache and the toolchain linked in the slot', () => {
     const environment = sessionEnvironment({
       slot: '/srv/slots/run-1',
-      anthropicBaseUrl: 'http://127.0.0.1:7001/anthropic',
-      openaiBaseUrl: 'http://127.0.0.1:7001/openai/v1',
+      providers,
       sessionToken: 'session-token',
       registryProxyUrl: 'http://127.0.0.1:7002',
       goModCache: '/srv/cache/go/mod',
@@ -91,8 +93,7 @@ describe('sessionEnvironment', () => {
   test("names the project's cache folder as EDGAR_PROJECT_CACHE when there is one", () => {
     const environment = sessionEnvironment({
       slot: '/srv/slots/run-1',
-      anthropicBaseUrl: 'http://127.0.0.1:7001/anthropic',
-      openaiBaseUrl: 'http://127.0.0.1:7001/openai/v1',
+      providers,
       sessionToken: 'session-token',
       projectCache: '/srv/cache/projects/qa',
     });

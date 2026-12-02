@@ -13,50 +13,21 @@ import type { AgentRequest } from '@edgar/engine';
 import {
   memberCredentials,
   rotatingStore,
+  runtimeOf,
   type CredentialStore,
+  type ModelProvider,
   type ProxyOptions,
   type ProxySession,
   type Renewals,
   type Rests,
   type Spend,
   type Usage,
-  type Vendor,
   type WorkspaceCredential,
 } from '@edgar/runtime';
 import type { Database } from '@edgar/database';
 import type { KeyObject } from 'node:crypto';
 import type { Logger } from '../process/logger';
 import { tellRefused } from './refused';
-
-/** Each vendor's upstream host, the variable its credential is read from, the proxy path its calls arrive under, and the base URL path its clients are given. */
-const vendors = {
-  anthropic: {
-    vendor: 'anthropic',
-    host: 'api.anthropic.com',
-    variable: 'ANTHROPIC_API_KEY',
-    prefix: '/anthropic',
-    base: '/anthropic',
-  },
-  openai: {
-    vendor: 'openai',
-    host: 'api.openai.com',
-    variable: 'OPENAI_API_KEY',
-    prefix: '/openai',
-    base: '/openai/v1',
-  },
-} as const satisfies Record<
-  Vendor,
-  {
-    readonly vendor: Vendor;
-    readonly host: string;
-    readonly variable: string;
-    readonly prefix: string;
-    readonly base: string;
-  }
->;
-
-/** The variables that hold the workspace's Claude subscription tokens: one token, and a list separated by commas or newlines. */
-const subscriptionVariables = ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKENS'] as const;
 
 /** The largest upstream body the proxy meters, in bytes. */
 const bodyLimit = 16_777_216;
@@ -77,12 +48,13 @@ interface ProxyEntry {
   readonly record: AgentRequest['record'];
 }
 
-/** The worker's one model proxy: session tokens in and out, the base URL per vendor, the secrets to redact, and a stop. */
+/** The worker's one model proxy: session tokens in and out, the providers it serves and the base URL of a provider's clients, the secrets to redact, and a stop. */
 export interface ModelProxy {
   readonly register: (entry: ProxyEntry) => Promise<Result<string, Problem>>;
   readonly revoke: (token: string) => void;
   readonly tokenOf: (sessionId: string) => string | undefined;
-  readonly baseUrl: (vendor: Vendor) => string;
+  readonly providers: readonly ModelProvider[];
+  readonly baseUrl: (provider: Pick<ModelProvider, 'base'>) => string;
   readonly secrets: () => readonly string[];
   readonly stop: () => Promise<void>;
 }
@@ -100,10 +72,11 @@ export interface MemberKeys {
   readonly seen: Set<string>;
 }
 
-/** What the worker proxy is built from; without member keys, every session uses the workspace keys. */
+/** What the worker proxy is built from: the model providers of the mounted runtimes, among the rest; without member keys, every session uses the workspace keys. */
 export interface ProxyDependencies {
   readonly members?: MemberKeys;
   readonly environment: Environment;
+  readonly providers: readonly ModelProvider[];
   readonly spendOf: (runId: RunId) => Promise<Result<number, Problem>>;
   readonly upstream: (url: string, init: RequestInit) => Promise<Response>;
   readonly priced: (model: string) => boolean;
@@ -122,22 +95,41 @@ interface Sessions {
 }
 
 /**
- * Resolves each vendor's key and the subscription token variables through the mounts that declare them, so a variable a mount maps to another name is read under that name; one no mount declares is read under its own name.
+ * Lists the model providers of the mounted runtimes, one per id, in mount order.
+ * @param mounts The mounted extensions.
+ * @returns The providers.
+ */
+export function mountedProviders(
+  mounts: readonly Pick<ExtensionMount, 'runtime'>[],
+): readonly ModelProvider[] {
+  const found = new Map<string, ModelProvider>();
+  for (const mount of mounts) {
+    const adapter = runtimeOf(mount.runtime);
+    const providers = adapter.ok ? (adapter.value.providers ?? []) : [];
+    for (const provider of providers) if (!found.has(provider.id)) found.set(provider.id, provider);
+  }
+  return [...found.values()];
+}
+
+/**
+ * Resolves each model provider's key and subscription token variables through the mounts that declare them, so a variable a mount maps to another name is read under that name; one no mount declares is read under its own name.
  * @param mounts The mounted extensions.
  * @param environment The workspace's variables.
- * @returns The variables, with each vendor key resolved.
+ * @param providers The model providers of the mounted runtimes.
+ * @returns The variables, with each provider's keys resolved.
  */
-export function vendorEnvironment(
+export function providerEnvironment(
   mounts: readonly Pick<ExtensionMount, 'definition' | 'environment'>[],
   environment: Environment,
+  providers: readonly ModelProvider[],
 ): Environment {
   const declared = mounts.flatMap((mount) =>
     Object.entries(mountVariables(mount.definition, mount.environment ?? {}, environment)),
   );
-  const names = [
-    ...Object.values(vendors).map(({ variable }) => variable),
-    ...subscriptionVariables,
-  ];
+  const names = providers.flatMap(({ variables }) => [
+    variables.apiKey,
+    ...variables.subscriptions,
+  ]);
   const resolved = names.map((variable): [string, string | undefined] => [
     variable,
     declared.find(([name, value]) => name === variable && value !== undefined)?.[1] ??
@@ -147,22 +139,22 @@ export function vendorEnvironment(
 }
 
 /**
- * Reads the workspace credentials of an upstream host, in order: for Anthropic each distinct subscription token, then the API key; for OpenAI the API key.
+ * Reads the workspace credentials of an upstream host, in order: each distinct subscription token of its provider, then the provider's API key.
  * @param environment The workspace's variables.
+ * @param providers The model providers of the mounted runtimes.
  * @param host The upstream host.
- * @returns The credentials, none when nothing is set.
+ * @returns The credentials, none when nothing is set or no provider reaches the host.
  */
 function workspaceCredentials(
   environment: Environment,
+  providers: readonly ModelProvider[],
   host: string,
 ): readonly WorkspaceCredential[] {
-  const vendor = Object.values(vendors).find((entry) => entry.host === host);
-  if (vendor === undefined) return [];
-  const tokens =
-    vendor.vendor === 'anthropic'
-      ? subscriptionVariables.flatMap((name) => (environment[name] ?? '').split(/[,\n]/))
-      : [];
-  const key = environment[vendor.variable] ?? '';
+  const provider = providers.find((entry) => entry.host === host);
+  if (provider === undefined) return [];
+  const { subscriptions, apiKey } = provider.variables;
+  const tokens = subscriptions.flatMap((name) => (environment[name] ?? '').split(/[,\n]/));
+  const key = environment[apiKey] ?? '';
   return [
     ...[...new Set(tokens.map((token) => token.trim()))]
       .filter((token) => token !== '')
@@ -174,13 +166,18 @@ function workspaceCredentials(
 /**
  * Builds the store of workspace credentials alone, for a worker without member credentials or a session the proxy does not hold.
  * @param environment The workspace's variables.
+ * @param providers The model providers of the mounted runtimes.
  * @param rests The worker's rests of workspace subscription tokens.
  * @returns The store.
  */
-function workspaceStore(environment: Environment, rests: Rests): CredentialStore {
+function workspaceStore(
+  environment: Environment,
+  providers: readonly ModelProvider[],
+  rests: Rests,
+): CredentialStore {
   return rotatingStore({
     candidates: () => Promise.resolve(ok([])),
-    workspace: (host) => workspaceCredentials(environment, host),
+    workspace: (host) => workspaceCredentials(environment, providers, host),
     mark: () => Promise.resolve(ok(undefined)),
     renew: (_id, login) => Promise.resolve(ok(login)),
     renewals: new Map(),
@@ -270,7 +267,11 @@ function memberStoreOf(
   members: MemberKeys,
   sessions: Sessions,
 ): (session: ProxySession) => CredentialStore {
-  const workspace = workspaceStore(dependencies.environment, sessions.rests);
+  const workspace = workspaceStore(
+    dependencies.environment,
+    dependencies.providers,
+    sessions.rests,
+  );
   return (session) => {
     const holder = sessions.holders.get(session);
     if (holder === undefined) return workspace;
@@ -278,8 +279,9 @@ function memberStoreOf(
       ...members,
       runId: holder.runId,
       sessionId: session.sessionId,
-      providerOf: (host) => Object.values(vendors).find((entry) => entry.host === host)?.vendor,
-      workspace: (host) => workspaceCredentials(dependencies.environment, host),
+      providerOf: (host) => dependencies.providers.find((entry) => entry.host === host)?.id,
+      workspace: (host) =>
+        workspaceCredentials(dependencies.environment, dependencies.providers, host),
       upstream: dependencies.upstream,
       renewals: sessions.renewals,
       rests: sessions.rests,
@@ -303,10 +305,15 @@ function memberStoreOf(
 function proxyOptions(dependencies: ProxyDependencies, sessions: Sessions): ProxyOptions {
   const { logger } = dependencies;
   return {
-    routes: Object.values(vendors).map(({ prefix, host, vendor }) => ({ prefix, host, vendor })),
+    routes: dependencies.providers.map(({ prefix, host, id, usage }) => ({
+      prefix,
+      host,
+      vendor: id,
+      usage,
+    })),
     sessionOf: (token) => sessions.byToken.get(token),
     spendOf: (session) => spendOf(dependencies, sessions.holders.get(session)),
-    credentials: workspaceStore(dependencies.environment, sessions.rests),
+    credentials: workspaceStore(dependencies.environment, dependencies.providers, sessions.rests),
     ...(dependencies.members === undefined
       ? {}
       : { credentialsOf: memberStoreOf(dependencies, dependencies.members, sessions) }),
@@ -354,11 +361,14 @@ export function startModelProxy(dependencies: ProxyDependencies): ModelProxy {
       if (session !== undefined) sessions.tokens.delete(session.sessionId);
     },
     tokenOf: (sessionId) => sessions.tokens.get(sessionId),
-    baseUrl: (vendor) => `http://127.0.0.1:${server.port}${vendors[vendor].base}`,
+    providers: dependencies.providers,
+    baseUrl: (provider) => `http://127.0.0.1:${server.port}${provider.base}`,
     secrets: () => [
       ...new Set([
-        ...Object.values(vendors).flatMap((entry) =>
-          workspaceCredentials(dependencies.environment, entry.host).map(({ value }) => value),
+        ...dependencies.providers.flatMap(({ host }) =>
+          workspaceCredentials(dependencies.environment, dependencies.providers, host).map(
+            ({ value }) => value,
+          ),
         ),
         ...(dependencies.members?.seen ?? []),
       ]),

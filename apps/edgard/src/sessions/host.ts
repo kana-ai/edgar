@@ -69,7 +69,7 @@ export interface HostEffects {
 
 /** What a runtime host is built from. */
 export interface HostDependencies {
-  readonly proxy: Pick<ModelProxy, 'tokenOf' | 'baseUrl'>;
+  readonly proxy: Pick<ModelProxy, 'tokenOf' | 'providers' | 'baseUrl'>;
   readonly facts: HostFacts;
   readonly sessionRoot: string;
   readonly searchPath: string;
@@ -104,8 +104,10 @@ function preparedUnit(
   const slot = spec.slot ?? '';
   const environment = sessionEnvironment({
     slot,
-    anthropicBaseUrl: dependencies.proxy.baseUrl('anthropic'),
-    openaiBaseUrl: dependencies.proxy.baseUrl('openai'),
+    providers: dependencies.proxy.providers.map((provider) => ({
+      variables: provider.variables,
+      url: dependencies.proxy.baseUrl(provider),
+    })),
     sessionToken: token,
     registryProxyUrl: dependencies.registryProxyUrl,
     goModCache: dependencies.goModCache,
@@ -193,7 +195,7 @@ export function runtimeHost(dependencies: HostDependencies, runtime: RuntimeName
         ? read
         : err(problem(errors, 'error_session_version_unreadable', { binary, reason: read.error }));
     },
-    proxyBaseUrl: (vendor) => dependencies.proxy.baseUrl(vendor),
+    proxyBaseUrl: (provider) => dependencies.proxy.baseUrl(provider),
   };
 }
 

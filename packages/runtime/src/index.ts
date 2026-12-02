@@ -141,7 +141,14 @@ export {
   type Dial,
   type TunnelOptions,
 } from './proxy/tunnel';
-export { addUsage, emptyUsage, usageReaders, type Vendor } from './proxy/usage';
+export { addUsage, emptyUsage, usageMeter } from './proxy/usage';
+export {
+  defineProvider,
+  type ModelProvider,
+  type ProviderVariables,
+  type UsageFold,
+  type Vendor,
+} from './port/provider';
 export {
   authorize,
   credentialStore,

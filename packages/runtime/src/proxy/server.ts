@@ -11,13 +11,15 @@ import {
   subscriptionBody,
   type BodySchema,
 } from './request';
-import { usageMeter, type UsageMeter, type Vendor } from './usage';
+import type { UsageFold, Vendor } from '../port/provider';
+import { usageMeter, type UsageMeter } from './usage';
 
-/** One allow-listed upstream: requests under `prefix` go to `https://host` on 443, nowhere else. */
+/** One allow-listed upstream: requests under `prefix` go to `https://host` on 443, nowhere else, and their answers' usage is read with the provider's fold. */
 export interface ProxyRoute {
   readonly prefix: string;
   readonly host: string;
   readonly vendor: Vendor;
+  readonly usage: UsageFold;
 }
 
 /** The session a token stands for, as the proxy needs it. */
@@ -229,7 +231,7 @@ async function forward(
       ? refusal(502, 'redirect_refused', 'the upstream answered with a redirect')
       : refusal(502, 'upstream_unreachable', sent.error.message);
   }
-  const meter = usageMeter(route.vendor, options.bodyLimit);
+  const meter = usageMeter(route.usage, options.bodyLimit);
   const finish = (whole: boolean): void => {
     release();
     if (!meteredCalls.has(call)) return;

@@ -28,7 +28,7 @@ import { createFindShare, createShare, createUnshare, shareSecrets } from '../ha
 import { createWrite, createWriting } from '../handlers/writings';
 import type { Logger } from '../process/logger';
 import { mountHost, withSecrets } from '../process/mounts';
-import { vendorEnvironment } from '../sessions/proxy';
+import { mountedProviders, providerEnvironment } from '../sessions/proxy';
 import { findOf, publicImages } from './evidence';
 import { extensionEntries, serveExtensions, type ExtensionServing } from './extension';
 import { createMcp } from './mcp';
@@ -166,7 +166,7 @@ function workspaceDependencies(
     forcedSkills: forced,
     secretKey: environment['EDGAR_SECRET_KEY'],
     upstream: (url, init) => fetch(url, init),
-    modelVariables: vendorEnvironment(mounts, environment),
+    modelVariables: providerEnvironment(mounts, environment, mountedProviders(mounts)),
     keyChecks: new Map(),
     chatAnswerUsd: workspace.file.limits.chat_answer_usd,
     spendCaps: spendCapsOf(workspace.file.limits),
