@@ -2323,6 +2323,34 @@ describe('agents can say no', () => {
     expect(plans[1]).toContain('Submit the form once per click.');
   });
 
+  test('a plan sent back keeps what triage and the analyst found, so the second planner sees the facts and the cause too', async () => {
+    const state = world();
+    state.project = { ...state.project, analyze: true };
+    state.replies.analyze = JSON.stringify({
+      cause: 'The click handler and the form both submit.',
+      locations: [{ path: 'src/form.ts', line: 3, why: 'Submits on its own.' }],
+      evidence: 'Two requests per click.',
+    });
+    const fact = { kind: 'commit', repository: 'octo/example', sha: 'a'.repeat(40) } as const;
+    state.replies.triage = JSON.stringify({ decision: 'work', reason: 'It broke', facts: [fact] });
+    state.effects.implement = [
+      (next) => {
+        next.replies.implement = replan;
+      },
+      (next) => {
+        next.replies.implement = tested;
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const plans = state.prompts.filter((prompt) => prompt.includes('Plan the change.'));
+    expect(plans).toHaveLength(2);
+    for (const plan of plans) {
+      expect(plan).toContain('Facts triage cited:\n- commit aaaaaaaaaaaa of octo/example');
+      expect(plan).toContain('The click handler and the form both submit.');
+    }
+  });
+
   test('a plan found wrong a second time stops the run with a comment', async () => {
     const state = world();
     state.replies.implement = replan;
