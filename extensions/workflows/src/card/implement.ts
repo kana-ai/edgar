@@ -73,7 +73,7 @@ const triagedFields = z.object(Triaged.shape);
  * @param state A state past triage, which holds every field of the triaged state, so a failure to read it back is a bug.
  * @returns The triaged state.
  */
-function triagedOf(state: z.infer<typeof Triaged>): z.infer<typeof Triaged> {
+export function triagedOf(state: z.infer<typeof Triaged>): z.infer<typeof Triaged> {
   return triagedFields.parse(state);
 }
 
@@ -156,7 +156,7 @@ export function refused(
 }
 
 /**
- * Proves a fix's named test fails on the base commit, for a card with one of the project's bug labels or a fix whose plan names a test; a feature's new test has nothing to fail on. A test that passes there, or could not run, is refused with a sentence the implementer can act on.
+ * Refuses a change that changed nothing, so no check, review or fix runs on it; else proves a fix's named test fails on the base commit, for a card with one of the project's bug labels or a fix whose plan names a test; a feature's new test has nothing to fail on. A test that passes there, or could not run, is refused with a sentence the implementer can act on.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The implemented state.
@@ -172,6 +172,10 @@ export async function proved(
   const project = await current(ports, context, state);
   if (!project.ok) return project;
   const { test, ...rest } = state;
+  const tree = await ports.tree(state.slot, signal);
+  if (!tree.ok) return tree;
+  if (tree.value.changed.length === 0)
+    return ok(refused(rest, problem(errors, 'error_change_empty')));
   const bugLabels = new Set(project.value.bugLabels.map((label) => label.toLowerCase()));
   const bug = state.input.item.labels.some((label) => bugLabels.has(label.toLowerCase()));
   const fix = state.plan.type.includes('fix') && state.plan.tests.length > 0;

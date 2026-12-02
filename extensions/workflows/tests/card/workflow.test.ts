@@ -2351,6 +2351,59 @@ describe('agents can say no', () => {
     }
   });
 
+  const unchanged = {
+    recorded: [],
+    changed: [],
+    diffLines: 0,
+    fingerprint: { kind: 'computed', value: 'tree-empty' },
+    text: '',
+  } as const;
+  const nothingMade = JSON.stringify({
+    test: null,
+    notDone: [],
+    notes: 'I made no change: the newest release that fits still pins the flagged copy.',
+  });
+
+  test('an implementer that changes nothing sends the plan back with its notes, and no check, review or fix runs on an empty change', async () => {
+    const state = world();
+    const changed = state.tree;
+    state.tree = unchanged;
+    state.effects.implement = [
+      (next) => {
+        next.replies.implement = nothingMade;
+      },
+      (next) => {
+        next.tree = changed;
+        next.replies.implement = tested;
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
+    expect(state.log.filter((entry) => entry === 'agent:review')).toHaveLength(1);
+    expect(state.log.filter((entry) => entry === 'base:test')).toHaveLength(1);
+    const plans = state.prompts.filter((prompt) => prompt.includes('Plan the change.'));
+    expect(plans[1]).toContain('the newest release that fits still pins the flagged copy');
+    expect(driven.reached).toContain('review');
+  });
+
+  test("a second empty change ends the run declined with the implementer's reason, and no reviewer reads it", async () => {
+    const state = world();
+    state.tree = unchanged;
+    state.replies.implement = nothingMade;
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(driven.reached).not.toContain('review');
+    expect(state.log).not.toContain('base:test');
+    expect(comments(state)).toEqual([
+      [
+        `comment:ended:${run}`,
+        "I looked into this and won't change any code. I made no change: the newest release that fits still pins the flagged copy.",
+      ],
+    ]);
+  });
+
   test('a plan found wrong a second time stops the run with a comment', async () => {
     const state = world();
     state.replies.implement = replan;
