@@ -52,6 +52,24 @@ describe('feeders in a project file', () => {
     });
   });
 
+  test('keep the author starts a feeder counts as the team', () => {
+    const text = `${project}[[feeders]]\nmount = "reports"\nworkflow = "card.to-pr"\nteam_authors = ["user:"]\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { feeders: [{ trust: 'authors', team_authors: ['user:'] }] },
+    });
+  });
+
+  test.each(['""', '"user"', '"17"', '":"', '"User:"', '"user:17"', '"logs:"', '"finding:"'])(
+    'refuse %s as an author start',
+    (start) => {
+      const text = `${project}[[feeders]]\nmount = "reports"\nworkflow = "card.to-pr"\nteam_authors = [${start}]\n`;
+      expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({
+        ok: false,
+      });
+    },
+  );
+
   test('refuse any other trust', () => {
     const text = `${project}[[feeders]]\nmount = "cards"\nworkflow = "card.to-pr"\ntrust = "everyone"\n`;
     expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({ ok: false });
@@ -1081,6 +1099,25 @@ describe('[modes]', () => {
       ok: true,
       value: { modes: {} },
     });
+  });
+
+  test('take as many tools as a mode of several mounts lists', () => {
+    const names = Array.from({ length: 64 }, (_, index) => `vendor__look_${index}`);
+    const list = names.map((name) => `"${name}"`).join(', ');
+    expect(
+      parseTomlFile('edgar.toml', `${workspace}[modes]\nfeeder_team = [${list}]\n`, WorkspaceFile),
+    ).toMatchObject({ ok: true, value: { modes: { feeder_team: names } } });
+  });
+
+  test('take the longest name a mounted tool may have', () => {
+    const name = `${'m'.repeat(63)}__${'t'.repeat(48)}`;
+    expect(
+      parseTomlFile(
+        'edgar.toml',
+        `${workspace}[modes]\nfeeder_team = ["${name}"]\n`,
+        WorkspaceFile,
+      ),
+    ).toMatchObject({ ok: true, value: { modes: { feeder_team: [name] } } });
   });
 
   test.each([

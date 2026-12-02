@@ -1,4 +1,4 @@
-import type { z } from 'zod';
+import { z } from 'zod';
 import { errors } from '../error';
 import { problem, type Problem } from '../result/problem';
 import { err, ok, type Result } from '../result/value';
@@ -6,12 +6,22 @@ import { err, ok, type Result } from '../result/value';
 /** The least member role that may see a screen or call a route. */
 export type Role = 'viewer' | 'operator' | 'admin';
 
-/** A tool an extension gives agents; the host exposes it as `<mountId>__<name>` and parses its input first. */
+/** What a tool may know of one call: the signal that aborts when the call is cancelled or out of time. */
+export interface ToolCallContext {
+  readonly signal: AbortSignal;
+}
+
+/** A tool an extension gives agents; the host exposes it as `<mountId>__<name>` and parses its input first. `reads` states that a call changes nothing anywhere, so a tool that writes cannot be declared. */
 export interface ToolDefinition<Context = unknown> {
   readonly name: string;
   readonly description: string;
+  readonly reads: true;
   readonly input: z.ZodObject;
-  run(input: z.output<z.ZodObject>, context: Context): Promise<Result<unknown, Problem>>;
+  run(
+    input: z.output<z.ZodObject>,
+    context: Context,
+    call: ToolCallContext,
+  ): Promise<Result<unknown, Problem>>;
 }
 
 /** A skill an extension ships: its name and its folder, relative to the extension package. */
@@ -97,12 +107,13 @@ export interface ExtensionRoute<Context = unknown> {
   ): Promise<Result<unknown, Problem>>;
 }
 
-/** A tool bound to its mount: namespaced, and parsing its input before it runs. */
+/** A tool bound to its mount: namespaced, with the JSON schema of its input, and parsing its input before it runs. */
 export interface MountedTool {
   readonly name: string;
   readonly description: string;
   readonly input: z.ZodObject;
-  readonly run: (input: unknown) => Promise<Result<unknown, Problem>>;
+  readonly inputSchema: Readonly<Record<string, unknown>>;
+  readonly run: (input: unknown, call: ToolCallContext) => Promise<Result<unknown, Problem>>;
 }
 
 /** A route bound to its mount: parsing its input before it runs and its output before it answers. */
@@ -143,7 +154,8 @@ export function mountTool<Context>(
     name,
     description: tool.description,
     input: tool.input,
-    run: async (input: unknown) => {
+    inputSchema: z.toJSONSchema(tool.input, { io: 'input', unrepresentable: 'any' }),
+    run: async (input: unknown, call: ToolCallContext) => {
       const parsed = tool.input.safeParse(input);
       if (!parsed.success) {
         return err(
@@ -153,7 +165,7 @@ export function mountTool<Context>(
           }),
         );
       }
-      return tool.run(parsed.data, context);
+      return tool.run(parsed.data, context, call);
     },
   });
 }

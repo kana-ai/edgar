@@ -20,6 +20,7 @@ import {
   type EvidenceProvider,
   type SlotEnvironment,
 } from '../../src/index';
+import { checkDefinition } from '../../src/extension/checks';
 
 const base = {
   name: 'checked',
@@ -31,9 +32,10 @@ const base = {
 const tool = {
   name: 'search_items',
   description: 'Searches items.',
+  reads: true,
   input: z.strictObject({ query: z.string().max(100) }),
   run: async () => ok(null),
-};
+} as const;
 
 const route = {
   method: 'GET',
@@ -75,6 +77,15 @@ describe('checkDefinition', () => {
         routes: [route, { ...route, method: 'POST' }],
       }),
     ).toBe('accepted');
+  });
+
+  test.each([false, undefined])('refuses a tool whose reads is %p', (reads) => {
+    const tools = [{ ...tool, reads }];
+    const checked = fromThrowing(
+      () => checkDefinition({ tools }),
+      (thrown) => (thrown instanceof BrokenDefinition ? thrown.rule : thrown),
+    );
+    expect(checked).toEqual({ ok: false, error: 'tools' });
   });
 
   test.each([

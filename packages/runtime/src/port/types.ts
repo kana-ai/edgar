@@ -122,6 +122,8 @@ export interface RuntimeCapabilities {
   readonly resume: boolean;
   readonly preToolHook: boolean;
   readonly osSandboxOnly: boolean;
+  /** Whether it offers its agent the tools mounts offer, which the host serves by `toolsCommand`; a session of one that does not starts without them. */
+  readonly mountedTools?: boolean;
   readonly guidance?: readonly string[];
 }
 
