@@ -17,6 +17,14 @@ describe('codexFailure', () => {
     });
   });
 
+  test('a prompt the model provider flags for its usage policy is a refusal, so the fallback model is tried', () => {
+    expect(
+      codexFailure(
+        'unexpected status 400 Bad Request: {"error":{"message":"Invalid prompt: your prompt was flagged as potentially violating our usage policy. Please try again with a different prompt.","type":"invalid_request_error","code":"invalid_prompt"}}',
+      ),
+    ).toMatchObject({ code: 'error_runtime_refused', retry: 'permanent', provider: 'codex' });
+  });
+
   test('a Codex that cannot set itself up in its sandbox failed before any model request', () => {
     expect(codexFailure(setupFailure)).toMatchObject({
       code: 'error_runtime_setup_failed',

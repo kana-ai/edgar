@@ -89,23 +89,24 @@ None. The extension reaches no host itself. A session reaches the model only thr
 
 The extension has no error catalog of its own. It returns these codes of `@edgar/runtime`, from `packages/runtime/src/error.ts`:
 
-| Code                                | When                                                  | Fix                                                          |
-| ----------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------ |
-| `error_runtime_read_only`           | An agent that writes asks for `codex`.                | Use another runtime for that agent.                          |
-| `error_runtime_resume_unsupported`  | A step asks Codex to resume a session.                | Nothing. EDGAR opens the session again.                      |
-| `error_runtime_binary_missing`      | `codex` is not on the session `PATH`.                 | Install it in a folder on `EDGAR_SESSION_PATH`.              |
-| `error_runtime_version_unsupported` | `codex` is older than 0.172.0.                        | Update Codex on the worker.                                  |
-| `error_guard_unreachable`           | The session's guard does not answer.                  | Check the worker's log for the guard.                        |
-| `error_runtime_unauthenticated`     | The provider refused the credential.                  | Set a valid key, or add a new login.                         |
-| `error_runtime_rate_limited`        | The provider is limiting requests.                    | Wait. EDGAR tries again.                                     |
-| `error_runtime_overloaded`          | The provider is overloaded.                           | Wait. EDGAR tries again.                                     |
-| `error_runtime_context_too_long`    | The conversation no longer fits the model.            | Split the task, or use a model with a larger context.        |
-| `error_runtime_setup_failed`        | Codex could not set itself up in the session sandbox. | Check the worker's log, and the Codex version.               |
-| `error_runtime_budget_stopped`      | The session reached its spending cap.                 | Raise the cap, or narrow the task.                           |
-| `error_runtime_unexpected`          | Codex failed in a way EDGAR cannot place.             | Report it with the logged cause.                             |
-| `error_credential_missing`          | The proxy has no OpenAI credential, or all rest.      | Set `OPENAI_API_KEY`, or add a ChatGPT login.                |
-| `error_credential_login_invalid`    | The stored file is not a ChatGPT login.               | Sign in to `codex login` with ChatGPT, and send `auth.json`. |
-| `error_credential_refused`          | OpenAI refused to renew the login.                    | Make a new login and add it again.                           |
+| Code                                | When                                                          | Fix                                                                                     |
+| ----------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `error_runtime_read_only`           | An agent that writes asks for `codex`.                        | Use another runtime for that agent.                                                     |
+| `error_runtime_resume_unsupported`  | A step asks Codex to resume a session.                        | Nothing. EDGAR opens the session again.                                                 |
+| `error_runtime_binary_missing`      | `codex` is not on the session `PATH`.                         | Install it in a folder on `EDGAR_SESSION_PATH`.                                         |
+| `error_runtime_version_unsupported` | `codex` is older than 0.172.0.                                | Update Codex on the worker.                                                             |
+| `error_guard_unreachable`           | The session's guard does not answer.                          | Check the worker's log for the guard.                                                   |
+| `error_runtime_unauthenticated`     | The provider refused the credential.                          | Set a valid key, or add a new login.                                                    |
+| `error_runtime_rate_limited`        | The provider is limiting requests.                            | Wait. EDGAR tries again.                                                                |
+| `error_runtime_overloaded`          | The provider is overloaded.                                   | Wait. EDGAR tries again.                                                                |
+| `error_runtime_refused`             | The model refused the task under its provider's usage policy. | Nothing. EDGAR tries the fallback model; when that refuses too, a person does the task. |
+| `error_runtime_context_too_long`    | The conversation no longer fits the model.                    | Split the task, or use a model with a larger context.                                   |
+| `error_runtime_setup_failed`        | Codex could not set itself up in the session sandbox.         | Check the worker's log, and the Codex version.                                          |
+| `error_runtime_budget_stopped`      | The session reached its spending cap.                         | Raise the cap, or narrow the task.                                                      |
+| `error_runtime_unexpected`          | Codex failed in a way EDGAR cannot place.                     | Report it with the logged cause.                                                        |
+| `error_credential_missing`          | The proxy has no OpenAI credential, or all rest.              | Set `OPENAI_API_KEY`, or add a ChatGPT login.                                           |
+| `error_credential_login_invalid`    | The stored file is not a ChatGPT login.                       | Sign in to `codex login` with ChatGPT, and send `auth.json`.                            |
+| `error_credential_refused`          | OpenAI refused to renew the login.                            | Make a new login and add it again.                                                      |
 
 `error_credential_missing` names `api.openai.com`. It means no ChatGPT login, stored API key or `OPENAI_API_KEY` is set, or every one rests after a limit. Set `OPENAI_API_KEY` in the workspace `.env`, add a ChatGPT login, or wait for the limit to reset. `error_credential_refused` shows in `edgar credentials test`. Every code is in [Error codes](../reference/errors.md#edgarruntime).
 

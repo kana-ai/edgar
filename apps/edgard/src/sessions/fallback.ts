@@ -2,11 +2,12 @@ import { err, ok, type ProviderError, type Result } from '@edgar/core';
 import type { Answered } from '@edgar/engine';
 import type { RuntimeEvent, SessionHandle, TurnInput } from '@edgar/runtime';
 
-/** The failures another model may not have: the provider refused the sign-in, limits requests, or is overloaded. */
+/** The failures another model may not have: the provider refused the sign-in, limits requests, is overloaded, or the model refused the task under its usage policy. */
 const modelFailures: ReadonlySet<string> = new Set([
   'error_runtime_unauthenticated',
   'error_runtime_rate_limited',
   'error_runtime_overloaded',
+  'error_runtime_refused',
 ]);
 
 /** What a session starts on: the agent's model, its fallback model when it may fall back, and how one runtime session starts on a model. */

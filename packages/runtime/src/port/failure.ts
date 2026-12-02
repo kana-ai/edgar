@@ -34,6 +34,7 @@ export type RuntimeErrorCode =
   | 'error_runtime_unauthenticated'
   | 'error_runtime_rate_limited'
   | 'error_runtime_overloaded'
+  | 'error_runtime_refused'
   | 'error_runtime_context_too_long'
   | 'error_runtime_setup_failed'
   | 'error_runtime_binary_missing'
@@ -309,6 +310,7 @@ export type ClassifiedCode =
   | 'error_runtime_unauthenticated'
   | 'error_runtime_rate_limited'
   | 'error_runtime_overloaded'
+  | 'error_runtime_refused'
   | 'error_runtime_context_too_long'
   | 'error_runtime_setup_failed'
   | 'error_runtime_unexpected';
@@ -360,6 +362,7 @@ export function runtimeFailure(
     | 'error_runtime_unauthenticated'
     | 'error_runtime_rate_limited'
     | 'error_runtime_overloaded'
+    | 'error_runtime_refused'
     | 'error_runtime_context_too_long'
     | 'error_runtime_setup_failed'
     | 'error_runtime_unexpected',
