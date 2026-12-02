@@ -524,7 +524,8 @@ function commented(state: World): readonly string[] {
  * @param why What the reason holds.
  */
 function expectStopped(state: World, why: string): void {
-  expect(state.unfinished).toEqual([expect.stringContaining(why)]);
+  expect(state.unfinished).toHaveLength(1);
+  expect(state.unfinished[0]).toContain(why);
   expect(state.notified.map((each) => each.notice.kind)).not.toContain('review_done');
 }
 
