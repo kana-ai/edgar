@@ -5,6 +5,7 @@ import { errors } from '../error';
 import {
   declinedNotice,
   declinedText,
+  personQuestion,
   pullLink,
   reviewAskedText,
   sentence,
@@ -13,6 +14,7 @@ import {
 import type { CardPorts } from '../shared/ports';
 import { closeOffered, closed } from './close';
 import { handedOver } from './move';
+import { optionsOf, raise } from './questions';
 import { forgeOf } from './push';
 import {
   Asking,
@@ -164,6 +166,36 @@ export function afterTriage(project: ProjectFacts): 'analyze' | 'plan' {
   return project.analyze ? 'analyze' : 'plan';
 }
 
+/** What the planner hears when triage declined a scanner finding with no fact Edgar could check. */
+const unprovenNote =
+  'Triage declined this scanner finding without a fact Edgar could check, so the card is worked. Read the code: decline in the plan only with the evidence you find there.';
+
+/**
+ * Says why a card is worked: triage's reason, and when its decline did not hold, why not.
+ * @param reason Triage's reason.
+ * @param unconfirmed What a decline cited that could not be confirmed.
+ * @param overruled Whether the decline cited what could not be confirmed, or was a finding's decline citing nothing.
+ * @returns The reason the planner reads.
+ */
+function workedReason(
+  reason: string,
+  unconfirmed: readonly string[],
+  overruled: { readonly refuted: boolean; readonly unproven: boolean },
+): string {
+  if (overruled.unproven) return `${reason}\n\n${unprovenNote}`;
+  if (!overruled.refuted) return reason;
+  return `${reason}\n\nTriage declined the card as already done, but Edgar could not confirm it: ${unconfirmed.join('; ')}. So the card is worked.`;
+}
+
+/**
+ * Tells whether the run's card is a scanner finding, which a "nothing" may end only with a commit Edgar confirmed.
+ * @param seen The seen state.
+ * @returns True for a card that holds findings.
+ */
+function isFinding(seen: z.infer<typeof Seen>): boolean {
+  return (seen.input.item.findings ?? []).length > 0;
+}
+
 /** Why the run ends on a person when the finding's mount could close it when it was asked and no longer can. */
 const unclosedReason =
   'A person chose to close this finding in its scanner, but its mount no longer lets Edgar close findings. A person must close it there';
@@ -190,6 +222,53 @@ async function declined(
   if (decision === 'person')
     await ports.notify(context, declinedNotice(seen.input, reason, ask), 'declined');
   return halted(ports, context, seen, declinedText('triage', reason), found);
+}
+
+/**
+ * Follows triage's "person": a proposed close is asked when the mount can close it, an outside author's card ends declined, and any other team card waits on a person.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the question or comment joins.
+ * @param seen The seen state.
+ * @param verdict Triage's reason, the act it names and the close it proposes.
+ * @returns The question the wait holds, or the jump that ends the run.
+ */
+async function personHandled(
+  ports: CardPorts,
+  context: LocalContext,
+  seen: z.infer<typeof Seen>,
+  verdict: Pick<TriageVerdict, 'reason' | 'ask' | 'close'>,
+): Promise<z.infer<typeof Asking> | Jump<'ended', z.infer<typeof Halt>>> {
+  const { reason, ask, close } = verdict;
+  const asking = await closeOffered(ports, context, seen, reason, close);
+  if (asking !== undefined) return asking;
+  if (seen.input.trust !== 'team') return declined(ports, context, seen, 'person', reason, ask);
+  return personAsked(ports, context, seen, reason, ask);
+}
+
+/**
+ * Waits on a person when triage says only a person can resolve a team card: the question names the one act and offers work or stop, so the run stays answerable instead of ending declined.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the question joins.
+ * @param seen The seen state.
+ * @param reason Triage's reason.
+ * @param act What the person must do, when triage said it.
+ * @returns The question the wait holds.
+ */
+async function personAsked(
+  ports: CardPorts,
+  context: LocalContext,
+  seen: z.infer<typeof Seen>,
+  reason: string,
+  act: string | undefined,
+): Promise<z.infer<typeof Asking>> {
+  await raise(ports, context, seen.input.item, {
+    waitStep: 'ask',
+    ...personQuestion(reason, act),
+    options: optionsOf(['work', 'stop']),
+    count: 1,
+  });
+  await moved(ports, context, seen, 'waiting');
+  return { ...seen, question: reason };
 }
 
 /**
@@ -260,7 +339,7 @@ async function movedOrWorked(
 }
 
 /**
- * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run, unless a commit it cites could not be confirmed on the default branch, when the card is worked instead; "person" also tells a person where questions go, or asks them whether to close the finding in its scanner when triage proposed that and its mount can; "review" tells the card the review it asked for is on the pull request and ends the run done, or goes to a person when Edgar could not ask for it; "move" hands a finding to the project it names, or works it here when it cannot go there. No person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "person".
+ * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run, unless a commit it cites could not be confirmed on the default branch, or the card is a scanner finding and the decline cites no fact, when the card is worked instead; "person" asks a person on a team card, whether to close the finding in its scanner when triage proposed that and its mount can, else whether to work on it after all or stop, and on an outside author's card tells the card why and ends the run; "review" tells the card the review it asked for is on the pull request and ends the run done, or goes to a person when Edgar could not ask for it; "move" hands a finding to the project it names, or works it here when it cannot go there. No person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "person", so it waits on a person and is never declined.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or question joins.
  * @param reply Triage's reply.
@@ -291,22 +370,19 @@ export async function triaged(
   const { reask: _reask, ...seen } = stored.value;
   const json = replyJson(reply.text);
   const verdict = parseTriage(json.ok ? json.value : undefined);
-  const { decision, reason, ask, facts, close } = verdict;
+  const { decision, reason, facts } = verdict;
+  const unproven = decision === 'nothing' && isFinding(seen) && facts.length === 0;
   const refuted = decision === 'nothing' && reply.unconfirmed.length > 0;
-  const acted = refuted ? 'work' : decision;
+  const acted = refuted || unproven ? 'work' : decision;
   switch (acted) {
     case 'work': {
-      const why = refuted
-        ? `${reason}\n\nTriage declined the card as already done, but Edgar could not confirm it: ${reply.unconfirmed.join('; ')}. So the card is worked.`
-        : reason;
+      const why = workedReason(reason, reply.unconfirmed, { refuted, unproven });
       return ok(
         await worked(ports, context, { ...seen, reason: why, replan: null, facts: [...facts] }),
       );
     }
-    case 'person': {
-      const asking = await closeOffered(ports, context, seen, reason, close);
-      return ok(asking ?? (await declined(ports, context, seen, acted, reason, ask)));
-    }
+    case 'person':
+      return ok(await personHandled(ports, context, seen, verdict));
     case 'nothing':
       return ok(await declined(ports, context, seen, acted, reason));
     case 'review':

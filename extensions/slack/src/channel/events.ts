@@ -118,7 +118,23 @@ export function pressed(payload: unknown): Heard | undefined {
 const mentionMarkup = /<@[A-Z0-9]+>/g;
 
 /**
- * Reads a message: a reply under an open question is its answer, as written, a reply under Edgar's own post or a direct message or mention is a message, its text without the mentions of Slack users, and anything else is not for Edgar. A mention inside a thread opens a card of its own and replies in that thread; Slack also sends it as a channel message, which is left to the mention so it is heard once.
+ * Reads which message replies in which thread; Slack sends a mention as two events of one message.
+ * @param payload The events API payload.
+ * @returns The message and its thread, or undefined for a message outside a thread and anything else.
+ */
+export function replyOf(
+  payload: unknown,
+): { readonly id: string; readonly thread: string } | undefined {
+  const parsed = Callback.safeParse(payload);
+  if (!parsed.success) return undefined;
+  const { channel, ts, thread_ts: parent } = parsed.data.event;
+  return parent === undefined
+    ? undefined
+    : { id: threadOf(channel, ts), thread: threadOf(channel, parent) };
+}
+
+/**
+ * Reads a message: a reply under an open question is its answer, as written, the thread's newest question when it holds several, a reply under Edgar's own post or a direct message or mention is a message, its text without the mentions of Slack users, and anything else is not for Edgar. A mention inside a thread opens a card of its own and replies in that thread; Slack also sends it as a channel message, which is left to the mention so it is heard once.
  * shortcut: a mention inside a thread carries only its own words, not the thread's earlier messages; read the thread too once an ask needs what was said before it.
  * @param payload The events API payload.
  * @param self Edgar's own Slack user id.
@@ -144,7 +160,7 @@ export function said(payload: unknown, self: string, asks: readonly OpenAsk[]): 
   const open =
     parent === undefined
       ? undefined
-      : asks.find((ask) => ask.thread === thread && ask.kind === 'question');
+      : asks.findLast((ask) => ask.thread === thread && ask.kind === 'question');
   if (open !== undefined) {
     if (mention) return undefined;
     const questionId = open.id;

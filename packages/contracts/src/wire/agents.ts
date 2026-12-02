@@ -30,7 +30,7 @@ export const AgentSummary = z.strictObject({
   runtime: z.string().max(40),
   model: z.string().max(64),
   memory: z.strictObject({ project: MemoryAccess, agent: MemoryAccess }),
-  tools: z.array(z.string().max(40)).max(32),
+  tools: z.array(z.string().max(113)).max(32),
   definitionSha256: z.string().regex(/^[0-9a-f]{64}$/),
   week: AgentWeek,
 });

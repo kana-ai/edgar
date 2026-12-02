@@ -8,6 +8,7 @@ import {
   upstreamId,
   type FeedItem,
   type Placement,
+  type Priority,
 } from '@edgar/core';
 import { z } from 'zod';
 
@@ -52,6 +53,24 @@ export const severities = ['low', 'medium', 'high', 'critical'] as const;
 
 /** One of Aikido's severities. */
 export type Severity = (typeof severities)[number];
+
+/** How soon a group of each worst severity wants work, in the engine's neutral words. */
+const priorities = {
+  low: 'low',
+  medium: 'normal',
+  high: 'high',
+  critical: 'urgent',
+} as const satisfies Record<Severity, Priority>;
+
+/**
+ * Names how soon a group wants work from its worst severity; a severity Aikido may add later names none, so the card stays normal.
+ * @param severity The severity text.
+ * @returns The priority, or undefined.
+ */
+function priorityOf(severity: string): Priority | undefined {
+  const known = severities.find((each) => each === severity.toLowerCase());
+  return known === undefined ? undefined : priorities[known];
+}
 
 /**
  * Ranks a severity Aikido sends; one it may add later ranks as low.
@@ -180,6 +199,7 @@ function itemOf(
     ...issues.map((issue) => Math.max(issue.actionable_at, issue.first_detected_at)),
   );
   const headline = worst.rule ?? worst.affected_package ?? worst.cve_id ?? 'an issue Aikido found';
+  const priority = priorityOf(worst.severity);
   const places = listed.slice(0, listedLimit).map((entry) => whereOf(entry.issue, entry.place));
   const more = listed.length - places.length;
   const body = [
@@ -201,11 +221,12 @@ function itemOf(
     state: 'open',
     findings: [upstream],
     ...(dependencyTypes.has(worst.type) ? { batch: 'dependencies' } : {}),
+    ...(priority === undefined ? {} : { priority }),
   };
 }
 
 /**
- * Builds the work items of one open Aikido issue group: one item, with the group's id, when its places label at most one project and it was never split; else one item per project, with the id <group>:<project>, holding that project's places, the issues that name no place, and only that project's label.
+ * Builds the work items of one open Aikido issue group: one item, with the group's id, when its places label at most one project and it was never split; else one item per project, with the id <group>:<project>, holding that project's places and only that project's label, and, when some issues name no place, one more item with the group's id that lists them once and routes by their names, so no issue is copied into every project's item.
  * shortcut: a group splits by the names its places label, so two aliases of one project, or a place that names no project, make items of their own; map such places in `locations` to the project's name, until the feeder can see the workspace's projects.
  * @param group The issue group id.
  * @param issues The group's open issues, at least one.
@@ -224,16 +245,19 @@ export function openItems(
     const labels = placeLabels(placesOf(issues), context.placement);
     return [itemOf(String(group), group, listed, { app: context.app, labels })];
   }
-  return projects.map((project) => {
+  const parts = projects.map((project) => {
     const listed = placed.flatMap((entry) => {
       const own = entry.places.find((at) => at.project === project);
-      return own === undefined && entry.places.length > 0
-        ? []
-        : [{ issue: entry.issue, place: own?.place }];
+      return own === undefined ? [] : [{ issue: entry.issue, place: own.place }];
     });
     const labels = [`${projectLabel}${project}`];
     return itemOf(`${group}:${project}`, group, listed, { app: context.app, labels });
   });
+  const placeless = placed.filter((entry) => entry.places.length === 0).map((entry) => entry.issue);
+  if (placeless.length === 0) return parts;
+  const listed = placeless.map((issue) => ({ issue, place: undefined }));
+  const labels = placeLabels(placesOf(placeless), context.placement);
+  return [...parts, itemOf(String(group), group, listed, { app: context.app, labels })];
 }
 
 /**

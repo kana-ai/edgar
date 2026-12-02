@@ -442,6 +442,7 @@ export interface Shares {
 }
 
 export interface Signals {
+  answered: Json | null;
   consumed_by: string | null;
   created_at: Generated<Timestamp>;
   dedupe_key: string;

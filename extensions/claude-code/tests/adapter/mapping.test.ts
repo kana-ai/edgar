@@ -87,6 +87,18 @@ describe('Claude Code mapping', () => {
     [['API Error: 529 {"type":"overloaded_error"}'], 'error_runtime_overloaded', 'temporary'],
     [['API Error: 429 rate_limit_error'], 'error_runtime_rate_limited', 'temporary'],
     [['The tool runner stopped'], 'error_runtime_unexpected', 'permanent'],
+    [
+      [
+        "API Error: Opus 5.5's safeguards flagged this message (https://www.anthropic.com/legal/aup).",
+      ],
+      'error_runtime_refused',
+      'permanent',
+    ],
+    [
+      ['API Error: 400 Output blocked by content filtering policy'],
+      'error_runtime_refused',
+      'permanent',
+    ],
   ])(
     'a run that stopped during execution is classified by the errors it lists: %p',
     (errors, code, retry) => {
