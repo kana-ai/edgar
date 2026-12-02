@@ -10,7 +10,7 @@ import {
 import { PullWatch } from '@edgar/engine';
 import { z } from 'zod';
 import { FactRef } from '@edgar/agents';
-import { Plan, type Json } from '../card/plan';
+import { OptionNeeds, Plan, type Json } from '../card/plan';
 import { reviewLimits } from '../verdicts/review';
 import { ProposedClose } from '../verdicts/triage';
 import { prose } from './messages';
@@ -232,7 +232,7 @@ const Decision = z.strictObject({
   by: z.literal('edgar').exactOptional(),
 });
 
-/** After triage decided to work; `replan` is set when the implementer sent the plan back, which happens once; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage; `decisions` are what was decided when the planner asked, oldest first, absent before the first; `typedValueRefused` is set once a question was sent back for offering an option that needs a person to type a value. */
+/** After triage decided to work; `replan` is set when the implementer sent the plan back, which happens once; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage; `decisions` are what was decided when the planner asked, oldest first, absent before the first; `typedValueRefused` is set once a question was sent back for offering an option that needs a person to type a value; `askLimitReached` once a question was sent back because people had already answered as many as a run may ask. */
 export const Triaged = Seen.extend({
   reason: z.string(),
   replan: Replan.nullable(),
@@ -240,6 +240,7 @@ export const Triaged = Seen.extend({
   facts: z.array(FactRef).max(20).exactOptional(),
   decisions: z.array(Decision).exactOptional(),
   typedValueRefused: z.literal(true).exactOptional(),
+  askLimitReached: z.literal(true).exactOptional(),
 });
 
 /** After triage asked a person first: its reason or question, and, when it asks to close the scanner finding the card is, the note and why; a question stored before it could has none. */
@@ -248,11 +249,17 @@ export const Asking = Seen.extend({
   close: ProposedClose.exactOptional(),
 });
 
-/** After the planner asked a person to decide before it plans: its question in its own words, and the options it offers. */
+/** After the planner asked a person to decide before it plans: its question in its own words, and the options it offers, each with what it needs when the planner said; a question stored before that has none. */
 export const Deciding = Triaged.extend({
   question: z.strictObject({
     text: z.string(),
-    options: z.array(z.strictObject({ optionId: z.string(), label: z.string() })),
+    options: z.array(
+      z.strictObject({
+        optionId: z.string(),
+        label: z.string(),
+        needs: OptionNeeds.exactOptional(),
+      }),
+    ),
   }),
 });
 

@@ -244,6 +244,46 @@ describe('the planner asks a person', () => {
     expect(driven.cancelled?.code).toBe('error_flow_declined');
   });
 
+  test('an option that needs a typed value, picked with no words, tells the planner no value came, so it does not ask for it again', async () => {
+    const state = asking(world().replies.plan ?? '');
+    state.effects.plan = [
+      (next) => {
+        next.replies.plan = typed;
+      },
+      (next) => {
+        next.replies.plan = typed;
+      },
+      (next) => {
+        next.replies.plan = world().replies.plan ?? '';
+      },
+    ];
+    state.answers.push({ answer: 'pin-named' });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached).toContain('verify');
+    const last = state.prompts.filter((prompt) => prompt.includes('Plan the change.')).at(-1);
+    expect(last).toContain(
+      'Decision: Pin the fixed release I name\n\nThe person picked this option but gave no value. Do not ask for it again: look it up, or plan without it.',
+    );
+  });
+
+  test('after two questions a person answered, a third goes back to the planner once to decide, and only a fourth reaches a person', async () => {
+    const state = world();
+    state.replies.plan = asked;
+    state.answers.push({ answer: 'wait-for-a-fix' }, { answer: 'wait-for-a-fix' });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.waiting).toBe('plan-ask');
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(4);
+    expect(state.asked.map((question) => question.waitStep)).toEqual([
+      'plan-ask',
+      'plan-ask',
+      'plan-ask',
+    ]);
+    const third = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[3];
+    expect(third).toContain('A person already answered 2 of your questions in this run');
+  });
+
   test('with a feed that takes no comments, the question is still recorded for the run page and the chat notice', async () => {
     const state = asking('');
     const driven = await drive(flow(state, { owe: async () => undefined }), state, team);

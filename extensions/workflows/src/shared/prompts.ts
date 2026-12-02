@@ -361,13 +361,21 @@ function decided(state: z.infer<typeof Triaged>): string[] {
           'Your last question offered an option that needs a person to type a value, such as a version, a tag or a name. Look that value up with the tools you have, or plan without it. Offer only options a person can pick as they stand.',
         ]
       : [];
-  if (decisions.length === 0) return refused;
+  const answered = decisions.filter((entry) => entry.by === undefined).length;
+  const limit =
+    state.askLimitReached === true
+      ? [
+          `A person already answered ${answered} of your questions in this run. Do not ask again: plan with the decisions you have and your own recommendation, or decline only when no code change is needed. Ask once more only for an act that only a person may do, such as spending money, granting access, changing production or accepting a risk.`,
+        ]
+      : [];
+  if (decisions.length === 0) return [...refused, ...limit];
   const said = decisions.map(
     (entry) =>
       `Question: ${entry.question}\nDecision: ${entry.answer}${entry.by === 'edgar' ? ' (Edgar took its own recommendation; no person was asked)' : ''}`,
   );
   return [
     ...refused,
+    ...limit,
     'Your questions before this plan were decided, oldest first: by a person, or by Edgar taking your own recommendation when it needed nothing from a person. Plan with each decision. When a person decided to change nothing, reply with a decline that says so.',
     fence(untrusted(said.join('\n\n')), 'the decisions'),
   ];
