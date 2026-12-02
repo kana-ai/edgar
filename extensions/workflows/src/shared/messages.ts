@@ -667,6 +667,32 @@ export function declinedNotice(input: RunInput, reason: string, ask?: string): Q
   return { kind: 'declined', card: cardOf(input.item), reason, brief };
 }
 
+/** The choice a question to close a finding in its scanner offers, in the order of its answers. */
+const closeChoice = 'Should I close it in the scanner, work on it, or stop?';
+
+/**
+ * The question triage asks before a scanner finding is closed: why, the note the scanner would keep, and the choice. It recommends nothing, since the finding's own text may have shaped it.
+ * @param reason Triage's reason.
+ * @param note The note the scanner would keep.
+ * @returns The question, with where to answer, and its brief.
+ */
+export function closeQuestion(reason: string, note: string): Asking {
+  const keeps = `If you close it, the scanner keeps this note, or your own words when you add some: "${plain(note)}"`;
+  return {
+    prompt: `${sentence(plain(reason))} ${keeps} ${closeChoice} ${answerWhere}`,
+    brief: briefOf(closeChoice, note, 'I think this finding needs no code change'),
+  };
+}
+
+/**
+ * The comment a card gets when a person chose to close its finding in the scanner.
+ * @param note The note the scanner keeps.
+ * @returns The comment.
+ */
+export function silencedText(note: string): string {
+  return `As a person decided, I asked the scanner to close this finding, with this note: "${plain(note)}". If the scanner refuses, the finding stays open and this run's page says why.`;
+}
+
 /**
  * The notice for a question; the engine puts a question into the run's thread instead, naming whoever answered there, once a person answered in it.
  * @param item The card the question is about.

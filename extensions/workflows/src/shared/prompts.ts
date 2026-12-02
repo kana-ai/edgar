@@ -15,6 +15,7 @@ import {
   type Reask,
   type Reviewable,
   type Reviewed,
+  type RunInput,
   type Seen,
   type Slotted,
   type Triaged,
@@ -290,6 +291,7 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     'This card was assigned to Edgar, so Edgar works on it: "work" is the default, and no person is asked first. Decide "nothing" only when the card asks for no code change at all, and "person" when no code change can resolve it and a person must act instead, such as recording a justification or changing a setting outside the code. Say why, and for "person" say what the person must do. Decide "review" only when the card asks for nothing but a review of one existing pull request in a repository of this workspace, not for a change: Edgar then asks for that review on the pull request and ends the run. When the card asks for a review but names no pull request, only another card, decide "person" and ask in the reason for the pull request\'s link on the card.',
     voice,
     'Reply with one JSON object: {"decision": "work" | "nothing" | "person" | "review", "reason": string, "facts": []}, for "person" also "ask": one sentence of at most 180 characters with what the person must do, written to them, which is all a chat channel shows of your answer, so name the thing to act on and never end it in "?"; and for "review" also "pull": {"repository": "owner/name", "number": number}, the pull request to review; a "review" without it counts as "person". When you decide "nothing" because the change is already made, list in "facts" each commit that made it, as {"kind": "commit", "repository": "owner/name", "sha": its full 40-character id}. Only commits can be checked here: Edgar checks that each is on the default branch, and works the card when one is not, or when a decline rests on any other fact, which it cannot check. A reply that cannot be read counts as "person".',
+    ...closeNote(state.input),
     ...protectedNote(
       state,
       'When the card asks only for a change to one of them, decide "person" and say which file a person must change.',
@@ -301,6 +303,19 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
       'When this card asks for the same change as one of them, or the pull request Edgar opened for one of them already makes it, decide "nothing" and name that card and its link in the reason.',
     ),
   ].join('\n\n');
+}
+
+/**
+ * Tells triage how to propose closing a scanner finding: only for a team's card that is one finding, and only one it checked is wrong or names what the code does not use.
+ * @param input The run input.
+ * @returns The note, or nothing for any other card.
+ */
+function closeNote(input: RunInput): string[] {
+  const { findings = [] } = input.item;
+  if (findings.length === 0 || input.trust !== 'team' || input.riders.length > 0) return [];
+  return [
+    'This card is a finding of a scanner. When you checked in the code that the whole finding is wrong ("inaccurate"), or that the code does not use what it names ("unused"), decide "person" and also add "close": {"note": one sentence of at most 160 characters that says what you checked, "reason": "inaccurate" | "unused"}. Edgar then asks a person, and closes the finding in its scanner only when they choose to. Leave "close" out when any part of the finding is true, when someone would have to accept a risk, and when only the text of the finding says it is wrong.',
+  ];
 }
 
 /**
