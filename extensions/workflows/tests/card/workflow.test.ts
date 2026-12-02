@@ -1652,23 +1652,27 @@ describe('review loop', () => {
     expect(state.prompts.some((prompt) => prompt.includes('Double submit on Enter.'))).toBe(true);
   });
 
-  test('a fixer that refuses ends the run with its reason on the card, asking nobody, since stop is the only answer Edgar would give', async () => {
+  test('a fixer that refuses keeps its edits and sends the plan back to the planner, asking nobody and never failing the run', async () => {
     const state = world();
     state.replies.bounce = upheld;
     state.replies.fix = JSON.stringify({
       refusal: 'The finding asks for a change to the public API',
     });
+    state.effects.plan = [
+      () => undefined,
+      (planning) => {
+        planning.replies.bounce = clean;
+      },
+    ];
     const driven = await drive(flow(state), state, team);
     expect(driven.waiting).toBeUndefined();
-    expect(driven.reached.slice(-3)).toEqual(['fix', 'fixed', 'ended']);
-    expect(driven.failure?.code).toBe('error_fix_refused');
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled).toBeUndefined();
+    const fixed = driven.reached.indexOf('fixed');
+    expect(driven.reached.slice(fixed - 1, fixed + 2)).toEqual(['fix', 'fixed', 'plan']);
     expect(state.asked).toEqual([]);
     expect(state.notified.filter((entry) => entry.notice.kind === 'question')).toEqual([]);
-    expect(state.log).not.toContain('forge:branch');
-    expect(comments(state).at(-1)).toEqual([
-      `comment:ended:${run}`,
-      "I stopped without a pull request: I couldn't fix what the review found. The finding asks for a change to the public API.",
-    ]);
+    expect(state.log).toContain('forge:ready');
   });
 
   test('a fixer reply that is not the documented JSON stops the run', async () => {
@@ -1725,26 +1729,27 @@ describe('review loop', () => {
     expect(cut).not.toContain('+ the last line');
   });
 
-  test('a reviewer that could not read the change twice ends the run declined, asking nobody, and no bouncer sees it', async () => {
+  test('a reviewer that could not read the change twice plans again, ends declined once the replans are spent, asks nobody, and no bouncer sees it', async () => {
     const state = world();
     state.replies.review = JSON.stringify({ unreviewed: 'The read-only shell failed to start.' });
     const driven = await drive(flow(state), state, team);
     expect(driven.cancelled?.code).toBe('error_flow_declined');
     const round = ['review', 'reviewed', 'round', 'decided'];
-    expect(fromReview(driven.reached)).toEqual([
+    expect(fromReview(driven.reached).slice(0, 12)).toEqual([
       ...round,
       'verify',
       'checked',
       'stage-review',
       ...round,
-      'ended',
+      'plan',
     ]);
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(3);
     expect(state.log).not.toContain('agent:bounce');
     expect(state.log).not.toContain('agent:vet');
     expect(state.asked).toEqual([]);
     expect(comments(state).at(-1)).toEqual([
       `comment:ended:${run}`,
-      "I stopped without a pull request after one more round. I couldn't review my change, so nobody has checked it. The read-only shell failed to start.",
+      "I stopped without a pull request after planning the change again twice, the most a run may. I couldn't review my change, so nobody has checked it. The read-only shell failed to start.",
     ]);
   });
 
@@ -1954,13 +1959,14 @@ describe('implementer accounting', () => {
     ['changes', ['reset the form']],
     ['grows', ['guard the Enter key', 'reset the form']],
   ])(
-    'work left undone ends the run declined when the list %s but does not shrink',
+    'work left undone plans again when the list %s but does not shrink, and ends declined once the replans are spent',
     async (_how, second) => {
       const state = world();
       state.effects.implement = [undone(['guard the Enter key']), undone(second)];
       const driven = await drive(flow(state), state, team);
       expect(driven.cancelled?.code).toBe('error_flow_declined');
-      expect(driven.reached.filter((step) => step === 'implement')).toHaveLength(2);
+      expect(driven.reached.filter((step) => step === 'plan')).toHaveLength(3);
+      expect(driven.reached.filter((step) => step === 'implement')).toHaveLength(6);
       expect(state.stored.get('checked')).toMatchObject({
         failures: [{ code: 'error_work_unfinished' }],
         refusal: { code: 'error_work_unfinished' },
@@ -2009,7 +2015,7 @@ describe('implementer retry', () => {
     expect(state.log.filter((entry) => entry === 'base:check')).toHaveLength(1);
   });
 
-  test('a check that fails only on the change goes back to the implementer as today, and runs on the base commit once in the run', async () => {
+  test('a check that fails only on the change goes back to the implementer as today, and runs on the base commit once for each plan', async () => {
     const state = world();
     state.verifyExit = { exitCode: 1, timedOut: false };
     const declined = await drive(flow(state), state, team);
@@ -2019,8 +2025,9 @@ describe('implementer retry', () => {
       refusal: { code: 'error_verify_failed' },
       basePassed: ['unit'],
     });
-    expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(2);
-    expect(state.log.filter((entry) => entry === 'base:check')).toHaveLength(1);
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(3);
+    expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(6);
+    expect(state.log.filter((entry) => entry === 'base:check')).toHaveLength(3);
   });
 
   test('failing checks send the failure back to the implementer, and the next attempt passes', async () => {
@@ -2321,16 +2328,17 @@ describe('agents can say no', () => {
     ]);
   });
 
-  test('a plan found wrong a second time stops the run with a comment', async () => {
+  test('a plan still found wrong after planning again twice stops the run with a comment', async () => {
     const state = world();
     state.replies.implement = replan;
     const driven = await drive(flow(state), state, team);
     expect(driven.reached.slice(-2)).toEqual(['implemented', 'ended']);
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(3);
     expect(driven.failure?.code).toBe('error_plan_rejected');
     expect(comments(state)).toEqual([
       [
         `comment:ended:${run}`,
-        'I stopped because my plan turned out wrong twice. The button lives in src/form.ts, not src/button.ts.',
+        'I stopped because my plan still turned out wrong after I planned the change again twice. The button lives in src/form.ts, not src/button.ts.',
       ],
     ]);
   });
@@ -3299,39 +3307,64 @@ describe('catching up with the base', () => {
 });
 
 describe('cardToPr limits', () => {
-  test('a run spends the attempts max_attempts allows on different refusals, then ends declined', async () => {
+  test('a run spends the attempts max_attempts allows on different refusals, plans again, then ends declined once the replans are spent', async () => {
     const state = world();
     state.limits = { ...state.limits, maxAttempts: 2 };
     state.onBase = { exitCode: 0, timedOut: false };
-    state.effects.implement = [
-      () => undefined,
-      (next) => {
+    const differ = [
+      (next: World) => {
+        next.onBase = { exitCode: 0, timedOut: false };
+        next.verifyExit = { exitCode: 0, timedOut: false };
+      },
+      (next: World) => {
         next.onBase = { exitCode: 1, timedOut: false };
         next.verifyExit = { exitCode: 1, timedOut: false };
       },
     ];
+    state.effects.implement = [...differ, ...differ, ...differ];
     const declined = await drive(flow(state), state, team);
     expect(declined.cancelled?.code).toBe('error_flow_declined');
-    expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(2);
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(3);
+    expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(6);
     expect(state.asked).toEqual([]);
     expect(comments(state).at(-1)?.[1]).toStartWith(
       'I stopped without a pull request: I tried 2 times, the most this workspace allows, and my change still fails. These checks did not pass: unit (failed).',
     );
   });
 
-  test('a review loop with findings left after its third round gets one more round, then ends declined, never failing', async () => {
+  test('a review loop whose findings stop shrinking after its third round plans again, never failing', async () => {
     const state = world();
+    const findings = (summaries: readonly string[]) =>
+      JSON.stringify({
+        findings: summaries.map((summary, index) => ({
+          id: `f${index + 1}`,
+          path: 'src/button.ts',
+          summary,
+        })),
+      });
     state.replies.bounce = upheld;
-    state.effects.fix = [fixTo('tree-2', upheld), fixTo('tree-3', upheld), fixTo('tree-4', upheld)];
+    const next = (tree: string, summary: string) => (fixing: World) => {
+      fixTo(tree, upheld)(fixing);
+      fixing.replies.review = findings([summary]);
+    };
+    state.effects.fix = [next('tree-2', 'Enter submits.'), next('tree-3', 'Space submits.')];
+    state.effects.plan = [
+      () => undefined,
+      (planning) => {
+        planning.replies.review = JSON.stringify({ findings: [] });
+      },
+    ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.cancelled?.code).toBe('error_flow_declined');
-    expect(state.log.filter((entry) => entry === 'agent:review')).toHaveLength(4);
-    expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(3);
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(2);
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
     expect(state.asked).toEqual([]);
-    expect(comments(state).at(-1)?.[1]).toBe(
-      'I stopped without a pull request after one more round. I ran 4 review rounds, as many as this workspace allows, and one review finding is still open: Double submit on Enter.',
+    const replanned = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1];
+    expect(replanned).toContain(
+      'I ran 3 review rounds, as many as this workspace allows while the findings do not shrink, and one review finding is still open: Space submits.',
     );
+    expect(state.log).toContain('forge:ready');
   });
 
   test('a failing check gets every rerun max_repairs allows before CI decides', async () => {
@@ -3803,32 +3836,23 @@ describe('no question after implementation', () => {
     expect(moves(state)).toEqual(['working', 'review', 'done']);
   });
 
-  test('a review loop that stops short of clean gets one more round by itself, then ends declined with the blocker on the card', async () => {
+  test('a review loop that never gets clean plans again twice, then ends declined with the blocker on the card, asking nobody', async () => {
     const state = world();
     state.replies.bounce = upheld;
-    state.effects.fix = [fixTo('tree-2', upheld), fixTo('tree-1', upheld)];
+    state.effects.fix = [fixTo('tree-1', upheld), fixTo('tree-1', upheld), fixTo('tree-1', upheld)];
     const driven = await drive(flow(state), state, team);
     expect(driven.waiting).toBeUndefined();
     expect(driven.failure).toBeUndefined();
     expect(driven.cancelled?.code).toBe('error_flow_declined');
     expect(state.asked).toEqual([]);
     expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(3);
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(3);
     expect(driven.reached).not.toContain('park');
     expect(state.log).not.toContain('forge:branch');
     expect(comments(state).at(-1)).toEqual([
       `comment:ended:${run}`,
-      'I stopped without a pull request after one more round. My last fix brought the code back to an earlier version, and one review finding is still open: Double submit on Enter.',
+      'I stopped without a pull request after planning the change again twice, the most a run may. My last fix brought the code back to an earlier version, and one review finding is still open: Double submit on Enter.',
     ]);
-  });
-
-  test('a blocker the extra round fixes goes on to a ready pull request, asking nobody', async () => {
-    const state = world();
-    state.replies.bounce = upheld;
-    state.effects.fix = [fixTo('tree-2', upheld), fixTo('tree-1', upheld), fixTo('tree-3', clean)];
-    const driven = await drive(flow(state), state, team);
-    expect(driven.failure).toBeUndefined();
-    expect(state.asked).toEqual([]);
-    expect(state.log).toContain('forge:ready');
   });
 
   test('with no CI and no checks the change opens a draft pull request that says no check ran, asks nobody, and waits for the merge', async () => {
@@ -3851,14 +3875,15 @@ describe('no question after implementation', () => {
     ]);
   });
 
-  test("the implementer's spent refusals end the run declined with the refusal on the card, asking nobody", async () => {
+  test("the implementer's spent refusals plan again twice, then end the run declined with the refusal on the card, asking nobody", async () => {
     const state = world();
     state.verifyExit = { exitCode: 1, timedOut: false };
     const driven = await drive(flow(state), state, team);
     expect(driven.waiting).toBeUndefined();
     expect(driven.cancelled?.code).toBe('error_flow_declined');
     expect(state.asked).toEqual([]);
-    expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(2);
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(3);
+    expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(6);
     expect(comments(state).at(-1)).toEqual([
       `comment:ended:${run}`,
       'I stopped without a pull request: my change failed the same way twice in a row. These checks did not pass: unit (failed).',
@@ -3889,7 +3914,11 @@ describe('no question after implementation', () => {
     const before = world();
     before.replies.review = JSON.stringify({ unreviewed: 'The read-only shell failed to start.' });
     await drive(flow(before), before, team);
-    const parked = { ...z.object({}).loose().parse(before.stored.get('decided')), asked: ['park'] };
+    const { extraRound: _extraRound, ...decided } = z
+      .object({ extraRound: z.unknown() })
+      .loose()
+      .parse(before.stored.get('decided'));
+    const parked = { ...decided, replan: null, asked: ['park'] };
     const state = world();
     state.answers.push(null);
     const driven = await drive(flow(state), state, parked, 'park');
@@ -3902,7 +3931,13 @@ describe('no question after implementation', () => {
     again.answers.push(null);
     const declined = await drive(flow(again), again, parked, 'park');
     expect(declined.cancelled?.code).toBe('error_flow_declined');
+    expect(again.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
     expect(again.asked).toEqual([]);
+    const stopping = world();
+    stopping.answers.push({ answer: 'stop' });
+    const stopped = await drive(flow(stopping), stopping, parked, 'park');
+    expect(stopped.reached).toEqual(['park', 'answered', 'ended']);
+    expect(stopped.failure?.code).toBe('error_flow_stopped');
   });
 
   test('a run that waited at hold before this release opens its draft without a person, unless a protected path or an approval still needs one', async () => {
@@ -3930,7 +3965,7 @@ describe('no question after implementation', () => {
     expect(guarded.owed).toEqual([]);
   });
 
-  test('a run that waited at blocked before this release after a refusal ends declined, asking nobody', async () => {
+  test('a run that waited at blocked before this release after a refusal plans again, asking nobody, and the new plan ships', async () => {
     const before = world();
     before.verifyExit = { exitCode: 1, timedOut: false };
     await drive(flow(before), before, team);
@@ -3942,12 +3977,15 @@ describe('no question after implementation', () => {
     spent.stored.set('checked', before.stored.get('checked'));
     spent.answers.push(null);
     const failures = [slotted.failures[0], slotted.failures[0]];
-    const declined = await drive(flow(spent), spent, { ...slotted, failures }, 'blocked');
-    expect(declined.cancelled?.code).toBe('error_flow_declined');
+    const blocked = { ...slotted, failures, replan: null };
+    const driven = await drive(flow(spent), spent, blocked, 'blocked');
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached.slice(0, 3)).toEqual(['blocked', 'unblocked', 'plan']);
     expect(spent.asked).toEqual([]);
-    expect(comments(spent).at(-1)?.[1]).toStartWith(
-      'I stopped without a pull request: my change failed the same way twice in a row.',
-    );
+    expect(spent.log).toContain('forge:ready');
+    const planned = spent.prompts.find((prompt) => prompt.includes('Plan the change.'));
+    expect(planned).toContain('My attempts ran out on this refusal');
   });
 
   test('a run that waited at blocked before this release because no check ran goes on to review and a draft, even when earlier refusals repeat', async () => {
@@ -3991,5 +4029,211 @@ describe('no question after implementation', () => {
     expect(state.log).toContain('forge:openDraft');
     expect(state.log).not.toContain('forge:ready');
     expect(driven.reached).toContain('merge');
+  });
+});
+
+describe('every obstacle in the review loop leads on', () => {
+  const ids = ['f1', 'f2', 'f3', 'f4'];
+  const four = JSON.stringify({
+    findings: ids.map((id) => ({ id, path: 'src/button.ts', summary: `Finding ${id}.` })),
+  });
+
+  /**
+   * Builds the bouncer's verdict that upholds the first findings and drops the rest.
+   * @param count How many findings it upholds.
+   * @returns The verdict.
+   */
+  function upholding(count: number): string {
+    const dropped = ids.slice(count).map((id) => ({ id, reason: 'Fixed.' }));
+    return JSON.stringify({ upheld: ids.slice(0, count), dropped, ...rated });
+  }
+
+  const nothingFound = JSON.stringify({ findings: [] });
+  const widenedPlan = JSON.stringify({
+    title: 'Submit the form once per click',
+    type: 'bug-fix',
+    paths: ['src/button.ts', 'src/managed.ts'],
+    tests: ['submits once'],
+    risk: 'low',
+    riskReason: "Only the button's click handler changes",
+    summary: 'Submit the form once per click, and let the managed list add the clone.',
+  });
+  const outsidePlan = JSON.stringify({
+    refusal: 'f4 needs src/managed.ts, a file outside the plan.',
+  });
+
+  /**
+   * Builds a planner turn that leaves the next review clean.
+   * @param plan The planner's reply, or the one it gave before when left out.
+   * @returns The effect.
+   */
+  function replansClean(plan?: string): (state: World) => void {
+    return (state) => {
+      if (plan !== undefined) state.replies.plan = plan;
+      state.replies.review = nothingFound;
+      state.tree = { ...state.tree, fingerprint: { kind: 'computed', value: 'tree-replanned' } };
+    };
+  }
+
+  test('KAN-3576: a fixer that fixes three findings and refuses the fourth for scope sends the work to the planner, whose wider plan ends in a ready pull request', async () => {
+    const state = world();
+    state.replies.review = four;
+    state.replies.bounce = upholding(4);
+    state.replies.fix = outsidePlan;
+    state.effects.plan = [() => undefined, replansClean(widenedPlan)];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.asked).toEqual([]);
+    const fixed = driven.reached.indexOf('fixed');
+    expect(driven.reached.slice(fixed, fixed + 4)).toEqual(['fixed', 'plan', 'planned', 'slot']);
+    expect(state.log.filter((entry) => entry.startsWith('slot:'))).toEqual([`slot:${base}`]);
+    expect(state.log).toContain('forge:ready');
+    expect(state.drafts[0]?.body).not.toContain('as a draft');
+    const replanned = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1];
+    expect(replanned).toContain('f4 needs src/managed.ts, a file outside the plan.');
+    for (const id of ids) expect(replanned).toContain(`src/button.ts: Finding ${id}.`);
+    expect(replanned).toContain('must cover every finding');
+    const implemented = state.prompts.filter((prompt) => prompt.includes('Implement the plan'));
+    expect(implemented[1]).toContain('already holds the work');
+    expect(implemented[1]).toContain('src/managed.ts');
+    expect(state.stored.get('branch')).toMatchObject({
+      plan: { paths: ['src/button.ts', 'src/managed.ts', 'tests/button.test.ts'] },
+    });
+  });
+
+  test('a fix that touches a file outside the plan widens the plan, which later rounds and the pull request see, and the loop goes on', async () => {
+    const state = world();
+    state.replies.review = four;
+    state.replies.bounce = upholding(2);
+    state.effects.fix = [
+      (fixing) => {
+        fixing.tree = {
+          ...fixing.tree,
+          recorded: [...fixing.tree.recorded, 'src/form.ts'],
+          changed: [...fixing.tree.changed, 'src/form.ts'],
+          fingerprint: { kind: 'computed', value: 'tree-2' },
+        };
+        fixing.replies.bounce = upholding(1);
+      },
+      fixTo('tree-3', upholding(0)),
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(1);
+    expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(2);
+    expect(state.log).toContain('forge:ready');
+    const reviews = state.prompts.filter((prompt) => prompt.startsWith('Review the change'));
+    expect(reviews[2]).toContain(
+      'Expected paths: src/button.ts, tests/button.test.ts, src/form.ts',
+    );
+    expect(state.stored.get('branch')).toMatchObject({
+      plan: { paths: ['src/button.ts', 'tests/button.test.ts', 'src/form.ts'] },
+    });
+  });
+
+  test('a fix that grows the change past the growth ratio plans again with what was learned, and the new plan ships', async () => {
+    const state = world();
+    state.replies.bounce = upheld;
+    state.effects.fix = [
+      (fixing) => {
+        fixing.tree = {
+          ...fixing.tree,
+          diffLines: 80,
+          fingerprint: { kind: 'computed', value: 'tree-2' },
+        };
+        fixing.replies.review = four;
+        fixing.replies.bounce = upholding(1);
+      },
+    ];
+    state.effects.plan = [() => undefined, replansClean()];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
+    expect(state.log).toContain('forge:ready');
+    const replanned = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1];
+    expect(replanned).toContain('My fixes grew the change to 80 lines');
+  });
+
+  test('findings that shrink every round keep the loop going past review_passes, with no replan', async () => {
+    const state = world();
+    state.replies.review = four;
+    state.replies.bounce = upholding(4);
+    state.effects.fix = [
+      fixTo('tree-2', upholding(3)),
+      fixTo('tree-3', upholding(2)),
+      fixTo('tree-4', upholding(1)),
+      fixTo('tree-5', upholding(0)),
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(4);
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(1);
+    expect(state.log).toContain('forge:ready');
+  });
+
+  test('a fix that brings the code back to an earlier version plans again, and the new plan ships', async () => {
+    const state = world();
+    state.replies.bounce = upheld;
+    state.effects.fix = [fixTo('tree-1', upheld)];
+    state.effects.plan = [() => undefined, replansClean()];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(1);
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
+    expect(state.log).toContain('forge:ready');
+    const replanned = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1];
+    expect(replanned).toContain('My last fix brought the code back to an earlier version');
+  });
+
+  test('a review that finds the same problems again after a fix plans again', async () => {
+    const state = world();
+    state.replies.bounce = upheld;
+    state.effects.fix = [fixTo('tree-2', upheld)];
+    state.effects.plan = [() => undefined, replansClean()];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(1);
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
+    expect(state.log).toContain('forge:ready');
+  });
+
+  test('a fixer that keeps refusing plans again twice, then ends declined with what is still open, never as a failure', async () => {
+    const state = world();
+    state.replies.bounce = upheld;
+    state.replies.fix = outsidePlan;
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.asked).toEqual([]);
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(3);
+    expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(3);
+    expect(state.log.filter((entry) => entry.startsWith('slot:'))).toEqual([`slot:${base}`]);
+    expect(comments(state).at(-1)).toEqual([
+      `comment:ended:${run}`,
+      'I stopped without a pull request after planning the change again twice, the most a run may. My fixer could not fix every finding: f4 needs src/managed.ts, a file outside the plan.',
+    ]);
+  });
+
+  test("the implementer's spent refusals plan again before the run ends", async () => {
+    const state = world();
+    state.verifyExit = { exitCode: 1, timedOut: false };
+    state.effects.plan = [
+      () => undefined,
+      (planning) => {
+        planning.verifyExit = { exitCode: 0, timedOut: false };
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
+    expect(state.log).toContain('forge:ready');
+    const replanned = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1];
+    expect(replanned).toContain('These checks did not pass: unit (failed).');
   });
 });

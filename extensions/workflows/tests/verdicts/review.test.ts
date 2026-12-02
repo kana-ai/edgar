@@ -63,22 +63,50 @@ describe('nextRound', () => {
     });
   });
 
+  /**
+   * Builds a round whose one upheld finding says something of its own, so no two rounds find the same.
+   * @param number The round number.
+   * @param facts The facts that differ from the defaults.
+   * @returns The round's facts.
+   */
+  function fresh(number: number, facts: Partial<RoundFacts> = {}): RoundFacts {
+    return round(number, { upheld: [{ ...finding, summary: `Problem ${number}.` }], ...facts });
+  }
+
   test('goes on while upheld findings remain, until the rounds review_passes allows', () => {
-    const history = [1, 2].map((number) => round(number));
+    const history = [1, 2].map((number) => fresh(number));
     expect(nextRound(history, reviewLimits, plan)).toEqual({ continue: true });
-    const longer = [1, 2, 3, 4].map((number) => round(number));
+    const longer = [1, 2, 3, 4].map((number) => fresh(number));
     expect(nextRound(longer, { ...reviewLimits, passes: 5 }, plan)).toEqual({ continue: true });
   });
 
-  test('stops for a person when the last allowed round still has upheld findings', () => {
-    const history = [1, 2, 3].map((number) => round(number));
+  test('stops when the last allowed round still has upheld findings that did not shrink', () => {
+    const history = [1, 2, 3].map((number) => fresh(number));
     expect(nextRound(history, reviewLimits, plan)).toEqual({
       continue: false,
       stop: { kind: 'passes', rounds: 3 },
     });
-    expect(nextRound([...history, round(4)], reviewLimits, plan)).toEqual({
+    expect(nextRound([...history, fresh(4)], reviewLimits, plan)).toEqual({
       continue: false,
       stop: { kind: 'passes', rounds: 4 },
+    });
+  });
+
+  test('goes on past the rounds review_passes allows while the upheld findings shrink every round', () => {
+    const findings = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({ ...finding, id: `f${index}` }));
+    const history = [4, 3, 2, 1].map((count, index) =>
+      round(index + 1, { upheld: findings(count) }),
+    );
+    expect(nextRound(history, reviewLimits, plan)).toEqual({ continue: true });
+  });
+
+  test('stops when a round upholds the same findings as the round before, whatever their ids', () => {
+    const renamed = { ...finding, id: 'f9' };
+    const history = [round(1), round(2, { upheld: [renamed] })];
+    expect(nextRound(history, reviewLimits, plan)).toEqual({
+      continue: false,
+      stop: { kind: 'repeated' },
     });
   });
 
@@ -90,26 +118,23 @@ describe('nextRound', () => {
     });
   });
 
-  test('stops on scope when the fixer touched a path outside plan, round 1 and tests', () => {
+  test('a fix that touches a path outside the plan, round 1 and tests is no stop', () => {
     const history = [
-      round(1, { changedPaths: ['src/button.ts', 'src/extra.ts'] }),
-      round(2, {
+      fresh(1, { changedPaths: ['src/button.ts', 'src/extra.ts'] }),
+      fresh(2, {
         changedPaths: ['src/button.ts', 'src/extra.ts', 'tests/button.test.ts', 'src/server.ts'],
       }),
     ];
-    expect(nextRound(history, reviewLimits, plan)).toEqual({
-      continue: false,
-      stop: { kind: 'scope', paths: ['src/server.ts'] },
-    });
+    expect(nextRound(history, reviewLimits, plan)).toEqual({ continue: true });
   });
 
   test('stops on growth above 1.5 times the round 1 lines', () => {
-    const history = [round(1, { diffLines: 40 }), round(2, { diffLines: 61 })];
+    const history = [fresh(1, { diffLines: 40 }), fresh(2, { diffLines: 61 })];
     expect(nextRound(history, reviewLimits, plan)).toEqual({
       continue: false,
       stop: { kind: 'growth', lines: 61, files: 0 },
     });
-    expect(nextRound([round(1), round(2, { diffLines: 60 })], reviewLimits, plan)).toEqual({
+    expect(nextRound([fresh(1), fresh(2, { diffLines: 60 })], reviewLimits, plan)).toEqual({
       continue: true,
     });
   });
@@ -149,7 +174,7 @@ describe('nextRound', () => {
 
   test('a fingerprint that failed to compute never compares equal', () => {
     const failed = { kind: 'failed' } as const;
-    const history = [round(1, { fingerprint: failed }), round(2, { fingerprint: failed })];
+    const history = [fresh(1, { fingerprint: failed }), fresh(2, { fingerprint: failed })];
     expect(nextRound(history, reviewLimits, plan)).toEqual({ continue: true });
   });
 
@@ -182,14 +207,9 @@ describe('isTestFile', () => {
 describe('parkReason', () => {
   test.each([
     [
-      { kind: 'scope', paths: ['src/server.ts'] } as const,
+      { kind: 'repeated' } as const,
       [finding],
-      'My fixes changed files outside the plan (src/server.ts), and one review finding is still open: Submits twice.',
-    ],
-    [
-      { kind: 'scope', paths: ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts'] } as const,
-      [],
-      'My fixes changed files outside the plan (a.ts, b.ts, c.ts and 2 more), and no review finding is left.',
+      'The review found the same problems again after my fix, and one review finding is still open: Submits twice.',
     ],
     [
       { kind: 'growth', lines: 90, files: 3 } as const,
@@ -209,10 +229,10 @@ describe('parkReason', () => {
     [
       { kind: 'passes', rounds: 4 } as const,
       [finding, finding],
-      'I ran 4 review rounds, as many as this workspace allows, and 2 review findings are still open: Submits twice.',
+      'I ran 4 review rounds, as many as this workspace allows while the findings do not shrink, and 2 review findings are still open: Submits twice.',
     ],
   ])(
-    'says what stopped %o, the findings left and the first of them, asking nothing',
+    'says what stopped %o, the findings left and the first of them, for the planner and the card',
     (stop, left, reason) => {
       expect(parkReason(stop, left)).toBe(reason);
     },

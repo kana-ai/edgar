@@ -4,7 +4,8 @@ import { z } from 'zod';
 import { errors } from '../error';
 import { prose } from '../shared/messages';
 
-const repositoryPath = z
+/** A path relative to the repository root, as a plan names it. */
+export const repositoryPath = z
   .string()
   .min(1)
   .max(500)
@@ -12,6 +13,9 @@ const repositoryPath = z
     (path) => path.split('/').every((part) => part !== '..' && part !== '.git' && part !== ''),
     'a path is relative to the repository root, with no empty, .. or .git segment',
   );
+
+/** The most paths a plan names, those the review loop adds included. */
+export const planPathLimit = 200;
 
 /** The kinds of change a plan picks one of. */
 const changeTypes = ['bug-fix', 'improvement', 'security-fix', 'performance-fix'] as const;
@@ -29,7 +33,7 @@ export type PlanPart = z.infer<typeof PlanPart>;
 export const Plan = z.strictObject({
   title: z.string().min(1).max(200),
   type: z.enum(changeTypes),
-  paths: z.array(repositoryPath).min(1).max(200),
+  paths: z.array(repositoryPath).min(1).max(planPathLimit),
   tests: z.array(prose(300)).max(50),
   risk: z.enum(['low', 'medium', 'high']),
   riskReason: prose(500),

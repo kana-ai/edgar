@@ -13,6 +13,7 @@ import {
   Slotted,
   stop,
   Triaged,
+  maxReplans,
   noWork,
 } from '../shared/state';
 import { current, teamOnly } from './guards';
@@ -20,7 +21,7 @@ import { halted } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
 
 /**
- * Makes the run's checkout at the base: the run input's when given, else the default branch's head now; a replanned run keeps the checkout and questions it had.
+ * Makes the run's checkout at the base: the run input's when given, else the default branch's head now; a replanned run keeps the checkout, with the work already in it, and the questions it had.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The planned state.
@@ -77,6 +78,23 @@ export function triagedOf(state: z.infer<typeof Triaged>): z.infer<typeof Triage
   return triagedFields.parse(state);
 }
 
+/**
+ * Sends the plan back to the planner with what the run learned, in the same checkout, so the next plan builds on the work already there; the run plans again at most `maxReplans` times, for every reason together.
+ * @param state A state past the checkout, whose plan goes back.
+ * @param reason What the run learned, which the planner reads.
+ * @returns The triaged state for the planner, or undefined once the run planned again as often as it may.
+ */
+export function replanOf(
+  state: z.infer<typeof Slotted>,
+  reason: string,
+): z.infer<typeof Triaged> | undefined {
+  const count = (state.replan?.count ?? 0) + 1;
+  if (count > maxReplans) return undefined;
+  const { plan, slot, asked, instructions } = state;
+  const replan = { reason, previous: plan.summary, slot, asked, instructions, count };
+  return { ...triagedOf(state), replan };
+}
+
 /** What the implementer answers: the test it added, what of the plan it left undone, a commit message and notes for the pull request, or why the plan is wrong. */
 const ImplementAnswer = z.union([
   Implemented.pick({ test: true }).extend({
@@ -89,7 +107,7 @@ const ImplementAnswer = z.union([
 ]);
 
 /**
- * Reads the test the implementer says it added, keeping its commit message and notes; work it says it left undone is refused with how many parts it listed, so the checks' decision sends it back while the list shrinks and parks on a person when it does not or the attempts run out; a plan it found wrong goes back to planning once with the reason, keeping what triage, the analyst and earlier decisions found, and a second time ends the run with a comment; a reply that does not match goes back to the implementer once.
+ * Reads the test the implementer says it added, keeping its commit message and notes; work it says it left undone is refused with how many parts it listed, so the checks' decision sends it back while the list shrinks and plans again when it does not or the attempts run out; a plan it found wrong goes back to planning with the reason, keeping what triage, the analyst and earlier decisions found, and ends the run with a comment once the run planned again as often as it may; a reply that does not match goes back to the implementer once.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param reply The implementer's reply.
@@ -131,11 +149,8 @@ export async function implemented(
     return ok(new Jump('checked', { ...state, work, refusal, outputs: [] }));
   }
   const reason = named.replan;
-  if (state.replan === null) {
-    const { plan, slot, asked, instructions } = state;
-    const replan = { reason, previous: plan.summary, slot, asked, instructions };
-    return ok(new Jump('plan', { ...triagedOf(state), replan }));
-  }
+  const again = replanOf(state, reason);
+  if (again !== undefined) return ok(new Jump('plan', again));
   const found = problem(errors, 'error_plan_rejected', { reason });
   return ok(await halted(ports, context, state, planRejectedText(reason), found));
 }

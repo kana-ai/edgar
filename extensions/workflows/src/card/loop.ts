@@ -2,13 +2,7 @@ import { err, ok, problem, type CallFailure, type Problem, type Result } from '@
 import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
-import {
-  blockedText,
-  declinedText,
-  fixRefusedText,
-  refusedText,
-  stoppedText,
-} from '../shared/messages';
+import { blockedText, declinedText, refusedText, sentence, stoppedText } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { nextRound, parkReason, reviewLimits } from '../verdicts/review';
 import {
@@ -22,7 +16,8 @@ import {
   type Proved,
   Refused,
 } from '../shared/state';
-import { triagedOf } from './implement';
+import { replanOf } from './implement';
+import { planPathLimit, repositoryPath } from './plan';
 import { halted, moved } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
 import { heard } from './questions';
@@ -34,7 +29,7 @@ export const FixAnswer = z.union([
 ]);
 
 /**
- * Decides after verify: an empty change goes back to the planner once, then ends declined; a check whose program is missing tells the card and ends the run, and checks that fail on the base commit too fail the run as temporary, since no code change can fix either; a verified change goes to review's stage settings, also when no check ran at all, neither the project's nor a CI's, since its pull request then stays a draft that says so; a refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows, which ends the run declined with the refusal on the card and asks nobody.
+ * Decides after verify: an empty change goes back to the planner, and ends declined once the run planned again as often as it may; a check whose program is missing tells the card and ends the run, and checks that fail on the base commit too fail the run as temporary, since no code change can fix either; a verified change goes to review's stage settings, also when no check ran at all, neither the project's nor a CI's, since its pull request then stays a draft that says so; a refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows, which sends the plan back to the planner with the refusal, and ends the run declined with the refusal on the card once the run planned again as often as it may; nobody is asked.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The verified or refused state.
@@ -66,31 +61,45 @@ export async function checked(
   const repeated = last !== undefined && stalled(last, refusal);
   const spent = next.failures.length >= ports.limits.maxAttempts;
   if (!repeated && !spent) return ok(new Jump('implement', next));
-  const text = refusedText(refusal.message, outputs, repeated ? undefined : next.failures.length);
-  return ok(await refusedOut(ports, context, next, text));
+  return ok(await refusedOut(ports, context, next, { refusal, outputs }, repeated));
 }
 
+/** How much of each failed check's output the planner reads when the implementer's refusals ran out, in characters. */
+const replanTail = 1500;
+
 /**
- * Ends the run declined once the implementer's refusals ran out, with the refusal on the card, since another round would only repeat it.
+ * Follows the implementer's refusals once they ran out: the plan goes back to the planner, in the same checkout, with the last refusal and the end of each failed check's output, since another attempt at the same plan would only repeat it; once the run planned again as often as it may, the run ends declined with the refusal on the card.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param state The state with the refusals.
- * @param text The comment that tells the card.
- * @returns The end of the run.
+ * @param last The last refusal, with the end of each failed check's output.
+ * @param repeated Whether the last refusal repeated the one before, rather than the attempts running out.
+ * @returns The jump back to the planner, or the end of the run.
  */
 async function refusedOut(
   ports: CardPorts,
   context: LocalContext,
   state: z.infer<typeof Slotted>,
-  text: string,
-): Promise<Jump<'ended', z.infer<typeof Halt>>> {
-  const reason = state.failures.at(-1)?.message ?? 'the implementer refused the change';
-  const found = problem(errors, 'error_flow_declined', { step: 'implement', reason });
+  last: Pick<z.infer<typeof Refused>, 'refusal' | 'outputs'>,
+  repeated: boolean,
+): Promise<Jump<'plan', z.infer<typeof Triaged>> | Jump<'ended', z.infer<typeof Halt>>> {
+  const { refusal, outputs } = last;
+  const tails = outputs.map(
+    (output) => `The last lines of ${output.check}:\n${output.tail.slice(-replanTail)}`,
+  );
+  const learned = [`My attempts ran out on this refusal: ${refusal.message}`, ...tails];
+  const again = replanOf(state, learned.join('\n\n'));
+  if (again !== undefined) return new Jump('plan', again);
+  const text = refusedText(refusal.message, outputs, repeated ? undefined : state.failures.length);
+  const found = problem(errors, 'error_flow_declined', {
+    step: 'implement',
+    reason: refusal.message,
+  });
   return halted(ports, context, state, text, found);
 }
 
 /**
- * Follows an implementer that changed nothing: the plan goes back to the planner once with the implementer's notes as the reason, as a plan found wrong does; a second empty change ends the run declined with those notes, since the code takes no change.
+ * Follows an implementer that changed nothing: the plan goes back to the planner with the implementer's notes as the reason, as a plan found wrong does; an empty change once the run planned again as often as it may ends the run declined with those notes, since the code takes no change.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param state The state without the refusal.
@@ -102,11 +111,8 @@ async function emptied(
   state: z.infer<typeof Slotted>,
 ): Promise<Jump<'plan', z.infer<typeof Triaged>> | Jump<'ended', z.infer<typeof Halt>>> {
   const reason = state.work.notes ?? errors.error_change_empty.description;
-  if (state.replan === null) {
-    const { plan, slot, asked, instructions } = state;
-    const replan = { reason, previous: plan.summary, slot, asked, instructions };
-    return new Jump('plan', { ...triagedOf(state), replan });
-  }
+  const again = replanOf(state, reason);
+  if (again !== undefined) return new Jump('plan', again);
   const found = problem(errors, 'error_flow_declined', { step: 'implement', reason });
   return halted(ports, context, state, declinedText('plan', reason), found);
 }
@@ -152,11 +158,71 @@ function stalled(
 }
 
 /**
- * Decides after a review round with nextRound: blocking findings go on to the fixer, clean jumps to the evidence, which the verifier's stage follows, and a loop that stops short of clean gets one more round by itself, once a run; the next such stop ends the run declined with the reason on the card, asking nobody, since a person merges every pull request anyway.
+ * Adds the files the change touched beyond the plan to the plan's paths, so later rounds, the verifier and the pull request see the change as it is; a file outside the plan is never a stop, and a protected path still waits for a person before the branch.
+ * @param state The reviewed state.
+ * @returns The state, with the wider plan when the last round touched files beyond it.
+ */
+function widened(state: z.infer<typeof Reviewed>): z.infer<typeof Reviewed> {
+  const { paths } = state.plan;
+  const touched = state.rounds.at(-1)?.changedPaths ?? [];
+  const added = touched.filter(
+    (path) => !paths.includes(path) && repositoryPath.safeParse(path).success,
+  );
+  if (added.length === 0) return state;
+  const wider = [...paths, ...added].slice(0, planPathLimit);
+  return { ...state, plan: { ...state.plan, paths: wider } };
+}
+
+/**
+ * Says what the review loop learned for the planner that plans again: why it stopped, every finding the last round upheld, which the new plan must cover, and the files the work in the checkout already changes.
+ * @param state The reviewed state.
+ * @param reason Why the loop stopped.
+ * @returns What the planner reads as the reason the last plan went wrong.
+ */
+function learnedFrom(state: z.infer<typeof Reviewed>, reason: string): string {
+  const last = state.rounds.at(-1);
+  const upheld = (last?.upheld ?? []).map((finding) => `- ${finding.path}: ${finding.summary}`);
+  const findings =
+    upheld.length === 0
+      ? []
+      : [
+          `The review upheld these findings. The new plan must cover every finding, with every file it needs in paths:\n${upheld.join('\n')}`,
+        ];
+  const work =
+    last === undefined
+      ? []
+      : [
+          `The work so far changes ${last.changedPaths.join(', ') || 'no file'} (${last.diffLines} changed lines), and it stays in the checkout for the next implementer.`,
+        ];
+  return [sentence(reason), ...findings, ...work].join('\n\n');
+}
+
+/**
+ * Follows a review loop that stopped short of clean: the plan goes back to the planner with what the loop learned, in the same checkout, so implement, verify and review run again on top of the work already done; once the run planned again as often as it may, the run ends declined with the reason on the card, asking nobody.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the comment joins.
+ * @param state The reviewed state.
+ * @param reason Why the loop stopped, with the findings left.
+ * @returns The jump back to the planner, or the end of the run.
+ */
+async function stuck(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Reviewed>,
+  reason: string,
+): Promise<Jump<'plan', z.infer<typeof Triaged>> | Jump<'ended', z.infer<typeof Halt>>> {
+  const again = replanOf(state, learnedFrom(state, reason));
+  if (again !== undefined) return new Jump('plan', again);
+  const found = problem(errors, 'error_flow_declined', { step: 'review', reason });
+  return halted(ports, context, state, blockedText(reason), found);
+}
+
+/**
+ * Decides after a review round with nextRound, first adding the files the change touched beyond the plan to its paths: blocking findings go on to the fixer, also past `review_passes` while they shrink every round; clean jumps to the evidence, which the verifier's stage follows; a review that could not read the change gets one more round by itself, and any other stop short of clean, growth, a tree seen before, the same findings again or rounds spent with findings that did not shrink, plans the change again with what the loop learned; nobody is asked.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The reviewed state.
- * @returns The state for the fixer, a jump to the evidence, the extra round or the end.
+ * @returns The jump to the fixer, the evidence, verify, the planner or the end.
  */
 export async function decided(
   ports: CardPorts,
@@ -164,11 +230,13 @@ export async function decided(
   state: z.infer<typeof Reviewed>,
 ): Promise<
   Result<
-    | z.infer<typeof Reviewed>
-    | Jump<
-        'collect' | 'fix' | 'verify' | 'ended',
-        z.infer<typeof Reviewed> | z.infer<typeof Proved> | z.infer<typeof Halt>
-      >,
+    Jump<
+      'collect' | 'fix' | 'verify' | 'plan' | 'ended',
+      | z.infer<typeof Reviewed>
+      | z.infer<typeof Proved>
+      | z.infer<typeof Triaged>
+      | z.infer<typeof Halt>
+    >,
     CallFailure
   >
 > {
@@ -180,13 +248,14 @@ export async function decided(
     passes: ports.limits.reviewPasses,
   };
   const next = nextRound(state.rounds, limits, state.plan.paths);
-  if (next.continue) return ok(state);
-  if (next.stop.kind === 'clean') return ok(new Jump('collect', state));
-  if (state.extraRound !== true && !state.asked.includes('park'))
-    return ok(oneMoreRound({ ...state, extraRound: true }));
-  const reason = parkReason(next.stop, state.rounds.at(-1)?.upheld ?? []);
-  const found = problem(errors, 'error_flow_declined', { step: 'review', reason });
-  return ok(await halted(ports, context, state, blockedText(reason), found));
+  const wider = widened(state);
+  if (next.continue) return ok(new Jump('fix', wider));
+  const { stop } = next;
+  if (stop.kind === 'clean') return ok(new Jump('collect', wider));
+  if (stop.kind === 'unreviewed' && state.extraRound !== true)
+    return ok(oneMoreRound({ ...wider, extraRound: true }));
+  const reason = parkReason(stop, state.rounds.at(-1)?.upheld ?? []);
+  return ok(await stuck(ports, context, wider, reason));
 }
 
 /**
@@ -203,11 +272,11 @@ function oneMoreRound(
 }
 
 /**
- * Reads the fixer's reply: a fixed change goes back to verify, which runs the checks again before the next review; a refusal ends the run with the fixer's reason on the card and asks nobody, since stopping is the only answer Edgar would recommend and a person could add no new fact.
+ * Reads the fixer's reply: a fixed change goes back to verify, which runs the checks again before the next review; a refusal keeps the fixer's edits and sends the plan back to the planner with the refusal, the findings upheld and the files the work changes, so a finding that needs another file or another approach gets a plan that covers it; nobody is asked.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply The fixer's reply.
- * @returns A jump to verify with the proved state, the end of the run, the jump back to the fixer for a reply that does not match, or the failure.
+ * @returns A jump to verify with the proved state, the jump to the planner, the end of the run once the run planned again as often as it may, the jump back to the fixer for a reply that does not match, or the failure.
  */
 export async function fixed(
   ports: CardPorts,
@@ -216,8 +285,11 @@ export async function fixed(
 ): Promise<
   Result<
     Jump<
-      'verify' | 'ended' | 'fix',
-      z.infer<typeof Proved> | z.infer<typeof Reviewed> | z.infer<typeof Halt>
+      'verify' | 'plan' | 'ended' | 'fix',
+      | z.infer<typeof Proved>
+      | z.infer<typeof Reviewed>
+      | z.infer<typeof Triaged>
+      | z.infer<typeof Halt>
     >,
     CallFailure
   >
@@ -228,64 +300,46 @@ export async function fixed(
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: said, state } = read.value;
-  if ('refusal' in said) {
-    const found = problem(errors, 'error_fix_refused', { reason: said.refusal });
-    return ok(await halted(ports, context, state, fixRefusedText(said.refusal), found));
-  }
+  if ('refusal' in said)
+    return ok(
+      await stuck(ports, context, state, `My fixer could not fix every finding: ${said.refusal}`),
+    );
   const { verify: _verify, ...proved } = state;
   return ok(new Jump('verify', proved));
 }
 
 /**
- * Follows the answer to a review loop parked before this release: one more round, or no answer, which the deploy that adopted the run leaves, takes the one more round the loop now takes by itself, so the next stop short of clean ends the run declined; ship goes on to the branch, each with the person's instruction kept; stop tells the card and ends the run.
+ * Follows the answer to a review loop parked before this release: stop tells the card and ends the run; any other answer, or none, which the deploy that adopted the run leaves, goes back into the review loop's own decision with the person's instruction kept, as a loop that stops short of clean now does with no question.
  * shortcut: kept for runs waiting at the upgrade, remove once no unfinished run has one.
  * @param ports The ports.
  * @param context The step's context.
  * @param answer The person's answer, or null.
- * @returns The state for the branch, a jump to the fixer, to verify or to the end, or the failure.
+ * @returns The jump the review loop's decision takes, the end of the run, or the failure.
  */
 export async function answered(
   ports: CardPorts,
   context: LocalContext,
   answer: z.infer<typeof ParkAnswer> | null,
-): Promise<
-  Result<
-    | z.infer<typeof Reviewed>
-    | Jump<
-        'fix' | 'verify' | 'ended',
-        z.infer<typeof Reviewed> | z.infer<typeof Proved> | z.infer<typeof Halt>
-      >,
-    CallFailure
-  >
-> {
+): ReturnType<typeof decided> {
   const state = await carried(ports, context, 'park', Reviewed);
   if (!state.ok) return state;
-  const choice = answer?.answer ?? 'one_more_round';
-  if (choice !== 'stop') await moved(ports, context, state.value, 'working');
-  switch (choice) {
-    case 'one_more_round':
-      return ok(oneMoreRound({ ...heard(state.value, answer?.text), extraRound: true }));
-    case 'ship':
-      return ok(heard(state.value, answer?.text));
-    case 'stop': {
-      const found = problem(errors, 'error_flow_stopped', {
-        step: 'the question after the review',
-      });
-      return ok(await halted(ports, context, state.value, stoppedText, found));
-    }
-    default:
-      choice satisfies never;
-      throw new Error('unreachable');
+  if (answer?.answer === 'stop') {
+    const found = problem(errors, 'error_flow_stopped', {
+      step: 'the question after the review',
+    });
+    return ok(await halted(ports, context, state.value, stoppedText, found));
   }
+  await moved(ports, context, state.value, 'working');
+  return decided(ports, context, heard(state.value, answer?.text));
 }
 
 /**
- * Follows the answer to an implementer parked before this release: no answer, which the deploy that adopted the run leaves, ends the run declined when the last verify was a refusal, as spent refusals now do with no question, and otherwise, when no check ran, goes on to review as such a change now does, so its pull request stays a draft; one more round goes back to the implementer with the person's instruction kept, stop tells the card and ends the run. Which park it was is read from the last verify, never from the refusals, which an earlier park leaves behind.
+ * Follows the answer to an implementer parked before this release: no answer, which the deploy that adopted the run leaves, follows spent refusals as they now go with no question, back to the planner and declined once the run planned again as often as it may, when the last verify was a refusal, and otherwise, when no check ran, goes on to review as such a change now does, so its pull request stays a draft; one more round goes back to the implementer with the person's instruction kept, stop tells the card and ends the run. Which park it was is read from the last verify, never from the refusals, which an earlier park leaves behind.
  * shortcut: kept for runs waiting at the upgrade, remove once no unfinished run has one.
  * @param ports The ports.
  * @param context The step's context.
  * @param answer The person's answer, or null.
- * @returns A jump to the implementer, to review or to the end, or the failure.
+ * @returns A jump to the implementer, to review, to the planner or to the end, or the failure.
  */
 export async function unblocked(
   ports: CardPorts,
@@ -294,8 +348,11 @@ export async function unblocked(
 ): Promise<
   Result<
     Jump<
-      'implement' | 'stage-review' | 'ended',
-      z.infer<typeof Slotted> | z.infer<typeof Reviewable> | z.infer<typeof Halt>
+      'implement' | 'stage-review' | 'plan' | 'ended',
+      | z.infer<typeof Slotted>
+      | z.infer<typeof Reviewable>
+      | z.infer<typeof Triaged>
+      | z.infer<typeof Halt>
     >,
     CallFailure
   >
@@ -306,16 +363,9 @@ export async function unblocked(
     const verified = await carried(ports, context, 'checked', z.union([Refused, Reviewable]));
     if (!verified.ok) return verified;
     if (!('refusal' in verified.value)) return ok(new Jump('stage-review', verified.value));
-    const { failures } = state.value;
-    const before = failures.at(-2);
+    const before = state.value.failures.at(-2);
     const repeated = before !== undefined && stalled(before, verified.value.refusal);
-    const { message } = verified.value.refusal;
-    const text = refusedText(
-      message,
-      verified.value.outputs,
-      repeated ? undefined : failures.length,
-    );
-    return ok(await refusedOut(ports, context, state.value, text));
+    return ok(await refusedOut(ports, context, state.value, verified.value, repeated));
   }
   if (answer.answer !== 'stop') {
     await moved(ports, context, state.value, 'working');

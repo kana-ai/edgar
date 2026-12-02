@@ -179,7 +179,7 @@ function changeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * Implement with its proof on base and verify; a refusal goes back to the implementer until it repeats or the attempts run out, which ends the run declined; the park after it is kept for runs waiting there at the upgrade.
+ * Implement with its proof on base and verify; a refusal goes back to the implementer until it repeats or the attempts run out, which sends the plan back to the planner, and ends the run declined once the run planned again as often as it may; the park after it is kept for runs waiting there at the upgrade.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -219,9 +219,9 @@ function implementSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       name: 'unblocked',
       stage: 4,
       kind: 'local',
-      jumps: ['implement', 'stage-review', 'ended'],
+      jumps: ['implement', 'stage-review', 'plan', 'ended'],
       input: cardAnswers.blocked.nullable(),
-      output: z.union([Slotted, Reviewable, Halt]),
+      output: z.union([Slotted, Reviewable, Triaged, Halt]),
       run: (context, answer) => unblocked(ports, context, answer),
     }),
   ];
@@ -371,7 +371,7 @@ export function roundSteps(
 }
 
 /**
- * One review round: reviewer, bouncer, the round's facts and the decision after them.
+ * One review round: reviewer, bouncer, the round's facts and the decision after them, which goes on to the fixer, the evidence or, for a loop stuck short of clean, back to the planner.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -383,16 +383,16 @@ function reviewSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 5,
       kind: 'local',
       show: true,
-      jumps: ['collect', 'fix', 'verify', 'ended'],
+      jumps: ['collect', 'fix', 'verify', 'plan', 'ended'],
       input: Reviewed,
-      output: z.union([Reviewed, Proved, Halt]),
+      output: z.union([Reviewed, Proved, Triaged, Halt]),
       run: (context, state) => decided(ports, context, state),
     }),
   ];
 }
 
 /**
- * The fixer, which jumps back to verify and so to the next review, and the park a stuck loop waited on before this release, kept for runs waiting there at the upgrade.
+ * The fixer, which jumps back to verify and so to the next review, or for a refusal back to the planner, and the park a stuck loop waited on before this release, kept for runs waiting there at the upgrade.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -404,9 +404,9 @@ function fixSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 5,
       kind: 'local',
       show: true,
-      jumps: ['verify', 'ended', 'fix'],
+      jumps: ['verify', 'plan', 'ended', 'fix'],
       input: Reply,
-      output: z.union([Proved, Reviewed, Halt]),
+      output: z.union([Proved, Reviewed, Triaged, Halt]),
       run: (context, reply) => fixed(ports, context, reply),
     }),
     closingWait('park', 5, Reviewed, cardAnswers.park),
@@ -415,9 +415,9 @@ function fixSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 5,
       kind: 'local',
       show: true,
-      jumps: ['fix', 'verify', 'ended'],
+      jumps: ['collect', 'fix', 'verify', 'plan', 'ended'],
       input: cardAnswers.park.nullable(),
-      output: z.union([Reviewed, Proved, Halt]),
+      output: z.union([Reviewed, Proved, Triaged, Halt]),
       run: (context, answer) => answered(ports, context, answer),
     }),
   ];
@@ -470,7 +470,7 @@ function vetSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The card.to-pr workflow: from a card to a pull request a person merges, ready, or a draft that says why when the verifier held the change or no check ran on it, caught up with its base when it conflicts. Every outside effect comes through the ports; the forge, and so the push credentials, is called only from remote steps on the host, never from an agent. The implementer and review loops end declined when stuck or when their limit (`max_attempts`, `review_passes` and one more round) is spent; the CI repair parks on a person past `max_repairs`. Every run ends at the last step, after the card was told how it ended.
+ * The card.to-pr workflow: from a card to a pull request a person merges, ready, or a draft that says why when the verifier held the change or no check ran on it, caught up with its base when it conflicts. Every outside effect comes through the ports; the forge, and so the push credentials, is called only from remote steps on the host, never from an agent. An implementer or review loop that gets stuck, a fixer that refuses and a change that grows past the knobs send the plan back to the planner in the same checkout, at most `maxReplans` times a run, and the run ends declined only once those are spent; the CI repair parks on a person past `max_repairs`. Every run ends at the last step, after the card was told how it ended.
  * @param ports Every outside effect.
  * @returns The checked workflow, or the first problem with its definition.
  */

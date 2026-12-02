@@ -188,7 +188,7 @@ async function carryOn(state: World, stored: ReadonlyMap<string, unknown>, at: s
 }
 
 describe('a deploy of the stage settings', () => {
-  test('adopts a card run waiting on CI, waiting on a person after the review, or mid-implement, closes the question after the review at once, and each carries on past the gates ahead of it', async () => {
+  test('adopts a card run waiting on CI, waiting on a person after the review, or mid-implement, closes the question after the review at once, and each carries on past the gates ahead of it, the parked review loop by planning again', async () => {
     const happy = world();
     const whole = await drive(flow(happy), happy, team);
     const looped = world();
@@ -196,11 +196,11 @@ describe('a deploy of the stage settings', () => {
     const declined = await drive(flow(looped), looped, team);
     const stuck = declined.reached.indexOf('decided', declined.reached.indexOf('decided') + 1);
     const parked = { reached: [...declined.reached.slice(0, stuck + 1), 'park'] };
-    const { extraRound: _extraRound, ...round } = z
-      .object({ extraRound: z.unknown() })
-      .loose()
-      .parse(looped.stored.get('decided'));
-    const stored = new Map([...looped.stored, ['park', { ...round, asked: ['park'] }]]);
+    const round = z.object({}).loose().parse(looped.stored.get('decided'));
+    const stored = new Map([
+      ...looped.stored,
+      ['park', { ...round, replan: null, asked: ['park'] }],
+    ]);
     const points = {
       ci: { at: 'ci-1', run: { status: 'waiting', waitingOn: 'time' }, step: 'waiting' },
       park: { at: 'park', run: { status: 'waiting', waitingOn: 'person' }, step: 'waiting' },
@@ -284,7 +284,12 @@ describe('a deploy of the stage settings', () => {
       [undefined, undefined],
     ]);
     expect(after.ci.reached.filter(gate)).toEqual([]);
-    expect(after.park.reached.filter(gate)).toEqual(['stage-review', 'stage-bounce', 'stage-vet']);
+    expect(after.park.reached.filter(gate)).toEqual([
+      'stage-implement',
+      'stage-review',
+      'stage-bounce',
+      'stage-vet',
+    ]);
     expect(after.park.reached.at(-1)).toBe('ended');
     expect(after.implement.reached.filter(gate)).toEqual([
       'stage-review',

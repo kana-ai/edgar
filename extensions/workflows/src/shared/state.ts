@@ -203,13 +203,17 @@ const asked = z.array(
 /** The instructions people gave with their answers, oldest first, for every later round; a state stored before they existed reads as none. */
 const instructions = z.array(z.string()).default([]);
 
-/** Why the implementer sent the plan back, the plan it found wrong, and the checkout and questions the next attempt keeps. */
+/** The most times a run plans its change again, for every reason together: a plan the implementer found wrong, an empty change, spent refusals and a review loop that stopped short of clean. */
+export const maxReplans = 2;
+
+/** Why the plan went back to the planner and what was learned, the plan it found wrong, the checkout and questions the next attempt keeps, the work already in that checkout included, and how many times the run planned again so far; a replan stored before the count was kept is the first. */
 const Replan = z.strictObject({
   reason: z.string().min(1),
   previous: z.string(),
   slot: slotFacts,
   asked,
   instructions,
+  count: z.int().min(1).max(maxReplans).default(1),
 });
 
 /** What the analyst found before the plan: why the problem happens, where in the code, and what shows it. */
@@ -236,7 +240,7 @@ const Decision = z.strictObject({
   by: z.literal('edgar').exactOptional(),
 });
 
-/** After triage decided to work; `replan` is set when the implementer sent the plan back, which happens once; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage; `decisions` are what was decided when the planner asked, oldest first, absent before the first; `typedValueRefused` is set once a question was sent back for offering an option that needs a person to type a value; `askLimitReached` once a question was sent back because people had already answered as many as a run may ask; `moveRefused` says why Edgar could not move the card where the planner said, once it sent the planner back for it. */
+/** After triage decided to work; `replan` is set once the plan went back to the planner, at most `maxReplans` times a run; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage; `decisions` are what was decided when the planner asked, oldest first, absent before the first; `typedValueRefused` is set once a question was sent back for offering an option that needs a person to type a value; `askLimitReached` once a question was sent back because people had already answered as many as a run may ask; `moveRefused` says why Edgar could not move the card where the planner said, once it sent the planner back for it. */
 export const Triaged = Seen.extend({
   reason: z.string(),
   replan: Replan.nullable(),
@@ -346,7 +350,7 @@ export const PullContext = z.strictObject({
 /** What a review of a person's pull request reads besides its diff. */
 export type PullContext = z.infer<typeof PullContext>;
 
-/** After the run's checkout was made at its base commit, with the loops' history: the implementer's refusals and the review rounds, and what its last reply said for the commit and the pull request; `context` is what pr.review read of the pull request, which card.to-pr has none of; `basePassed` names the checks that passed on the base commit, which verify does not run there again in the run; `extraRound` is set once the review loop stopped short of clean and Edgar gave the fixer its one more round by itself, so the next such stop ends the run declined. */
+/** After the run's checkout was made at its base commit, with the loops' history: the implementer's refusals and the review rounds, and what its last reply said for the commit and the pull request; `context` is what pr.review read of the pull request, which card.to-pr has none of; `basePassed` names the checks that passed on the base commit, which verify does not run there again in the run; `extraRound` is set once a review that could not read the change got its one more round, so the next such review plans the change again. */
 export const Slotted = Planned.extend({
   slot: slotFacts,
   failures: z.array(Failure),

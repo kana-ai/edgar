@@ -50,8 +50,21 @@ function growing(): World {
       diffLines: 25,
       fingerprint: { kind: 'computed', value: `tree-${round}` },
     };
+    next.replies.review = JSON.stringify({
+      findings: [{ id: 'f1', path: 'src/button.ts', summary: `Problem ${round}.` }],
+    });
   });
   return state;
+}
+
+/**
+ * Counts the review rounds a run took before its review loop first sent the plan back to the planner.
+ * @param reached The steps the run reached.
+ * @returns The reviews before the first replan.
+ */
+function reviewsBeforeReplan(reached: readonly string[]): number {
+  const replan = reached.indexOf('plan', reached.indexOf('review'));
+  return reached.slice(0, replan).filter((step) => step === 'review').length;
 }
 
 describe('knobProblems', () => {
@@ -107,7 +120,7 @@ describe('knobsOf', () => {
 });
 
 describe('knobs in a run', () => {
-  test('a growth knob the run kept stops the review loop sooner, and a file changed during the run does not move it', async () => {
+  test('a growth knob the run kept sends the plan back sooner, and a file changed during the run does not move it', async () => {
     const state = growing();
     state.project = { ...state.project, knobs: { growthRatio: 1.2, extraFiles: 2 } };
     state.effects.triage = [
@@ -116,14 +129,12 @@ describe('knobs in a run', () => {
       },
     ];
     const driven = await drive(flow(state), state, team);
-    expect(driven.cancelled?.code).toBe('error_flow_declined');
-    expect(driven.reached.filter((step) => step === 'review')).toHaveLength(3);
+    expect(reviewsBeforeReplan(driven.reached)).toBe(2);
   });
 
   test("the workflow's own growth limit lets the same change run every review round", async () => {
     const state = growing();
     const driven = await drive(flow(state), state, team);
-    expect(driven.cancelled?.code).toBe('error_flow_declined');
-    expect(driven.reached.filter((step) => step === 'review')).toHaveLength(4);
+    expect(reviewsBeforeReplan(driven.reached)).toBe(3);
   });
 });
