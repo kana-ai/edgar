@@ -1,0 +1,3 @@
+### Fixed
+
+- `pr.review` no longer gives up a fix when someone else pushes to the pull request's branch before or during it. It used to say "The branch moved since my review; ask me again to review the new head" and push nothing, even hours after the author answered `Apply all`. It now catches up, at most 3 times: it checks out the new head with the base branch merged in, runs the checks there, fixes the same findings on it and pushes. The newer commits are not reviewed, and the review's last words name the commit it read and say so. A pull request that was closed or merged, conflicts with its base or may no longer be checked out gets nothing pushed, with the reason. See [the pr.review workflow](docs/concepts/workflows.md#the-prreview-workflow).

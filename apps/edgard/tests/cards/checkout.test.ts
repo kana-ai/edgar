@@ -245,6 +245,22 @@ describe('the merge port', () => {
     expect(calls.some((args) => args.includes('diff') && args.includes(moved))).toBe(true);
   });
 
+  test('readies the checkout once, after the merge, so its tools and setup are those of the merged tree', async () => {
+    const { git, calls } = mergeGit(ok(''), '');
+    const readied: boolean[] = [];
+    const prepare = async (): Promise<boolean> => {
+      readied.push(calls.some((args) => args.includes('merge')));
+      return true;
+    };
+    await mergeOf(contextWith({ git, prepare }))(
+      step,
+      'octo/web',
+      { head: base, base: moved },
+      signal,
+    );
+    expect(readied).toEqual([true]);
+  });
+
   test('lists the paths git could not merge, and puts the index back at the head', async () => {
     const { git, calls } = mergeGit(stopped, 'src/a.ts\0docs/read me.md\0');
     const port = mergeOf(contextWith({ git }));

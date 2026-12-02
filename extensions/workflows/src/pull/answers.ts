@@ -9,7 +9,7 @@ import { briefOf, cutAtWord, plain, prose } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { carried, reread, type Reply } from '../shared/reply';
 import { ApplyAnswer, ApplyOption, type Halt, upheldLimit } from '../shared/state';
-import { exchangeLimit, Posted } from './state';
+import { catchUpLimit, exchangeLimit, Posted } from './state';
 import { idsIn, plainAnswer, type PlainAnswer } from './words';
 
 /** The answers the question after a review offers as buttons; applying some findings is written as `Apply F1 F3`, since a button carries no finding ids. */
@@ -37,17 +37,18 @@ const applyComment = [
   '',
   "Or reply `fix it` or `skip` under a finding's note to apply or leave only that one.",
   '',
-  'Ask me anything about a finding in a reply, and I will answer here. Only the author of this pull request can approve changes.',
+  'Ask me anything about a finding in a reply, and I will answer here. Only the author of this pull request or a workspace Admin can approve changes.',
   '',
-  'If you commit a suggestion yourself with its "Commit suggestion" button, the branch moves, and this review applies nothing more.',
+  'If you commit a suggestion yourself with its "Commit suggestion" button, the branch moves: what you choose after it goes on top of the new commit, which this review does not read.',
 ].join('\n');
 
 /** The question's comment each later time, after an answer or a reply. */
 const againComment =
   'When you are ready, reply `Apply all`, `Apply` and the finding ids, or `Skip`.';
 
-/** What the run says to an approval from someone other than the pull request's author. */
-export const authorOnlyText = 'Only the author of this pull request can approve these changes.';
+/** What the run says to an approval from someone other than the pull request's author or a workspace Admin. */
+export const authorOnlyText =
+  'Only the author of this pull request or a workspace Admin can approve these changes.';
 
 /** What the run says to an approval from the web app or chat whose person's grant links no forge account, so it cannot be matched to the author. */
 export const unlinkedText =
@@ -78,7 +79,7 @@ const narrowing = new Set(['but', 'except', 'not', 'without']);
 /** What the run says when the discussion reached its limit. */
 const cappedText = `We have gone back and forth ${exchangeLimit} times, so I am stopping here and pushing nothing. Ask me for a new review when you are ready.`;
 
-/** What the run says when the branch moved between the review and the fix, or during the fix. */
+/** What the run says when the branch moved again after the run caught up with it as often as it may. */
 export const movedText = 'The branch moved since my review; ask me again to review the new head.';
 
 /** What the run says when a review ends: a later answer reaches no run, so how to go on. */
@@ -195,6 +196,53 @@ async function headMoved(
   if (!forge.ok) return forge;
   const pull = await forge.value.pull(state.project.repository, state.pull.number, signal);
   return pull.ok ? ok(pull.value.headSha !== (state.review.pushed ?? state.pull.head)) : pull;
+}
+
+/**
+ * Tells whether the run catches up with a branch someone else pushed to: it moved, and the run has not caught up as often as it may.
+ * @param review The review.
+ * @returns True when it catches up rather than gives up.
+ */
+export function catchesUp(review: Posted['review']): boolean {
+  return review.moved === true && (review.catchUps ?? 0) < catchUpLimit;
+}
+
+/**
+ * Names the commit a review read and says the newer ones were not, once the run caught up with them.
+ * @param state The posted state.
+ * @returns The sentence, none when the run never caught up.
+ */
+export function unreadText(state: Posted): readonly string[] {
+  const { reviewed } = state.review;
+  if (reviewed === undefined) return [];
+  return [
+    `I reviewed ${reviewed.slice(0, 7)} and did not review the newer commits up to ${state.pull.head.slice(0, 7)}.`,
+  ];
+}
+
+/**
+ * Gives up the fix because of where the branch is: a review not posted yet goes on to be posted saying why, and otherwise the pull request is told why and the run ends declined.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the comment joins.
+ * @param state The posted state.
+ * @param why The step it stopped at, the reason the run ends with, and the sentence a person reads.
+ * @returns The jump to the post, or the jump that ends the run.
+ */
+export async function givenUp(
+  ports: CardPorts,
+  context: LocalContext,
+  state: Posted,
+  why: { readonly step: string; readonly reason: string; readonly text: string },
+): Promise<Jump<'threaded' | 'ended', Posted | z.infer<typeof Halt>>> {
+  const { moved: _moved, ...review } = state.review;
+  if (review.id === undefined)
+    return new Jump('threaded', {
+      ...state,
+      review: { ...review, stopped: why.text.slice(0, 1000) },
+    });
+  const found = problem(errors, 'error_flow_declined', { step: why.step, reason: why.reason });
+  const text = [why.text, ...unreadText(state)].join(' ');
+  return halted(ports, context, state, text, found, 'source');
 }
 
 /**
@@ -445,7 +493,7 @@ async function asked(
 }
 
 /**
- * Follows the author's choice, or the review's own plan to fix: a Skip goes to the reply, findings an earlier round applied are told so and the question is asked again, counted as an exchange, and the rest go to the fix unless the branch moved, which posts a review not posted yet saying so, and otherwise ends the run declined.
+ * Follows the author's choice, or the review's own plan to fix: a Skip goes to the reply, findings an earlier round applied are told so and the question is asked again, counted as an exchange, and the rest go to the fix, after the run caught up with a branch that moved; one that moved more often than the run catches up is given up.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param state The posted state.
@@ -457,7 +505,10 @@ async function followed(
   context: LocalContext,
   state: Posted,
   chosen: readonly string[],
-): Promise<Posted | Jump<'replied' | 'fix' | 'ended' | 'threaded', Posted | z.infer<typeof Halt>>> {
+): Promise<
+  | Posted
+  | Jump<'replied' | 'catch-up' | 'fix' | 'ended' | 'threaded', Posted | z.infer<typeof Halt>>
+> {
   if (chosen.length === 0) return new Jump('replied', state);
   const done = state.review.done ?? [];
   const fresh = chosen.filter((id) => !done.some((each) => each.id === id));
@@ -472,15 +523,11 @@ async function followed(
     );
     return asked(ports, context, { ...counted, review }, again);
   }
-  if (state.review.moved !== true)
-    return new Jump('fix', { ...state, review: { ...state.review, chosen: fresh } });
-  if (state.review.id === undefined) {
-    const { moved: _moved, ...review } = state.review;
-    return new Jump('threaded', { ...state, review: { ...review, stopped: movedText } });
-  }
+  const next = { ...state, review: { ...state.review, chosen: fresh } };
+  if (state.review.moved !== true) return new Jump('fix', next);
+  if (catchesUp(state.review)) return new Jump('catch-up', next);
   const reason = 'the branch moved since the review';
-  const found = problem(errors, 'error_flow_declined', { step: 'apply', reason });
-  return halted(ports, context, state, movedText, found, 'source');
+  return givenUp(ports, context, next, { step: 'apply', reason, text: movedText });
 }
 
 /**
@@ -496,7 +543,8 @@ export async function offered(
   state: Posted,
 ): Promise<
   Result<
-    Posted | Jump<'replied' | 'fix' | 'ended' | 'threaded', Posted | z.infer<typeof Halt>>,
+    | Posted
+    | Jump<'replied' | 'catch-up' | 'fix' | 'ended' | 'threaded', Posted | z.infer<typeof Halt>>,
     CallFailure
   >
 > {
