@@ -345,17 +345,6 @@ export function settledText(reason: string): string {
 }
 
 /**
- * The question the planner asks a person before it plans, in its own words, cut to fit, then where to answer.
- * @param question The planner's question.
- * @returns The question, with where to answer, and its brief: the planner's own question when it fits.
- */
-export function decisionQuestion(question: string): Asking {
-  const fallback =
-    'I need a person to decide before I plan this change; which option should I take?';
-  return { prompt: `${clip(question, 1600)} ${answerWhere}`, brief: ownBrief(question, fallback) };
-}
-
-/**
  * The comment a card gets when it asked only for a review of a pull request, and Edgar asked for that review on it.
  * @param link The pull request's link.
  * @returns The comment.
@@ -483,6 +472,16 @@ export function questionComment(prompt: string, options: readonly QuestionOption
   ].join('\n');
 }
 
+/**
+ * The comment that says what Edgar decided where it once asked a person, and why, with markup and mentions made plain, since a reason can quote an agent or a scanner, so the card shows the choice and nobody is asked.
+ * @param label The option Edgar took, in words.
+ * @param because Why, in one sentence.
+ * @returns The comment.
+ */
+export function decidedComment(label: string, because: string): string {
+  return `I decided: ${plain(label)}. ${sentence(clip(plain(because), 600))}`;
+}
+
 /** The card a notice is about: its tracker id, web address and title. */
 export type NoticeItem = Pick<RunInput['item'], 'upstreamId' | 'key' | 'url' | 'title'>;
 
@@ -558,20 +557,6 @@ export const approvalQuestion: Asking = {
     'My change is ready, and this project asks a person to approve before I open a pull request',
   ),
 };
-
-/**
- * The question the reviser asks when two readings of a comment would ship different code.
- * @param question The reviser's question.
- * @returns The question, with where to answer, and its brief.
- */
-export function reviseQuestion(question: string): Asking {
-  const fallback =
-    'A review comment can be read two ways that would ship different code; which one do you mean?';
-  return {
-    prompt: `${sentence(clip(question, 240)).replace(/[.!]$/, '?')} ${answerWhere}`,
-    brief: ownBrief(question, fallback),
-  };
-}
 
 /** What the reviser said it did with a comment, as the thread reply lists it. */
 export interface RevisedSaid {
@@ -716,7 +701,7 @@ function behalfOf(input: RunInput): NoticePerson | undefined {
  */
 export function declinedNotice(input: RunInput, reason: string, ask?: string): QueuedNotice {
   const brief = briefOf(
-    'Can a person take it from here?',
+    'A person needs to take it from here.',
     ...(ask === undefined ? [] : [ask]),
     `This needs a person, not a code change: ${reason}`,
     reason.split(/(?<=[.!?])\s+(?=[A-Z])/).at(-1) ?? reason,
@@ -742,30 +727,13 @@ export function closeQuestion(reason: string, note: string): Asking {
   };
 }
 
-/** The choice a question asks when triage says only a person can resolve the card. */
-const personChoice = 'Should I work on it after all, or stop?';
-
-/**
- * The question triage asks when only a person can resolve the card: why, the one act it names when it named one, and the choice once that is done or not needed.
- * @param reason Triage's reason.
- * @param act What the person must do, in one sentence, when triage said it.
- * @returns The question, with where to answer, and its brief.
- */
-export function personQuestion(reason: string, act: string | undefined): Asking {
-  const asked = act === undefined ? '' : ` What a person must do: ${sentence(plain(act))}`;
-  return {
-    prompt: `${sentence(plain(reason))}${asked} ${personChoice} ${answerWhere}`,
-    brief: briefOf(personChoice, ...(act === undefined ? [] : [act]), reason),
-  };
-}
-
 /**
  * The comment a card gets when a person chose to close its finding in the scanner.
  * @param note The note the scanner keeps.
  * @returns The comment.
  */
 export function silencedText(note: string): string {
-  return `As a person decided, I asked the scanner to close this finding, with this note: "${plain(note)}". If the scanner refuses, the finding stays open and this run's page says why.`;
+  return `I asked the scanner to close this finding, with this note: "${plain(note)}". If the scanner refuses, the finding stays open and this run's page says why.`;
 }
 
 /**
@@ -824,7 +792,7 @@ export function ciFailingQuestion(check: string, fixes: number, refusal?: string
  * @returns The comment.
  */
 export function ciStoppedAskedText(link: string): string {
-  return `Stopped as asked. My pull request ${link} stays a draft.`;
+  return `Stopped. My pull request ${link} stays a draft.`;
 }
 
 /**
@@ -851,5 +819,5 @@ export function catchUpQuestion(link: string, branch: string, reason: string): A
  * @returns The comment.
  */
 export function catchUpStoppedText(link: string): string {
-  return `Stopped as asked. My pull request ${link} stays open, and still conflicts with its base.`;
+  return `Stopped. My pull request ${link} stays open, and still conflicts with its base.`;
 }

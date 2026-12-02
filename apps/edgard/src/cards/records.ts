@@ -37,6 +37,7 @@ import {
   filedCard,
   owe,
   PullWatch,
+  sendSignal,
   trackerCard,
   type CardStage,
   type LocalContext,
@@ -536,6 +537,30 @@ export function askOf(): CardPorts['ask'] {
         recommendation: question.recommendation ?? null,
       })
       .execute();
+  };
+}
+
+/**
+ * Builds the port that answers the run's next person wait with Edgar's own decision: the wait's signal, kept once per question in the step's own transaction, which the wait takes the moment it starts, as it takes a person's answer.
+ * @returns The port.
+ */
+export function decideOf(): CardPorts['decide'] {
+  return async (context, decided) => {
+    const run = await context.transaction
+      .selectFrom('runs')
+      .select('release')
+      .where('id', '=', context.runId)
+      .executeTakeFirstOrThrow();
+    const sent = await sendSignal(context.transaction, {
+      runId: context.runId,
+      name: decided.waitStep,
+      dedupeKey: `edgar:${decided.waitStep}:${decided.count}`,
+      payload: { answer: decided.optionId },
+      sender: { kind: 'engine', id: 'decide' },
+      release: run.release,
+    });
+    if (!sent.ok)
+      throw new Error('the decision could not be kept on its own run', { cause: sent.error });
   };
 }
 

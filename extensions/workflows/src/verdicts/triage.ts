@@ -75,7 +75,7 @@ export function factName(fact: FactRef): string {
 }
 
 /**
- * Parses a model's triage answer; a fact that matches no kind is left out and counted, and a malformed answer, such as an unknown decision, is "person", so a person decides rather than Edgar changing code on a reading it could not check, with its issue paths recorded and named in the reason.
+ * Parses a model's triage answer; a fact that matches no kind is left out and counted, and a malformed answer, such as an unknown decision, is "work", so the planner reads the card itself and plans or declines, and nobody is asked, with its issue paths recorded and named in the reason.
  * @param value The answer, already decoded from JSON.
  * @returns The decision, reason, the facts that could be read and how many could not, plus the issues when the answer was malformed.
  */
@@ -103,9 +103,8 @@ export function parseTriage(value: unknown): TriageVerdict {
   }));
   const where = [...new Set(issues.map((issue) => issue.path))].join(', ');
   return {
-    decision: 'person',
-    reason: `The triage answer could not be read (${where}), so a person should decide whether Edgar works on the card.`,
-    ask: 'My triage answer could not be read, so please decide whether I work on this card',
+    decision: 'work',
+    reason: `The triage answer could not be read (${where}), so Edgar plans the card and the plan decides whether it needs a change.`,
     facts: [],
     unreadable: 0,
     issues,

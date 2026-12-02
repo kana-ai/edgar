@@ -21,9 +21,6 @@ const team = {
   },
 };
 
-/** Where every question tells a person to answer. */
-const answerWhere = 'Answer wherever I asked this; I use the first answer.';
-
 /** The planner's question, as a dependency bump that needs a person's call asks it. */
 const asked = JSON.stringify({
   ask: 'The fixed tar is a rewrite that the build tools cannot use yet. Which should I do? I recommend waiting for a fixed tar 7.',
@@ -84,61 +81,54 @@ function asking(after: string): World {
   return state;
 }
 
-describe('the planner asks a person', () => {
-  test('a planner that needs a decision asks it with its options and waits on a person', async () => {
-    const state = asking('');
-    const driven = await drive(flow(state), state, team);
-    expect(driven.failure).toBeUndefined();
-    expect(driven.cancelled).toBeUndefined();
-    expect(driven.waiting).toBe('plan-ask');
-    expect(state.asked).toEqual([
-      {
-        waitStep: 'plan-ask',
-        prompt: `The fixed tar is a rewrite that the build tools cannot use yet. Which should I do? I recommend waiting for a fixed tar 7. ${answerWhere}`,
-        options: [
-          { optionId: 'wait-for-a-fix', label: 'Wait for a fixed tar 7' },
-          { optionId: 'dismiss', label: 'Dismiss the alert as not reachable' },
-          { optionId: 'force', label: 'Force tar 8 everywhere' },
-        ],
-      },
-    ]);
-    expect(state.notified.map((entry) => [entry.key, entry.notice.kind])).toEqual([
-      ['question:plan-ask', 'question'],
-    ]);
-    expect(state.owed.map((write) => write.slot)).toContain(`comment:question:${run}:plan-ask:1`);
-    const plan = state.prompts.find((prompt) => prompt.includes('Plan the change.'));
-    expect(plan).toContain('{"ask": string, "options"');
-  });
+/**
+ * The state a run stored at the planner's question before Edgar stopped asking, as a legacy run still waits there.
+ * @param options The options the stored question offered.
+ * @returns The stored state the wait carries.
+ */
+function waitingAt(
+  options: readonly { optionId: string; label: string; needs?: string }[],
+): Record<string, unknown> {
+  return {
+    input: team,
+    project: world().project,
+    reason: 'tar before 7.5.3 lets an archive write outside its folder.',
+    replan: null,
+    question: {
+      text: 'The fixed tar is a rewrite that the build tools cannot use yet. Which should I do? I recommend waiting for a fixed tar 7.',
+      options,
+    },
+  };
+}
 
-  test('an answer that picks an option goes back to the planner with it, and the run builds the plan', async () => {
-    const state = asking(world().replies.plan ?? '');
-    state.answers.push({
-      answer: 'wait-for-a-fix',
-      text: 'Pin tar 7.4 in the lockfile meanwhile.',
-    });
+/** The options of the legacy question, as a run stored them. */
+const storedOptions = [
+  { optionId: 'wait-for-a-fix', label: 'Wait for a fixed tar 7' },
+  { optionId: 'dismiss', label: 'Dismiss the alert as not reachable' },
+];
+
+describe("the planner's question is settled by Edgar, never asked", () => {
+  test('a question whose every option needs a person goes back to the planner once to plan without asking, then ends with what a person must do, and nobody is asked', async () => {
+    const state = world();
+    state.replies.plan = asked;
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.cancelled).toBeUndefined();
-    expect(driven.reached).toContain('plan-answered');
-    expect(driven.reached).toContain('verify');
+    expect(driven.waiting).toBeUndefined();
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.asked).toEqual([]);
+    expect(state.decided).toEqual([]);
+    expect(state.notified.filter((entry) => entry.notice.kind === 'question')).toEqual([]);
+    expect(state.owed.map((write) => write.slot)).not.toContain(
+      `comment:question:${run}:plan-ask:1`,
+    );
     expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
-    const replanned = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1];
-    expect(replanned).toContain('Decision: Wait for a fixed tar 7\n\nPin tar 7.4 in the lockfile');
-    expect(replanned).toContain('Question: The fixed tar is a rewrite');
-  });
-
-  test('an answer to change nothing ends the run as the person decided, never as declined', async () => {
-    const state = asking(JSON.stringify({ decline: 'The alert is dismissed as not reachable' }));
-    state.answers.push({ answer: 'dismiss' });
-    const driven = await drive(flow(state), state, team);
-    expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(-2)).toEqual(['planned', 'ended']);
-    expect(driven.cancelled?.code).toBe('error_flow_decided');
-    expect(
-      state.owed
-        .filter((write) => write.slot === `comment:ended:${run}`)
-        .map((write) => write.desired),
-    ).toEqual(['Nothing to change, as a person decided. The alert is dismissed as not reachable.']);
+    const again = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1];
+    expect(again).toContain('Nobody is asked in this run');
+    const ended = state.owed.find((write) => write.slot === `comment:ended:${run}`)?.desired;
+    expect(ended).toContain('Every way forward needs what only a person can give');
+    expect(ended).toContain('Wait for a fixed tar 7 (needs a person)');
+    const plan = state.prompts.find((prompt) => prompt.includes('Plan the change.'));
+    expect(plan).toContain('Edgar never asks a person');
   });
 
   test("an outside author's card never reaches a person's question: the planner's question is its read-only answer and the run ends there", async () => {
@@ -184,63 +174,51 @@ describe('the planner asks a person', () => {
     const vet = state.prompts.find((prompt) => prompt.includes('list what no check proved')) ?? '';
     expect(vet).toContain('Edgar took these options itself, without asking a person');
     expect(vet).toContain('Remove npm from the image');
-    expect(vet).toContain('choose "hold" and ask the person about that decision');
   });
 
-  test('a run whose decisions were all made by people tells the verifier of none of its own', async () => {
-    const state = asking(world().replies.plan ?? '');
-    state.answers.push({ answer: 'wait-for-a-fix' });
-    await drive(flow(state), state, team);
-    const vet = state.prompts.find((prompt) => prompt.includes('list what no check proved')) ?? '';
-    expect(vet).not.toBe('');
-    expect(vet).not.toContain('Edgar took these options itself');
-  });
-
-  test('a recommended option that needs a person, such as accepting a risk, is still asked', async () => {
-    const state = asking('');
+  test('a recommended option that needs a person, such as accepting a risk, is passed over for the option Edgar can carry out itself', async () => {
+    const state = world();
     state.effects.plan = [
       (next) => {
         next.replies.plan = JSON.stringify({ ...JSON.parse(ownChoice), recommended: 'accept' });
       },
-    ];
-    const driven = await drive(flow(state), state, team);
-    expect(driven.waiting).toBe('plan-ask');
-    expect(state.asked.map((question) => question.waitStep)).toEqual(['plan-ask']);
-  });
-
-  test('an option that asks a person to type a value goes back to the planner once to look it up, and a second one is asked as it stands, never a stop', async () => {
-    const state = asking('');
-    state.effects.plan = [
       (next) => {
-        next.replies.plan = typed;
-      },
-      (next) => {
-        next.replies.plan = typed;
+        next.replies.plan = world().replies.plan ?? '';
       },
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.waiting).toBe('plan-ask');
-    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
-    const again = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1];
-    expect(again).toContain(
-      'Your last question offered an option that needs a person to type a value',
-    );
-    expect(state.asked.map((question) => question.waitStep)).toEqual(['plan-ask']);
+    expect(driven.waiting).toBeUndefined();
+    expect(driven.reached).toContain('verify');
+    expect(state.asked).toEqual([]);
+    const replanned = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1];
+    expect(replanned).toContain('Decision: Remove npm from the image');
   });
 
-  test('Edgar takes its own recommendation at most twice in a run; a third question goes to a person', async () => {
-    const state = asking('');
-    state.effects.plan = [
-      (next) => {
-        next.replies.plan = ownChoice;
-      },
-    ];
+  test('an option that asks a person to type a value goes back to the planner once to look it up, once more to plan without asking, then ends with what a person must do', async () => {
+    const state = world();
+    state.replies.plan = typed;
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.waiting).toBeUndefined();
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(3);
+    const prompts = state.prompts.filter((prompt) => prompt.includes('Plan the change.'));
+    expect(prompts[1]).toContain(
+      'Your last question offered an option that needs a person to type a value',
+    );
+    expect(prompts[2]).toContain('Nobody is asked in this run');
+    expect(state.asked).toEqual([]);
+  });
+
+  test('Edgar takes its own option at most three times in a run; then the planner plans once more without asking, and a question after that ends the run, never a person', async () => {
+    const state = world();
     state.replies.plan = ownChoice;
     const driven = await drive(flow(state), state, team);
-    expect(driven.waiting).toBe('plan-ask');
-    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(3);
-    expect(state.asked.map((question) => question.waitStep)).toEqual(['plan-ask']);
+    expect(driven.waiting).toBeUndefined();
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(5);
+    expect(state.asked).toEqual([]);
   });
 
   test("a decline after Edgar's own decision ends declined, never as a person's decision", async () => {
@@ -256,59 +234,56 @@ describe('the planner asks a person', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.cancelled?.code).toBe('error_flow_declined');
   });
+});
+
+describe('a run that still waits at the planner question it asked before Edgar stopped asking', () => {
+  test("a person's answer goes back to the planner with it, and the run builds the plan", async () => {
+    const state = world();
+    state.answers.push({
+      answer: 'wait-for-a-fix',
+      text: 'Pin tar 7.4 in the lockfile meanwhile.',
+    });
+    const driven = await drive(flow(state), state, waitingAt(storedOptions), 'plan-ask');
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached).toContain('plan-answered');
+    expect(driven.reached).toContain('verify');
+    const replanned = state.prompts.find((prompt) => prompt.includes('Plan the change.'));
+    expect(replanned).toContain('Decision: Wait for a fixed tar 7\n\nPin tar 7.4 in the lockfile');
+    expect(replanned).toContain('Question: The fixed tar is a rewrite');
+    const vet = state.prompts.find((prompt) => prompt.includes('list what no check proved')) ?? '';
+    expect(vet).not.toBe('');
+    expect(vet).not.toContain('Edgar took these options itself');
+  });
+
+  test('an answer to change nothing ends the run as the person decided, never as declined', async () => {
+    const state = world();
+    state.replies.plan = JSON.stringify({ decline: 'The alert is dismissed as not reachable' });
+    state.answers.push({ answer: 'dismiss' });
+    const driven = await drive(flow(state), state, waitingAt(storedOptions), 'plan-ask');
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.slice(-2)).toEqual(['planned', 'ended']);
+    expect(driven.cancelled?.code).toBe('error_flow_decided');
+    expect(
+      state.owed
+        .filter((write) => write.slot === `comment:ended:${run}`)
+        .map((write) => write.desired),
+    ).toEqual(['Nothing to change, as a person decided. The alert is dismissed as not reachable.']);
+  });
 
   test('an option that needs a typed value, picked with no words, tells the planner no value came, so it does not ask for it again', async () => {
-    const state = asking(world().replies.plan ?? '');
-    state.effects.plan = [
-      (next) => {
-        next.replies.plan = typed;
-      },
-      (next) => {
-        next.replies.plan = typed;
-      },
-      (next) => {
-        next.replies.plan = world().replies.plan ?? '';
-      },
-    ];
+    const state = world();
     state.answers.push({ answer: 'pin-named' });
-    const driven = await drive(flow(state), state, team);
+    const options = [
+      { optionId: 'pin-named', label: 'Pin the fixed release I name', needs: 'input' },
+    ];
+    const driven = await drive(flow(state), state, waitingAt(options), 'plan-ask');
     expect(driven.failure).toBeUndefined();
     expect(driven.reached).toContain('verify');
     const last = state.prompts.filter((prompt) => prompt.includes('Plan the change.')).at(-1);
     expect(last).toContain(
       'Decision: Pin the fixed release I name\n\nThe person picked this option but gave no value. Do not ask for it again: look it up, or plan without it.',
     );
-  });
-
-  test('after two questions a person answered, a third goes back to the planner once to decide, and only a fourth reaches a person', async () => {
-    const state = world();
-    state.replies.plan = asked;
-    state.answers.push({ answer: 'wait-for-a-fix' }, { answer: 'wait-for-a-fix' });
-    const driven = await drive(flow(state), state, team);
-    expect(driven.failure).toBeUndefined();
-    expect(driven.waiting).toBe('plan-ask');
-    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(4);
-    expect(state.asked.map((question) => question.waitStep)).toEqual([
-      'plan-ask',
-      'plan-ask',
-      'plan-ask',
-    ]);
-    const third = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[3];
-    expect(third).toContain('A person already answered 2 of your questions in this run');
-  });
-
-  test('with a feed that takes no comments, the question is still recorded for the run page and the chat notice', async () => {
-    const state = asking('');
-    const driven = await drive(flow(state, { owe: async () => undefined }), state, team);
-    expect(driven.waiting).toBe('plan-ask');
-    expect(state.owed).toEqual([]);
-    expect(state.asked.map((question) => question.waitStep)).toEqual(['plan-ask']);
-    expect(state.asked[0]?.options.map((option) => option.optionId)).toEqual([
-      'wait-for-a-fix',
-      'dismiss',
-      'force',
-    ]);
-    expect(state.notified.map((entry) => entry.key)).toEqual(['question:plan-ask']);
   });
 
   test('a decline stored before the planner could ask still reads, and a stored state with no decisions still parses', () => {

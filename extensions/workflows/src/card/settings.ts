@@ -139,7 +139,12 @@ async function gate<S extends z.infer<typeof Slotted>>(
   const waitStep = approvalWaits[stage];
   if (settings.approval === 'none' || state.asked.includes(waitStep)) return new Jump(stage, state);
   const options = optionsOf(ApproveOption.options);
-  return ask(ports, context, state, { waitStep, ...approveQuestion(stage), options });
+  return ask(ports, context, state, {
+    waitStep,
+    ...approveQuestion(stage),
+    options,
+    consented: 'stage-approval',
+  });
 }
 
 /**

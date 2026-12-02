@@ -3,7 +3,7 @@ import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
 import { settled } from './cycle';
-import { ciFailingQuestion, ciStoppedAskedText, pullLink } from '../shared/messages';
+import { ciFailingQuestion, ciStoppedAskedText, pullLink, sentence } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { Drafted, RetryOption, type Halt, type RetryAnswer } from '../shared/state';
 import { halted, moved } from './tracker';
@@ -36,7 +36,15 @@ export async function recycled(
   return ok(
     new Jump(
       'ci-park',
-      await ask(ports, context, state, { waitStep: 'ci-park', ...asked, options }),
+      await ask(ports, context, state, {
+        waitStep: 'ci-park',
+        ...asked,
+        options,
+        decision: {
+          optionId: 'stop',
+          because: `The check ${failing.check} still fails after ${state.repairs} repairs, so another round has nothing new to try; the pull request stays a draft with what I found.`,
+        },
+      }),
     ),
   );
 }
@@ -65,7 +73,15 @@ export async function repaired(
     const check = state.ci.failing?.check ?? 'CI';
     const asked = ciFailingQuestion(check, state.repairs, said.refusal);
     const options = optionsOf(RetryOption.options);
-    const parked = await ask(ports, context, state, { waitStep: 'ci-park', ...asked, options });
+    const parked = await ask(ports, context, state, {
+      waitStep: 'ci-park',
+      ...asked,
+      options,
+      decision: {
+        optionId: 'stop',
+        because: `I could not repair the check ${check}: ${sentence(said.refusal)} The pull request stays a draft with what I found.`,
+      },
+    });
     return ok(new Jump('ci-park', parked));
   }
   return ok({ ...state, repairs: state.repairs + 1, ci: { ...state.ci, failing: null } });

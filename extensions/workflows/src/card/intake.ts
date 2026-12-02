@@ -1,5 +1,4 @@
 import {
-  answerWhere,
   ok,
   operationId,
   problem,
@@ -10,13 +9,7 @@ import {
 import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
-import {
-  declinedText,
-  decisionQuestion,
-  plain,
-  questionComment,
-  settledText,
-} from '../shared/messages';
+import { declinedText, plain, settledText } from '../shared/messages';
 import { freeze, type PlanAsk } from './plan';
 import { partPlanned, planReply, startParts } from './parts';
 import type { CardPorts } from '../shared/ports';
@@ -32,7 +25,6 @@ import {
 } from '../shared/state';
 import { seenWrite } from '../verdicts/triage';
 import { cardsOf, commentSlot, halted, moved } from './tracker';
-import { raise } from './questions';
 import { carried, Reply, reread } from '../shared/reply';
 
 /**
@@ -90,75 +82,57 @@ async function declined(
   return halted(ports, context, state, settledText(reason), found);
 }
 
+/** The most times one run takes an option of its planner's questions itself before the planner must plan without asking. */
+const ownDecisionLimit = 3;
+
 /**
- * Asks a person the planner's question, as every card question is asked: on the run page, in the chat notice, and on the card where its feed takes comments; the card moves to waiting.
- * @param ports The ports.
- * @param context The step's context, whose transaction the question joins.
- * @param state The triaged state.
- * @param asked The planner's question and options.
- * @returns The jump to the wait.
+ * The wisest option of a planner's question that Edgar can carry out itself: the recommended one when it needs nothing beyond Edgar's own work, else the first that needs nothing.
+ * @param asked The planner's question, options and recommendation.
+ * @returns The option, or undefined when every option needs a person.
  */
-async function asking(
-  ports: CardPorts,
-  context: LocalContext,
-  state: z.infer<typeof Triaged>,
-  asked: PlanAsk,
-): Promise<Jump<'plan-ask', z.infer<typeof Deciding>>> {
-  const { prompt, brief } = decisionQuestion(asked.ask);
-  const options = asked.options.map(({ id, label }) => ({ optionId: id, label }));
-  const shown = options.map(({ optionId, label }) => ({ optionId, label: plain(label) }));
-  const kept = asked.options.map(({ id, label, needs }) => ({
-    optionId: id,
-    label,
-    ...(needs === undefined ? {} : { needs }),
-  }));
-  const count = (state.decisions?.length ?? 0) + 1;
-  const comment = questionComment(`${plain(asked.ask)} ${answerWhere}`, shown);
-  await raise(ports, context, state.input.item, {
-    waitStep: 'plan-ask',
-    prompt,
-    brief,
-    options,
-    count,
-    comment,
-  });
-  await moved(ports, context, state, 'waiting');
-  return new Jump('plan-ask', { ...state, question: { text: asked.ask, options: kept } });
+function wisest(asked: PlanAsk): PlanAsk['options'][number] | undefined {
+  const own = asked.options.filter((option) => option.needs === 'nothing');
+  return own.find((option) => option.id === asked.recommended) ?? own[0];
 }
 
-/** The most times one run takes its planner's own recommendation without asking anyone; the next question goes to a person. */
-const ownDecisionLimit = 2;
-
-/** How many of the planner's questions people answer in a run before the next goes back to the planner once to decide itself. */
-const personQuestionLimit = 2;
-
 /**
- * Settles a team card's planner question the way a senior engineer would: an option that needs a person to type a value goes back to the planner once to look it up or plan without it; once people answered `personQuestionLimit` questions, the next goes back to the planner once to decide itself; a recommended option that needs nothing from a person is taken and kept as Edgar's own decision, at most `ownDecisionLimit` times a run; anything else is asked.
+ * Settles a team card's planner question without asking anyone: an option that needs a person to type a value goes back to the planner once to look it up or plan without it; the wisest option Edgar can carry out itself is taken and kept as its own decision, up to `ownDecisionLimit` times a run; past that, or when every option needs a person, the planner plans once more without asking, and a question after that ends the run with what only a person can do.
  * @param ports The ports.
- * @param context The step's context, whose transaction the question joins.
+ * @param context The step's context, whose transaction the comment joins.
  * @param state The triaged state.
  * @param asked The planner's question, options and recommendation.
- * @returns The jump back to the planner, or to the wait.
+ * @returns The jump back to the planner, or the jump that ends the run.
  */
 async function considered(
   ports: CardPorts,
   context: LocalContext,
   state: z.infer<typeof Triaged>,
   asked: PlanAsk,
-): Promise<Jump<'plan', z.infer<typeof Triaged>> | Jump<'plan-ask', z.infer<typeof Deciding>>> {
+): Promise<Jump<'plan', z.infer<typeof Triaged>> | Jump<'ended', z.infer<typeof Halt>>> {
   const typed = asked.options.some((option) => option.needs === 'input');
   if (typed && state.typedValueRefused === undefined)
-    return new Jump('plan', { ...state, typedValueRefused: true });
+    return new Jump('plan', { ...state, typedValueRefused: true as const });
   const decisions = state.decisions ?? [];
-  const answered = decisions.filter((decision) => decision.by === undefined).length;
-  if (answered >= personQuestionLimit && state.askLimitReached === undefined)
-    return new Jump('plan', { ...state, askLimitReached: true });
-  const own = decisions.length - answered;
-  const pick = asked.options.find((option) => option.id === asked.recommended);
-  if (pick?.needs !== 'nothing' || own >= ownDecisionLimit)
-    return asking(ports, context, state, asked);
-  const decision = { question: asked.ask, answer: pick.label, by: 'edgar' } as const;
-  return new Jump('plan', { ...state, decisions: [...decisions, decision] });
+  const pick = wisest(asked);
+  if (pick !== undefined && decisions.length < ownDecisionLimit) {
+    const decision = { question: asked.ask, answer: pick.label, by: 'edgar' } as const;
+    return new Jump('plan', { ...state, decisions: [...decisions, decision] });
+  }
+  if (state.askLimitReached === undefined)
+    return new Jump('plan', { ...state, askLimitReached: true as const });
+  return declined(ports, context, state, handOff(asked));
+}
+
+/**
+ * What a person must do when no option of the planner's question is one Edgar can carry out: each option and what it needs, as a statement, never a question.
+ * @param asked The planner's question and options.
+ * @returns The reason the run ends with.
+ */
+function handOff(asked: PlanAsk): string {
+  const ways = asked.options.map(
+    (option) => `${plain(option.label)} (needs ${option.needs ?? 'a person'})`,
+  );
+  return `Every way forward needs what only a person can give: ${ways.join('; ')}.`;
 }
 
 /**
@@ -201,11 +175,8 @@ export async function planned(
   Result<
     | z.infer<typeof Planned>
     | Jump<
-        'plan' | 'plan-ask' | 'ended',
-        | z.infer<typeof Planned>
-        | z.infer<typeof Triaged>
-        | z.infer<typeof Deciding>
-        | z.infer<typeof Halt>
+        'plan' | 'ended',
+        z.infer<typeof Planned> | z.infer<typeof Triaged> | z.infer<typeof Halt>
       >,
     CallFailure
   >

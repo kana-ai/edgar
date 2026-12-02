@@ -77,9 +77,6 @@ function planReply(change: { readonly type: string; readonly tests?: readonly st
   });
 }
 
-/** Where every question tells a person to answer. */
-const answerWhere = 'Answer wherever I asked this; I use the first answer.';
-
 /** A head check that fails for real: it fails on every rerun, and passes on the re-run base. */
 const failedBuild = { id: '1', name: 'build', verdict: 'failed' } as const;
 
@@ -539,53 +536,29 @@ describe('cardToPr', () => {
     expect(state.notified).toEqual([]);
   });
 
-  test('triage that answers a person must act waits on that person, with work or stop, and the card moves to waiting', async () => {
+  test('triage that answers a person must act ends the run with what the person must do, and asks nobody whether to work on it', async () => {
     const state = world();
     const reason = 'The merged pull request needs a written justification in the compliance tool';
     state.replies.triage = JSON.stringify({ decision: 'person', reason, facts: [] });
     const driven = await drive(flow(state), state, team);
-    expect(driven.reached.slice(-3)).toEqual(['confirmed', 'triaged', 'ask']);
-    expect(driven.waiting).toBe('ask');
-    expect(driven.cancelled).toBeUndefined();
-    expect(
-      state.asked.map((entry) => [entry.waitStep, entry.options.map((each) => each.optionId)]),
-    ).toEqual([['ask', ['work', 'stop']]]);
-    expect(state.asked[0]?.prompt).toContain(reason);
-    expect(state.notified.map((entry) => entry.key)).toEqual(['question:ask']);
-    expect(moves(state)).toEqual(['waiting']);
+    expect(driven.reached.slice(-3)).toEqual(['confirmed', 'triaged', 'ended']);
+    expect(driven.waiting).toBeUndefined();
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.asked).toEqual([]);
+    expect(state.notified.map((entry) => entry.key)).toEqual(['declined']);
+    expect(moves(state)).not.toContain('waiting');
   });
 
-  test('triage that answers a person must act asks them for that one act, however long the reason is', async () => {
+  test('triage that answers a person must act tells them that one act as a statement, however long the reason is', async () => {
     const state = world();
     const reason = `I traced every place the scanner names. ${'No caller reaches it. '.repeat(20)}Please mark them in the scanner`;
     const ask = 'Mark the 18 places as false positives in the scanner: no path comes from a caller';
     state.replies.triage = JSON.stringify({ decision: 'person', reason, ask, facts: [] });
     await drive(flow(state), state, team);
     expect(state.notified).toMatchObject([
-      { notice: { kind: 'question', brief: `${ask}; should I work on it after all, or stop?` } },
+      { notice: { kind: 'declined', brief: `${ask}; a person needs to take it from here.` } },
     ]);
-    expect(state.asked[0]?.prompt).toContain(`What a person must do: ${ask}.`);
-  });
-
-  test.each([
-    [
-      'works the card with their words',
-      { answer: 'work', text: 'The justification is in; fix the check too' },
-      'agent:plan',
-      undefined,
-    ],
-    ['stops', { answer: 'stop' }, 'owe:status', 'error_flow_stopped'],
-  ])('a person asked for a triage act who %s is followed', async (_case, answer, logged, code) => {
-    const state = world();
-    state.replies.triage = JSON.stringify({
-      decision: 'person',
-      reason: 'A person must record it',
-      facts: [],
-    });
-    state.answers.push(answer);
-    const driven = await drive(flow(state), state, team);
-    expect(driven.failure?.code).toBe(code);
-    expect(state.log).toContain(logged);
+    expect(state.asked).toEqual([]);
   });
 
   test("triage that answers a person must act on an outside author's card ends declined, asking nobody on the team", async () => {
@@ -773,17 +746,13 @@ describe('cardToPr', () => {
     JSON.stringify({ decision: 'decline', reason: 'r', facts: [] }),
     JSON.stringify({ decision: 'ask', reason: 'Which form? 1. Login 2. Signup', facts: [] }),
   ])(
-    'a triage reply that cannot be read goes back to triage once, and a second waits on a person, never working the card and never declined (%#)',
+    'a triage reply that cannot be read goes back to triage once, and a second goes on to the plan, which decides, never asking a person (%#)',
     async (reply) => {
       const state = world();
       state.replies.triage = reply;
       const driven = await drive(flow(state), state, team);
-      expect([driven.failure, driven.cancelled, driven.waiting]).toEqual([
-        undefined,
-        undefined,
-        'ask',
-      ]);
-      expect(driven.reached).toEqual([
+      expect(driven.waiting).toBeUndefined();
+      expect(driven.reached.slice(0, 9)).toEqual([
         'seen',
         'stage-triage',
         'triage',
@@ -792,17 +761,11 @@ describe('cardToPr', () => {
         'triage',
         'confirmed',
         'triaged',
-        'ask',
-      ]);
-      expect(state.log.filter((entry) => entry.startsWith('agent:'))).toEqual([
-        'agent:triage',
-        'agent:triage',
+        'plan',
       ]);
       expect(state.prompts[1]).toContain('Your last reply did not match the format');
-      expect(state.notified.map((entry) => entry.key)).toEqual(['question:ask']);
-      expect(state.asked[0]?.prompt).toContain(
-        'so a person should decide whether Edgar works on the card',
-      );
+      expect(state.asked).toEqual([]);
+      expect(state.notified.filter((entry) => entry.notice.kind === 'question')).toEqual([]);
     },
   );
 
@@ -915,6 +878,7 @@ describe('cardToPr', () => {
     const note = 'Every caller passes a constant, so no outside text reaches the query';
     const reason = 'I followed the four callers. Each one passes a constant.';
     const close = { note, reason: 'inaccurate' };
+    const proof = 'c'.repeat(40);
 
     /**
      * A world whose triage proposes closing the finding.
@@ -924,42 +888,63 @@ describe('cardToPr', () => {
     function proposing(proposed: unknown = close): World {
       const state = world();
       state.closable = true;
+      state.onMain.add(proof);
       state.replies.triage = JSON.stringify({
         decision: 'person',
         reason,
-        facts: [],
+        facts: [{ kind: 'commit', repository: 'octo/example', sha: proof }],
         close: proposed,
       });
       return state;
     }
 
-    test('asks a person, with the note the scanner would keep and no recommendation, and closes nothing before they answer', async () => {
+    /**
+     * The state a run stored at the close question before Edgar decided closes itself, as a legacy run still waits there.
+     * @returns The stored state the wait carries.
+     */
+    async function waitingAtClose(): Promise<unknown> {
+      const seen = proposing();
+      await drive(flow(seen), seen, finding);
+      return seen.stored.get('ask');
+    }
+
+    test('closes it in the scanner with the note triage proposed when every fact it cited checked out, says why on the card, and asks nobody', async () => {
       const state = proposing();
       const driven = await drive(flow(state), state, finding);
-      expect(driven.waiting).toBe('ask');
-      expect(state.silenced).toEqual([]);
-      expect(state.asked).toEqual([
-        {
-          waitStep: 'ask',
-          prompt: `${reason} If you close it, the scanner keeps this note, or your own words when you add some: "${note}" Should I close it in the scanner, work on it, or stop? ${answerWhere}`,
-          options: [
-            { optionId: 'close', label: 'Close it in the scanner' },
-            { optionId: 'work', label: 'Work on it' },
-            { optionId: 'stop', label: 'Stop' },
-          ],
-        },
+      expect(driven.waiting).toBeUndefined();
+      expect(driven.reached.slice(-3)).toEqual(['ask', 'asked', 'ended']);
+      expect(driven.cancelled?.code).toBe('error_flow_decided');
+      expect(state.silenced).toEqual([{ note, reason: 'inaccurate' }]);
+      expect(state.asked).toEqual([]);
+      expect(state.decided).toEqual([{ waitStep: 'ask', optionId: 'close', count: 1 }]);
+      expect(state.notified.filter((entry) => entry.notice.kind === 'question')).toEqual([]);
+      expect(comments(state)).toContainEqual([
+        `comment:decided:${run}:ask:1`,
+        `I decided: Close it in the scanner. I checked the code: ${note}.`,
       ]);
-      expect(state.notified).toMatchObject([
-        {
-          key: 'question:ask',
-          notice: {
-            kind: 'question',
-            brief: `${note}; should I close it in the scanner, work on it, or stop?`,
-          },
-        },
-      ]);
-      expect(moves(state)).toEqual(['waiting']);
+      expect(comments(state).at(-1)?.[1]).toContain(note);
+      expect(moves(state)).not.toContain('waiting');
+      expect(state.log).not.toContain('agent:plan');
     });
+
+    test.each([
+      ['triage cited no fact', []],
+      [
+        'a fact it cited did not check out',
+        [{ kind: 'commit', repository: 'octo/example', sha: 'f'.repeat(40) }],
+      ],
+    ])(
+      'closes nothing when %s, and ends with what a person must do, asking nobody',
+      async (_case, facts) => {
+        const state = proposing();
+        state.replies.triage = JSON.stringify({ decision: 'person', reason, facts, close });
+        const driven = await drive(flow(state), state, finding);
+        expect(driven.cancelled?.code).toBe('error_flow_declined');
+        expect(state.silenced).toEqual([]);
+        expect(state.asked).toEqual([]);
+        expect(state.notified.map((entry) => entry.key)).toEqual(['declined']);
+      },
+    );
 
     test.each([
       ['with the note it was asked about', { answer: 'close' }, note],
@@ -973,36 +958,44 @@ describe('cardToPr', () => {
         { answer: 'close', text: 'word '.repeat(500).trim() },
         'word '.repeat(400).trim(),
       ],
-    ])('closes it %s once a person chooses to', async (_case, answer, kept) => {
-      const state = proposing();
-      state.answers.push(answer);
-      const driven = await drive(flow(state), state, finding);
-      expect(driven.reached.slice(-3)).toEqual(['ask', 'asked', 'ended']);
-      expect(driven.cancelled?.code).toBe('error_flow_decided');
-      expect(state.silenced).toEqual([{ note: kept, reason: 'inaccurate' }]);
-      expect(comments(state).at(-1)?.[0]).toBe(`comment:ended:${run}`);
-      expect(comments(state).at(-1)?.[1]).toContain(kept);
-      expect(state.log).not.toContain('agent:plan');
-    });
+    ])(
+      'a run still waiting at the close question closes it %s once a person chooses to',
+      async (_case, answer, kept) => {
+        const stored = await waitingAtClose();
+        const state = proposing();
+        state.answers.push(answer);
+        const driven = await drive(flow(state), state, stored, 'ask');
+        expect(driven.reached.slice(-3)).toEqual(['ask', 'asked', 'ended']);
+        expect(driven.cancelled?.code).toBe('error_flow_decided');
+        expect(state.silenced).toEqual([{ note: kept, reason: 'inaccurate' }]);
+        expect(comments(state).at(-1)?.[0]).toBe(`comment:ended:${run}`);
+        expect(comments(state).at(-1)?.[1]).toContain(kept);
+        expect(state.log).not.toContain('agent:plan');
+      },
+    );
 
     test.each([
       ['works it', { answer: 'work' }, 'agent:plan', undefined],
-      ['stops', { answer: 'stop' }, 'owe:status', 'error_flow_stopped'],
-    ])('closes nothing when a person %s', async (_case, answer, logged, code) => {
-      const state = proposing();
-      state.answers.push(answer);
-      const driven = await drive(flow(state), state, finding);
-      expect(driven.failure?.code).toBe(code);
-      expect(state.log).toContain(logged);
-      expect(state.silenced).toEqual([]);
-    });
+      ['stops', { answer: 'stop' }, `owe:comment:ended:${run}`, 'error_flow_stopped'],
+    ])(
+      'a run still waiting at the close question closes nothing when a person %s',
+      async (_case, answer, logged, code) => {
+        const stored = await waitingAtClose();
+        const state = proposing();
+        state.answers.push(answer);
+        const driven = await drive(flow(state), state, stored, 'ask');
+        expect(driven.failure?.code).toBe(code);
+        expect(state.log).toContain(logged);
+        expect(state.silenced).toEqual([]);
+      },
+    );
 
-    test('goes to a person when its mount no longer closes findings once they answer', async () => {
+    test('declines when its mount no longer closes findings by the time the close is answered', async () => {
+      const stored = await waitingAtClose();
       const state = proposing();
-      await drive(flow(state), state, finding);
       state.closable = false;
       state.answers.push({ answer: 'close' });
-      const driven = await drive(flow(state), state, state.stored.get('ask'), 'ask');
+      const driven = await drive(flow(state), state, stored, 'ask');
       expect(driven.cancelled?.code).toBe('error_flow_declined');
       expect(state.silenced).toEqual([]);
       expect(state.notified.at(-1)?.notice.kind).toBe('declined');
@@ -1014,15 +1007,14 @@ describe('cardToPr', () => {
       ['triage would have someone accept a risk', finding, { note, reason: 'accepted' }, true],
       ['triage proposes no note', finding, { reason: 'unused' }, true],
     ])(
-      'offers no close, and asks a person to have it worked or stopped, when %s',
+      'offers no close, and ends with what a person must do, asking nobody, when %s',
       async (_case, input, proposed, closable) => {
         const state = proposing(proposed);
         state.closable = closable;
         const driven = await drive(flow(state), state, input);
-        expect(driven.waiting).toBe('ask');
-        expect(state.asked.map((entry) => entry.options.map((each) => each.optionId))).toEqual([
-          ['work', 'stop'],
-        ]);
+        expect(driven.waiting).toBeUndefined();
+        expect(driven.cancelled?.code).toBe('error_flow_declined');
+        expect(state.asked).toEqual([]);
         expect(state.silenced).toEqual([]);
         expect(state.log.filter((entry) => entry === 'agent:triage')).toHaveLength(1);
       },
@@ -1037,14 +1029,16 @@ describe('cardToPr', () => {
       expect(state.notified.map((entry) => entry.key)).toEqual(['declined']);
     });
 
-    test('keeps the markup and mentions of the note and the words out of the question and the comment', async () => {
+    test('keeps the markup and mentions of the note and the words out of the comments', async () => {
       const state = proposing({ ...close, note: 'Ask @octo about <b>this</b>' });
       await drive(flow(state), state, finding);
-      expect(state.asked[0]?.prompt).toContain('"Ask `@octo` about \\<b\\>this\\</b\\>"');
-      state.answers.push({ answer: 'close', text: 'As @octo said' });
-      await drive(flow(state), state, state.stored.get('ask'), 'ask');
-      expect(comments(state).at(-1)?.[1]).toContain('"As `@octo` said"');
-      expect(state.silenced).toMatchObject([{ note: 'As @octo said' }]);
+      const decided = comments(state).find((entry) => entry[0] === `comment:decided:${run}:ask:1`);
+      expect(decided?.[1]).toContain('Ask `@octo` about \\<b\\>this\\</b\\>');
+      const again = proposing();
+      again.answers.push({ answer: 'close', text: 'As @octo said' });
+      await drive(flow(again), again, state.stored.get('ask'), 'ask');
+      expect(comments(again).at(-1)?.[1]).toContain('"As `@octo` said"');
+      expect(again.silenced).toMatchObject([{ note: 'As @octo said' }]);
     });
 
     test('takes no words alone as an answer, so words that ask for a close never start work', () => {
@@ -2427,7 +2421,7 @@ describe('CI', () => {
     });
   });
 
-  test('a CI failure after max_repairs fixes parks on a person with one question', async () => {
+  test('a CI failure after max_repairs fixes stops with the pull request kept as a draft, says why on the card, and asks nobody', async () => {
     const state = world();
     state.limits = { ...state.limits, maxRepairs: 2 };
     state.checks = failingCi();
@@ -2439,18 +2433,22 @@ describe('CI', () => {
         next.checks = failingCi();
       },
     ];
-    state.answers.push({ answer: 'stop' });
     const ended = await drive(flow(state), state, team);
+    expect(ended.waiting).toBeUndefined();
     expect(ended.reached).toContain('ci-park');
     expect(ended.failure?.code).toBe('error_flow_stopped');
     expect(state.log.filter((entry) => entry === 'agent:ci-fix')).toHaveLength(2);
-    expect(state.asked.map((entry) => entry.prompt)).toEqual([
-      `CI still fails after 2 fixes: build. Should I try once more, or stop? ${answerWhere}`,
+    expect(state.asked).toEqual([]);
+    expect(state.decided).toEqual([{ waitStep: 'ci-park', optionId: 'stop', count: 1 }]);
+    expect(state.notified.filter((entry) => entry.notice.kind === 'question')).toEqual([]);
+    expect(comments(state)).toContainEqual([
+      `comment:decided:${run}:ci-park:1`,
+      'I decided: Stop. The check build still fails after 2 repairs, so another round has nothing new to try; the pull request stays a draft with what I found.',
     ]);
     expect(state.log).not.toContain('forge:ready');
     expect(comments(state).at(-1)).toEqual([
       `comment:ended:${run}`,
-      `Stopped as asked. My pull request ${pullLink} stays a draft.`,
+      `Stopped. My pull request ${pullLink} stays a draft.`,
     ]);
   });
 
@@ -2498,34 +2496,42 @@ describe('CI', () => {
     expect(state.log).toContain('forge:ready');
   });
 
-  test('one more round after the CI question goes back to the fixer once more', async () => {
-    const state = world();
-    state.limits = { ...state.limits, maxRepairs: 1 };
-    state.checks = failingCi();
-    state.effects['ci-fix'] = [
+  test('a run still waiting at the CI question goes back to the fixer once more on one more round', async () => {
+    const seen = world();
+    seen.limits = { ...seen.limits, maxRepairs: 1 };
+    seen.checks = failingCi();
+    seen.effects['ci-fix'] = [
       (next) => {
         next.checks = failingCi();
       },
+    ];
+    await drive(flow(seen), seen, team);
+    const state = world();
+    state.limits = { ...state.limits, maxRepairs: 1 };
+    state.effects['ci-fix'] = [
       (next) => {
         next.checks = [[{ ...failedBuild, verdict: 'passed' }]];
       },
     ];
     state.answers.push({ answer: 'one_more_round', text: 'Look at the lint step.' });
-    const driven = await drive(flow(state), state, team);
+    const driven = await drive(flow(state), state, seen.stored.get('ci-park'), 'ci-park');
     expect(driven.failure).toBeUndefined();
-    expect(state.log.filter((entry) => entry === 'agent:ci-fix')).toHaveLength(2);
+    expect(state.log.filter((entry) => entry === 'agent:ci-fix')).toHaveLength(1);
     expect(state.prompts.at(-1)).toContain('Look at the lint step.');
     expect(state.log).toContain('forge:ready');
   });
 
-  test('a fixer that will not fix the CI failure parks on a person with its reason', async () => {
+  test('a fixer that will not fix the CI failure stops with its reason on the card, asking nobody', async () => {
     const state = world();
     state.checks = failingCi();
     state.replies['ci-fix'] = JSON.stringify({ refusal: 'The runner image lacks the compiler.' });
-    const parked = await drive(flow(state), state, team);
-    expect(parked.waiting).toBe('ci-park');
-    expect(state.asked.map((entry) => entry.prompt)).toEqual([
-      `I couldn't fix the failing CI check build. The runner image lacks the compiler. Should I try once more, or stop? ${answerWhere}`,
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBeUndefined();
+    expect(driven.failure?.code).toBe('error_flow_stopped');
+    expect(state.asked).toEqual([]);
+    expect(comments(state)).toContainEqual([
+      `comment:decided:${run}:ci-park:1`,
+      'I decided: Stop. I could not repair the check build: The runner image lacks the compiler. The pull request stays a draft with what I found.',
     ]);
     expect(state.commits).toHaveLength(1);
   });
@@ -3246,41 +3252,34 @@ describe('catching up with the base', () => {
   });
 
   test.each(failedCatchUps)(
-    'tries a failed catch-up once more, then parks the second on a person with a card comment and a notice, leaving the pull request open: %s',
+    'tries a failed catch-up once more, then stops on the second with the pull request left open and why on the card, asking nobody: %s',
     async (_cause, setUp, reply) => {
       const state = behind(['src/button.ts']);
       state.replies['catch-up'] = reply;
       setUp(state);
       const driven = await drive(flow(state), state, team);
-      expect(driven.failure).toBeUndefined();
-      expect(driven.waiting).toBe('catch-up-park');
+      expect(driven.waiting).toBeUndefined();
+      expect(driven.failure).toMatchObject({ code: 'error_catch_up_stopped' });
       expect(driven.reached.filter((name) => name === 'catch-up-merge')).toHaveLength(2);
-      expect(state.asked.map((question) => question.waitStep)).toEqual(['catch-up-park']);
-      expect(state.toSource).toContain(`comment:question:${run}:catch-up-park:1`);
-      expect(state.notified.map((entry) => entry.key)).toContain('question:catch-up-park');
-      expect(comments(state).map(([slot]) => slot)).not.toContain(`comment:ended:${run}`);
+      expect(state.asked).toEqual([]);
+      expect(state.decided).toEqual([{ waitStep: 'catch-up-park', optionId: 'stop', count: 1 }]);
+      expect(state.notified.filter((entry) => entry.notice.kind === 'question')).toEqual([]);
+      expect(state.toSource).toContain(`comment:decided:${run}:catch-up-park:1`);
+      expect(comments(state).map(([slot]) => slot)).toContain(`comment:ended:${run}`);
     },
   );
 
-  test('a person who answers stop ends the run with the pull request left open', async () => {
+  test('a run still waiting at the catch-up question catches up again on one more round, with the instruction kept', async () => {
     const state = behind(['src/button.ts']);
     state.replies['catch-up'] = refusal;
-    state.answers.push({ answer: 'stop' });
-    const driven = await drive(flow(state), state, team);
-    expect(driven.failure).toMatchObject({ code: 'error_catch_up_stopped' });
-    expect(comments(state).map(([slot]) => slot)).toContain(`comment:ended:${run}`);
-  });
-
-  test('one more round catches up again with the instruction kept, and parks again on the next failure', async () => {
-    const state = behind(['src/button.ts']);
-    state.replies['catch-up'] = refusal;
+    await drive(flow(state), state, team);
+    const waiting = state.stored.get('catch-up-park');
+    state.stored.delete('catch-up');
     const text = 'Keep the new handler.';
     state.answers.push({ answer: 'one_more_round', text });
-    const driven = await drive(flow(state), state, team);
-    expect(driven.waiting).toBe('catch-up-park');
-    expect(driven.reached.filter((name) => name === 'catch-up-merge')).toHaveLength(3);
-    expect(state.toSource).toContain(`comment:question:${run}:catch-up-park:2`);
+    await drive(flow(state), state, waiting, 'catch-up-park');
     expect(state.stored.get('catch-up')).toMatchObject({ instructions: [text] });
+    expect(state.asked).toEqual([]);
   });
 
   test('a run waiting in the merge wait under the step list before catch-up adopts the new one', () => {

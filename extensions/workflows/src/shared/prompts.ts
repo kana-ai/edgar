@@ -320,7 +320,7 @@ function closeNote(input: RunInput): string[] {
 }
 
 /**
- * Tells triage how to move a finding that belongs to another project, and, once it was moved, where it came from.
+ * Tells triage how to move a card that belongs to another project, and, once it was moved, where it came from.
  * @param state The seen state.
  * @returns The note, or nothing for a card that cannot be moved and was not.
  */
@@ -333,7 +333,7 @@ function moveNote({ input, movable, project }: z.infer<typeof Seen>): string[] {
   if (movable.length === 0) return [];
   const at = new Map(project.neighbours.map((entry) => [entry.project, entry.repository]));
   return [
-    `This finding was written by a machine, and may belong to another project. When you checked that the code or image it names is not in this repository and belongs to one of these, decide "move" and add "project": its name. Never decide "nothing" or "person" only because it belongs to one of these:\n${movable.map((name) => `- ${name}: ${at.get(name) ?? 'repository not listed'}`).join('\n')}`,
+    `This card may belong to another project of this workspace. When you checked that the code, command or image it names is not in this repository and belongs to one of these, decide "move" and add "project": its name; Edgar moves it there and works it, and nobody is asked. Never decide "nothing" or "person" only because it belongs to one of these:\n${movable.map((name) => `- ${name}: ${at.get(name) ?? 'repository not listed'}`).join('\n')}`,
   ];
 }
 
@@ -365,7 +365,7 @@ function decided(state: z.infer<typeof Triaged>): string[] {
   const limit =
     state.askLimitReached === true
       ? [
-          `A person already answered ${answered} of your questions in this run. Do not ask again: plan with the decisions you have and your own recommendation, or decline only when no code change is needed. Ask once more only for an act that only a person may do, such as spending money, granting access, changing production or accepting a risk.`,
+          `Nobody is asked in this run${answered > 0 ? `, and a person already answered ${answered} of your questions` : ''}. Do not ask again: weigh every option and plan the wisest one you can carry out yourself, or decline only when no code change is needed. A question after this ends the run without a change.`,
         ]
       : [];
   if (decisions.length === 0) return [...refused, ...limit];
@@ -406,7 +406,7 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
     'Plan the change. The title is imperative, at most 72 characters, with no type prefix. riskReason says in one sentence why the risk is what it is. Set breaking to true only when people who use the project must change what they do, and then say in migration what they change.',
     voice,
     'Reply with one JSON object: {"title": string, "type": "bug-fix" | "improvement" | "security-fix" | "performance-fix", "paths": [repository paths], "tests": [tests to add], "risk": "low" | "medium" | "high", "riskReason": string, "summary": string, "breaking": boolean, "migration"?: string}. If the card should get no code change after all, reply {"decline": string} with the reason instead.',
-    'When a person must decide before you can plan, such as a trade-off, a risk only a person may accept, or a choice between valid options, reply {"ask": string, "options": [{"id": string, "label": string, "needs": "nothing" | "input" | "money" | "access" | "production" | "risk" | "irreversible"}], "recommended": string} instead: the question in plain words, 2 to 6 options, each id lowercase letters, digits and dashes, each label a short choice a person picks, and in recommended the id of the option you recommend. needs says what carrying an option out takes beyond your own work: "nothing" when Edgar can do it in this change with no further fact, "input" when a person must type, name or choose a value, or the one authority only a person holds: spending money, granting access, changing production, accepting a risk, or an act that cannot be undone. When the option you recommend needs "nothing", Edgar takes it without asking anyone and you plan with it, so ask only when a person\'s authority is truly needed. Avoid "input" options: look a value such as a version or a tag up with your tools, or plan without it. Say which option you recommend in the question by its label, never by its place, such as "the first", since chat shows the question without the list. Do not say where or how to answer; Edgar says that. Use "decline" only when the card needs no code change at all, never to ask a question.',
+    'When a person must decide before you can plan, such as a trade-off, a risk only a person may accept, or a choice between valid options, reply {"ask": string, "options": [{"id": string, "label": string, "needs": "nothing" | "input" | "money" | "access" | "production" | "risk" | "irreversible"}], "recommended": string} instead: the question in plain words, 2 to 6 options, each id lowercase letters, digits and dashes, each label a short choice a person picks, and in recommended the id of the option you recommend. needs says what carrying an option out takes beyond your own work: "nothing" when Edgar can do it in this change with no further fact, "input" when a person must type, name or choose a value, or the one authority only a person holds: spending money, granting access, changing production, accepting a risk, or an act that cannot be undone. Edgar never asks a person: it takes the option you recommend when it needs "nothing", else another option that needs "nothing", and you plan with it; when no option needs "nothing", the run ends without a change. So weigh every option, including a smaller change that still fixes the card, and recommend the wisest one Edgar can carry out itself. Avoid "input" options: look a value such as a version or a tag up with your tools, or plan without it. Say which option you recommend in the question by its label, never by its place, such as "the first", since chat shows the question without the list. Do not say where or how to answer; Edgar says that. Use "decline" only when the card needs no code change at all, never to ask a question.',
     ...neighbourLines(state),
     ...protectedNote(
       state,

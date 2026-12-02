@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { answerWhere, upstreamId, type NoticePull } from '@edgar/core';
+import { upstreamId, type NoticePull } from '@edgar/core';
 import {
   briefOf,
   catchUpQuestion,
@@ -12,7 +12,6 @@ import {
   plain,
   questionNotice,
   refusedText,
-  reviseQuestion,
   withEvidence,
 } from '../../src/shared/messages';
 import { RunInput } from '../../src/shared/state';
@@ -50,7 +49,7 @@ describe('questionNotice', () => {
 describe('declinedNotice', () => {
   const facts = { version: '1', authorId: 'ada', body: '', labels: [], state: 'open' };
   const input = RunInput.parse({ trust: 'team', item: { ...item, ...facts } });
-  const choice = 'can a person take it from here?';
+  const choice = 'a person needs to take it from here.';
   const long = `I checked every place, and version 7.5.22 is in none. ${'It holds no packages. '.repeat(12)}`;
   const brief = (reason: string, ask?: string) => {
     const notice = declinedNotice(input, reason, ask);
@@ -133,16 +132,6 @@ describe('model text in a message', () => {
     expect(declinedText('plan', 'the fix belongs in the vendor SDK')).toBe(
       "I looked into this and won't change any code. The fix belongs in the vendor SDK.",
     );
-  });
-
-  test("ends the reviser's question with a question mark, whatever it ended with", () => {
-    expect(reviseQuestion('Should the redirect keep the query string.').prompt).toBe(
-      `Should the redirect keep the query string? ${answerWhere}`,
-    );
-    expect(reviseQuestion('Keep the query string?')).toEqual({
-      prompt: `Keep the query string? ${answerWhere}`,
-      brief: 'Keep the query string?',
-    });
   });
 });
 

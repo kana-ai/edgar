@@ -16,6 +16,7 @@ import {
   adminOf,
   askOf,
   commentOf,
+  decideOf,
   filedOf,
   notifyOf,
   othersOf,
@@ -394,6 +395,46 @@ describe('the notify port', () => {
       .where('run_id', '=', run)
       .execute();
     expect(rows).toEqual([{ subscriber: 'notifier', dedupe_key: `${run}:question:blocked` }]);
+  });
+});
+
+describe('the decide port', () => {
+  test("keeps Edgar's answer for the run's wait once, in the step's transaction, across a replayed step", async () => {
+    const run = await runOf('deciding');
+    for (const _attempt of [1, 2])
+      await transaction(fresh.database, async (open) => {
+        await decideOf()(
+          { runId: run, step: 'triaged', transaction: open },
+          { waitStep: 'ask', optionId: 'close', count: 1 },
+        );
+        return ok(undefined);
+      });
+    const rows = await fresh.database
+      .selectFrom('signals')
+      .select(['name', 'dedupe_key', 'payload', 'sent_by'])
+      .where('run_id', '=', run)
+      .execute();
+    expect(rows).toEqual([
+      { name: 'ask', dedupe_key: 'edgar:ask:1', payload: { answer: 'close' }, sent_by: 'decide' },
+    ]);
+  });
+
+  test('keeps nothing when the step that decided rolls back', async () => {
+    const run = await runOf('rolled');
+    const rolled = await transaction(fresh.database, async (open) => {
+      await decideOf()(
+        { runId: run, step: 'triaged', transaction: open },
+        { waitStep: 'ask', optionId: 'close', count: 1 },
+      );
+      return err('rolled back');
+    });
+    expect(rolled.ok).toBe(false);
+    const rows = await fresh.database
+      .selectFrom('signals')
+      .select('id')
+      .where('run_id', '=', run)
+      .execute();
+    expect(rows).toEqual([]);
   });
 });
 
