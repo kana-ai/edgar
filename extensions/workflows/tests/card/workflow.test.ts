@@ -553,6 +553,17 @@ describe('cardToPr', () => {
     ]);
   });
 
+  test('triage that answers a person must act says in the notice what they must do, however long the reason is', async () => {
+    const state = world();
+    const reason = `I traced every place the scanner names. ${'No caller reaches it. '.repeat(20)}Please mark them in the scanner`;
+    const ask = 'Mark the 18 places as false positives in the scanner: no path comes from a caller';
+    state.replies.triage = JSON.stringify({ decision: 'person', reason, ask, facts: [] });
+    await drive(flow(state), state, team);
+    expect(state.notified).toMatchObject([
+      { notice: { kind: 'declined', reason, brief: `${ask}; can a person take it from here?` } },
+    ]);
+  });
+
   test('triage that declines as already done on a commit of the default branch ends the run, after one compare per commit', async () => {
     const state = world();
     const sha = 'd'.repeat(40);

@@ -652,13 +652,16 @@ function behalfOf(input: RunInput): NoticePerson | undefined {
 /**
  * The notice for a card triage declined because only a person can resolve it, posted where questions go.
  * @param input The run's input, whose item is the card.
- * @param reason What the person must do, in triage's words.
+ * @param reason Why only a person can, in triage's words.
+ * @param ask What the person must do in one sentence, when triage said it; else a reason too long for the brief is told by its last sentence, which says what to do.
  * @returns The notice.
  */
-export function declinedNotice(input: RunInput, reason: string): QueuedNotice {
+export function declinedNotice(input: RunInput, reason: string, ask?: string): QueuedNotice {
   const brief = briefOf(
     'Can a person take it from here?',
+    ...(ask === undefined ? [] : [ask]),
     `This needs a person, not a code change: ${reason}`,
+    reason.split(/(?<=[.!?])\s+(?=[A-Z])/).at(-1) ?? reason,
     'This card needs a person, not a code change',
   );
   return { kind: 'declined', card: cardOf(input.item), reason, brief };

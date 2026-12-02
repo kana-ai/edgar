@@ -168,6 +168,7 @@ export function afterTriage(project: ProjectFacts): 'analyze' | 'plan' {
  * @param seen The seen state.
  * @param decision Nothing to change, or a person must act.
  * @param reason Why.
+ * @param ask What the person must do in one sentence, when triage said it.
  * @returns The jump that ends the run.
  */
 async function declined(
@@ -176,10 +177,11 @@ async function declined(
   seen: z.infer<typeof Seen>,
   decision: 'nothing' | 'person',
   reason: string,
+  ask?: string,
 ): Promise<Jump<'ended', z.infer<typeof Halt>>> {
   const found = problem(errors, 'error_flow_declined', { step: 'triage', reason });
   if (decision === 'person')
-    await ports.notify(context, declinedNotice(seen.input, reason), 'declined');
+    await ports.notify(context, declinedNotice(seen.input, reason, ask), 'declined');
   return halted(ports, context, seen, declinedText('triage', reason), found);
 }
 
@@ -234,7 +236,7 @@ export async function triaged(
   if (read.ok && read.value instanceof Jump) return ok(read.value);
   const { reask: _reask, ...seen } = stored.value;
   const json = replyJson(reply.text);
-  const { decision, reason, facts } = parseTriage(json.ok ? json.value : undefined);
+  const { decision, reason, ask, facts } = parseTriage(json.ok ? json.value : undefined);
   const refuted = decision === 'nothing' && reply.unconfirmed.length > 0;
   const acted = refuted ? 'work' : decision;
   switch (acted) {
@@ -247,7 +249,7 @@ export async function triaged(
     }
     case 'nothing':
     case 'person':
-      return ok(await declined(ports, context, seen, acted, reason));
+      return ok(await declined(ports, context, seen, acted, reason, ask));
     case 'review':
       return ok(await handedToReview(ports, context, seen, reason, reply.review));
     default:
