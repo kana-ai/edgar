@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import type { ProviderVariables } from '../port/provider';
 
 /** The only PATH a session sees. */
 export const sessionPath = '/usr/local/bin:/usr/bin:/bin';
@@ -6,8 +7,8 @@ export const sessionPath = '/usr/local/bin:/usr/bin:/bin';
 /** What a session's environment is built from; nothing of edgard's own environment is read. */
 export interface EnvironmentInput {
   readonly slot: string;
-  readonly anthropicBaseUrl: string;
-  readonly openaiBaseUrl: string;
+  /** Each model provider's variables, with the proxy URL its clients are given. */
+  readonly providers: readonly { readonly variables: ProviderVariables; readonly url: string }[];
   readonly sessionToken: string;
   /** The registry tunnel's URL; without it the session reaches no registry. */
   readonly registryProxyUrl?: string;
@@ -76,7 +77,7 @@ export function registryEnvironment(
 
 /**
  * Builds a session's environment from nothing: a fixed PATH, HOME inside the slot's git folder so it never shows in a diff, Codex's home in the unit's private /var/tmp, since sessions of one run share the slot home as different agent users and Codex changes the mode of state files it finds there, which only their owner may, the proxy base URLs, the session token in place of every API key, the registry tunnel when there is one, and the project's cache folder as EDGAR_PROJECT_CACHE when there is one.
- * @param input The slot, the proxy URLs, the session token and the registry tunnel's URL.
+ * @param input The slot, each model provider's variables and proxy URL, the session token and the registry tunnel's URL.
  * @returns The variables, and no others.
  */
 export function sessionEnvironment(input: EnvironmentInput): Readonly<Record<string, string>> {
@@ -86,10 +87,12 @@ export function sessionEnvironment(input: EnvironmentInput): Readonly<Record<str
     LANG: 'C.UTF-8',
     TZ: 'UTC',
     EDGAR_AUTOMATED: '1',
-    ANTHROPIC_BASE_URL: input.anthropicBaseUrl,
-    OPENAI_BASE_URL: input.openaiBaseUrl,
-    ANTHROPIC_API_KEY: input.sessionToken,
-    OPENAI_API_KEY: input.sessionToken,
+    ...Object.fromEntries(
+      input.providers.flatMap(({ variables, url }) => [
+        [variables.baseUrl, url],
+        [variables.apiKey, input.sessionToken],
+      ]),
+    ),
     CODEX_HOME: '/var/tmp',
     ...(input.slot === '' ? {} : slotTrust(input.slot)),
     ...(input.registryProxyUrl === undefined

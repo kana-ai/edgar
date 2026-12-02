@@ -3,7 +3,7 @@ import { errors } from '../error';
 import { parseLogin } from './login';
 import { authorize, type CredentialKind } from '../proxy/credentials';
 import { subscriptionSystem } from '../proxy/request';
-import type { Vendor } from '../proxy/usage';
+import type { Vendor } from '../port/provider';
 import { limitedUntil } from './rotation';
 
 /** A credential to check, before it is stored or when its owner asks. */

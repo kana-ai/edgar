@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { anthropic } from '@edgar/extension-anthropic';
+import { openai } from '@edgar/extension-openai';
 import {
   errors as agentErrors,
   parseAgent,
@@ -340,6 +342,7 @@ function portWith(
   };
   const proxy = startModelProxy({
     environment: { ANTHROPIC_API_KEY: 'sentinel-anthropic-credential' },
+    providers: [anthropic, openai],
     spendOf: () => Promise.resolve(ok(0)),
     upstream: () => Promise.resolve(new Response(message, { status: 200 })),
     priced: () => true,
@@ -788,7 +791,7 @@ describe('createAgentPort open', () => {
     await sessions.port.open(requestFor('coder'), signal);
     await sessions.port.open(requestFor('reader'), signal);
     expect(trace.hosts.length).toBe(1);
-    expect(trace.hosts[0]?.proxyBaseUrl('anthropic')).toBe('http://127.0.0.1:7001/anthropic');
+    expect(trace.hosts[0]?.proxyBaseUrl(anthropic)).toBe('http://127.0.0.1:7001/anthropic');
   });
 
   test('runs an edgar agent on the built-in runtime when no mount provides one', async () => {
@@ -838,8 +841,8 @@ describe('createAgentPort open', () => {
     const visible = [
       ...trace.argv,
       ...trace.lines,
-      host?.proxyBaseUrl('anthropic') ?? '',
-      host?.proxyBaseUrl('openai') ?? '',
+      host?.proxyBaseUrl(anthropic) ?? '',
+      host?.proxyBaseUrl(openai) ?? '',
       ...(host?.guardCommand(trace.specs[0]?.guardSocket ?? '') ?? []),
       JSON.stringify(trace.specs[0]?.budget),
     ].join('\n');

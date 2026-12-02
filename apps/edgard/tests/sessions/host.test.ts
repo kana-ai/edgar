@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { anthropic } from '@edgar/extension-anthropic';
+import { openai } from '@edgar/extension-openai';
 import {
   agentName,
   err,
@@ -105,7 +107,8 @@ function hostWith(
     {
       proxy: {
         tokenOf: (id) => (id === sessionId ? token : undefined),
-        baseUrl: (vendor) => `http://127.0.0.1:7001/${vendor}`,
+        providers: [anthropic, openai],
+        baseUrl: (provider) => `http://127.0.0.1:7001${provider.base}`,
       },
       facts: allProperties,
       sessionRoot: '/srv/sessions',
@@ -245,7 +248,7 @@ describe('runtimeHost spawn', () => {
     const { host } = hostWith();
     const weak = runtimeHost(
       {
-        proxy: { tokenOf: () => token, baseUrl: () => 'http://127.0.0.1:7001' },
+        proxy: { tokenOf: () => token, providers: [], baseUrl: () => 'http://127.0.0.1:7001' },
         facts: { ...allProperties, agentUser: false },
         sessionRoot: '/srv/sessions',
         searchPath: '/opt/runtimes/bin:/usr/bin:/bin',
@@ -285,8 +288,8 @@ describe('runtimeHost commands', () => {
     expect(version.ok ? undefined : version.error.code).toBe('error_session_version_unreadable');
   });
 
-  test('hands out the proxy base URL of a vendor', () => {
-    expect(hostWith().host.proxyBaseUrl('openai')).toBe('http://127.0.0.1:7001/openai');
+  test("hands out the proxy base URL of a runtime's model provider", () => {
+    expect(hostWith().host.proxyBaseUrl(openai)).toBe('http://127.0.0.1:7001/openai/v1');
   });
 });
 

@@ -3,7 +3,7 @@ import { err, memberId, ok, problem, type MemberId, type Problem, type Result } 
 import { read, transaction, type Database, type DatabaseTransaction } from '@edgar/database';
 import { errors } from '../error';
 import type { CredentialKind } from '../proxy/credentials';
-import type { Vendor } from '../proxy/usage';
+import type { Vendor } from '../port/provider';
 import { seal, unseal } from './cipher';
 import { loginText, parseLogin, type ChatgptLogin } from './login';
 import type { Checked } from './probe';

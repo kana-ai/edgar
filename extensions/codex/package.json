@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@edgar/core": "workspace:*",
+    "@edgar/extension-openai": "workspace:*",
     "@edgar/runtime": "workspace:*",
     "zod": "catalog:"
   },

@@ -43,7 +43,8 @@ function proxyOf(seen: string[]): JudgeProxy {
     revoke: (token) => {
       seen.push(`revoke ${token}`);
     },
-    baseUrl: () => 'http://127.0.0.1:4200/anthropic',
+    providers: [{ id: 'anthropic', base: '/anthropic' }],
+    baseUrl: (provider) => `http://127.0.0.1:4200${provider.base}`,
     tokenOf: () => 'session-token',
   };
 }
@@ -74,6 +75,18 @@ describe('sessionJudge', () => {
     expect(sent[0]?.url).toBe('http://127.0.0.1:4200/anthropic/v1/messages');
     expect(sent[0]?.key).toBe('judge-token');
     expect(JSON.parse(sent[0]?.body ?? '{}')).toMatchObject({ model: judgeModel });
+  });
+
+  test('fails without a token or a call when no mounted runtime calls its provider', async () => {
+    const seen: string[] = [];
+    const sent: string[] = [];
+    const judge = sessionJudge({ ...proxyOf(seen), providers: [] }, request, (url) => {
+      sent.push(url);
+      return Promise.resolve(reply('{"verdict":"clear"}'));
+    });
+    const judged = await judge.judge('Is this call safe?', signal);
+    expect(judged.ok ? undefined : judged.error.code).toBe('error_session_judge_failed');
+    expect([seen, sent]).toEqual([[], []]);
   });
 
   test('fails on a refused answer, an answer that does not parse and a call that throws', async () => {
