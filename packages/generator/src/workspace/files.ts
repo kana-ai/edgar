@@ -375,7 +375,7 @@ interface CardAgent {
   readonly name: string;
   readonly title: string;
   readonly description: string;
-  readonly runtime: 'claude-code' | 'codex';
+  readonly runtime: string;
   readonly model: string;
   readonly effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
   readonly tools: readonly string[];

@@ -11,8 +11,8 @@ import type {
 import type { PermissionPolicy } from '../admission/policy';
 import type { PromptPrefix } from '../prompt/prefix';
 
-/** The runtimes behind the port; each is also the name of its extension and of the AGENT.md runtime key. */
-export type RuntimeName = 'claude-code' | 'claude-sdk' | 'codex' | 'edgar';
+/** The name of a runtime behind the port, which AGENT.md names it by: a mounted extension's, or `edgar`, the built-in one. */
+export type RuntimeName = string;
 
 /** How a session may touch its slot: reviewers and bouncers read only. */
 export type SlotAccess = 'read-write' | 'read-only';

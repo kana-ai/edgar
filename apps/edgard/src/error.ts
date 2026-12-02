@@ -239,7 +239,7 @@ export const errors = {
     kind: 'unavailable',
     description:
       "Edgar's own runtime is not configured on this worker, so agent #{agent} cannot run on it.",
-    fix: 'Give agent #{agent} a runtime a mounted extension provides, such as claude-code or codex.',
+    fix: 'Give agent #{agent} a runtime a mounted extension provides.',
   },
   error_session_runtime_missing: {
     kind: 'unavailable',

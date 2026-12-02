@@ -117,6 +117,12 @@ export const errors = {
     description: '#{path} does not set #{keys}, so the dev stack helper refuses every run.',
     fix: 'Add #{keys} to #{path} as the self-hosting guide shows, then run doctor again.',
   },
+  error_agent_runtime_missing: {
+    kind: 'not_found',
+    description:
+      'Agent #{agent} runs on #{runtime}, and no mounted extension provides it, so its sessions cannot start.',
+    fix: 'Mount the extension that provides #{runtime} in edgar.config.ts, or change the runtime in agents/#{agent}/AGENT.md.',
+  },
   error_model_price_missing: {
     kind: 'invalid',
     description:

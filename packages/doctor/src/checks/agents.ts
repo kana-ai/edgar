@@ -1,6 +1,9 @@
 import { loadProjectSkills, loadRegistry, type AgentDefinition } from '@edgar/agents';
 import type { Workspace } from '@edgar/configuration';
-import { failures, pass, skip, type Check } from '../report/check';
+import { problem, type ExtensionMount } from '@edgar/core';
+import { runtimeOf } from '@edgar/runtime';
+import { errors } from '../error';
+import { failures, pass, skip, warning, type Check } from '../report/check';
 
 /** Loads a workspace's agents and skills; replaced in tests. */
 export type LoadRegistry = typeof loadRegistry;
@@ -51,4 +54,39 @@ export async function checkAgents(
     ...(owned.length === 0 ? [] : [pass('project skills', owned.join('; '))]),
   ];
   return { checks, agents };
+}
+
+/** The runtime EDGAR itself provides, which no extension mounts. */
+const builtIn = 'edgar';
+
+/**
+ * Checks that a mounted extension provides the runtime each agent names, since an agent on any other runtime cannot start a session; a workspace that mounts fewer runtimes than its agents name still works for the rest, so this only warns.
+ * @param agents The agents, or undefined when they did not load.
+ * @param mounts The mounted extensions, or undefined when the configuration did not load.
+ * @returns One warning per agent with no runtime, or one pass that names the runtimes, or one skip.
+ */
+export function checkRuntimes(
+  agents: readonly AgentDefinition[] | undefined,
+  mounts: readonly Pick<ExtensionMount, 'runtime'>[] | undefined,
+): readonly Check[] {
+  const name = 'agent runtimes';
+  if (agents === undefined) return [skip(name, 'skipped until the agents load')];
+  if (mounts === undefined) return [skip(name, 'the extensions did not load')];
+  const provided = new Set([
+    builtIn,
+    ...mounts.flatMap((mount) => {
+      const adapter = runtimeOf(mount.runtime);
+      return adapter.ok ? [adapter.value.name] : [];
+    }),
+  ]);
+  const named = agents.map(({ frontmatter }) => ({
+    agent: frontmatter.name,
+    runtime: frontmatter.runtime,
+  }));
+  const missing = named.filter(({ runtime }) => !provided.has(runtime));
+  if (missing.length > 0)
+    return missing.map((found) =>
+      warning(name, problem(errors, 'error_agent_runtime_missing', found)),
+    );
+  return [pass(name, listed([...new Set(named.map(({ runtime }) => runtime))].toSorted()))];
 }

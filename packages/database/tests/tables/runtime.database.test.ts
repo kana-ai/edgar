@@ -137,7 +137,7 @@ const refusals = [
     'unique',
     sql`INSERT INTO prices ${priceColumns} VALUES ('gpt-5.5', '2026-11-28T00:00:00Z', 1, 1, 1, 1, 'https://x')`,
   ],
-  ['sessions_runtime_check', 'check', sql`UPDATE sessions SET runtime = 'claude-cli'`],
+  ['sessions_runtime_check', 'check', sql`UPDATE sessions SET runtime = 'Claude CLI'`],
   ['sessions_model_check', 'check', sql`UPDATE sessions SET model = 'Sonnet'`],
   ['sessions_provider_session_check', 'check', sql`UPDATE sessions SET provider_session = ''`],
   ['sessions_prefix_check', 'check', sql`UPDATE sessions SET prefix_sha256 = decode('00', 'hex')`],
@@ -203,6 +203,11 @@ describe('the runtime tables', () => {
       ok: false,
       error: { code: `error_database_${kind}_violation`, constraint },
     });
+  });
+
+  test('keep a session of any runtime name, not only those EDGAR first knew', async () => {
+    const statement = sql`INSERT INTO sessions ${sessionColumns}) VALUES (${run.id}, ${step.id}, 'acme-agent', 'acme-1', decode(repeat('00', 32), 'hex'), decode(repeat('00', 32), 'hex'))`;
+    expect((await runStatement(database, statement)).ok).toBe(true);
   });
 
   test('keep an incomplete, unpriced usage row of a reply with no usage', async () => {

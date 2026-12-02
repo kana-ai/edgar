@@ -9,7 +9,6 @@ export {
   modelAlias,
   modelOf,
   reservedPrefixes,
-  runtimeNames,
   skillName,
   ToolName,
   toolNames,

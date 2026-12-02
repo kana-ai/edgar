@@ -57,6 +57,19 @@ describe('runDoctor', () => {
     });
   });
 
+  test('checks that the runtimes the agents name are mounted', async () => {
+    const doctor = await runDoctor('/nowhere', {}, noHost, {
+      loadWorkspace,
+      loadConfiguration,
+      loadRegistry: () => Promise.resolve(ok({ agents: [], skills: [] })),
+      inspect,
+    });
+    expect(doctor.checks.find((check) => check.name === 'agent runtimes')).toMatchObject({
+      status: 'pass',
+      detail: 'none',
+    });
+  });
+
   test('fails with a fix when the database URL is unset', async () => {
     const doctor = await runDoctor('/nowhere', {}, noHost, {
       loadWorkspace,
