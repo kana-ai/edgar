@@ -131,6 +131,8 @@ const pullSteps: ReadonlyMap<string, string> = new Map([
   ['chosen', 'Read the answer'],
   ['discuss', 'Answer on the pull request'],
   ['discussed', 'Posted the answer'],
+  ['catch-up', 'Checked out the newer commits'],
+  ['caught-up', 'Read the newer commits'],
   ['fix', 'Apply the chosen findings'],
   ['fixed', 'Read the changes'],
   ['push', 'Pushed the changes'],

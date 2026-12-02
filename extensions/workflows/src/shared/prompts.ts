@@ -532,15 +532,21 @@ export function discussPrompt(state: Posted): string {
 }
 
 /**
- * The prompt that applies the review findings the review fixes at once or the pull request's author chose, with their suggested code as guidance and the author's words.
+ * The prompt that applies the review findings the review fixes at once or the pull request's author chose, with their suggested code as guidance and the author's words; once the run caught up with newer commits, it says the findings are about the reviewed commit.
  * @param state The posted state, with the chosen ids.
  * @returns The prompt.
  */
 export function applyPrompt(state: Posted): string {
   const chosen = new Set(state.review.chosen ?? []);
   const findings = state.review.findings.filter((finding) => chosen.has(finding.id));
+  const { reviewed } = state.review;
   return [
     'Apply these review findings to this pull request. Change the checkout so each is fixed. The suggested code is what the review proposed for those lines; use it as guidance. Change only what the findings need. Edit files only: do not commit or push.',
+    ...(reviewed === undefined
+      ? []
+      : [
+          `The review read commit ${reviewed}, and newer commits were pushed since. The checkout holds them and no earlier edit of yours, so find the code each finding is about: its lines and its suggested code are from the reviewed commit. Change nothing for a finding the newer commits already fixed, and do not refuse because of it.`,
+        ]),
     fence(untrusted(suggested(findings)), 'the review'),
     ...instructed(
       state.review.text === undefined ? [] : [state.review.text],

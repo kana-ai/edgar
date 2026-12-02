@@ -29,6 +29,7 @@ import { posted } from './review';
 import { Opened, Posted, Unreviewable } from './state';
 import {
   applied,
+  caughtUp,
   checkedOut,
   closed,
   fixesFound,
@@ -36,6 +37,7 @@ import {
   pullChecked,
   pushedFixes,
   replied,
+  restarted,
   started,
   threaded,
 } from './steps';
@@ -49,13 +51,15 @@ const askSeconds = 24 * 3600;
 /** What the question after a review ends with: the person's answer, or null once it closed unanswered. */
 const Asked = z.union([ApplyAnswer, z.null()]);
 
+/** What a checkout of the pull request ends with: the state for its checks, or why there is none. */
+const checkout = z.union([Opened, Unreviewable]);
+
 /**
  * The checkout of the pull request and card.to-pr's checks on it.
  * @param ports The ports.
  * @returns The steps.
  */
 function openSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
-  const checkout = z.union([Opened, Unreviewable]);
   return [
     idempotent(
       'slot',
@@ -80,7 +84,7 @@ function openSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 4,
       kind: 'local',
       show: true,
-      jumps: ['ended', 'push', 'threaded'],
+      jumps: ['ended', 'fix', 'push', 'threaded'],
       input: z.union([Reviewable, Refused]),
       output: z.union([Reviewable, Halt, Posted]),
       run: (context, state) => passed(ports, context, state),
@@ -114,7 +118,7 @@ function postSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 5,
       kind: 'local',
       show: true,
-      jumps: ['replied', 'fix', 'ended', 'threaded'],
+      jumps: ['replied', 'catch-up', 'fix', 'ended', 'threaded'],
       input: Posted,
       output: z.union([Posted, Halt]),
       run: (context, state) => offered(ports, context, state),
@@ -144,7 +148,7 @@ function postSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The reviewer's answer to a person, and the fixer of the findings the review fixes at once or the author chose, which goes back to the checks before the push.
+ * The reviewer's answer to a person, the checkout of a branch someone else pushed to at its new head, whose checks run before the fix, and the fixer of the findings the review fixes at once or the author chose, which goes back to the checks before the push.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -159,6 +163,23 @@ function talkSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       input: Reply,
       output: Posted,
       run: (context, reply) => discussed(ports, context, reply),
+    }),
+    idempotent(
+      'catch-up',
+      5,
+      { input: Posted, output: checkout },
+      (state) => state.input.item.upstreamId,
+      (context, state, signal) => caughtUp(ports, context, state, signal),
+      checksSeconds,
+    ),
+    defineLocalStep({
+      name: 'caught-up',
+      stage: 5,
+      kind: 'local',
+      jumps: ['verify', 'threaded', 'ended'],
+      input: checkout,
+      output: z.union([Proved, Posted, Halt]),
+      run: (context, state) => restarted(ports, context, state),
     }),
     agentStep('fix', 5, cardAgents.fix, Posted, applyPrompt),
     defineLocalStep({
@@ -175,7 +196,7 @@ function talkSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The push of the fixes, the review posted as the fix's summary when it was not posted yet, else the word in each applied note's thread with the withdrawal of the request for changes once no blocker is open, the way back to the author's answers while findings stay open, the summary on the pull request, and the last step.
+ * The push of the fixes, the way back to a head the branch moved to meanwhile, the review posted as the fix's summary when it was not posted yet, else the word in each applied note's thread with the withdrawal of the request for changes once no blocker is open, the way back to the author's answers while findings stay open, the summary on the pull request, and the last step.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -206,7 +227,7 @@ function replySteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 6,
       kind: 'local',
       show: true,
-      jumps: ['ended', 'noted'],
+      jumps: ['ended', 'noted', 'catch-up', 'threaded'],
       input: Posted,
       output: z.union([Posted, Halt]),
       run: (context, state) => replied(ports, context, state),
@@ -223,7 +244,7 @@ function replySteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The pr.review workflow: a pull request a person opened, checked out with its base merged in, checked, reviewed and bounced with card.to-pr's own steps. The review level the pull request's author picked, read when the review is planned, says how much EDGAR fixes before it asks. At the default level, Just fix it, EDGAR then fixes every upheld finding at once, checks the fix and pushes one commit to the pull request's own branch, and posts the review after it, each finding marked fixed in that commit or open, with notes on the open ones. A finding on a protected path is never fixed without a person: the review asks the pull request's author about it, talks with the team there, and fixes only what the author approves, round after round, until every finding is applied or the author skips the rest. It comments or asks for changes, and never approves or merges: a person does. An outside author's pull request is never checked out.
+ * The pr.review workflow: a pull request a person opened, checked out with its base merged in, checked, reviewed and bounced with card.to-pr's own steps. The review level the pull request's author picked, read when the review is planned, says how much EDGAR fixes before it asks. At the default level, Just fix it, EDGAR then fixes every upheld finding at once, checks the fix and pushes one commit to the pull request's own branch, and posts the review after it, each finding marked fixed in that commit or open, with notes on the open ones. A finding on a protected path is never fixed without a person: the review asks the pull request's author about it, talks with the team there, and fixes only what the author approves, round after round, until every finding is applied or the author skips the rest. A branch someone else pushes to before or during a fix is caught up with, at most three times: the same findings are fixed on its new head, which is checked again and never reviewed again. It comments or asks for changes, and never approves or merges: a person does. An outside author's pull request is never checked out.
  * shortcut: an outside author's pull request gets no review yet, since reading it needs a checkout of code no team member vouched for; give it a review from the forge's diff once that is decided.
  * @param ports Every outside effect.
  * @returns The checked workflow, or the first problem with its definition.
