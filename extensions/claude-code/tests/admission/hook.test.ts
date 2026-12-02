@@ -19,6 +19,10 @@ describe('hookRequest', () => {
     ['Grep', 'fs.search'],
     ['Write', 'fs.edit'],
     ['WebFetch', 'claude:WebFetch'],
+    ['mcp__edgar__vendor__look', 'vendor__look'],
+    ['mcp__edgar__shell', 'claude:mcp__edgar__shell'],
+    ['mcp__edgar__fs.edit', 'claude:mcp__edgar__fs.edit'],
+    ['mcp__other__vendor__look', 'claude:mcp__other__vendor__look'],
   ])('maps the Claude tool %s to %s', (name, tool) => {
     expect(hookRequest(JSON.stringify({ ...bash, tool_name: name }), 'shell.readonly')).toEqual({
       callId: 'toolu_01',

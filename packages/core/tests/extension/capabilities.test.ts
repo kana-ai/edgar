@@ -19,9 +19,12 @@ const board = defineExtension({
     {
       name: 'find_card',
       description: 'Finds a card by number.',
-      input: z.strictObject({ number: z.int().min(1) }),
-      run: async (input: { readonly number: number }, context) =>
-        ok(`${context.mountId}:${context.options.prefix}${input.number}`),
+      reads: true,
+      input: z.strictObject({ number: z.int().min(1), list: z.string().default('open') }),
+      run: async (input: { readonly number: number }, context, call) =>
+        call.signal.aborted
+          ? ok('stopped')
+          : ok(`${context.mountId}:${context.options.prefix}${input.number}`),
     },
   ],
   routes: [
@@ -73,15 +76,34 @@ function mounted(id: string) {
 }
 
 describe('a mounted tool', () => {
+  test('has the JSON schema of its input, in which a field with a default may be left out', () => {
+    expect(mounted('board').tool.inputSchema).toMatchObject({
+      type: 'object',
+      properties: { number: { type: 'integer' }, list: { type: 'string' } },
+      required: ['number'],
+    });
+  });
+
   test('is namespaced by its mount and runs with its context and parsed input', async () => {
     const { tool } = mounted('board-two');
     expect(tool.name).toBe('board-two__find_card');
-    expect(await tool.run({ number: 12 })).toEqual({ ok: true, value: 'board-two:#12' });
+    expect(await tool.run({ number: 12 }, { signal: new AbortController().signal })).toEqual({
+      ok: true,
+      value: 'board-two:#12',
+    });
+  });
+
+  test("is handed its call's signal", async () => {
+    const { tool } = mounted('board');
+    expect(await tool.run({ number: 12 }, { signal: AbortSignal.abort() })).toEqual({
+      ok: true,
+      value: 'stopped',
+    });
   });
 
   test('refuses input that does not parse, without running', async () => {
     const { tool } = mounted('board');
-    expect(await tool.run({ number: 0 })).toMatchObject({
+    expect(await tool.run({ number: 0 }, { signal: new AbortController().signal })).toMatchObject({
       ok: false,
       error: { code: 'error_tool_input_invalid' },
     });

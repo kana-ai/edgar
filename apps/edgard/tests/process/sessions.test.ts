@@ -1,6 +1,12 @@
-import { describe, expect, test } from 'bun:test';
+import { loadWorkspace } from '@edgar/configuration';
+import { afterAll, describe, expect, test } from 'bun:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { ok, Secret, type GitAccess, type LogSource } from '@edgar/core';
+import { z } from 'zod';
 import {
+  catalogsOf,
   gitOptions,
   projectLogs,
   projectStageProblems,
@@ -132,5 +138,49 @@ describe('workflowKnobProblems', () => {
       ],
     };
     expect(workflowKnobProblems(workspace)).toEqual([]);
+  });
+});
+
+describe('catalogsOf', () => {
+  const roots: string[] = [];
+
+  afterAll(async () => {
+    await Promise.all(roots.map((root) => rm(root, { recursive: true })));
+  });
+
+  /**
+   * Loads the catalogs of a workspace with one mode, whose mounts offer one tool.
+   * @param tools The tools the mode lists.
+   * @returns The catalogs, or the problems.
+   */
+  async function catalogsWith(tools: string) {
+    const root = await mkdtemp(join(tmpdir(), 'edgar-catalogs-'));
+    roots.push(root);
+    await Bun.write(
+      join(root, 'edgar.toml'),
+      `[workspace]\nname = "team"\n[modes]\nfeeder_team = [${tools}]\n`,
+    );
+    const workspace = await loadWorkspace(root);
+    if (!workspace.ok) throw new Error('the workspace did not load');
+    return catalogsOf(workspace.value, [
+      {
+        name: 'vendor__look',
+        description: 'Looks one thing up.',
+        input: z.strictObject({}),
+        inputSchema: {},
+        run: async () => ok('found'),
+      },
+    ]);
+  }
+
+  test('stops the start on a tool a mode names that no mount offers', async () => {
+    expect(await catalogsWith('"fs.read", "vendor__serch"')).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_session_tool_unmounted' }],
+    });
+  });
+
+  test('lets a workspace start whose modes name tools the mounts offer', async () => {
+    expect(await catalogsWith('"fs.read", "vendor__look"')).toMatchObject({ ok: true });
   });
 });
