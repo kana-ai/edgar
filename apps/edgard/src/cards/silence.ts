@@ -1,4 +1,4 @@
-import type { AnswerPorts, SilenceRequest } from '@edgar/extension-workflows';
+import type { AnswerPorts, CardPorts, SilenceRequest } from '@edgar/extension-workflows';
 import { upstreamId, type UpstreamId } from '@edgar/core';
 import { enqueueSilence, type LocalContext } from '@edgar/engine';
 import { sql } from 'kysely';
@@ -80,11 +80,32 @@ async function sourceOf(
           upstreamId: item.upstreamId,
           findings: await cardFindings(context, item.mount, item.upstreamId),
         };
+  return runSource(context, about);
+}
+
+/** The item a run came from, and when the run started, which is when its item was read. */
+interface RunSource extends Source {
+  readonly readAt: Date;
+}
+
+/**
+ * Finds the item a run of the asking run's own project came from.
+ * @param context The asking step's context, whose transaction the reads join.
+ * @param id The run the item started, which may be the asking run.
+ * @returns The item, or undefined when the run is not of this project or came from no feed.
+ */
+async function runSource(context: LocalContext, id: string): Promise<RunSource | undefined> {
   const run = await context.transaction
     .selectFrom('runs as named')
     .innerJoin('runs as asking', 'asking.project_id', 'named.project_id')
-    .select(['named.ticket', 'named.settings', 'named.project_id', 'named.input'])
-    .where('named.id', '=', about)
+    .select([
+      'named.ticket',
+      'named.settings',
+      'named.project_id',
+      'named.input',
+      'named.created_at',
+    ])
+    .where('named.id', '=', id)
     .where('asking.id', '=', context.runId)
     .executeTakeFirst();
   const settings = RunFeed.safeParse(run?.settings);
@@ -98,7 +119,36 @@ async function sourceOf(
     .orderBy('created_at', 'desc')
     .executeTakeFirst();
   if (feed === undefined) return undefined;
-  return { mount: feed.extension, upstreamId: ticket.data, findings: findingsOf(run.input) };
+  return {
+    mount: feed.extension,
+    upstreamId: ticket.data,
+    findings: findingsOf(run.input),
+    readAt: run.created_at,
+  };
+}
+
+/**
+ * Owes closing one item in its scanner with a person's decision.
+ * @param context The asking step's context, whose transaction the row joins.
+ * @param dedupeKey The key that keeps the close once.
+ * @param source The item.
+ * @param decision The person's words, why and when.
+ * @returns Once the row is stored.
+ */
+async function owed(
+  context: LocalContext,
+  dedupeKey: string,
+  source: Source,
+  decision: Pick<SilenceRequest, 'note' | 'reason' | 'at'>,
+): Promise<void> {
+  const { note, reason, at } = decision;
+  await enqueueSilence(context.transaction, {
+    runId: context.runId,
+    dedupeKey,
+    mount: source.mount,
+    silence: { upstreamId: source.upstreamId, note, reason, decidedAt: at.toISOString() },
+    findings: source.findings,
+  });
 }
 
 /**
@@ -110,18 +160,28 @@ export function silenceOf(mounts: ReadonlySet<string>): AnswerPorts['silence'] {
   return async (context, request) => {
     const source = await sourceOf(context, request);
     if (source === undefined || !mounts.has(source.mount)) return false;
-    await enqueueSilence(context.transaction, {
-      runId: context.runId,
-      dedupeKey: request.key,
-      mount: source.mount,
-      silence: {
-        upstreamId: source.upstreamId,
-        note: request.note,
-        reason: request.reason,
-        decidedAt: request.at.toISOString(),
-      },
-      findings: source.findings,
-    });
+    await owed(context, request.key, source, request);
     return true;
+  };
+}
+
+/**
+ * Builds the ports that offer and owe closing, in its scanner, the item a run came from, once per run and as it was when the run started, so what the scanner found since stays open.
+ * @param mounts The mounts whose feeder can close findings: those that set upstream = true.
+ * @returns The ports.
+ */
+export function closingOf(mounts: ReadonlySet<string>): Pick<CardPorts, 'closable' | 'close'> {
+  const closableSource = async (context: LocalContext) => {
+    const source = await runSource(context, context.runId);
+    return source !== undefined && mounts.has(source.mount) ? source : undefined;
+  };
+  return {
+    closable: async (context) => (await closableSource(context)) !== undefined,
+    close: async (context, decision) => {
+      const source = await closableSource(context);
+      if (source === undefined) return false;
+      await owed(context, `silence:${context.runId}`, source, { ...decision, at: source.readAt });
+      return true;
+    },
   };
 }
