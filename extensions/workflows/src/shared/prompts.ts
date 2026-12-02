@@ -382,6 +382,30 @@ function decided(state: z.infer<typeof Triaged>): string[] {
 }
 
 /**
+ * Tells the planner to move a card whose work belongs to another project of the workspace, never to decline it, why Edgar could not move it where the planner said, and, once Edgar moved it here, that it stays.
+ * @param state The triaged state.
+ * @returns The note, or nothing for a card that cannot be moved and was not.
+ */
+function planMoveNote({ input, movable, moveRefused, project }: z.infer<typeof Triaged>): string[] {
+  if (input.moved !== undefined)
+    return [
+      `Edgar moved this card here from ${input.moved.repository}. It cannot be moved again, so plan the change in this repository.`,
+    ];
+  const refused =
+    moveRefused === undefined
+      ? []
+      : [
+          `Edgar could not move this card where you said: ${moveRefused} Plan the change here, or move it only to a project listed below. Another move Edgar cannot carry out ends the run without a change.`,
+        ];
+  if (movable.length === 0) return refused;
+  const at = new Map(project.neighbours.map((entry) => [entry.project, entry.repository]));
+  return [
+    ...refused,
+    `When the work this card needs belongs in one of these projects of this workspace and not in this repository, reply {"move": {"project": its name, "reason": string}} instead of a plan, the reason in one or two sentences the card is told. Edgar moves the card there, where a new run does the work, and nobody is asked. Never decline or ask because the work belongs in one of these:\n${movable.map((name) => `- ${name}: ${at.get(name) ?? 'repository not listed'}`).join('\n')}`,
+  ];
+}
+
+/**
  * The plan prompt; after the implementer sent a plan back, it carries that plan and the reason, and after a person decided, their decision.
  * @param state The triaged state.
  * @returns The prompt.
@@ -407,6 +431,7 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
     voice,
     'Reply with one JSON object: {"title": string, "type": "bug-fix" | "improvement" | "security-fix" | "performance-fix", "paths": [repository paths], "tests": [tests to add], "risk": "low" | "medium" | "high", "riskReason": string, "summary": string, "breaking": boolean, "migration"?: string}. If the card should get no code change after all, reply {"decline": string} with the reason instead.',
     'When a person must decide before you can plan, such as a trade-off, a risk only a person may accept, or a choice between valid options, reply {"ask": string, "options": [{"id": string, "label": string, "needs": "nothing" | "input" | "money" | "access" | "production" | "risk" | "irreversible"}], "recommended": string} instead: the question in plain words, 2 to 6 options, each id lowercase letters, digits and dashes, each label a short choice a person picks, and in recommended the id of the option you recommend. needs says what carrying an option out takes beyond your own work: "nothing" when Edgar can do it in this change with no further fact, "input" when a person must type, name or choose a value, or the one authority only a person holds: spending money, granting access, changing production, accepting a risk, or an act that cannot be undone. Edgar never asks a person: it takes the option you recommend when it needs "nothing", else another option that needs "nothing", and you plan with it; when no option needs "nothing", the run ends without a change. So weigh every option, including a smaller change that still fixes the card, and recommend the wisest one Edgar can carry out itself. Avoid "input" options: look a value such as a version or a tag up with your tools, or plan without it. Say which option you recommend in the question by its label, never by its place, such as "the first", since chat shows the question without the list. Do not say where or how to answer; Edgar says that. Use "decline" only when the card needs no code change at all, never to ask a question.',
+    ...planMoveNote(state),
     ...neighbourLines(state),
     ...protectedNote(
       state,

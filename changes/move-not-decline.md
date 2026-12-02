@@ -1,0 +1,3 @@
+### Changed
+
+- Work that belongs to another project of the workspace is moved there and done, never declined. When the planner finds a card's fix lives in another project that can take it, it moves the card there instead of planning, as triage already does: the card says where it went, and the new run in that project does the work. A decline that names exactly one such project, a planner option that moves the card to one, and that option picked by a run still waiting at an older planner question, all move the card too. A move to a project that cannot take the card goes back to the planner once with the projects that can; a second one ends the run with why. A card EDGAR moved is never moved again, so it never goes back.
