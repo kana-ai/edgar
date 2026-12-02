@@ -1647,20 +1647,23 @@ describe('review loop', () => {
     ]);
   });
 
-  test("a fixer that refuses parks on a person right away, with the fixer's reason", async () => {
+  test('a fixer that refuses ends the run with its reason on the card, asking nobody, since stop is the only answer Edgar would give', async () => {
     const state = world();
     state.replies.bounce = upheld;
     state.replies.fix = JSON.stringify({
       refusal: 'The finding asks for a change to the public API',
     });
     const driven = await drive(flow(state), state, team);
-    expect(driven.waiting).toBe('park');
-    expect(driven.reached.slice(-3)).toEqual(['fix', 'fixed', 'park']);
-    expect(state.asked.map((entry) => entry.prompt)).toEqual([
-      `I couldn't fix what the review found. The finding asks for a change to the public API. Should I try one more round, ship it as it is, or stop? I recommend: Stop. ${answerWhere}`,
+    expect(driven.waiting).toBeUndefined();
+    expect(driven.reached.slice(-3)).toEqual(['fix', 'fixed', 'ended']);
+    expect(driven.failure?.code).toBe('error_fix_refused');
+    expect(state.asked).toEqual([]);
+    expect(state.notified.filter((entry) => entry.notice.kind === 'question')).toEqual([]);
+    expect(state.log).not.toContain('forge:branch');
+    expect(comments(state).at(-1)).toEqual([
+      `comment:ended:${run}`,
+      "I stopped without a pull request: I couldn't fix what the review found. The finding asks for a change to the public API.",
     ]);
-    expect(state.asked.map((entry) => entry.recommendation)).toEqual(['stop']);
-    expect(state.notified.map((entry) => entry.key)).toEqual(['question:park']);
   });
 
   test('a fixer reply that is not the documented JSON stops the run', async () => {
@@ -1795,23 +1798,13 @@ describe('questions with a recommendation', () => {
     ];
     const unread = world();
     unread.replies.review = JSON.stringify({ unreviewed: 'The read-only shell failed to start.' });
-    const refused = world();
-    refused.replies.bounce = upheld;
-    refused.replies.fix = JSON.stringify({
-      refusal: 'The finding asks for a change to the public API',
-    });
     const parks = [];
-    for (const state of [stuck, passes, unread, refused]) {
+    for (const state of [stuck, passes, unread]) {
       const driven = await drive(flow(state), state, team);
       expect(driven.waiting).toBe('park');
       parks.push(...state.asked);
     }
-    expect(parks.map((entry) => entry.recommendation)).toEqual([
-      'stop',
-      'stop',
-      'one_more_round',
-      'stop',
-    ]);
+    expect(parks.map((entry) => entry.recommendation)).toEqual(['stop', 'stop', 'one_more_round']);
     for (const park of parks) {
       const ids = park.options.map((option) => option.optionId);
       expect(ids).toContain(park.recommendation ?? '');

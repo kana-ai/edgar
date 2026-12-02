@@ -87,6 +87,11 @@ export const errors = {
       'The check #{check} could not start: the program it runs was not found or cannot be executed.',
     fix: "Install the program the check runs, make it executable, or correct the check's command in the project file.",
   },
+  error_fix_refused: {
+    kind: 'rejected',
+    description: 'The review found a problem the fixer could not fix: #{reason}',
+    fix: 'Retry the run from its page once the problem can be fixed, or change the card.',
+  },
   error_flow_stopped: {
     kind: 'rejected',
     description: 'A person answered stop to #{step}, so the run ended without a pull request.',
