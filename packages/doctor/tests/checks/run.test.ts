@@ -57,7 +57,7 @@ describe('runDoctor', () => {
     });
   });
 
-  test('checks that the runtimes the agents name are mounted', async () => {
+  test('checks the runtimes and the model prices of the agents against the mounted extensions', async () => {
     const doctor = await runDoctor('/nowhere', {}, noHost, {
       loadWorkspace,
       loadConfiguration,
@@ -67,6 +67,9 @@ describe('runDoctor', () => {
     expect(doctor.checks.find((check) => check.name === 'agent runtimes')).toMatchObject({
       status: 'pass',
       detail: 'none',
+    });
+    expect(doctor.checks.find((check) => check.name === 'model prices')).toMatchObject({
+      detail: 'no agent on a mounted runtime names a model',
     });
   });
 

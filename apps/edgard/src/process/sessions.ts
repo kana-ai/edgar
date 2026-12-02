@@ -38,6 +38,7 @@ import {
   type GitPortOptions,
   type RuntimeAdapter,
   type UnitLimits,
+  mountedProviders,
   registryTunnel,
   sealingKey,
   startTunnel,
@@ -55,7 +56,6 @@ import type { PortDependencies, RunAccess } from '../sessions/opening';
 import { createAgentPort } from '../sessions/port';
 import {
   startModelProxy,
-  mountedProviders,
   providerEnvironment,
   type MemberKeys,
   type ModelProxy,

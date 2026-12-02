@@ -9,7 +9,13 @@ import {
 } from '@edgar/core';
 import { z } from 'zod';
 import { errors } from '../../src/error';
-import type { Login, ProviderLogins, UsageFold } from '../../src/port/provider';
+import {
+  defineProvider,
+  type Login,
+  type ModelProvider,
+  type ProviderLogins,
+  type UsageFold,
+} from '../../src/port/provider';
 import type { ProxyRoute } from '../../src/proxy/server';
 
 /** The token counts a captured stream event carries. */
@@ -66,6 +72,29 @@ export function testRoute(prefix: string, host: string): ProxyRoute {
       body: request.body,
     }),
   };
+}
+
+/**
+ * Defines a whole model provider on the test route.
+ * @param id Its id.
+ * @param aliases The model ids its short model names stand for.
+ * @returns The provider.
+ */
+export function testProvider(
+  id: string,
+  aliases: ReadonlyMap<string, string> = new Map(),
+): ModelProvider {
+  return defineProvider({
+    ...testRoute(`/${id}`, `api.${id}.test`),
+    id,
+    base: `/${id}`,
+    name: id,
+    labels: { api_key: `${id} API key`, subscription: `${id} plan` },
+    aliases,
+    variables: { baseUrl: 'MODEL_BASE_URL', apiKey: 'MODEL_API_KEY', subscriptions: [] },
+    probe: () => ok(undefined),
+    limits: { perModel: false, reset: () => undefined },
+  });
 }
 
 /** The login file the test provider reads: its tokens, the account it acts for, and when it should be renewed; any other field, such as an API key, is dropped. */
