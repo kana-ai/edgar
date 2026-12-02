@@ -97,6 +97,7 @@
     "extensions/anthropic": {
       "name": "@edgar/extension-anthropic",
       "dependencies": {
+        "@edgar/core": "workspace:*",
         "@edgar/runtime": "workspace:*",
         "zod": "catalog:",
       },
@@ -238,6 +239,7 @@
     "extensions/openai": {
       "name": "@edgar/extension-openai",
       "dependencies": {
+        "@edgar/core": "workspace:*",
         "@edgar/runtime": "workspace:*",
         "zod": "catalog:",
       },

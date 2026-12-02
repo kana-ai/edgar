@@ -18,14 +18,37 @@ import {
   type Checked,
   type CredentialView,
   type Mark,
+  type ModelProvider,
+  type ProviderCredential,
+  type Vendor,
 } from '@edgar/runtime';
+import { errors } from '../error';
 import type { Handler } from '../http/pipeline';
 
-/** What the credential handlers need: the database, EDGAR_SECRET_KEY as set, and the upstream the model proxy sends through. */
+/** What the credential handlers need: the database, EDGAR_SECRET_KEY as set, the upstream the model proxy sends through, and the model providers of the mounted runtimes. */
 export interface CredentialsDependencies {
   readonly database: Database;
   readonly secretKey: string | undefined;
   readonly upstream: (url: string, init: RequestInit) => Promise<Response>;
+  readonly providers: readonly Pick<ModelProvider, 'id' | 'probe'>[];
+}
+
+/**
+ * Checks a credential through the mounted provider of its id, which knows the smallest call that proves it.
+ * @param dependencies The mounted providers and the upstream.
+ * @param provider The credential's provider.
+ * @param credential The credential.
+ * @returns What the check found, or `error_provider_not_mounted` when no mounted runtime calls that provider.
+ */
+export async function checkWith(
+  dependencies: Pick<CredentialsDependencies, 'providers' | 'upstream'>,
+  provider: Vendor,
+  credential: ProviderCredential,
+): Promise<Result<Checked, Problem>> {
+  const mounted = dependencies.providers.find((entry) => entry.id === provider);
+  if (mounted === undefined)
+    return err(problem(errors, 'error_provider_not_mounted', { provider }));
+  return checkCredential(dependencies.upstream, mounted, credential, Date.now());
 }
 
 /**
@@ -88,11 +111,7 @@ export function createCredentialsAdd(
     const key = sealingKey(dependencies.secretKey);
     if (!key.ok) return key;
     const { provider, kind, value } = input;
-    const checked = await checkCredential(
-      dependencies.upstream,
-      { provider, kind, value },
-      Date.now(),
-    );
+    const checked = await checkWith(dependencies, provider, { kind, value });
     if (!checked.ok) return checked;
     const stored = await storeCredential(dependencies.database, key.value, {
       member: member.value,
@@ -136,7 +155,7 @@ async function checkStored(
 ): Promise<Result<Checked, Problem>> {
   const { provider, kind } = own.view;
   if (provider !== 'openai' || kind !== 'subscription')
-    return checkCredential(dependencies.upstream, { provider, kind, value: own.value }, Date.now());
+    return checkWith(dependencies, provider, { kind, value: own.value });
   const login = parseLogin(own.value);
   if (!login.ok) return login;
   const renewed = await renewStoredLogin(

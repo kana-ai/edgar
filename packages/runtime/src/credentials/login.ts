@@ -11,9 +11,6 @@ import {
 import { z } from 'zod';
 import { errors } from '../error';
 
-/** The ChatGPT backend that serves Codex on a ChatGPT plan, in place of the OpenAI API's `/v1`. */
-export const chatgptBackend = 'https://chatgpt.com/backend-api/codex';
-
 /** Where OpenAI renews a ChatGPT login, as the Codex command line does. */
 const renewUrl = 'https://auth.openai.com/oauth/token';
 

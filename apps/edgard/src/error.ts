@@ -257,6 +257,12 @@ export const errors = {
     description: 'The session environment file #{path} could not be written: #{reason}',
     fix: 'Give the service user a writable session root.',
   },
+  error_provider_not_mounted: {
+    kind: 'invalid',
+    description:
+      'No mounted runtime calls #{provider}, so its credentials cannot be checked or used.',
+    fix: 'Mount a runtime that calls #{provider}, or remove the credential.',
+  },
   error_session_judge_failed: {
     kind: 'unavailable',
     description: 'The reviewer model gave no verdict: #{reason}',
