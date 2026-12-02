@@ -1,0 +1,3 @@
+### Fixed
+
+- A run's dev stack now runs the change. A stack started before the agent wrote any code and was never started again, so a stack that copies or builds the checkout kept serving the code from before, to the checks and to the screenshots. Each verify now starts the stack's containers anew, rebuilt from the checkout and with their volumes kept, and waits for health. The host helper `edgar-stack-run` changes with it, so install it again as [self-hosting](docs/operating/self-hosting.md) shows; with the earlier helper a stack stays as it was. A `slotEnvironment` capability is now asked for a run's environment again before the checks of each verify, as it already was after a worker restarts.

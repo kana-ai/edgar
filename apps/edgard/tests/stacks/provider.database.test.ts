@@ -250,6 +250,32 @@ describe('a stack slot environment', () => {
   });
 });
 
+describe('a verify of a run with a stack', () => {
+  test("starts the run's own stack again, and one on a free slot when its slot went to another run meanwhile", async () => {
+    const [run, other] = [await newRun(), await newRun()];
+    const host = hostOf();
+    const stacks = stacksOf([webLike('again')], host);
+    const environments = runEnvironments(stacks.providers, quiet);
+    const request = { project: 'again', runId: run, checkout: `/srv/slots/${run}`, signal };
+    await environments.acquire(request);
+    expect(await environments.fresh(request)).toMatchObject({
+      value: { API_URL: 'http://127.0.0.1:3000' },
+    });
+    await stacks.release(run);
+    await environments.acquire({ ...request, runId: other });
+    expect(await environments.fresh(request)).toMatchObject({
+      value: { API_URL: 'http://127.0.0.1:4000' },
+    });
+    expect(host.log.filter((line) => line.startsWith('up'))).toEqual([
+      'up again 1',
+      'up again 1',
+      'up again 1',
+      'up again 2',
+    ]);
+    expect(await heldLease(fresh.database, other)).toEqual(ok({ project: 'again', slot: 1 }));
+  });
+});
+
 describe('a stack that cannot be given', () => {
   const one = stacked('solo', {
     pool: 1,

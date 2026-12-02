@@ -257,6 +257,7 @@ async function targetOf(checkout: CheckoutContext, path: string) {
  * @param target The run and its project.
  * @param checkout The run's checkout.
  * @param signal Stops the acquire.
+ * @param how Whether an environment the run already holds is taken as it is, or acquired again so it runs the checkout as it is now.
  * @returns The variables, or `error_slot_environment_failed`.
  */
 function variablesOf(
@@ -264,13 +265,14 @@ function variablesOf(
   target: { readonly run: RunId; readonly project: string },
   checkout: string,
   signal: AbortSignal,
+  how: 'acquire' | 'fresh',
 ): Promise<Result<RunVariables, Problem>> {
   const request = { project: target.project, runId: target.run, checkout, signal };
-  return context.environments?.acquire(request) ?? Promise.resolve(ok({}));
+  return context.environments?.[how](request) ?? Promise.resolve(ok({}));
 }
 
 /**
- * Builds the port that runs project checks in session units on the slot, with the variables of the run's slot environment; the first check of each verify records the changed paths first, so files a check writes are never committed, and gets the run's environment, whose failure every check of that verify answers.
+ * Builds the port that runs project checks in session units on the slot, with the variables of the run's slot environment; the first check of each verify records the changed paths first, so files a check writes are never committed, and gets the run's environment, acquired again so it runs the change, whose failure every check of that verify answers.
  * @param context The checks context.
  * @returns The port.
  */
@@ -286,7 +288,7 @@ export function checksOf(context: ChecksContext): CardPorts['checks'] {
       target ??= targetOf(context.checkout, slot.path);
       const found = await target;
       if (!found.ok) return found;
-      variables ??= variablesOf(context, found.value, slot.path, signal);
+      variables ??= variablesOf(context, found.value, slot.path, signal, 'fresh');
       const acquired = await variables;
       if (!acquired.ok) return acquired;
       const { project } = found.value;
@@ -373,7 +375,7 @@ async function onCopy(
 ): Promise<Result<CheckExit, Problem>> {
   const found = await targetOf(context.checkout, slot.path);
   if (!found.ok) return found;
-  const acquired = await variablesOf(context, found.value, slot.path, signal);
+  const acquired = await variablesOf(context, found.value, slot.path, signal, 'acquire');
   if (!acquired.ok) return acquired;
   const { repository, project } = found.value;
   const copyId = runId.parse(crypto.randomUUID());
