@@ -1,0 +1,225 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import type { RunInput } from '@edgar/extension-workflows';
+import { ok, runId, upstreamId, type RunId } from '@edgar/core';
+import { jsonb, transaction } from '@edgar/database';
+import { freshDatabase } from '@edgar/database/harness';
+import type { LocalContext } from '@edgar/engine';
+import { movableOf, moveOf } from '../../src/cards/move';
+import { seedProject, seedRun } from '../handlers/seed';
+
+const fresh = await freshDatabase();
+
+afterAll(async () => {
+  await fresh.drop();
+});
+
+const settings = {
+  mode: 'feeder_team',
+  feed: 'findings',
+  tracker: 'board',
+  card: 'card-9',
+  source: 'scanner',
+};
+
+/**
+ * Seeds a project with one feed.
+ * @param mount The mount the feed reads.
+ * @param feed The feed's settings besides the card workflow and the board, a team feed when left out.
+ * @param columns The feed's status.
+ * @returns The project's id and slug.
+ */
+async function projectWith(
+  mount: string,
+  feed: Readonly<Record<string, string>> = { trust: 'team' },
+  columns: { readonly status?: 'active' | 'paused' } = {},
+) {
+  const slug = `p-${crypto.randomUUID().slice(0, 8)}`;
+  const id = await seedProject(fresh.database, slug);
+  const row = await fresh.database
+    .insertInto('feeds')
+    .values({
+      project_id: id,
+      extension: mount,
+      name: `findings-${slug}`,
+      settings: jsonb({ workflow: 'card.flow', tracker: 'board', ...feed }),
+      poll_seconds: 60,
+      ...columns,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return { id, slug, feed: row.id };
+}
+
+/**
+ * Seeds a project whose feed found a finding, with the finding's run and stored item.
+ * @param kept The run's settings that differ from a machine finding's.
+ * @param key The run's trigger key, the finding's own when left out.
+ * @returns The mount and the run.
+ */
+async function found(kept: Readonly<Record<string, string | null>> = {}, key?: string) {
+  const mount = `mount-${crypto.randomUUID().slice(0, 8)}`;
+  const from = await projectWith(mount);
+  const run = await seedRun(fresh.database, from.id, {
+    ticket: 'finding-1',
+    title: 'A finding',
+    trigger_key: key ?? `${mount}:finding-1`,
+  });
+  await fresh.database
+    .updateTable('runs')
+    .set({ settings: jsonb({ ...settings, feed: `findings-${from.slug}`, ...kept }) })
+    .where('id', '=', run)
+    .execute();
+  await fresh.database
+    .insertInto('feed_items')
+    .values({
+      feed_id: from.feed,
+      upstream_id: 'finding-1',
+      upstream_version: '1',
+      author_id: 'scanner',
+      trust: 'team',
+      title: 'A finding',
+      body: '',
+      run_id: run,
+    })
+    .execute();
+  return { mount, from, run: runId.parse(run) };
+}
+
+/**
+ * The input of the moved run.
+ * @param run The run that moves the finding.
+ * @returns The input.
+ */
+function inputOf(run: RunId): RunInput {
+  return {
+    trust: 'team',
+    item: {
+      upstreamId: upstreamId.parse('finding-1'),
+      version: '1',
+      authorId: 'scanner',
+      title: 'A finding',
+      body: '',
+      labels: [],
+      url: 'https://example.com/findings/1',
+      state: 'open',
+    },
+    riders: [],
+    base: null,
+    moved: { of: run, repository: 'octo/web', reason: 'The image is built elsewhere.' },
+  };
+}
+
+/**
+ * Runs a port in a step of a run.
+ * @param run The run.
+ * @param call The port call.
+ * @returns What the port answered.
+ */
+async function inStep<T>(run: RunId, call: (context: LocalContext) => Promise<T>): Promise<T> {
+  const answered = await transaction(fresh.database, async (open) =>
+    ok(await call({ runId: run, step: 'triaged', transaction: open })),
+  );
+  if (!answered.ok) throw new Error('the transaction failed', { cause: answered.error });
+  return answered.value;
+}
+
+/**
+ * The projects a run's finding can be moved to.
+ * @param run The run.
+ * @returns Their names.
+ */
+async function places(run: RunId): Promise<readonly string[]> {
+  return inStep(run, movableOf());
+}
+
+describe('movable', () => {
+  test('lists another project whose active team feed reads the same mount for the same workflow and tracker', async () => {
+    const { mount, run } = await found();
+    const to = await projectWith(mount);
+    await projectWith(`${mount}-other`);
+    await projectWith(mount, {});
+    await projectWith(mount, { trust: 'unknown' });
+    await projectWith(mount, { trust: 'team', workflow: 'other.flow' });
+    await projectWith(mount, { trust: 'team', tracker: 'none' });
+    await projectWith(mount, undefined, { status: 'paused' });
+    const unread = await projectWith(mount);
+    await fresh.database
+      .updateTable('feeds')
+      .set((row) => ({ archived_at: row.ref('created_at') }))
+      .where('id', '=', unread.feed)
+      .execute();
+    const gone = await projectWith(mount);
+    await fresh.database
+      .updateTable('projects')
+      .set({ archived_at: new Date() })
+      .where('id', '=', gone.id)
+      .execute();
+    expect(await places(run)).toEqual([to.slug]);
+  });
+
+  test('leaves out a project that already ran the finding', async () => {
+    const { mount, run } = await found();
+    const to = await projectWith(mount);
+    await seedRun(fresh.database, to.id, {
+      ticket: 'finding-1',
+      trigger_key: `${mount}:finding-1`,
+    });
+    expect(await places(run)).toEqual([]);
+  });
+
+  test.each([
+    ['a card a person wrote', { source: null }, undefined],
+    ["an outside author's item", { mode: 'feeder_outside' }, undefined],
+    ['a batch', { batch: 'dependencies' }, undefined],
+    ['a run the finding did not start itself, such as a retry', {}, 'retry:1'],
+  ])('lists nothing for %s', async (_name, kept, key) => {
+    const { mount, run } = await found(kept, key);
+    await projectWith(mount);
+    expect(await places(run)).toEqual([]);
+  });
+});
+
+describe('move', () => {
+  test("starts one run in the other project, on its own feed and the finding's card, and hands it the finding", async () => {
+    const { mount, run } = await found();
+    const to = await projectWith(mount);
+    const started = await inStep(run, async (context) =>
+      moveOf()(context, { project: to.slug, input: inputOf(run) }),
+    );
+    expect(started).toEqual(ok(true));
+    const runs = await fresh.database
+      .selectFrom('runs')
+      .select(['id', 'trigger_key', 'ticket', 'title', 'workflow', 'settings', 'input'])
+      .where('project_id', '=', to.id)
+      .execute();
+    expect(runs).toMatchObject([
+      {
+        trigger_key: `${mount}:finding-1`,
+        ticket: 'finding-1',
+        title: 'A finding',
+        workflow: 'card.flow',
+        settings: { ...settings, feed: `findings-${to.slug}` },
+        input: { trust: 'team', moved: { of: run } },
+      },
+    ]);
+    const items = await fresh.database
+      .selectFrom('feed_items')
+      .select('run_id')
+      .where('upstream_id', '=', 'finding-1')
+      .where('run_id', 'in', [run, ...runs.map((row) => row.id)])
+      .execute();
+    expect(items.map((item) => item.run_id)).toEqual(runs.map((row) => row.id));
+  });
+
+  test('starts nothing in a project the finding cannot go to, or a second time', async () => {
+    const { mount, run } = await found();
+    const to = await projectWith(mount);
+    const elsewhere = await projectWith(`${mount}-other`);
+    const move = async (project: string) =>
+      inStep(run, async (context) => moveOf()(context, { project, input: inputOf(run) }));
+    expect(await move(elsewhere.slug)).toEqual(ok(false));
+    expect(await move('unknown')).toEqual(ok(false));
+    expect(await move(to.slug)).toEqual(ok(true));
+    expect(await move(to.slug)).toEqual(ok(false));
+  });
+});

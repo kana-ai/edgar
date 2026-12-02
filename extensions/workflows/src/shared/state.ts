@@ -58,7 +58,14 @@ const PartOf = z.strictObject({
   siblings: z.array(PullWatch.shape.repository).min(1).max(3),
 });
 
-/** The input a card.to-pr run starts with; `base` replays the run from an older commit when given, and `riders` are the other findings of a batch the same change fixes, none for a run stored before batches; `recurrenceOf` names the run whose fix did not hold, when the card was seen again on a build that holds it; `part` is set on a run that is one part of a change another run planned. */
+/** Where a moved finding came from: the run that moved it, its project's repository, and triage's reason there. */
+const MovedFrom = z.strictObject({
+  of: runId,
+  repository: PullWatch.shape.repository,
+  reason: z.string().max(1000),
+});
+
+/** The input a card.to-pr run starts with; `base` replays the run from an older commit when given, and `riders` are the other findings of a batch the same change fixes, none for a run stored before batches; `recurrenceOf` names the run whose fix did not hold, when the card was seen again on a build that holds it; `part` is set on a run that is one part of a change another run planned, and `moved` on a run of a finding another project's run moved here. */
 export const RunInput = z.strictObject({
   trust: z.enum(['team', 'outside']),
   item: CardItem,
@@ -66,6 +73,7 @@ export const RunInput = z.strictObject({
   base: commitId.nullable().default(null),
   recurrenceOf: runId.exactOptional(),
   part: PartOf.exactOptional(),
+  moved: MovedFrom.exactOptional(),
 });
 /** The input a card.to-pr run starts with. */
 export type RunInput = z.infer<typeof RunInput>;
@@ -160,11 +168,12 @@ const OtherCard = z.strictObject({
 /** Another open card of the project that Edgar has a run for. */
 export type OtherCard = z.infer<typeof OtherCard>;
 
-/** After the card was marked seen: the run input, the project, and the project's other open cards Edgar has runs for, so triage can spot a duplicate; a state stored before they were read has none. */
+/** After the card was marked seen: the run input, the project, and the project's other open cards Edgar has runs for, so triage can spot a duplicate, and the other projects a finding can be moved to; a state stored before either was read has none. */
 export const Seen = z.strictObject({
   input: RunInput,
   project: ProjectFacts,
   others: z.array(OtherCard).max(50).default([]),
+  movable: z.array(z.string().min(1)).max(50).default([]),
   reask,
 });
 
@@ -629,6 +638,9 @@ export const Halt = z.strictObject({
 export const Handed = z.strictObject({
   handed: z.strictObject({ link: z.string().min(1).max(600) }),
 });
+
+/** A finding moved to another project, whose own run works it, so this run ends done. */
+export const Moved = z.strictObject({ moved: z.strictObject({ project: z.string().min(1) }) });
 
 /** A failure that ends the run: the problem a person reads, never retried. */
 export type Stop = Problem & CallFailure;

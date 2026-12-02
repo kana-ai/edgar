@@ -16,13 +16,14 @@ export const ProposedClose = z.strictObject({
   reason: silenceReason.exclude(['accepted']),
 });
 
-/** What triage decides about a card assigned to Edgar: "work" goes on to a plan, "nothing" ends the run with the reason on the card, "person" ends it and tells a person where questions go, and "review" asks for a review of the pull request it names and ends the run; "person" may say in `ask`, in one sentence, what the person must do, and in `close` how to close the finding the card is in its scanner, a close that cannot be read being left out, so it never sinks the decision; it never asks first, since an assigned card means go. Its reason is cut at a word past 1000 characters, since no step branches on it. */
+/** What triage decides about a card assigned to Edgar: "work" goes on to a plan, "nothing" ends the run with the reason on the card, "person" ends it and tells a person where questions go, "review" asks for a review of the pull request it names and ends the run, and "move" hands a finding to the project it names; "person" may say in `ask`, in one sentence, what the person must do, and in `close` how to close the finding the card is in its scanner, a close that cannot be read being left out, so it never sinks the decision; it never asks first, since an assigned card means go. Its reason is cut at a word past 1000 characters, since no step branches on it. */
 export const TriageAnswer = z
   .strictObject({
-    decision: z.enum(['work', 'nothing', 'person', 'review']),
+    decision: z.enum(['work', 'nothing', 'person', 'review', 'move']),
     reason: prose(1000),
     facts: z.array(CitedFact).max(20),
     pull: ReviewedPull.optional(),
+    project: z.string().max(100).optional(),
     ask: prose(1000).optional(),
     close: z.union([ProposedClose, z.unknown().transform(() => undefined)]).optional(),
   })
@@ -39,12 +40,13 @@ export interface TriageIssue {
   readonly code: string;
 }
 
-/** The triage decision Edgar acts on: the facts it cited that could be read, how many could not, the pull request a review names, and the schema issues when the answer was malformed. */
+/** The triage decision Edgar acts on: the facts it cited that could be read, how many could not, the pull request a review names, the project a move names, and the schema issues when the answer was malformed. */
 export interface TriageVerdict {
   readonly decision: TriageAnswer['decision'];
   readonly reason: string;
   readonly facts: readonly FactRef[];
   readonly pull?: z.infer<typeof ReviewedPull>;
+  readonly project?: string;
   readonly ask?: string;
   readonly close?: z.infer<typeof ProposedClose>;
   readonly unreadable: number;
@@ -80,7 +82,7 @@ export function factName(fact: FactRef): string {
 export function parseTriage(value: unknown): TriageVerdict {
   const parsed = TriageAnswer.safeParse(value);
   if (parsed.success) {
-    const { decision, reason, facts: cited, pull, ask, close } = parsed.data;
+    const { decision, reason, facts: cited, pull, project, ask, close } = parsed.data;
     const facts = cited.flatMap((fact) => (fact === undefined ? [] : [fact]));
     const unreadable = cited.length - facts.length;
     return {
@@ -88,6 +90,7 @@ export function parseTriage(value: unknown): TriageVerdict {
       reason,
       facts,
       ...(pull === undefined ? {} : { pull }),
+      ...(project === undefined ? {} : { project }),
       ...(ask === undefined ? {} : { ask }),
       ...(close === undefined ? {} : { close }),
       unreadable,

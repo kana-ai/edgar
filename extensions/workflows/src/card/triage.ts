@@ -12,6 +12,7 @@ import {
 } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { closeOffered, closed } from './close';
+import { handedOver } from './move';
 import { forgeOf } from './push';
 import {
   Asking,
@@ -19,6 +20,7 @@ import {
   type AskAnswer,
   type Halt,
   type Handed,
+  type Moved,
   type Triaged,
   type ProjectFacts,
 } from '../shared/state';
@@ -216,7 +218,49 @@ async function handedToReview(
 }
 
 /**
- * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run, unless a commit it cites could not be confirmed on the default branch, when the card is worked instead; "person" also tells a person where questions go, or asks them whether to close the finding in its scanner when triage proposed that and its mount can; "review" tells the card the review it asked for is on the pull request and ends the run done, or goes to a person when Edgar could not ask for it. No person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "person".
+ * Works the card: it moves to its working stage, and the run goes on to the analysis or the plan.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the stage joins.
+ * @param state The triaged state.
+ * @returns The jump to the next step.
+ */
+async function worked(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Triaged>,
+): Promise<Jump<'analyze' | 'plan', z.infer<typeof Triaged>>> {
+  await moved(ports, context, state, 'working');
+  return new Jump(afterTriage(state.project), state);
+}
+
+/**
+ * Acts on a move: the finding goes to the project triage named and this run ends, or the card is worked here when it cannot go there.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the move joins.
+ * @param seen The seen state.
+ * @param verdict Triage's decision.
+ * @returns The jump that ends the run or works the card, or the failure.
+ */
+async function movedOrWorked(
+  ports: CardPorts,
+  context: LocalContext,
+  seen: z.infer<typeof Seen>,
+  verdict: TriageVerdict,
+): Promise<
+  Result<
+    Jump<'analyze' | 'plan' | 'ended', z.infer<typeof Triaged> | z.infer<typeof Moved>>,
+    CallFailure
+  >
+> {
+  const over = await handedOver(ports, context, seen, verdict.reason, verdict.project);
+  if (!over.ok) return over;
+  if (over.value instanceof Jump) return ok(over.value);
+  const facts = [...verdict.facts];
+  return ok(await worked(ports, context, { ...seen, reason: over.value, replan: null, facts }));
+}
+
+/**
+ * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run, unless a commit it cites could not be confirmed on the default branch, when the card is worked instead; "person" also tells a person where questions go, or asks them whether to close the finding in its scanner when triage proposed that and its mount can; "review" tells the card the review it asked for is on the pull request and ends the run done, or goes to a person when Edgar could not ask for it; "move" hands a finding to the project it names, or works it here when it cannot go there. No person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "person".
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or question joins.
  * @param reply Triage's reply.
@@ -234,6 +278,7 @@ export async function triaged(
         | z.infer<typeof Triaged>
         | z.infer<typeof Halt>
         | z.infer<typeof Handed>
+        | z.infer<typeof Moved>
         | z.infer<typeof Seen>
       >,
     CallFailure
@@ -245,16 +290,18 @@ export async function triaged(
   if (read.ok && read.value instanceof Jump) return ok(read.value);
   const { reask: _reask, ...seen } = stored.value;
   const json = replyJson(reply.text);
-  const { decision, reason, ask, facts, close } = parseTriage(json.ok ? json.value : undefined);
+  const verdict = parseTriage(json.ok ? json.value : undefined);
+  const { decision, reason, ask, facts, close } = verdict;
   const refuted = decision === 'nothing' && reply.unconfirmed.length > 0;
   const acted = refuted ? 'work' : decision;
   switch (acted) {
     case 'work': {
-      await moved(ports, context, seen, 'working');
       const why = refuted
         ? `${reason}\n\nTriage declined the card as already done, but Edgar could not confirm it: ${reply.unconfirmed.join('; ')}. So the card is worked.`
         : reason;
-      return ok(new Jump(afterTriage(seen.project), { ...seen, reason: why, replan: null, facts }));
+      return ok(
+        await worked(ports, context, { ...seen, reason: why, replan: null, facts: [...facts] }),
+      );
     }
     case 'person': {
       const asking = await closeOffered(ports, context, seen, reason, close);
@@ -264,6 +311,8 @@ export async function triaged(
       return ok(await declined(ports, context, seen, acted, reason));
     case 'review':
       return ok(await handedToReview(ports, context, seen, reason, reply.review));
+    case 'move':
+      return movedOrWorked(ports, context, seen, verdict);
     default:
       acted satisfies never;
       throw new Error('unreachable');

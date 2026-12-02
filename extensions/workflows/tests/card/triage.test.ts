@@ -175,3 +175,68 @@ describe('triaged with a review', () => {
     expect(state.reviewsAsked).toEqual([]);
   });
 });
+
+describe('triaged with a move', () => {
+  const moving = (project?: string) =>
+    JSON.stringify({
+      decision: 'move',
+      reason: 'The image is built in octo/api.',
+      facts: [],
+      ...(project === undefined ? {} : { project }),
+    });
+
+  test('starts the run in the other project, tells the card and ends done', async () => {
+    const state = world();
+    state.movable = ['api'];
+    state.replies.triage = moving('api');
+    const driven = await drive(flow(state), state, team);
+    expect(driven.reached.slice(-2)).toEqual(['triaged', 'ended']);
+    expect([driven.failure, driven.cancelled]).toEqual([undefined, undefined]);
+    expect(state.stored.get('ended')).toEqual({ moved: { project: 'api' } });
+    expect(state.moves).toMatchObject([
+      {
+        project: 'api',
+        input: {
+          trust: 'team',
+          item: team.item,
+          moved: {
+            of: run,
+            repository: 'octo/example',
+            reason: 'The image is built in octo/api.',
+          },
+        },
+      },
+    ]);
+    expect(comments(state)).toEqual([
+      'I moved this to api, where a new run works on it. The image is built in octo/api.',
+    ]);
+    expect(state.notified).toEqual([]);
+  });
+
+  test.each([
+    ['a project it cannot go to', 'web', false, 'cannot be moved to the project'],
+    ['no project', undefined, false, 'cannot be moved to the project'],
+    ['a project that took it meanwhile', 'api', true, 'already ran it'],
+  ])('works the card here when triage names %s', async (_name, project, taken, why) => {
+    const state = world();
+    state.movable = ['api'];
+    state.moveTaken = taken;
+    state.replies.triage = moving(project);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.reached).toContain('plan');
+    expect(JSON.stringify(state.stored.get('plan'))).toContain(why);
+    expect(state.notified.map((entry) => entry.key)).not.toContain('declined');
+  });
+
+  test('never moves a finding twice', async () => {
+    const state = world();
+    state.movable = ['api'];
+    state.replies.triage = moving('api');
+    const before = { of: run, repository: 'octo/web', reason: 'It is not here.' };
+    const driven = await drive(flow(state), state, { ...team, moved: before });
+    expect(driven.reached).toContain('plan');
+    expect(state.moves).toEqual([]);
+    expect(JSON.stringify(state.stored.get('triage'))).toContain('"movable":[]');
+    expect(JSON.stringify(state.stored.get('plan'))).toContain('from octo/web before');
+  });
+});
