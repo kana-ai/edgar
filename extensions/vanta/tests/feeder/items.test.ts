@@ -235,8 +235,9 @@ describe('a test that fails on vulnerabilities', () => {
   test('takes an asset with a blank name as no place', async () => {
     const assets = [{ id: 'a-1', name: ' ' }, images.assets[1]];
     const { items } = await poll({ tests: [vantaTest()], ...images, assets });
-    expect(named(items)).toEqual([`${testId}:web open`]);
-    expect(items[0]?.findings).toBeUndefined();
+    expect(named(items)).toEqual([`${testId}:web open`, `${testId} open`]);
+    expect(items[0]?.body).not.toContain('payments');
+    expect(items[1]?.findings).toEqual([`${testId}|openssl:3.5.9-r1/cve-2026-1`]);
   });
 
   test('keys a finding by its asset, so a decision about one image says nothing of another', async () => {
@@ -250,11 +251,14 @@ describe('a test that fails on vulnerabilities', () => {
     ]);
   });
 
-  test("lists a resource with no place in every project's item, and names no findings there", async () => {
+  test("lists a resource with no place once, in an item of its own that routes by its name, never in a project's item", async () => {
     const entities = [...images.entities, entity('v-4', 'curl:8/CVE-2026-3')];
     const { items } = await poll({ tests: [vantaTest()], ...images, entities });
-    expect(items.map((item) => item.body.includes('curl:8'))).toEqual([true, true]);
-    expect(items.map((item) => item.findings)).toEqual([undefined, undefined]);
+    expect(named(items)).toEqual([`${testId}:api open`, `${testId}:web open`, `${testId} open`]);
+    expect(items.map((item) => item.body.includes('curl:8'))).toEqual([false, false, true]);
+    expect(items[2]?.body).not.toContain('openssl');
+    expect(items[2]?.labels).toEqual(['compliance', 'svc:cve-2026-3', 'default:infra']);
+    expect(items[2]?.findings).toEqual([`${testId}|curl:8/cve-2026-3`]);
   });
 
   test.each([
