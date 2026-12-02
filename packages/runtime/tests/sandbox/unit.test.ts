@@ -3,10 +3,17 @@ import { sessionId } from '@edgar/core';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readOnlyPaths, sessionUnit, unitProperties, type UnitSpec } from '../../src/sandbox/unit';
+import {
+  networkProperties,
+  readOnlyPaths,
+  sessionUnit,
+  unitProperties,
+  type UnitProperty,
+  type UnitSpec,
+} from '../../src/sandbox/unit';
 
 const id = sessionId.parse('0190f5e2-7c1a-7000-8000-000000000001');
-const everything = new Set(unitProperties);
+const everything = new Set<UnitProperty>([...unitProperties, ...networkProperties]);
 
 const reviewer: UnitSpec = {
   sessionId: id,
@@ -81,6 +88,38 @@ describe('sessionUnit', () => {
       '--',
     ]);
   });
+
+  test('asks the launcher for no network after every other option', () => {
+    const unit = sessionUnit(
+      {
+        ...reviewer,
+        cache: '/srv/cache/projects/qa',
+        readOnly: ['/srv/slots/run-1/CLAUDE.md'],
+        network: 'none',
+      },
+      everything,
+    );
+    expect(unit.ok ? unit.value.argv.slice(9, -3) : []).toEqual([
+      '--cache',
+      '/srv/cache/projects/qa',
+      '--read-only',
+      '/srv/slots/run-1/CLAUDE.md',
+      '--no-network',
+      '--',
+    ]);
+  });
+
+  test.each(networkProperties)(
+    'refuses no network on a host that cannot enforce %s, and still runs every other session there',
+    (property) => {
+      const host = new Set([...everything].filter((name) => name !== property));
+      expect(sessionUnit({ ...reviewer, network: 'none' }, host)).toMatchObject({
+        ok: false,
+        error: { code: 'error_sandbox_unenforceable' },
+      });
+      expect(sessionUnit(reviewer, host).ok).toBe(true);
+    },
+  );
 
   test('passes a shell script to the unit as written, though systemd expands ${...} in a command line', () => {
     const script = 'out=$c/${dir##*-}; echo $$';
