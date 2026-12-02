@@ -39,6 +39,7 @@ Every page describes the code as it is today. Anything planned but not built say
 | [Vanta](guides/vanta.md)                                             | Failing compliance tests as work items.                  |
 | [UptimeRobot](guides/uptimerobot.md)                                 | Monitors that are down as incidents.                     |
 | [Docker logs](guides/docker.md)                                      | Container logs to incidents.                             |
+| [Screenshots](guides/screenshots.md)                                 | Pictures of the pages a change reaches.                  |
 | [Google Cloud Logging](guides/google-cloud-logging.md)               | Cloud log entries to incidents.                          |
 | [Google Cloud Secret Manager](guides/google-cloud-secret-manager.md) | The workspace's secrets, read from Secret Manager.       |
 | [Workflows](guides/workflows.md)                                     | The built-in workflows, their stages and agents.         |

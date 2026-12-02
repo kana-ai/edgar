@@ -150,25 +150,26 @@ The web app in [`apps/web`](apps/web) shows the same runs, their stages and what
 
 ## Extensions
 
-| Extension                     | What it gives EDGAR                                                          |
-| ----------------------------- | ---------------------------------------------------------------------------- |
-| `github`                      | Issues as work, the code host for branches and pull requests                 |
-| `linear`                      | Linear issues as work, with comments and status written back                 |
-| `email`                       | The same notices as Slack, and EDGAR's own health, by email through SendGrid |
-| `slack`                       | Posts in a thread per run, questions with buttons, answers                   |
-| `docker`                      | Container logs on the same host, turned into incidents                       |
-| `google-cloud-logging`        | Cloud Logging entries, turned into incidents                                 |
-| `google-cloud-secret-manager` | The workspace's secrets, read from Secret Manager                            |
-| `aikido`                      | Open Aikido security issues as work items                                    |
-| `vanta`                       | Failing Vanta compliance tests as work items                                 |
-| `uptimerobot`                 | UptimeRobot monitors that are down, turned into incidents                    |
-| `claude-code`                 | Claude Code as a runtime                                                     |
-| `claude-sdk`                  | The Claude Agent SDK as a runtime                                            |
-| `codex`                       | Codex as a runtime                                                           |
-| `anthropic`                   | The model provider the Claude runtimes call, brought along by them           |
-| `openai`                      | The model provider Codex calls, brought along by it                          |
-| `google-iap`                  | Sign-in through Google's Identity-Aware Proxy                                |
-| `edgar-self`                  | EDGAR's own failed runs, turned into incidents it can fix                    |
+| Extension                     | What it gives EDGAR                                                           |
+| ----------------------------- | ----------------------------------------------------------------------------- |
+| `github`                      | Issues as work, the code host for branches and pull requests                  |
+| `linear`                      | Linear issues as work, with comments and status written back                  |
+| `email`                       | The same notices as Slack, and EDGAR's own health, by email through SendGrid  |
+| `slack`                       | Posts in a thread per run, questions with buttons, answers                    |
+| `docker`                      | Container logs on the same host, turned into incidents                        |
+| `google-cloud-logging`        | Cloud Logging entries, turned into incidents                                  |
+| `google-cloud-secret-manager` | The workspace's secrets, read from Secret Manager                             |
+| `aikido`                      | Open Aikido security issues as work items                                     |
+| `vanta`                       | Failing Vanta compliance tests as work items                                  |
+| `uptimerobot`                 | UptimeRobot monitors that are down, turned into incidents                     |
+| `screenshots`                 | Pictures of the pages a change reaches, before and after, on its pull request |
+| `claude-code`                 | Claude Code as a runtime                                                      |
+| `claude-sdk`                  | The Claude Agent SDK as a runtime                                             |
+| `codex`                       | Codex as a runtime                                                            |
+| `anthropic`                   | The model provider the Claude runtimes call, brought along by them            |
+| `openai`                      | The model provider Codex calls, brought along by it                           |
+| `google-iap`                  | Sign-in through Google's Identity-Aware Proxy                                 |
+| `edgar-self`                  | EDGAR's own failed runs, turned into incidents it can fix                     |
 
 The built-in workflows, such as `card.to-pr`, live in [`extensions/workflows`](docs/concepts/workflows.md). They are always loaded and are not mounted.
 

@@ -46,6 +46,7 @@ Tests assert on codes, never on messages. Messages may change; codes stay.
 - [aikido extension](#aikido-extension)
 - [vanta extension](#vanta-extension)
 - [uptimerobot extension](#uptimerobot-extension)
+- [screenshots extension](#screenshots-extension)
 - [openai extension](#openai-extension)
 - [release tool (tools/release)](#release-tool-toolsrelease)
 - [docs checker (tools/docs)](#docs-checker-toolsdocs)
@@ -751,6 +752,15 @@ Source: `extensions/uptimerobot/src/error.ts`
 | `error_uptimerobot_bad_answer`      | internal        | UptimeRobot answered `<operation>` with a body Edgar cannot read.                                           | Report it with the logged cause; the UptimeRobot API may have changed.                                                           |
 | `error_uptimerobot_unexpected`      | internal        | UptimeRobot answered `<operation>` with status `<status>` and code `<code>`, which Edgar does not classify. | Report it with the logged cause so the mapping table can learn it.                                                               |
 | `error_uptimerobot_cursor_invalid`  | invalid         | The UptimeRobot incident cursor cannot be read.                                                             | Read again without a cursor; the read starts from the last day.                                                                  |
+
+## screenshots extension
+
+Source: `extensions/screenshots/src/error.ts`
+
+| Code                               | Kind        | Meaning                                                                         | Fix                                                                                                               |
+| ---------------------------------- | ----------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `error_screenshots_look_failed`    | unavailable | The pages of the `<copy>` copy could not be looked at: `<reason>`               | Check that the node and browser options name programs a session may run on this host, and read the logged output. |
+| `error_screenshots_answer_invalid` | internal    | The program on the `<copy>` copy left an answer that is not its own: `<reason>` | Run the card again; if it happens again, look at what the change does to its own pages.                           |
 
 ## openai extension
 

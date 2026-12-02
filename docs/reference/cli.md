@@ -26,7 +26,7 @@ edgar init <folder> [--preset starter|<file.toml>] [--force]
 
 Creates a workspace in `<folder>`.
 
-- `--preset starter` (the default) writes one example project and mounts every built-in extension except `google-iap`, `slack`, `email`, `claude-sdk`, `edgar-self`, `aikido`, `vanta`, `uptimerobot`, `google-cloud-logging`, `google-cloud-secret-manager` and `docker`, which a workspace opts in to.
+- `--preset starter` (the default) writes one example project and mounts every built-in extension except `google-iap`, `slack`, `email`, `claude-sdk`, `edgar-self`, `aikido`, `vanta`, `uptimerobot`, `google-cloud-logging`, `google-cloud-secret-manager`, `docker` and `screenshots`, which a workspace opts in to.
 - `--preset <file.toml>` reads a preset file instead. See [Preset files](#preset-files).
 - `--force` writes over files that are already there. It never writes over `.env`.
 
@@ -147,7 +147,7 @@ repositories = ["https://github.com/acme/web"]
 feeders = [{ mount = "linear", workflow = "card.to-pr" }]
 ```
 
-`extensions` lists built-in extension names: `github`, `linear`, `slack`, `email`, `claude-code`, `claude-sdk`, `codex`, `google-iap`, `edgar-self`, `aikido`, `vanta`, `uptimerobot`, `google-cloud-logging`, `google-cloud-secret-manager`, `docker`. Each is mounted under its own name. Options are checked against each extension's schema.
+`extensions` lists built-in extension names: `github`, `linear`, `slack`, `email`, `claude-code`, `claude-sdk`, `codex`, `google-iap`, `edgar-self`, `aikido`, `vanta`, `uptimerobot`, `google-cloud-logging`, `google-cloud-secret-manager`, `docker`, `screenshots`. Each is mounted under its own name. Options are checked against each extension's schema.
 
 Each `[[workspace.mounts]]` entry mounts one more extension, under its own `id`. Up to 32 entries.
 

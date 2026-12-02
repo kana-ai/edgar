@@ -139,7 +139,7 @@ Each extension declares its variables in its environment schema. A mount can rea
 
 `vanta` also reads `GITHUB_TOKEN` or the three `GITHUB_APP_` variables, never both, but only when its `internalPulls` option is set. See the [Vanta guide](../guides/vanta.md).
 
-The `docker` extension reads no variables.
+The `docker` and `screenshots` extensions read no variables.
 
 ## Web console
 

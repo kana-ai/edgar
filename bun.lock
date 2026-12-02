@@ -249,6 +249,18 @@
         "@types/bun": "catalog:",
       },
     },
+    "extensions/screenshots": {
+      "name": "@edgar/extension-screenshots",
+      "dependencies": {
+        "@edgar/core": "workspace:*",
+        "@edgar/runtime": "workspace:*",
+        "zod": "catalog:",
+      },
+      "devDependencies": {
+        "@edgar/typescript-config": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
     "extensions/slack": {
       "name": "@edgar/extension-slack",
       "dependencies": {
@@ -423,6 +435,7 @@
         "@edgar/extension-google-cloud-secret-manager": "workspace:*",
         "@edgar/extension-google-iap": "workspace:*",
         "@edgar/extension-linear": "workspace:*",
+        "@edgar/extension-screenshots": "workspace:*",
         "@edgar/extension-slack": "workspace:*",
         "@edgar/extension-uptimerobot": "workspace:*",
         "@edgar/extension-vanta": "workspace:*",
@@ -696,6 +709,8 @@
     "@edgar/extension-linear": ["@edgar/extension-linear@workspace:extensions/linear"],
 
     "@edgar/extension-openai": ["@edgar/extension-openai@workspace:extensions/openai"],
+
+    "@edgar/extension-screenshots": ["@edgar/extension-screenshots@workspace:extensions/screenshots"],
 
     "@edgar/extension-slack": ["@edgar/extension-slack@workspace:extensions/slack"],
 

@@ -14,6 +14,7 @@ const optIn: ReadonlySet<BuiltInName> = new Set([
   'google-cloud-logging',
   'google-cloud-secret-manager',
   'docker',
+  'screenshots',
 ]);
 
 /** A workspace with one example project and every extension this Edgar ships, except the ones a workspace opts in to. */
