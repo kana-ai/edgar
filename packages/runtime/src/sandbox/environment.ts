@@ -10,6 +10,8 @@ export interface EnvironmentInput {
   /** Each model provider's variables, with the proxy URL its clients are given. */
   readonly providers: readonly { readonly variables: ProviderVariables; readonly url: string }[];
   readonly sessionToken: string;
+  /** The runtime's own fixed variables, which never replace EDGAR's. */
+  readonly runtime?: Readonly<Record<string, string>> | undefined;
   /** The registry tunnel's URL; without it the session reaches no registry. */
   readonly registryProxyUrl?: string;
   /** The Go module cache Edgar filled on the host for this slot; with it Go works offline. */
@@ -76,12 +78,13 @@ export function registryEnvironment(
 }
 
 /**
- * Builds a session's environment from nothing: a fixed PATH, HOME inside the slot's git folder so it never shows in a diff, Codex's home in the unit's private /var/tmp, since sessions of one run share the slot home as different agent users and Codex changes the mode of state files it finds there, which only their owner may, the proxy base URLs, the session token in place of every API key, the registry tunnel when there is one, and the project's cache folder as EDGAR_PROJECT_CACHE when there is one.
+ * Builds a session's environment from nothing: a fixed PATH, HOME inside the slot's git folder so it never shows in a diff, the runtime's own fixed variables, which never replace EDGAR's, the proxy base URLs, the session token in place of every API key, the registry tunnel when there is one, and the project's cache folder as EDGAR_PROJECT_CACHE when there is one.
  * @param input The slot, each model provider's variables and proxy URL, the session token and the registry tunnel's URL.
  * @returns The variables, and no others.
  */
 export function sessionEnvironment(input: EnvironmentInput): Readonly<Record<string, string>> {
   return {
+    ...input.runtime,
     PATH: sessionPath,
     HOME: join(input.slot, '.git', 'edgar-home'),
     LANG: 'C.UTF-8',
@@ -93,7 +96,6 @@ export function sessionEnvironment(input: EnvironmentInput): Readonly<Record<str
         [variables.apiKey, input.sessionToken],
       ]),
     ),
-    CODEX_HOME: '/var/tmp',
     ...(input.slot === '' ? {} : slotTrust(input.slot)),
     ...(input.registryProxyUrl === undefined
       ? {}

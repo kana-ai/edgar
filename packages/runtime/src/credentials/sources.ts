@@ -34,7 +34,7 @@ export interface SessionSource {
 }
 
 /**
- * Opens one stored credential as a candidate; an OpenAI subscription is a ChatGPT login, sent with its access token.
+ * Opens one stored credential as a candidate; a subscription its provider keeps as a login is sent with the login's access token.
  * @param row The credential's id, kind and state.
  * @param value Its opened value.
  * @param provider Its provider.

@@ -151,14 +151,21 @@ interface Trace {
  * @param name The runtime name.
  * @param trace Where it records.
  * @param start What start answers, when not a handle.
+ * @param guidance The guidance files its program reads itself.
  * @returns The adapter.
  */
 function fakeRuntime(
   name: RuntimeName,
   trace: Trace,
   start?: () => Result<never, ProviderError>,
+  guidance: readonly string[] = [],
 ): RuntimeAdapter {
-  const capabilities = { resume: name !== 'edgar', preToolHook: true, osSandboxOnly: false };
+  const capabilities = {
+    resume: name !== 'edgar',
+    preToolHook: true,
+    osSandboxOnly: false,
+    guidance,
+  };
   return defineRuntime({
     name,
     capabilities,
@@ -856,18 +863,21 @@ describe('repository guidance', () => {
   /**
    * Opens a coder session on a slot holding a CLAUDE.md and plays two turns.
    * @param resume Whether the session resumes.
+   * @param own The guidance files the runtime's program reads itself.
    * @returns The text of each turn the runtime got.
    */
   async function twoTurns(
     resume: boolean,
+    own?: readonly string[],
   ): Promise<{ readonly turns: readonly string[]; readonly lines: readonly string[] }> {
     const slot = mkdtempSync(join(tmpdir(), 'edgar-port-'));
     writeFileSync(join(slot, 'CLAUDE.md'), 'Run bun test before you commit.');
-    const { sessions, trace } = portWith(() => ({
+    const { sessions, trace } = portWith((seen) => ({
       slots: {
         create: (run) => Promise.resolve(ok({ runId: run, path: slot })),
         remove: () => Promise.resolve(),
       },
+      mounts: [mountOf(fakeRuntime('claude-code', seen, undefined, own))],
     }));
     const opened = await sessions.port.open(requestFor('coder', resume), signal);
     rmSync(slot, { recursive: true, force: true });
@@ -890,6 +900,13 @@ describe('repository guidance', () => {
 
   test('adds no guidance to a resumed session, which already holds it', async () => {
     expect(await twoTurns(true)).toEqual({ turns: ['Fix it.', 'Fix it.'], lines: [] });
+  });
+
+  test('leaves a file to a runtime whose program reads it itself', async () => {
+    expect(await twoTurns(false, ['CLAUDE.md'])).toEqual({
+      turns: ['Fix it.', 'Fix it.'],
+      lines: [],
+    });
   });
 
   test('opens a session whose slot has neither file', async () => {

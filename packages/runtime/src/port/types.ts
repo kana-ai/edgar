@@ -117,11 +117,12 @@ export type RuntimeEvent =
       readonly failure?: ProviderError;
     };
 
-/** What a runtime can do, read by the engine and the adapters' callers. */
+/** What a runtime can do, read by the engine and the adapters' callers, and the repository guidance files its program reads from its working folder itself, which a session is not given again. */
 export interface RuntimeCapabilities {
   readonly resume: boolean;
   readonly preToolHook: boolean;
   readonly osSandboxOnly: boolean;
+  readonly guidance?: readonly string[];
 }
 
 /** A started session; disposing it kills its process group and revokes its session token. */
