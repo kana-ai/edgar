@@ -2,7 +2,6 @@ import {
   ok,
   type ExtensionState,
   type Fetcher,
-  type LiveQuestion,
   type LiveQuestions,
   type Logger,
   type Problem,
@@ -14,7 +13,7 @@ import { slack } from '../client/api';
 import { shownName } from '../format/markup';
 import { mentions, type Accounts } from '../notifier/people';
 import { eventType } from '../notifier/post';
-import { changeAsks, readAsks, type OpenAsk } from './asks';
+import { changeAsks, isClosed, readAsks, standingOf, type OpenAsk, type Standing } from './asks';
 
 /** What a reminder pass needs: the bot token, the fetcher, the state, the logger and how long an ask waits before a reminder. */
 export interface ReminderContext {
@@ -54,39 +53,21 @@ async function reminderText(
   );
 }
 
-/** How the questions a pass read stand, by id; null for one that is closed. */
-type Standing = ReadonlyMap<string, LiveQuestion | null>;
-
 /**
- * Asks the host how the kept questions stand; approvals are never asked about, and a host that cannot tell of any knows none.
- * @param asks The open asks.
- * @param live The host's lookup, if it has one.
- * @returns How each question stands, or why the host could not tell.
- */
-async function standingOf(
-  asks: readonly OpenAsk[],
-  live: LiveQuestions | undefined,
-): Promise<Result<Standing, Problem>> {
-  const ids = asks.filter((ask) => ask.kind === 'question').map((ask) => ask.id);
-  if (live === undefined || ids.length === 0) return ok(new Map());
-  const found = await live(ids);
-  if (!found.ok) return found;
-  return ok(new Map(ids.map((id) => [id, found.value.get(id) ?? null])));
-}
-
-/**
- * Tells whether an ask may be reminded about: its run waits on a person, and of several asks of one question it is the one the question names now, else the last kept; an ask nothing is known of may.
+ * Tells whether an ask may be reminded about: its run waits on a person, and of several asks of one question it is the one the question names now, else the last kept; an approval, and an ask nothing is known of, may.
  * @param ask The ask.
  * @param asks The open asks.
  * @param standing How the questions stand.
  * @returns True when it may.
  */
 function remindable(ask: OpenAsk, asks: readonly OpenAsk[], standing: Standing): boolean {
-  const own = standing.get(ask.id);
+  const own = ask.kind === 'question' ? standing.get(ask.id) : undefined;
   if (own === undefined) return true;
   if (own === null || !own.waits) return false;
-  const same = asks.filter((other) => standing.get(other.id)?.current === own.current);
-  return ask === (same.find((other) => other.id === own.current) ?? same.at(-1));
+  const questions = asks.filter((other) => other.kind === 'question');
+  const named = questions.find((other) => other.id === own.current);
+  const same = questions.filter((other) => standing.get(other.id)?.current === own.current);
+  return ask === (named ?? same.at(-1));
 }
 
 /**
@@ -103,8 +84,7 @@ async function claimed(
   standing: Standing,
   now: number,
 ): Promise<Result<readonly OpenAsk[], Problem>> {
-  const closed = (ask: OpenAsk): boolean =>
-    ask.kind === 'question' && standing.get(ask.id) === null;
+  const closed = (ask: OpenAsk): boolean => isClosed(ask, standing);
   const due = (ask: OpenAsk, all: readonly OpenAsk[]): boolean =>
     now - ask.at >= context.options.reminderHours * 3_600_000 && remindable(ask, all, standing);
   if (!asks.some((ask) => closed(ask) || due(ask, asks))) return ok([]);

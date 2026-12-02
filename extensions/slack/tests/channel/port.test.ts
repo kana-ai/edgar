@@ -309,6 +309,107 @@ describe('slackChannel.listen', () => {
     expect(logger.lines.filter((line) => line.includes('closed asks dropped'))).toHaveLength(1);
   });
 
+  test.each([
+    [
+      'still open, as its answer, and keeps it',
+      new Map([['q-1', { current: 'q-1', waits: false }]]),
+      'answer',
+    ],
+    ['closed, as a message', new Map(), 'message'],
+    ['not known of now, as its answer', undefined, 'answer'],
+  ] as const)('hears a reply under a question that is %s', async (_case, standing, kind) => {
+    const stopper = new AbortController();
+    const { clock } = fakeClock(stopper);
+    const answers = [await fixture('identity'), await fixture('connection'), await fixture('user')];
+    const { channel, memory, sockets } = build(answers, { clock });
+    const ask = { thread, kind: 'question', id: 'q-1', people: [], at: clock.now() };
+    memory.entries.set('asks', { value: [], version: 1 });
+    const kinds: string[] = [];
+    const down = err(problem(errors, 'error_slack_unavailable', { operation: 'live' }));
+    const listening = channel.listen(
+      async (event) => {
+        kinds.push(event.kind);
+        stopper.abort();
+        return 'accepted';
+      },
+      stopper.signal,
+      undefined,
+      async () => (standing === undefined ? down : ok(standing)),
+    );
+    await opened(sockets);
+    memory.entries.set('asks', { value: [ask], version: 2 });
+    sockets.handlers[0]?.message(await frame('reply'));
+    await listening;
+    expect(kinds).toEqual([kind]);
+    expect(memory.entries.get('asks')?.value).toEqual([ask]);
+  });
+
+  test('asks the host only about the questions of the thread a reply is in', async () => {
+    const stopper = new AbortController();
+    const { clock } = fakeClock(stopper);
+    const answers = [await fixture('identity'), await fixture('connection'), await fixture('user')];
+    const { channel, memory, sockets } = build(answers, { clock });
+    const here = { thread, kind: 'question', id: 'q-1', people: [], at: clock.now() };
+    const there = { ...here, thread: 'C0QUESTION1:1795700000.000001', id: 'q-2' };
+    const calls: (readonly string[])[] = [];
+    const listening = channel.listen(
+      async () => {
+        stopper.abort();
+        return 'accepted';
+      },
+      stopper.signal,
+      undefined,
+      async (ids) => {
+        calls.push(ids);
+        return ok(new Map());
+      },
+    );
+    await opened(sockets);
+    memory.entries.set('asks', { value: [here, there], version: 1 });
+    sockets.handlers[0]?.message(await frame('reply'));
+    await listening;
+    expect(calls).toEqual([['q-1']]);
+  });
+
+  test('hears a reply as a message while its state is unreadable, and logs it', async () => {
+    const stopper = new AbortController();
+    const { clock } = fakeClock(stopper);
+    const answers = [await fixture('identity'), await fixture('connection'), await fixture('user')];
+    const state: ExtensionState = {
+      write: memoryState().state.write,
+      read: async () => err(problem(errors, 'error_slack_unavailable', { operation: 'state' })),
+    };
+    const { channel, sockets, logger } = build(answers, { clock, state });
+    const kinds: string[] = [];
+    const listening = channel.listen(async (event) => {
+      kinds.push(event.kind);
+      stopper.abort();
+      return 'accepted';
+    }, stopper.signal);
+    await opened(sockets);
+    sockets.handlers[0]?.message(await frame('reply'));
+    await listening;
+    expect(kinds).toEqual(['message']);
+    expect(logger.lines).toContain('warn slack asks unreadable error_slack_unavailable');
+  });
+
+  test('closes the question an accepted reply answers when the host has no lookup', async () => {
+    const stopper = new AbortController();
+    const { clock } = fakeClock(stopper);
+    const answers = [await fixture('identity'), await fixture('connection'), await fixture('user')];
+    const { channel, memory, sockets } = build(answers, { clock });
+    const ask = { thread, kind: 'question', id: 'q-1', people: [], at: clock.now() };
+    memory.entries.set('asks', { value: [ask], version: 1 });
+    const listening = channel.listen(async () => {
+      stopper.abort();
+      return 'accepted';
+    }, stopper.signal);
+    await opened(sockets);
+    sockets.handlers[0]?.message(await frame('reply'));
+    await listening;
+    expect(memory.entries.get('asks')?.value).toEqual([]);
+  });
+
   test('refuses to listen without an app token, sending nothing', async () => {
     const stopper = new AbortController();
     const { channel, fake } = build([], { clock: fakeClock(stopper).clock, appToken: undefined });

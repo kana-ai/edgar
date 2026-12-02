@@ -1,4 +1,13 @@
-import { err, ok, type ExtensionState, type Notice, type Problem, type Result } from '@edgar/core';
+import {
+  err,
+  ok,
+  type ExtensionState,
+  type LiveQuestion,
+  type LiveQuestions,
+  type Notice,
+  type Problem,
+  type Result,
+} from '@edgar/core';
 import { z } from 'zod';
 
 /** The state key that holds the open asks of a mount. */
@@ -83,10 +92,43 @@ export function openAskOf(notice: Notice, thread: string, now: number): OpenAsk 
 }
 
 /**
- * Tells whether a posted notice closes the open asks of its thread: every update but asking again says the run stopped waiting there, as it was answered anywhere, taken or ended.
+ * Tells whether a posted notice closes an open ask of its thread: the run ending or being taken closes every ask, and an answer closes an approval but no question, since the wait may refuse the answer; a question then closes once the host says it is closed.
  * @param notice The notice.
- * @returns True for an update that is not asking again.
+ * @param ask The open ask.
+ * @returns True when it closes the ask.
  */
-export function closesAsks(notice: Notice): boolean {
-  return notice.kind === 'question_update' && notice.update.kind !== 'asked_again';
+export function closesAsk(notice: Notice, ask: OpenAsk): boolean {
+  if (notice.kind !== 'question_update') return false;
+  const { kind } = notice.update;
+  return kind === 'ended' || kind === 'taken' || (kind === 'answered' && ask.kind === 'approval');
+}
+
+/** How the questions a pass or a reply looked at stand, by id; null for one that is closed. */
+export type Standing = ReadonlyMap<string, LiveQuestion | null>;
+
+/**
+ * Asks the host how the kept questions stand; approvals are never asked about, and a host that cannot tell of any knows none.
+ * @param asks The open asks.
+ * @param live The host's lookup, if it has one.
+ * @returns How each question stands, or why the host could not tell.
+ */
+export async function standingOf(
+  asks: readonly OpenAsk[],
+  live: LiveQuestions | undefined,
+): Promise<Result<Standing, Problem>> {
+  const ids = asks.filter((ask) => ask.kind === 'question').map((ask) => ask.id);
+  if (live === undefined || ids.length === 0) return ok(new Map());
+  const found = await live(ids);
+  if (!found.ok) return found;
+  return ok(new Map(ids.map((id) => [id, found.value.get(id) ?? null])));
+}
+
+/**
+ * Tells whether the host says an ask is closed: only a question it was asked about can be.
+ * @param ask The open ask.
+ * @param standing How the questions stand.
+ * @returns True when it is closed for good.
+ */
+export function isClosed(ask: OpenAsk, standing: Standing): boolean {
+  return ask.kind === 'question' && standing.get(ask.id) === null;
 }

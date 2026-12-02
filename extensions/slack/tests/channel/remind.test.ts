@@ -39,6 +39,8 @@ async function pass(
   now: number,
   live?: LiveQuestions,
 ) {
+  const lines: string[] = [];
+  const log: Logger = { ...silent, info: (message) => void lines.push(message) };
   const fake = replay(answers);
   const memory = memoryState();
   memory.entries.set('asks', { value: asks, version: 1 });
@@ -47,11 +49,11 @@ async function pass(
     environment: { SLACK_BOT_TOKEN: new Secret('xoxb-1') },
     fetch: fake.fetch,
     state: memory.state,
-    log: silent,
+    log,
   };
   await remind(context, accounts(context), now, new AbortController().signal, live);
   const entry = memory.entries.get('asks');
-  return { sent: fake.sent, asks: entry?.value, version: entry?.version };
+  return { sent: fake.sent, asks: entry?.value, version: entry?.version, lines };
 }
 
 /**
@@ -215,7 +217,7 @@ describe('remind', () => {
     const next = [{ ...question, at: 8 * hour }];
     expect(first.asks).toEqual(next);
     const quiet = await pass(next, [], 15 * hour, live);
-    expect([quiet.sent.length, quiet.version]).toEqual([0, 1]);
+    expect([quiet.sent.length, quiet.version, first.lines]).toEqual([0, 1, []]);
     expect((await pass(next, [post()], 16 * hour, live)).sent).toHaveLength(1);
     expect(calls).toEqual([['q-1'], ['q-1'], ['q-1']]);
   });
@@ -273,5 +275,25 @@ describe('remind', () => {
     const done = await pass([approval], [post()], 8 * hour, live);
     expect([done.sent.length, done.asks]).toEqual([1, [{ ...approval, at: 8 * hour }]]);
     expect(calls).toEqual([]);
+  });
+
+  test('judges an approval that shares the id of a question by itself', async () => {
+    const approval = { ...question, kind: 'approval' };
+    const shut = await pass([question, approval], [post()], 8 * hour, host({}).live);
+    expect([shut.sent.length, shut.asks]).toEqual([1, [{ ...approval, at: 8 * hour }]]);
+    const both = await pass(
+      [approval, question],
+      [post(), post()],
+      8 * hour,
+      host({ 'q-1': waits }).live,
+    );
+    expect(both.sent).toHaveLength(2);
+  });
+
+  test('leaves an earlier ask alone once the one its question names now is kept, even one that arrived while the host was asked', async () => {
+    const newer = { ...question, id: 'q-2', at: 8 * hour };
+    const current = { current: 'q-2', waits: true };
+    const raced = await racing([question], [question, newer], { 'q-1': current, 'q-2': current });
+    expect([raced.sent, raced.asks]).toEqual([[], [question, newer]]);
   });
 });
