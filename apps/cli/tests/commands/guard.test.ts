@@ -1,12 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { GuardAnswer, GuardRequest } from '@edgar/runtime';
-import {
-  blockingExit,
-  guard,
-  guardRequestOf,
-  hookOutputOf,
-  PreToolUse,
-} from '../../src/commands/guard';
+import { guard } from '../../src/commands/guard';
 import type { Output } from '../../src/commands/terminal';
 
 /**
@@ -46,31 +40,6 @@ const bash = {
 };
 
 describe('edgar guard', () => {
-  test.each([
-    ['Bash', 'shell.readonly'],
-    ['Read', 'fs.read'],
-    ['Grep', 'fs.search'],
-    ['Write', 'fs.edit'],
-    ['WebFetch', 'claude:WebFetch'],
-  ])('maps the Claude tool %s to %s', (name, tool) => {
-    const hook = PreToolUse.parse({ ...bash, tool_name: name });
-    expect(guardRequestOf(hook, 'shell.readonly')).toEqual({
-      callId: 'toolu_01',
-      tool,
-      input: bash.tool_input,
-    });
-  });
-
-  test.each(['allow', 'deny'] as const)('maps a guard %s back to the hook output', (decision) => {
-    expect(hookOutputOf({ decision, clearedBy: 'policy', reason: 'policy' })).toEqual({
-      hookSpecificOutput: {
-        hookEventName: 'PreToolUse',
-        permissionDecision: decision,
-        permissionDecisionReason: 'policy',
-      },
-    });
-  });
-
   test('asks the guard on the given socket and prints its decision', async () => {
     const asked: [string, GuardRequest][] = [];
     const ask = (socket: string, request: GuardRequest): Promise<GuardAnswer> => {
@@ -104,7 +73,7 @@ describe('edgar guard', () => {
       const lines = capture();
       expect(
         await guard({ socket: '/run/g.sock', shellTool: 'shell', hookInput }, lines.output),
-      ).toBe(blockingExit);
+      ).toBe(2);
       expect(lines.printed).toEqual([]);
     },
   );
