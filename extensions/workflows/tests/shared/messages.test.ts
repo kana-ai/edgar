@@ -4,6 +4,7 @@ import {
   blockedQuestion,
   briefOf,
   catchUpQuestion,
+  declinedNotice,
   declinedText,
   holdQuestion,
   openedText,
@@ -12,6 +13,7 @@ import {
   questionNotice,
   reviseQuestion,
 } from '../../src/shared/messages';
+import { RunInput } from '../../src/shared/state';
 
 const asked = { prompt: 'Should I stop?', brief: 'My change failed; should I stop?' };
 
@@ -40,6 +42,44 @@ describe('questionNotice', () => {
       question: 'Should I stop?',
       brief: 'My change failed; should I stop?',
     });
+  });
+});
+
+describe('declinedNotice', () => {
+  const facts = { version: '1', authorId: 'ada', body: '', labels: [], state: 'open' };
+  const input = RunInput.parse({ trust: 'team', item: { ...item, ...facts } });
+  const choice = 'can a person take it from here?';
+  const long = `I checked every place, and version 7.5.22 is in none. ${'It holds no packages. '.repeat(12)}`;
+  const brief = (reason: string, ask?: string) => {
+    const notice = declinedNotice(input, reason, ask);
+    return notice.kind === 'declined' ? notice.brief : undefined;
+  };
+
+  test('asks for what the person must do, when triage said it and it fits', () => {
+    expect(brief(`${long}Move the card.`, 'Name the image on the card.')).toBe(
+      `Name the image on the card; ${choice}`,
+    );
+  });
+
+  test('says a short reason whole', () => {
+    expect(brief('Rotate the key.')).toBe(
+      `This needs a person, not a code change: Rotate the key; ${choice}`,
+    );
+  });
+
+  test.each([
+    ['triage said nothing more', undefined],
+    ['what triage said does not fit', 'a '.repeat(200)],
+  ])("says a long reason's last sentence when %s", (_case, ask) => {
+    expect(brief(`${long}Please add the image's name to this card.`, ask)).toBe(
+      `Please add the image's name to this card; ${choice}`,
+    );
+  });
+
+  test('never cuts a sentence: one that cannot fit is left to the card', () => {
+    expect(brief('word '.repeat(90))).toBe(
+      `This card needs a person, not a code change; ${choice}`,
+    );
   });
 });
 

@@ -10,13 +10,14 @@ const CitedFact = z.union([FactRef, z.unknown().transform(() => undefined)]);
 /** The pull request a "review" decision names: its repository and number. */
 const ReviewedPull = PullWatch.pick({ repository: true, number: true });
 
-/** What triage decides about a card assigned to Edgar: "work" goes on to a plan, "nothing" ends the run with the reason on the card, "person" ends it and tells a person where questions go, and "review" asks for a review of the pull request it names and ends the run; it never asks first, since an assigned card means go. Its reason is cut at a word past 1000 characters, since no step branches on it. */
+/** What triage decides about a card assigned to Edgar: "work" goes on to a plan, "nothing" ends the run with the reason on the card, "person" ends it and tells a person where questions go, and "review" asks for a review of the pull request it names and ends the run; "person" may say in `ask`, in one sentence, what the person must do; it never asks first, since an assigned card means go. Its reason is cut at a word past 1000 characters, since no step branches on it. */
 export const TriageAnswer = z
   .strictObject({
     decision: z.enum(['work', 'nothing', 'person', 'review']),
     reason: prose(1000),
     facts: z.array(CitedFact).max(20),
     pull: ReviewedPull.optional(),
+    ask: prose(1000).optional(),
   })
   .refine((answer) => answer.decision !== 'review' || answer.pull !== undefined, {
     path: ['pull'],
@@ -37,6 +38,7 @@ export interface TriageVerdict {
   readonly reason: string;
   readonly facts: readonly FactRef[];
   readonly pull?: z.infer<typeof ReviewedPull>;
+  readonly ask?: string;
   readonly unreadable: number;
   readonly issues: readonly TriageIssue[];
 }
@@ -70,7 +72,7 @@ export function factName(fact: FactRef): string {
 export function parseTriage(value: unknown): TriageVerdict {
   const parsed = TriageAnswer.safeParse(value);
   if (parsed.success) {
-    const { decision, reason, facts: cited, pull } = parsed.data;
+    const { decision, reason, facts: cited, pull, ask } = parsed.data;
     const facts = cited.flatMap((fact) => (fact === undefined ? [] : [fact]));
     const unreadable = cited.length - facts.length;
     return {
@@ -78,6 +80,7 @@ export function parseTriage(value: unknown): TriageVerdict {
       reason,
       facts,
       ...(pull === undefined ? {} : { pull }),
+      ...(ask === undefined ? {} : { ask }),
       unreadable,
       issues: [],
     };
@@ -90,6 +93,7 @@ export function parseTriage(value: unknown): TriageVerdict {
   return {
     decision: 'person',
     reason: `The triage answer could not be read (${where}), so a person should decide whether Edgar works on the card.`,
+    ask: 'My triage answer could not be read, so please decide whether I work on this card',
     facts: [],
     unreadable: 0,
     issues,
