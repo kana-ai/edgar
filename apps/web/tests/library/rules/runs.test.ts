@@ -254,10 +254,11 @@ describe('rowOf', () => {
     ).toBe('Not started');
   });
 
-  test('a forge ticket shows without its owner and links to its issue; a feed run names its source', () => {
+  test('a forge ticket shows without its owner and links to its stored page; a feed run names its source', () => {
     const row = rowOf(
       listItem({
         ticket: 'acme/widget-service#13',
+        ticketUrl: 'https://forge.example/acme/widget-service/issues/13',
         who: 'github:acme/widget-service#13',
         sourceName: 'GitHub',
       }),
@@ -266,7 +267,7 @@ describe('rowOf', () => {
     );
     expect(row.ticket).toEqual({
       label: 'widget-service#13',
-      href: 'https://github.com/acme/widget-service/issues/13',
+      href: 'https://forge.example/acme/widget-service/issues/13',
     });
     expect(row.startedBy).toBe('GitHub');
   });
@@ -338,26 +339,22 @@ describe('ticketOf', () => {
     });
   });
 
-  test('opens the address the tracker stored, else the GitHub issue the ticket names', () => {
+  test('opens only the address the tracker stored, never one built from its name', () => {
     const card = 'https://linear.app/acme/issue/OCT-12';
-    const issue = 'https://github.com/acme/web/issues/13';
     expect(ticketOf(facts({ ticketKey: 'OCT-12', ticketUrl: card }))).toEqual({
       label: 'OCT-12',
       href: card,
     });
     expect(ticketOf(facts({ ticket: 'acme/web#13', source: 'github' }))).toEqual({
       label: 'web#13',
-      href: issue,
     });
     expect(ticketOf(facts({ ticket: 'acme/web#13', ticketKey: 'acme/web#13' }))).toEqual({
       label: 'web#13',
-      href: issue,
     });
-    expect(
-      ticketOf(facts({ ticket: 'acme/web#13', ticketUrl: issue.replace('issues', 'pull') })),
-    ).toEqual({
+    const pull = 'https://forge.example/acme/web/pull/13';
+    expect(ticketOf(facts({ ticket: 'acme/web#13', ticketUrl: pull }))).toEqual({
       label: 'web#13',
-      href: 'https://github.com/acme/web/pull/13',
+      href: pull,
     });
   });
 
