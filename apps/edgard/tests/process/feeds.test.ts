@@ -296,47 +296,6 @@ describe('sourcesOf', () => {
     expect(sources.ok && [...sources.value.feeders.keys()]).toEqual(['alerts']);
   });
 
-  test('refuses a feeder that trusts anyone when its mount does not sign its authors in, even a machine-written one', () => {
-    const alerts = defineExtension({
-      name: 'alerts',
-      version: '1.0.0',
-      options: z.strictObject({}).default({}),
-      environment: z.object({}),
-      feeder: () => ({ ...feeder, machine: true }),
-    });
-    const projects = [
-      projectWith([
-        { mount: 'cards', workflow: 'card.to-pr', trust: 'anyone' },
-        { mount: 'alerts', workflow: 'card.to-pr', trust: 'anyone' },
-      ]),
-    ];
-    expect(sourcesOf([...mounts, alerts()], context, projects)).toMatchObject({
-      ok: false,
-      error: [
-        { code: 'error_feeder_trust_needs_sign_in' },
-        { code: 'error_feeder_trust_needs_sign_in' },
-      ],
-    });
-  });
-
-  test('lets a feeder whose authors are signed in trust anyone, but not trust them as a machine', () => {
-    const reports = defineExtension({
-      name: 'reports',
-      version: '1.0.0',
-      options: z.strictObject({}).default({}),
-      environment: z.object({}),
-      feeder: () => ({ ...feeder, signedIn: true }),
-    });
-    const anyone = [projectWith([{ mount: 'reports', workflow: 'card.to-pr', trust: 'anyone' }])];
-    const team = [projectWith([{ mount: 'reports', workflow: 'card.to-pr', trust: 'team' }])];
-    const sources = sourcesOf([...mounts, reports()], context, anyone);
-    expect(sources.ok && [...sources.value.feeders.keys()]).toEqual(['reports']);
-    expect(sourcesOf([...mounts, reports()], context, team)).toMatchObject({
-      ok: false,
-      error: [{ code: 'error_feeder_trust_needs_logs' }],
-    });
-  });
-
   test('builds the log source of each mount an [[investigate]] entry reads, and of no other mount', () => {
     const file = ProjectFile.parse({
       project: { name: 'qa' },

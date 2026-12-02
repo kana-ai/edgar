@@ -14,16 +14,14 @@ export interface TrustGrant {
   readonly github_id?: number | undefined;
 }
 
-/** Whose items of a feed start team runs beside the team's own: those a machine wrote, or anyone's. */
-export type FeedTrust = 'team' | 'anyone';
-
-/** What intake decides from: the workspace grants, the project of the feed, the extension its feeder comes from, such as github, the author ids and emails of Edgar's own accounts, and the feed's trust when its entry sets one: `team` when the items a machine wrote count as the team's, `anyone` when every item does. */
+/** What intake decides from: the workspace grants, the project of the feed, the extension its feeder comes from, such as github, the author ids and emails of Edgar's own accounts, whether the feed's incidents count as the team's, and the starts of the author ids whose items the feed's entry counts as the team's. */
 export interface TrustRules {
   readonly grants: readonly TrustGrant[];
   readonly project: string;
   readonly kind: string;
   readonly bots: readonly string[];
-  readonly trust?: FeedTrust | undefined;
+  readonly teamIncidents?: boolean;
+  readonly teamAuthors?: readonly string[] | undefined;
 }
 
 /** Who wrote an item or a comment: a stable author id, and the verified email when the source shares it. */
@@ -103,7 +101,7 @@ export function requesterEmails(
 }
 
 /**
- * Decides whether an item's author is on the team: a card assigned to Edgar's own account, an incident or alert of a feed whose machine items count as the team's, any item of a feed that trusts anyone, or an author with a grant whose every granted email is an operator or admin in this project; a viewer gets a read-only run.
+ * Decides whether an item's author is on the team: a card assigned to Edgar's own account, an incident or alert of a feed whose machine items count as the team's, an author id the feed's entry names by its start, or an author with a grant whose every granted email is an operator or admin in this project; a viewer gets a read-only run.
  * @param item The item.
  * @param rules The grants, the project and the feeder's extension.
  * @returns team or outside.
@@ -113,8 +111,8 @@ export function trustOf(
   rules: TrustRules,
 ): Trust {
   if (item.assignedToEdgar === true) return 'team';
-  if (rules.trust === 'anyone') return 'team';
-  if (rules.trust === 'team' && machineWritten(item)) return 'team';
+  if (rules.teamIncidents === true && machineWritten(item)) return 'team';
+  if (rules.teamAuthors?.some((start) => item.author.id.startsWith(start)) === true) return 'team';
   return authorTrust(item.author, rules);
 }
 

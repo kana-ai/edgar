@@ -115,12 +115,20 @@ describe('syncFeeds', () => {
     expect((await feedsOf(project)).map((feed) => feed.settings)).toEqual([
       { workflow: 'test.flow', tracker: 'none', trust: 'team' },
     ]);
-    await sync([{ projectId: project, feeders: [entry({ trust: 'anyone' })] }]);
-    expect((await feedsOf(project)).map((feed) => feed.settings)).toEqual([
-      { workflow: 'test.flow', tracker: 'none', trust: 'anyone' },
-    ]);
     const tally = await sync([{ projectId: project, feeders: [entry({ trust: 'authors' })] }]);
     expect(tally).toEqual({ created: 0, updated: 1, archived: 0 });
+    expect((await feedsOf(project)).map((feed) => feed.settings)).toEqual([
+      { workflow: 'test.flow', tracker: 'none' },
+    ]);
+  });
+
+  test('keeps the author starts a feeder counts as the team in the feed settings, and drops them when it names none', async () => {
+    const project = await seedProject(database());
+    await sync([{ projectId: project, feeders: [entry({ team_authors: ['user:'] })] }]);
+    expect((await feedsOf(project)).map((feed) => feed.settings)).toEqual([
+      { workflow: 'test.flow', tracker: 'none', team_authors: ['user:'] },
+    ]);
+    await sync([{ projectId: project, feeders: [entry()] }]);
     expect((await feedsOf(project)).map((feed) => feed.settings)).toEqual([
       { workflow: 'test.flow', tracker: 'none' },
     ]);

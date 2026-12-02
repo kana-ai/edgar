@@ -23,7 +23,7 @@ interface MountedFeeder {
 export interface PollOptions {
   readonly feeders: ReadonlyMap<string, MountedFeeder>;
   readonly workflows: readonly Workflow[];
-  readonly access: Omit<TrustRules, 'project' | 'kind' | 'trust'>;
+  readonly access: Omit<TrustRules, 'project' | 'kind' | 'teamIncidents' | 'teamAuthors'>;
   readonly release: string;
   readonly budget: MicroUsd;
   readonly deadlineSeconds: number;

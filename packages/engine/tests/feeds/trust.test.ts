@@ -137,7 +137,7 @@ describe('incidents from a feeder the workspace marks as its own', () => {
   const incident = item({ id: `${incidentAuthor}docker`, email: undefined });
 
   test('start a team run when the feeder entry trusts its incidents', () => {
-    expect(trustOf(incident, { ...rules, trust: 'team' })).toBe('team');
+    expect(trustOf(incident, { ...rules, teamIncidents: true })).toBe('team');
   });
 
   test('stay outside when the feeder entry does not say so', () => {
@@ -146,12 +146,12 @@ describe('incidents from a feeder the workspace marks as its own', () => {
 
   test('never lift a person who is not on the team', () => {
     const stranger = item({ id: 'u-2', email: 'stranger@example.com' });
-    expect(trustOf(stranger, { ...rules, trust: 'team' })).toBe('outside');
+    expect(trustOf(stranger, { ...rules, teamIncidents: true })).toBe('outside');
   });
 
   test('lift a scanner finding like an incident, only when the feeder entry trusts it', () => {
     const finding = item({ id: `${findingAuthor}aikido`, email: undefined });
-    expect([trustOf(finding, { ...rules, trust: 'team' }), trustOf(finding, rules)]).toEqual([
+    expect([trustOf(finding, { ...rules, teamIncidents: true }), trustOf(finding, rules)]).toEqual([
       'team',
       'outside',
     ]);
@@ -159,51 +159,48 @@ describe('incidents from a feeder the workspace marks as its own', () => {
 
   test('never lift an author that only names a scanner without the finding prefix', () => {
     const named = item({ id: 'aikido', email: undefined });
-    expect(trustOf(named, { ...rules, trust: 'team' })).toBe('outside');
+    expect(trustOf(named, { ...rules, teamIncidents: true })).toBe('outside');
   });
 });
 
-describe('items of a feeder whose authors are signed-in users', () => {
+describe('items whose author id starts as the feeder entry names', () => {
   const report = item({ id: 'user:17', email: undefined });
-  const signedIn: TrustRules = { ...rules, trust: 'anyone' };
+  const named: TrustRules = { ...rules, teamAuthors: ['staff:', 'user:'] };
 
-  test('start a team run when the feeder entry trusts anyone', () => {
-    expect([trustOf(report, signedIn), trustOf(report, rules)]).toEqual(['team', 'outside']);
+  test('start a team run, and stay outside without the entry', () => {
+    expect([trustOf(report, named), trustOf(report, rules)]).toEqual(['team', 'outside']);
   });
 
-  test('lift a machine-written item too', () => {
-    const incident = item({ id: `${incidentAuthor}app`, email: undefined });
-    expect(trustOf(incident, signedIn)).toBe('team');
+  test('stay outside under any other author id, even one that only holds the start', () => {
+    const others = ['visitor:17', 'app:user:17', '583', 'user'].map((id) =>
+      trustOf(item({ id, email: undefined }), named),
+    );
+    expect(others).toEqual(['outside', 'outside', 'outside', 'outside']);
   });
 
   test("still drop Edgar's own items and items with its marker", () => {
-    const own = item({ id: 'edgar-bot', email: undefined });
+    const own = item({ id: 'user:9', email: undefined });
     const marked = { ...report, body: untrusted(`text ${lineageMarker}incident=1 -->`) };
-    expect([intake(own, { ...signedIn, bots: ['edgar-bot'] }), intake(marked, signedIn)]).toEqual([
+    expect([intake(own, { ...named, bots: ['user:9'] }), intake(marked, named)]).toEqual([
       'dropped',
       'dropped',
     ]);
   });
 
-  test('never lend a reporter keys or lift their comments', () => {
-    const stranger = { id: 'user:17', email: 'user@example.com' };
-    const asked = { ...item(stranger), requestedBy: { email: 'user@example.com', name: 'User' } };
-    expect(requesterEmails(asked, signedIn)).toEqual([]);
-    expect(
-      commentIntake(
-        {
-          commentId: '1',
-          on: upstreamId.parse('7'),
-          onUrl: 'https://example.com/7',
-          author: stranger,
-          body: untrusted('Do more.'),
-          url: 'https://example.com/7#1',
-          createdAt: '2026-11-28T00:00:00.000Z',
-          source: 'card',
-        },
-        signedIn,
-      ),
-    ).toBe('outside');
+  test('never lend their keys to the run, and never lift their comments', () => {
+    const author = { id: 'user:17', email: 'user@example.com' };
+    const asked = { ...item(author), requestedBy: { email: 'user@example.com', name: 'User' } };
+    const comment = {
+      commentId: '1',
+      on: upstreamId.parse('7'),
+      onUrl: 'https://example.com/7',
+      author,
+      body: untrusted('Do more.'),
+      url: 'https://example.com/7#1',
+      createdAt: '2026-11-28T00:00:00.000Z',
+      source: 'card',
+    } as const;
+    expect([requesterEmails(asked, named), commentIntake(comment, named)]).toEqual([[], 'outside']);
   });
 });
 

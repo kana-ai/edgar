@@ -144,7 +144,7 @@ export function ownFailures(
 }
 
 /**
- * Finds the feeders whose trust their mount does not support: team on a mount with no logs slot and no machine-written feeder, where every item is written by a person, and anyone on a mount whose feeder does not say its authors are signed in.
+ * Finds the feeders that trust their items but read from a mount with no logs slot and no machine-written feeder, where every item is written by a person.
  * @param mounts The mounted extensions.
  * @param projects The workspace's projects.
  * @param feeders The built feeders by mount id.
@@ -161,14 +161,10 @@ function misplacedTrust(
   ]);
   return projects
     .flatMap((project) => project.file.feeders)
-    .flatMap((entry) => {
-      const named = { feeder: entry.name, mount: entry.mount };
-      if (entry.trust === 'team' && !machine.has(entry.mount))
-        return [problem(errors, 'error_feeder_trust_needs_logs', named)];
-      if (entry.trust === 'anyone' && feeders.get(entry.mount)?.feeder.signedIn !== true)
-        return [problem(errors, 'error_feeder_trust_needs_sign_in', named)];
-      return [];
-    });
+    .filter((entry) => entry.trust === 'team' && !machine.has(entry.mount))
+    .map((entry) =>
+      problem(errors, 'error_feeder_trust_needs_logs', { feeder: entry.name, mount: entry.mount }),
+    );
 }
 
 /**

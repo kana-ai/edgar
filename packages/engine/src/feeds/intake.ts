@@ -20,7 +20,7 @@ export interface CommentFeed {
 /** What a comment's runs get: the workflows this release runs, who is on the team, the release, the budget, the deadline, and the routing of each mount several projects share. */
 export interface CommentOptions {
   readonly workflows: readonly Workflow[];
-  readonly access: Omit<TrustRules, 'project' | 'kind' | 'trust'>;
+  readonly access: Omit<TrustRules, 'project' | 'kind' | 'teamIncidents' | 'teamAuthors'>;
   readonly release: string;
   readonly budget: MicroUsd;
   readonly deadlineSeconds: number;

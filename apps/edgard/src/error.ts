@@ -13,12 +13,6 @@ export const errors = {
       'Feeder #{feeder} sets trust = "team", but its mount #{mount} reads no logs and no machine-written items, so its items are written by people and must earn trust one by one.',
     fix: 'Remove trust = "team" from feeder #{feeder}, or point the feeder at a machine-written mount such as edgar-self, uptimerobot, aikido, vanta, docker, google-cloud-logging or a github mount with feed = "dependabot".',
   },
-  error_feeder_trust_needs_sign_in: {
-    kind: 'invalid',
-    description:
-      'Feeder #{feeder} sets trust = "anyone", but its mount #{mount} does not say its authors are signed in, so a stranger could start a run that changes code.',
-    fix: 'Remove trust = "anyone" from feeder #{feeder}, or point it at a mount whose feeder sets signedIn.',
-  },
   error_releases_unmounted: {
     kind: 'invalid',
     description:
@@ -56,7 +50,7 @@ export const errors = {
     kind: 'denied',
     description:
       "Run #{run} of project #{project} was not started by the team, so it gets no stack: a stack runs the run's code with network access.",
-    fix: 'Run the card as a team member, or from a feeder with trust = "team" or trust = "anyone", to give it a stack.',
+    fix: "Run the card as a team member, or from a feeder that counts its author as the team's, to give it a stack.",
   },
   error_stack_ports_public: {
     kind: 'invalid',

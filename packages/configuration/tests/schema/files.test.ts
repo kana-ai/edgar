@@ -50,12 +50,25 @@ describe('feeders in a project file', () => {
       ok: true,
       value: { feeders: [{ trust: 'team' }] },
     });
-    const users = `${project}[[feeders]]\nmount = "reports"\nworkflow = "card.to-pr"\ntrust = "anyone"\n`;
-    expect(parseTomlFile('projects/qa/edgar.toml', users, ProjectFile)).toMatchObject({
+  });
+
+  test('keep the author starts a feeder counts as the team', () => {
+    const text = `${project}[[feeders]]\nmount = "reports"\nworkflow = "card.to-pr"\nteam_authors = ["user:"]\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({
       ok: true,
-      value: { feeders: [{ trust: 'anyone' }] },
+      value: { feeders: [{ trust: 'authors', team_authors: ['user:'] }] },
     });
   });
+
+  test.each(['""', '"user"', '"17"', '":"', '"User:"', '"user:17"', '"logs:"', '"finding:"'])(
+    'refuse %s as an author start',
+    (start) => {
+      const text = `${project}[[feeders]]\nmount = "reports"\nworkflow = "card.to-pr"\nteam_authors = [${start}]\n`;
+      expect(parseTomlFile('projects/qa/edgar.toml', text, ProjectFile)).toMatchObject({
+        ok: false,
+      });
+    },
+  );
 
   test('refuse any other trust', () => {
     const text = `${project}[[feeders]]\nmount = "cards"\nworkflow = "card.to-pr"\ntrust = "everyone"\n`;

@@ -120,7 +120,8 @@ export function rulesOf(
     ...options.access,
     project: feed.slug,
     kind: feed.kind,
-    trust: feed.settings.trust,
+    teamIncidents: feed.settings.trust === 'team',
+    teamAuthors: feed.settings.team_authors,
   };
 }
 

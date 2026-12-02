@@ -3,7 +3,6 @@ import type { ProjectId } from '@edgar/core';
 import { jsonb, type DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { z } from 'zod';
-import type { FeedTrust } from './trust';
 
 /** A column a feeder may move its cards to: working on it, its pull request ready for review, waiting on a person, merged and waiting for the deploy, and deployed. */
 export const cardStage = z.enum(['working', 'review', 'waiting', 'testing', 'done']);
@@ -21,7 +20,8 @@ export interface FeederEntry {
   readonly poll_seconds: number;
   readonly workflow: string;
   readonly tracker: string;
-  readonly trust?: 'authors' | FeedTrust;
+  readonly trust?: 'authors' | 'team';
+  readonly team_authors?: readonly string[] | undefined;
   readonly mentions?: readonly string[] | undefined;
   readonly silent_after_days?: number | undefined;
   readonly pause_after_nothing?: number | undefined;
@@ -63,11 +63,12 @@ const feedBatch = z.strictObject({
 /** How a feed batches its findings. */
 export type FeedBatch = z.infer<typeof feedBatch>;
 
-/** The settings a feed row holds: the workflow its items start, the mount write-back goes to, its trust when items of others than the team start team runs, the handles or words that make a comment a question for Edgar when they differ from the default, how many days it may store nothing new before people hear it went silent, how many of its cards in a row may change nothing before it is paused, the states it moves its cards to when it names some, how it batches findings when it does, and the label people see as the source of its findings, in place of the mount, when it sets one; never a secret. */
+/** The settings a feed row holds: the workflow its items start, the mount write-back goes to, team when its incidents count as the team's, the starts of the author ids whose items count as the team's when it names some, the handles or words that make a comment a question for Edgar when they differ from the default, how many days it may store nothing new before people hear it went silent, how many of its cards in a row may change nothing before it is paused, the states it moves its cards to when it names some, how it batches findings when it does, and the label people see as the source of its findings, in place of the mount, when it sets one; never a secret. */
 export const feedSettings = z.strictObject({
   workflow: z.string().min(1).max(100),
   tracker: z.string().min(1).max(63),
-  trust: z.enum(['team', 'anyone']).optional(),
+  trust: z.literal('team').optional(),
+  team_authors: z.array(z.string().min(2).max(64)).min(1).max(5).optional(),
   mentions: z.array(z.string().min(1).max(100)).min(1).max(10).optional(),
   silent_after_days: z.int().min(1).max(365).optional(),
   pause_after_nothing: z.int().min(1).max(50).optional(),
@@ -87,13 +88,14 @@ interface Wanted {
 /**
  * The settings row of a feeder entry.
  * @param entry The entry.
- * @returns Its workflow, its tracker, its trust unless it is authors, its mentions only when it names some, and its silence, its pause after cards that changed nothing, statuses, batch and label only when it sets them.
+ * @returns Its workflow, its tracker, its trust only when it is team, its team authors only when it names some, its mentions only when it names some, and its silence, its pause after cards that changed nothing, statuses, batch and label only when it sets them.
  */
 function settingsOf(entry: FeederEntry): FeedSettings {
   return {
     workflow: entry.workflow,
     tracker: entry.tracker,
-    ...(entry.trust === undefined || entry.trust === 'authors' ? {} : { trust: entry.trust }),
+    ...(entry.trust === 'team' ? { trust: 'team' } : {}),
+    ...(entry.team_authors === undefined ? {} : { team_authors: [...entry.team_authors] }),
     ...(entry.mentions === undefined || entry.mentions.length === 0
       ? {}
       : { mentions: [...entry.mentions] }),
