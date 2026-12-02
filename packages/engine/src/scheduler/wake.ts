@@ -25,7 +25,17 @@ import pg from 'pg';
 import { tellEnded } from '../delivery/endings';
 import type { RunPage } from '../delivery/notify';
 import { errors } from '../error';
-import { commit, failureJson } from '../store/guard';
+import type { Workflow } from '../steps/define';
+import { commit, failureJson, type Actor } from '../store/guard';
+
+/** A run's deadline window in seconds: the one a person's answer granted before, or its first one, rounded since the deadline comes from edgard's clock and the creation time from the database's. */
+const deadlineWindow = sql<number>`coalesce(deadline_seconds, greatest(1, round(extract(epoch from deadline_at - created_at)))::integer)`;
+
+/** What a person's answer, or a person wait that closes at its limit, sets on the run it wakes: a full deadline window from now, kept for the next answer. */
+export const rearmed = {
+  deadline_seconds: deadlineWindow,
+  deadline_at: sql<Date>`now() + make_interval(secs => ${deadlineWindow})`,
+};
 
 /** The channel a queued run, a kept signal or a cancel request is announced on. */
 export const wakeChannel = 'edgar_wake';
@@ -231,24 +241,78 @@ export async function openWaker(
  * The step a waiting run waits in, if it has one.
  * @param open The run's transaction.
  * @param id The run.
- * @returns The waiting step's id, or undefined.
+ * @returns The waiting step's id and name, or undefined.
  */
-async function waitingStep(open: DatabaseTransaction, id: RunId): Promise<StepId | undefined> {
+async function waitingStep(
+  open: DatabaseTransaction,
+  id: RunId,
+): Promise<{ readonly id: StepId; readonly name: string } | undefined> {
   const step = await open
     .selectFrom('steps')
-    .select('id')
+    .select(['id', 'name'])
     .where('run_id', '=', id)
     .where('status', '=', 'waiting')
     .executeTakeFirst();
-  return step === undefined ? undefined : stepId.parse(step.id);
+  return step === undefined ? undefined : { id: stepId.parse(step.id), name: step.name };
 }
 
 /**
- * Wakes one due waiting run: a time wait goes back to the queue with its step done, a person or signal wait fails.
+ * Tells whether a run waits in a person wait that closes at its limit, by its workflow's definition this release runs.
+ * @param workflows The workflows this release runs.
+ * @param workflow The run's workflow.
+ * @param step The step it waits in, if any.
+ * @returns True when the wait closes with no answer rather than failing the run.
+ */
+function closes(
+  workflows: readonly Workflow[],
+  workflow: string,
+  step: string | undefined,
+): boolean {
+  const steps = workflows.find((each) => each.name === workflow)?.steps ?? [];
+  const definition = steps.find((each) => each.name === step);
+  return definition?.kind === 'wait' && definition.on === 'person' && definition.closes === true;
+}
+
+/**
+ * Sends a due waiting run back to the queue with its waiting step done and no output, so the step after it goes on; a person wait that closed also gets its deadline window again, as an answer would give it.
+ * @param open The run's own transaction.
+ * @param woken The run, who wakes it, the release writing, its waiting step and what it waited on.
+ * @returns That it was woken, or a refusal that rolls back.
+ */
+async function wokenUp(
+  open: DatabaseTransaction,
+  woken: {
+    readonly id: RunId;
+    readonly actor: Actor;
+    readonly release: string;
+    readonly step: StepId | undefined;
+    readonly wait: 'person' | 'signal' | 'time';
+  },
+): Promise<Result<'woken', Problem>> {
+  const { step, wait } = woken;
+  const ready = { waiting_on: null, wait_signal: null, wake_at: null, ready_at: sql<Date>`now()` };
+  const moved = await commit(open, {
+    runId: woken.id,
+    actor: woken.actor,
+    release: woken.release,
+    run: {
+      from: 'waiting',
+      to: 'pending',
+      set: { ...ready, ...(wait === 'person' ? rearmed : {}) },
+    },
+    ...(step === undefined ? {} : { step: { id: step, from: 'waiting', to: 'succeeded' } }),
+    event: { type: 'run_woken', data: { wait } },
+  });
+  return moved.ok ? ok('woken') : moved;
+}
+
+/**
+ * Wakes one due waiting run: a time wait, and a person wait that closes at its limit, go back to the queue with their step done, any other person or signal wait fails.
  * @param open The run's own transaction.
  * @param id The run.
  * @param release The release writing.
  * @param page Links the run to its page, for the comment of a wait that ran out.
+ * @param workflows The workflows this release runs, which say whether a person wait closes.
  * @returns Whether it was woken or timed out, or a refusal that rolls back.
  */
 async function wakeOne(
@@ -256,10 +320,11 @@ async function wakeOne(
   id: RunId,
   release: string,
   page: RunPage | undefined,
+  workflows: readonly Workflow[],
 ): Promise<Result<'woken' | 'timed_out' | 'skipped', Problem>> {
   const run = await open
     .selectFrom('runs')
-    .select(['epoch', 'waiting_on'])
+    .select(['epoch', 'waiting_on', 'workflow'])
     .where('id', '=', id)
     .where('status', '=', 'waiting')
     .where('wake_at', '<=', sql<Date>`now()`)
@@ -268,24 +333,11 @@ async function wakeOne(
     .executeTakeFirst();
   if (run === undefined || run.waiting_on === null) return ok('skipped');
   const actor = { kind: 'engine', id: 'waker', epoch: epoch.parse(run.epoch) } as const;
-  const stepIdOf = await waitingStep(open, id);
-  if (run.waiting_on === 'time') {
-    const moved = await commit(open, {
-      runId: id,
-      actor,
-      release,
-      run: {
-        from: 'waiting',
-        to: 'pending',
-        set: { waiting_on: null, wait_signal: null, wake_at: null, ready_at: sql<Date>`now()` },
-      },
-      ...(stepIdOf === undefined
-        ? {}
-        : { step: { id: stepIdOf, from: 'waiting', to: 'succeeded' } }),
-      event: { type: 'run_woken', data: { wait: 'time' } },
-    });
-    return moved.ok ? ok('woken') : moved;
-  }
+  const step = await waitingStep(open, id);
+  const stepIdOf = step?.id;
+  const wait = run.waiting_on;
+  if (wait === 'time' || closes(workflows, run.workflow, step?.name))
+    return wokenUp(open, { id, actor, release, step: stepIdOf, wait });
   const failure = failureJson(problem(errors, 'error_wait_timed_out', { wait: run.waiting_on }));
   const failed = await commit(open, {
     runId: id,
@@ -308,6 +360,7 @@ async function wakeOne(
  * @param release The release writing.
  * @param limit How many due runs one pass takes.
  * @param page Links a run to its page, for the comment of a wait that ran out.
+ * @param workflows The workflows this release runs, which say whether a person wait closes at its limit; none fails every person wait past its limit.
  * @returns How many runs were woken and how many timed out, or the database failure that stopped the pass.
  */
 export async function wakeDue(
@@ -315,6 +368,7 @@ export async function wakeDue(
   release: string,
   limit: number,
   page?: RunPage,
+  workflows: readonly Workflow[] = [],
 ): Promise<Result<WakeTally, DatabaseFailure>> {
   const due = await read(database, (reader) =>
     reader
@@ -330,7 +384,7 @@ export async function wakeDue(
   const tally = { woken: 0, timedOut: 0 };
   for (const row of due.value) {
     const outcome = await transaction(database, (open) =>
-      wakeOne(open, runId.parse(row.id), release, page),
+      wakeOne(open, runId.parse(row.id), release, page, workflows),
     );
     if (!outcome.ok && 'retry' in outcome.error) return err(outcome.error);
     tally.woken += outcome.ok && outcome.value === 'woken' ? 1 : 0;

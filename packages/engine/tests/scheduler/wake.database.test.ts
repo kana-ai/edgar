@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ok, runId } from '@edgar/core';
+import { z } from 'zod';
+import { defineWaitStep, defineWorkflow, type Workflow } from '../../src/steps/define';
 import { transaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { notifyWake, openWaker, wakeDue } from '../../src/scheduler/wake';
@@ -49,7 +51,55 @@ async function dueWait(
   return { runId: fence.runId, stepId };
 }
 
+/**
+ * The test runs' workflow, whose one step is a person wait that closes at its limit.
+ * @returns The workflow.
+ */
+function closing(): Workflow {
+  const defined = defineWorkflow({
+    name: 'test.flow',
+    steps: [
+      defineWaitStep({
+        name: 'wait',
+        stage: 0,
+        kind: 'wait',
+        on: 'person',
+        timeoutSeconds: 60,
+        closes: true,
+        input: z.unknown(),
+        output: z.unknown(),
+      }),
+    ],
+  });
+  if (!defined.ok) throw new Error('the closing workflow is invalid');
+  return defined.value;
+}
+
 describe('wakeDue', () => {
+  test('sends a due person wait that closes at its limit back to the queue, its step done with no answer and its deadline window granted again', async () => {
+    const person = await dueWait('person');
+    const tally = await wakeDue(database(), release, 100, undefined, [closing()]);
+    const run = await database()
+      .selectFrom('runs')
+      .select(['status', 'failure', 'deadline_seconds'])
+      .select(sql<boolean>`deadline_at > now()`.as('ahead'))
+      .where('id', '=', person.runId)
+      .executeTakeFirstOrThrow();
+    const step = await database()
+      .selectFrom('steps')
+      .select(['status', 'output'])
+      .where('id', '=', person.stepId)
+      .executeTakeFirstOrThrow();
+    expect(tally.ok && tally.value.woken).toBeGreaterThanOrEqual(1);
+    expect(run).toMatchObject({ status: 'pending', failure: null, ahead: true });
+    expect(run.deadline_seconds).toBeGreaterThan(0);
+    expect(step).toEqual({ status: 'succeeded', output: null });
+    expect(await toldOf(database(), runId.parse(person.runId))).toEqual({
+      comments: [],
+      notices: [],
+    });
+  });
+
   test('sends a due time wait back to the queue with its step done, and fails a person wait past its limit', async () => {
     const time = await dueWait('time');
     const person = await dueWait('person');

@@ -13,6 +13,7 @@ import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { authorOnlyText, doneText, movedText, unlinkedText } from '../../src/pull/answers';
 import { Posted } from '../../src/pull/state';
+import type { ReviewLevel } from '../../src/pull/plan';
 import { pullReview } from '../../src/pull/workflow';
 import type { TreeFacts } from '../../src/shared/ports';
 import { bouncerFindingLimit, reviewerFindingLimit, upheldLimit } from '../../src/shared/state';
@@ -252,11 +253,12 @@ function baseless(pull: PullRequest): PullRequest {
 }
 
 /**
- * Builds pr.review over a world's fakes, with the guarded forge.
+ * Builds pr.review over a world's fakes, with the guarded forge, at the level that asks the author about every finding before it fixes any, unless a level is given.
  * @param state The world.
  * @param shape Changes what the forge says of the pull request.
  * @param protectedHeads The branches the forge protects.
  * @param dropped The optional forge calls the forge leaves out.
+ * @param level The level of the pull request's author.
  * @returns The workflow.
  */
 function flow(
@@ -264,11 +266,21 @@ function flow(
   shape: (pull: PullRequest) => PullRequest = same,
   protectedHeads: readonly string[] = [],
   dropped: readonly Optional[] = [],
+  level: ReviewLevel = 'ask_everything',
 ): Workflow {
   const forges = new Map([['github', guarded(state, shape, protectedHeads, dropped)]]);
-  const built = pullReview({ ...ports(state), forges });
+  const built = pullReview({ ...ports(state), forges }, level);
   if (!built.ok) throw new Error(built.error.code);
   return built.value;
+}
+
+/**
+ * Builds pr.review over a world's fakes at the default level, Just fix it.
+ * @param state The world.
+ * @returns The workflow.
+ */
+function fixing(state: World): Workflow {
+  return flow(state, same, [], every, 'just_fix_it');
 }
 
 /**
@@ -381,7 +393,150 @@ function ownPush(at: string): (state: World) => void {
 /** A finding about a whole file. */
 const wholeFile = { id: 'c', path: 'src/form.ts', severity: 'blocker', summary: 'Drops the data.' };
 
+/** A finding on a path every review protects. */
+const workflowFile = {
+  id: 'w',
+  path: '.github/workflows/ci.yml',
+  severity: 'major',
+  summary: 'Runs on every branch.',
+};
+
+/**
+ * A fixer turn after which the project's checks fail.
+ * @param state The world.
+ */
+function brokenFix(state: World): void {
+  state.verifyExit = { exitCode: 1, timedOut: false };
+  fixTo('tree-2')(state);
+}
+
+/**
+ * The first line of each commit the forge was asked to make.
+ * @param state The world.
+ * @returns The subjects.
+ */
+function subjects(state: World): readonly string[] {
+  return state.commits.map((each) => each.message.split('\n')[0] ?? '');
+}
+
+/**
+ * The comments the run owed on the pull request, by slot.
+ * @param state The world.
+ * @returns The slots.
+ */
+function commented(state: World): readonly string[] {
+  return state.owed.map((write) => write.slot).filter((slot) => slot.startsWith('comment:'));
+}
+
 describe('pullReview', () => {
+  test('at the default level it fixes and pushes every finding with no question and no wait, then posts one review that names the fixing commit', async () => {
+    const state = world();
+    reviewing(state, [onHunk, offHunk]);
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(fixing(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.waiting).toBeUndefined();
+    expect(state.asked).toEqual([]);
+    expect(commented(state)).toEqual([]);
+    expect(subjects(state)).toEqual(['Apply the review suggestions F1 F2']);
+    expect(state.log.indexOf('forge:review')).toBeGreaterThan(state.log.indexOf('forge:commit'));
+    expect(state.reviews).toHaveLength(1);
+    const [review] = state.reviews;
+    const fixed = `Fixed in ${made.slice(0, 7)}.`;
+    expect(review?.body).toContain(`\`src/button.ts:11\` Double submit on Enter. ${fixed}`);
+    expect(review?.body).toContain(`\`src/button.ts:40-42\` Double submit on Enter. ${fixed}`);
+    expect(review?.body).toEndWith(doneText);
+    expect(review?.notes).toEqual([]);
+    expect(review?.verdict).toBe('comment');
+    expect(state.notified.at(-1)).toMatchObject({
+      key: `review_done:${run}`,
+      notice: { summary: `I applied F1 and F2 in ${made.slice(0, 7)}.` },
+    });
+  });
+
+  test('at the default level a finding on a protected path is never fixed or pushed, and only it is asked about', async () => {
+    const state = world();
+    reviewing(state, [{ ...onHunk, severity: 'blocker' }, workflowFile]);
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(fixing(state), state, team);
+    expect(driven.waiting).toBe('apply');
+    expect(subjects(state)).toEqual(['Apply the review suggestions F1']);
+    const prompt = state.prompts.findLast((entry) => entry.startsWith('Apply these review'));
+    expect(prompt).not.toContain('.github/workflows/ci.yml');
+    const [review] = state.reviews;
+    expect(review?.body).toContain(`Double submit on Enter. Fixed in ${made.slice(0, 7)}.`);
+    expect(review?.body).toContain('`.github/workflows/ci.yml` Runs on every branch. Open.');
+    expect(review?.verdict).toBe('comment');
+    const question = state.owed.filter((write) => write.slot.startsWith('comment:question'));
+    expect(question.map((write) => write.desired)).toEqual([
+      'F2 is still open. Reply `Apply F2` to apply it, or `Skip` to leave it open.',
+    ]);
+  });
+
+  test('at the default level a fix whose checks fail pushes nothing, and the one review says so with every finding open', async () => {
+    const state = world();
+    reviewing(state, [{ ...onHunk, severity: 'blocker' }]);
+    state.effects.fix = [brokenFix];
+    const driven = await drive(fixing(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.waiting).toBeUndefined();
+    expect(state.commits).toEqual([]);
+    expect(commented(state)).toEqual([]);
+    expect(state.reviews).toHaveLength(1);
+    const [review] = state.reviews;
+    expect(review?.body).toContain('Double submit on Enter. Open.');
+    expect(review?.body).toContain(
+      'I fixed F1, but these checks did not pass after the fix, so I pushed nothing: unit.',
+    );
+    expect(review?.verdict).toBe('changes');
+  });
+
+  test('an unanswered question closes after 24 hours, and the review ends with what it asked still open', async () => {
+    const state = world();
+    reviewing(state, [onHunk, workflowFile]);
+    state.effects.fix = [fixTo('tree-2')];
+    state.answers.push(null);
+    const workflow = fixing(state);
+    const driven = await drive(workflow, state, team);
+    const wait = workflow.steps.find((step) => step.name === 'apply');
+    const limit =
+      wait?.kind === 'wait' ? [wait.timeoutSeconds, wait.closes, wait.outlivesDeadline] : [];
+    expect(limit).toEqual([86_400, true, true]);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.waiting).toBeUndefined();
+    expect(state.asked).toHaveLength(1);
+    expect(subjects(state)).toEqual(['Apply the review suggestions F1']);
+    const fixed = `I applied F1 in ${made.slice(0, 7)}.`;
+    expect(state.owed.at(-1)?.desired).toBe(
+      `${fixed} No answer came within 24 hours. F2 is still open. ${doneText}`,
+    );
+    expect(state.notified.at(-1)).toMatchObject({
+      key: `review_done:${run}`,
+      notice: { summary: `${fixed} No answer came within 24 hours. F2 is still open.` },
+    });
+  });
+
+  test('a run stored before fix-first, waiting at apply with its review posted, still finishes under the new code', async () => {
+    const state = world();
+    reviewing(state, [onHunk]);
+    const old = await drive(flow(state), state, team);
+    expect(old.waiting).toBe('apply');
+    const stored = Posted.parse(state.stored.get('apply'));
+    const { asks: _asks, ...review } = stored.review;
+    const waiting = { ...stored, review };
+    state.answers.push(byAuthor('apply_all'));
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(fixing(state), state, waiting, 'apply');
+    expect(driven.failure).toBeUndefined();
+    expect(driven.waiting).toBeUndefined();
+    expect(subjects(state)).toEqual(['Apply the review suggestions F1']);
+    expect(state.reviews).toHaveLength(1);
+    expect(state.noteReplies.map((reply) => reply.body)).toEqual([
+      `Applied in ${made.slice(0, 7)}.`,
+    ]);
+    expect(state.owed.at(-1)?.desired).toBe(`I applied F1 in ${made.slice(0, 7)}. ${doneText}`);
+  });
+
   test("posts a review, and pushes what the author applies onto the pull request's own head", async () => {
     const state = world();
     state.replies.bounce = upheld;
@@ -580,7 +735,7 @@ describe('pullReview', () => {
         '- `Apply` and the finding ids, such as `Apply F1 F3`, to apply only those.',
         '- `Skip` to apply none.',
         '',
-        "Or reply `Apply` under a finding's note to apply only that one.",
+        "Or reply `fix it` or `skip` under a finding's note to apply or leave only that one.",
         '',
         'Ask me anything about a finding in a reply, and I will answer here. Only the author of this pull request can approve changes.',
         '',
@@ -609,7 +764,8 @@ describe('pullReview', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(state.commits[0]?.message.split('\n')[0]).toBe(`Apply the review suggestions ${ids}`);
-    const prompt = state.prompts.findLast((entry) => entry.startsWith('The author')) ?? '';
+    const prompt =
+      state.prompts.findLast((entry) => entry.startsWith('Apply these review findings')) ?? '';
     expect(prompt).toContain('F2 src/button.ts:40-42');
     expect(prompt.includes('F1 src/button.ts:11 ')).toBe(ids.includes('F1'));
   });
@@ -925,6 +1081,26 @@ describe('pullReview', () => {
     expect(state.commits[0]?.message.split('\n')[0]).toBe(`Apply the review suggestions ${ids}`);
   });
 
+  test('"fix it" in a finding\'s thread approves that finding, and "skip F2" leaves F2 with no discussion', async () => {
+    const state = world();
+    reviewing(state, [onHunk, onLine(12), onLine(13)]);
+    state.answers.push(
+      { answer: 'discuss', text: 'skip F2', by: 'member-1' },
+      { answer: 'discuss', text: 'Fix it!', by: 'member-1', thread: '1' },
+    );
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(flow(state), state, team);
+    expect(state.log).not.toContain('agent:discuss');
+    expect(driven.waiting).toBe('apply');
+    expect(state.commits.map((each) => each.message.split('\n')[0])).toEqual([
+      'Apply the review suggestions F1',
+    ]);
+    const question = state.owed.findLast((write) => write.slot.startsWith('comment:question'));
+    expect(question?.desired).toEndWith(
+      'F3 is still open. Reply `Apply F3` to apply it, or `Skip` to leave it open.',
+    );
+  });
+
   test("Skip under a finding's note applies nothing", async () => {
     const state = world();
     reviewing(state, [onHunk]);
@@ -1208,7 +1384,7 @@ describe('pullReview', () => {
     );
   });
 
-  test('a review waits for its author with no time limit, and once every finding is applied it ends saying a later answer needs a new review', async () => {
+  test('a review waits for its author up to 24 hours, and once every finding is applied it ends saying a later answer needs a new review', async () => {
     const state = world();
     reviewing(state, [onHunk, onLine(12)]);
     state.answers.push(byAuthor('apply_all'));
@@ -1216,7 +1392,7 @@ describe('pullReview', () => {
     const workflow = flow(state);
     const driven = await drive(workflow, state, team);
     const wait = workflow.steps.find((step) => step.name === 'apply');
-    expect(wait?.kind === 'wait' ? wait.timeoutSeconds : 'none').toBeNull();
+    expect(wait?.kind === 'wait' ? wait.timeoutSeconds : 'none').toBe(86_400);
     expect(driven.waiting).toBeUndefined();
     expect(state.owed.at(-1)?.desired).toBe(
       `I applied F1 and F2 in ${made.slice(0, 7)}. ${doneText}`,

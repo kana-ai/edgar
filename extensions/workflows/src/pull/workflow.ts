@@ -3,6 +3,7 @@ import {
   defaultRetryPolicy,
   defineLocalStep,
   defineRemoteStep,
+  defineWaitStep,
   defineWorkflow,
   type Step,
   type Workflow,
@@ -20,10 +21,11 @@ import {
 } from '../shared/state';
 import { roundSteps, verifyStep } from '../card/workflow';
 import { cardAgents } from '../card/catalog';
-import { agentStep, checksSeconds, idempotent, personWait } from '../shared/define';
+import { agentStep, checksSeconds, idempotent } from '../shared/define';
 import { applyPrompt, discussPrompt, pullReviewPrompt } from '../shared/prompts';
 import { Reply } from '../shared/reply';
 import { chosen, discussed, noted, offered } from './answers';
+import { defaultLevel, type ReviewLevel } from './plan';
 import { posted } from './review';
 import { Opened, Posted, Unreviewable } from './state';
 import {
@@ -41,6 +43,12 @@ import {
 
 /** The name pr.review runs under. */
 export const pullReviewWorkflow = 'pr.review';
+
+/** How long the question after a review waits for an answer before it closes, leaving what it asked about open. */
+const askSeconds = 24 * 3600;
+
+/** What the question after a review ends with: the person's answer, or null once it closed unanswered. */
+const Asked = z.union([ApplyAnswer, z.null()]);
 
 /**
  * The checkout of the pull request and card.to-pr's checks on it.
@@ -73,7 +81,7 @@ function openSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 4,
       kind: 'local',
       show: true,
-      jumps: ['ended', 'push'],
+      jumps: ['ended', 'push', 'threaded'],
       input: z.union([Reviewable, Refused]),
       output: z.union([Reviewable, Halt, Posted]),
       run: (context, state) => passed(ports, context, state),
@@ -82,18 +90,19 @@ function openSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The review posted on the pull request, the revised suggestions posted in their threads, and the question to the author, asked again after each discussion.
+ * The review planned, and posted on the pull request at once when it fixes nothing first, the revised suggestions posted in their threads, the fix the plan names, and the question to the author about what is left, asked again after each discussion and closed after 24 hours with no answer.
  * @param ports The ports.
+ * @param level The level of the pull request's author.
  * @returns The steps.
  */
-function postSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+function postSteps(ports: CardPorts, level: ReviewLevel): readonly Step<unknown, unknown>[] {
   return [
     idempotent(
       'posted',
       5,
       { input: Reviewed, output: Posted },
       (state) => state.input.item.upstreamId,
-      (context, state, signal) => posted(ports, context, state, signal),
+      (context, state, signal) => posted(ports, context, state, level, signal),
     ),
     idempotent(
       'noted',
@@ -107,19 +116,29 @@ function postSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 5,
       kind: 'local',
       show: true,
-      jumps: ['replied', 'fix', 'ended'],
+      jumps: ['replied', 'fix', 'ended', 'threaded'],
       input: Posted,
       output: z.union([Posted, Halt]),
       run: (context, state) => offered(ports, context, state),
     }),
-    personWait('apply', 5, Posted, ApplyAnswer),
+    defineWaitStep({
+      name: 'apply',
+      stage: 5,
+      kind: 'wait',
+      on: 'person',
+      timeoutSeconds: askSeconds,
+      outlivesDeadline: true,
+      closes: true,
+      input: Posted,
+      output: Asked,
+    }),
     defineLocalStep({
       name: 'chosen',
       stage: 5,
       kind: 'local',
       show: true,
       jumps: ['discuss', 'noted', 'replied', 'ended'],
-      input: ApplyAnswer,
+      input: Asked,
       output: z.union([Posted, Halt]),
       run: (context, answer) => chosen(ports, context, answer),
     }),
@@ -127,7 +146,7 @@ function postSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The reviewer's answer to a person, and the fixer of the findings the author chose, which goes back to the checks before the push.
+ * The reviewer's answer to a person, and the fixer of the findings the review fixes at once or the author chose, which goes back to the checks before the push.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -149,7 +168,7 @@ function talkSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 5,
       kind: 'local',
       show: true,
-      jumps: ['verify', 'fix', 'ended'],
+      jumps: ['verify', 'fix', 'ended', 'threaded'],
       input: Reply,
       output: z.union([Proved, Posted, Halt]),
       run: (context, reply) => applied(ports, context, reply),
@@ -158,7 +177,7 @@ function talkSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The push of the fixes, the word in each applied note's thread with the withdrawal of the request for changes once no blocker is open, the way back to the author's answers while findings stay open, the summary on the pull request, and the last step.
+ * The push of the fixes, the review posted as the fix's summary when it was not posted yet, else the word in each applied note's thread with the withdrawal of the request for changes once no blocker is open, the way back to the author's answers while findings stay open, the summary on the pull request, and the last step.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -206,19 +225,24 @@ function replySteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The pr.review workflow: a pull request a person opened, checked out with its base merged in, checked, reviewed and bounced with card.to-pr's own steps, then posted on the pull request as a review with notes on lines and suggestions. EDGAR then talks with the team there and waits for the pull request's author: only the findings the author chose are fixed, checked and pushed to the pull request's own branch, round after round, until every finding is applied or the author skips the rest. It comments or asks for changes, and never approves or merges: a person does. An outside author's pull request is never checked out.
+ * The pr.review workflow: a pull request a person opened, checked out with its base merged in, checked, reviewed and bounced with card.to-pr's own steps. At the default level, Just fix it, EDGAR then fixes every upheld finding at once, checks the fix and pushes one commit to the pull request's own branch, and posts the review after it, each finding marked fixed in that commit or open, with notes on the open ones. A finding on a protected path is never fixed without a person: the review asks the pull request's author about it, talks with the team there, and fixes only what the author approves, round after round, until every finding is applied or the author skips the rest. It comments or asks for changes, and never approves or merges: a person does. An outside author's pull request is never checked out.
  * shortcut: an outside author's pull request gets no review yet, since reading it needs a checkout of code no team member vouched for; give it a review from the forge's diff once that is decided.
+ * shortcut: everyone is at the default level, since no person's level is stored yet; read the author's own level once people can pick one.
  * @param ports Every outside effect.
+ * @param level The level every pull request's author is at.
  * @returns The checked workflow, or the first problem with its definition.
  */
-export function pullReview(ports: CardPorts): Result<Workflow, Problem> {
+export function pullReview(
+  ports: CardPorts,
+  level: ReviewLevel = defaultLevel,
+): Result<Workflow, Problem> {
   return defineWorkflow({
     name: pullReviewWorkflow,
     revisable: false,
     steps: [
       ...openSteps(ports),
       ...roundSteps(ports, pullReviewPrompt),
-      ...postSteps(ports),
+      ...postSteps(ports, level),
       ...talkSteps(ports),
       ...replySteps(ports),
     ],

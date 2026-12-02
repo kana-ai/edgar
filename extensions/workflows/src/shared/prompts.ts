@@ -532,7 +532,7 @@ export function discussPrompt(state: Posted): string {
 }
 
 /**
- * The prompt that applies the review findings the pull request's author chose, with their suggested code as guidance and the author's words.
+ * The prompt that applies the review findings the review fixes at once or the pull request's author chose, with their suggested code as guidance and the author's words.
  * @param state The posted state, with the chosen ids.
  * @returns The prompt.
  */
@@ -540,7 +540,7 @@ export function applyPrompt(state: Posted): string {
   const chosen = new Set(state.review.chosen ?? []);
   const findings = state.review.findings.filter((finding) => chosen.has(finding.id));
   return [
-    'The author of this pull request asked you to apply these review findings. Change the checkout so each is fixed. The suggested code is what the review proposed for those lines; use it as guidance. Change only what the findings need. Edit files only: do not commit or push.',
+    'Apply these review findings to this pull request. Change the checkout so each is fixed. The suggested code is what the review proposed for those lines; use it as guidance. Change only what the findings need. Edit files only: do not commit or push.',
     fence(untrusted(suggested(findings)), 'the review'),
     ...instructed(
       state.review.text === undefined ? [] : [state.review.text],

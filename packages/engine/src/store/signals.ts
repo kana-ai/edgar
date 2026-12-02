@@ -12,7 +12,7 @@ import { jsonb, type DatabaseTransaction, type JsonValue } from '@edgar/database
 import { sql } from 'kysely';
 import { errors } from '../error';
 import { followThread } from '../delivery/notify';
-import { notifyWake } from '../scheduler/wake';
+import { notifyWake, rearmed } from '../scheduler/wake';
 import { append, commit, type JournalActor } from './guard';
 
 /** The signal a run waits on until a person merges or closes its pull request, or the pull request conflicts with its base. */
@@ -40,15 +40,6 @@ export interface SignalReceipt {
   readonly signalId: string;
   readonly repeated: boolean;
 }
-
-/** A run's deadline window in seconds: the one a person's answer granted before, or its first one, rounded since the deadline comes from edgard's clock and the creation time from the database's. */
-const deadlineWindow = sql<number>`coalesce(deadline_seconds, greatest(1, round(extract(epoch from deadline_at - created_at)))::integer)`;
-
-/** What a person's answer sets on the run it wakes: a full deadline window from now, kept for the next answer. */
-export const rearmed = {
-  deadline_seconds: deadlineWindow,
-  deadline_at: sql<Date>`now() + make_interval(secs => ${deadlineWindow})`,
-};
 
 /**
  * Keeps a signal for a run once, a refused one aside, and wakes the run when it waits on a signal of this name; waking it from a person wait grants its deadline window again, and tells the question's thread which member answered.

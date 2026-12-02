@@ -17,7 +17,9 @@ import { carried } from '../shared/reply';
 import { code, plain } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { stop, type Finding, type Reviewed } from '../shared/state';
-import { Opened, type Posted } from './state';
+import { askIds, doneText, movedText } from './answers';
+import { planOf, type ReviewLevel } from './plan';
+import { Opened, type Posted, type ReviewedPull } from './state';
 
 /** The lines of one hunk on the new side of a diff, first to last. */
 interface Span {
@@ -165,17 +167,33 @@ function failingLine(state: z.infer<typeof Reviewed>): string[] {
   ];
 }
 
+/** What a review says besides its findings: the mark after each finding once a fix ran, the sentences after the list, and whether a question about the open findings follows it. */
+interface Said {
+  readonly marks?: ReadonlyMap<string, string>;
+  readonly lines: readonly string[];
+  readonly asking: boolean;
+}
+
+/** A finding as a review posts it: whether it goes on its lines, and whether it is still open. */
+interface Entry {
+  readonly finding: z.infer<typeof Finding>;
+  readonly note: boolean;
+  readonly open: boolean;
+}
+
 /**
- * The review's own text: its heading, every finding with where it is, whether or not it is also a note, the checks that did not pass, and where to answer; a review that could not read the change says why.
+ * The review's own text: its heading, every finding with where it is and, after a fix, whether it is fixed or open, whether or not it is also a note, the sentences given, the checks that did not pass, and where to answer when a question follows, or, after a fix, that the review is done; a review that could not read the change says why.
  * @param state The reviewed state.
  * @param head The pull request's head commit.
- * @param findings The posted findings, with whether each went on its lines.
+ * @param findings The posted findings.
+ * @param said What the review says besides its findings.
  * @returns The text.
  */
 function reviewBody(
   state: z.infer<typeof Reviewed>,
   head: string,
-  findings: readonly { readonly finding: z.infer<typeof Finding>; readonly note: boolean }[],
+  findings: readonly Entry[],
+  said: Said,
 ): string {
   const unread = state.rounds.at(-1)?.unreviewed ?? null;
   if (unread !== null)
@@ -183,16 +201,22 @@ function reviewBody(
       '\n\n',
     );
   const all = findings.map((entry) => entry.finding);
-  const listed = all.map(
-    (finding) => `- ${findingLabel(finding)} ${placeOf(finding)} ${plain(finding.summary)}`,
-  );
+  const listed = all.map((finding) => {
+    const mark = said.marks?.get(finding.id);
+    const after = mark === undefined ? '' : ` ${mark}`;
+    return `- ${findingLabel(finding)} ${placeOf(finding)} ${plain(finding.summary)}${after}`;
+  });
+  const last =
+    said.marks === undefined
+      ? 'Tell me in a reply to my question below which of these I should apply.'
+      : 'Tell me in a reply to my question below which of the open ones I should apply.';
+  const ending = said.asking ? [last] : said.marks === undefined ? [] : [doneText];
   return [
     headingOf(head, all),
     ...(listed.length === 0 ? [] : [listed.join('\n')]),
+    ...said.lines,
     ...failingLine(state),
-    ...(all.length === 0
-      ? []
-      : ['Tell me in a reply to my question below which of these I should apply.']),
+    ...ending,
   ].join('\n\n');
 }
 
@@ -207,16 +231,18 @@ function noteBody(finding: z.infer<typeof Finding>): string {
 }
 
 /**
- * Builds the request of the review: every finding in its text, and a note for each that lies on lines of the change, asking for changes when one is a blocker.
+ * Builds the request of the review: every finding in its text, and a note for each open one that lies on lines of the change, asking for changes while an open one is a blocker.
  * @param state The reviewed state.
  * @param head The pull request's head commit.
- * @param findings The findings, numbered, with whether each goes on its lines.
+ * @param findings The findings, numbered, with whether each goes on its lines and is open.
+ * @param said What the review says besides its findings.
  * @returns The review, without its repository, pull request and operation.
  */
 function requestOf(
   state: z.infer<typeof Reviewed>,
   head: string,
-  findings: readonly { readonly finding: z.infer<typeof Finding>; readonly note: boolean }[],
+  findings: readonly Entry[],
+  said: Said,
 ): Pick<ReviewRequest, 'commit' | 'verdict' | 'body' | 'notes'> {
   const notes: ReviewNote[] = findings.flatMap(({ finding, note }) =>
     !note || finding.line === undefined
@@ -231,15 +257,14 @@ function requestOf(
           },
         ],
   );
-  const blocker = findings.some((entry) => entry.finding.severity === 'blocker');
+  const blocker = findings.some((entry) => entry.open && entry.finding.severity === 'blocker');
   return {
     commit: head,
     verdict: blocker ? 'changes' : 'comment',
-    body: reviewBody(state, head, findings),
+    body: reviewBody(state, head, findings, said),
     notes,
   };
 }
-
 /**
  * Reads the hunks of the change and the paths whose checkout differs from the pull request's head, both from the checkout's whole diff, never the reviewer's cut one, so a note only goes on lines the forge shows.
  * @param ports The ports.
@@ -271,23 +296,36 @@ async function linesOf(
   return ok({ text, hunks: hunksOf(text), moved: new Set(atHead.value.changed) });
 }
 
+/** A review as the forge posted it: its id, link and findings, each with its note's id when it went on lines, and the change's diff it read. */
+interface Sent {
+  readonly id: string;
+  readonly url: string;
+  readonly findings: Posted['review']['findings'];
+  readonly diff: Posted['diff'];
+}
+
 /**
- * Posts the review on the pull request's head, once per run: the last round's upheld findings, numbered F1, F2 and on, all in its text and each also on its lines when the forge shows them; a review with no finding only comments. It never approves. Only a finding sent as a note is paired with a placed note, by path, first and last line, in order.
+ * Posts the review on the pull request's head that the run checked out, once per run: every finding in its text, and each open one also on its lines when the forge shows them there and the checkout's file reads as at that head, so a file a fix changed gets no note. Only a finding sent as a note is paired with a placed note, by path, first and last line, in order.
  * @param ports The ports.
  * @param context The step's context.
- * @param state The reviewed state.
+ * @param state The reviewed state, with the pull request.
+ * @param findings The numbered findings, and which are still open.
+ * @param said What the review says besides its findings.
  * @param signal Stops the reads and the post.
- * @returns The state with the posted review, or the failure.
+ * @returns The posted review, or the failure.
  */
-export async function posted(
+async function sent(
   ports: CardPorts,
   context: StepContext,
-  state: z.infer<typeof Reviewed>,
+  state: z.infer<typeof Reviewed> & { readonly pull: z.infer<typeof ReviewedPull> },
+  findings: {
+    readonly all: readonly z.infer<typeof Finding>[];
+    readonly open: ReadonlySet<string>;
+  },
+  said: Said,
   signal: AbortSignal,
-): Promise<Result<Posted, CallFailure>> {
-  const opened = await carried(ports, context, 'checked-out', Opened);
-  if (!opened.ok) return opened;
-  const { pull } = opened.value;
+): Promise<Result<Sent, CallFailure>> {
+  const { pull } = state;
   const { mount, repository } = state.project;
   const forge = forgeOf(ports, mount);
   if (!forge.ok) return forge;
@@ -297,13 +335,11 @@ export async function posted(
     );
   const read = await linesOf(ports, state, pull.head, signal);
   if (!read.ok) return read;
-  const upheld = state.rounds.at(-1)?.upheld ?? [];
-  const numbered = upheld.map((finding, index) => ({ ...finding, id: `F${index + 1}` }));
-  const findings = numbered.map((finding) => ({
-    finding,
-    note: onLines(finding, read.value.hunks, read.value.moved),
-  }));
-  const request = requestOf(state, pull.head, findings);
+  const entries = findings.all.map((finding) => {
+    const open = findings.open.has(finding.id);
+    return { finding, open, note: open && onLines(finding, read.value.hunks, read.value.moved) };
+  });
+  const request = requestOf(state, pull.head, entries, said);
   const operation = operationId(`${context.runId}:review`, 0);
   const review = await forge.value.review(
     { ...request, repository, pull: pull.number, operationId: operation },
@@ -311,7 +347,7 @@ export async function posted(
   );
   if (!review.ok) return review;
   const placed = [...review.value.notes];
-  const kept = findings.map(({ finding, note }) => {
+  const kept = entries.map(({ finding, note }) => {
     const { line } = finding;
     const at =
       !note || line === undefined
@@ -324,6 +360,88 @@ export async function posted(
     return found === undefined ? finding : { ...finding, note: found.id };
   });
   const { id, url } = review.value;
-  const discussion = { id, url, findings: kept, exchanges: 0, turns: [], revised: [] };
-  return ok({ ...state, pull, diff: bounded(read.value.text), review: discussion });
+  return ok({ id, url, findings: kept, diff: bounded(read.value.text) });
+}
+
+/**
+ * Plans the review once per run: the last round's upheld findings, numbered F1, F2 and on, split by the author's level and the rails into those it fixes at once and those it asks about. With a finding to fix, nothing is posted yet: the fix runs first, and the review is posted after it with what it fixed. With none, the review is posted now, every finding open; a review with no finding only comments. It never approves. A forge that cannot post a review stops the run before any fix.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The reviewed state.
+ * @param level The level of the pull request's author.
+ * @param signal Stops the reads and the post.
+ * @returns The state with the planned or posted review, or the failure.
+ */
+export async function posted(
+  ports: CardPorts,
+  context: StepContext,
+  state: z.infer<typeof Reviewed>,
+  level: ReviewLevel,
+  signal: AbortSignal,
+): Promise<Result<Posted, CallFailure>> {
+  const opened = await carried(ports, context, 'checked-out', Opened);
+  if (!opened.ok) return opened;
+  const { pull } = opened.value;
+  const { mount } = state.project;
+  const forge = forgeOf(ports, mount);
+  if (!forge.ok) return forge;
+  if (forge.value.review === undefined)
+    return err(
+      stop(problem(errors, 'error_forge_review_unsupported', { mount, number: pull.number })),
+    );
+  const upheld = state.rounds.at(-1)?.upheld ?? [];
+  const all = upheld.map((finding, index) => ({ ...finding, id: `F${index + 1}` }));
+  const rails = { root: state.slot.path, protected: state.project.protected };
+  const plan = planOf(all, level, rails);
+  const planned = { exchanges: 0, turns: [], revised: [], asks: [...plan.ask] };
+  if (plan.fix.length > 0) {
+    const tree = await ports.tree(state.slot, signal);
+    if (!tree.ok) return tree;
+    const review = { ...planned, findings: all, chosen: [...plan.fix] };
+    return ok({ ...state, pull, diff: bounded(tree.value.text), review });
+  }
+  const open = new Set(all.map((finding) => finding.id));
+  const said = { lines: [], asking: plan.ask.length > 0 };
+  const review = await sent(ports, context, { ...state, pull }, { all, open }, said, signal);
+  if (!review.ok) return review;
+  const { diff, ...discussion } = review.value;
+  return ok({ ...state, pull, diff, review: { ...planned, ...discussion } });
+}
+
+/**
+ * Posts the review after the fix ran, once per run, as its summary: every finding marked fixed in the commit Edgar pushed or open, notes only on the open ones, asking for changes only while an open one is a blocker, why nothing was pushed when it was not, the checks that did not pass, and where to answer when the review still asks about open findings, or that it is done.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The posted state, its review not posted yet.
+ * @param signal Stops the reads and the post.
+ * @returns The state with the posted review, and why nothing was pushed in place of a moved branch, or the failure.
+ */
+export async function summarized(
+  ports: CardPorts,
+  context: StepContext,
+  state: Posted,
+  signal: AbortSignal,
+): Promise<Result<Posted, CallFailure>> {
+  const { moved, ...review } = state.review;
+  const stopped = review.stopped ?? (moved === true ? movedText : undefined);
+  const fixed = new Map(
+    (review.done ?? []).flatMap((each): [string, string][] =>
+      each.commit === undefined ? [] : [[each.id, each.commit.slice(0, 7)]],
+    ),
+  );
+  const all = review.findings;
+  const marks = new Map(
+    all.map((finding): [string, string] => {
+      const commit = fixed.get(finding.id);
+      return [finding.id, commit === undefined ? 'Open.' : `Fixed in ${commit}.`];
+    }),
+  );
+  const open = new Set(all.filter((finding) => !fixed.has(finding.id)).map((each) => each.id));
+  const asking = stopped === undefined && askIds(review).length > 0;
+  const said = { marks, lines: stopped === undefined ? [] : [stopped], asking };
+  const posted = await sent(ports, context, state, { all, open }, said, signal);
+  if (!posted.ok) return posted;
+  const { diff: _diff, ...discussion } = posted.value;
+  const why = stopped === undefined ? {} : { stopped };
+  return ok({ ...state, review: { ...review, ...discussion, ...why } });
 }

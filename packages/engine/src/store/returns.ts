@@ -2,10 +2,9 @@ import { epoch, err, ok, problem, type Problem, type Result, type RunId } from '
 import type { DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { errors } from '../error';
-import { notifyWake } from '../scheduler/wake';
+import { notifyWake, rearmed } from '../scheduler/wake';
 import { unfinishedStep } from './cancel';
 import { commit, type Intent } from './guard';
-import { rearmed } from './signals';
 
 /** A person's request to send a stopped run back to an earlier stage. */
 export interface ReturnRequest {
