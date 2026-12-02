@@ -31,6 +31,8 @@ export interface RuntimeAdapter {
   readonly minimumVersion?: string;
   /** The model providers the runtime's sessions call through the proxy; none for a runtime that calls no model through it. */
   readonly providers?: readonly ModelProvider[];
+  /** Fixed variables its sessions get, such as where its program keeps its own state; EDGAR's own session variables always win. */
+  readonly environment?: Readonly<Record<string, string>>;
   readonly create: (host: RuntimeHost) => Result<Runtime, Problem>;
 }
 
@@ -48,6 +50,7 @@ export function defineRuntime(adapter: RuntimeAdapter): RuntimeAdapter {
     ...(adapter.binary === undefined ? {} : { binary: adapter.binary }),
     ...(adapter.minimumVersion === undefined ? {} : { minimumVersion: adapter.minimumVersion }),
     providers: Object.freeze([...(adapter.providers ?? [])]),
+    environment: Object.freeze({ ...adapter.environment }),
     create: adapter.create,
   });
   defined.set(copy, copy);

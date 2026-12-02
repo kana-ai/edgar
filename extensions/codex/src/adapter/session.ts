@@ -27,7 +27,12 @@ export interface CodexOptions {
 }
 
 /** What the Codex runtime can do: no pre-tool hook and no resume, so read-only sessions behind the OS sandbox. */
-const codexCapabilities = { resume: false, preToolHook: false, osSandboxOnly: true };
+const codexCapabilities = {
+  resume: false,
+  preToolHook: false,
+  osSandboxOnly: true,
+  guidance: ['AGENTS.md'],
+};
 
 /**
  * Builds the argv of one turn: the prefix goes ahead of the message, never in Codex's `instructions`, so Codex keeps its own system prompt and reads the AGENTS.md of its working folder itself, which is why edgard adds only a repository's CLAUDE.md to a Codex session; no sandbox of Codex's own, since the session unit is the sandbox (the checkout read-only, no network but the model proxy) and Codex's sandbox cannot start inside it, as the unit hides the kernel settings it reads; no approvals, its hosted web search off (the proxy refuses hosted tools), the model egress proxy as its provider over HTTPS only, since the proxy refuses WebSocket upgrades, the agent's effort as `model_reasoning_effort` when it sets one (Codex takes the same five levels), and the prefix ahead of the message.
@@ -105,6 +110,9 @@ export function codexRuntime(options: CodexOptions): Runtime {
 /** The program the runtime runs from the session PATH. */
 const binary = 'codex';
 
+/** Codex's home: the unit's private /var/tmp, since sessions of one run share the slot home as different agent users, and Codex changes the mode of state files it finds there, which only their owner may. */
+const codexHome = '/var/tmp';
+
 /** The Codex runtime on edgard's host: `codex` from the session PATH, the host's version probe and session processes, and the host's OpenAI proxy as its provider; credentials stay with the proxy. */
 export const codexAdapter: RuntimeAdapter = defineRuntime({
   name: 'codex',
@@ -112,6 +120,7 @@ export const codexAdapter: RuntimeAdapter = defineRuntime({
   binary,
   minimumVersion,
   providers: [openai],
+  environment: { CODEX_HOME: codexHome },
   create: (host) =>
     ok(
       codexRuntime({

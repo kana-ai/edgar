@@ -225,6 +225,15 @@ test('tells the doctor the oldest version of its program it supports', () => {
   expect(codexAdapter.minimumVersion).toBe(minimumVersion);
 });
 
+describe('codexAdapter sessions', () => {
+  test("keep Codex's home in the unit's private folder, and leave AGENTS.md to Codex", () => {
+    expect([codexAdapter.environment, codexAdapter.capabilities.guidance]).toEqual([
+      { CODEX_HOME: '/var/tmp' },
+      ['AGENTS.md'],
+    ]);
+  });
+});
+
 describe('codexAdapter providers', () => {
   test('calls models through the openai provider only', () => {
     expect(codexAdapter.providers?.map((provider) => provider.id)).toEqual(['openai']);

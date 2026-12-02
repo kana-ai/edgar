@@ -40,6 +40,17 @@ describe('defineRuntime', () => {
     ]).toEqual(['0.172.0', undefined]);
   });
 
+  test('keeps a frozen copy of the fixed variables its sessions get, none when it names none', () => {
+    const environment = { AGENT_HOME: '/var/tmp' };
+    const defined = defineRuntime({ ...adapter, environment });
+    expect([
+      defined.environment,
+      defined.environment === environment,
+      Object.isFrozen(defined.environment),
+      defineRuntime(adapter).environment,
+    ]).toEqual([{ AGENT_HOME: '/var/tmp' }, false, true, {}]);
+  });
+
   test.each([
     ['the plain object it was given', adapter],
     ['a look-alike copy', { ...defineRuntime(adapter) }],

@@ -30,7 +30,6 @@ describe('sessionEnvironment', () => {
       EDGAR_AUTOMATED: '1',
       MODEL_BASE_URL: 'http://127.0.0.1:7001/model',
       MODEL_API_KEY: 'session-token',
-      CODEX_HOME: '/var/tmp',
       GIT_CONFIG_COUNT: '1',
       GIT_CONFIG_KEY_0: 'safe.directory',
       GIT_CONFIG_VALUE_0: '/srv/slots/run-1',
@@ -38,14 +37,26 @@ describe('sessionEnvironment', () => {
     expect(JSON.stringify(environment).includes('parent-secret-value')).toBe(false);
   });
 
-  test("gives Codex the unit's private /var/tmp as its home, never the slot home other agent users wrote", () => {
+  test("gives the runtime's own fixed variables, which never replace EDGAR's", () => {
     const environment = sessionEnvironment({
       slot: '/srv/slots/run-1',
       providers,
       sessionToken: 'session-token',
+      runtime: {
+        AGENT_HOME: '/var/tmp',
+        PATH: '/tmp/bin',
+        HOME: '/root',
+        MODEL_API_KEY: 'real-key',
+        GIT_CONFIG_COUNT: '0',
+      },
     });
-    expect(environment['CODEX_HOME']).toBe('/var/tmp');
-    expect(environment['CODEX_HOME']?.startsWith(environment['HOME'] ?? '')).toBe(false);
+    expect(environment).toMatchObject({
+      AGENT_HOME: '/var/tmp',
+      PATH: '/usr/local/bin:/usr/bin:/bin',
+      HOME: '/srv/slots/run-1/.git/edgar-home',
+      MODEL_API_KEY: 'session-token',
+      GIT_CONFIG_COUNT: '1',
+    });
   });
 
   test('sends HTTPS through the registry tunnel and Go modules through the Go proxy only', () => {

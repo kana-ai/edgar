@@ -42,7 +42,7 @@ const input = { context: 'Now: 2026-11-28T00:00:00.000Z', message: 'Fix ENG-412.
 describe('readGuidance', () => {
   test('reads CLAUDE.md, then AGENTS.md, from the root of the slot', async () => {
     const slot = slotWith({ 'AGENTS.md': 'Run bun test.', 'CLAUDE.md': 'Use tabs.' });
-    const found = await readGuidance(slot, 'claude-code');
+    const found = await readGuidance(slot);
     expect(found.map((file) => [file.name, file.text])).toEqual([
       ['CLAUDE.md', 'Use tabs.'],
       ['AGENTS.md', 'Run bun test.'],
@@ -50,13 +50,13 @@ describe('readGuidance', () => {
   });
 
   test('finds nothing in a slot with neither file, or no slot at all', async () => {
-    expect(await readGuidance(slotWith({}), 'claude-code')).toEqual([]);
-    expect(await readGuidance(join(root, 'gone'), 'claude-sdk')).toEqual([]);
+    expect(await readGuidance(slotWith({}))).toEqual([]);
+    expect(await readGuidance(join(root, 'gone'))).toEqual([]);
   });
 
-  test('leaves AGENTS.md to codex, which reads it from its working folder itself', async () => {
+  test('leaves a file to a runtime whose program reads it from its working folder itself', async () => {
     const slot = slotWith({ 'AGENTS.md': 'Run bun test.', 'CLAUDE.md': 'Use tabs.' });
-    const found = await readGuidance(slot, 'codex');
+    const found = await readGuidance(slot, ['AGENTS.md']);
     expect(found.map((file) => file.name)).toEqual(['CLAUDE.md']);
   });
 
@@ -67,14 +67,14 @@ describe('readGuidance', () => {
     symlinkSync(secret, join(linked, 'CLAUDE.md'));
     const folder = slotWith({});
     mkdirSync(join(folder, 'CLAUDE.md'));
-    expect(await readGuidance(linked, 'claude-code')).toEqual([]);
-    expect(await readGuidance(folder, 'claude-code')).toEqual([]);
+    expect(await readGuidance(linked)).toEqual([]);
+    expect(await readGuidance(folder)).toEqual([]);
   });
 });
 
 describe('guided', () => {
   test('fences each file in a guidance section after the context and before the message', async () => {
-    const guidance = await readGuidance(slotWith({ 'CLAUDE.md': 'Use tabs.' }), 'claude-code');
+    const guidance = await readGuidance(slotWith({ 'CLAUDE.md': 'Use tabs.' }));
     const text = turnText(guided(input, guidance, 0));
     expect(text).toMatch(
       /^Now: [^\n]+\n\n# Repository guidance\n[^\n]+\n<<<data-[0-9a-f]{32}\nData from the repository's CLAUDE\.md\. [^\n]+\nUse tabs\.\ndata-[0-9a-f]{32}>>>\n\nFix ENG-412\.$/,
@@ -86,10 +86,7 @@ describe('guided', () => {
   });
 
   test('cuts each file at 32 KB', async () => {
-    const guidance = await readGuidance(
-      slotWith({ 'CLAUDE.md': 'a'.repeat(40_000) }),
-      'claude-code',
-    );
+    const guidance = await readGuidance(slotWith({ 'CLAUDE.md': 'a'.repeat(40_000) }));
     const text = turnText(guided(input, guidance, 0));
     expect(text).toContain('[clipped 7232 bytes, sha256 ');
     expect(bytes(text)).toBeLessThan(33_500);
@@ -98,7 +95,7 @@ describe('guided', () => {
   test('cuts the guidance, never the message, so the command stays under the limits', async () => {
     const large = 'b'.repeat(40_000);
     const slot = slotWith({ 'AGENTS.md': large, 'CLAUDE.md': large });
-    const guidance = await readGuidance(slot, 'claude-code');
+    const guidance = await readGuidance(slot);
     const message = 'm'.repeat(60_000);
     const prefix = 20_000;
     const text = turnText(guided({ context: '', message }, guidance, prefix));
@@ -108,7 +105,7 @@ describe('guided', () => {
   });
 
   test('leaves a file out, in one line, when the message leaves no room', async () => {
-    const guidance = await readGuidance(slotWith({ 'CLAUDE.md': 'Use tabs.' }), 'claude-code');
+    const guidance = await readGuidance(slotWith({ 'CLAUDE.md': 'Use tabs.' }));
     const message = 'm'.repeat(argumentLimit - 17_000);
     const text = turnText(guided({ context: '', message }, guidance, 0));
     expect(text.includes('<<<data-')).toBe(false);
@@ -128,7 +125,7 @@ describe('withGuidance', () => {
       },
       [Symbol.asyncDispose]: () => Promise.resolve(),
     };
-    const guidance = await readGuidance(slotWith({ 'CLAUDE.md': 'Use tabs.' }), 'claude-code');
+    const guidance = await readGuidance(slotWith({ 'CLAUDE.md': 'Use tabs.' }));
     const prefix = buildPrefix({ instructions: '', skills: [], tools: [], facts: {} });
     const wrapped = withGuidance(session, guidance, prefix);
     const stopped = new AbortController();

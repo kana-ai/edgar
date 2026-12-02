@@ -3,7 +3,6 @@ import {
   argumentLimit,
   turnText,
   type PromptPrefix,
-  type RuntimeName,
   type SessionHandle,
   type TurnInput,
 } from '@edgar/runtime';
@@ -59,17 +58,17 @@ async function readHead(path: string): Promise<string> {
 }
 
 /**
- * Reads a repository's guidance files from the root of a slot: CLAUDE.md, then AGENTS.md. Claude Code never loads them itself, since its sessions load no project settings. Codex reads AGENTS.md from its working folder itself, so a Codex session gets only CLAUDE.md here.
+ * Reads a repository's guidance files from the root of a slot: CLAUDE.md, then AGENTS.md. Claude Code never loads them itself, since its sessions load no project settings. A file the runtime's program reads from its working folder itself is left out.
  * shortcut: the files are read from the slot as it stands, which an earlier session of the run may have changed; read them from the base commit if a run's sessions should not steer each other.
  * @param slot The slot.
- * @param runtime The session's runtime.
+ * @param own The files the runtime's program reads itself.
  * @returns The files that exist and are not empty; a missing, unreadable or linked file is left out.
  */
 export async function readGuidance(
   slot: string,
-  runtime: RuntimeName,
+  own: readonly string[] = [],
 ): Promise<readonly Guidance[]> {
-  const names = runtime === 'codex' ? ['CLAUDE.md'] : ['CLAUDE.md', 'AGENTS.md'];
+  const names = ['CLAUDE.md', 'AGENTS.md'].filter((name) => !own.includes(name));
   const read = await Promise.all(
     names.map(async (name) => ({
       name,

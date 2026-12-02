@@ -51,7 +51,7 @@ function runtimeFor(
       ),
     );
   const created = adapter.create(
-    runtimeHost({ ...dependencies.host, proxy: dependencies.proxy }, name),
+    runtimeHost({ ...dependencies.host, proxy: dependencies.proxy }, adapter),
   );
   if (!created.ok) return err(refused(created.error, 'runtime', name));
   runtimes.set(name, created.value);
@@ -92,7 +92,7 @@ async function open(
   if (!slot.ok) return slot;
   const placed = await placeSkills(dependencies, definition, slot.value);
   if (!placed.ok) return placed;
-  const guidance = await guidanceFor(dependencies, opening, slot.value.path, runtime.value.name);
+  const guidance = await guidanceFor(dependencies, opening, slot.value.path, runtime.value);
   const logs = await logsFor(dependencies, opening, tools.value, slot.value.project, signal);
   return startSession(
     dependencies,
@@ -130,10 +130,10 @@ async function guidanceFor(
   dependencies: PortDependencies,
   request: AgentRequest,
   slot: string,
-  runtime: RuntimeName,
+  runtime: Pick<Runtime, 'capabilities'>,
 ): Promise<readonly Guidance[]> {
   if (request.resume) return [];
-  const guidance = await readGuidance(slot, runtime);
+  const guidance = await readGuidance(slot, runtime.capabilities.guidance);
   if (guidance.length > 0)
     dependencies.logger.log('info', 'repository guidance added', {
       run: request.runId,

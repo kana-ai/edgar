@@ -24,7 +24,7 @@ import {
   type ProcessHandle,
   type RunCommand,
   type RuntimeHost,
-  type RuntimeName,
+  type RuntimeAdapter,
   type SessionPipe,
   type SessionSpec,
   type SessionUnit,
@@ -84,9 +84,13 @@ export interface HostDependencies {
   readonly variables: (run: RunId) => RunVariables;
 }
 
+/** What a host needs of the runtime it serves. */
+type HostedRuntime = Pick<RuntimeAdapter, 'name' | 'environment'>;
+
 /**
  * Builds the unit of one session command and writes its environment file, which holds the session token, at mode 600; the project's protected paths that exist in the slot as the unit starts are made read-only in it; the variables of the run's slot environment go under the session's own, which they never replace.
  * @param dependencies The proxy, the session root, the limits and the effects.
+ * @param runtime The session's runtime.
  * @param properties The unit properties this host enforces.
  * @param spec The session.
  * @param command The command.
@@ -94,6 +98,7 @@ export interface HostDependencies {
  */
 function preparedUnit(
   dependencies: HostDependencies,
+  runtime: HostedRuntime,
   properties: ReadonlySet<UnitProperty>,
   spec: SessionSpec,
   command: readonly string[],
@@ -109,6 +114,7 @@ function preparedUnit(
       url: dependencies.proxy.baseUrl(provider),
     })),
     sessionToken: token,
+    runtime: runtime.environment,
     registryProxyUrl: dependencies.registryProxyUrl,
     goModCache: dependencies.goModCache,
     projectCache:
@@ -144,6 +150,7 @@ function preparedUnit(
 /**
  * Starts one piped session process in its unit; its kill also stops the whole unit through the launcher.
  * @param dependencies The effects.
+ * @param runtime The session's runtime.
  * @param properties The unit properties this host enforces.
  * @param spec The session.
  * @param command The command.
@@ -151,11 +158,12 @@ function preparedUnit(
  */
 function pipeOf(
   dependencies: HostDependencies,
+  runtime: HostedRuntime,
   properties: ReadonlySet<UnitProperty>,
   spec: SessionSpec,
   command: readonly string[],
 ): Result<SessionPipe, Problem> {
-  const unit = preparedUnit(dependencies, properties, spec, command);
+  const unit = preparedUnit(dependencies, runtime, properties, spec, command);
   if (!unit.ok) return unit;
   const piped = dependencies.effects.pipe(unit.value.argv, { PATH: dependencies.searchPath });
   if (!piped.ok) return piped;
@@ -171,23 +179,23 @@ function pipeOf(
 /**
  * Builds what edgard gives one runtime: session processes and pipes in their units, the guard hook through the edgar CLI, version probes, and the proxy's base URLs, which hold no token.
  * @param dependencies The proxy, host facts, session root, limits, CLI and effects.
- * @param runtime The runtime, named in its failures.
+ * @param runtime The runtime, named in its failures, whose fixed variables its sessions get.
  * @returns The host.
  */
-export function runtimeHost(dependencies: HostDependencies, runtime: RuntimeName): RuntimeHost {
+export function runtimeHost(dependencies: HostDependencies, runtime: HostedRuntime): RuntimeHost {
   const properties = enforceable(dependencies.facts);
   const { effects } = dependencies;
   const commandEnvironment = { PATH: dependencies.searchPath };
   return {
     processes: (spec) =>
       unitProcesses({
-        runtime,
+        runtime: runtime.name,
         name: `${unitPrefix}${spec.sessionId}`,
-        unitOf: (command) => preparedUnit(dependencies, properties, spec, command),
-        spawn: (unit) => effects.spawn(runtime, unit.argv, commandEnvironment),
+        unitOf: (command) => preparedUnit(dependencies, runtime, properties, spec, command),
+        spawn: (unit) => effects.spawn(runtime.name, unit.argv, commandEnvironment),
         run: effects.run,
       }),
-    spawn: (spec, command) => pipeOf(dependencies, properties, spec, command),
+    spawn: (spec, command) => pipeOf(dependencies, runtime, properties, spec, command),
     guardCommand: (socket) => [...dependencies.cli, 'guard', '--socket', socket],
     binaryVersion: async (binary) => {
       const read = await effects.read([binary, '--version'], commandEnvironment);

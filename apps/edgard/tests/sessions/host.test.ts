@@ -120,7 +120,7 @@ function hostWith(
       variables: () => ({}),
       ...caches,
     },
-    'claude-code',
+    { name: 'claude-code', environment: { RUNTIME_HOME: '/var/tmp', EDGAR_AUTOMATED: 'no' } },
   );
   return { host, steps, files };
 }
@@ -152,6 +152,14 @@ describe('runtimeHost processes', () => {
     expect(written).toContain(`ANTHROPIC_API_KEY="${token}"`);
     expect(written).not.toContain('stolen');
     expect(written).not.toContain('/tmp/evil');
+  });
+
+  test("gives a session its runtime's fixed variables, under EDGAR's own", () => {
+    const { host, files } = hostWith();
+    expect(host.processes(spec).launch(['claude', '-p']).ok).toBe(true);
+    const written = files.get(envPath) ?? '';
+    expect(written).toContain('RUNTIME_HOME="/var/tmp"\n');
+    expect(written).toContain('EDGAR_AUTOMATED="1"\n');
   });
 
   test('writes the environment file before it spawns the launcher, and kills through the launcher', async () => {
@@ -258,7 +266,7 @@ describe('runtimeHost spawn', () => {
         effects: hostEffects,
         variables: () => ({}),
       },
-      'claude-sdk',
+      { name: 'claude-sdk' },
     );
     expect(host.spawn(spec, ['claude']).ok).toBe(true);
     const piped = weak.spawn(spec, ['claude']);
