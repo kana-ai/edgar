@@ -221,17 +221,40 @@ async function revisionsSent(
   return ok(undefined);
 }
 
+/**
+ * Tells whether an answer may approve changes: it names the pull request's author, or a workspace Admin, by the forge account a comment came from or the person's grant links.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the read joins.
+ * @param state The posted state.
+ * @param by Who answered, if the answer says.
+ * @returns True for the author or an Admin, or the failure to read the role.
+ */
+async function approver(
+  ports: CardPorts,
+  context: StepContext,
+  state: Posted,
+  by: string | undefined,
+): Promise<Result<boolean, CallFailure>> {
+  if (by === undefined) return ok(false);
+  if (by === state.input.item.authorId) return ok(true);
+  return ports.admin(context, by);
+}
+
 /** An Apply all, Apply with ids or Skip read from a comment, as the review keeps the author's choice. */
 type Missed = Pick<Posted['review'], 'chosen' | 'text'>;
 
 /**
- * Reads what the pull request's author answered in the comments written since the comments were last read, oldest first; anyone else's comments are left.
+ * Reads what the pull request's author or a workspace Admin answered in the comments written since the comments were last read, oldest first; anyone else's comments are left.
+ * @param ports The ports.
+ * @param context The step's context.
  * @param forge The project's forge.
  * @param state The posted state.
  * @param signal Stops the read.
- * @returns The author's choices, none when the forge cannot list comments, or the failure.
+ * @returns Their choices, none when the forge cannot list comments, or the failure.
  */
 async function answersSince(
+  ports: CardPorts,
+  context: StepContext,
   forge: Forge,
   state: Posted,
   signal: AbortSignal,
@@ -241,10 +264,16 @@ async function answersSince(
   const since = new Date(review.read);
   const listed = await forge.comments(state.project.repository, state.pull.number, since, signal);
   if (!listed.ok) return listed;
+  const recent = listed.value.filter((comment) => Date.parse(comment.createdAt) > since.getTime());
+  const allowed = new Set<string>();
+  for (const id of new Set(recent.map((comment) => comment.author.id))) {
+    const may = await approver(ports, context, state, id);
+    if (!may.ok) return may;
+    if (may.value) allowed.add(id);
+  }
   return ok(
-    listed.value
-      .filter((comment) => comment.author.id === state.input.item.authorId)
-      .filter((comment) => Date.parse(comment.createdAt) > since.getTime())
+    recent
+      .filter((comment) => allowed.has(comment.author.id))
       .flatMap((comment) => {
         const said = replyAnswer(comment.body, applyOptions);
         const thread = comment.replyTo === undefined ? {} : { thread: comment.replyTo };
@@ -291,20 +320,24 @@ function joined(review: Posted['review'], choices: readonly Choice[]): Missed {
 }
 
 /**
- * Reads the comments the pull request's author wrote since the comments were last read, for an Apply all, Apply with ids or Skip that came while no question waited, such as while the reviewer answered or a fix round ran, since only a waiting run is handed a comment, and for each `Apply` under a finding's note; the newest answer in the conversation counts, and every note applied counts with it. Other words in them, and anyone else's, are left: a person who wants an answer asks again.
+ * Reads the comments the pull request's author or a workspace Admin wrote since the comments were last read, for an Apply all, Apply with ids or Skip that came while no question waited, such as while the reviewer answered or a fix round ran, since only a waiting run is handed a comment, and for each `Apply` under a finding's note; the newest answer in the conversation counts, and every note applied counts with it. Other words in them, and anyone else's, are left: a person who wants an answer asks again.
  * shortcut: a comment written between this read and the question that follows it is handed to no run, and a reply under a note written after it waits for the next question; read again after the question is asked if that is ever seen.
+ * @param ports The ports.
+ * @param context The step's context.
  * @param forge The project's forge.
  * @param state The posted state.
  * @param signal Stops the read.
  * @returns The choice, nothing when there is none, or the failure.
  */
 async function missedChoice(
+  ports: CardPorts,
+  context: StepContext,
   forge: Forge,
   state: Posted,
   signal: AbortSignal,
 ): Promise<Result<Missed, CallFailure>> {
   if (state.review.chosen !== undefined) return ok({});
-  const choices = await answersSince(forge, state, signal);
+  const choices = await answersSince(ports, context, forge, state, signal);
   return choices.ok ? ok(joined(state.review, choices.value)) : choices;
 }
 
@@ -327,7 +360,7 @@ export async function noted(
   const read = ports.now().toISOString();
   const sent = await revisionsSent(forge.value, context, state, signal);
   if (!sent.ok) return sent;
-  const missed = await missedChoice(forge.value, state, signal);
+  const missed = await missedChoice(ports, context, forge.value, state, signal);
   if (!missed.ok) return missed;
   const { applied: _applied, ...review } = state.review;
   const findings = review.findings.map((finding) => {
@@ -585,7 +618,7 @@ async function exchanged(
 }
 
 /**
- * Follows a person's answer to the question after a review: Apply all, Apply with ids, or Skip counts only from the pull request's author, including a web answer whose person's grant links the author's forge account, so any other is told so, and a web answer that names nobody is told its account is not linked; an Apply whose ids match no finding is told the ids that do. The reason goes at the start of the next question, so it is one comment. Either way the comments are read again before the question is asked again, so an answer the author wrote in the same moment, which the engine hands to no run once this one woke the wait, still counts. Words alone go to the reviewer, from anyone on the team. An `Apply` under a finding's note is kept as applied, so the next read joins it with the author's other answers. A refusal and a discussion each count toward the limit.
+ * Follows a person's answer to the question after a review: Apply all, Apply with ids, or Skip counts only from the pull request's author or a workspace Admin, including a web or chat answer whose person's grant links their forge account, so any other is told so, and a web answer that names nobody is told its account is not linked; an Apply whose ids match no finding is told the ids that do. The reason goes at the start of the next question, so it is one comment. Either way the comments are read again before the question is asked again, so an answer the author wrote in the same moment, which the engine hands to no run once this one woke the wait, still counts. Words alone go to the reviewer, from anyone on the team. An `Apply` under a finding's note is kept as applied, so the next read joins it with the author's other answers. A refusal and a discussion each count toward the limit.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param answer The person's answer.
@@ -605,7 +638,9 @@ export async function chosen(
   if (!stored.ok) return stored;
   const state = stored.value;
   const choice = choiceOf(answer, state.review.findings);
-  const author = answer.by !== undefined && answer.by === state.input.item.authorId;
+  const allowed = await approver(ports, context, state, answer.by);
+  if (!allowed.ok) return allowed;
+  const author = allowed.value;
   if (choice.kind === 'discuss' || !author || choice.kind === 'unclear') {
     const counted = await exchanged(ports, context, state);
     if (counted instanceof Jump) return ok(counted);

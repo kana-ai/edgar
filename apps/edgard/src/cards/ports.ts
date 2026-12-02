@@ -46,6 +46,7 @@ import { silenceOf } from './silence';
 import { download } from './mise';
 import { goModCache, projectCaches, toolchainsOf, type Mirror, type Toolchain } from './toolchains';
 import {
+  adminOf,
   askOf,
   commentOf,
   failure,
@@ -248,6 +249,7 @@ export function cardPorts(context: CardContext): CardPorts {
     keep: keepOf(settings.runsRoot, recordOf(database)),
     publicAddress: context.publicAddress ?? null,
     now: () => new Date(),
+    admin: adminOf(database, workspace.file.access),
   };
 }
 

@@ -706,6 +706,21 @@ describe('pullReview', () => {
     },
   );
 
+  test("a workspace Admin's web Apply all on another person's pull request applies the findings", async () => {
+    const state = world();
+    reviewing(state, [onHunk]);
+    state.admins.add('admin-1');
+    state.answers.push({ answer: 'apply_all', by: 'admin-1' });
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.asked).toHaveLength(1);
+    expect(state.commits.map((each) => each.message.split('\n')[0])).toEqual([
+      'Apply the review suggestions F1',
+    ]);
+    expect(state.owed.at(-1)?.desired).toBe(`I applied F1 in ${made.slice(0, 7)}. ${doneText}`);
+  });
+
   test('a refused web answer starts the next question notice with why, in its text and its brief', async () => {
     const state = world();
     reviewing(state, [onHunk]);
@@ -1084,6 +1099,33 @@ describe('pullReview', () => {
     expect(state.owed.at(-1)?.desired).toBe(
       `I applied F1 in ${made.slice(0, 7)}. I applied F2 in ${second.slice(0, 7)}. ${doneText}`,
     );
+  });
+
+  test("a workspace Admin's Apply under another note written during the fix counts, and anyone else's is left", async () => {
+    const state = world();
+    reviewing(state, [onHunk, onLine(12), onLine(20)]);
+    state.admins.add('admin-1');
+    state.answers.push(underNote('1'));
+    state.effects.fix = [
+      (each) => {
+        fixTo('tree-2')(each);
+        conversations.set(each, [
+          { ...later('admin-1', 'Apply'), createdAt: during, replyTo: '2' },
+          { ...later('stranger-1', 'Apply'), createdAt: during, replyTo: '3' },
+        ]);
+        each.now = new Date(after);
+        each.pullHead = made;
+      },
+      (each) => {
+        fixTo('tree-3')(each);
+        each.commit = ok({ sha: second });
+      },
+    ];
+    await drive(flow(state), state, team);
+    expect(state.commits.map((each) => each.message.split('\n')[0])).toEqual([
+      'Apply the review suggestions F1',
+      'Apply the review suggestions F2',
+    ]);
   });
 
   test('an Apply after the push wakes the review that waits again, and is applied from the commit Edgar pushed', async () => {

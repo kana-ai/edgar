@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { ProjectFile } from '@edgar/configuration';
+import { AccessSection, ProjectFile } from '@edgar/configuration';
 import {
   cardIdOf,
   err,
@@ -13,6 +13,7 @@ import { jsonb, transaction, type JsonValue } from '@edgar/database';
 import type { LocalContext } from '@edgar/engine';
 import { freshDatabase, race, type Racer } from '@edgar/database/harness';
 import {
+  adminOf,
   askOf,
   commentOf,
   filedOf,
@@ -146,6 +147,34 @@ describe('the stored port', () => {
       return ok(await storedOf(fresh.database)(local, 'plan'));
     });
     expect(read).toEqual({ ok: true, value: { ok: true, value: { planned: true } } });
+  });
+});
+
+describe('the admin port', () => {
+  test('tells an Admin by the GitHub account their grant links, and refuses any other member or an unlinked account', async () => {
+    const access = AccessSection.parse({
+      grants: [
+        { email: 'boss@example.com', role: 'admin', github_id: 7 },
+        { email: 'dev@example.com', role: 'operator', github_id: 8 },
+      ],
+    });
+    await fresh.database
+      .insertInto('members')
+      .values([
+        { identity: 'boss', email: 'boss@example.com', display_name: 'Boss', role: 'admin' },
+        { identity: 'dev', email: 'dev@example.com', display_name: 'Dev', role: 'operator' },
+      ])
+      .execute();
+    const admin = adminOf(fresh.database, access);
+    const run = await runOf('admins');
+    const said = await Promise.all(
+      ['7', '8', '9'].map((account) => admin({ runId: run, step: 'chosen' }, account)),
+    );
+    expect(said).toEqual([
+      { ok: true, value: true },
+      { ok: true, value: false },
+      { ok: true, value: false },
+    ]);
   });
 });
 

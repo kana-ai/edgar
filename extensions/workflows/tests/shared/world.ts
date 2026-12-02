@@ -163,6 +163,7 @@ export interface World {
   publicAddress: string | null;
   readonly kept: { readonly mount: string; readonly names: readonly string[] }[];
   now: Date;
+  readonly admins: Set<string>;
 }
 
 /**
@@ -304,6 +305,7 @@ export function world(): World {
     publicAddress: null,
     kept: [],
     now: new Date('2026-01-02T03:04:05Z'),
+    admins: new Set(),
   };
 }
 
@@ -525,6 +527,7 @@ export function ports(state: World): CardPorts {
     },
     publicAddress: state.publicAddress,
     now: () => state.now,
+    admin: async (_context, account) => ok(state.admins.has(account)),
   };
 }
 
