@@ -1,4 +1,4 @@
-import { err, projectId, type Embedder } from '@edgar/core';
+import { err, ok, projectId, type Embedder } from '@edgar/core';
 import { captureMemory } from '@edgar/agents';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, expect, test } from 'bun:test';
@@ -9,7 +9,7 @@ const database = fresh.database;
 
 afterAll(fresh.drop);
 
-test('asks the embedder for an accepted memory, says why it failed, and ends when stopped', async () => {
+test('asks the embedder for an accepted memory, says why it failed, logs the tokens once it works, and ends when stopped', async () => {
   const row = await database
     .insertInto('projects')
     .values({ slug: 'loop', name: 'loop', path: 'projects/loop', config_digest: 'd' })
@@ -61,4 +61,18 @@ test('asks the embedder for an accepted memory, says why it failed, and ends whe
     ['warn', 'memory not embedded', { code: 'error_embedding_quota', reason: 'No quota left.' }],
   ]);
   await embeddingLoop(database, undefined, new AbortController().signal, { log });
+  expect(lines).toHaveLength(1);
+
+  const again = new AbortController();
+  lines.length = 0;
+  const up: Embedder = {
+    model: 'fake-model',
+    embed: () => Promise.resolve(ok({ model: 'fake-model', vector: [1], tokens: 5 })),
+  };
+  const logged = (level: string, text: string, fields?: unknown): void => {
+    lines.push([level, text, fields]);
+    again.abort();
+  };
+  await embeddingLoop(database, up, again.signal, { log: logged });
+  expect(lines).toEqual([['info', 'embeddings watched', { checked: 1, tokens: 5 }]]);
 });
