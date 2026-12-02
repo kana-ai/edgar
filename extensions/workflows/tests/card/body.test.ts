@@ -64,6 +64,7 @@ const input: BodyInput = {
   evidence: [],
   publicAddress: null,
   reviewOff: false,
+  decisions: [],
 };
 
 const rendered = [
@@ -246,6 +247,24 @@ describe('pullText', () => {
     );
     expect(body).not.toContain('The review found nothing to fix.');
     expect(body).not.toContain('internal-review');
+  });
+
+  test("the decisions taken before the plan are listed, Edgar's own marked as such, and none means no section", () => {
+    const { body } = pullText({
+      ...input,
+      decisions: [
+        {
+          question: 'Which tar should the image keep?',
+          answer: 'Remove npm from the image',
+          by: 'edgar',
+        },
+        { question: 'Ship before the release?', answer: 'Ship it' },
+      ],
+    });
+    expect(body).toContain(
+      "**Decisions before the plan.**\n\n- Which tar should the image keep? Remove npm from the image (Edgar's own recommendation; nobody was asked)\n- Ship before the release? Ship it (a person decided)",
+    );
+    expect(pullText(input).body).not.toContain('Decisions before the plan');
   });
 
   test('a project that turns review off says no reviewer read the change, never that the review found nothing', () => {

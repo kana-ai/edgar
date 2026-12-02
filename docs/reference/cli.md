@@ -86,6 +86,14 @@ EDGAR uses this command as a Claude Code hook inside agent sessions. You do not 
 
 With `--checkout`, it is the `PermissionRequest` hook, which Claude Code calls when it asks about an edit of a file it protects and the guard allowed the call. It answers yes for a Markdown note under a `.claude` folder of that checkout, and no for any other file. Input the command cannot read blocks the call.
 
+### edgar tools
+
+```text
+edgar tools --socket <path>
+```
+
+EDGAR uses this command inside agent sessions. You do not run it by hand. It serves the session's [tools of extensions](../concepts/sessions-and-sandbox.md#tools-of-extensions) over stdin and stdout as an MCP server, and asks the session's guard at `--socket` to run each call on the host.
+
 ### edgar inspect tools
 
 ```text
