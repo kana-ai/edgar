@@ -9,6 +9,7 @@ import {
   Notification01Icon,
   PaintBoardIcon,
   PauseCircleIcon,
+  PlugSocketIcon,
   Settings01Icon,
   SquareLock02Icon,
   UserGroupIcon,
@@ -28,6 +29,7 @@ const ACCOUNT = [
   ['preferences', 'Preferences', PaintBoardIcon],
   ['notifications', 'Notifications', Mail01Icon],
   ['keys', 'Model keys', Key01Icon],
+  ['connections', 'Connections', PlugSocketIcon],
 ] as const satisfies readonly Link[];
 
 /** The pages only an admin has, about the whole workspace. */

@@ -2,6 +2,7 @@ import type { SettingsDialog, SettingsScreenProps } from '#ui/screens/settings/s
 import type { SettingsData } from '#ui/screens/settings/types';
 import { AuditSection } from './audit/audit-section';
 import { BudgetsSection } from './budgets-section';
+import { ConnectionsSection } from './connections-section';
 import { FilesSection } from './files-section';
 import { GeneralSection } from './general-section';
 import { KeysSection } from './keys-section';
@@ -130,6 +131,23 @@ export const SettingsPageView = ({
           }}
           onAdd={() => {
             setDialog({ kind: 'addKey' });
+          }}
+          onRetry={props.onRetry}
+        />
+      );
+    case 'connections':
+      if (props.onMakeToken === undefined || props.onRevokeToken === undefined) {
+        throw new Error('Connections is listed without its actions');
+      }
+      return (
+        <ConnectionsSection
+          data={data.connections}
+          editing={editing}
+          onMake={() => {
+            setDialog({ kind: 'makeToken' });
+          }}
+          onRevoke={(tokenId) => {
+            setDialog({ kind: 'revokeToken', tokenId });
           }}
           onRetry={props.onRetry}
         />

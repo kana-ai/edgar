@@ -3,6 +3,7 @@ import type { SettingsData } from '#ui/screens/settings/types';
 import { ConfirmationDialog } from '#ui/surfaces/index';
 import { AddKeyDialog, RemoveKeyDialog } from './key-dialogs';
 import { InviteDialog, RemoveDialog } from './settings-dialogs';
+import { MakeTokenDialog, RevokeTokenDialog } from './token-dialogs';
 
 /** The one open dialog, found from its kind in the loaded settings. */
 export const SettingsDialogs = ({
@@ -20,6 +21,11 @@ export const SettingsDialogs = ({
     dialog?.kind === 'remove' ? data.members.find((m) => m.id === dialog.memberId) : undefined;
   const modelKey =
     dialog?.kind === 'removeKey' ? data.keys?.find((k) => k.id === dialog.keyId) : undefined;
+  const token =
+    dialog?.kind === 'revokeToken'
+      ? data.connections?.tokens.find((t) => t.id === dialog.tokenId)
+      : undefined;
+  const { onMakeToken, onRevokeToken } = props;
   return (
     <>
       <InviteDialog
@@ -49,6 +55,18 @@ export const SettingsDialogs = ({
           onConfirm={props.onLeave}
         />
       ) : null}
+      {dialog?.kind === 'makeToken' && onMakeToken !== undefined ? (
+        <MakeTokenDialog
+          open
+          onOpenChange={close}
+          address={data.connections?.address ?? null}
+          onMake={onMakeToken}
+          onCopy={props.onCopy}
+        />
+      ) : null}
+      {token === undefined || onRevokeToken === undefined ? null : (
+        <RevokeTokenDialog open onOpenChange={close} token={token} onRevoke={onRevokeToken} />
+      )}
       {dialog?.kind === 'addKey' ? (
         <AddKeyDialog
           open

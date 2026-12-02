@@ -157,6 +157,10 @@ export const pageMeta = (
       return membersMeta(data.members, data.invites);
     case 'keys':
       return data.keys === undefined ? '' : plural(data.keys.length, 'key', 'keys');
+    case 'connections':
+      return data.connections === undefined
+        ? ''
+        : plural(data.connections.tokens.length, 'token', 'tokens');
     case 'audit':
       return data.audit === undefined ? '' : changesOf(data.audit.count);
     case 'general':

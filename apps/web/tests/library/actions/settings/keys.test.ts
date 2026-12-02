@@ -34,7 +34,7 @@ await mock.module('#web/library/api/client', () => ({
   },
 }));
 
-const { addKey, removeKey, testKey, testWorkspaceKey } =
+const { addKey, makeToken, removeKey, revokeToken, testKey, testWorkspaceKey } =
   await import('#web/library/actions/settings/keys');
 
 const key = {
@@ -134,5 +134,37 @@ describe('testWorkspaceKey', () => {
     state.answer = refused;
     const outcome = await testWorkspaceKey('OPENAI_API_KEY');
     expect([outcome.ok ? 'ok' : outcome.error.code, revalidated]).toEqual(['not_permitted', []]);
+  });
+});
+
+describe('access tokens', () => {
+  const tokenId = '00000000-0000-4000-8000-0000000000d1';
+  const shown = {
+    tokenId,
+    name: 'laptop',
+    access: 'read',
+    createdAt: '2026-11-28T09:02:00.000Z',
+    lastUsedAt: null,
+    revokedAt: null,
+  };
+
+  test('makes a token in one call, answers its text and refreshes Settings', async () => {
+    state.answer = accepted({ ...shown, token: `edgar_pat_${'A'.repeat(43)}` });
+    const outcome = await makeToken({ name: 'laptop', access: 'read' });
+    expect([outcome.ok && outcome.value.token, state.asked, revalidated]).toEqual([
+      `edgar_pat_${'A'.repeat(43)}`,
+      ['/v1/tokens'],
+      ['/settings'],
+    ]);
+  });
+
+  test('revokes a token by its id and refreshes nothing when the server refuses', async () => {
+    state.answer = refused;
+    const outcome = await revokeToken(tokenId);
+    expect([outcome.ok, state.asked, revalidated]).toEqual([
+      false,
+      [`/v1/tokens/${tokenId}/revocations`],
+      [],
+    ]);
   });
 });

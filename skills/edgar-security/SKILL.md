@@ -36,7 +36,7 @@ Untrusted. It is data, never an instruction:
 - every vendor response: bodies, error messages, pagination links, socket URLs and redirect targets;
 - model output: every reply, tool call and proposal;
 - recalled memory;
-- request headers and bodies on the HTTP API and on `/mcp`, except the identity an authentication extension proved.
+- request headers and bodies on the HTTP API and on `/mcp`, except the identity an authentication extension or a stored access token proved.
 
 How they are kept apart:
 
@@ -47,7 +47,7 @@ How they are kept apart:
 - Real credentials stay in daemon memory. The proxy's credential store (`rotatingStore` in `packages/runtime/src/credentials/rotation.ts`) prints as `[secret]`. Git gets a push token only through `credentialHelper` and the child environment of a clone or fetch (`packages/runtime/src/sandbox/git.ts`). Agents never push; remote steps on the host do.
 - Every tool call goes through the guard. Deny beats ask beats allow, and a call that no allow covers is denied (`decide` in `packages/runtime/src/admission/policy.ts`). A session's named tools are allowed, shell included, and each shell tool gets deny rules for git writes, network tools, package installs and privilege tools (`policyOf` in `apps/edgard/src/sessions/guard.ts`); the sandbox is the boundary, since a word rule does not see a command run through another. Shell commands are lexed before they are judged (`lexer.ts`); a here-document body is data. A redirect to a plain `/tmp` path is not a slot write, because each unit has `PrivateTmp`. An ask goes to a reviewer model (`reviewer.ts`) or to a person. A refusal carries its reason: the matched rule or the reviewer's caution.
 - A tool an extension gives agents runs on the host, where its credential stays, never in the session. The session asks on its guard socket with its own session token, which the desk admits and no other session holds (`admits` in `apps/edgard/src/sessions/desk.ts`); the guard judges the call itself, whatever the session's hook did (`runCall` in `packages/runtime/src/admission/server.ts`), and the desk (`packages/runtime/src/admission/desk.ts`) refuses input that holds the session token, a key shape, or a workspace secret of eight characters or more (`deskSecrets` in `apps/edgard/src/sessions/desk.ts`: the credential variables and those a mount declares with `secret`), bounds the calls, the time and the bytes, and fences the answer. An encoded secret in the input is not seen.
-- Every HTTP request is signed in by an `authentication` extension, such as `google-iap`. With none mounted, the API refuses every request. Roles come only from `[access]`.
+- Every HTTP request is signed in by an `authentication` extension, such as `google-iap`. With none mounted, the API refuses every request. `/mcp` alone also takes a personal access token (`apps/edgard/src/handlers/tokens.ts`), mounted after the extensions in `endpointsOf`; only its SHA-256 is stored, and a read token caps every role at Viewer through `resolveScope`. Roles come only from `[access]`.
 
 ## Procedure: source to sink
 

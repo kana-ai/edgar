@@ -24,6 +24,17 @@ export type JsonValue = JsonArray | JsonObject | JsonPrimitive;
 
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
+export interface AccessTokens {
+  access: string;
+  created_at: Generated<Timestamp>;
+  hash: Buffer;
+  id: Generated<string>;
+  last_used_at: Timestamp | null;
+  member_id: string;
+  name: string;
+  revoked_at: Timestamp | null;
+}
+
 export interface Agents {
   created_at: Generated<Timestamp>;
   created_by_run: string | null;
@@ -526,6 +537,7 @@ export interface Workers {
 }
 
 export interface DB {
+  access_tokens: AccessTokens;
   agents: Agents;
   artifacts: Artifacts;
   audit_log: AuditLog;

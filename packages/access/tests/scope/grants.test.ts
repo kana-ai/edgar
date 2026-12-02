@@ -1,6 +1,6 @@
 import { AccessSection, ProjectName, WorkspaceFile } from '@edgar/configuration';
 import { describe, expect, test } from 'bun:test';
-import { rolesOf } from '../../src/scope/grants';
+import { readOnlyRoles, rolesOf, type Roles } from '../../src/scope/grants';
 
 const web = ProjectName.parse('web');
 const api = ProjectName.parse('api');
@@ -47,5 +47,25 @@ describe('rolesOf', () => {
     ],
   ] as const)('reads the workspace role %s', (_case, section, workspace) => {
     expect(rolesOf(section, 'new@example.com').workspace).toBe(workspace);
+  });
+});
+
+describe('readOnlyRoles', () => {
+  test('caps every role at viewer and never gives a role where there was none', () => {
+    const roles: Roles = {
+      workspace: 'admin',
+      projects: new Map([
+        [web, 'operator'],
+        [api, 'none'],
+      ]),
+    };
+    expect(readOnlyRoles(roles)).toEqual({
+      workspace: 'viewer',
+      projects: new Map([
+        [web, 'viewer'],
+        [api, 'none'],
+      ]),
+    });
+    expect(readOnlyRoles({ workspace: 'none', projects: new Map() }).workspace).toBe('none');
   });
 });

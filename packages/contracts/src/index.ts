@@ -30,11 +30,16 @@ export {
 } from './wire/chat';
 export { Events, EventsQuery, Invalidation } from './wire/events';
 export {
+  AccessToken,
+  AccessTokenCreated,
+  AccessTokens,
   Credential,
   CredentialInput,
   CredentialRef,
   CredentialProvider,
   Credentials,
+  TokenInput,
+  TokenRef,
   WorkspaceKey,
   WorkspaceKeyRef,
   WorkspaceKeys,

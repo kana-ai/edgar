@@ -9,6 +9,7 @@ import {
   type ConfigChange,
   type Remote,
   type NewModelKey,
+  type NewToken,
   type Role,
   type SettingsConflict,
   type SettingsData,
@@ -27,7 +28,14 @@ import {
   sendInvitation,
   setMemberRole,
 } from '#web/library/actions/settings/members';
-import { addKey, removeKey, testKey, testWorkspaceKey } from '#web/library/actions/settings/keys';
+import {
+  addKey,
+  makeToken,
+  removeKey,
+  revokeToken,
+  testKey,
+  testWorkspaceKey,
+} from '#web/library/actions/settings/keys';
 import {
   linkChat,
   setNotify,
@@ -87,6 +95,7 @@ const whereOf = {
   budgets: 'Budgets',
   reminders: 'Reminders',
   keys: 'Model keys',
+  connections: 'Connections',
   pause: 'Pause new work',
   files: 'Files',
   audit: 'Audit log',
@@ -281,6 +290,30 @@ function useKeys(zone: string) {
 }
 
 /**
+ * Makes and revokes your personal access tokens through their actions, then reloads Settings; a new token's text goes from the action to the dialog once and is kept nowhere here.
+ * @returns Connections' handlers.
+ */
+function useTokens(): Pick<SettingsScreenProps, 'onMakeToken' | 'onRevokeToken'> {
+  const router = useRouter();
+  return {
+    onMakeToken: (token: NewToken) =>
+      makeToken(token).then((outcome) => {
+        if (!outcome.ok) return { ok: false, message: sentenceOf(outcome.error) };
+        router.refresh();
+        return { ok: true, token: outcome.value.token };
+      }),
+    onRevokeToken: (tokenId: string) =>
+      revokeToken(tokenId).then((outcome) => {
+        if (outcome.ok) {
+          say('The token is revoked. Tools connected with it are refused now.', false);
+          router.refresh();
+        }
+        return confirmationOf(outcome);
+      }),
+  };
+}
+
+/**
  * Tests the workspace's model keys through their action, then reloads Settings, where the row shows what the test found; a refusal is said in a toast.
  * @returns Model access's handler.
  */
@@ -460,7 +493,7 @@ function withAudit(
 }
 
 /**
- * Settings wired to the address and the settings actions: Profile, Preferences, Notifications and Model keys for everyone, and General, Members, Sign-in, Model access, Budgets, Reminders, Pause new work, Files and Audit log for an admin, with one change at a time saved to edgar.toml and members' roles as its [access] grants.
+ * Settings wired to the address and the settings actions: Profile, Preferences, Notifications, Model keys and Connections for everyone, and General, Members, Sign-in, Model access, Budgets, Reminders, Pause new work, Files and Audit log for an admin, with one change at a time saved to edgar.toml and members' roles as its [access] grants.
  * @param props Settings' data and the page.
  * @returns The Settings screen.
  */
@@ -484,6 +517,7 @@ export function SettingsView(props: SettingsViewProps) {
   const pause = usePause();
   const keys = useKeys(props.chosen.zone);
   const workspaceKeys = useWorkspaceKeys();
+  const tokens = useTokens();
   const account = useAccount();
   const notifications = useNotifications();
   const preferences = usePreferences(props.chosen);
@@ -501,6 +535,7 @@ export function SettingsView(props: SettingsViewProps) {
       {...grants}
       {...keys}
       {...workspaceKeys}
+      {...tokens}
       {...account}
       {...notifications}
       {...preferences}

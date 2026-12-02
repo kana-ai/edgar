@@ -388,6 +388,13 @@ export const SETTINGS: SettingsData = {
     },
   ],
   providers: KEY_PROVIDERS,
+  connections: {
+    address: 'https://edgar.acme.dev/mcp',
+    tokens: [
+      { id: 'tok_laptop', name: 'laptop', access: 'write', created: 'Mon', lastUsed: '10:02' },
+      { id: 'tok_ci', name: 'review bot', access: 'read', created: 'Yesterday' },
+    ],
+  },
   workspaceKeys: WORKSPACE_KEYS,
   pause: {},
   files: {
@@ -415,6 +422,12 @@ export const SETTINGS_VIEWER: SettingsData = { ...SETTINGS, lastChanged: BUDGET_
 const KEYS = SETTINGS.keys ?? [];
 
 export const SETTINGS_KEYS_EMPTY: SettingsData = { ...SETTINGS, keys: [] };
+
+/** No personal access tokens yet, and no public address to put in the command. */
+export const SETTINGS_TOKENS_EMPTY: SettingsData = {
+  ...SETTINGS,
+  connections: { address: null, tokens: [] },
+};
 
 export const SETTINGS_KEYS_FAILED: SettingsData = { ...SETTINGS, keys: undefined };
 

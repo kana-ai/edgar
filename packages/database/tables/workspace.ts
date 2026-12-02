@@ -140,7 +140,19 @@ export interface SharesTable {
   readonly revoked_at: Date | null;
 }
 
-/** The tables of migration 0003, the pauses of 0026, the mounts' state of 0034, the claim holds of 0038, the schedules of 0041, the people's notification choices of 0046, the audit log of 0047, the member grants of 0048, the invitations of 0049 and the shares of 0054. */
+/** The `access_tokens` table: each personal token a member made to reach `/mcp`, by the SHA-256 of its text, until they revoke it; `read` caps the member at Viewer. */
+export interface AccessTokensTable {
+  readonly id: Generated<string>;
+  readonly member_id: string;
+  readonly name: string;
+  readonly hash: Buffer;
+  readonly access: 'read' | 'write';
+  readonly created_at: Generated<Date>;
+  readonly last_used_at: Date | null;
+  readonly revoked_at: Date | null;
+}
+
+/** The tables of migration 0003, the pauses of 0026, the mounts' state of 0034, the claim holds of 0038, the schedules of 0041, the people's notification choices of 0046, the audit log of 0047, the member grants of 0048, the invitations of 0049, the shares of 0054 and the access tokens of 0063. */
 export interface WorkspaceTables {
   readonly projects: ProjectsTable;
   readonly members: MembersTable;
@@ -155,4 +167,5 @@ export interface WorkspaceTables {
   readonly member_notifications: MemberNotificationsTable;
   readonly audit_log: AuditLogTable;
   readonly shares: SharesTable;
+  readonly access_tokens: AccessTokensTable;
 }

@@ -13,6 +13,7 @@ import {
   deniedOf,
   invitationsOf,
   keysOf,
+  connectionsOf,
   loadSettings,
   memberPages,
   pageOf,
@@ -172,6 +173,7 @@ describe('pages', () => {
         'preferences',
         'notifications',
         'keys',
+        'connections',
         'general',
         'members',
         'signin',
@@ -182,7 +184,7 @@ describe('pages', () => {
         'files',
         'audit',
       ],
-      ['profile', 'preferences', 'notifications', 'keys'],
+      ['profile', 'preferences', 'notifications', 'keys', 'connections'],
     ]);
   });
 });
@@ -682,6 +684,47 @@ const providers: OutputOf<'credentialsList'>['providers'] = [
   },
 ];
 
+describe('connectionsOf', () => {
+  test('keeps the tokens that are not revoked, with when each was made and last used, and the address', () => {
+    const token = {
+      tokenId: '00000000-0000-4000-8000-0000000000d1',
+      name: 'laptop',
+      access: 'write',
+      createdAt: '2026-11-28T08:00:00.000Z',
+      lastUsedAt: '2026-11-28T09:50:00.000Z',
+      revokedAt: null,
+    } as const;
+    const shown = connectionsOf(
+      {
+        tokens: [
+          token,
+          { ...token, tokenId: '00000000-0000-4000-8000-0000000000d2', lastUsedAt: null },
+          {
+            ...token,
+            tokenId: '00000000-0000-4000-8000-0000000000d3',
+            revokedAt: '2026-11-28T09:55:00.000Z',
+          },
+        ],
+        address: null,
+      },
+      now,
+      'UTC',
+    );
+    expect(shown).toEqual({
+      address: null,
+      tokens: [
+        { id: token.tokenId, name: 'laptop', access: 'write', created: '08:00', lastUsed: '09:50' },
+        {
+          id: '00000000-0000-4000-8000-0000000000d2',
+          name: 'laptop',
+          access: 'write',
+          created: '08:00',
+        },
+      ],
+    });
+  });
+});
+
 describe('keysOf', () => {
   test("keeps only your own keys, even for an Admin, shows clocks in the zone and an API key's last four characters, and leaves a retired key out, and names each by its provider, or by its id when the provider is not mounted", () => {
     const keys = keysOf(
@@ -784,6 +827,19 @@ describe('testNoteOf', () => {
 });
 
 describe('loadSettings', () => {
+  const tokensAnswer: OutputOf<'tokensList'> = {
+    tokens: [
+      {
+        tokenId: '00000000-0000-4000-8000-0000000000d1',
+        name: 'laptop',
+        access: 'read',
+        createdAt: '2026-11-29T14:00:00.000Z',
+        lastUsedAt: null,
+        revokedAt: null,
+      },
+    ],
+    address: 'https://edgar.example.com/mcp',
+  };
   const answer =
     (
       settingsAnswer: { body: unknown; status: number },
@@ -792,6 +848,7 @@ describe('loadSettings', () => {
     (path: string) => {
       if (path.startsWith('/v1/workspace/keys')) return accepted({ keys: [] });
       if (path.startsWith('/v1/credentials')) return keysAnswer;
+      if (path.startsWith('/v1/tokens')) return accepted(tokensAnswer);
       if (path.startsWith('/v1/settings')) return settingsAnswer;
       return refused;
     };
@@ -823,6 +880,10 @@ describe('loadSettings', () => {
           value: {
             keys: [{ id: '00000000-0000-4000-8000-0000000000c1', label: 'Anthropic API key' }],
             providers,
+            connections: {
+              address: 'https://edgar.example.com/mcp',
+              tokens: [{ id: '00000000-0000-4000-8000-0000000000d1', name: 'laptop' }],
+            },
           },
         },
       },
@@ -936,7 +997,7 @@ describe('loadSettings', () => {
     ).toBeUndefined();
   });
 
-  test('reads only the keys and notifications of a member who is not an admin, asking for nothing else', async () => {
+  test('reads only the keys, notifications and tokens of a member who is not an admin, asking for nothing else', async () => {
     const { client, asked } = routedClient(
       answer(accepted(settings), accepted({ credentials: [credential()], providers })),
     );
@@ -957,7 +1018,7 @@ describe('loadSettings', () => {
           },
         },
       },
-      ['/v1/credentials', '/v1/account/notifications'],
+      ['/v1/credentials', '/v1/account/notifications', '/v1/tokens'],
     ]);
   });
 

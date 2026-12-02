@@ -57,6 +57,8 @@ export interface ExtensionDefinition<
 export interface VerifiedIdentity {
   readonly subject: string;
   readonly email: string;
+  /** True when the proof only lets the member read, such as a read-only access token: every role they hold is capped at Viewer. */
+  readonly readOnly?: boolean;
 }
 
 /** Proves who sent a request from its headers, or refuses it. */

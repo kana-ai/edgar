@@ -98,6 +98,16 @@ export class Scope {
   hasAnyRole(): boolean {
     return holdsAnyRole(this.#roles);
   }
+
+  /**
+   * Tells whether the member holds at least a role anywhere: in the workspace or in one project.
+   * @param least The role.
+   * @returns True when the workspace role or a project grant reaches it.
+   */
+  holdsAtLeast(least: Role): boolean {
+    const held = [this.#roles.workspace, ...this.#roles.projects.values()];
+    return held.some((role) => rank[role] >= rank[least]);
+  }
 }
 
 /**

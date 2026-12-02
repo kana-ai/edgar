@@ -12,6 +12,7 @@ export type SettingsPage =
   | 'models'
   | 'budgets'
   | 'keys'
+  | 'connections'
   | 'reminders'
   | 'pause'
   | 'files'
@@ -186,6 +187,32 @@ export type NewModelKey = {
   readonly value: string;
 };
 
+/** Whether a personal access token only reads, capping your roles at Viewer, or acts with your real roles. */
+export type TokenAccess = 'read' | 'write';
+
+/** One of your personal access tokens as the server lists it, never its text. */
+export type AccessToken = {
+  readonly id: string;
+  readonly name: string;
+  readonly access: TokenAccess;
+  /** When it was made: "10:02", "Yesterday". */
+  readonly created: string;
+  /** When it was last used, to the minute; left out until it is used. */
+  readonly lastUsed?: string | undefined;
+};
+
+/** Your tokens that are not revoked, and the address of `/mcp` that Claude Code connects to; null when the deployment sets no public address. */
+export type ConnectionsData = {
+  readonly tokens: readonly AccessToken[];
+  readonly address: string | null;
+};
+
+/** A token to make: its name and what it may do. */
+export type NewToken = { readonly name: string; readonly access: TokenAccess };
+
+/** A token just made, with its text shown this once, or why it was refused. */
+export type MadeToken = { ok: true; token: string } | { ok: false; message: string };
+
 /** Whether new work is paused, and if so who paused it, when, why and how many runs wait. */
 export type PauseData = {
   readonly paused?:
@@ -292,6 +319,8 @@ export type SettingsData = {
   readonly keys?: readonly ModelKey[] | undefined;
   /** The model providers a key may be stored for; left out when the keys did not load. */
   readonly providers?: readonly KeyProvider[] | undefined;
+  /** Your personal access tokens for `/mcp`; left out when they did not load. */
+  readonly connections?: ConnectionsData | undefined;
   /** The workspace's model keys; left out when they did not load. */
   readonly workspaceKeys?: readonly WorkspaceKey[] | undefined;
   readonly pause: PauseData;

@@ -488,6 +488,27 @@ export const errors = {
     description: 'No invitation waits for #{email}.',
     fix: 'Check the address in edgar invitations.',
   },
+  error_token_invalid: {
+    kind: 'unauthenticated',
+    description: 'The request carries no access token EDGAR knows, or the token was revoked.',
+    fix: 'Send the header Authorization: Bearer with a token from Settings, Connections that is not revoked.',
+  },
+  error_token_member_only: {
+    kind: 'denied',
+    description: 'Only a signed-in person has access tokens; the local socket has none.',
+    fix: 'Make and revoke tokens in Settings, Connections, signed in as yourself.',
+  },
+  error_token_write_denied: {
+    kind: 'denied',
+    description:
+      'A token that acts needs the Operator or Admin role somewhere; you are a Viewer everywhere.',
+    fix: 'Make a read-only token, or ask an admin for the Operator role.',
+  },
+  error_token_not_found: {
+    kind: 'not_found',
+    description: 'No access token #{token} is yours.',
+    fix: 'Pick one of your own tokens in Settings, Connections.',
+  },
   error_chat_send_denied: {
     kind: 'denied',
     description: 'Your role in project #{project} is #{role}; asking Edgar in Chat needs Operator.',

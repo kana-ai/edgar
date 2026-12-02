@@ -4,7 +4,8 @@ import { errors as databaseErrors } from '@edgar/database';
 import { describe, expect, test } from 'bun:test';
 import { errors } from '../../src/error';
 import { authorize } from '../../src/scope/authorize';
-import { withAccess, type AccessDependencies } from '../../src/request/handler';
+import { resolveScope, withAccess, type AccessDependencies } from '../../src/request/handler';
+import type { ResolvedMember } from '../../src/request/member';
 
 const member = memberId.parse('0195f0a0-0000-7000-8000-000000000001');
 const admin = { id: member, roles: { workspace: 'admin', projects: new Map() } } as const;
@@ -146,5 +147,49 @@ describe('withAccess', () => {
       status,
       body,
     });
+  });
+});
+
+describe('resolveScope', () => {
+  const web = ProjectName.parse('web');
+  const operator: ResolvedMember = {
+    id: member,
+    roles: { workspace: 'admin', projects: new Map([[web, 'operator']]) },
+  };
+
+  test('caps an admin and operator at viewer when the proof only reads, so cancelling is denied and reading is allowed', async () => {
+    const scope = await resolveScope(
+      {
+        authentications: [async () => ok({ ...identity, readOnly: true })],
+        members: async () => ok(operator),
+        refused: () => undefined,
+      },
+      request,
+    );
+    if (!scope.ok) throw new Error(scope.error.code);
+    const cancel = authorize(scope.value, 'run.cancel', web);
+    expect({
+      workspace: scope.value.roleIn(undefined),
+      project: scope.value.roleIn(web),
+      read: authorize(scope.value, 'read', web).ok,
+      cancel: cancel.ok ? 'allowed' : cancel.error.code,
+    }).toEqual({
+      workspace: 'viewer',
+      project: 'viewer',
+      read: true,
+      cancel: 'error_access_denied',
+    });
+  });
+
+  test('keeps the roles the member holds when the proof may write', async () => {
+    const scope = await resolveScope(
+      {
+        authentications: [async () => ok({ ...identity, readOnly: false })],
+        members: async () => ok(operator),
+        refused: () => undefined,
+      },
+      request,
+    );
+    expect(scope.ok && authorize(scope.value, 'run.cancel', web).ok).toBe(true);
   });
 });

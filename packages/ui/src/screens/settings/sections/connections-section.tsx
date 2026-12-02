@@ -1,0 +1,117 @@
+import { Button } from '#ui/button/index';
+import { StatePage } from '#ui/feedback/index';
+import { Add01Icon, Icon } from '#ui/icon/index';
+import { usePaged } from '#ui/navigation/index';
+import { Figure } from '#ui/screens/figures/index';
+import { type Editing, PageTitle, Row, Section } from '#ui/screens/settings/sections/settings-rows';
+import type { AccessToken, ConnectionsData } from '#ui/screens/settings/types';
+
+/**
+ * Says what a token may do, when it was made and when it was last used.
+ * @param token The token.
+ * @returns The row's help: "Read only · made 10:02 · last used 14:03".
+ */
+const tokenHelpOf = (token: AccessToken): string =>
+  [
+    token.access === 'read' ? 'Read only' : 'Acts with your roles',
+    `made ${token.created}`,
+    token.lastUsed === undefined ? 'never used' : `last used ${token.lastUsed}`,
+  ].join(' · ');
+
+const MakeButton = ({ onMake }: { onMake: () => void }) => (
+  <Button variant="primary" startIcon={<Icon icon={Add01Icon} size={14} />} onClick={onMake}>
+    Make a token
+  </Button>
+);
+
+const TokenList = ({
+  tokens,
+  onRevoke,
+}: {
+  tokens: readonly AccessToken[];
+  onRevoke: (tokenId: string) => void;
+}) => {
+  const [shown, pager] = usePaged(
+    tokens,
+    tokens.length === 1 ? 'token' : 'tokens',
+    'ps-0 pe-0',
+    'Pages of tokens',
+  );
+  return (
+    <>
+      {shown.map((token) => (
+        <Row key={token.id} label={token.name} help={tokenHelpOf(token)}>
+          <Button
+            variant="quiet"
+            aria-label={`Revoke: ${token.name}`}
+            onClick={() => {
+              onRevoke(token.id);
+            }}
+          >
+            Revoke
+          </Button>
+        </Row>
+      ))}
+      {pager}
+    </>
+  );
+};
+
+export type ConnectionsSectionProps = {
+  /** Your tokens; left out when they did not load. */
+  data: ConnectionsData | undefined;
+  editing: Editing;
+  onMake: () => void;
+  onRevoke: (tokenId: string) => void;
+  onRetry: () => void;
+};
+
+/** Your personal access tokens, for every member: each lets your own Claude Code call EDGAR's tools on /mcp as you, read only or with your roles. */
+export const ConnectionsSection = ({
+  data,
+  editing,
+  onMake,
+  onRevoke,
+  onRetry,
+}: ConnectionsSectionProps) => {
+  const tokens = data?.tokens;
+  const some = tokens !== undefined && tokens.length > 0;
+  return (
+    <>
+      <PageTitle title="Connections" editing={{ ...editing, readOnly: false }}>
+        Connect your own Claude Code to EDGAR’s tools with a personal access token. A token works
+        only on /mcp, as you, and never does more than your role allows.
+      </PageTitle>
+      <Section
+        title="Your tokens"
+        description={some ? 'EDGAR shows a token once, when you make it.' : undefined}
+        action={some ? <MakeButton onMake={onMake} /> : undefined}
+      >
+        {tokens === undefined ? (
+          <StatePage
+            size="section"
+            className="pt-6"
+            figure={<Figure name="plug" label="A plug pulled from its socket" />}
+            title="Tokens didn’t load"
+            action={<Button onClick={onRetry}>Retry</Button>}
+          >
+            The server didn’t answer. Nothing was changed.
+          </StatePage>
+        ) : null}
+        {tokens?.length === 0 ? (
+          <StatePage
+            size="section"
+            className="pt-6"
+            figure={<Figure name="plug" label="A plug beside its socket" />}
+            title="No tokens yet"
+            action={<MakeButton onMake={onMake} />}
+          >
+            Make a read-only token to let Claude Code read your runs, or one that acts with your
+            roles to also retry, stop and answer them.
+          </StatePage>
+        ) : null}
+        {some ? <TokenList tokens={tokens} onRevoke={onRevoke} /> : null}
+      </Section>
+    </>
+  );
+};

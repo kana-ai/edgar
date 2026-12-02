@@ -24,6 +24,7 @@ import {
   SETTINGS_OPERATOR,
   SETTINGS_PAUSED,
   SETTINGS_SAVED,
+  SETTINGS_TOKENS_EMPTY,
   SETTINGS_VIEWER,
   SETTINGS_WORKSPACE_KEYS_FAILED,
   SETTINGS_WORKSPACE_KEYS_UNSET,
@@ -36,7 +37,7 @@ import type { ConfirmationOutcome } from '#ui/surfaces/index';
 import { budgetProblemOf } from './settings-logic';
 import type { SettingsScreenProps } from './settings-props';
 import { SettingsScreen } from './settings-screen';
-import type { SettingsData, SettingsPage, WorkspaceKey } from './types';
+import type { MadeToken, SettingsData, SettingsPage, WorkspaceKey } from './types';
 
 const loaded = (value: SettingsData): SettingsScreenProps['settings'] => ({
   state: 'loaded',
@@ -53,6 +54,7 @@ const WHERE = {
   models: 'Model access',
   budgets: 'Budgets',
   keys: 'Model keys',
+  connections: 'Connections',
   reminders: 'Reminders',
   pause: 'Pause new work',
   files: 'Files',
@@ -211,6 +213,8 @@ const Stateful = ({ toast, tested = 'active', ...args }: StoryProps) => {
 
 const done = (): ConfirmationOutcome => ({ ok: true });
 
+const MADE_TOKEN = `edgar_pat_${'Q'.repeat(43)}`;
+
 const meta = {
   title: 'Screens/Settings',
   component: Stateful,
@@ -254,6 +258,8 @@ const meta = {
     onChatUnlink: fn<NonNullable<SettingsScreenProps['onChatUnlink']>>(),
     onEmailTest: fn(async (): Promise<void> => undefined),
     onAudit: fn<NonNullable<SettingsScreenProps['onAudit']>>(),
+    onMakeToken: fn(async (): Promise<MadeToken> => ({ ok: true, token: MADE_TOKEN })),
+    onRevokeToken: fn(done),
   },
 } satisfies Meta<typeof Stateful>;
 
@@ -761,6 +767,89 @@ export const Keys: Story = {
     await userEvent.click(dialog.getByRole('button', { name: 'Remove key' }));
     await expect(args.onRemoveKey).toHaveBeenCalledWith('cred_anthropic');
     await waitFor(() => expect(body(canvasElement).queryByRole('alertdialog')).toBeNull());
+  },
+};
+
+export const Connections: Story = {
+  name: 'Connections, revoke a token',
+  args: { page: 'connections' },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('heading', { name: 'Your tokens' })).toBeVisible();
+    await expect(
+      canvas.getByText('Acts with your roles · made Mon · last used 10:02'),
+    ).toBeVisible();
+    await expect(canvas.getByText('Read only · made Yesterday · never used')).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Revoke: review bot' }));
+    const dialog = await dialogOf(canvasElement);
+    await expect(dialog.getByRole('heading', { name: 'Revoke review bot?' })).toBeVisible();
+    await userEvent.click(dialog.getByRole('button', { name: 'Revoke token' }));
+    await expect(args.onRevokeToken).toHaveBeenCalledWith('tok_ci');
+    await waitFor(() => expect(body(canvasElement).queryByRole('alertdialog')).toBeNull());
+  },
+};
+
+export const MakeToken: Story = {
+  name: 'Connections, make a token and copy it once',
+  args: { page: 'connections', initialDialog: { kind: 'makeToken' } },
+  play: async ({ args, canvasElement }) => {
+    const dialog = await dialogOf(canvasElement);
+    await userEvent.click(dialog.getByRole('button', { name: 'Make token' }));
+    await expect(await dialog.findByText('Give the token a name, like laptop.')).toBeVisible();
+    await userEvent.type(dialog.getByLabelText('Name'), 'laptop');
+    await userEvent.click(dialog.getByRole('radio', { name: /^Write/ }));
+    await userEvent.click(dialog.getByRole('button', { name: 'Make token' }));
+    await expect(args.onMakeToken).toHaveBeenCalledWith({ name: 'laptop', access: 'write' });
+    const shown = await dialogOf(canvasElement);
+    await expect(await shown.findByRole('heading', { name: 'Copy your token now' })).toBeVisible();
+    const command = `claude mcp add --transport http edgar https://edgar.acme.dev/mcp --header "Authorization: Bearer ${MADE_TOKEN}"`;
+    await expect(shown.getByText(command)).toBeVisible();
+    await userEvent.click(shown.getByRole('button', { name: 'Copy: Connect Claude Code' }));
+    await expect(args.onCopy).toHaveBeenCalledWith(command);
+    await userEvent.click(shown.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(body(canvasElement).queryByRole('alertdialog')).toBeNull());
+  },
+};
+
+export const ConnectionsEmpty: Story = {
+  name: 'Connections, none yet and no public address',
+  globals: { colorScheme: 'dark' },
+  args: {
+    page: 'connections',
+    settings: loaded(SETTINGS_TOKENS_EMPTY),
+    onMakeToken: fn(async (): Promise<MadeToken> => ({ ok: true, token: MADE_TOKEN })),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('heading', { name: 'No tokens yet' })).toBeVisible();
+    await userEvent.click(canvas.getByRole('button', { name: 'Make a token' }));
+    const dialog = await dialogOf(canvasElement);
+    await userEvent.type(dialog.getByLabelText('Name'), 'desk');
+    await userEvent.click(dialog.getByRole('button', { name: 'Make token' }));
+    await expect(
+      await dialog.findByText(
+        `claude mcp add --transport http edgar <EDGAR address>/mcp --header "Authorization: Bearer ${MADE_TOKEN}"`,
+      ),
+    ).toBeVisible();
+  },
+};
+
+export const MakeTokenRefused: Story = {
+  name: 'Connections, a Viewer asks for a token that acts',
+  args: {
+    page: 'connections',
+    initialDialog: { kind: 'makeToken' },
+    onMakeToken: fn(async (): Promise<MadeToken> => ({
+      ok: false,
+      message: 'A token that acts needs the Operator or Admin role somewhere.',
+    })),
+  },
+  play: async ({ canvasElement }) => {
+    const dialog = await dialogOf(canvasElement);
+    await userEvent.type(dialog.getByLabelText('Name'), 'laptop');
+    await userEvent.click(dialog.getByRole('radio', { name: /^Write/ }));
+    await userEvent.click(dialog.getByRole('button', { name: 'Make token' }));
+    await expect(await dialog.findByText(/needs the Operator or Admin role/)).toBeVisible();
   },
 };
 

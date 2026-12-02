@@ -68,3 +68,29 @@ export async function testWorkspaceKey(
   if (outcome.ok) revalidatePath('/settings');
   return outcome;
 }
+
+/**
+ * Makes one of your personal access tokens for /mcp, then refreshes Settings; its text comes back this once and is kept nowhere here.
+ * @param token The name and what the token may do.
+ * @returns The token with its text, or the server's refusal.
+ */
+export async function makeToken(
+  token: InputOf<'tokensCreate'>,
+): Promise<Outcome<OutputOf<'tokensCreate'>>> {
+  const client = await requestClient();
+  const outcome = await client.call('tokensCreate', token);
+  if (outcome.ok) revalidatePath('/settings');
+  return outcome;
+}
+
+/**
+ * Revokes one of your personal access tokens at once, then refreshes Settings.
+ * @param tokenId The token.
+ * @returns The revoked token, or the server's refusal.
+ */
+export async function revokeToken(tokenId: string): Promise<Outcome<OutputOf<'tokensRevoke'>>> {
+  const client = await requestClient();
+  const outcome = await client.call('tokensRevoke', { tokenId });
+  if (outcome.ok) revalidatePath('/settings');
+  return outcome;
+}
