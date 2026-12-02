@@ -21,10 +21,12 @@ import { callMarginSeconds, newLeaseToken, type Fence } from '../../src/store/le
 import { append } from '../../src/store/guard';
 import { sendSignal } from '../../src/store/signals';
 import {
+  answersTold,
   claimRun,
   endedNotice,
   release,
   runningRun,
+  seedAnswerer,
   seedCardThread,
   startRun,
   toldOf,
@@ -686,8 +688,10 @@ describe('executeStep', () => {
     expect(after).toEqual({ status: 'succeeded', output: { go: true } });
   });
 
-  test('refuses a kept signal its wait cannot read and keeps waiting, then takes a readable answer under the same dedupe key', async () => {
+  test('refuses a kept signal its wait cannot read and keeps waiting, then takes a readable answer under the same dedupe key and tells only that one', async () => {
     const fence = await runningRun(database());
+    await seedCardThread(database(), fence.runId);
+    const email = await seedAnswerer(database());
     const answer = (payload: { readonly [key: string]: string }) =>
       transaction(database(), (open) =>
         sendSignal(open, {
@@ -697,6 +701,8 @@ describe('executeStep', () => {
           payload,
           sender: { kind: 'member', id: 'someone' },
           release,
+          answeredBy: email,
+          answer: payload.text ?? 'One more round',
         }),
       );
     await answer({ text: 'Use GO 1.27.2 instead' });
@@ -727,11 +733,13 @@ describe('executeStep', () => {
     expect(waited).toEqual(ok({ step: 'waiting', run: 'waiting' }));
     expect(await run()).toEqual({ status: 'waiting', failure: null });
     expect(await signals()).toEqual([{ status: 'refused', consumed_by: null }]);
+    expect(await answersTold(database(), fence.runId)).toEqual([]);
     expect(await answer({ answer: 'one_more_round' })).toMatchObject({
       ok: true,
       value: { repeated: false },
     });
     expect((await run()).status).toBe('pending');
+    expect(await answersTold(database(), fence.runId)).toEqual([]);
     const again = await claimRun(database(), fence.runId);
     await startRun(database(), again);
     const taken = await executeStep(execution(again), blocked, await readStep(row.id));
@@ -746,6 +754,63 @@ describe('executeStep', () => {
       { status: 'refused', consumed_by: null },
       { status: 'consumed', consumed_by: row.id },
     ]);
+    expect(await answersTold(database(), fence.runId)).toEqual([
+      {
+        dedupe_key: `${fence.runId}:answered:question:blocked`,
+        payload: {
+          kind: 'question_update',
+          question: `${fence.runId}:question`,
+          update: { kind: 'answered', by: { name: 'Jane Doe', email }, answer: 'One more round' },
+        },
+      },
+    ]);
+  });
+
+  test.each([
+    ['a member, quoting their words on one line, cut at a word', 'member', true],
+    ['nobody for an email that is no member', 'stranger', false],
+    ['nobody for a member who was archived', 'archived', false],
+    ['nobody for an answer no person is named for', 'unnamed', false],
+  ] as const)('the taken answer tells the thread of %s', async (_name, who, told) => {
+    const fence = await runningRun(database());
+    await seedCardThread(database(), fence.runId);
+    const member = await seedAnswerer(database());
+    if (who === 'archived')
+      await database()
+        .updateTable('members')
+        .set({ archived_at: new Date() })
+        .where('email', '=', member)
+        .execute();
+    const email = who === 'stranger' ? `${crypto.randomUUID()}@example.com` : member;
+    const words = `  Option A,\n\n because ${'it fits '.repeat(60)}`;
+    await transaction(database(), (open) =>
+      sendSignal(open, {
+        runId: fence.runId,
+        name: 'approve',
+        dedupeKey: 'question:1',
+        payload: 'yes',
+        sender: { kind: 'member', id: 'someone' },
+        release,
+        ...(who === 'unnamed' ? {} : { answeredBy: email, answer: words }),
+      }),
+    );
+    const approve = defineWaitStep({
+      name: 'approve',
+      stage: 0,
+      kind: 'wait',
+      on: 'person',
+      timeoutSeconds: null,
+      input: z.string(),
+      output: z.string(),
+    });
+    const taken = await executeStep(execution(fence), approve, await stepOf(fence, approve));
+    const quote = `Option A, because ${'it fits '.repeat(35).trim()}…`;
+    const update = { kind: 'answered', by: { name: 'Jane Doe', email }, answer: quote };
+    expect(taken).toEqual(ok({ step: 'succeeded', run: 'running' }));
+    expect(quote.length).toBeLessThanOrEqual(301);
+    expect((await answersTold(database(), fence.runId)).map((row) => row.payload)).toEqual(
+      told ? [{ kind: 'question_update', question: `${fence.runId}:question`, update }] : [],
+    );
   });
 
   test('never calls a lookup step once the lease ran out under a stopped holder', async () => {
