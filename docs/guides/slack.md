@@ -29,8 +29,8 @@ It listens with Socket Mode, so EDGAR needs no public URL. The channel runs only
 
 ### Answers and reminders
 
-- EDGAR keeps each open question in the mount's own state, in its database. A reply typed in a question's thread is heard as its answer, as a button press is.
-- When nobody answered for `reminderHours`, EDGAR reminds people under the question. It reminds again each time that long passes, until the question is answered, or its thread says it was answered by a member, taken or ended. EDGAR checks for due reminders every 10 minutes.
+- EDGAR keeps each open question in the mount's own state, in its database. A reply typed in a question's thread is heard as its answer, as a button press is. When the thread holds several open questions, it answers the newest. An answer the run cannot use leaves its question open, so people can answer it again and are still reminded. A reply under a closed question is a message to EDGAR; while the run picks an answer up, its question is still open and another reply is told it is closed.
+- When nobody answered for `reminderHours`, EDGAR reminds people under the question. It reminds again each time that long passes, for as long as the run waits on a person at that question. EDGAR checks every 10 minutes. Each check asks EDGAR's own record of the run and forgets every question that is closed, wherever and by whomever it was answered, and when its wait reached its limit or its run ended. While a run works, its question is kept and nobody is reminded. A question a run asked again is reminded about once, at its newest message. When the record cannot be read, the check reminds nobody and forgets nothing.
 - When Slack cannot look a person up for now, such as on a rate limit or an outage, the message waits and is tried again later, so it tags them once Slack answers. Only a person Slack has no account for, or a lookup Slack refuses for good, is named instead of tagged.
 - Tagging the people who can act on a run's question is not yet built: a run does not record who may answer.
 - Text from someone outside `domains` is passed on as untrusted, and never starts a code change.
