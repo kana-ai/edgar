@@ -1,4 +1,6 @@
 import { localScope, resolveScope, rolesOf } from '@edgar/access';
+import { anthropic } from '@edgar/extension-anthropic';
+import { openai } from '@edgar/extension-openai';
 import { AccessSection } from '@edgar/configuration';
 import { Credentials } from '@edgar/contracts';
 import { memberId, ok } from '@edgar/core';
@@ -75,6 +77,7 @@ function handlers(
   const dependencies: CredentialsDependencies = {
     database,
     secretKey: secretKey ?? undefined,
+    providers: [anthropic, openai],
     upstream: (url) => {
       calls.push(url);
       return Promise.resolve(new Response(body, { status, headers: { 'retry-after': '60' } }));

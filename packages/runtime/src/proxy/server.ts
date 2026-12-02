@@ -1,26 +1,13 @@
 import { describeThrown, fromPromise, problem, type Problem } from '@edgar/core';
-import { chatgptBackend } from '../credentials/login';
 import { errors } from '../error';
 import type { Usage } from '../port/types';
-import { authorize, type Authorized, type CredentialStore } from './credentials';
-import {
-  allowedBetas,
-  checkBody,
-  messagesBody,
-  responsesBody,
-  subscriptionBody,
-  type BodySchema,
-} from './request';
-import type { UsageFold, Vendor } from '../port/provider';
+import type { Authorized, CredentialStore } from './credentials';
+import { checkBody } from './request';
+import type { ModelProvider } from '../port/provider';
 import { usageMeter, type UsageMeter } from './usage';
 
-/** One allow-listed upstream: requests under `prefix` go to `https://host` on 443, nowhere else, and their answers' usage is read with the provider's fold. */
-export interface ProxyRoute {
-  readonly prefix: string;
-  readonly host: string;
-  readonly vendor: Vendor;
-  readonly usage: UsageFold;
-}
+/** One allow-listed upstream, a model provider: requests under `prefix` may make only its calls, are signed and sent where it says, and their answers' usage is read with its fold. */
+export type ProxyRoute = Pick<ModelProvider, 'prefix' | 'host' | 'usage' | 'calls' | 'outgoing'>;
 
 /** The session a token stands for, as the proxy needs it. */
 export interface ProxySession {
@@ -53,18 +40,6 @@ export interface ProxyOptions {
   readonly bodyLimit: number;
 }
 
-/** The calls each vendor may make, all POST, with the schema each body must match; anything else, a WebSocket upgrade included, is refused at once. */
-const allowedCalls: Readonly<Record<Vendor, ReadonlyMap<string, BodySchema>>> = {
-  anthropic: new Map([
-    ['/v1/messages', messagesBody],
-    ['/v1/messages/count_tokens', messagesBody],
-  ]),
-  openai: new Map([['/v1/responses', responsesBody]]),
-};
-
-/** The calls whose reply carries usage; a token count is free and records nothing. */
-const meteredCalls: ReadonlySet<string> = new Set(['/v1/messages', '/v1/responses']);
-
 /**
  * The largest request body the proxy reads, 32 MiB: the Messages API refuses requests over 32 MB, so nothing larger could succeed upstream, and a real Claude Code request (a long conversation with a few base64 images) stays at a few MiB, far under it.
  */
@@ -84,8 +59,8 @@ interface Admitted {
   readonly headers: Headers;
 }
 
-/** The request headers the proxy passes on, with the allowed anthropic-beta flags; everything else the client sent, its auth and openai-beta included, is dropped. */
-const passedHeaders = ['content-type', 'accept', 'anthropic-version', 'user-agent'];
+/** The request headers the proxy passes on to every provider, which adds its own; everything else the client sent, its auth included, is dropped. */
+const passedHeaders = ['content-type', 'accept', 'user-agent'];
 
 /** The response headers passed back to the client. */
 const returnedHeaders = ['content-type', 'request-id', 'x-request-id', 'retry-after'];
@@ -181,27 +156,24 @@ function relay(
 }
 
 /**
- * Builds the sender of one admitted request: the passed headers and allowed betas, the credential's auth, on a Claude subscription token a body with the Claude Code system line, and on a ChatGPT login the same call at the ChatGPT backend, which takes the body Codex sends unchanged.
+ * Builds the sender of one admitted request: the passed headers, then what the provider adds and signs with the credential, to the URL and with the body it names.
  * @param options The proxy options.
  * @param admitted The request.
  * @returns The sender the credential store calls with each credential it tries.
  */
 function senderOf(options: ProxyOptions, admitted: Admitted): Authorized {
-  const { route } = admitted;
-  return (credential, kind, account) => {
+  const { route, call, search, body } = admitted;
+  return (value, kind = 'api_key', account) => {
+    const sent = route.outgoing(
+      { call, search, body, headers: admitted.headers },
+      { value, kind, account },
+    );
     const headers = pick(admitted.headers, passedHeaders);
-    const betas = allowedBetas(admitted.headers.get('anthropic-beta'));
-    if (betas !== undefined) headers.set('anthropic-beta', betas);
-    authorize(headers, route.vendor, credential, kind, account);
-    const subscription = route.vendor === 'anthropic' && kind === 'subscription';
-    const chatgpt = route.vendor === 'openai' && kind === 'subscription';
-    const url = chatgpt
-      ? `${chatgptBackend}${admitted.call.replace(/^\/v1/, '')}${admitted.search}`
-      : `https://${route.host}${admitted.call}${admitted.search}`;
-    return options.upstream(url, {
+    for (const [name, text] of Object.entries(sent.headers)) headers.set(name, text);
+    return options.upstream(sent.url, {
       method: 'POST',
       headers,
-      body: subscription ? subscriptionBody(admitted.body) : admitted.body,
+      body: sent.body,
       redirect: 'manual',
     });
   };
@@ -234,7 +206,7 @@ async function forward(
   const meter = usageMeter(route.usage, options.bodyLimit);
   const finish = (whole: boolean): void => {
     release();
-    if (!meteredCalls.has(call)) return;
+    if (route.calls.get(call)?.metered !== true) return;
     const usage = meter.usage();
     options
       .record(session, requestKey, { ...usage, model, complete: usage.complete && whole })
@@ -260,7 +232,7 @@ async function screen(options: ProxyOptions, request: Request): Promise<Admitted
   const url = new URL(request.url);
   const route = options.routes.find((candidate) => url.pathname.startsWith(`${candidate.prefix}/`));
   const call = route === undefined ? '' : url.pathname.slice(route.prefix.length);
-  const schema = route === undefined ? undefined : allowedCalls[route.vendor].get(call);
+  const schema = route?.calls.get(call)?.body;
   if (route === undefined || request.method !== 'POST' || schema === undefined)
     return refusal(404, 'not_allowed', 'this call is not allow-listed');
   const session = options.sessionOf(tokenOf(request));

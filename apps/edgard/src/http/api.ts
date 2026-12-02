@@ -149,6 +149,7 @@ function workspaceDependencies(
   | 'forcedSkills'
   | 'secretKey'
   | 'upstream'
+  | 'providers'
   | 'modelVariables'
   | 'keyChecks'
   | 'chatAnswerUsd'
@@ -166,6 +167,7 @@ function workspaceDependencies(
     forcedSkills: forced,
     secretKey: environment['EDGAR_SECRET_KEY'],
     upstream: (url, init) => fetch(url, init),
+    providers: mountedProviders(mounts),
     modelVariables: providerEnvironment(mounts, environment, mountedProviders(mounts)),
     keyChecks: new Map(),
     chatAnswerUsd: workspace.file.limits.chat_answer_usd,

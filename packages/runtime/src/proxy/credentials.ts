@@ -1,6 +1,5 @@
 import { err, fromPromise, ok, problem, type Problem, type Result } from '@edgar/core';
 import { errors } from '../error';
-import type { Vendor } from '../port/provider';
 
 /** How a credential is sent upstream: an API key, or a subscription: a Claude token from `claude setup-token` or a ChatGPT login from `codex login`. */
 export type CredentialKind = 'api_key' | 'subscription';
@@ -32,39 +31,6 @@ export const secretMark = '[secret]';
 
 /** The key Node and Bun read a custom inspect function from. */
 export const inspectKey = Symbol.for('nodejs.util.inspect.custom');
-
-/** The beta flag the Messages API needs to accept a Claude subscription token, as Claude Code sends it. */
-export const subscriptionBeta = 'oauth-2025-04-20';
-
-/**
- * Sets the auth headers of one upstream request: an Anthropic API key goes in x-api-key, a Claude subscription token in Authorization with the subscription beta flag added, an OpenAI key in Authorization, and a ChatGPT login's access token in Authorization with its account and the Codex originator, as the Codex command line sends them.
- * @param headers The request headers, with any allowed anthropic-beta flags already set.
- * @param vendor The upstream vendor.
- * @param credential The real credential.
- * @param kind How the credential is sent; no kind means an API key.
- * @param account The ChatGPT account of a login.
- * @returns Nothing; the headers are changed in place.
- */
-export function authorize(
-  headers: Headers,
-  vendor: Vendor,
-  credential: string,
-  kind: CredentialKind = 'api_key',
-  account?: string,
-): void {
-  if (vendor === 'anthropic' && kind === 'api_key') {
-    headers.set('x-api-key', credential);
-    return;
-  }
-  headers.set('authorization', `Bearer ${credential}`);
-  if (vendor === 'openai' && kind === 'subscription' && account !== undefined) {
-    headers.set('chatgpt-account-id', account);
-    headers.set('originator', 'codex_cli_rs');
-  }
-  if (vendor !== 'anthropic') return;
-  const betas = headers.get('anthropic-beta');
-  headers.set('anthropic-beta', betas === null ? subscriptionBeta : `${betas},${subscriptionBeta}`);
-}
 
 /**
  * Builds the store: credentials load once per host, a 401 evicts and retries once with a fresh load, a 403 never retries.

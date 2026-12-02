@@ -13,7 +13,7 @@ import { loginSecrets, type ChatgptLogin } from '../../src/credentials/login';
 import { errors } from '../../src/error';
 import { credentialStore, type CredentialKind } from '../../src/proxy/credentials';
 import { proxyHandler, type ProxySession } from '../../src/proxy/server';
-import { streamFold } from '../fixtures/usage';
+import { testRoute } from '../fixtures/provider';
 
 const host = 'api.anthropic.com';
 const now = Date.parse('2026-11-28T10:00:00Z');
@@ -490,7 +490,7 @@ describe('rotatingStore with ChatGPT logins', () => {
 });
 
 describe('the proxy with a rotating store', () => {
-  test('sends the own subscription token as a bearer with the Claude Code system line, rotates to the key key on a 429, and records its payer under the request key', async () => {
+  test('sends the own subscription token, rotates to the key on a 429, and records its payer under the request key', async () => {
     const world = fake([own(), key()]);
     const session: ProxySession = {
       sessionId: 's1',
@@ -500,17 +500,15 @@ describe('the proxy with a rotating store', () => {
       runCapMicroUsd: null,
     };
     const sent: Headers[] = [];
-    const bodies: unknown[] = [];
     const recorded: string[] = [];
     const handle = proxyHandler({
-      routes: [{ prefix: '/anthropic', host, vendor: 'anthropic', usage: streamFold }],
+      routes: [testRoute('/anthropic', host)],
       sessionOf: (token) => (token === 'token' ? session : undefined),
       spendOf: () => Promise.resolve({ session: 0, run: 0 }),
       credentials: credentialStore(() => Promise.resolve(ok('unused'))),
       credentialsOf: () => rotatingStore(world.ports),
       upstream: (_url, init) => {
         sent.push(new Headers(init.headers));
-        bodies.push(typeof init.body === 'string' ? JSON.parse(init.body) : null);
         return Promise.resolve(new Response('{}', { status: sent.length === 1 ? 429 : 200 }));
       },
       priced: () => true,
@@ -524,31 +522,17 @@ describe('the proxy with a rotating store', () => {
     const reply = await handle(
       new Request('http://127.0.0.1:7001/anthropic/v1/messages', {
         method: 'POST',
-        headers: { 'x-api-key': 'token', 'anthropic-beta': 'claude-code-20250219' },
+        headers: { 'x-api-key': 'token' },
         body: JSON.stringify({ model: 'claude-sonnet-5-5', max_tokens: 1 }),
       }),
     );
     await reply.text();
-    expect(
-      sent.map((headers) => [
-        headers.get('authorization'),
-        headers.get('x-api-key'),
-        headers.get('anthropic-beta'),
-      ]),
-    ).toEqual([
-      ['Bearer own-token', null, 'claude-code-20250219,oauth-2025-04-20'],
-      [null, 'own-key', 'claude-code-20250219'],
-    ]);
-    expect(bodies).toEqual([
-      {
-        model: 'claude-sonnet-5-5',
-        max_tokens: 1,
-        system: [
-          { type: 'text', text: "You are Claude Code, Anthropic's official CLI for Claude." },
-        ],
-      },
-      { model: 'claude-sonnet-5-5', max_tokens: 1 },
-    ]);
+    expect(sent.map((headers) => [headers.get('authorization'), headers.get('x-api-key')])).toEqual(
+      [
+        ['Bearer own-token', null],
+        [null, 'own-key'],
+      ],
+    );
     expect([reply.status, world.paid]).toEqual([200, recorded.map((key) => `key:${key}`)]);
   });
 });
