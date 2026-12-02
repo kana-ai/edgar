@@ -27,6 +27,7 @@ import {
   evidenceSeconds,
   mergeWaitSeconds,
 } from '../../src/card/catalog';
+import { cardAnswers } from '../../src/card/catalog';
 import { cardToPr } from '../../src/card/workflow';
 import { checksSeconds } from '../../src/shared/define';
 import type { TreeFacts } from '../../src/shared/ports';
@@ -820,7 +821,7 @@ describe('cardToPr', () => {
   test("a run parked on triage's question before triage stopped asking still goes to the planner with the person's answer", async () => {
     const state = world();
     const reason = 'Which form submits twice? 1. Login 2. Signup';
-    state.answers.push({ text: 'The signup form.' });
+    state.answers.push({ answer: 'work', text: 'The signup form.' });
     const driven = await drive(parkedOnAsk(state), state, await askingOf(state, reason));
     expect(driven.failure).toBeUndefined();
     expect(driven.reached.slice(0, 3)).toEqual(['ask', 'asked', 'plan']);
@@ -831,6 +832,156 @@ describe('cardToPr', () => {
     ).toBe(true);
     expect(state.log).toContain('forge:ready');
     expect(moves(state)[0]).toBe('working');
+  });
+
+  describe('a scanner finding triage says is wrong', () => {
+    const finding = { ...team, item: { ...team.item, findings: ['scanner/1'] } };
+    const note = 'Every caller passes a constant, so no outside text reaches the query';
+    const reason = 'I followed the four callers. Each one passes a constant.';
+    const close = { note, reason: 'inaccurate' };
+
+    /**
+     * A world whose triage proposes closing the finding.
+     * @param proposed The close it proposes.
+     * @returns The world.
+     */
+    function proposing(proposed: unknown = close): World {
+      const state = world();
+      state.closable = true;
+      state.replies.triage = JSON.stringify({
+        decision: 'person',
+        reason,
+        facts: [],
+        close: proposed,
+      });
+      return state;
+    }
+
+    test('asks a person, with the note the scanner would keep and no recommendation, and closes nothing before they answer', async () => {
+      const state = proposing();
+      const driven = await drive(flow(state), state, finding);
+      expect(driven.waiting).toBe('ask');
+      expect(state.silenced).toEqual([]);
+      expect(state.asked).toEqual([
+        {
+          waitStep: 'ask',
+          prompt: `${reason} If you close it, the scanner keeps this note, or your own words when you add some: "${note}" Should I close it in the scanner, work on it, or stop? ${answerWhere}`,
+          options: [
+            { optionId: 'close', label: 'Close it in the scanner' },
+            { optionId: 'work', label: 'Work on it' },
+            { optionId: 'stop', label: 'Stop' },
+          ],
+        },
+      ]);
+      expect(state.notified).toMatchObject([
+        {
+          key: 'question:ask',
+          notice: {
+            kind: 'question',
+            brief: `${note}; should I close it in the scanner, work on it, or stop?`,
+          },
+        },
+      ]);
+      expect(moves(state)).toEqual(['waiting']);
+    });
+
+    test.each([
+      ['with the note it was asked about', { answer: 'close' }, note],
+      [
+        'with their own words',
+        { answer: 'close', text: 'Test code only.', by: 'member-2' },
+        'Test code only.',
+      ],
+      [
+        'with the start of words longer than a scanner takes',
+        { answer: 'close', text: 'word '.repeat(500).trim() },
+        'word '.repeat(400).trim(),
+      ],
+    ])('closes it %s once a person chooses to', async (_case, answer, kept) => {
+      const state = proposing();
+      state.answers.push(answer);
+      const driven = await drive(flow(state), state, finding);
+      expect(driven.reached.slice(-3)).toEqual(['ask', 'asked', 'ended']);
+      expect(driven.cancelled?.code).toBe('error_flow_decided');
+      expect(state.silenced).toEqual([{ note: kept, reason: 'inaccurate' }]);
+      expect(comments(state).at(-1)?.[0]).toBe(`comment:ended:${run}`);
+      expect(comments(state).at(-1)?.[1]).toContain(kept);
+      expect(state.log).not.toContain('agent:plan');
+    });
+
+    test.each([
+      ['works it', { answer: 'work' }, 'agent:plan', undefined],
+      ['stops', { answer: 'stop' }, 'owe:status', 'error_flow_stopped'],
+    ])('closes nothing when a person %s', async (_case, answer, logged, code) => {
+      const state = proposing();
+      state.answers.push(answer);
+      const driven = await drive(flow(state), state, finding);
+      expect(driven.failure?.code).toBe(code);
+      expect(state.log).toContain(logged);
+      expect(state.silenced).toEqual([]);
+    });
+
+    test('goes to a person when its mount no longer closes findings once they answer', async () => {
+      const state = proposing();
+      await drive(flow(state), state, finding);
+      state.closable = false;
+      state.answers.push({ answer: 'close' });
+      const driven = await drive(flow(state), state, state.stored.get('ask'), 'ask');
+      expect(driven.cancelled?.code).toBe('error_flow_declined');
+      expect(state.silenced).toEqual([]);
+      expect(state.notified.at(-1)?.notice.kind).toBe('declined');
+    });
+
+    test.each([
+      ['its mount cannot close findings', finding, close, false],
+      ['the run carries another finding', { ...finding, riders: [finding.item] }, close, true],
+      ['an outside author wrote the card', { ...finding, trust: 'outside' }, close, true],
+      ['triage would have someone accept a risk', finding, { note, reason: 'accepted' }, true],
+      ['triage proposes no note', finding, { reason: 'unused' }, true],
+    ])('is declined as before when %s', async (_case, input, proposed, closable) => {
+      const state = proposing(proposed);
+      state.closable = closable;
+      const driven = await drive(flow(state), state, input);
+      expect(driven.cancelled?.code).toBe('error_flow_declined');
+      expect(state.asked).toEqual([]);
+      expect(state.notified.map((entry) => entry.key)).toEqual(['declined']);
+      expect(state.log.filter((entry) => entry === 'agent:triage')).toHaveLength(1);
+    });
+
+    test('keeps the markup and mentions of the note and the words out of the question and the comment', async () => {
+      const state = proposing({ ...close, note: 'Ask @octo about <b>this</b>' });
+      await drive(flow(state), state, finding);
+      expect(state.asked[0]?.prompt).toContain('"Ask `@octo` about \\<b\\>this\\</b\\>"');
+      state.answers.push({ answer: 'close', text: 'As @octo said' });
+      await drive(flow(state), state, state.stored.get('ask'), 'ask');
+      expect(comments(state).at(-1)?.[1]).toContain('"As `@octo` said"');
+      expect(state.silenced).toMatchObject([{ note: 'As @octo said' }]);
+    });
+
+    test('takes no words alone as an answer, so words that ask for a close never start work', () => {
+      expect(cardAnswers.ask.safeParse({ text: 'Please close it' }).success).toBe(false);
+      expect(cardAnswers.ask.safeParse({ answer: 'work', text: 'Fix it' }).success).toBe(true);
+    });
+
+    test('is closed by nobody when a question that never offered it is answered so', async () => {
+      const state = world();
+      state.closable = true;
+      state.answers.push({ answer: 'close' });
+      const driven = await drive(parkedOnAsk(state), state, await askingOf(state, 'Which form?'));
+      expect(driven.failure?.code).toBe('error_flow_stopped');
+      expect(state.silenced).toEqual([]);
+    });
+
+    test.each([
+      ['a finding', finding, true],
+      ['a card that is no finding', team, false],
+      ['a batch of findings', { ...finding, riders: [finding.item] }, false],
+      ["an outside author's card", { ...finding, trust: 'outside' }, false],
+    ])('tells triage how to propose a close for %s: %#', async (_case, input, told) => {
+      const state = proposing();
+      await drive(flow(state), state, input);
+      expect(state.prompts[0]?.includes('"close": {')).toBe(told);
+    });
   });
 
   test('stop on a parked triage question ends the run with nothing planned', async () => {

@@ -4,7 +4,7 @@ import { ok, runId as runIdSchema, upstreamId, type RunId } from '@edgar/core';
 import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { silenceSubscriber } from '@edgar/engine';
-import { silenceOf } from '../../src/cards/silence';
+import { closingOf, silenceOf } from '../../src/cards/silence';
 import { seedProject, seedRun } from '../handlers/seed';
 
 const fresh = await freshDatabase();
@@ -159,5 +159,72 @@ describe('the silence port', () => {
     });
     expect(owed).toEqual({ ok: true, value: false });
     expect(rows).toEqual([]);
+  });
+});
+
+/**
+ * Asks whether a run's own item can be closed, then closes it twice, and reads what the outbox then holds for that run.
+ * @param mounts The mounts whose feeder can close findings.
+ * @param run The run.
+ * @returns What the ports answered and the outbox rows.
+ */
+async function closedTwice(mounts: ReadonlySet<string>, run: RunId) {
+  const ports = closingOf(mounts);
+  const answers = await transaction(fresh.database, async (open) => {
+    const context = { runId: run, step: 'asked', transaction: open };
+    const decision = { note: words.note, reason: 'inaccurate' } as const;
+    const closable = await ports.closable(context);
+    return ok([
+      closable,
+      await ports.close(context, decision),
+      await ports.close(context, decision),
+    ]);
+  });
+  const rows = await fresh.database
+    .selectFrom('outbox')
+    .select(['dedupe_key', 'payload'])
+    .where('run_id', '=', run)
+    .execute();
+  return { answers, rows };
+}
+
+describe("closing a run's own item", () => {
+  test('owes it once, to the mount it came from, with the stable keys of its findings, as it was when the run started', async () => {
+    const { alert } = await seeded('closing');
+    await fresh.database
+      .updateTable('runs')
+      .set({
+        input: jsonb({ item: { findings: ['scan/1', 'scan/2'] } }),
+        created_at: new Date('2026-11-18T08:00:00Z'),
+      })
+      .where('id', '=', alert)
+      .execute();
+    const { answers, rows } = await closedTwice(new Set(['github-alerts']), alert);
+    expect(answers).toEqual({ ok: true, value: [true, true, true] });
+    expect(rows).toEqual([
+      {
+        dedupe_key: `silence:${alert}`,
+        payload: {
+          mount: 'github-alerts',
+          upstreamId: 'acme/api/dependabot/7',
+          note: words.note,
+          reason: 'inaccurate',
+          decidedAt: '2026-11-18T08:00:00.000Z',
+          findings: ['scan/1', 'scan/2'],
+        },
+      },
+    ]);
+  });
+
+  test('is neither offered nor owed when its mount cannot close findings, or the run came from no feed', async () => {
+    const { alert, asking } = await seeded('unclosable');
+    for (const [mounts, run] of [
+      [new Set(['other']), alert],
+      [new Set(['github-alerts']), asking],
+    ] as const) {
+      const { answers, rows } = await closedTwice(mounts, run);
+      expect(answers).toEqual({ ok: true, value: [false, false, false] });
+      expect(rows).toEqual([]);
+    }
   });
 });
