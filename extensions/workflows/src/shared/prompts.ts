@@ -168,6 +168,10 @@ function siblingLines(state: z.infer<typeof Planned>): string[] {
       ];
 }
 
+/** What a prompt that names other repositories says about reading them, so no agent looks for their files on the host, where a session may not read them. */
+const onlyThisRepository =
+  'Only this repository is checked out here. The other repositories cannot be read from this session, so do not look for their files on this machine.';
+
 /**
  * Lists the workspace's other projects for the plan, so a change that also needs code in another repository names it as a part.
  * @param state The triaged state.
@@ -179,6 +183,7 @@ function neighbourLines(state: z.infer<typeof Triaged>): string[] {
   return [
     `This workspace has other projects, each with its own repository:\n${neighbours.map((neighbour) => `- ${neighbour.project}: ${neighbour.repository}`).join('\n')}`,
     'When the change cannot work without code in one of them too, add "parts": [{"project": string, "paths": [paths in that repository], "summary": string}] with at most 3 of those projects, and keep "paths" and "summary" for this repository. Each part gets its own run and pull request on this card, linked to this one. Leave "parts" out when this repository is enough.',
+    `${onlyThisRepository} Plan from this repository and the card; the run of a part reads its own repository.`,
   ];
 }
 
@@ -334,6 +339,7 @@ function moveNote({ input, movable, project }: z.infer<typeof Seen>): string[] {
   const at = new Map(project.neighbours.map((entry) => [entry.project, entry.repository]));
   return [
     `This finding was written by a machine, and may belong to another project. When you checked that the code or image it names is not in this repository and belongs to one of these, decide "move" and add "project": its name. Never decide "nothing" or "person" only because it belongs to one of these:\n${movable.map((name) => `- ${name}: ${at.get(name) ?? 'repository not listed'}`).join('\n')}`,
+    `${onlyThisRepository} Decide from this repository, the names above and the finding.`,
   ];
 }
 
