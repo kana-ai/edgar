@@ -38,7 +38,7 @@ export const fakeHost: RuntimeHost = {
     ),
   guardCommand: (socket) => ['edgar', 'guard', '--socket', socket],
   binaryVersion: () => Promise.resolve(ok('0.0.0')),
-  proxyBaseUrl: (vendor) => `http://127.0.0.1:7001/${vendor}/v1`,
+  proxyBaseUrl: (provider) => `http://127.0.0.1:7001${provider.base}`,
 };
 
 /**

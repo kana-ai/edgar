@@ -165,6 +165,8 @@ The web app in [`apps/web`](apps/web) shows the same runs, their stages and what
 | `claude-code`                 | Claude Code as a runtime                                                     |
 | `claude-sdk`                  | The Claude Agent SDK as a runtime                                            |
 | `codex`                       | Codex as a runtime                                                           |
+| `anthropic`                   | The model provider the Claude runtimes call, brought along by them           |
+| `openai`                      | The model provider Codex calls, brought along by it                          |
 | `google-iap`                  | Sign-in through Google's Identity-Aware Proxy                                |
 | `edgar-self`                  | EDGAR's own failed runs, turned into incidents it can fix                    |
 
@@ -174,7 +176,7 @@ To write your own, read [Writing an extension](docs/guides/writing-an-extension.
 
 ## Status
 
-When a maintainer pushes a version tag, [CI](docs/operating/releasing.md) builds Linux tarballs with checksums and build provenance and publishes them as a [GitHub Release](https://github.com/kana-ai/edgar/releases). It also publishes the SDK and the extensions to npm as `@kana-ai/edgar-*`, except the runtimes `claude-code`, `claude-sdk` and `codex`, which build on the server.
+When a maintainer pushes a version tag, [CI](docs/operating/releasing.md) builds Linux tarballs with checksums and build provenance and publishes them as a [GitHub Release](https://github.com/kana-ai/edgar/releases). It also publishes the SDK and the extensions to npm as `@kana-ai/edgar-*`, except the runtimes `claude-code`, `claude-sdk` and `codex` and their model providers `anthropic` and `openai`, which build on the server.
 
 **Works today:** `edgar init` and `edgar doctor`; the server (`edgard`), with its API, its MCP endpoint and the engine, in one process or as separate `serve` and `work` processes; workflows that survive restarts, with retries, leases, waits and an outbox; the `card.to-pr` workflow on a worker that has the session settings; agent sessions in a sandbox, with a guard and a model proxy that counts spend; a command for nearly every API route; the web app; and every extension in the table above.
 

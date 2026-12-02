@@ -10,7 +10,7 @@ import {
   type Result,
 } from '@edgar/core';
 import type { AgentRequest } from '@edgar/engine';
-import { redactor, reviewerAsker, type Judge } from '@edgar/runtime';
+import { redactor, reviewerAsker, type Judge, type ModelProvider } from '@edgar/runtime';
 import { z } from 'zod';
 import { errors } from '../error';
 import type { ReviewerFactory } from './opening';
@@ -28,6 +28,12 @@ export const sandboxBrief = [
 /** The reviewer's model: small and quick, as it judges one tool call at a time. */
 export const judgeModel = 'claude-haiku-5-5';
 
+/**
+ * The model provider the judge calls, among the providers of the mounted runtimes.
+ * shortcut: the judge speaks one provider's API with a fixed model; give it a configured provider and model when a workspace mounts no Claude runtime.
+ */
+const judgeProvider = 'anthropic';
+
 /** The most one session's reviewer may spend. */
 const judgeCap = microUsd.parse(1_000_000);
 
@@ -37,8 +43,10 @@ const timeoutMilliseconds = 20_000;
 /** The longest verdict the judge may write. */
 const maximumTokens = 400;
 
-/** What the judge needs of the worker's proxy. */
-export type JudgeProxy = Pick<ModelProxy, 'register' | 'revoke' | 'baseUrl' | 'tokenOf'>;
+/** What the judge needs of the worker's proxy: its tokens, and the base URL of the provider it calls. */
+export type JudgeProxy = Pick<ModelProxy, 'register' | 'revoke' | 'baseUrl' | 'tokenOf'> & {
+  readonly providers: readonly Pick<ModelProvider, 'id' | 'base'>[];
+};
 
 /** Sends one model call; edgard passes `fetch`, tests a fake. */
 export type Send = (url: string, init: RequestInit) => Promise<Response>;
@@ -55,21 +63,21 @@ const Reply = z.object({
 
 /**
  * Sends one judgement to the model through the proxy and reads its text.
- * @param proxy The worker's proxy.
+ * @param url The proxy's base URL of the judge's provider.
  * @param send Sends the call.
  * @param token The judge's proxy token.
  * @param input The prompt and the signal.
  * @returns The judge's text, or why there is none.
  */
 async function ask(
-  proxy: JudgeProxy,
+  url: string,
   send: Send,
   token: string,
   input: { readonly prompt: string; readonly signal: AbortSignal },
 ): Promise<Result<string, string>> {
   const answered = await fromPromise(
     () =>
-      send(`${proxy.baseUrl('anthropic')}/v1/messages`, {
+      send(`${url}/v1/messages`, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
@@ -116,11 +124,15 @@ export function sessionJudge(proxy: JudgeProxy, request: AgentRequest, send: Sen
     }));
   return {
     judge: async (prompt, signal) => {
+      const provider = proxy.providers.find((entry) => entry.id === judgeProvider);
+      const failed = (reason: string) =>
+        err(problem(errors, 'error_session_judge_failed', { reason }));
+      if (provider === undefined) return failed(`no mounted runtime calls ${judgeProvider}`);
       const registered = await held();
       if (!registered.ok) return registered;
-      const answer = await ask(proxy, send, registered.value, { prompt, signal });
-      if (answer.ok) return answer;
-      return err(problem(errors, 'error_session_judge_failed', { reason: answer.error }));
+      const url = proxy.baseUrl(provider);
+      const answer = await ask(url, send, registered.value, { prompt, signal });
+      return answer.ok ? answer : failed(answer.error);
     },
     dispose: async () => {
       const registered = await token;

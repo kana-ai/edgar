@@ -308,3 +308,9 @@ conformance('claude-code', () => {
 test('tells the doctor the oldest version of its program it supports', () => {
   expect(claudeCodeAdapter.minimumVersion).toBe(minimumVersion);
 });
+
+describe('claudeCodeAdapter providers', () => {
+  test('calls models through the anthropic provider only', () => {
+    expect(claudeCodeAdapter.providers?.map((provider) => provider.id)).toEqual(['anthropic']);
+  });
+});

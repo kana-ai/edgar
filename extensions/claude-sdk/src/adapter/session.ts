@@ -13,6 +13,7 @@ import {
   type Problem,
   type Result,
 } from '@edgar/core';
+import { anthropic } from '@edgar/extension-anthropic';
 import { claudeCodeFailure, readClaudeMessage, shellToolOf } from '@edgar/extension-claude-code';
 import {
   claudeToolsFor,
@@ -225,6 +226,7 @@ export const claudeSdkAdapter: RuntimeAdapter = defineRuntime({
   name: 'claude-sdk',
   capabilities: claudeSdkCapabilities,
   binary,
+  providers: [anthropic],
   create: (host) =>
     ok(
       claudeSdkRuntime({

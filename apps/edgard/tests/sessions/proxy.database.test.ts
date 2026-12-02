@@ -1,4 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
+import { anthropic } from '@edgar/extension-anthropic';
+import { openai } from '@edgar/extension-openai';
 import { microUsd, ok, runId as runIdSchema, sessionId as sessionIdSchema } from '@edgar/core';
 import { freshDatabase } from '@edgar/database/harness';
 import { proxyHandler, sealingKey, type ProxyOptions } from '@edgar/runtime';
@@ -26,6 +28,7 @@ describe('startModelProxy with member credentials', () => {
         seen: new Set(),
       },
       environment: { CLAUDE_CODE_OAUTH_TOKENS: 'sentinel-token-1', ANTHROPIC_API_KEY: realKey },
+      providers: [anthropic, openai],
       spendOf: () => Promise.resolve(ok(0)),
       upstream: (_url, init) => {
         const headers = new Headers(init.headers);

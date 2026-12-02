@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { anthropic } from '@edgar/extension-anthropic';
+import { openai } from '@edgar/extension-openai';
 import {
   defineExtension,
   err,
@@ -10,13 +12,21 @@ import {
   type Problem,
   type Result,
 } from '@edgar/core';
-import { proxyHandler, type ProxyOptions, type Usage } from '@edgar/runtime';
+import {
+  defineRuntime,
+  proxyHandler,
+  type ModelProvider,
+  type ProxyOptions,
+  type RuntimeName,
+  type Usage,
+} from '@edgar/runtime';
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { errors } from '../../src/error';
 import {
   startModelProxy,
-  vendorEnvironment,
+  mountedProviders,
+  providerEnvironment,
   type ProxyDependencies,
 } from '../../src/sessions/proxy';
 
@@ -47,6 +57,7 @@ function started(overrides: Partial<ProxyDependencies> = {}): {
   const seen: Seen = { options: [], ports: [], recorded: [], lines: [], spend: ok(500) };
   const proxy = startModelProxy({
     environment: { ANTHROPIC_API_KEY: realKey },
+    providers: [anthropic, openai],
     spendOf: () => Promise.resolve(seen.spend),
     upstream: () => Promise.resolve(new Response(message, { status: 200 })),
     priced: (name) => name === model,
@@ -145,12 +156,12 @@ describe('startModelProxy', () => {
     ]);
   });
 
-  test('gives each vendor a loopback base URL that holds no token', async () => {
+  test('gives each provider a loopback base URL that holds no token', async () => {
     const { proxy, seen } = started();
     const token = await registered(proxy, seen);
-    expect(proxy.baseUrl('anthropic')).toBe('http://127.0.0.1:7001/anthropic');
-    expect(proxy.baseUrl('openai')).toBe('http://127.0.0.1:7001/openai/v1');
-    expect(proxy.baseUrl('anthropic') + proxy.baseUrl('openai')).not.toContain(token);
+    expect(proxy.baseUrl(anthropic)).toBe('http://127.0.0.1:7001/anthropic');
+    expect(proxy.baseUrl(openai)).toBe('http://127.0.0.1:7001/openai/v1');
+    expect(proxy.baseUrl(anthropic) + proxy.baseUrl(openai)).not.toContain(token);
   });
 
   test('issues a 256-bit token per session, found by session id until revoked', async () => {
@@ -290,11 +301,14 @@ const runtime = defineExtension({
   }),
 });
 
-describe('vendorEnvironment', () => {
-  test('reads a vendor key under the name a mount maps it to', () => {
+describe('providerEnvironment', () => {
+  test("reads a provider's key under the name a mount maps it to", () => {
     const mount = runtime({}, { id: 'claude', environment: { ANTHROPIC_API_KEY: 'TEAM_KEY' } });
     expect(
-      vendorEnvironment([mount], { TEAM_KEY: 'mapped', ANTHROPIC_API_KEY: 'plain' }),
+      providerEnvironment([mount], { TEAM_KEY: 'mapped', ANTHROPIC_API_KEY: 'plain' }, [
+        anthropic,
+        openai,
+      ]),
     ).toMatchObject({ ANTHROPIC_API_KEY: 'mapped' });
   });
 
@@ -303,14 +317,46 @@ describe('vendorEnvironment', () => {
       {},
       { id: 'claude', environment: { CLAUDE_CODE_OAUTH_TOKENS: 'TEAM_TOKENS' } },
     );
-    expect(vendorEnvironment([mount], { TEAM_TOKENS: 'mapped' })).toMatchObject({
+    expect(
+      providerEnvironment([mount], { TEAM_TOKENS: 'mapped' }, [anthropic, openai]),
+    ).toMatchObject({
       CLAUDE_CODE_OAUTH_TOKENS: 'mapped',
     });
   });
 
   test('reads a key no mount declares under its own name', () => {
-    expect(vendorEnvironment([], { OPENAI_API_KEY: 'plain' })).toMatchObject({
-      OPENAI_API_KEY: 'plain',
+    expect(providerEnvironment([], { OPENAI_API_KEY: 'plain' }, [anthropic, openai])).toMatchObject(
+      {
+        OPENAI_API_KEY: 'plain',
+      },
+    );
+  });
+});
+
+describe('mountedProviders', () => {
+  /**
+   * Defines a runtime that calls the given model providers.
+   * @param name The runtime's name.
+   * @param providers The providers it calls.
+   * @returns The runtime.
+   */
+  const calling = (name: RuntimeName, providers: readonly ModelProvider[]) =>
+    defineRuntime({
+      name,
+      capabilities: { resume: false, preToolHook: false, osSandboxOnly: false },
+      providers,
+      create: () => err(problem(errors, 'error_session_closed', { session: name })),
     });
+
+  test('lists the providers of the mounted runtimes once each, in mount order, and skips a mount without a runtime', () => {
+    const mounts = [
+      { runtime: calling('claude-code', [anthropic]) },
+      { runtime: undefined },
+      { runtime: calling('codex', [openai, anthropic]) },
+    ];
+    expect(mountedProviders(mounts).map((provider) => provider.id)).toEqual([
+      'anthropic',
+      'openai',
+    ]);
   });
 });

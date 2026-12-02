@@ -224,3 +224,9 @@ conformance('codex', () => {
 test('tells the doctor the oldest version of its program it supports', () => {
   expect(codexAdapter.minimumVersion).toBe(minimumVersion);
 });
+
+describe('codexAdapter providers', () => {
+  test('calls models through the openai provider only', () => {
+    expect(codexAdapter.providers?.map((provider) => provider.id)).toEqual(['openai']);
+  });
+});

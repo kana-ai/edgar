@@ -52,6 +52,8 @@
         "zod": "catalog:",
       },
       "devDependencies": {
+        "@edgar/extension-anthropic": "workspace:*",
+        "@edgar/extension-openai": "workspace:*",
         "@edgar/typescript-config": "workspace:*",
         "@types/bun": "catalog:",
       },
@@ -92,10 +94,22 @@
         "@types/bun": "catalog:",
       },
     },
+    "extensions/anthropic": {
+      "name": "@edgar/extension-anthropic",
+      "dependencies": {
+        "@edgar/runtime": "workspace:*",
+        "zod": "catalog:",
+      },
+      "devDependencies": {
+        "@edgar/typescript-config": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
     "extensions/claude-code": {
       "name": "@edgar/extension-claude-code",
       "dependencies": {
         "@edgar/core": "workspace:*",
+        "@edgar/extension-anthropic": "workspace:*",
         "@edgar/runtime": "workspace:*",
         "zod": "catalog:",
       },
@@ -109,6 +123,7 @@
       "dependencies": {
         "@anthropic-ai/claude-agent-sdk": "catalog:",
         "@edgar/core": "workspace:*",
+        "@edgar/extension-anthropic": "workspace:*",
         "@edgar/extension-claude-code": "workspace:*",
         "@edgar/runtime": "workspace:*",
         "zod": "catalog:",
@@ -122,6 +137,7 @@
       "name": "@edgar/extension-codex",
       "dependencies": {
         "@edgar/core": "workspace:*",
+        "@edgar/extension-openai": "workspace:*",
         "@edgar/runtime": "workspace:*",
         "zod": "catalog:",
       },
@@ -212,6 +228,17 @@
       "name": "@edgar/extension-linear",
       "dependencies": {
         "@edgar/core": "workspace:*",
+        "zod": "catalog:",
+      },
+      "devDependencies": {
+        "@edgar/typescript-config": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
+    "extensions/openai": {
+      "name": "@edgar/extension-openai",
+      "dependencies": {
+        "@edgar/runtime": "workspace:*",
         "zod": "catalog:",
       },
       "devDependencies": {
@@ -641,6 +668,8 @@
 
     "@edgar/extension-aikido": ["@edgar/extension-aikido@workspace:extensions/aikido"],
 
+    "@edgar/extension-anthropic": ["@edgar/extension-anthropic@workspace:extensions/anthropic"],
+
     "@edgar/extension-claude-code": ["@edgar/extension-claude-code@workspace:extensions/claude-code"],
 
     "@edgar/extension-claude-sdk": ["@edgar/extension-claude-sdk@workspace:extensions/claude-sdk"],
@@ -662,6 +691,8 @@
     "@edgar/extension-google-iap": ["@edgar/extension-google-iap@workspace:extensions/google-iap"],
 
     "@edgar/extension-linear": ["@edgar/extension-linear@workspace:extensions/linear"],
+
+    "@edgar/extension-openai": ["@edgar/extension-openai@workspace:extensions/openai"],
 
     "@edgar/extension-slack": ["@edgar/extension-slack@workspace:extensions/slack"],
 

@@ -20,6 +20,7 @@
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "catalog:",
     "@edgar/core": "workspace:*",
+    "@edgar/extension-anthropic": "workspace:*",
     "@edgar/extension-claude-code": "workspace:*",
     "@edgar/runtime": "workspace:*",
     "zod": "catalog:"

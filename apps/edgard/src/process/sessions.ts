@@ -55,7 +55,8 @@ import type { PortDependencies, RunAccess } from '../sessions/opening';
 import { createAgentPort } from '../sessions/port';
 import {
   startModelProxy,
-  vendorEnvironment,
+  mountedProviders,
+  providerEnvironment,
   type MemberKeys,
   type ModelProxy,
 } from '../sessions/proxy';
@@ -301,10 +302,12 @@ async function modelProxyOf(
   if (!models.ok) return models;
   const members = await memberKeysOf(context);
   if (!members.ok) return members;
+  const providers = mountedProviders(context.mounts);
   return ok(
     startModelProxy({
       ...(members.value === undefined ? {} : { members: members.value }),
-      environment: vendorEnvironment(context.mounts, context.environment),
+      environment: providerEnvironment(context.mounts, context.environment, providers),
+      providers,
       spendOf: spendOf(context.database),
       upstream: send,
       priced: (model) => models.value.has(model),
@@ -474,7 +477,8 @@ export async function startSessions(
     modeOf: modeOf(database, modes.value),
     logs: projectLogs(workspace.projects, context.logs),
   });
-  logger.log('info', 'sessions ready', { proxy: proxy.baseUrl('anthropic') });
+  const providers = proxy.providers.map((provider) => provider.id).join(', ');
+  logger.log('info', 'sessions ready', { providers });
   return ok({
     agents: port.port,
     registryProxyUrl,

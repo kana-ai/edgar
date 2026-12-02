@@ -338,3 +338,9 @@ conformance('claude-sdk', () => {
     killed: () => stopped.map((id) => sessionId.parse(id)),
   };
 });
+
+describe('claudeSdkAdapter providers', () => {
+  test('calls models through the anthropic provider only', () => {
+    expect(claudeSdkAdapter.providers?.map((provider) => provider.id)).toEqual(['anthropic']);
+  });
+});
