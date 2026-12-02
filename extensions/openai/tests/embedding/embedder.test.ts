@@ -134,6 +134,25 @@ describe('embedder', () => {
     ]);
   });
 
+  test('tells how many tokens were counted, and nothing when the answer has no readable count', async () => {
+    const data = [{ embedding: vector }];
+    const counted = await embedder(
+      key,
+      answering(200, { data, usage: { prompt_tokens: 3, total_tokens: 3 } }).send,
+    ).embed('hello', signal);
+    expect(counted).toEqual({
+      ok: true,
+      value: { model: 'text-embedding-3-large@1024', vector, tokens: 3 },
+    });
+    for (const usage of [undefined, { total_tokens: 'three' }]) {
+      const result = await embedder(key, answering(200, { data, usage }).send).embed(
+        'hello',
+        signal,
+      );
+      expect(result).toEqual({ ok: true, value: { model: 'text-embedding-3-large@1024', vector } });
+    }
+  });
+
   test.each(failures)('maps status $status to $code', async ({ status, body, code, retry }) => {
     const result = await embedder(key, answering(status, body).send).embed('hello', signal);
     expect(result).toMatchObject({ ok: false, error: { code, retry, provider: 'openai' } });

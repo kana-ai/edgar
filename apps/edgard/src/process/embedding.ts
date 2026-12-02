@@ -43,11 +43,11 @@ export function embeddingLoop(
   const pass = async () => {
     const tally = await embedMissing(database, embedder, signal);
     if (!tally.ok) return tally;
-    const { checked, failure } = tally.value;
+    const { failure, ...counts } = tally.value;
     if (failure !== undefined && failure.code !== told)
       logger.log('warn', 'memory not embedded', { code: failure.code, reason: failure.message });
     told = failure?.code;
-    return ok({ checked });
+    return ok(counts);
   };
   return watchLoop('embedding', pass, signal, logger);
 }

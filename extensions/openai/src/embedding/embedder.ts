@@ -26,6 +26,7 @@ const maximumBytes = 8_191;
 
 const answer = z.object({
   data: z.tuple([z.object({ embedding: z.array(z.number()).length(dimensions) })]),
+  usage: z.object({ total_tokens: z.int().nonnegative() }).optional().catch(undefined),
 });
 
 /**
@@ -71,7 +72,9 @@ async function embedWith(
     return err(statusFailure(sent.value.status, body.ok ? body.value : undefined));
   const parsed = answer.safeParse(body.ok ? body.value : undefined);
   if (!parsed.success) return err(mapped(badAnswer, undefined, { status: sent.value.status }));
-  return ok({ model: storedModel, vector: parsed.data.data[0].embedding });
+  const { data, usage } = parsed.data;
+  const tokens = usage === undefined ? {} : { tokens: usage.total_tokens };
+  return ok({ model: storedModel, vector: data[0].embedding, ...tokens });
 }
 
 /**

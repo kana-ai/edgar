@@ -12,7 +12,7 @@ afterAll(fresh.drop);
 
 const embedder: Embedder = {
   model: 'fake-model',
-  embed: () => Promise.resolve(ok({ model: 'fake-model', vector: [0, 1] })),
+  embed: () => Promise.resolve(ok({ model: 'fake-model', vector: [0, 1], tokens: 7 })),
 };
 
 const down: Embedder = {
@@ -72,13 +72,13 @@ beforeEach(async () => {
 
 describe('embedMissing', () => {
   test('embeds each accepted memory once, and the old ones again when the model changes', async () => {
-    expect(await embedMissing(database, embedder, signal)).toEqual(ok({ checked: 2 }));
-    expect(await embedMissing(database, embedder, signal)).toEqual(ok({ checked: 0 }));
+    expect(await embedMissing(database, embedder, signal)).toEqual(ok({ checked: 2, tokens: 14 }));
+    expect(await embedMissing(database, embedder, signal)).toEqual(ok({ checked: 0, tokens: 0 }));
     const other: Embedder = {
       model: 'other-model',
       embed: () => Promise.resolve(ok({ model: 'other-model', vector: [1, 2, 3] })),
     };
-    expect(await embedMissing(database, other, signal)).toEqual(ok({ checked: 2 }));
+    expect(await embedMissing(database, other, signal)).toEqual(ok({ checked: 2, tokens: 0 }));
     const models = await database.selectFrom('memories').select('embedding_model').execute();
     expect(models.map((memory) => memory.embedding_model)).toEqual(['other-model', 'other-model']);
   });
@@ -87,9 +87,9 @@ describe('embedMissing', () => {
     const pass = await embedMissing(database, down, signal);
     expect(pass).toMatchObject({
       ok: true,
-      value: { checked: 0, failure: { code: 'error_embedding_unavailable' } },
+      value: { checked: 0, tokens: 0, failure: { code: 'error_embedding_unavailable' } },
     });
-    expect(await embedMissing(database, embedder, signal)).toEqual(ok({ checked: 2 }));
+    expect(await embedMissing(database, embedder, signal)).toEqual(ok({ checked: 2, tokens: 14 }));
   });
 
   test('embeds no proposed memory, and the title with the body of each other one', async () => {
@@ -102,17 +102,19 @@ describe('embedMissing', () => {
         return Promise.resolve(ok({ model: 'noting-model', vector: [1] }));
       },
     };
-    expect(await embedMissing(database, noting, signal)).toEqual(ok({ checked: 0 }));
+    expect(await embedMissing(database, noting, signal)).toEqual(ok({ checked: 0, tokens: 0 }));
     await database
       .updateTable('memories')
       .set({ status: 'active' })
       .where('title', '=', 'Shipping')
       .execute();
-    expect(await embedMissing(database, noting, signal)).toEqual(ok({ checked: 1 }));
+    expect(await embedMissing(database, noting, signal)).toEqual(ok({ checked: 1, tokens: 0 }));
     expect(seen).toEqual(['Shipping\n\nA release waits for a green build']);
   });
 
   test('stops once the worker stops', async () => {
-    expect(await embedMissing(database, embedder, AbortSignal.abort())).toEqual(ok({ checked: 0 }));
+    expect(await embedMissing(database, embedder, AbortSignal.abort())).toEqual(
+      ok({ checked: 0, tokens: 0 }),
+    );
   });
 });
