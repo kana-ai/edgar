@@ -87,6 +87,7 @@ async function page(
 
 /**
  * Reads back the latest messages for a post Edgar's own bot made under this operation, a bounded number of pages; a health notice, which Slack never posts, is found at once under its operation id.
+ * shortcut: a notice posted to one person is absent, so one whose answer was lost is sent again; open their conversation and read it back once a duplicate is reported.
  * @param context The token, the fetcher and the channels.
  * @param people The mount's accounts, for Edgar's own identity.
  * @param delivery The notice and its operation id.
@@ -100,8 +101,10 @@ export async function find(
   signal: AbortSignal,
 ): Promise<Result<{ readonly thread: string } | 'absent', ProviderError>> {
   if (delivery.notice.kind === 'health') return ok({ thread: delivery.operationId });
-  const place = placeOf(delivery.notice, context.options, 'conversations.history');
+  const person = delivery.to?.chatUser;
+  const place = placeOf(delivery.notice, context.options, 'conversations.history', person);
   if (!place.ok) return place;
+  if (person !== undefined && place.value.channel === person) return ok('absent');
   const self = await people.own(signal);
   if (!self.ok) return self;
   const hit = await seek(context, self.value, place.value, delivery.operationId, signal);

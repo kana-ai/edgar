@@ -15,6 +15,7 @@ import { direct } from './direct';
 import { find } from './find';
 import { accounts, lookup } from './people';
 import { post, type SlackContext } from './post';
+import { holds } from './thread';
 
 /** What the notifier needs beyond posting: the mount's state, where it remembers open asks. */
 export interface NotifierContext extends SlackContext {
@@ -87,6 +88,7 @@ export function slackNotifier(context: NotifierContext): Notifier {
       service: 'Slack',
       send: (delivery, to, signal) => direct(context, people, delivery, to, signal),
       lookup: (email, signal) => lookup(context, email, signal),
+      holds,
     },
     post: async (delivery, signal) => {
       const posted = await post(context, people, delivery, signal);

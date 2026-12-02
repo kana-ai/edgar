@@ -5,6 +5,9 @@ import { errors } from '../error';
 /** A Slack channel id: a public (C) or private (G) channel. */
 export const channelPattern = /^[CG][A-Z0-9]{8,12}$/;
 
+/** A Slack conversation a message was posted in: a channel (C, G) or a direct message (D). */
+export const conversationPattern = /^[CDG][A-Z0-9]{8,12}$/;
+
 const threadPattern = /^([CDG][A-Z0-9]{8,12}):([0-9]{10}\.[0-9]{6})$/;
 
 /** The channels a mount posts in: announcements to requests, questions to questions. */
@@ -54,16 +57,27 @@ export function partsOf(thread: string): Place | undefined {
 }
 
 /**
- * Finds where a notice goes: the mount's channel for its kind, or the thread an update names, checked strictly.
+ * Says whether a thread is in a direct message with one person.
+ * @param thread The thread, as channel:timestamp.
+ * @returns True for a direct message.
+ */
+export function holds(thread: string): boolean {
+  return partsOf(thread)?.channel.startsWith('D') === true;
+}
+
+/**
+ * Finds where a notice goes: the thread an update names, checked strictly, else the person it is for, else the mount's channel for its kind.
  * @param notice The notice.
  * @param channels The mount's channels.
  * @param operation The Slack method that needs it, for the failure.
+ * @param person The Slack user id of the person it is for, if any.
  * @returns The place, or why nothing can be sent.
  */
 export function placeOf(
   notice: SlackNotice,
   channels: Channels,
   operation: string,
+  person?: string,
 ): Result<Place, ProviderError> {
   const thread =
     notice.kind === 'question_update' || notice.kind === 'ask' ? notice.thread : undefined;
@@ -75,6 +89,7 @@ export function placeOf(
     });
     return err(notSent(found, { operation, target: undefined, read: false }));
   }
+  if (person !== undefined) return ok({ channel: person, parent: undefined });
   const option = optionOf[notice.kind];
   const channel = channels[option];
   if (channel !== undefined) return ok({ channel, parent: undefined });

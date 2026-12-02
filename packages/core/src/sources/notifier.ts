@@ -188,10 +188,11 @@ export const notifyDefaults = {
   dailySummary: { chat: false, email: false },
 } as const satisfies NotifyChoices;
 
-/** One notice to deliver once, under the operation id derived from its outbox row. */
+/** One notice to deliver once, under the operation id derived from its outbox row; `to` is the one person it goes to instead of a channel, given only to a notifier whose personal sender has `holds`. */
 export interface NoticeDelivery {
   readonly operationId: string;
   readonly notice: Notice;
+  readonly to?: NoticeRecipient;
 }
 
 /** Where one person hears a notice: the chat account they linked, if any, and the address they signed in with. */
@@ -206,7 +207,7 @@ export interface PersonalAccount {
   readonly handle: string;
 }
 
-/** Sends a notice to one person on the channel it serves, under the service name people know it by (such as the chat product's name); `find` says whether a send whose answer was lost went out, when the channel can tell; `lookup` finds a person's account on the channel by their sign-in address, when the channel can. */
+/** Sends a notice to one person on the channel it serves, under the service name people know it by (such as the chat product's name); `find` says whether a send whose answer was lost went out, when the channel can tell; `lookup` finds a person's account on the channel by their sign-in address, when the channel can; `holds` says whether a thread is a conversation with one person, on a notifier that can post a notice to one person and follow it in that thread. */
 export interface PersonalSender {
   readonly channel: NotifyChannel;
   readonly service: string;
@@ -223,6 +224,7 @@ export interface PersonalSender {
     email: string,
     signal: AbortSignal,
   ) => Promise<Result<PersonalAccount | undefined, ProviderError>>;
+  readonly holds?: (thread: string) => boolean;
 }
 
 /** Posts notices where people read them, and reads back a post whose answer was lost; the thread a post returns is where its updates go; `personal` sends a notice to one person, on a notifier that can. */

@@ -59,6 +59,14 @@ Mention EDGAR in a channel it is in, or send it a direct message, with a questio
 
 A person who links their Slack account in Settings › Notifications, or with `edgar account notifications chat link`, gets their own notices as direct messages from the EDGAR app. That includes notices about EDGAR's own health, such as a daily summary, which are never posted in a channel. EDGAR finds their account with `users.lookupByEmail` on the address they signed in with. It sends them one direct message to confirm the link, and keeps only the account's user id and handle, once Slack took that message.
 
+A question, a card only a person can resolve, and how a run ended go to the person who started the run, as a direct message instead of a post in the `questions` channel. Its buttons and updates are in that message's thread, and a reply typed in the thread is heard as the answer. The `questions` channel gets them instead when:
+
+- nobody asked for the run, such as a card a scanner filed;
+- the person linked no Slack account, left, or turned that notice off in Settings › Notifications;
+- Slack refuses the direct message for good.
+
+A direct message whose answer from Slack was lost is sent again on the retry.
+
 ## Before you start
 
 - A Slack workspace where you may install apps.
@@ -106,7 +114,7 @@ Every mount with a notifier posts every notice. Only the first one, in mount ord
 | `reminderHours` | integer         | `8`     | 1 to 168               | Hours an open question waits before a reminder.           |
 
 - A channel id starts with `C` or `G`. A notice for a channel you left unset fails with `error_slack_channel_unset`.
-- The `questions` channel gets questions, approvals, cards only a person can resolve, and the messages about runs that ended without a thread.
+- The `questions` channel gets questions, approvals, cards only a person can resolve, and the messages about runs that ended without a thread. Those of a run someone asked for go to that person instead, as in [Direct messages for one person](#direct-messages-for-one-person).
 - Everyone whose email domain is not in `domains` is outside the team. With none, everyone is outside.
 
 ## Environment variables
