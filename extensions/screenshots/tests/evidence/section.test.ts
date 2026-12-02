@@ -64,6 +64,11 @@ describe('shown', () => {
     expect(section).toContain('`/d` had no picture before\n\n![After: /d](evidence:after-1.png)');
   });
 
+  test('says when a page asks for a sign-in', () => {
+    const pages = [page('/', { outcome: 'unseen', withheld: 'login', status: 200 })];
+    expect(shown(pages, false).section).toContain('`/` has no picture: it asks for a sign-in.');
+  });
+
   test('says no page looks different when none does', () => {
     const { section, files } = shown([page('/', { outcome: 'same' })], false);
     expect(section).toBe('### Screenshots\n\nThe page looked at looks the same as before.');

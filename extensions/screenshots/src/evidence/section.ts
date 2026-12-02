@@ -42,6 +42,8 @@ function why(reason: Reason | null, status: number): string {
   switch (reason) {
     case 'status':
       return `it answered ${status}`;
+    case 'login':
+      return 'it asks for a sign-in';
     case 'blank':
       return 'it shows nothing';
     case 'template':

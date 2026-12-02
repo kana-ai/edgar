@@ -8,7 +8,7 @@ import {
 } from '@edgar/core';
 import { z } from 'zod';
 import { redactor } from '@edgar/runtime';
-import type { Found, Look, Seen } from '../program/shapes';
+import type { Built, Found, Look, Seen } from '../program/shapes';
 import type { Looked, Viewed } from './compare';
 
 /** The first bytes of every PNG picture. */
@@ -34,6 +34,31 @@ const FoundAnswer: z.ZodType<Found> = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('none') }),
 ]);
 
+/** The programs a package is built with. */
+const Manager = z.enum(['npm', 'pnpm', 'yarn', 'bun']);
+
+/** What a build made, as it must be written. */
+const BuiltAnswer: z.ZodType<Built> = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('files'),
+    root: Inside,
+    entries: z.array(Inside).min(1).max(40),
+    single: z.boolean(),
+  }),
+  z.strictObject({
+    kind: z.literal('server'),
+    folder: Inside,
+    program: Manager,
+    script: z.enum(['start', 'preview', 'dev']),
+  }),
+  z.strictObject({
+    kind: z.literal('failed'),
+    step: z.enum(['program', 'registry', 'install', 'build', 'page']),
+    program: Manager,
+  }),
+  z.strictObject({ kind: z.literal('gone') }),
+]);
+
 /** One page, as the program must write it. */
 const SeenAnswer: z.ZodType<Seen> = z.strictObject({
   path: z.string().regex(/^\/[\x21-\x7e]{0,2000}$/),
@@ -42,7 +67,7 @@ const SeenAnswer: z.ZodType<Seen> = z.strictObject({
     .string()
     .regex(/^page-\d{1,3}\.png$/)
     .nullable(),
-  withheld: z.enum(['status', 'blank', 'template', 'late', 'failed', 'large']).nullable(),
+  withheld: z.enum(['status', 'login', 'blank', 'template', 'late', 'failed', 'large']).nullable(),
   lost: z.array(z.string().max(100)).max(5),
   errors: z.int().min(0),
 });
@@ -52,6 +77,7 @@ const LookAnswer: z.ZodType<Look> = z.strictObject({
   pages: z.array(SeenAnswer).max(40),
   texts: z.record(z.string(), z.string()),
   full: z.boolean(),
+  served: z.boolean(),
 });
 
 /** Redacts the key shapes EDGAR knows. */
@@ -92,6 +118,15 @@ export function foundOf(answer: SandboxAnswer): Result<Found | undefined, string
 }
 
 /**
+ * Reads what a build made.
+ * @param answer The program's answer.
+ * @returns What it made, undefined when it left nothing, or why it is not the program's.
+ */
+export function builtOf(answer: SandboxAnswer): Result<Built | undefined, string> {
+  return jsonOf(BuiltAnswer, answer, 'built.json');
+}
+
+/**
  * Reads what one look saw, with the pictures it may show: each must be a PNG the program named, and a page whose text holds what looks like a credential has none. A look that was stopped left pages out.
  * @param answer The program's answer.
  * @returns The look, undefined when it left nothing, or why it is not the program's.
@@ -99,7 +134,7 @@ export function foundOf(answer: SandboxAnswer): Result<Found | undefined, string
 export function lookOf(answer: SandboxAnswer): Result<Looked | undefined, string> {
   const read = jsonOf(LookAnswer, answer, 'look.json');
   if (!read.ok || read.value === undefined) return read.ok ? ok(undefined) : read;
-  const { pages, texts, full } = read.value;
+  const { pages, texts, full, served } = read.value;
   const pictures = new Map<string, Uint8Array>();
   const viewed: Viewed[] = [];
   for (const { picture, ...page } of pages) {
@@ -118,5 +153,5 @@ export function lookOf(answer: SandboxAnswer): Result<Looked | undefined, string
     }
   }
   const stopped = answer.timedOut || answer.exitCode === null;
-  return ok({ pages: viewed, pictures, full: full || stopped });
+  return ok({ pages: viewed, pictures, full: full || stopped, served });
 }

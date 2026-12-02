@@ -32,7 +32,7 @@ export const rest = `(async () => {
   return { done: true };
 })()`;
 
-/** Reads what a person would: the text and what fields hold, whether the page shows nothing, and the pages of this site it links to. */
+/** Reads what a person would: the text and what fields hold, whether the page shows nothing, and the pages of this site it links to, where it ended up and whether it asks for a password. */
 export const read = `(() => {
   const fields = [...document.querySelectorAll('input, textarea')].map((field) => field.value);
   const words = (document.body?.innerText ?? '').trim();
@@ -40,5 +40,6 @@ export const read = `(() => {
   const drawn = 'img, svg, canvas, video, input, button, select, textarea, iframe, object';
   const links = [...document.querySelectorAll('a[href]')].flatMap((link) =>
     URL.canParse(link.href) && new URL(link.href).origin === location.origin ? [new URL(link.href).pathname] : []);
-  return { text, blank: words === '' && document.querySelector(drawn) === null, links };
+  const asks = document.querySelector('input[type=password]') !== null;
+  return { text, path: location.pathname, asks, blank: words === '' && document.querySelector(drawn) === null, links };
 })()`;

@@ -9,6 +9,9 @@ import {
   type Sandbox,
 } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { errors } from '../../src/error';
 import { screenshots } from '../../src/evidence/provider';
 
@@ -58,7 +61,7 @@ function look(
     typeof given === 'string' ? [] : [[`page-${index + 1}.png`, given] as const],
   );
   return left({
-    'look.json': { pages: seen, texts: {}, full: false, ...more },
+    'look.json': { pages: seen, texts: {}, full: false, served: true, ...more },
     ...Object.fromEntries(pictures),
   });
 }
@@ -67,13 +70,13 @@ function look(
  * Asks the provider about a change, with a sandbox that gives the answers in order.
  * @param answers The answers.
  * @param changedPaths The changed paths.
- * @param signal Stops it.
+ * @param checkout The run's checkout.
  * @returns What it gave, the programs it ran and the lines it logged.
  */
 async function ask(
   answers: readonly (Given | 'refused')[],
   changedPaths: readonly string[] = ['web/a.html'],
-  signal: AbortSignal = new AbortController().signal,
+  checkout = '/nowhere',
 ) {
   const ran: SandboxProgram[] = [];
   const lines: unknown[] = [];
@@ -99,13 +102,32 @@ async function ask(
   const given = await provider.collect({
     runId: runId.parse('01900000-0000-7000-8000-000000000001'),
     repository: 'octo/example',
-    checkout: '/slot',
+    checkout,
     changedPaths,
     variables: {},
     sandbox,
-    signal,
+    signal: new AbortController().signal,
   });
   return { given, ran, lines };
+}
+
+/**
+ * Builds what a build leaves.
+ * @param value What it made.
+ * @param more What differs from a build that ended well.
+ * @returns The answer.
+ */
+function made(value: unknown, more: Given = {}): Given {
+  return { ...left({ 'built.json': value }), ...more };
+}
+
+/**
+ * Reads the plan a program was given.
+ * @param program The program.
+ * @returns The plan.
+ */
+function planIn(program: SandboxProgram | undefined): unknown {
+  return JSON.parse(program?.files.find((file) => file.name === 'plan.json')?.contents ?? '');
 }
 
 describe('screenshots', () => {
@@ -113,6 +135,19 @@ describe('screenshots', () => {
     const { given, ran } = await ask([], ['src/a.go', 'README.md']);
     expect(given).toEqual(ok({ section: '', files: [] }));
     expect(ran).toEqual([]);
+  });
+
+  test('runs for a changed script only where the files of a page are beside it', async () => {
+    const checkout = await mkdtemp(join(tmpdir(), 'screenshots-checkout-'));
+    await mkdir(join(checkout, 'src'));
+    await mkdir(join(checkout, 'server'));
+    await writeFile(join(checkout, 'src/app.component.html'), 'x');
+    await writeFile(join(checkout, 'server/main.ts'), 'x');
+    const none = [left({ 'found.json': { kind: 'none' } })];
+    const beside = await ask(none, ['src/app.component.ts', 'server/main.ts'], checkout);
+    expect(planIn(beside.ran[0])).toEqual({ task: 'find', changed: ['src/app.component.ts'] });
+    expect((await ask(none, ['server/main.ts', 'gone/a.ts'], checkout)).ran).toEqual([]);
+    await rm(checkout, { recursive: true });
   });
 
   test('finds the pages, then looks at the base, the change and the base again, with no network', async () => {
@@ -152,12 +187,10 @@ describe('screenshots', () => {
     expect(named('main.ts')).toContain('plan.json');
     expect(named('package.json')).toBe('{"type":"module"}');
     expect(JSON.parse(named('plan.json') ?? '')).toEqual({ task: 'find', changed: ['web/a.html'] });
-    const plan = first?.files.find((file) => file.name === 'plan.json')?.contents ?? '';
-    expect(JSON.parse(plan)).toEqual({
+    expect(planIn(first)).toEqual({
       task: 'look',
       browser: '/usr/bin/browser',
-      root: 'web',
-      entries: ['index.html', 'a.html'],
+      source: { kind: 'files', root: 'web', entries: ['index.html', 'a.html'], single: false },
     });
   });
 
@@ -171,11 +204,95 @@ describe('screenshots', () => {
     expect(given.ok ? given.value.section : '').toContain('looks the same as before');
   });
 
-  test('says why when the pages must be built first, and nothing when there are none', async () => {
-    const build = await ask([left({ 'found.json': { kind: 'build', folder: 'app' } })]);
-    expect(build.given.ok ? build.given.value.section : '').toContain('`app` builds its pages');
+  test('says nothing when there are no pages', async () => {
     const none = await ask([left({ 'found.json': { kind: 'none' } })]);
     expect(none.given).toEqual(ok({ section: '', files: [] }));
+  });
+
+  test('builds both copies over the registries, then looks at what each made with no network', async () => {
+    const dist = { kind: 'files', root: 'app/dist', entries: ['index.html'], single: true };
+    const server = { kind: 'server', folder: 'app', program: 'npm', script: 'start' };
+    const looks = [look({ '/': png }), look({ '/': other }), look({ '/': png })];
+    const { given, ran } = await ask([
+      left({ 'found.json': { kind: 'build', folder: 'app' } }),
+      made(dist),
+      made(server),
+      ...looks,
+    ]);
+    expect(ran.map((program) => [program.name, program.copy, program.network])).toEqual([
+      ['find', 'change', 'none'],
+      ['build', 'base', 'registries'],
+      ['build', 'change', 'registries'],
+      ['look', 'base', 'none'],
+      ['look', 'change', 'none'],
+      ['look', 'base', 'none'],
+    ]);
+    expect(planIn(ran[1])).toEqual({ task: 'build', folder: 'app' });
+    expect(planIn(ran[3])).toEqual({ task: 'look', browser: '/usr/bin/browser', source: dist });
+    expect(planIn(ran[4])).toMatchObject({ source: server });
+    expect(ran.reduce((sum, program) => sum + program.timeoutSeconds, 0)).toBeLessThan(20 * 60);
+    expect(given.ok ? given.value.section : '').toContain('1 of 1 page looks different.');
+  });
+
+  test('shows every page as new where the base has no such package', async () => {
+    const { given, ran } = await ask([
+      left({ 'found.json': { kind: 'build', folder: 'app' } }),
+      made({ kind: 'gone' }),
+      made({ kind: 'server', folder: 'app', program: 'npm', script: 'start' }),
+      look({ '/': png }),
+    ]);
+    expect(ran).toHaveLength(4);
+    expect(given.ok ? given.value.section : '').toContain('`/` is new');
+  });
+
+  test('says in which copy which step failed, and looks at nothing', async () => {
+    const found = left({ 'found.json': { kind: 'build', folder: 'app' } });
+    const fine = made({ kind: 'files', root: 'd', entries: ['index.html'], single: true });
+    for (const [step, words] of [
+      ['program', 'it is built with `pnpm`, which this host does not have'],
+      ['registry', 'its packages come from a private registry'],
+      ['install', 'its packages could not be installed'],
+      ['build', 'its build failed'],
+      ['page', 'nothing in it makes or serves a page'],
+    ] as const) {
+      const failed = made({ kind: 'failed', step, program: 'pnpm' }, { exitCode: 1 });
+      const base = await ask([found, failed]);
+      expect(base.ran).toHaveLength(2);
+      expect(base.given.ok ? base.given.value.section : '').toBe(
+        `### Screenshots\n\nThere is no picture of \`app\`: on the base commit, ${words}.`,
+      );
+      const change = await ask([found, fine, failed]);
+      expect(change.given.ok ? change.given.value.section : '').toContain(
+        `with this change, ${words}`,
+      );
+    }
+    const late = made({ kind: 'failed', step: 'install', program: 'npm' }, { timedOut: true });
+    const slow = await ask([found, { ...late, exitCode: null }]);
+    expect(slow.given.ok ? slow.given.value.section : '').toContain(
+      'its packages could not be installed in time',
+    );
+  });
+
+  test('names the top of the repository in words', async () => {
+    const found = left({ 'found.json': { kind: 'build', folder: '.' } });
+    const { given } = await ask([found, made({ kind: 'failed', step: 'build', program: 'npm' })]);
+    expect(given.ok ? given.value.section : '').toContain(
+      'There is no picture of the repository: on the base commit',
+    );
+  });
+
+  test('says when the project’s own server was not ready', async () => {
+    const server = made({ kind: 'server', folder: 'app', program: 'yarn', script: 'dev' });
+    const { given, ran } = await ask([
+      left({ 'found.json': { kind: 'build', folder: 'app' } }),
+      server,
+      server,
+      look({}, { served: false }),
+    ]);
+    expect(ran).toHaveLength(4);
+    expect(given.ok ? given.value.section : '').toContain(
+      'on the base commit, its server ended or was not ready within a minute',
+    );
   });
 
   test('shows what it has when the second look at the base fails or is stopped', async () => {
@@ -221,12 +338,32 @@ describe('screenshots', () => {
     expect(JSON.stringify(lines)).toContain('crashed');
   });
 
+  test('says which copy’s server was not ready', async () => {
+    const server = made({ kind: 'server', folder: 'app', program: 'npm', script: 'start' });
+    const found = left({ 'found.json': { kind: 'build', folder: 'app' } });
+    const dead = look({}, { served: false });
+    const { given } = await ask([found, server, server, look({ '/': png }), dead]);
+    expect(given.ok ? given.value.section : '').toContain('with this change, its server ended');
+  });
+
+  test('shows the pages whose own file changed first', async () => {
+    const root = { kind: 'site', root: 'web', entries: ['index.html', 'z.html'] };
+    const before = look({ '/': png, '/z.html': png });
+    const after = look({ '/': other, '/z.html': other });
+    const answers = [left({ 'found.json': root }), before, after, before];
+    const { given } = await ask(answers, ['web/z.html']);
+    const section = given.ok ? given.value.section : '';
+    expect(section.indexOf('`/z.html` changed')).toBeGreaterThan(0);
+    expect(section.indexOf('`/z.html` changed')).toBeLessThan(section.indexOf('`/` changed'));
+  });
+
   test('refuses an answer that is not the program’s', async () => {
     for (const answer of [
       left({ 'found.json': { kind: 'site', root: '../x', entries: ['a.html'] } }),
       left({ 'found.json': { kind: 'site', root: '/etc', entries: ['a.html'] } }),
       left({ 'found.json': { kind: 'site', root: 'web', entries: ['../a.html'] } }),
       left({ 'found.json': { kind: 'other' } }),
+      left({ 'found.json': { kind: 'build', folder: '../app' } }),
       left({ 'found.json': new Uint8Array([123]) }),
     ])
       expect((await ask([answer])).given).toMatchObject({
@@ -251,6 +388,18 @@ describe('screenshots', () => {
         ok: false,
         error: { code: 'error_screenshots_answer_invalid' },
       });
+  });
+
+  test('refuses a build answer that is not the program’s', async () => {
+    for (const value of [
+      { kind: 'files', root: '/etc', entries: ['index.html'], single: true },
+      { kind: 'server', folder: 'app', program: 'rm', script: 'start' },
+      { kind: 'server', folder: 'app', program: 'npm', script: 'x; y' },
+      { kind: 'failed', step: 'other', program: 'npm' },
+    ])
+      expect(
+        (await ask([left({ 'found.json': { kind: 'build', folder: 'app' } }), made(value)])).given,
+      ).toMatchObject({ ok: false, error: { code: 'error_screenshots_answer_invalid' } });
   });
 
   test('withholds a page whose text holds what looks like a credential', async () => {

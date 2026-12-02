@@ -175,13 +175,15 @@ async function pictureOf(page: Page): Promise<Answer> {
 
 /**
  * Says why a page that answered has no picture.
+ * @param path The path that was asked for.
  * @param status The status it answered.
  * @param facts What its script read.
  * @param text Its text.
  * @returns The reason, or null when it may be shown.
  */
-function reasonOf(status: number, facts: Fields, text: string): Withheld | null {
+function reasonOf(path: string, status: number, facts: Fields, text: string): Withheld | null {
   if (status !== 200) return 'status';
+  if (facts['asks'] === true && facts['path'] !== path) return 'login';
   if (facts['blank'] === true) return 'blank';
   if (Buffer.byteLength(text) > limits.text) return 'large';
   return unfilled.test(text) ? 'template' : null;
@@ -232,16 +234,17 @@ async function quiet(heard: Heard, waits: Waits): Promise<void> {
 /**
  * Looks at an open page: what it answered and reads, and its picture when it may be shown.
  * @param page The browser's page.
+ * @param path The path that was asked for.
  * @param frame The page's own frame.
  * @param heard What the page does.
  * @returns What was seen, or why the browser could not draw it.
  */
-async function drawnPage(page: Page, frame: unknown, heard: Heard): Promise<Drawn> {
+async function drawnPage(page: Page, path: string, frame: unknown, heard: Heard): Promise<Drawn> {
   const got = await run(page, read);
   if (!got.ok) return got;
   const text = String(got.value['text']);
   const status = heard.documents.get(frame) ?? 0;
-  const withheld = reasonOf(status, got.value, text);
+  const withheld = reasonOf(path, status, got.value, text);
   const seen = {
     status,
     lost: [...heard.lost],
@@ -280,7 +283,7 @@ export async function glanced(
   const late = sleep(waits.page).then(() => undefined);
   const work = async (): Promise<Drawn> => {
     const gone = await opened(page, `${address}${path}`, waits, heard);
-    return gone.ok ? drawnPage(page, gone.value['frameId'], heard) : gone;
+    return gone.ok ? drawnPage(page, path, gone.value['frameId'], heard) : gone;
   };
   const drawn = await Promise.race([work(), late]);
   if (drawn?.ok === true) return drawn.glance;

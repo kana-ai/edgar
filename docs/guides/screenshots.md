@@ -5,7 +5,7 @@ The `screenshots` extension shows what a change does to the pages it reaches: pi
 ## What it does
 
 - It looks at the files a change touched. A change that cannot draw a page runs nothing and says nothing.
-- It finds the pages by itself, in any project whose pages are plain files: HTML, CSS, scripts, images and fonts. No project lists its pages.
+- It finds the pages by itself, in a project of plain files and in one that builds its pages with any framework. No project lists its pages.
 - It opens each page in a browser, on a clean copy of the base commit and on one with the change, and follows the links of the site.
 - A page that looks different is shown before and after. A new page is shown as new, and one that is gone as it was.
 - A page that lost its picture, because it now answers an error, shows nothing or is not ready in time, is named with the reason.
@@ -16,7 +16,18 @@ The pictures show how the pages looked. They do not prove that the change is cor
 
 It serves the topmost folder over a changed file that holds an `index.html`, and starts from that page and from the changed pages. A change to a page or a stylesheet with no `index.html` over it starts from every page of the repository, nearest the top first. A script, an image or a font counts only below a folder with an `index.html`. When a change is in several folders, the one with most of it is shown.
 
-A folder whose `package.json` has a `build`, `dev`, `start`, `storybook` or `build-storybook` script makes its own pages. Those are not looked at yet, and the section says so.
+A change in a folder whose `package.json` builds or serves pages is built first, see [below](#how-it-builds). There, a changed script counts only when the files of a page are beside it, such as a component's template or styles.
+
+### How it builds
+
+Both copies are built in the sandbox, where only the package registries are reachable:
+
+1. It installs with the lockfile nearest over the folder, and the program that wrote it: npm, pnpm, Yarn or Bun. The lockfile is never changed. What the project's own setup steps installed is used as it is.
+2. It runs the `build` script, if there is one, and takes the topmost folder the build wrote an `index.html` in. A build that only writes scripts below a page that was there takes that page's folder.
+3. When the build makes no page, the first of the scripts `start`, `preview` and `dev` serves the pages, with no network. It is told its port in `PORT`, or says its own address.
+4. A package that makes no page, such as a library of a workspace, is tried again from the package around it.
+
+A site of one page answers every address without an ending, as such a site is served. The same steps work for any framework, because they use only the project's own scripts and what they leave.
 
 ### How it compares
 
@@ -74,12 +85,14 @@ Nothing itself. EDGAR puts the section on the pull request and keeps the picture
 ## Limits
 
 - One window, 1280 by 800, in light colours. A picture is the whole page, up to 4000 pixels tall.
-- At most 40 pages are looked at, 30 seconds each and four minutes for one look, and at most 10 are shown.
+- At most 40 pages are looked at, 30 seconds each and 200 seconds for one look, and at most 10 are shown.
 - A picture over 3 MiB, or a page with more than 80 KB of text, is not shown.
-- A page that does not answer 200, shows nothing, is a template that a server fills, or whose text holds what looks like a credential is not shown. Its name and the reason are.
+- A page that does not answer 200, sends the reader to a sign-in, shows nothing, is a template that a server fills, or whose text holds what looks like a credential is not shown. Its name and the reason are.
 - Text inside frames and pictures is not checked for credentials.
+- A build may take four minutes, and a server one minute to be ready.
+- A build that reads a service, a database or a private registry fails, and the section says which step did. The project's own [setup steps](../reference/configuration.md) run first, and can install what the build needs.
 - It shares the time all evidence providers have: 20 minutes together. A look that was stopped counts what it left out as not looked at, never as new or gone.
-- Not yet built: projects that build their pages, pages behind a sign-in, pages a server draws, other window sizes, dark colours, and pages after a click.
+- Not yet built: Storybook, pages behind a sign-in, other window sizes, dark colours, and pages after a click.
 
 ## Errors
 
@@ -93,6 +106,6 @@ A failure of the sandbox itself has its own code, such as `error_check_refused` 
 ## Troubleshooting
 
 - **No section appears.** The change touched no file that draws a page, or no page was found over it.
-- **The section says the folder builds its pages.** That is not supported yet.
+- **The section says why there is no picture of a folder.** It names the copy and the step: the program that builds it is not on the host, its packages could not be installed, its build failed, nothing makes or serves a page, or its server was not ready. EDGAR's log has the line `screenshots program failed` with what the step said.
 - **Every page is `not ready in time` or could not be drawn.** The browser does not run as an agent user. EDGAR's log has the line `screenshots program failed` with what it said.
 - **A page is named as not compared.** It differs each time it is drawn, so a difference would say nothing.
