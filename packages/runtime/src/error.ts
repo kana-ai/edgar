@@ -139,7 +139,7 @@ export const errors = {
   error_credential_refused: {
     kind: 'rejected',
     description: 'The provider #{provider} refused the credential with HTTP #{status}.',
-    fix: 'Use a live API key from the provider console, a fresh token from claude setup-token, or a fresh ChatGPT login from codex login.',
+    fix: "Use a live API key from the provider console, or a fresh subscription from the provider's own sign-in.",
   },
   error_credential_check_failed: {
     kind: 'unavailable',
