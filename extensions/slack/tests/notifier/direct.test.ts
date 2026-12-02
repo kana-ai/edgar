@@ -58,3 +58,61 @@ describe('a direct message', () => {
     expect(result).toMatchObject({ ok: false, error: { vendorCode: 'channel_not_found' } });
   });
 });
+
+describe('a notice posted to one person', () => {
+  const asked: Notice = {
+    kind: 'question',
+    card: { id: 'ENG-2', url: undefined, title: 'Fix the login', source: undefined },
+    question: 'Should the old sessions stay valid?',
+  };
+  const to = { chatUser: 'U0ADA00001', email: 'ada@example.com' };
+
+  /**
+   * Builds a notifier answered by the given responses.
+   * @param answers The fetcher's answers, in order.
+   * @returns The notifier and what was sent.
+   */
+  function notifierOf(answers: readonly Response[]) {
+    const fake = replay(answers);
+    const notifier = slackNotifier({
+      options: { questions: 'C0QUESTION1' },
+      environment: { SLACK_BOT_TOKEN: new Secret('xoxb-test-token') },
+      fetch: fake.fetch,
+    });
+    return { notifier, sent: fake.sent };
+  }
+
+  test('goes to them instead of the channel, and opens the thread its buttons and updates use', async () => {
+    const { notifier, sent } = notifierOf([
+      answer(200, { ok: true, channel: 'D0ADA00001', ts: '1795794471.929239' }),
+      answer(200, { ok: true, channel: 'D0ADA00001', ts: '1795794472.929239' }),
+    ]);
+    const posted = await notifier.post({ operationId: 'op-8', notice: asked, to }, signal);
+    expect(posted).toEqual({ ok: true, value: { thread: 'D0ADA00001:1795794471.929239' } });
+    const ended: Notice = {
+      kind: 'question_update',
+      thread: 'D0ADA00001:1795794471.929239',
+      update: { kind: 'ended', outcome: 'closed' },
+    };
+    await notifier.post({ operationId: 'op-9', notice: ended }, signal);
+    expect(sent.map((request) => request.body)).toMatchObject([
+      { channel: 'U0ADA00001' },
+      { channel: 'D0ADA00001', thread_ts: '1795794471.929239' },
+    ]);
+  });
+
+  test('is known by its thread, which a channel thread is not', () => {
+    const { notifier } = notifierOf([]);
+    expect(notifier.personal?.holds?.('D0ADA00001:1795794471.929239')).toBe(true);
+    expect(notifier.personal?.holds?.('C0QUESTION1:1795794471.929239')).toBe(false);
+  });
+
+  test('reads no channel back for a retry, since it was never posted in one', async () => {
+    const { notifier, sent } = notifierOf([]);
+    expect(await notifier.find({ operationId: 'op-8', notice: asked, to }, signal)).toEqual({
+      ok: true,
+      value: 'absent',
+    });
+    expect(sent).toEqual([]);
+  });
+});

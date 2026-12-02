@@ -24,6 +24,7 @@ import type { Stacks } from '../stacks/provider';
 import { pollBounds, pollLoop, watchLoop } from './feeds';
 import { spendMilliseconds, watchSpend } from './spend';
 import { watchDigests } from './digest';
+import { embeddingLoop } from './embedding';
 import type { DiskFloor } from './disk';
 import type { Logger } from './logger';
 import { repliesWarning, startReplies, type ReplyState } from './replies';
@@ -281,7 +282,7 @@ function deployLoop(
 
 /**
  * Starts the engine, the feed poll loop, the pull watch and the hearing of replies on a prepared database, with a heartbeat.
- * @param options The engine's database, URL, release, slots, sources, `[access]`, triage cap, money caps, and the runs' slot environments and stacks.
+ * @param options The engine's database, URL, release, slots, sources, `[access]`, triage cap, money caps, the runs' slot environments and stacks, and the embedder.
  * @param context Where the engine logs, and where a bug goes.
  * @returns The engine, or the database failure that kept it from starting.
  */
@@ -323,6 +324,7 @@ export async function run(
     spendLoop(database, options.spend, signal, logger),
     ...peopleLoops(database, options.reminders, context, signal),
     scheduleLoop(database, sources.schedules, signal, logger),
+    embeddingLoop(database, options.embedder, signal, logger),
   ];
   const heartbeat = startHeartbeat(database, engine.value, { ...context, logger });
   return ok({

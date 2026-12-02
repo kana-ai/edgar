@@ -2,13 +2,11 @@ import {
   memberId,
   ok,
   notifyChannels,
-  notifyDefaults,
   type MemberId,
   type NotifyChannel,
-  type NotifyChoices,
   type NotifyEvent,
   type CallFailure,
-  type NoticeRecipient,
+  type Notifier,
   type PersonalSender,
   type Result,
   type RunId,
@@ -16,20 +14,20 @@ import {
 import { read, type Database, type DatabaseTransaction } from '@edgar/database';
 import { z } from 'zod';
 import { deliveryRetryPolicy } from '../budget/budget';
-import { deliveryFrom, queuedOf, type QueuedNotice, type RunPage } from './notify';
+import {
+  deliveryFrom,
+  notifierSubscriber,
+  postsToPeople,
+  queuedOf,
+  type QueuedNotice,
+  type RunPage,
+} from './notify';
 import { enqueue, type OutboxMessage, type OutboxSent } from './outbox';
 import { outward } from './owe';
+import { choicesOf, recipientOf } from './people';
 
 /** A person's outbox subscriber: the member and the channel a notice reaches them on. */
 const personPattern = /^person:([^:]+):(chat|email)$/;
-
-/** A stored choice of one event and channel. */
-interface ChoiceRow {
-  readonly member_id: string;
-  readonly event: string;
-  readonly channel: string;
-  readonly enabled: boolean;
-}
 
 /**
  * The outbox subscriber of one person on one channel, so each person's notices are retried and kept apart from everyone else's.
@@ -55,58 +53,6 @@ export function personOf(
   return member.success && channel.success
     ? { member: member.data, channel: channel.data }
     : undefined;
-}
-
-/**
- * Builds one person's choices from the rows they changed, every other event and channel keeping its default.
- * @param rows The person's stored choices.
- * @returns The choices.
- */
-function choicesFrom(rows: readonly ChoiceRow[]): NotifyChoices {
-  const pick = (event: NotifyEvent, channel: NotifyChannel) =>
-    rows.find((row) => row.event === event && row.channel === channel)?.enabled ??
-    notifyDefaults[event][channel];
-  const both = (event: NotifyEvent) => ({
-    chat: pick(event, 'chat'),
-    email: pick(event, 'email'),
-  });
-  return {
-    waiting: both('waiting'),
-    finished: both('finished'),
-    failed: both('failed'),
-    keyRefused: both('keyRefused'),
-    dailySummary: both('dailySummary'),
-  };
-}
-
-/**
- * Reads what each of some people chose to hear and where; a person who left the workspace, or never signed in, has none.
- * @param reader The typed database or the caller's transaction.
- * @param members The people.
- * @returns Each current person's choices, by member id.
- */
-export async function choicesOf(
-  reader: Database,
-  members: readonly MemberId[],
-): Promise<ReadonlyMap<MemberId, NotifyChoices>> {
-  if (members.length === 0) return new Map();
-  const found = await reader
-    .selectFrom('members')
-    .select('id')
-    .where('id', 'in', members)
-    .where('archived_at', 'is', null)
-    .execute();
-  const rows = await reader
-    .selectFrom('member_notifications')
-    .select(['member_id', 'event', 'channel', 'enabled'])
-    .where('member_id', 'in', members)
-    .execute();
-  return new Map(
-    found.map((row) => [
-      memberId.parse(row.id),
-      choicesFrom(rows.filter((choice) => choice.member_id === row.id)),
-    ]),
-  );
 }
 
 /**
@@ -139,39 +85,68 @@ export async function enqueuePersonal(
         });
 }
 
+/** The part of a run's notice that tells how it ended: its kind, and for an update of its thread, whether it says why. */
+const Ending = z.discriminatedUnion('kind', [
+  z.object({ kind: z.enum(['ended', 'declined']) }),
+  z.object({
+    kind: z.literal('question_update'),
+    update: z.object({ kind: z.literal('ended'), said: z.string() }),
+  }),
+]);
+
 /**
- * Reads where a person hears notices: the chat account they linked and the address they signed in with; none for a person who left the workspace.
+ * Says whether the first notifier already tells the person what their chat notice says, so it is not sent to them twice: the same question, or how their run ended in a notice of its own or in the conversation that holds its question.
  * @param database The typed database.
- * @param member The person.
- * @returns The recipient, undefined when they are gone, or the database failure.
+ * @param notifier The first notifier, if one is mounted.
+ * @param message The claimed row of their chat notice.
+ * @param notice Their notice.
+ * @returns Whether it is told already, or the database failure.
  */
-async function recipientOf(
+async function toldByNotifier(
   database: Database,
-  member: MemberId,
-): Promise<Result<NoticeRecipient | undefined, CallFailure>> {
-  const row = await read(database, (reader) =>
+  notifier: Notifier | undefined,
+  message: OutboxMessage,
+  notice: QueuedNotice,
+): Promise<Result<boolean, CallFailure>> {
+  const { runId } = message;
+  const ended = notice.kind === 'ended' && notice.outcome !== 'finished';
+  if (runId === null || !postsToPeople(notifier) || (notice.kind !== 'question' && !ended))
+    return ok(false);
+  const found = await read(database, (reader) =>
     reader
-      .selectFrom('members')
-      .select(['email', 'chat_user'])
-      .where('id', '=', member)
-      .where('archived_at', 'is', null)
-      .executeTakeFirst(),
+      .selectFrom('outbox')
+      .select(['dedupe_key', 'payload', 'thread'])
+      .where('run_id', '=', runId)
+      .where('subscriber', '=', notifierSubscriber)
+      .where('status', '<>', 'dead')
+      .execute(),
   );
-  if (!row.ok) return row;
+  if (!found.ok) return found;
+  const rows = found.value;
+  const inConversation = rows.some(
+    (row) => row.thread !== null && notifier?.personal?.holds?.(row.thread) === true,
+  );
+  if (!ended) {
+    const same = rows.find((row) => row.dedupe_key === message.dedupeKey);
+    const own = z.object({ kind: z.literal('question') }).safeParse(same?.payload).success;
+    return ok(same !== undefined && (own || inConversation));
+  }
   return ok(
-    row.value === undefined
-      ? undefined
-      : { email: row.value.email, chatUser: row.value.chat_user ?? undefined },
+    rows.some((row) => {
+      const ending = Ending.safeParse(row.payload);
+      return ending.success && (ending.data.kind !== 'question_update' || inConversation);
+    }),
   );
 }
 
 /**
- * Delivers one person's notice once on its channel: it is skipped when no notifier serves the channel, the person left, or a chat notice finds no linked account; a retried row first asks the sender whether it already went out, when the sender can tell.
+ * Delivers one person's notice once on its channel: it is skipped when no notifier serves the channel, the person left, a chat notice finds no linked account, or the first notifier already tells them the same; a retried row first asks the sender whether it already went out, when the sender can tell.
  * @param database The typed database.
  * @param senders The personal senders of the mounted notifiers.
  * @param message The claimed outbox message, whose id is the operation id.
  * @param signal Cancels the call.
  * @param runPage Links the message's run to its page in the web console.
+ * @param first The first notifier, whose notices go to the person who started a run when it can post to one.
  * @returns Nothing once sent or skipped, or the failure.
  */
 export async function deliverPersonal(
@@ -180,6 +155,7 @@ export async function deliverPersonal(
   message: OutboxMessage,
   signal: AbortSignal,
   runPage: RunPage = () => undefined,
+  first?: Notifier,
 ): Promise<Result<OutboxSent, CallFailure>> {
   const person = personOf(message.subscriber);
   const sender = senders.find((each) => each.channel === person?.channel);
@@ -190,6 +166,11 @@ export async function deliverPersonal(
     return ok('skipped');
   const queued = queuedOf(message);
   if (!queued.ok) return queued;
+  if (person.channel === 'chat') {
+    const told = await toldByNotifier(database, first, message, queued.value);
+    if (!told.ok) return told;
+    if (told.value) return ok('skipped');
+  }
   const delivery = await deliveryFrom(database, message, queued.value, runPage);
   if (!delivery.ok) return delivery;
   if (message.attempts > 1 && sender.find !== undefined) {

@@ -144,6 +144,36 @@ describe('memories search', () => {
     });
   });
 
+  test('embeds the search text once, whatever the number of projects', async () => {
+    const texts: string[] = [];
+    const embedder: Embedder = {
+      model: 'fake-model',
+      embed: (text) => {
+        texts.push(text);
+        return Promise.resolve(ok({ model: 'fake-model', vector: [1, 0] }));
+      },
+    };
+    const query = routes.memoriesSearch.input.parse({ q: 'green build' });
+    const answer = await createMemoriesSearch({ database, release, embedder })(query, admin);
+    expect(answer).toMatchObject({ ok: true, value: { degraded: null } });
+    expect(texts).toEqual(['green build']);
+  });
+
+  test('stops waiting for a slow embedder and searches by words', async () => {
+    const slow: Embedder = {
+      model: 'fake-model',
+      embed: (_text, signal) =>
+        new Promise((settle) => {
+          signal.addEventListener('abort', () => {
+            settle(down.embed('', signal));
+          });
+        }),
+    };
+    const query = routes.memoriesSearch.input.parse({ q: 'green build', project: 'alpha' });
+    const answer = await createMemoriesSearch({ database, release, embedder: slow })(query, reader);
+    expect(answer).toMatchObject({ ok: true, value: { memories: [{}, {}] } });
+  });
+
   test('refuses a cursor no page gives, and passes a database failure through', async () => {
     const query = routes.memoriesSearch.input.parse({ q: 'build', cursor: '9'.repeat(40) });
     const failed = createMemoriesSearch({ database: unreachable, release });
@@ -202,27 +232,18 @@ describe('memories capture', () => {
     ]);
   });
 
-  test('stores the embedding when the embedder answers, and fails when it does not', async () => {
-    const embedder: Embedder = {
-      model: 'fake-model',
-      embed: () => Promise.resolve(ok({ model: 'fake-model', vector: [1, 0] })),
-    };
-    const embedded = await createMemoriesCapture({ database, release, embedder })(
-      { project: 'alpha', content: 'Embedded note' },
+  test('saves a memory without asking the embedder, so an outage never refuses one', async () => {
+    const answer = await createMemoriesCapture({ database, release, embedder: down })(
+      { project: 'alpha', content: 'Saved during an outage' },
       ops,
     );
-    if (!embedded.ok) throw new Error(`the capture failed: ${embedded.error.code}`);
+    if (!answer.ok) throw new Error(`the capture failed: ${answer.error.code}`);
     const row = await database
       .selectFrom('memories')
       .select('embedding_model')
-      .where('id', '=', embedded.value.memoryId)
+      .where('id', '=', answer.value.memoryId)
       .executeTakeFirstOrThrow();
-    expect(row.embedding_model).toBe('fake-model');
-    const failed = await createMemoriesCapture({ database, release, embedder: down })(
-      { project: 'alpha', content: 'Unembedded note' },
-      ops,
-    );
-    expect(codesOf([failed])).toEqual(['error_embedding_unavailable']);
+    expect(row.embedding_model).toBeNull();
   });
 });
 
