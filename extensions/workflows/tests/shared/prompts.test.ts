@@ -66,6 +66,9 @@ describe('triagePrompt', () => {
     });
     const prompt = triagePrompt({ ...state, project, movable: ['api', 'web'] });
     expect(prompt).toContain('decide "move"');
+    expect(prompt).toContain(
+      'Only this repository is checked out here. The other repositories cannot be read from this session',
+    );
     expect(prompt).toContain('- api: octo/api\n- web: repository not listed');
     expect(triagePrompt({ ...state, project })).not.toContain('"move"');
   });
@@ -76,6 +79,7 @@ describe('triagePrompt', () => {
     expect(prompt).toContain('moved this finding here from octo/web');
     expect(prompt).toContain('The image is built elsewhere.');
     expect(prompt).not.toContain('decide "move"');
+    expect(prompt).not.toContain('Only this repository is checked out');
   });
 
   test('offers the review decision with the pull request it names', () => {

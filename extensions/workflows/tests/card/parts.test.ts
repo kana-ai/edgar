@@ -112,6 +112,10 @@ describe('a change across repositories', () => {
     expect(plan(state.prompts)).toContain(
       'This workspace has other projects, each with its own repository:\n- api: octo/api',
     );
+    expect(plan(state.prompts)).toContain(
+      'Only this repository is checked out here. The other repositories cannot be read from this session',
+    );
+    expect(plan(alone.prompts)).not.toContain('Only this repository is checked out');
     expect(plan(alone.prompts)).not.toContain('other projects');
     expect(state.started).toEqual([]);
   });
