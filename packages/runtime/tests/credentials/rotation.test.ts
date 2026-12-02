@@ -9,8 +9,8 @@ import {
   type RotationPorts,
   type WorkspaceCredential,
 } from '../../src/credentials/rotation';
-import { loginSecrets, type ChatgptLogin } from '../../src/credentials/login';
 import { errors } from '../../src/error';
+import type { Login } from '../../src/port/provider';
 import { credentialStore, type CredentialKind } from '../../src/proxy/credentials';
 import { proxyHandler, type ProxySession } from '../../src/proxy/server';
 import { testRoute } from '../fixtures/provider';
@@ -23,7 +23,7 @@ interface Row {
   readonly id: string;
   readonly kind: CredentialKind;
   readonly value: string;
-  readonly login?: ChatgptLogin;
+  readonly login?: Login;
   state: Mark['state'];
   until: number;
 }
@@ -342,29 +342,19 @@ describe('rotatingStore', () => {
 });
 
 /**
- * Builds an unsigned JWT with the given claims.
- * @param claims The payload.
- * @returns The token.
- */
-function jwt(claims: Record<string, unknown>): string {
-  const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  return `${part({ alg: 'none' })}.${part(claims)}.sig`;
-}
-
-/**
- * Builds a ChatGPT login whose access token expires a number of seconds from now.
+ * Builds a login whose renew-by time comes five minutes before it expires, a number of seconds from now.
  * @param name What its tokens are named after.
  * @param seconds Its lifetime left.
  * @returns The login.
  */
-function chatgpt(name: string, seconds: number): ChatgptLogin {
+function stored(name: string, seconds: number): Login {
   return {
-    idToken: `${name}-id`,
-    accessToken: jwt({ name, exp: now / 1000 + seconds }),
-    refreshToken: `${name}-refresh`,
-    accountId: 'account-1',
-    clientId: undefined,
-    renewedAt: undefined,
+    accessToken: `${name}-access`,
+    account: 'account-1',
+    renewal: `${name}-refresh`,
+    secrets: [`${name}-id`, `${name}-access`, `${name}-refresh`],
+    text: name,
+    renewBy: now + seconds * 1000 - 300_000,
   };
 }
 
@@ -372,7 +362,7 @@ const login = (seconds = 3600): Row => ({
   id: 'login',
   kind: 'subscription',
   value: '',
-  login: chatgpt('old', seconds),
+  login: stored('old', seconds),
   state: 'active',
   until: 0,
 });
@@ -386,41 +376,44 @@ function renewal(answers: readonly ReturnType<RotationPorts['renew']>[]) {
   const calls: string[] = [];
   return {
     calls,
-    renew: (id: string, current: ChatgptLogin) => {
-      calls.push(`${id}:${current.refreshToken}`);
+    renew: (target: string, id: string, current: Login) => {
+      calls.push(`${target}:${id}:${current.renewal}`);
       return answers[calls.length - 1] ?? Promise.resolve(ok(current));
     },
   };
 }
 
-describe('rotatingStore with ChatGPT logins', () => {
-  const fresh = chatgpt('new', 3600);
-  const sent = (entry: ChatgptLogin) => `${entry.accessToken}/subscription@account-1`;
+describe('rotatingStore with logins', () => {
+  const fresh = stored('new', 3600);
+  const sent = (entry: Login) => `${entry.accessToken}/subscription@account-1`;
 
-  test('sends a ChatGPT login with its account before any API key', async () => {
+  test('sends a login with its account before any API key', async () => {
     const world = fake([{ ...key(), id: 'own-key', value: 'own-key' }, login()]);
     const answers = upstream();
     await rotatingStore(world.ports).use('api.openai.com', answers.send, 'r1');
-    expect(answers.seen).toEqual([sent(chatgpt('old', 3600))]);
+    expect(answers.seen).toEqual([sent(stored('old', 3600))]);
     expect(world.paid).toEqual(['login:r1']);
   });
 
-  test('renews a login that expires within five minutes before it is sent, and redacts every token', async () => {
+  test('renews a login whose renew-by time has come before it is sent, for the host it signs, and redacts every token', async () => {
     const world = fake([login(60)]);
     const renewing = renewal([Promise.resolve(ok(fresh))]);
     const store = rotatingStore({ ...world.ports, renew: renewing.renew });
     const answers = upstream();
     await store.use('api.openai.com', answers.send, 'r1');
-    expect([renewing.calls, answers.seen]).toEqual([['login:old-refresh'], [sent(fresh)]]);
+    expect([renewing.calls, answers.seen]).toEqual([
+      ['api.openai.com:login:old-refresh'],
+      [sent(fresh)],
+    ]);
     const secrets = new Set(store.secrets());
-    const tokens = [...loginSecrets(chatgpt('old', 60)), ...loginSecrets(fresh)];
+    const tokens = [...stored('old', 60).secrets, ...fresh.secrets];
     expect(tokens.filter((value) => !secrets.has(value))).toEqual([]);
   });
 
   test('a 401 renews the login and sends once more with the new access token', async () => {
     const world = fake([login(), key()]);
     const renewing = renewal([Promise.resolve(ok(fresh))]);
-    const old = chatgpt('old', 3600);
+    const old = stored('old', 3600);
     const answers = upstream({ [old.accessToken]: 401 });
     const result = await rotatingStore({ ...world.ports, renew: renewing.renew }).use(
       'api.openai.com',
@@ -435,7 +428,7 @@ describe('rotatingStore with ChatGPT logins', () => {
   test('a 401 after the renewal marks the login broken and falls through to the API key', async () => {
     const world = fake([login(), key()]);
     const renewing = renewal([Promise.resolve(ok(fresh))]);
-    const old = chatgpt('old', 3600);
+    const old = stored('old', 3600);
     const answers = upstream({ [old.accessToken]: 401, [fresh.accessToken]: 401 });
     await rotatingStore({ ...world.ports, renew: renewing.renew }).use(
       'api.openai.com',
@@ -463,7 +456,7 @@ describe('rotatingStore with ChatGPT logins', () => {
     expect([answers.seen, world.rows[0]?.state]).toEqual([['own-key/api_key'], 'broken']);
   });
 
-  test('a renewal that cannot reach OpenAI skips the login without marking it, and fails when nothing is left', async () => {
+  test('a renewal that cannot reach the provider skips the login without marking it, and fails when nothing is left', async () => {
     const away = problem(errors, 'error_upstream_unreachable', { host: 'auth.openai.com' });
     const world = fake([login(60), key()]);
     const answers = upstream();

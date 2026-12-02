@@ -1,9 +1,8 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { memberId, type MemberId } from '@edgar/core';
 import { freshDatabase } from '@edgar/database/harness';
-import { err, ok, problem, type Problem, type Result } from '@edgar/core';
+import { err, problem, type Problem, type Result } from '@edgar/core';
 import { sealingKey } from '../../src/credentials/cipher';
-import { parseLogin, type ChatgptLogin } from '../../src/credentials/login';
 import {
   listCredentials,
   markCredential,
@@ -16,6 +15,8 @@ import {
   type NewCredential,
 } from '../../src/credentials/records';
 import { errors } from '../../src/error';
+import type { Login } from '../../src/port/provider';
+import { testLoginFile, testLogins } from '../fixtures/provider';
 
 const fresh = await freshDatabase();
 const database = fresh.database;
@@ -85,10 +86,11 @@ function credential(owner: MemberId, value: string): NewCredential {
 /**
  * Stores a credential a test needs.
  * @param input The credential.
+ * @param read Reads a login, when the credential's provider keeps its subscriptions as logins.
  * @returns Its id.
  */
-async function stored(input: NewCredential): Promise<string> {
-  const result = await storeCredential(database, key, input);
+async function stored(input: NewCredential, read?: typeof testLogins.read): Promise<string> {
+  const result = await storeCredential(database, key, input, read);
   if (!result.ok) throw new Error(result.error.code);
   return result.value.id;
 }
@@ -227,52 +229,46 @@ describe('stored credentials', () => {
     expect(cleared).toEqual({ state: 'active', limited_until: null, last_checked_at: at });
   });
 
-  test('an OpenAI subscription is stored as its ChatGPT login without the API key of its file, and anything else is refused', async () => {
-    const id = await stored({
-      ...credential(ada, authFile('sentinel-refresh-1')),
-      provider: 'openai',
-    });
+  test("a subscription of a provider that keeps logins is stored in the provider's form without the API key of its file, and anything else is refused", async () => {
+    const id = await stored(
+      { ...credential(ada, testLoginFile('kept')), provider: 'openai' },
+      testLogins.read,
+    );
     const read = await ownCredential(database, key, { member: ada, id });
-    const refused = await storeCredential(database, key, {
-      ...credential(ada, 'sentinel-not-a-login'),
-      provider: 'openai',
-    });
+    const refused = await storeCredential(
+      database,
+      key,
+      { ...credential(ada, 'sentinel-not-a-login'), provider: 'openai' },
+      testLogins.read,
+    );
     expect(read.ok && read.value.value.includes('sentinel-file-api-key')).toBe(false);
-    expect(read.ok ? parseLogin(read.value.value) : read).toMatchObject({
+    expect(read.ok ? testLogins.read(read.value.value) : read).toMatchObject({
       ok: true,
-      value: { refreshToken: 'sentinel-refresh-1', accountId: 'account-1' },
+      value: { renewal: 'sentinel-kept-refresh', account: 'account-kept' },
     });
     expect(refused).toMatchObject({ ok: false, error: { code: 'error_credential_login_invalid' } });
+  });
+
+  test('a subscription of a provider that keeps no logins is stored as given', async () => {
+    const result = await storeCredential(database, key, credential(ada, 'sentinel-plain-token'));
+    const read = result.ok
+      ? await ownCredential(database, key, { member: ada, id: result.value.id })
+      : result;
+    expect(read).toMatchObject({ ok: true, value: { value: 'sentinel-plain-token' } });
   });
 });
 
 /**
- * Builds the content of a Codex auth.json.
- * @param refresh Its refresh token.
- * @returns The JSON text.
- */
-function authFile(refresh: string): string {
-  const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  return JSON.stringify({
-    auth_mode: 'chatgpt',
-    OPENAI_API_KEY: 'sentinel-file-api-key',
-    tokens: {
-      id_token: `${part({})}.${part({})}.sig`,
-      access_token: `access-of-${refresh}`,
-      refresh_token: refresh,
-      account_id: 'account-1',
-    },
-  });
-}
-
-/**
- * Stores a ChatGPT login for ada and reads it back.
- * @param refresh Its refresh token.
+ * Stores a login of the test provider for ada and reads it back.
+ * @param name What its tokens are named after.
  * @returns Its id and login.
  */
-async function storedLogin(refresh: string) {
-  const id = await stored({ ...credential(ada, authFile(refresh)), provider: 'openai' });
-  const login = parseLogin(authFile(refresh));
+async function storedLogin(name: string) {
+  const id = await stored(
+    { ...credential(ada, testLoginFile(name)), provider: 'openai' },
+    testLogins.read,
+  );
+  const login = testLogins.read(testLoginFile(name));
   if (!login.ok) throw new Error(login.error.code);
   return { id, login: login.value };
 }
@@ -285,9 +281,18 @@ async function storedLogin(refresh: string) {
 async function loginOf(id: string) {
   const read = await ownCredential(database, key, { member: ada, id });
   if (!read.ok) throw new Error(read.error.code);
-  const login = parseLogin(read.value.value);
+  const login = testLogins.read(read.value.value);
   if (!login.ok) throw new Error(login.error.code);
   return { login: login.value, state: read.value.view.state };
+}
+
+/**
+ * Builds the renewal of the test provider's logins with a renew step a test controls.
+ * @param renew Renews a login.
+ * @returns The renewal.
+ */
+function renewing(renew: (login: Login) => Promise<Result<Login, Problem>>) {
+  return { read: testLogins.read, renew };
 }
 
 /**
@@ -299,78 +304,105 @@ function rotation(label: string) {
   const calls: string[] = [];
   return {
     calls,
-    renew: (login: ChatgptLogin): Promise<Result<ChatgptLogin, Problem>> => {
-      calls.push(login.refreshToken);
-      return Promise.resolve(
-        ok({ ...login, accessToken: `access-${label}`, refreshToken: `refresh-${label}` }),
-      );
+    renew: (login: Login): Promise<Result<Login, Problem>> => {
+      calls.push(login.renewal);
+      const file = { id: `id-${label}`, access: `access-${label}`, refresh: `refresh-${label}` };
+      return Promise.resolve(testLogins.read(JSON.stringify({ ...file, account: login.account })));
     },
   };
 }
 
 describe('renewStoredLogin', () => {
-  test('saves the rotated pair and marks the login active in one write', async () => {
-    const { id, login } = await storedLogin('sentinel-refresh-a');
+  test('saves the renewed login and marks it active in one write', async () => {
+    const { id, login } = await storedLogin('a');
     await markCredential(database, id, { state: 'limited', until: new Date(Date.now() + 60_000) });
-    const renewing = rotation('a2');
-    const result = await renewStoredLogin(database, key, { id, login }, renewing.renew);
-    expect(result).toMatchObject({ ok: true, value: { refreshToken: 'refresh-a2' } });
-    expect(renewing.calls).toEqual(['sentinel-refresh-a']);
+    const rotating = rotation('a2');
+    const result = await renewStoredLogin(database, key, { id, login }, renewing(rotating.renew));
+    expect(result).toMatchObject({ ok: true, value: { renewal: 'refresh-a2' } });
+    expect(rotating.calls).toEqual(['sentinel-a-refresh']);
     expect(await loginOf(id)).toMatchObject({
       state: 'active',
-      login: { accessToken: 'access-a2', refreshToken: 'refresh-a2', accountId: 'account-1' },
+      login: { accessToken: 'access-a2', renewal: 'refresh-a2', account: 'account-a' },
     });
   });
 
   test('a login another request already renewed is used as stored, with no new renewal', async () => {
-    const { id, login } = await storedLogin('sentinel-refresh-b');
-    await renewStoredLogin(database, key, { id, login }, rotation('b2').renew);
+    const { id, login } = await storedLogin('b');
+    await renewStoredLogin(database, key, { id, login }, renewing(rotation('b2').renew));
     const late = rotation('b3');
-    const result = await renewStoredLogin(database, key, { id, login }, late.renew);
-    expect(result).toMatchObject({ ok: true, value: { refreshToken: 'refresh-b2' } });
+    const result = await renewStoredLogin(database, key, { id, login }, renewing(late.renew));
+    expect(result).toMatchObject({ ok: true, value: { renewal: 'refresh-b2' } });
     expect(late.calls).toEqual([]);
   });
 
   test('a refused renewal is returned and changes nothing', async () => {
-    const { id, login } = await storedLogin('sentinel-refresh-c');
+    const { id, login } = await storedLogin('c');
     const refused = problem(errors, 'error_credential_refused', {
       provider: 'openai',
       status: 400,
     });
-    const result = await renewStoredLogin(database, key, { id, login }, () =>
-      Promise.resolve(err(refused)),
+    const result = await renewStoredLogin(
+      database,
+      key,
+      { id, login },
+      renewing(() => Promise.resolve(err(refused))),
     );
     expect(result).toMatchObject({ ok: false, error: { code: 'error_credential_refused' } });
-    expect((await loginOf(id)).login.refreshToken).toBe('sentinel-refresh-c');
+    expect((await loginOf(id)).login.renewal).toBe('sentinel-c-refresh');
   });
 
   test('a renewal refused because another worker renewed meanwhile gives that login', async () => {
-    const { id, login } = await storedLogin('sentinel-refresh-d');
+    const { id, login } = await storedLogin('d');
     const refused = problem(errors, 'error_credential_refused', {
       provider: 'openai',
       status: 400,
     });
-    const result = await renewStoredLogin(database, key, { id, login }, async (current) => {
-      await renewStoredLogin(database, key, { id, login: current }, rotation('d2').renew);
-      return err(refused);
-    });
-    expect(result).toMatchObject({ ok: true, value: { refreshToken: 'refresh-d2' } });
+    const result = await renewStoredLogin(
+      database,
+      key,
+      { id, login },
+      renewing(async (current) => {
+        await renewStoredLogin(
+          database,
+          key,
+          { id, login: current },
+          renewing(rotation('d2').renew),
+        );
+        return err(refused);
+      }),
+    );
+    expect(result).toMatchObject({ ok: true, value: { renewal: 'refresh-d2' } });
   });
 
   test('when two renew at once, the one saved first wins and the other uses it', async () => {
-    const { id, login } = await storedLogin('sentinel-refresh-e');
-    const result = await renewStoredLogin(database, key, { id, login }, async (current) => {
-      await renewStoredLogin(database, key, { id, login: current }, rotation('e2').renew);
-      return rotation('e3').renew(current);
-    });
-    expect(result).toMatchObject({ ok: true, value: { refreshToken: 'refresh-e2' } });
-    expect((await loginOf(id)).login.refreshToken).toBe('refresh-e2');
+    const { id, login } = await storedLogin('e');
+    const result = await renewStoredLogin(
+      database,
+      key,
+      { id, login },
+      renewing(async (current) => {
+        await renewStoredLogin(
+          database,
+          key,
+          { id, login: current },
+          renewing(rotation('e2').renew),
+        );
+        return rotation('e3').renew(current);
+      }),
+    );
+    expect(result).toMatchObject({ ok: true, value: { renewal: 'refresh-e2' } });
+    expect((await loginOf(id)).login.renewal).toBe('refresh-e2');
   });
 
   test('a retired login is not found', async () => {
-    const { id, login } = await storedLogin('sentinel-refresh-f');
+    const { id, login } = await storedLogin('f');
     await retireCredential(database, ada, id);
-    const result = await renewStoredLogin(database, key, { id, login }, rotation('f2').renew);
+    const result = await renewStoredLogin(
+      database,
+      key,
+      { id, login },
+      renewing(rotation('f2').renew),
+    );
     expect(result).toMatchObject({ ok: false, error: { code: 'error_credential_not_found' } });
   });
 });

@@ -51,7 +51,27 @@ export interface ProviderLimits {
   readonly reset: (headers: Headers, now: number) => number | undefined;
 }
 
-/** A model provider the proxy reaches for the runtimes that use it: its id, its upstream host, the proxy path its calls arrive under, the base path its clients are given, its variables, how its answers report usage, the calls it allows, how it signs a request, the smallest call that tests a credential, or none when the credential is checked by reading it, and how it limits credentials. */
+/** A subscription credential kept as a renewable login: the token requests are signed with, the account it belongs to, the token a renewal spends, so a new one means another worker renewed it, every secret it holds, the text it is stored as, and when it should be renewed, in milliseconds, or none when it does not say. */
+export interface Login {
+  readonly accessToken: string;
+  readonly account: string | undefined;
+  readonly renewal: string;
+  readonly secrets: readonly string[];
+  readonly text: string;
+  readonly renewBy: number | undefined;
+}
+
+/** How a provider reads and renews the logins its subscription credentials are kept as. */
+export interface ProviderLogins {
+  readonly read: (text: string) => Result<Login, Problem>;
+  readonly renew: (
+    upstream: (url: string, init: RequestInit) => Promise<Response>,
+    login: Login,
+    now: number,
+  ) => Promise<Result<Login, Problem>>;
+}
+
+/** A model provider the proxy reaches for the runtimes that use it: its id, its upstream host, the proxy path its calls arrive under, the base path its clients are given, its variables, how its answers report usage, the calls it allows, how it signs a request, the smallest call that tests a credential, or none when the credential is checked by reading it, how it limits credentials, and, when its subscriptions are renewable logins, how to read and renew them. */
 export interface ModelProvider {
   readonly id: Vendor;
   readonly host: string;
@@ -63,6 +83,7 @@ export interface ModelProvider {
   readonly outgoing: (request: ProviderRequest, credential: ProviderCredential) => Outgoing;
   readonly probe: (credential: ProviderCredential) => Result<Outgoing | undefined, Problem>;
   readonly limits: ProviderLimits;
+  readonly logins?: ProviderLogins;
 }
 
 /**

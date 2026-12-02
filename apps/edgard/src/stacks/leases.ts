@@ -54,8 +54,24 @@ export async function teamRun(
   return found.ok ? ok(TeamRun.safeParse(found.value?.input).success) : found;
 }
 
+/** How many retries deep a lease's chain is followed, as the slot sweep does. */
+const retryDepth = 20;
+
+/** Holds for a lease no run still needs: its run and every retry after it ended. A retry works in the checkout of the run it retries, under that run's lease, so a failed run's slot stays in use while its retry goes. */
+const endedHolder = sql<boolean>`stack_leases.run_id IN (
+    SELECT leased.run_id FROM stack_leases AS leased
+    WHERE NOT EXISTS (
+      WITH RECURSIVE chain (id, depth) AS (
+        SELECT leased.run_id, 0
+        UNION ALL
+        SELECT runs.id, chain.depth + 1 FROM chain JOIN runs ON runs.retry_of = chain.id
+        WHERE chain.depth < ${retryDepth}
+      )
+      SELECT 1 FROM chain JOIN runs ON runs.id = chain.id
+      WHERE runs.status NOT IN ('succeeded', 'failed', 'cancelled')))`;
+
 /**
- * Leases a run the lowest free slot of its project's pool, or hands back the slot it already holds; a slot another worker takes at the same moment is skipped, so no slot is leased twice. A slot still leased to a run that ended counts as free, since a worker that restarted during that run never freed it, and the next stack on the slot reuses its compose project.
+ * Leases a run the lowest free slot of its project's pool, or hands back the slot it already holds; a slot another worker takes at the same moment is skipped, so no slot is leased twice. A slot still leased to a run that ended, with every retry of it, counts as free, since a worker that restarted during that run never freed it, and the next stack on the slot reuses its compose project.
  * @param database The database.
  * @param request The project, the run and the pool size.
  * @returns The slot, undefined when every slot is leased, or the database failure.
@@ -69,12 +85,7 @@ export function leaseSlot(
     await open
       .deleteFrom('stack_leases')
       .where('project', '=', project)
-      .where('run_id', 'in', (runs) =>
-        runs
-          .selectFrom('runs')
-          .select('id')
-          .where('status', 'in', ['succeeded', 'failed', 'cancelled']),
-      )
+      .where(endedHolder)
       .execute();
     for (let attempt = 0; attempt <= pool; attempt += 1) {
       const held = await open
@@ -124,7 +135,7 @@ export function freeSlot(database: Database, run: RunId): Promise<Result<void, D
 const endedLimit = 50;
 
 /**
- * Takes down the stack of each run that ended while it still held a slot, as when its worker restarted before it could, and frees the slot; a running run's stack stays up.
+ * Takes down the stack of each run that ended while it still held a slot, as when its worker restarted before it could, and frees the slot; a running run's stack stays up, and so does the stack of a failed run whose retry still goes.
  * @param database The database.
  * @param release Takes a run's stack down and frees its slot, from the lease the database holds.
  * @returns How many stacks it released, or the database failure.
@@ -136,9 +147,8 @@ export async function releaseEnded(
   const ended = await read(database, (open) =>
     open
       .selectFrom('stack_leases')
-      .innerJoin('runs', 'runs.id', 'stack_leases.run_id')
       .select('stack_leases.run_id')
-      .where('runs.status', 'in', ['succeeded', 'failed', 'cancelled'])
+      .where(endedHolder)
       .orderBy('stack_leases.run_id')
       .limit(endedLimit)
       .execute(),

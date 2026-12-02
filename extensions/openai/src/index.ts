@@ -3,10 +3,11 @@ import { responsesBody } from './request/body';
 import { host, outgoing, probe } from './request/sign';
 import { foldUsage } from './usage/fold';
 import { limits } from './usage/limits';
+import { logins } from './login/renew';
 
 export { foldUsage } from './usage/fold';
 
-/** OpenAI's Responses API, which OpenAI runtimes call through the proxy with an API key or a member's ChatGPT login. */
+/** OpenAI's Responses API, which OpenAI runtimes call through the proxy with an API key or a member's ChatGPT login, which it reads and renews. */
 export const openai = defineProvider({
   id: 'openai',
   host,
@@ -18,4 +19,5 @@ export const openai = defineProvider({
   outgoing,
   probe,
   limits,
+  logins,
 });

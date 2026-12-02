@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
 import { err, fromPromise, ok, problem, type Problem, type Result } from '@edgar/core';
 import { errors } from '../error';
-import type { ProviderLimits } from '../port/provider';
-import { expiresSoon, loginSecrets, type ChatgptLogin } from './login';
+import type { Login, ProviderLimits } from '../port/provider';
 import {
   inspectKey,
   secretMark,
@@ -11,17 +10,17 @@ import {
   type CredentialStore,
 } from '../proxy/credentials';
 
-/** One credential a session may send: a stored one with its id, or a workspace one with none; for a stored ChatGPT login the value is its access token. */
+/** One credential a session may send: a stored one with its id, or a workspace one with none; for a stored login the value is its access token. */
 export interface Candidate {
   readonly id: string | undefined;
   readonly kind: CredentialKind;
   readonly value: string;
   readonly limited: boolean;
-  readonly login?: ChatgptLogin;
+  readonly login?: Login;
 }
 
-/** The renewals of stored ChatGPT logins in flight, by credential id; one per worker, so one refresh token is sent once at a time. */
-export type Renewals = Map<string, Promise<Result<ChatgptLogin, Problem>>>;
+/** The renewals of stored logins in flight, by credential id; one per worker, so one renewal token is spent once at a time. */
+export type Renewals = Map<string, Promise<Result<Login, Problem>>>;
 
 /** A credential the workspace environment holds, in the order the workspace lists it. */
 export interface WorkspaceCredential {
@@ -38,13 +37,13 @@ export type Mark =
   | { readonly state: 'broken' }
   | { readonly state: 'limited'; readonly until: Date };
 
-/** What a rotating store reads and writes: the stored candidates in order, the workspace credentials, the marks, who paid, the renewal of a stored ChatGPT login that saves it before it is used, the renewals in flight, the rests of workspace subscription tokens, and how the provider of each host limits its credentials. */
+/** What a rotating store reads and writes: the stored candidates in order, the workspace credentials, the marks, who paid, the renewal of a stored login, for the host it signs requests for, that saves it before it is used, the renewals in flight, the rests of workspace subscription tokens, and how the provider of each host limits its credentials. */
 export interface RotationPorts {
   readonly limitsOf?: (host: string) => ProviderLimits | undefined;
   readonly candidates: (host: string) => Promise<Result<readonly Candidate[], Problem>>;
   readonly workspace: (host: string) => readonly WorkspaceCredential[];
   readonly mark: (id: string, mark: Mark) => Promise<Result<void, Problem>>;
-  readonly renew: (id: string, login: ChatgptLogin) => Promise<Result<ChatgptLogin, Problem>>;
+  readonly renew: (host: string, id: string, login: Login) => Promise<Result<Login, Problem>>;
   readonly renewals: Renewals;
   readonly paid: (id: string, requestKey: string) => Promise<Result<void, Problem>>;
   readonly lost: (failure: Problem) => void;
@@ -118,7 +117,7 @@ async function chainOf(
   for (const candidate of [...stored.value, ...workspace])
     for (const secret of candidate.login === undefined
       ? [candidate.value]
-      : loginSecrets(candidate.login))
+      : candidate.login.secrets)
       ports.seen.add(secret);
   const now = ports.now();
   const awake = (candidate: Candidate) =>
@@ -201,20 +200,22 @@ async function drop(response: Response): Promise<void> {
 }
 
 /**
- * Renews a stored ChatGPT login, one renewal per credential at a time: a request that finds one in flight waits for it instead of sending the same refresh token again.
+ * Renews a stored login, one renewal per credential at a time: a request that finds one in flight waits for it instead of spending the same renewal token again.
  * @param ports The store's ports.
+ * @param host The host the login signs requests for.
  * @param id The credential.
  * @param login The login as the request read it.
  * @returns The renewed login, or why it could not be renewed.
  */
 function renewOnce(
   ports: RotationPorts,
+  host: string,
   id: string,
-  login: ChatgptLogin,
-): Promise<Result<ChatgptLogin, Problem>> {
+  login: Login,
+): Promise<Result<Login, Problem>> {
   const running = ports.renewals.get(id);
   if (running !== undefined) return running;
-  const started = ports.renew(id, login).finally(() => {
+  const started = ports.renew(host, id, login).finally(() => {
     ports.renewals.delete(id);
   });
   ports.renewals.set(id, started);
@@ -222,23 +223,25 @@ function renewOnce(
 }
 
 /**
- * Brings a candidate's ChatGPT login up to date: renewed when its access token expires within five minutes, or when forced after a 401; every new token is redacted from then on, and any other candidate is returned as it is.
+ * Brings a candidate's login up to date: renewed once its renew-by time has come, or when forced after a 401; every new token is redacted from then on, and any other candidate is returned as it is.
  * @param ports The store's ports.
  * @param candidate The candidate.
+ * @param host The host the request goes to.
  * @param force Whether to renew whatever its expiry.
  * @returns The candidate to send, or why its login could not be renewed.
  */
 async function current(
   ports: RotationPorts,
   candidate: Candidate,
+  host: string,
   force: boolean,
 ): Promise<Result<Candidate, Problem>> {
   const { id, login } = candidate;
-  if (id === undefined || login === undefined || (!force && !expiresSoon(login, ports.now())))
-    return ok(candidate);
-  const renewed = await renewOnce(ports, id, login);
+  const due = login?.renewBy !== undefined && login.renewBy <= ports.now();
+  if (id === undefined || login === undefined || (!force && !due)) return ok(candidate);
+  const renewed = await renewOnce(ports, host, id, login);
   if (!renewed.ok) return renewed;
-  for (const secret of loginSecrets(renewed.value)) ports.seen.add(secret);
+  for (const secret of renewed.value.secrets) ports.seen.add(secret);
   return ok({ ...candidate, value: renewed.value.accessToken, login: renewed.value });
 }
 
@@ -251,14 +254,14 @@ interface Call {
 }
 
 /**
- * Sends a request once with a candidate, with the account of a ChatGPT login.
+ * Sends a request once with a candidate, with the account of a login.
  * @param candidate The candidate.
  * @param call The request.
  * @returns The answer, or `error_upstream_unreachable`.
  */
 async function sendWith(candidate: Candidate, call: Call): Promise<Result<Response, Problem>> {
   const sent = await fromPromise(
-    () => call.send(candidate.value, candidate.kind, candidate.login?.accountId),
+    () => call.send(candidate.value, candidate.kind, candidate.login?.account),
     (thrown) => thrown,
   );
   return sent.ok
@@ -267,7 +270,7 @@ async function sendWith(candidate: Candidate, call: Call): Promise<Result<Respon
 }
 
 /**
- * Sends a request with a candidate; a ChatGPT login answered with a 401 is renewed and sent once more, since its access token can end before its expiry.
+ * Sends a request with a candidate; a login answered with a 401 is renewed and sent once more, since its access token can end before its expiry.
  * @param ports The store's ports.
  * @param candidate The candidate.
  * @param call The request.
@@ -282,7 +285,7 @@ async function deliver(
   if (!first.ok) return first;
   if (first.value.status !== 401 || candidate.login === undefined)
     return ok({ candidate, response: first.value });
-  const renewed = await current(ports, candidate, true);
+  const renewed = await current(ports, candidate, call.host, true);
   if (!renewed.ok) return ok({ candidate, response: first.value });
   await drop(first.value);
   const second = await sendWith(renewed.value, call);
@@ -290,7 +293,7 @@ async function deliver(
 }
 
 /**
- * Sends a request with the first candidate; a 429 rests it until its reset and a 401 marks it broken, and either is sent again with the next candidate, since the provider did not process it, until the chain ends. A ChatGPT login whose renewal is refused is marked broken, and one that cannot be renewed now is skipped.
+ * Sends a request with the first candidate; a 429 rests it until its reset and a 401 marks it broken, and either is sent again with the next candidate, since the provider did not process it, until the chain ends. A login whose renewal is refused is marked broken, and one that cannot be renewed now is skipped.
  * @param ports The store's ports.
  * @param chain The candidates left.
  * @param call The host, the sender and the request key.
@@ -304,7 +307,7 @@ async function attempt(
   const [next, ...others] = chain;
   if (next === undefined)
     return err(problem(errors, 'error_credential_missing', { host: call.host }));
-  const ready = await current(ports, next, false);
+  const ready = await current(ports, next, call.host, false);
   if (!ready.ok) {
     if (ready.error.code === 'error_credential_refused')
       await park(ports, next, { state: 'broken' });
@@ -336,7 +339,7 @@ async function attempt(
 }
 
 /**
- * Builds the credential store of one session: subscriptions first (stored Claude tokens and ChatGPT logins, then the workspace's tokens), and API keys last, rotating past each limited or broken one.
+ * Builds the credential store of one session: subscriptions first (stored tokens and logins, then the workspace's tokens), and API keys last, rotating past each limited or broken one.
  * @param ports What the store reads and writes.
  * @returns The store; it refuses to serialize or print its credentials.
  */

@@ -178,8 +178,9 @@ function workspaceStore(
   return rotatingStore({
     candidates: () => Promise.resolve(ok([])),
     workspace: (host) => workspaceCredentials(environment, providers, host),
+    limitsOf: (host) => providers.find((provider) => provider.host === host)?.limits,
     mark: () => Promise.resolve(ok(undefined)),
-    renew: (_id, login) => Promise.resolve(ok(login)),
+    renew: (_host, _id, login) => Promise.resolve(ok(login)),
     renewals: new Map(),
     paid: () => Promise.resolve(ok(undefined)),
     lost: () => undefined,

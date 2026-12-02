@@ -10,10 +10,11 @@ import {
   type ProviderError,
   type Result,
   type RunEvidence,
+  runId,
   type RunId,
 } from '@edgar/core';
 import type { DatabaseFailure } from '@edgar/database';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { RunVariables } from '../cards/environments';
 import { errors } from '../error';
 import type { Logger } from '../process/logger';
@@ -115,7 +116,17 @@ function warned(
 }
 
 /**
- * Takes the screenshots of a run's stack once it is healthy, and shows them as a section that refers to each image as `evidence:<name>.png` and names each one it could not take with its code. A screenshot with `paths` is taken only when the change touched one of them. A run that holds no lease, such as one an outside author started, or whose change touched no screenshot's paths, shows nothing and runs nothing. Every helper call stops with the step that asked, and each failure is logged with its full text.
+ * Names the run whose lease and stack a run's screenshots use: the run its checkout is named by, which is the run a retry retries, as the checks do.
+ * @param request The run asking.
+ * @returns The run its checkout is named by, or the run asking when the folder names none.
+ */
+function holderOf(request: EvidenceRequest): RunId {
+  const named = runId.safeParse(basename(request.checkout));
+  return named.success ? named.data : request.runId;
+}
+
+/**
+ * Takes the screenshots of a run's stack once it is healthy, and shows them as a section that refers to each image as `evidence:<name>.png` and names each one it could not take with its code. A screenshot with `paths` is taken only when the change touched one of them. A retry uses the lease and stack of the run it retries, whose checkout it works in. A run that holds no lease, such as one an outside author started, or whose change touched no screenshot's paths, shows nothing and runs nothing. Every helper call stops with the step that asked, and each failure is logged with its full text.
  * @param stacks The `[stack]` of each project, by name.
  * @param context The screenshots' context.
  * @param request The run asking.
@@ -127,7 +138,8 @@ async function screenshotsOf(
   request: EvidenceRequest,
 ): Promise<Result<RunEvidence, ProviderError>> {
   const run = request.runId;
-  const held = await context.held(run);
+  const holder = holderOf(request);
+  const held = await context.held(holder);
   if (!held.ok) {
     const { retry, progress } = held.error;
     return err(warned(context, run, stackFailure(held.error, 'capture', retry, progress)));
@@ -136,7 +148,7 @@ async function screenshotsOf(
   const shots = touchedShots(stack?.screenshots ?? [], request);
   if (held.value === undefined || stack === undefined || shots.length === 0)
     return ok({ section: '', files: [] });
-  const target = { project: held.value.project, slot: held.value.slot, run };
+  const target = { project: held.value.project, slot: held.value.slot, run: holder };
   const variables = stackVariables(stack, target.slot);
   const stopping = { ...context, stop: request.signal };
   const health = await callHelper(stopping, 'health', target, variables);

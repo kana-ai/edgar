@@ -30,6 +30,7 @@ interface World {
   lease: { readonly project: string; readonly slot: number } | undefined;
   readable: boolean;
   readonly logged: string[];
+  readonly holders: string[];
 }
 
 function worldOf(): { readonly world: World; readonly context: ScreenshotContext } {
@@ -42,6 +43,7 @@ function worldOf(): { readonly world: World; readonly context: ScreenshotContext
     lease: { project: 'web', slot: 2 },
     readable: true,
     logged: [],
+    holders: [],
   };
   const context: ScreenshotContext = {
     callMilliseconds: 60_000,
@@ -54,7 +56,10 @@ function worldOf(): { readonly world: World; readonly context: ScreenshotContext
         return { code, output: 'edgar-stack-run: no page\n' };
       },
     },
-    held: async () => ok(world.lease),
+    held: async (holder) => {
+      world.holders.push(holder);
+      return ok(world.lease);
+    },
     read: async (path) => {
       world.reads.push(path);
       return world.readable ? ok(png) : err('EACCES: permission denied');
@@ -106,6 +111,22 @@ describe('screenshotEvidence', () => {
       `${captureRoot}/${run}/settings-dark.png`,
     ]);
     expect(RunEvidence.safeParse(collected.ok ? collected.value : undefined).success).toBe(true);
+  });
+
+  test('looks up the lease of the run whose checkout a retry works in, and takes its screenshots on that run', async () => {
+    const { world, context } = worldOf();
+    const retry = runId.parse('01900000-0000-7000-8000-0000000000ff');
+    const collected = await screenshotEvidence(new Map([['web', stack]]), context).collect({
+      ...request,
+      runId: retry,
+    });
+    expect(collected.ok).toBe(true);
+    expect(world.holders).toEqual([run]);
+    expect(world.calls).toEqual([
+      `health web 2 ${run}`,
+      `capture web 2 ${run} home 4000 /`,
+      `capture web 2 ${run} settings-dark 4000 /settings?theme=dark`,
+    ]);
   });
 
   test('keeps the screenshots it took when one fails, and names the one it could not take', async () => {

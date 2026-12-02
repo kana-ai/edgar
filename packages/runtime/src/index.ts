@@ -148,7 +148,9 @@ export {
   type Outgoing,
   type ProviderCall,
   type ProviderCredential,
+  type Login,
   type ProviderLimits,
+  type ProviderLogins,
   type ProviderRequest,
   type ProviderVariables,
   type UsageFold,
@@ -165,7 +167,6 @@ export {
 } from './proxy/credentials';
 export { sealingKey } from './credentials/cipher';
 export { checkCredential, type Checked } from './credentials/probe';
-export { parseLogin, renewLogin, type ChatgptLogin } from './credentials/login';
 export {
   listCredentials,
   markCredential,
