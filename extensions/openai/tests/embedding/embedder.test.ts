@@ -6,6 +6,7 @@ import { embedder } from '../../src/embedding/embedder';
 type Send = Parameters<typeof embedder>[1];
 
 const key = 'sk-test-0000';
+const vector = Array.from({ length: 1024 }, (_, index) => index / 1024);
 const signal = new AbortController().signal;
 
 /**
@@ -69,7 +70,7 @@ const failures = [
     body: vendor(
       'requests',
       'rate_limit_exceeded',
-      'Rate limit reached for text-embedding-3-small.',
+      'Rate limit reached for text-embedding-3-large.',
     ),
     code: 'error_embedding_rate_limited',
     retry: 'temporary',
@@ -82,31 +83,55 @@ const failures = [
   },
   { status: 418, body: {}, code: 'error_embedding_unexpected', retry: 'permanent' },
   { status: 200, body: { data: [] }, code: 'error_embedding_bad_answer', retry: 'permanent' },
+  {
+    status: 200,
+    body: { data: [{ embedding: [1, 2] }] },
+    code: 'error_embedding_bad_answer',
+    retry: 'permanent',
+  },
 ] as const;
 
 describe('embedder', () => {
   test('embeds a text, sending the model and the key only in the header', async () => {
     const fake = answering(200, {
       object: 'list',
-      data: [{ object: 'embedding', index: 0, embedding: [0.5, -0.25] }],
-      model: 'text-embedding-3-small',
+      data: [{ object: 'embedding', index: 0, embedding: vector }],
+      model: 'text-embedding-3-large',
     });
     const result = await embedder(key, fake.send).embed('hello', signal);
     expect(result).toEqual({
       ok: true,
-      value: { model: 'text-embedding-3-small', vector: [0.5, -0.25] },
+      value: { model: 'text-embedding-3-large@1024', vector },
     });
     expect(fake.seen.map((init) => init.body)).toEqual([
-      '{"model":"text-embedding-3-small","input":"hello"}',
+      '{"model":"text-embedding-3-large","input":"hello","dimensions":1024}',
     ]);
   });
 
   test('is what the OpenAI provider embeds with, and sends the key as a bearer token', async () => {
-    const fake = answering(200, { data: [{ embedding: [1] }] });
+    const fake = answering(200, { data: [{ embedding: vector }] });
     const built = openai.embedder?.(key, fake.send);
-    expect(built?.model).toBe('text-embedding-3-small');
+    expect(built?.model).toBe('text-embedding-3-large@1024');
     expect(await built?.embed('hello', signal)).toMatchObject({ ok: true });
     expect(new Headers(fake.seen[0]?.headers).get('authorization')).toBe(`Bearer ${key}`);
+  });
+
+  test('cuts a long text to 8,191 bytes, never inside a character', async () => {
+    const fake = answering(200, { data: [{ embedding: vector }] });
+    await embedder(key, fake.send).embed('é'.repeat(5000), signal);
+    await embedder(key, fake.send).embed('a'.repeat(8191), signal);
+    expect(fake.seen.map((init) => init.body)).toEqual([
+      JSON.stringify({
+        model: 'text-embedding-3-large',
+        input: 'é'.repeat(4095),
+        dimensions: 1024,
+      }),
+      JSON.stringify({
+        model: 'text-embedding-3-large',
+        input: 'a'.repeat(8191),
+        dimensions: 1024,
+      }),
+    ]);
   });
 
   test.each(failures)('maps status $status to $code', async ({ status, body, code, retry }) => {

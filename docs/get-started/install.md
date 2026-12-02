@@ -57,7 +57,7 @@ Run the two programs from the root of the repository:
 
 ## Start the database
 
-EDGAR stores everything in Postgres with two extensions: `pg_search` and `vector`. The `compose.yaml` file at the root runs ParadeDB, which is Postgres with both extensions.
+EDGAR stores everything in Postgres with two extensions: `pg_search` and `vector` (0.7 or newer). The `compose.yaml` file at the root runs ParadeDB, which is Postgres with both extensions.
 
 ```bash
 docker compose up -d database

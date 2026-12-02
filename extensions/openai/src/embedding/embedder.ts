@@ -15,9 +15,28 @@ type Send = (url: string, init: RequestInit) => Promise<Response>;
 
 const endpoint = 'https://api.openai.com/v1/embeddings';
 
+/** How many numbers each vector keeps of the model's 3072: the smallest size that kept every right answer in the top ten when it was measured. */
+const dimensions = 1024;
+
+/** The name vectors are stored under, which holds their length, so vectors of two lengths never compare. */
+const storedModel = `${embeddingModel}@${dimensions}`;
+
+/** The most UTF-8 bytes of a text that are embedded, so it always fits the model's 8,192 tokens: no token is shorter than a byte. */
+const maximumBytes = 8_191;
+
 const answer = z.object({
-  data: z.tuple([z.object({ embedding: z.array(z.number()).min(1) })]),
+  data: z.tuple([z.object({ embedding: z.array(z.number()).length(dimensions) })]),
 });
+
+/**
+ * Cuts a text to the longest start that fits, never inside a character.
+ * @param text The text.
+ * @returns The text, or its start.
+ */
+function fitting(text: string): string {
+  const start = new TextEncoder().encode(text).subarray(0, maximumBytes);
+  return new TextDecoder().decode(start, { stream: true });
+}
 
 /**
  * Embeds one text with the OpenAI embeddings API.
@@ -36,7 +55,7 @@ async function embedWith(
   const request: RequestInit = {
     method: 'POST',
     headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ model: embeddingModel, input: text }),
+    body: JSON.stringify({ model: embeddingModel, input: fitting(text), dimensions }),
     signal,
   };
   const sent = await fromPromise(
@@ -52,7 +71,7 @@ async function embedWith(
     return err(statusFailure(sent.value.status, body.ok ? body.value : undefined));
   const parsed = answer.safeParse(body.ok ? body.value : undefined);
   if (!parsed.success) return err(mapped(badAnswer, undefined, { status: sent.value.status }));
-  return ok({ model: embeddingModel, vector: parsed.data.data[0].embedding });
+  return ok({ model: storedModel, vector: parsed.data.data[0].embedding });
 }
 
 /**
@@ -63,7 +82,7 @@ async function embedWith(
  */
 export function embedder(apiKey: string, send: Send): Embedder {
   return {
-    model: embeddingModel,
+    model: storedModel,
     embed: (text, signal) => embedWith(apiKey, send, text, signal),
   };
 }

@@ -63,7 +63,7 @@ export function recallStatement(
       ) top
     ), semantic AS (
       SELECT id, row_number() OVER (ORDER BY distance) AS rank FROM (
-        SELECT id, embedding <=> ${vector}::vector AS distance FROM memories
+        SELECT id, embedding <=> ${vector}::halfvec AS distance FROM memories
         WHERE embedding_model = ${model}::text AND ${visible}
         ORDER BY distance LIMIT 20
       ) nearest
