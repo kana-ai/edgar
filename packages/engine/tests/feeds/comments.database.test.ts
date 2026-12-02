@@ -184,6 +184,20 @@ async function endedRun(project: ProjectId): Promise<RunId> {
 }
 
 /**
+ * Makes a run the retry of another, from a later stage.
+ * @param retry The retry.
+ * @param of The run it retries.
+ * @returns Once it retries that run.
+ */
+async function retries(retry: RunId, of: RunId): Promise<void> {
+  await database()
+    .updateTable('runs')
+    .set({ retry_of: of, retry_from_stage: 3 })
+    .where('id', '=', retry)
+    .execute();
+}
+
+/**
  * Polls the project's only feed once, due now.
  * @param project The project.
  * @param comments The page's comments.
@@ -329,6 +343,31 @@ describe('comments', () => {
     expect((await startedFor(project)).runs).toMatchObject([
       { trigger_key: 'revise:c51', input: { runId: next } },
     ]);
+  });
+
+  test("revises a retry of the card's run for a comment on its card, and never a retry of another source's ticket", async () => {
+    const project = await oneFeed();
+    const ended = await endedRun(project);
+    const retry = await readyRun(project, 'parked', `retry:${ended}:1:3`);
+    await retries(retry, ended);
+    await database()
+      .updateTable('runs')
+      .set({ input: jsonb({ item: { key: 'APP-9' } }) })
+      .where('id', '=', ended)
+      .execute();
+    const onCard = comment('c53', {
+      on: upstreamId.parse('CARD-1'),
+      onUrl: 'https://tracker.example.com/CARD-1',
+    });
+    expect(await poll(project, [onCard])).toBe(1);
+    expect((await startedFor(project)).runs).toMatchObject([
+      { trigger_key: 'revise:c53', input: { runId: retry, item: { key: 'APP-9' } } },
+    ]);
+    const elsewhere = await oneFeed();
+    const other = await seedRun(database(), elsewhere, 'other:CARD-1');
+    await retries(await readyRun(elsewhere, 'parked', `retry:${other}:1:3`), other);
+    expect(await poll(elsewhere, [{ ...onCard, commentId: 'c54' }])).toBe(0);
+    expect((await startedFor(elsewhere)).runs).toEqual([]);
   });
 
   test("answers the open question of the card's next run once its first run ended", async () => {

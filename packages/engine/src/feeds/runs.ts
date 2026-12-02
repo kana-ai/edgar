@@ -87,7 +87,7 @@ export function reviseRun(
     settings: { mode: 'feeder_team', feed: feed.name, tracker: feed.settings.tracker },
     input: {
       ...thread,
-      item: key === null ? thread.item : { ...thread.item, key },
+      item: key === undefined ? thread.item : { ...thread.item, key },
       body: ordered.map(fenced).join('\n\n'),
     },
   };

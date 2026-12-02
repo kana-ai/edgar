@@ -35,6 +35,16 @@ export function startedBy(column: string, key: string | RawBuilder<string>): Raw
 }
 
 /**
+ * Matches the runs of a mount's cards by the card each run's ticket names: the runs that card started, and the retries of a run of it, whose trigger keys are their own; never a retry of a ticket the mount did not start.
+ * @param extension The mount the cards' runs are keyed by.
+ * @returns The condition on runs.
+ */
+export function ofCards(extension: string): RawBuilder<boolean> {
+  const key = sql<string>`${`${extension}:`} || runs.ticket`;
+  return sql<boolean>`(${startedBy('runs.trigger_key', key)} OR (runs.retry_of IS NOT NULL AND EXISTS (SELECT 1 FROM runs card WHERE card.project_id = runs.project_id AND card.ticket = runs.ticket AND card.trigger_key = ${key})))`;
+}
+
+/**
  * The number of a family's next run: one past the highest its runs used, so its trigger key stays unique.
  * @param runs The family's runs.
  * @returns The number.
