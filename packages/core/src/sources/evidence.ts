@@ -3,12 +3,10 @@ import type { ProviderError } from '../errors/provider';
 import type { RunId } from '../ids/schemas';
 import type { Result } from '../result/value';
 import type { RepositoryName } from './forge';
+import { fileBytes, PlainFileName, type Sandbox } from './sandbox';
 
 /** The most characters one provider's markdown section may hold. */
 export const evidenceSectionLimit = 10_000;
-
-/** The most bytes one evidence file may hold. */
-const evidenceFileBytes = 5 * 1024 * 1024;
 
 /** What a provider gives back: a markdown section for the pull request body, and at most 20 files, each named by one plain file name, kept in the run's folder. */
 export const RunEvidence = z.strictObject({
@@ -16,11 +14,11 @@ export const RunEvidence = z.strictObject({
   files: z
     .array(
       z.strictObject({
-        name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/, 'use a plain file name'),
+        name: PlainFileName,
         contents: z
           .custom<Uint8Array>((value) => value instanceof Uint8Array, 'use bytes')
-          .refine((bytes) => bytes.byteLength <= evidenceFileBytes, {
-            error: `use at most ${evidenceFileBytes} bytes`,
+          .refine((bytes) => bytes.byteLength <= fileBytes, {
+            error: `use at most ${fileBytes} bytes`,
           }),
       }),
     )
@@ -38,7 +36,7 @@ export const EvidenceImageName = z
   .regex(/^[0-9a-f]{32}\.(?:png|jpg|webp)$/, 'use a public image name');
 
 /**
- * What a provider is asked about: the run, the repository and its checkout after the checks passed, the paths the change touched, the run's variables, and the signal that stops the work.
+ * What a provider is asked about: the run, the repository and its checkout after the checks passed, the paths the change touched, the run's variables, a sandbox for its own programs, and the signal that stops the work.
  * shortcut: `variables` is empty until a slot can carry its own environment; fill it from the slot once that exists.
  */
 export interface EvidenceRequest {
@@ -47,6 +45,7 @@ export interface EvidenceRequest {
   readonly checkout: string;
   readonly changedPaths: readonly string[];
   readonly variables: Readonly<Record<string, string>>;
+  readonly sandbox: Sandbox;
   readonly signal: AbortSignal;
 }
 

@@ -41,8 +41,11 @@ export const unitProperties = [
   'RuntimeMaxSec',
 ] as const;
 
+/** The unit properties a session with no network also needs: its own network namespace and an empty /run. */
+export const networkProperties = ['PrivateNetwork', 'TemporaryFileSystem'] as const;
+
 /** One unit property. */
-export type UnitProperty = (typeof unitProperties)[number];
+export type UnitProperty = (typeof unitProperties)[number] | (typeof networkProperties)[number];
 
 /** The resource limits of one session. */
 export interface UnitLimits {
@@ -69,12 +72,13 @@ export const defaultSessionPath = '/usr/local/bin:/usr/bin:/bin';
 /** A plain absolute path: no spaces, quotes or characters a unit property would read specially. */
 const plainPath = /^\/[A-Za-z0-9._/-]+$/;
 
-/** What a session unit runs and where; `sessionRoot` is the launcher's SESSION_ROOT, where the environment file goes; `cache`, a project's folder under the launcher's CACHE_ROOT, is the one extra folder a setup step may write; `readOnly` are paths in the slot the unit may not write, such as a project's protected files. */
+/** What a session unit runs and where; `sessionRoot` is the launcher's SESSION_ROOT, where the environment file goes; `cache`, a project's folder under the launcher's CACHE_ROOT, is the one extra folder a setup step may write; `readOnly` are paths in the slot the unit may not write, such as a project's protected files; `network` set to `none` gives the unit only a loopback of its own, where it reaches nothing of the host. */
 export interface UnitSpec {
   readonly sessionId: SessionId;
   readonly slot: string;
   readonly cache?: string;
   readonly readOnly?: readonly string[];
+  readonly network?: 'none';
   readonly sessionRoot: string;
   readonly access: SlotAccess;
   readonly limits: UnitLimits;
@@ -193,7 +197,7 @@ export function readOnlyPaths(
 }
 
 /**
- * Builds the launcher call of one session's transient unit and its environment file, with the extra writable cache folder when the spec has one and each read-only path; each `$` of the command is doubled, since systemd-run expands `${NAME}` in a command line and would blank a shell's `${dir##*-}`, and reads `$$` back as `$`; the argv names no user, as the launcher runs the unit as a free agent pool user that only it chooses and grants the slot, with every other process hidden; a policy the host cannot enforce is refused, never weakened.
+ * Builds the launcher call of one session's transient unit and its environment file, with the extra writable cache folder when the spec has one, each read-only path and no network when the spec asks for none; each `$` of the command is doubled, since systemd-run expands `${NAME}` in a command line and would blank a shell's `${dir##*-}`, and reads `$$` back as `$`; the argv names no user, as the launcher runs the unit as a free agent pool user that only it chooses and grants the slot, with every other process hidden; a policy the host cannot enforce is refused, never weakened.
  * @param spec What the unit runs and where.
  * @param enforceable The properties this host enforces.
  * @returns The unit name, the sudo argv and the environment file, or why it cannot be built.
@@ -204,7 +208,9 @@ export function sessionUnit(
 ): Result<SessionUnit, Problem> {
   const bad = invalid(spec) ?? strayReadOnly(spec);
   if (bad !== undefined) return err(bad);
-  const missing = unitProperties.find((property) => !enforceable.has(property));
+  const needed =
+    spec.network === 'none' ? [...unitProperties, ...networkProperties] : unitProperties;
+  const missing = needed.find((property) => !enforceable.has(property));
   if (missing !== undefined)
     return err(problem(errors, 'error_sandbox_unenforceable', { property: missing }));
   const limits = spec.limits;
@@ -220,6 +226,7 @@ export function sessionUnit(
     String(limits.runtimeMaxSeconds),
     ...(spec.cache === undefined ? [] : ['--cache', spec.cache]),
     ...(spec.readOnly ?? []).flatMap((path) => ['--read-only', path]),
+    ...(spec.network === 'none' ? ['--no-network'] : []),
     '--',
     ...spec.command.map((part) => part.replaceAll('$', () => '$$')),
   ];

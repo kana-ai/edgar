@@ -5,7 +5,7 @@ import {
   systemdVersion,
   workerUnitOf,
 } from '../../src/sandbox/host';
-import { unitProperties } from '../../src/sandbox/unit';
+import { networkProperties, unitProperties } from '../../src/sandbox/unit';
 
 const modern = {
   systemd: 255,
@@ -57,7 +57,12 @@ describe('host enforcement', () => {
   });
 
   test('a modern systemd host with cgroup v2 and the agent uid enforces every property', () => {
-    expect([...enforceable(modern)].toSorted()).toEqual([...unitProperties].toSorted());
+    expect([...enforceable(modern)].toSorted()).toEqual(
+      [...unitProperties, ...networkProperties].toSorted(),
+    );
+    expect(
+      networkProperties.filter((name) => enforceable({ ...modern, systemd: 237 }).has(name)),
+    ).toEqual(['PrivateNetwork']);
   });
 
   test.each([

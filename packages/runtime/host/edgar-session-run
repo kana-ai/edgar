@@ -4,9 +4,11 @@
 # Each session runs as a free user of the agent pool, held by a lock for the unit's whole
 # life, and only that user is granted the slot. A setup step also gets --cache: its project's
 # folder under CACHE_ROOT, the one extra path it may write. Each --read-only path, such as a
-# project's protected file, is a path in the slot's working tree the session may not write. The unit stops whenever the
-# EDGAR service that called the launcher stops or restarts.
-# Usage: edgar-session-run <session-id> <ro|rw> <slot> <memory-max-bytes> <tasks-max> <runtime-max-seconds> [--cache <folder>] [--read-only <path>]... -- <command...>
+# project's protected file, is a path in the slot's working tree the session may not write. With
+# --no-network the unit has only a loopback of its own and an empty /run, and its command never starts
+# where the kernel did not give it both. The unit stops whenever the EDGAR service that called the
+# launcher stops or restarts.
+# Usage: edgar-session-run <session-id> <ro|rw> <slot> <memory-max-bytes> <tasks-max> <runtime-max-seconds> [--cache <folder>] [--read-only <path>]... [--no-network] -- <command...>
 #        edgar-session-run stop <session-id>
 #        edgar-session-run remove <run-id>
 set -euo pipefail
@@ -70,7 +72,7 @@ if [[ ${1:-} == remove ]]; then
   exit 0
 fi
 
-(($# >= 7)) || refuse 'usage: edgar-session-run <session-id> <ro|rw> <slot> <memory-max-bytes> <tasks-max> <runtime-max-seconds> [--cache <folder>] [--read-only <path>]... -- <command...>'
+(($# >= 7)) || refuse 'usage: edgar-session-run <session-id> <ro|rw> <slot> <memory-max-bytes> <tasks-max> <runtime-max-seconds> [--cache <folder>] [--read-only <path>]... [--no-network] -- <command...>'
 id=$1 access=$2 slot=$3 memory=$4 tasks=$5 runtime=$6
 shift 6
 cache=''
@@ -85,6 +87,12 @@ while [[ $1 == --read-only ]]; do
   read_only+=("$2")
   shift 2
 done
+isolated=''
+if [[ $1 == --no-network ]]; then
+  (($# >= 2)) || refuse 'expected -- after --no-network'
+  isolated=yes
+  shift 1
+fi
 [[ $1 == -- ]] || refuse 'expected -- before the command'
 shift 1
 (($# > 0)) || refuse 'there is no command'
@@ -162,7 +170,8 @@ acl=()
 for ((n = 1; n <= pool_size; n++)); do
   if [[ $user_prefix$n != "$agent" ]]; then acl+=(-x "u:$user_prefix$n,d:u:$user_prefix$n"); fi
 done
-setfacl -R -P "${acl[@]}" -m "u:$agent:rwX,d:u:$agent:rwX" -- "$slot" || refuse "cannot grant the slot to $agent"
+# The service user keeps what the session writes readable to itself, in a folder other users cannot read too.
+setfacl -R -P "${acl[@]}" -m "u:$agent:rwX,d:u:$agent:rwX,u:$SUDO_UID:rwX,d:u:$SUDO_UID:rwX" -- "$slot" || refuse "cannot grant the slot to $agent"
 if [[ -n $cache ]]; then
   setfacl -R -P "${acl[@]}" -m "u:$agent:rwX,d:u:$agent:rwX" -- "$cache" || refuse "cannot grant the cache to $agent"
 fi
@@ -174,6 +183,17 @@ else
 fi
 if [[ -n $cache ]]; then paths+=(--property="ReadWritePaths=$cache"); fi
 for path in "${read_only[@]}"; do paths+=(--property="ReadOnlyPaths=$path"); done
+
+network=()
+program=(/usr/bin/env -- "$@")
+if [[ -n $isolated ]]; then
+  host_network=$(readlink /proc/1/ns/net) || refuse "cannot read the host's network namespace"
+  network=(--property=PrivateNetwork=yes --property=TemporaryFileSystem=/run:ro)
+  # Some hosts accept these properties and ignore them, so the unit looks at what it got before its command starts.
+  # The dollars are doubled since systemd-run expands a command line; bash -p reads no file or function of the session.
+  check="own=\$\$(/usr/bin/readlink /proc/self/ns/net) && [[ \$\$own == net:* && \$\$1 == net:* && \$\$own != \"\$\$1\" && ! -e \$\$2 ]] || { echo 'edgar-session-run: this host does not take the network away' >&2; exit 64; }; shift 2; exec \"\$\$@\""
+  program=(/bin/bash -p -c "$check" edgar-session-run "$host_network" "$private_root" "${program[@]}")
+fi
 
 code=0
 systemd-run \
@@ -194,11 +214,12 @@ systemd-run \
   --property=NoNewPrivileges=yes \
   --property=IPAddressAllow=localhost \
   --property=IPAddressDeny=any \
+  "${network[@]}" \
   --property="StopPropagatedFrom=$worker" \
   --property="After=$worker" \
   --property="MemoryMax=$memory" \
   --property="TasksMax=$tasks" \
   --property="RuntimeMaxSec=$runtime" \
   --property="EnvironmentFile=$private" \
-  -- /usr/bin/env -- "$@" || code=$?
+  -- "${program[@]}" || code=$?
 exit "$code"

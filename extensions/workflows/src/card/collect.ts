@@ -11,6 +11,7 @@ import {
   type EvidenceRequest,
   type Problem,
   type Result,
+  type Sandbox,
 } from '@edgar/core';
 import type { StepContext } from '@edgar/engine';
 import type { z } from 'zod';
@@ -34,23 +35,30 @@ const warned = 0.9;
  * @param provider The provider.
  * @param request What it is asked about.
  * @param milliseconds How long it may take.
+ * @param open Opens the sandbox of its programs, closed once it answered or ran out of time.
  * @returns Its answer.
  */
 async function answerOf(
   mount: string,
   provider: EvidenceProvider,
-  request: EvidenceRequest,
+  request: Omit<EvidenceRequest, 'sandbox'>,
   milliseconds: number,
+  open: (signal: AbortSignal) => Sandbox & AsyncDisposable,
 ): Promise<Answer> {
   const ended = AbortSignal.any([request.signal, AbortSignal.timeout(milliseconds)]);
   const signal = AbortSignal.any([
     request.signal,
     AbortSignal.timeout(Math.floor(milliseconds * warned)),
   ]);
+  await using sandbox = open(ended);
   const call = async (): Promise<Answer> => {
     const given = await fromPromise(
       async (): Promise<Answer> => {
-        const answer = await provider.collect({ ...request, signal });
+        const answer = await provider.collect({
+          ...request,
+          signal,
+          sandbox: { run: sandbox.run },
+        });
         return answer.ok ? answer : err(answer.error);
       },
       (thrown) =>
@@ -58,7 +66,7 @@ async function answerOf(
     );
     return given.ok ? given.value : given;
   };
-  return keyedCall(`evidence:${request.runId}:${mount}`, ended, call, {
+  return await keyedCall(`evidence:${request.runId}:${mount}`, ended, call, {
     outcome: err(problem(errors, 'error_evidence_late', { mount })),
     late: () => undefined,
     busy: () => undefined,
@@ -113,18 +121,19 @@ async function entryOf(
  * @returns The state with each provider's entry, or the state as it was when no provider is mounted.
  */
 export async function collected(
-  ports: Pick<CardPorts, 'evidence' | 'keep' | 'missed'>,
+  ports: Pick<CardPorts, 'evidence' | 'keep' | 'missed' | 'sandbox'>,
   context: StepContext,
   state: z.infer<typeof Vetted>,
   signal: AbortSignal,
   seconds: number = collectSeconds,
 ): Promise<Result<z.infer<typeof Vetted>, CallFailure>> {
   if (ports.evidence.size === 0) return ok(state);
-  const request: EvidenceRequest = {
+  const changedPaths = state.rounds.at(-1)?.changedPaths ?? state.plan.paths;
+  const request = {
     runId: context.runId,
     repository: state.project.repository,
     checkout: state.slot.path,
-    changedPaths: state.rounds.at(-1)?.changedPaths ?? state.plan.paths,
+    changedPaths,
     variables: {},
     signal,
   };
@@ -132,7 +141,9 @@ export async function collected(
   const evidence: EvidenceEntry[] = [];
   for (const [mount, provider] of ports.evidence) {
     const share = Math.max(0, ends - performance.now()) / (ports.evidence.size - evidence.length);
-    const answer = await answerOf(mount, provider, request, Math.floor(share));
+    const answer = await answerOf(mount, provider, request, Math.floor(share), (ended) =>
+      ports.sandbox(state.slot, changedPaths, ended),
+    );
     evidence.push(await entryOf(ports, context, mount, answer));
   }
   return ok({ ...state, evidence });

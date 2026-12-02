@@ -9,6 +9,7 @@ import type {
   Result,
   ReviewLevel,
   RunEvidence,
+  Sandbox,
   SilenceReason,
 } from '@edgar/core';
 import type { LocalContext, QueuedNotice, StepContext } from '@edgar/engine';
@@ -158,6 +159,12 @@ export interface CardPorts {
   ) => Promise<Result<undefined, { readonly reason: string }>>;
   /** The mounted evidence providers by mount id, asked once the checks passed and before the pull request opens. */
   readonly evidence: ReadonlyMap<string, EvidenceProvider>;
+  /** Opens a sandbox on a slot's base and change for one provider's programs, until the signal fires; disposing it stops taking programs and removes its copies. */
+  readonly sandbox: (
+    slot: SlotFacts,
+    changedPaths: readonly string[],
+    signal: AbortSignal,
+  ) => Sandbox & AsyncDisposable;
   /** Writes one provider's files to the run's folder, in a folder of that mount's own, replacing what an earlier try wrote there, and gives each image among them a public name, returned by file name. */
   readonly keep: (
     context: StepContext,
