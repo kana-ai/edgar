@@ -78,7 +78,7 @@ export async function familyRuns(
       );
     })
     .selectFrom('runs')
-    .select(['id', 'status', 'ticket', 'settings', 'trigger_key', 'created_at'])
+    .select(['id', 'status', 'ticket', 'settings', 'trigger_key', 'retry_of', 'created_at'])
     .select(sql<string | null>`input->'item'->>'title'`.as('title'))
     .select(sql<string | null>`input->'item'->>'body'`.as('body'))
     .select(sql<string | null>`input->'item'->>'request'`.as('request'))
@@ -87,6 +87,20 @@ export async function familyRuns(
     .where('id', 'in', (creator) => creator.selectFrom('family').select('family.id'))
     .orderBy('created_at', 'desc')
     .execute();
+}
+
+/**
+ * Finds the run that holds the card a run works on: the first of its retry chain, since a retry from a later stage starts from that stage's own state, not the card the chain began with.
+ * @param runs The family's runs, which hold every run of the chain.
+ * @param run The run, a retry or not.
+ * @returns The first run of the chain, or the run itself when it retries none of them.
+ */
+function firstOf<Run extends { readonly id: string; readonly retry_of: string | null }>(
+  runs: readonly Run[],
+  run: Run,
+): Run {
+  const before = runs.find((candidate) => candidate.id === run.retry_of);
+  return before === undefined ? run : firstOf(runs, before);
 }
 
 /** What a new open version of a card that already ran means: the card's newest run takes it, or the card came back after that run finished, so run `n` of its family starts. */
@@ -108,7 +122,7 @@ type Version = Pick<FeedItem, 'upstreamId' | 'assignedToEdgar' | 'request'> & {
 };
 
 /**
- * Decides what a new open version of a card means once the card has a run: when its newest run, retries counted, finished, and the version names a request other than that run's, or names none and since that run started the card's title or text changed, or a version of it was closed, or was not assigned to Edgar while this one is, the next run of the card starts; otherwise the newest run takes the version, so Edgar's own comments and labels after a run start nothing.
+ * Decides what a new open version of a card means once the card has a run: when its newest run, retries counted, finished, and the version names a request other than the one that run works on, or names none and its title or text differs from the card that run works on, or since that run started a version of it was closed, or was not assigned to Edgar while this one is, the next run of the card starts; otherwise the newest run takes the version, so Edgar's own comments and labels after a run start nothing.
  * shortcut: a feed that reads only the cards assigned to Edgar never sees one handed to a person, so handing it back starts nothing unless it was also edited or reopened; carry the hand-over time on the item if that is ever needed.
  * @param open The page's transaction.
  * @param feed The feed that stored the version, the card's mount and the project that runs it.
@@ -127,8 +141,9 @@ export async function againOf(
   const stays = { kind: 'newest', run: runId.parse(newest.id) } as const;
   if (runMoves[newest.status].length > 0) return stays;
   const again: Again = { kind: 'again', n: nextNumber(runs) };
-  if (item.request !== undefined) return newest.request === item.request ? stays : again;
-  const edited = newest.title !== item.title || newest.body !== item.body;
+  const worked = firstOf(runs, newest);
+  if (item.request !== undefined) return worked.request === item.request ? stays : again;
+  const edited = worked.title !== item.title || worked.body !== item.body;
   if (!edited && !(await leftSince(open, feed.storedBy, item, newest.created_at))) return stays;
   return again;
 }
@@ -155,9 +170,10 @@ export async function waits(
 ): Promise<boolean> {
   if (item.request === undefined || item.state !== 'open') return false;
   const family = { key: `${feed.extension}:${item.upstreamId}`, ticket: item.upstreamId };
-  const newest = (await familyRuns(open, family, feed.projectId))[0];
+  const runs = await familyRuns(open, family, feed.projectId);
+  const newest = runs[0];
   if (newest === undefined || runMoves[newest.status].length === 0) return false;
-  if (newest.request === item.request) return true;
+  if (firstOf(runs, newest).request === item.request) return true;
   const locked = await open
     .selectFrom('runs')
     .select(['status', 'waiting_on'])
