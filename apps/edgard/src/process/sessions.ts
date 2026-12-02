@@ -93,12 +93,16 @@ type LoggedProject = {
   readonly file: {
     readonly project: { readonly name: string };
     readonly repositories: readonly { readonly private: boolean }[];
-    readonly investigate: readonly { readonly source: string; readonly tracker: string }[];
+    readonly investigate: readonly {
+      readonly source: string;
+      readonly tracker: string;
+      readonly agent: boolean;
+    }[];
   };
 };
 
 /**
- * Lists a project's log sources: the mounts its `[[investigate]]` entries read that have a logs slot, only when its repository is private, since a public repository's pull request must never show a log line.
+ * Lists a project's log sources: the mounts its `[[investigate]]` entries read with an agent that have a logs slot, only when its repository is private, since a public repository's pull request must never show a log line.
  * @param projects The workspace's projects.
  * @param sources The built log sources, by mount id.
  * @returns A lookup by project name; a public project, one with no source, or one not in the workspace has none.
@@ -112,7 +116,7 @@ export function projectLogs(
       .filter((project) => project.file.project.name === name && repositoryPrivate(project))
       .flatMap((project) =>
         project.file.investigate.flatMap((entry) => {
-          const logs = sources.get(entry.source);
+          const logs = entry.agent ? sources.get(entry.source) : undefined;
           return logs === undefined ? [] : [{ source: entry.source, tracker: entry.tracker, logs }];
         }),
       );

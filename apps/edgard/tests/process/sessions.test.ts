@@ -50,8 +50,9 @@ describe('gitOptions', () => {
 describe('projectLogs', () => {
   const source: LogSource = { read: () => Promise.reject(new Error('unused')) };
   const investigate = [
-    { source: 'docker', tracker: 'linear' },
-    { source: 'uptime', tracker: 'linear' },
+    { source: 'docker', tracker: 'linear', agent: true },
+    { source: 'uptime', tracker: 'linear', agent: true },
+    { source: 'filed', tracker: 'linear', agent: false },
   ];
   const projects = [
     { file: { project: { name: 'shop' }, repositories: [{ private: true }], investigate } },
@@ -59,8 +60,12 @@ describe('projectLogs', () => {
     { file: { project: { name: 'blog' }, repositories: [{ private: false }], investigate } },
   ];
 
-  test("gives a project the sources its [[investigate]] entries read that have a logs slot, and no other project's", () => {
-    const logs = projectLogs(projects, new Map([['docker', source]]));
+  test("gives a project the sources its [[investigate]] entries read with an agent that have a logs slot, and no other project's", () => {
+    const built = new Map([
+      ['docker', source],
+      ['filed', source],
+    ]);
+    const logs = projectLogs(projects, built);
     expect(logs('shop')).toEqual([{ source: 'docker', tracker: 'linear', logs: source }]);
     expect([logs('site'), logs('gone')]).toEqual([[], []]);
   });

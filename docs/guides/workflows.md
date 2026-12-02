@@ -26,6 +26,8 @@ Each agent is an `agents/<name>/AGENT.md` in the workspace. `edgar init` writes 
 | `document.write`     | `writer`, or a variant the route names, such as `writer-opus`                                       |
 | `window.investigate` | `investigator`                                                                                      |
 
+`window.file` runs no agent.
+
 The `analyst` runs only when the project sets `analyze = true` under [`[project]`](../reference/configuration.md#project). The `merger` runs only when a ready pull request no longer merges into its base.
 
 ### How a run starts
@@ -33,7 +35,7 @@ The `analyst` runs only when the project sets `analyze = true` under [`[project]
 - A feeder picks `card.to-pr` or `pr.review` with its `workflow` key in the project file. Each item it reads starts one run of that workflow. See [`[[feeders]]`](../reference/configuration.md#feeders).
 - A team member's comment on the pull request or card of a run that waits for its merge starts `card.revise`. An outside author never starts it.
 - Any other comment that names one of the feeder's `mentions`, such as `@edgar`, starts `card.answer`. So does a question in chat.
-- Each window of an [`[[investigate]]`](../reference/configuration.md#investigate) entry starts one `window.investigate` run.
+- Each window of an [`[[investigate]]`](../reference/configuration.md#investigate) entry starts one `window.investigate` run, or one `window.file` run when the entry sets `agent = false`.
 - An extension route starts `document.write`.
 
 ## Before you start
@@ -42,7 +44,7 @@ The `analyst` runs only when the project sets `analyze = true` under [`[project]
 - A mounted coding-agent runtime, such as [Claude Code](claude-code.md), [Claude Agent SDK](claude-sdk.md) or [Codex](codex.md).
 - An `agents/<name>/AGENT.md` in the workspace for each agent these workflows run. `edgar init` writes all of them except `writer`, which `document.write` needs. See [Agents and skills](../reference/configuration.md#agentsnameagentmd).
 - A mounted forge, such as [GitHub](github.md), for `card.to-pr`, `card.revise` and `pr.review`.
-- For `window.investigate`, a mount with a `logs` slot and a tracker that can file cards and list them by label, such as [Linear](linear.md).
+- For `window.investigate` and `window.file`, a mount with a `logs` slot and a tracker that can file cards and list them by label, such as [Linear](linear.md).
 
 ## Set it up
 
@@ -99,7 +101,7 @@ None. Each workflow reaches the outside only through the mounts it uses: the for
 - On the card: the "seen" reaction, comments, questions, EDGAR's own `edgar:` labels, and the status moves a feeder's `statuses` asks for.
 - On the forge: a branch, commits and a draft pull request, which it marks ready for review. It never merges.
 - On a person's pull request, from `pr.review`: one commit of its fixes, then one review that marks each finding fixed or open, with notes and suggestions on the open ones, and, for a finding it asked about, replies in its threads and one commit of each fix its author approved.
-- On the tracker, from `window.investigate`: new cards with the `incident` label, or comments on the open ones.
+- On the tracker, from `window.investigate` and `window.file`: new cards with the `incident` label, or comments on the open ones.
 - To the notifier: notices for people, such as questions and ready pull requests.
 
 ## Limits

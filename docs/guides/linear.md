@@ -19,7 +19,7 @@ The `linear` extension connects EDGAR to Linear with an API key, and fills two s
 The tracker can file a new card, and list the open cards that wear a label.
 
 - A person who asks EDGAR in chat to file a card gets one filed here, assigned to EDGAR's own user. See [Slack](slack.md#what-it-does).
-- An [`[[investigate]]`](../reference/configuration.md#investigate) entry files what it finds here, unassigned. It lists the open cards that wear its incident label, so the next window knows which incidents are still open.
+- An [`[[investigate]]`](../reference/configuration.md#investigate) entry files what it finds here, unassigned, and a feed with `assigned = "me"` never reads such a card. It lists the open cards that wear its incident label, so the next window knows which incidents are still open.
 - A card goes to the mount's first team in `teams`. A mount with no `teams` cannot file, and answers `error_linear_team_unknown`.
 - A card is created under an id made from its key, so a retry finds it and never files a second one.
 - A card wears the labels it asked for. The team's own label is used before the workspace's, and a label the team lacks is created on the team.

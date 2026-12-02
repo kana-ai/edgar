@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { fromThrowing } from '../../src/result/capture';
-import { fence, untrusted } from '../../src/sources/fence';
+import { codeBlock, fence, untrusted } from '../../src/sources/fence';
 
 describe('fence', () => {
   it('wraps text in a block with the fixed line that grants no authority', () => {
@@ -62,5 +62,15 @@ describe('fence', () => {
         ).ok,
       ).toBe(false);
     }
+  });
+});
+
+describe('codeBlock', () => {
+  it.each([
+    ['plain text', 'a line', '```\na line\n```'],
+    ['text that ends its last line', 'a line\n', '```\na line\n```'],
+    ['a fence inside', 'a\n```\nb', '````\na\n```\nb\n````'],
+  ])('holds %s in a fence it cannot close', (_case, code, block) => {
+    expect(codeBlock(code)).toBe(block);
   });
 });
