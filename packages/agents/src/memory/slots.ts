@@ -2,11 +2,8 @@ import {
   err,
   ok,
   problem,
-  type Embedder,
-  type Embedding,
   type Problem,
   type ProjectId,
-  type ProviderError,
   type Result,
   type RunId,
 } from '@edgar/core';
@@ -21,7 +18,6 @@ import {
 import { sql } from 'kysely';
 import { memoryId, type AgentId, type MemoryId } from '../definitions/names';
 import { errors } from '../error';
-import { vectorText } from './vector';
 
 /** Where a memory lives: a project's shared scope, or one agent's own scope in it. */
 export interface MemoryScope {
@@ -138,14 +134,12 @@ async function lockScope(open: DatabaseTransaction, scope: MemoryScope): Promise
  * @param open The open transaction.
  * @param scope The scope.
  * @param entry The entry.
- * @param embedding The entry's embedding, when an embedder is configured.
  * @returns The new entry's id, or error_memory_duplicate with the existing id.
  */
 async function insertEntry(
   open: DatabaseTransaction,
   scope: MemoryScope,
   entry: CaptureInput,
-  embedding: Embedding | undefined,
 ): Promise<Result<MemoryId, Problem>> {
   const sha256 = contentSha256(entry);
   const inserted = await open
@@ -159,8 +153,6 @@ async function insertEntry(
       body: entry.body,
       tags: [...entry.tags],
       content_sha256: sha256,
-      embedding: embedding === undefined ? null : vectorText(embedding.vector),
-      embedding_model: embedding?.model ?? null,
       actor: jsonb({ ...entry.actor }),
       source_run_id: entry.sourceRunId,
     })
@@ -186,7 +178,7 @@ async function insertEntry(
  * @param scope The scope.
  * @param entry The entry.
  * @param expectedRevision The scope revision the caller read.
- * @param options The entry's embedding and the scope's caps.
+ * @param limits The scope's caps.
  * @returns The captured entry, or the refusal.
  */
 export async function writeCapture(
@@ -194,18 +186,13 @@ export async function writeCapture(
   scope: MemoryScope,
   entry: CaptureInput,
   expectedRevision: number,
-  options: { readonly embedding?: Embedding; readonly limits?: ScopeLimits } = {},
+  limits: ScopeLimits = defaultScopeLimits,
 ): Promise<Result<Captured, Problem>> {
   const state = await lockScope(open, scope);
   const bytes = Buffer.byteLength(entry.title) + Buffer.byteLength(entry.body);
-  const refusal = decideCapture(
-    state,
-    expectedRevision,
-    bytes,
-    options.limits ?? defaultScopeLimits,
-  );
+  const refusal = decideCapture(state, expectedRevision, bytes, limits);
   if (refusal !== undefined) return err(refusal);
-  const id = await insertEntry(open, scope, entry, options.embedding);
+  const id = await insertEntry(open, scope, entry);
   if (!id.ok) return id;
   const bumped = await open
     .updateTable('memory_scopes')
@@ -226,35 +213,24 @@ export async function writeCapture(
 }
 
 /**
- * Captures an entry: embeds it first when an embedder is configured, then writes it in one transaction.
+ * Captures an entry in one transaction; its vector is added later, once it is accepted.
  * @param database The database.
  * @param scope The scope.
  * @param entry The entry.
  * @param expectedRevision The scope revision the caller read.
- * @param options The embedder, the cancel signal and the caps.
- * @returns The captured entry, or the refusal, the embedding failure or the database failure.
+ * @param options The cancel signal and the caps.
+ * @returns The captured entry, or the refusal or the database failure.
  */
 export async function captureMemory(
   database: Database,
   scope: MemoryScope,
   entry: CaptureInput,
   expectedRevision: number,
-  options: {
-    readonly embedder?: Embedder;
-    readonly signal: AbortSignal;
-    readonly limits?: ScopeLimits;
-  },
-): Promise<Result<Captured, Problem | ProviderError | DatabaseFailure>> {
-  const embedded = await options.embedder?.embed(`${entry.title}\n\n${entry.body}`, options.signal);
-  if (embedded !== undefined && !embedded.ok) return embedded;
-  const write = embedded === undefined ? {} : { embedding: embedded.value };
+  options: { readonly signal: AbortSignal; readonly limits?: ScopeLimits },
+): Promise<Result<Captured, Problem | DatabaseFailure>> {
   return transaction(
     database,
-    (open) =>
-      writeCapture(open, scope, entry, expectedRevision, {
-        ...write,
-        ...(options.limits === undefined ? {} : { limits: options.limits }),
-      }),
+    (open) => writeCapture(open, scope, entry, expectedRevision, options.limits),
     { signal: options.signal },
   );
 }

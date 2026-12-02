@@ -120,11 +120,11 @@ describe('memory slots', () => {
       0,
       { signal },
     );
-    const before = await recallMemories(database, agentScope, 'deploys', { signal });
+    const before = await recallMemories(database, agentScope, 'deploys');
     const accepted = await transaction(database, (open) =>
       acceptMemory(open, id, proposed.ok ? proposed.value.id : missing),
     );
-    const after = await recallMemories(database, agentScope, 'deploys', { signal });
+    const after = await recallMemories(database, agentScope, 'deploys');
     const again = await transaction(database, (open) =>
       acceptMemory(open, id, proposed.ok ? proposed.value.id : missing),
     );
