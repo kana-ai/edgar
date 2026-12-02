@@ -82,7 +82,7 @@ async function declined(
   state: z.infer<typeof Triaged>,
   reason: string,
 ): Promise<Jump<'ended', z.infer<typeof Halt>>> {
-  if (state.decisions === undefined) {
+  if (!(state.decisions ?? []).some((decision) => decision.by === undefined)) {
     const found = problem(errors, 'error_flow_declined', { step: 'plan', reason });
     return halted(ports, context, state, declinedText('plan', reason), found);
   }
@@ -121,6 +121,35 @@ async function asking(
   return new Jump('plan-ask', { ...state, question: { text: asked.ask, options } });
 }
 
+/** The most times one run takes its planner's own recommendation without asking anyone; the next question goes to a person. */
+const ownDecisionLimit = 2;
+
+/**
+ * Settles a team card's planner question the way a senior engineer would: an option that needs a person to type a value goes back to the planner once to look it up or plan without it; a recommended option that needs nothing from a person is taken and kept as Edgar's own decision, at most `ownDecisionLimit` times a run; anything else is asked.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the question joins.
+ * @param state The triaged state.
+ * @param asked The planner's question, options and recommendation.
+ * @returns The jump back to the planner, or to the wait.
+ */
+async function considered(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Triaged>,
+  asked: PlanAsk,
+): Promise<Jump<'plan', z.infer<typeof Triaged>> | Jump<'plan-ask', z.infer<typeof Deciding>>> {
+  const typed = asked.options.some((option) => option.needs === 'input');
+  if (typed && state.typedValueRefused === undefined)
+    return new Jump('plan', { ...state, typedValueRefused: true });
+  const decisions = state.decisions ?? [];
+  const own = decisions.filter((decision) => decision.by === 'edgar').length;
+  const pick = asked.options.find((option) => option.id === asked.recommended);
+  if (pick?.needs !== 'nothing' || own >= ownDecisionLimit)
+    return asking(ports, context, state, asked);
+  const decision = { question: asked.ask, answer: pick.label, by: 'edgar' } as const;
+  return new Jump('plan', { ...state, decisions: [...decisions, decision] });
+}
+
 /**
  * Answers an outside author's card read-only and ends the run there, so nothing on such a card starts work or asks a person.
  * @param ports The ports.
@@ -147,7 +176,7 @@ async function answeredReadOnly(
 }
 
 /**
- * Saves the plan and freezes the input and non-secret configuration; an outside author's card gets the plan, or the planner's question, as a read-only answer and the run ends declined there, before any person is asked; a planner that asks a person waits for their decision, a planner that declines tells the card why and ends the run, and a reply that does not match goes back to the planner once.
+ * Saves the plan and freezes the input and non-secret configuration; an outside author's card gets the plan, or the planner's question, as a read-only answer and the run ends declined there, before any person is asked; a planner's question on a team card is settled as a senior engineer would, by Edgar's own recommendation when it needs nothing from a person, and waits for a person's decision otherwise; a planner that declines tells the card why and ends the run, and a reply that does not match goes back to the planner once.
  * @param ports The ports.
  * @param context The step's context, whose transaction the answer joins.
  * @param reply The planner's reply.
@@ -180,7 +209,7 @@ export async function planned(
   const target = state.input.item.upstreamId;
   if ('ask' in plan) {
     if (outside) return ok(await answeredReadOnly(ports, context, target, plain(plan.ask)));
-    return ok(await asking(ports, context, state, plan));
+    return ok(await considered(ports, context, state, plan));
   }
   if ('decline' in plan) return ok(await declined(ports, context, state, plan.decline));
   if (outside) return ok(await answeredReadOnly(ports, context, target, plan.summary));

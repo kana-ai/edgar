@@ -225,16 +225,21 @@ export const Analysis = z.strictObject({
 /** What the analyst found before the plan. */
 export type Analysis = z.infer<typeof Analysis>;
 
-/** A decision a person made before the plan: the planner's question, and the person's answer in their words, the option's label first. */
-const Decision = z.strictObject({ question: z.string(), answer: z.string() });
+/** A decision made before the plan: the planner's question and the answer, the option's label first; `by` is `edgar` when Edgar took its own recommendation because the option needed nothing from a person, and absent for a person's answer. */
+const Decision = z.strictObject({
+  question: z.string(),
+  answer: z.string(),
+  by: z.literal('edgar').exactOptional(),
+});
 
-/** After triage decided to work; `replan` is set when the implementer sent the plan back, which happens once; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage; `decisions` are what people decided when the planner asked, oldest first, absent before the first. */
+/** After triage decided to work; `replan` is set when the implementer sent the plan back, which happens once; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage; `decisions` are what was decided when the planner asked, oldest first, absent before the first; `typedValueRefused` is set once a question was sent back for offering an option that needs a person to type a value. */
 export const Triaged = Seen.extend({
   reason: z.string(),
   replan: Replan.nullable(),
   analysis: Analysis.optional(),
   facts: z.array(FactRef).max(20).exactOptional(),
   decisions: z.array(Decision).exactOptional(),
+  typedValueRefused: z.literal(true).exactOptional(),
 });
 
 /** After triage asked a person first: its reason or question, and, when it asks to close the scanner finding the card is, the note and why; a question stored before it could has none. */
