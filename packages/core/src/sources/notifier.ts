@@ -56,7 +56,7 @@ export type QuestionUpdate =
       readonly outcome: 'closed' | 'cancelled' | 'duplicate' | 'deleted' | 'failed' | 'timed_out';
       readonly said?: string | undefined;
       readonly link?: string | undefined;
-      /** What a person must decide about the ending, in one sentence for a chat thread. */
+      /** What the ending means for people, in one plain sentence for a chat thread. */
       readonly brief?: string | undefined;
     };
 
@@ -102,7 +102,7 @@ export interface NoticeContext {
   readonly pulls?: readonly NoticePull[];
 }
 
-/** A message for people: pull requests ready for review, a review done, a question on a card, a card only a person can resolve, how a run that never opened a thread ended, what became of a question, or a state of EDGAR's own health in plain sentences, each with what is known of its run. A question, a decline and an ending may carry a brief: what a person must decide in one sentence ending in a question mark, which a chat channel shows instead of the full text; a notice stored before briefs existed has none. */
+/** A message for people: pull requests ready for review, a review done, a question on a card, a card only a person can resolve, how a run that never opened a thread ended, what became of a question, or a state of EDGAR's own health in plain sentences, each with what is known of its run. A question, a decline and an ending may carry a brief, one sentence a chat channel shows instead of the full text: for a question, what a person decides; for a decline, what a person must do; for an ending, what happened; a notice stored before briefs existed has none. */
 export type Notice = { readonly context?: NoticeContext } & (
   | {
       readonly kind: 'pulls_ready';

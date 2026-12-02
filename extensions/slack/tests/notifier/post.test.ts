@@ -108,7 +108,7 @@ describe('post', () => {
     expect(result).toEqual({ ok: true, value: { thread } });
     expect(sent[0]?.body).toMatchObject({
       channel: 'C0QUESTION1',
-      text: 'ENG-2 - Justify the merge\nRequires a human: Add a justification for the merged pull request.',
+      text: 'ENG-2 - Justify the merge\nNeeds a person: Add a justification for the merged pull request.',
     });
   });
 
@@ -124,7 +124,7 @@ describe('post', () => {
     expect(result).toEqual({ ok: true, value: { thread } });
     expect(sent[0]?.body).toMatchObject({
       channel: 'C0QUESTION1',
-      text: 'ENG-3 - Fix the login\nRequires a human: I stopped: the run ran out of time. Retry the run from its page.',
+      text: 'ENG-3 - Fix the login\nStopped: I stopped: the run ran out of time. Retry the run from its page.',
     });
   });
 
@@ -437,7 +437,7 @@ describe('every post is shaped as earlier versions posted it, with no run line o
     title: 'Stop the crash',
   });
   const context: NoticeContext = { run, pulls: [pull('acme/web', 13)] };
-  const brief = 'My run ran out of time; should someone retry it with a fresh deadline?';
+  const brief = 'My run ran out of time. A retry from its page starts it with a fresh deadline.';
   const notices: readonly (readonly [string, Notice, string])[] = [
     [
       'pull requests ready, on behalf of a person, with every pull request and the merge risk',
@@ -487,7 +487,7 @@ describe('every post is shaped as earlier versions posted it, with no run line o
           'This needs a person, not a code change: Justify the merge; can a person take it from here?',
         context,
       },
-      `${head}\nRequires a human: This needs a person, not a code change: Justify the merge; can a person take it from here?`,
+      `${head}\nNeeds a person: This needs a person, not a code change: Justify the merge; can a person take it from here?`,
     ],
     [
       'how a run ended',
@@ -500,7 +500,7 @@ describe('every post is shaped as earlier versions posted it, with no run line o
         brief,
         context,
       },
-      `${head}\nRequires a human: ${brief}`,
+      `${head}\nStopped: ${brief}`,
     ],
   ];
 

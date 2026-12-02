@@ -70,14 +70,24 @@ function startOf(dependencies: ReplyDependencies): AskDependencies['start'] {
   };
 }
 
-/** What Edgar says in an answer's thread when its question is closed or no longer offers the option, by the code the answer route refused it with. */
+/** What Edgar says in an answer's thread when it cannot take the answer, by why: who answered, or the code the answer route refused it with; every refusal is said, so an answer is never dropped in silence. */
 export const refusalLines: Readonly<Record<string, string>> = {
   error_question_closed: 'This question is closed: the run already moved on.',
   error_question_superseded:
     'This question is closed: the run already moved on. Answer the latest message in this thread.',
   error_answer_option_unknown:
     'This answer is no longer offered. Answer the latest message in this thread.',
+  not_member:
+    "I can't take this answer: your Slack address is not an EDGAR member's. Sign in to EDGAR once with that address, or ask an Admin to add it in Settings, Access, then answer again.",
+  outside: 'I take answers only from colleagues in this workspace.',
+  no_email:
+    "I can't take this answer: Slack shares no email address for your account. Answer on the run's page instead.",
+  unreadable: "I couldn't read this answer. Press one of the buttons, or reply with words.",
 };
+
+/** What Edgar says for a refusal no line names, so the person still knows the question is open. */
+export const refusedLine =
+  "I couldn't take this answer, so the question is still open. Answer it on the run's page.";
 
 /** An answer a person gave in a chat. */
 type ChatAnswer = Extract<ChannelEvent, { readonly kind: 'answer' }>;
@@ -108,7 +118,7 @@ async function answered(
 }
 
 /**
- * Builds the handler a channel hears people with: an answer goes through the web answer route, and one refused because its question is closed or no longer offers the option is told so in its thread; a mention or direct message starts a chat answer, which answers it in its thread or files it as a card; an approval is refused.
+ * Builds the handler a channel hears people with: an answer goes through the web answer route, and one it cannot take is told why in its thread, whoever sent it and whatever refused it; a mention or direct message starts a chat answer, which answers it in its thread or files it as a card; an approval is refused.
  * shortcut: an approval is refused, since there is no approvals table yet; decide it here once there is one.
  * @param dependencies Who may answer, the member lookup, the answer route and the logger.
  * @param signal Ends answers when the worker stops.
@@ -123,9 +133,8 @@ export function replyHandler(
       case 'answer': {
         const done = await answered(dependencies, event, signal);
         if (done.ok) return 'accepted';
-        dependencies.logger.log('info', 'chat answer refused', { reason: done.error });
-        const line = refusalLines[done.error];
-        if (line !== undefined) await dependencies.asks.reply(event.thread, line);
+        dependencies.logger.log('warn', 'chat answer refused', { reason: done.error });
+        await dependencies.asks.reply(event.thread, refusalLines[done.error] ?? refusedLine);
         return 'refused';
       }
       case 'message':
