@@ -73,7 +73,7 @@ function rankOf(cursor: string | undefined): Result<number, Problem> {
 }
 
 /**
- * Builds the memory search: the accepted memory of each visible project, or of the one asked for, best first by fused rank. The text is embedded once, each project is recalled on its own and the rows are merged by score; the cursor is the rank the next page starts at.
+ * Builds the memory search: the accepted memory of each visible project, or of the one asked for, best first by the mixed score of words and meaning. The text is embedded once, each project is recalled on its own and the rows are merged by score; the cursor is the rank the next page starts at.
  * @param dependencies The database and the embedder.
  * @returns The handler.
  */

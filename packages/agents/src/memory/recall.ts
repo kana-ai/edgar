@@ -13,7 +13,7 @@ import { memoryId, type MemoryId } from '../definitions/names';
 import { vectorText } from './vector';
 import type { MemoryKind, MemoryScope } from './slots';
 
-/** One recalled entry and its fused rank score. */
+/** One recalled entry and its mixed score, 1 at most. */
 export interface Recalled {
   readonly id: MemoryId;
   readonly kind: MemoryKind;
@@ -37,10 +37,19 @@ export const recalledLine =
 const escapedAngle = '\\' + 'u003c';
 
 /**
- * Builds the one recall statement: BM25 and exact cosine, top 20 each, fused by reciprocal rank (k = 60).
+ * Picks the share of an entry's score that comes from meaning, the rest from words. One word is mostly an exact name, such as an error code or a file, which words find best; a sentence is found best by meaning. Both shares are measured.
+ * @param text The search text.
+ * @returns The share, between 0 and 1.
+ */
+function meaningShare(text: string): number {
+  return /\s/.test(text.trim()) ? 0.75 : 0.5;
+}
+
+/**
+ * Builds the one recall statement: the top 20 by BM25 and by exact cosine, each scored on both against the best of the two, then mixed. An entry with no vector of the model yet is scored on words alone.
  * @param scope The scope: the project's memory, plus the agent's own when an agent recalls.
  * @param text The search text, always a bind parameter.
- * @param embedding The text's embedding; without one the semantic list is empty.
+ * @param embedding The text's embedding; without one words alone decide.
  * @param limit How many entries to return.
  * @returns The statement.
  */
@@ -52,24 +61,30 @@ export function recallStatement(
 ): RawBuilder<unknown> {
   const vector = embedding === undefined ? null : vectorText(embedding.vector);
   const model = embedding?.model ?? null;
+  const share = meaningShare(text);
   const visible = sql`project_id = ${scope.projectId} AND status = 'active'
     AND (agent_id IS NULL OR agent_id = ${scope.agentId})`;
   return sql`
     WITH lexical AS (
-      SELECT id, row_number() OVER (ORDER BY score DESC) AS rank FROM (
-        SELECT id, pdb.score(id) AS score FROM memories
-        WHERE (title ||| ${text}::text OR body ||| ${text}::text) AND ${visible}
-        ORDER BY score DESC LIMIT 20
-      ) top
+      SELECT id, pdb.score(id)::float8 AS score FROM memories
+      WHERE (title ||| ${text}::text OR body ||| ${text}::text) AND ${visible}
+      ORDER BY score DESC LIMIT 20
     ), semantic AS (
-      SELECT id, row_number() OVER (ORDER BY distance) AS rank FROM (
-        SELECT id, embedding <=> ${vector}::halfvec AS distance FROM memories
-        WHERE embedding_model = ${model}::text AND ${visible}
-        ORDER BY distance LIMIT 20
-      ) nearest
+      SELECT id FROM memories
+      WHERE embedding_model = ${model}::text AND ${visible}
+      ORDER BY embedding <=> ${vector}::halfvec LIMIT 20
+    ), scored AS (
+      SELECT memories.id, coalesce(lexical.score / max(lexical.score) OVER (), 0) AS words,
+        similarity / nullif(max(similarity) OVER (), 0) AS meaning
+      FROM (SELECT id FROM lexical UNION SELECT id FROM semantic) found
+      JOIN memories ON memories.id = found.id
+      LEFT JOIN lexical ON lexical.id = found.id
+      CROSS JOIN LATERAL (SELECT CASE WHEN embedding_model = ${model}::text
+        THEN greatest(1 - (embedding <=> ${vector}::halfvec), 0) END AS similarity) near
     ), fused AS (
-      SELECT id, sum(1.0 / (60 + rank))::float8 AS score
-      FROM (SELECT * FROM lexical UNION ALL SELECT * FROM semantic) ranked GROUP BY id
+      SELECT id, ${share}::float8 * coalesce(meaning, words)
+        + (1 - ${share}::float8) * words AS score
+      FROM scored
     )
     SELECT memories.id, memories.kind, memories.title, memories.body, fused.score
     FROM fused JOIN memories ON memories.id = fused.id
