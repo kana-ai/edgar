@@ -1,7 +1,6 @@
 import { markSeen, resolveMember } from '@edgar/access';
 import { loadRegistry } from '@edgar/agents';
 import { loadConfiguration, type Workspace } from '@edgar/configuration';
-import { WorkspaceVariable } from '@edgar/contracts';
 import {
   err,
   ok,
@@ -24,6 +23,7 @@ import { parseConfiguration } from '../configuration';
 import { createHandlers, type HandlerDependencies } from '../handlers';
 import { createFindName } from '../handlers/access';
 import { variableNames } from '../handlers/extensions';
+import { workspaceKeysOf } from '../handlers/keys';
 import { createFindShare, createShare, createUnshare, shareSecrets } from '../handlers/shares';
 import { createWrite, createWriting } from '../handlers/writings';
 import type { Logger } from '../process/logger';
@@ -176,7 +176,7 @@ function workspaceDependencies(
       database.url_variable,
       database.application_url_variable,
       'EDGAR_SECRET_KEY',
-      ...WorkspaceVariable.options,
+      ...workspaceKeysOf(mountedProviders(mounts)).map((key) => key.variable),
       ...mounts.flatMap(variableNames),
     ],
     environment,

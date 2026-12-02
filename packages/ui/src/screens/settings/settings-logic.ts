@@ -4,7 +4,6 @@ import type {
   Invite,
   KeyProvider,
   Member,
-  ModelKey,
   PauseData,
   Role,
   SettingsData,
@@ -123,23 +122,21 @@ export const reminderOptions = (
     label: label(value),
   }));
 
-/** How people write each provider's name. */
-export const PROVIDER_NAMES = {
-  anthropic: 'Anthropic',
-  openai: 'OpenAI',
-} as const satisfies Record<KeyProvider, string>;
-
-/** The product a subscription belongs to, by provider. */
-const SUBSCRIPTION_NAMES = {
-  anthropic: 'Claude',
-  openai: 'ChatGPT',
-} as const satisfies Record<KeyProvider, string>;
-
-/** "Anthropic API key", "Claude subscription". */
-export const keyName = (modelKey: Pick<ModelKey, 'provider' | 'kind'>): string =>
-  modelKey.kind === 'api_key'
-    ? `${PROVIDER_NAMES[modelKey.provider]} API key`
-    : `${SUBSCRIPTION_NAMES[modelKey.provider]} subscription`;
+/**
+ * Lists the kinds a provider takes in Settings: an API key always, and a subscription when it is one token; a login file is added from the command line.
+ * @param provider The provider, when one is chosen.
+ * @returns The kind options.
+ */
+export const kindsFor = (provider: KeyProvider | undefined): readonly SelectOption[] => [
+  { value: 'api_key', label: 'API key', description: 'From the provider console' },
+  {
+    value: 'subscription',
+    label: 'Subscription',
+    description:
+      provider === undefined ? 'A subscription token' : `${provider.labels.subscription} token`,
+    disabled: provider?.subscription !== 'token',
+  },
+];
 
 /** The header note for a page: what it shows, or when the settings last changed. */
 export const pageMeta = (

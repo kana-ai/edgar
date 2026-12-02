@@ -741,12 +741,12 @@ Starts a run for one card now, without waiting for the next poll. `<card>` is th
 #### edgar credentials add
 
 ```text
-edgar credentials add --provider anthropic|openai --kind subscription|api_key
+edgar credentials add --provider <provider> --kind subscription|api_key
 ```
 
 Role: viewer.
 
-Stores one of your own model credentials, read from stdin. See [Member credentials](#member-credentials).
+Stores one of your own model credentials, read from stdin. `<provider>` is the id of a model provider a mounted runtime uses, such as `anthropic` or `openai`; any other id is refused with `error_provider_not_mounted`. See [Member credentials](#member-credentials).
 
 #### edgar credentials list
 
@@ -831,7 +831,7 @@ edgar credentials add --provider anthropic --kind subscription < token.txt
 edgar credentials add --provider openai --kind subscription < "$CODEX_HOME/auth.json"
 ```
 
-- `--provider anthropic --kind subscription` is a Claude subscription token from `claude setup-token`. `--provider openai --kind subscription` is the whole `auth.json` that `codex login` writes after you sign in with ChatGPT (see [Codex: use a ChatGPT plan](../guides/codex.md#use-a-chatgpt-plan)). `--kind api_key` is an API key from the provider's console.
+- `--provider anthropic --kind subscription` is a Claude subscription token from `claude setup-token`. `--provider openai --kind subscription` is the whole `auth.json` that `codex login` writes after you sign in with ChatGPT (see [Codex: use a ChatGPT plan](../guides/codex.md#use-a-chatgpt-plan)). `--kind api_key` is an API key from the provider's console. An API key, and the subscription of a provider whose subscriptions are not login files, is one value with no spaces or line breaks.
 - Before storing it, EDGAR checks the value with one tiny model call. A value the provider refuses is not stored. A value that works but has used up its limit is stored as `limited`. A ChatGPT login is only read, since renewing it would change its refresh token; EDGAR keeps its tokens and account, never an API key the file holds.
 - A subscription you store serves every run of the workspace, yours first, before any API key is paid. An API key pays only for the runs you start; it never serves a teammate's run.
 - The value is sealed with `EDGAR_SECRET_KEY` and never shown again. `edgar credentials list` shows its id, provider, kind, its state (`active`, `limited`, `broken`) and when a limit ends. An API key also shows its last four characters as its `hint`, so you can tell your keys apart; a subscription, and a key stored before hints existed, has none.

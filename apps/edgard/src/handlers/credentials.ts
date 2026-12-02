@@ -17,8 +17,8 @@ import {
   type CredentialView,
   type Mark,
   type ModelProvider,
+  type ProviderId,
   type ProviderCredential,
-  type Vendor,
 } from '@edgar/runtime';
 import { errors } from '../error';
 import type { Handler } from '../http/pipeline';
@@ -28,7 +28,10 @@ export interface CredentialsDependencies {
   readonly database: Database;
   readonly secretKey: string | undefined;
   readonly upstream: (url: string, init: RequestInit) => Promise<Response>;
-  readonly providers: readonly Pick<ModelProvider, 'id' | 'probe' | 'limits' | 'logins'>[];
+  readonly providers: readonly Pick<
+    ModelProvider,
+    'id' | 'name' | 'labels' | 'probe' | 'limits' | 'logins'
+  >[];
 }
 
 /**
@@ -40,7 +43,7 @@ export interface CredentialsDependencies {
  */
 export async function checkWith(
   dependencies: Pick<CredentialsDependencies, 'providers' | 'upstream'>,
-  provider: Vendor,
+  provider: ProviderId,
   credential: ProviderCredential,
 ): Promise<Result<Checked, Problem>> {
   const mounted = dependencies.providers.find((entry) => entry.id === provider);
@@ -80,20 +83,32 @@ function memberOf(scope: Scope): Result<MemberId, Problem> {
 }
 
 /**
- * Builds the handler that lists the caller's own credentials without their values, for every role, an admin's too, since a key is personal; the local socket owns none and is refused.
- * @param dependencies The database.
+ * Builds the handler that lists the caller's own credentials without their values, for every role, an admin's too, since a key is personal, with the mounted model providers a credential may name; the local socket owns none and is refused.
+ * @param dependencies The database and the mounted model providers.
  * @returns The handler.
  */
 export function createCredentialsList(
-  dependencies: Pick<CredentialsDependencies, 'database'>,
+  dependencies: Pick<CredentialsDependencies, 'database' | 'providers'>,
 ): Handler<'credentialsList'> {
   return async (_input, context) => {
     const owner = memberOf(context.scope);
     if (!owner.ok) return owner;
     const listed = await listCredentials(dependencies.database, owner.value);
-    return listed.ok ? ok({ credentials: listed.value.map(shown) }) : listed;
+    if (!listed.ok) return listed;
+    const providers = dependencies.providers.map(
+      ({ id, name, labels, logins }): OutputOf<'credentialsList'>['providers'][number] => ({
+        id,
+        name,
+        labels: { ...labels },
+        subscription: logins === undefined ? 'token' : 'login',
+      }),
+    );
+    return ok({ credentials: listed.value.map(shown), providers });
   };
 }
+
+/** One credential value: printable, with no spaces or line breaks, as every credential but a login file is. */
+const oneValue = /^[!-~]{1,4096}$/;
 
 /**
  * Builds the handler that stores one of the caller's credentials after one tiny model call proves it works, or, for a provider whose subscriptions are logins, after the login is read; the value is never returned.
@@ -109,9 +124,11 @@ export function createCredentialsAdd(
     const key = sealingKey(dependencies.secretKey);
     if (!key.ok) return key;
     const { provider, kind, value } = input;
+    const mounted = dependencies.providers.find((entry) => entry.id === provider);
+    if (mounted !== undefined && mounted.logins === undefined && !oneValue.test(value))
+      return err(problem(errors, 'error_credential_value_invalid', { provider }));
     const checked = await checkWith(dependencies, provider, { kind, value });
     if (!checked.ok) return checked;
-    const mounted = dependencies.providers.find((entry) => entry.id === provider);
     const fields = { member: member.value, provider, kind, value };
     const stored = await storeCredential(
       dependencies.database,

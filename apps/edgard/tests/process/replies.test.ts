@@ -19,6 +19,7 @@ import type { Handler } from '../../src/http/pipeline';
 import { askLines } from '../../src/process/asks';
 import { createLogger } from '../../src/process/logger';
 import {
+  refusalLines,
   hearReplies,
   mayAsk,
   openSocket,
@@ -166,6 +167,40 @@ describe('replyHandler', () => {
     expect(await handler(answer(actor('ana@example.com')))).toBe('refused');
     expect(calls).toHaveLength(1);
     expect(lines.join('\n')).toContain('error_question_closed');
+  });
+
+  test("tells the answer's thread when its question is closed, and to answer the latest message while the run waits on a newer one", async () => {
+    const closed = harness(err(problem(errors, 'error_question_closed', { question: 'q' })));
+    const newer = harness(err(problem(errors, 'error_question_superseded', { question: 'q' })));
+    const outcomes = [
+      await closed.handler(answer(actor('ana@example.com'))),
+      await newer.handler(answer(actor('ana@example.com'))),
+    ];
+    expect(outcomes).toEqual(['refused', 'refused']);
+    const said = [closed.said, newer.said];
+    expect(said).toEqual([
+      [`C1:1.0 ${refusalLines.error_question_closed}`],
+      [`C1:1.0 ${refusalLines.error_question_superseded}`],
+    ]);
+    expect(refusalLines.error_question_superseded).toContain('Answer the latest message');
+  });
+
+  test('tells the thread an option the question no longer offers, and says nothing for any other refusal', async () => {
+    const gone = harness(
+      err(problem(errors, 'error_answer_option_unknown', { question: 'q', option: 'o' })),
+    );
+    const other = harness(
+      err(problem(errors, 'error_answer_unreadable', { question: 'q', options: 'o' })),
+    );
+    const outcomes = [
+      await gone.handler(answer(actor('ana@example.com'))),
+      await other.handler(answer(actor('ana@example.com'))),
+    ];
+    expect(outcomes).toEqual(['refused', 'refused']);
+    expect([gone.said, other.said]).toEqual([
+      [`C1:1.0 ${refusalLines.error_answer_option_unknown}`],
+      [],
+    ]);
   });
 
   test("starts a colleague's mention as a chat answer, as the member their email names, and tells one with no member row to sign in", async () => {

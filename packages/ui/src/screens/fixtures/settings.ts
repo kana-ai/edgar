@@ -7,6 +7,7 @@ import type {
   PreferencesData,
   SettingsConflict,
   SettingsData,
+  KeyProvider,
   WorkspaceKey,
 } from '#ui/screens/settings/index';
 
@@ -56,20 +57,42 @@ const BUDGETS: BudgetsData = {
   spentCents: 8_420,
 };
 
+/** The model providers a key may be stored for, as the two built-in extensions declare them. */
+export const KEY_PROVIDERS: readonly KeyProvider[] = [
+  {
+    id: 'anthropic',
+    name: 'Anthropic',
+    labels: { api_key: 'Anthropic API key', subscription: 'Claude subscription' },
+    subscription: 'token',
+  },
+  {
+    id: 'openai',
+    name: 'OpenAI',
+    labels: { api_key: 'OpenAI API key', subscription: 'ChatGPT login' },
+    subscription: 'login',
+  },
+];
+
 /** The workspace's four model keys as .env sets them on the board: the Claude subscription works, the rest are not set. */
 export const WORKSPACE_KEYS: readonly WorkspaceKey[] = [
   {
     variable: 'CLAUDE_CODE_OAUTH_TOKEN',
     label: 'Claude subscription',
     provider: 'anthropic',
+
+    providerName: 'Anthropic',
+
     kind: 'subscription',
     state: 'active',
     checked: '10:02',
   },
   {
     variable: 'CLAUDE_CODE_OAUTH_TOKENS',
-    label: 'Claude subscriptions',
+    label: 'Claude subscription',
     provider: 'anthropic',
+
+    providerName: 'Anthropic',
+
     kind: 'subscription',
     state: 'unset',
   },
@@ -77,6 +100,9 @@ export const WORKSPACE_KEYS: readonly WorkspaceKey[] = [
     variable: 'ANTHROPIC_API_KEY',
     label: 'Anthropic API key',
     provider: 'anthropic',
+
+    providerName: 'Anthropic',
+
     kind: 'api_key',
     state: 'unset',
   },
@@ -84,6 +110,9 @@ export const WORKSPACE_KEYS: readonly WorkspaceKey[] = [
     variable: 'OPENAI_API_KEY',
     label: 'OpenAI API key',
     provider: 'openai',
+
+    providerName: 'OpenAI',
+
     kind: 'api_key',
     state: 'unset',
   },
@@ -335,6 +364,11 @@ export const SETTINGS: SettingsData = {
     {
       id: 'cred_anthropic',
       provider: 'anthropic',
+
+      providerName: 'Anthropic',
+
+      label: 'Claude subscription',
+
       kind: 'subscription',
       state: 'active',
       checked: '10:02',
@@ -342,12 +376,18 @@ export const SETTINGS: SettingsData = {
     {
       id: 'cred_openai',
       provider: 'openai',
+
+      providerName: 'OpenAI',
+
+      label: 'OpenAI API key',
+
       kind: 'api_key',
       state: 'active',
       checked: 'Yesterday',
       hint: '9xQe',
     },
   ],
+  providers: KEY_PROVIDERS,
   workspaceKeys: WORKSPACE_KEYS,
   pause: {},
   files: {
@@ -398,6 +438,11 @@ export const SETTINGS_KEYS_MIXED: SettingsData = {
     {
       id: 'cred_claude',
       provider: 'anthropic',
+
+      providerName: 'Anthropic',
+
+      label: 'Claude subscription',
+
       kind: 'subscription',
       state: 'active',
       checked: '10:02',
@@ -405,6 +450,11 @@ export const SETTINGS_KEYS_MIXED: SettingsData = {
     {
       id: 'cred_openai',
       provider: 'openai',
+
+      providerName: 'OpenAI',
+
+      label: 'OpenAI API key',
+
       kind: 'api_key',
       state: 'limited',
       limitedUntil: '15:00',
@@ -413,6 +463,11 @@ export const SETTINGS_KEYS_MIXED: SettingsData = {
     {
       id: 'cred_anthropic',
       provider: 'anthropic',
+
+      providerName: 'Anthropic',
+
+      label: 'Anthropic API key',
+
       kind: 'api_key',
       state: 'broken',
       checked: 'Nov 29',
@@ -421,6 +476,11 @@ export const SETTINGS_KEYS_MIXED: SettingsData = {
     {
       id: 'cred_openai_2',
       provider: 'openai',
+
+      providerName: 'OpenAI',
+
+      label: 'OpenAI API key',
+
       kind: 'api_key',
       state: 'active',
       checked: 'Nov 28',

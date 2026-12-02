@@ -68,6 +68,15 @@ function startOf(dependencies: ReplyDependencies): AskDependencies['start'] {
   };
 }
 
+/** What Edgar says in an answer's thread when its question is closed or no longer offers the option, by the code the answer route refused it with. */
+export const refusalLines: Readonly<Record<string, string>> = {
+  error_question_closed: 'This question is closed: the run already moved on.',
+  error_question_superseded:
+    'This question is closed: the run already moved on. Answer the latest message in this thread.',
+  error_answer_option_unknown:
+    'This answer is no longer offered. Answer the latest message in this thread.',
+};
+
 /** An answer a person gave in a chat. */
 type ChatAnswer = Extract<ChannelEvent, { readonly kind: 'answer' }>;
 
@@ -97,7 +106,7 @@ async function answered(
 }
 
 /**
- * Builds the handler a channel hears people with: an answer goes through the web answer route, and a mention or direct message starts a chat answer, which answers it in its thread or files it as a card; an approval is refused.
+ * Builds the handler a channel hears people with: an answer goes through the web answer route, and one refused because its question is closed or no longer offers the option is told so in its thread; a mention or direct message starts a chat answer, which answers it in its thread or files it as a card; an approval is refused.
  * shortcut: an approval is refused, since there is no approvals table yet; decide it here once there is one.
  * @param dependencies Who may answer, the member lookup, the answer route and the logger.
  * @param signal Ends answers when the worker stops.
@@ -113,6 +122,8 @@ export function replyHandler(
         const done = await answered(dependencies, event, signal);
         if (done.ok) return 'accepted';
         dependencies.logger.log('info', 'chat answer refused', { reason: done.error });
+        const line = refusalLines[done.error];
+        if (line !== undefined) await dependencies.asks.reply(event.thread, line);
         return 'refused';
       }
       case 'message':

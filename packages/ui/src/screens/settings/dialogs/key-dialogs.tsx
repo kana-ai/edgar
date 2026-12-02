@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Field, Input, Select, type SelectOption } from '#ui/field/index';
-import { keyName, PROVIDER_NAMES } from '#ui/screens/settings/settings-logic';
+import { Field, Input, Select } from '#ui/field/index';
+import { kindsFor } from '#ui/screens/settings/settings-logic';
 import type { KeyKind, KeyProvider, ModelKey, NewModelKey } from '#ui/screens/settings/types';
 import { ConfirmationDialog, type ConfirmationOutcome } from '#ui/surfaces/index';
 
@@ -8,33 +8,17 @@ type Outcome = ConfirmationOutcome | Promise<ConfirmationOutcome>;
 
 type Open = { open: boolean; onOpenChange: (open: boolean) => void };
 
-const PROVIDERS = [
-  { value: 'anthropic', label: PROVIDER_NAMES.anthropic },
-  { value: 'openai', label: PROVIDER_NAMES.openai },
-] as const satisfies readonly { value: KeyProvider; label: string }[];
-
-const kindsFor = (provider: KeyProvider): readonly SelectOption[] => [
-  { value: 'api_key', label: 'API key', description: 'From the provider console' },
-  {
-    value: 'subscription',
-    label: 'Subscription',
-    description: 'A token from claude setup-token',
-    disabled: provider === 'openai',
-  },
-];
-
-const isProvider = (value: string): value is KeyProvider =>
-  PROVIDERS.some((choice) => choice.value === value);
-
 const isKind = (value: string): value is KeyKind => value === 'api_key' || value === 'subscription';
 
 export type AddKeyDialogProps = Open & {
+  providers: readonly KeyProvider[];
   onAdd: (key: NewModelKey) => Outcome;
 };
 
 /** A provider, a kind and the key itself; a subscription serves every run of the workspace, its owner's first, an API key pays only for runs its owner starts, and the value is dropped after each try. */
-export const AddKeyDialog = ({ open, onOpenChange, onAdd }: AddKeyDialogProps) => {
-  const [provider, setProvider] = useState<KeyProvider>('anthropic');
+export const AddKeyDialog = ({ open, onOpenChange, providers, onAdd }: AddKeyDialogProps) => {
+  const [providerId, setProviderId] = useState(providers[0]?.id ?? '');
+  const provider = providers.find((choice) => choice.id === providerId);
   const [kind, setKind] = useState<KeyKind>('api_key');
   const [value, setValue] = useState('');
   return (
@@ -48,9 +32,10 @@ export const AddKeyDialog = ({ open, onOpenChange, onAdd }: AddKeyDialogProps) =
       onConfirm={() => {
         const typed = value.trim();
         setValue('');
+        if (provider === undefined) return { ok: false, message: 'Pick a provider first.' };
         return typed === ''
           ? { ok: false, message: 'Paste the key first.' }
-          : onAdd({ provider, kind, value: typed });
+          : onAdd({ provider: provider.id, kind, value: typed });
       }}
     >
       <div className="grid grid-cols-2 gap-3">
@@ -59,12 +44,13 @@ export const AddKeyDialog = ({ open, onOpenChange, onAdd }: AddKeyDialogProps) =
           <Select
             label="Provider"
             className="w-full"
-            value={provider}
-            options={PROVIDERS}
+            value={providerId}
+            options={providers.map((choice) => ({ value: choice.id, label: choice.name }))}
             onValueChange={(next) => {
-              if (!isProvider(next)) return;
-              setProvider(next);
-              if (next === 'openai') setKind('api_key');
+              const chosen = providers.find((choice) => choice.id === next);
+              if (chosen === undefined) return;
+              setProviderId(chosen.id);
+              if (chosen.subscription !== 'token') setKind('api_key');
             }}
           />
         </div>
@@ -75,7 +61,11 @@ export const AddKeyDialog = ({ open, onOpenChange, onAdd }: AddKeyDialogProps) =
             className="w-full"
             value={kind}
             options={kindsFor(provider)}
-            note={provider === 'openai' ? 'OpenAI takes API keys only.' : undefined}
+            note={
+              provider?.subscription === 'login'
+                ? `Add a ${provider.labels.subscription} with edgar credentials add.`
+                : undefined
+            }
             onValueChange={(next) => {
               if (isKind(next)) setKind(next);
             }}
@@ -119,8 +109,8 @@ export const RemoveKeyDialog = ({
   <ConfirmationDialog
     open={open}
     onOpenChange={onOpenChange}
-    title={`Remove the ${keyName(modelKey)}?`}
-    description={`Your runs stop using it at once. Revoke it in the ${PROVIDER_NAMES[modelKey.provider]} console too; EDGAR can’t do that for you.`}
+    title={`Remove the ${modelKey.label}?`}
+    description={`Your runs stop using it at once. Revoke it in the ${modelKey.providerName} console too; EDGAR can’t do that for you.`}
     confirmLabel="Remove key"
     tone="danger"
     onConfirm={() => onRemove(modelKey.id)}
