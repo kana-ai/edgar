@@ -304,13 +304,14 @@ export const noWork = { commitMessage: null, notes: null, proofSkipped: null } a
 /** How many of a pull request's newest comments its review reads, and how much of each, in characters. */
 export const conversationLimits = { comments: 30, characters: 1000 };
 
-/** What a review of a person's pull request reads besides its diff, all untrusted: the forge's checks on its head that did not pass, with their verdicts, its newest comments, oldest first, and the names of Edgar's own checks it failed before any fix, which a fix may not add to. */
+/** What a review of a person's pull request reads besides its diff, all untrusted: the forge's checks on its head that did not pass, with their verdicts, its newest comments, oldest first, and the names of Edgar's own checks it failed before any fix, which a fix may not add to; while its checks run on a head the review caught up with, the fingerprint of the tree there, empty until they ran or when it cannot be read. */
 export const PullContext = z.strictObject({
   checks: z.array(z.strictObject({ name: z.string().max(200), verdict: checkVerdict })).max(50),
   conversation: z
     .array(z.string().max(conversationLimits.characters))
     .max(conversationLimits.comments),
   failing: z.array(z.string()).default([]),
+  baseline: z.string().max(200).exactOptional(),
 });
 /** What a review of a person's pull request reads besides its diff. */
 export type PullContext = z.infer<typeof PullContext>;

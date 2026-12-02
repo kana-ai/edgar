@@ -44,6 +44,13 @@ const upheld = JSON.stringify({ upheld: ['f1'], dropped: [], ...rated });
 /** The comments a test's forge lists on the pull request, by world; none when a test sets none. */
 const conversations = new WeakMap<World, FeedComment[]>();
 
+/** What a world becomes when the run checks out a head, by world and head. */
+const checkouts = new WeakMap<World, Map<string, (state: World) => void>>();
+
+/** A commit the pull request's author pushes after the review, and the one after it. */
+const newer = 'e'.repeat(40);
+const newest = 'f'.repeat(40);
+
 /**
  * A comment on the pull request under review, as a forge lists it.
  * @param index Which comment it is, oldest first.
@@ -270,7 +277,12 @@ function flow(
 ): Workflow {
   const forges = new Map([['github', guarded(state, shape, protectedHeads, dropped)]]);
   state.levels.set(team.item.authorId, level);
-  const built = pullReview({ ...ports(state), forges });
+  const faked = ports(state);
+  const merge: typeof faked.merge = async (context, repository, commits, signal) => {
+    checkouts.get(state)?.get(commits.head)?.(state);
+    return faked.merge(context, repository, commits, signal);
+  };
+  const built = pullReview({ ...faked, merge, forges });
   if (!built.ok) throw new Error(built.error.code);
   return built.value;
 }
@@ -389,6 +401,83 @@ function ownPush(at: string): (state: World) => void {
     fixTo('tree-2')(state);
     state.pullHead = at;
   };
+}
+
+/** The forge's refusal of a push onto a head the branch is no longer at. */
+const refusedPush: World['commit'] = { ok: false, error: { ...unexpected, kind: 'conflict' } };
+
+/**
+ * The author pushes a commit, so the branch moves and the forge refuses a push onto the head before it, until the run checks the new head out, which drops what the fixer left in the tree.
+ * @param to The commit.
+ * @param found What else the checkout of that commit holds.
+ * @returns The effect.
+ */
+function authorPush(
+  to: string,
+  found: (state: World) => void = () => undefined,
+): (state: World) => void {
+  return (state) => {
+    state.pullHead = to;
+    state.commit = refusedPush;
+    const known = checkouts.get(state) ?? new Map<string, (state: World) => void>();
+    known.set(to, (each) => {
+      fixTo(`tree-${to.slice(0, 7)}`)(each);
+      each.commit = ok({ sha: made });
+      found(each);
+    });
+    checkouts.set(state, known);
+  };
+}
+
+/**
+ * Runs several effects in order.
+ * @param effects The effects.
+ * @returns One effect.
+ */
+function all(...effects: ((state: World) => void)[]): (state: World) => void {
+  return (state) => {
+    for (const effect of effects) effect(state);
+  };
+}
+
+/**
+ * Keeps the fingerprint of the tree the fixer found.
+ * @param found Where it is kept.
+ * @returns The effect.
+ */
+function seen(found: unknown[]): (state: World) => void {
+  return (state) => {
+    found.push(state.tree.fingerprint);
+  };
+}
+
+/**
+ * The heads the run checked out, in order.
+ * @param state The world.
+ * @returns The commits.
+ */
+function checkedOutAt(state: World): readonly string[] {
+  return state.log.flatMap((entry) =>
+    entry.startsWith('merge:') ? [entry.split(':')[1] ?? ''] : [],
+  );
+}
+
+/**
+ * The prompts the fixer got, in order.
+ * @param state The world.
+ * @returns The prompts.
+ */
+function fixPrompts(state: World): readonly string[] {
+  return state.prompts.filter((prompt) => prompt.startsWith('Apply these review findings'));
+}
+
+/**
+ * The sentence that says which commit the review read and which newer ones it did not.
+ * @param to The newest commit the run caught up with.
+ * @returns The sentence.
+ */
+function unread(to: string): string {
+  return `I reviewed ${head.slice(0, 7)} and did not review the newer commits up to ${to.slice(0, 7)}.`;
 }
 
 /** A finding about a whole file. */
@@ -772,9 +861,9 @@ describe('pullReview', () => {
         '',
         "Or reply `fix it` or `skip` under a finding's note to apply or leave only that one.",
         '',
-        'Ask me anything about a finding in a reply, and I will answer here. Only the author of this pull request can approve changes.',
+        'Ask me anything about a finding in a reply, and I will answer here. Only the author of this pull request or a workspace Admin can approve changes.',
         '',
-        'If you commit a suggestion yourself with its "Commit suggestion" button, the branch moves, and this review applies nothing more.',
+        'If you commit a suggestion yourself with its "Commit suggestion" button, the branch moves: what you choose after it goes on top of the new commit, which this review does not read.',
       ].join('\n'),
       'When you are ready, reply `Apply all`, `Apply` and the finding ids, or `Skip`.',
     ]);
@@ -1025,38 +1114,535 @@ describe('pullReview', () => {
     expect(state.commits).toEqual([]);
   });
 
-  test('a branch that moved since the review ends the run declined before any fix', async () => {
+  test('a branch that moved since the review is caught up with before the fix the author chose: the same findings are fixed on the new head, checked there before and after, and pushed onto it with one review and one summary', async () => {
+    const state = world();
+    reviewing(state, [onHunk]);
+    state.answers.push(byAuthor('apply_all', 'Keep the old name.'));
+    state.effects.apply = [authorPush(newer)];
+    const found: unknown[] = [];
+    state.effects.fix = [all(seen(found), fixTo('tree-2'))];
+    const driven = await drive(flow(state), state, team);
+    expect(driven).toMatchObject({ failure: undefined, waiting: undefined });
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached.slice(driven.reached.indexOf('chosen'))).toEqual([
+      'chosen',
+      'noted',
+      'offered',
+      'catch-up',
+      'caught-up',
+      'verify',
+      'passed',
+      'fix',
+      'fixed',
+      'verify',
+      'passed',
+      'push',
+      'threaded',
+      'replied',
+      'ended',
+    ]);
+    expect(checkedOutAt(state)).toEqual([head, newer]);
+    expect(found).toEqual([{ kind: 'computed', value: `tree-${newer.slice(0, 7)}` }]);
+    expect(state.commits.map((each) => each.expectedHead)).toEqual([newer]);
+    expect(subjects(state)).toEqual(['Apply the review suggestions F1']);
+    expect(state.log.filter((entry) => entry === 'agent:review')).toHaveLength(1);
+    expect(state.reviews.map((review) => review.commit)).toEqual([head]);
+    expect(state.noteReplies.map((reply) => reply.body)).toEqual([
+      `Applied in ${made.slice(0, 7)}.`,
+    ]);
+    const [prompt = ''] = fixPrompts(state);
+    expect(prompt).toContain(
+      `The review read commit ${head}, and newer commits were pushed since.`,
+    );
+    expect(prompt).toContain('F1 src/button.ts:11');
+    expect(prompt).toContain('Keep the old name.');
+    expect(state.owed.at(-1)?.desired).toBe(
+      `I applied F1 in ${made.slice(0, 7)}. ${unread(newer)} ${doneText}`,
+    );
+    expect(state.owed.filter((write) => write.slot.startsWith('comment:reviewed'))).toHaveLength(1);
+  });
+
+  test('a branch that moved during the review is caught up with before the fix made first, and the one review names the commit it read and the newer ones it did not', async () => {
+    const state = world();
+    reviewing(state, [{ ...onHunk, severity: 'blocker' }]);
+    state.effects.bounce = [authorPush(newer)];
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(fixing(state), state, team);
+    expect(driven).toMatchObject({ failure: undefined, waiting: undefined });
+    expect(checkedOutAt(state)).toEqual([head, newer]);
+    expect(state.commits.map((each) => each.expectedHead)).toEqual([newer]);
+    expect(state.reviews).toHaveLength(1);
+    const [review] = state.reviews;
+    expect(review?.commit).toBe(newer);
+    expect(review?.body).toStartWith(`Reviewed ${head.slice(0, 7)}: 1 blocker.`);
+    expect(review?.body).toContain(`Fixed in ${made.slice(0, 7)}.`);
+    expect(review?.body).toContain(unread(newer));
+    expect(review?.verdict).toBe('comment');
+    expect(commented(state)).toEqual([]);
+    expect(state.notified.at(-1)?.notice).toMatchObject({
+      summary: `I applied F1 in ${made.slice(0, 7)}. ${unread(newer)}`,
+    });
+  });
+
+  test("a branch that moved during the fix refuses the push, and the run catches up: the first fix's edits are gone, the fixer runs again on the new head with no earlier problem in its prompt, and nothing is said twice", async () => {
+    const state = world();
+    reviewing(state, [onHunk]);
+    state.answers.push(byAuthor('apply_all'));
+    const answer = state.replies.fix ?? '';
+    const found: unknown[] = [];
+    state.effects.fix = [
+      (each) => {
+        each.replies.fix = 'not JSON';
+      },
+      all(fixTo('tree-2'), authorPush(newer), (each) => {
+        each.replies.fix = answer;
+      }),
+      all(seen(found), fixTo('tree-2')),
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven).toMatchObject({ failure: undefined, waiting: undefined });
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.commits.map((each) => each.expectedHead)).toEqual([head, newer]);
+    expect(found).toEqual([{ kind: 'computed', value: `tree-${newer.slice(0, 7)}` }]);
+    expect(fixPrompts(state)).toHaveLength(3);
+    expect(fixPrompts(state)[1]).toContain('not JSON');
+    expect(fixPrompts(state)[2]).not.toContain('not JSON');
+    expect(state.reviews).toHaveLength(1);
+    expect(state.noteReplies).toHaveLength(1);
+    expect(commented(state).filter((slot) => !slot.includes('question'))).toEqual([
+      `comment:reviewed:${run}`,
+    ]);
+    expect(state.owed.at(-1)?.desired).toBe(
+      `I applied F1 in ${made.slice(0, 7)}. ${unread(newer)} ${doneText}`,
+    );
+  });
+
+  test('a branch that moved during a fix made first is caught up with, and the review is posted once, after the push that landed', async () => {
+    const state = world();
+    reviewing(state, [onHunk]);
+    state.effects.fix = [all(fixTo('tree-2'), authorPush(newer)), fixTo('tree-2')];
+    const driven = await drive(fixing(state), state, team);
+    expect(driven).toMatchObject({ failure: undefined, waiting: undefined });
+    expect(state.commits.map((each) => each.expectedHead)).toEqual([head, newer]);
+    expect(state.reviews).toHaveLength(1);
+    expect(state.log.filter((entry) => entry === 'forge:review')).toHaveLength(1);
+    expect(state.log.lastIndexOf('forge:commit')).toBeLessThan(state.log.indexOf('forge:review'));
+    expect(state.reviews[0]?.body).toContain(`Fixed in ${made.slice(0, 7)}.`);
+    expect(state.reviews[0]?.body).toContain(unread(newer));
+  });
+
+  test('a branch that moved before the fix and again during it is caught up with twice', async () => {
+    const state = world();
+    reviewing(state, [onHunk]);
+    state.answers.push(byAuthor('apply_all'));
+    state.effects.apply = [authorPush(newer)];
+    state.effects.fix = [all(fixTo('tree-2'), authorPush(newest)), fixTo('tree-2')];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    expect(checkedOutAt(state)).toEqual([head, newer, newest]);
+    expect(state.commits.map((each) => each.expectedHead)).toEqual([newer, newest]);
+    expect(state.owed.at(-1)?.desired).toBe(
+      `I applied F1 in ${made.slice(0, 7)}. ${unread(newest)} ${doneText}`,
+    );
+  });
+
+  test.each([
+    ['ends the run declined when the author chose the fix', 'ask_everything'],
+    ['posts the review with the finding open when the fix came first', 'just_fix_it'],
+  ] as const)('a branch that moves again after three catch-ups %s', async (_name, level) => {
+    const state = world();
+    reviewing(state, [onHunk]);
+    state.answers.push(byAuthor('apply_all'));
+    const heads = ['1', '2', '3', '4'].map((digit) => digit.repeat(40));
+    state.effects.fix = heads.map((to) => all(fixTo('tree-2'), authorPush(to)));
+    const driven = await drive(flow(state, same, [], every, level), state, team);
+    const said = `${movedText} ${unread('3'.repeat(40))}`;
+    expect(checkedOutAt(state)).toEqual([head, ...heads.slice(0, 3)]);
+    expect(state.commits).toHaveLength(4);
+    expect(state.reviews).toHaveLength(1);
+    expect(state.noteReplies).toEqual([]);
+    if (level === 'ask_everything') {
+      expect(driven.cancelled?.code).toBe('error_flow_declined');
+      expect(state.owed.at(-1)?.desired).toBe(said);
+      expect(state.toSource).toContain(`comment:ended:${run}`);
+      return;
+    }
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.reviews[0]?.body).toContain('Double submit on Enter. Open.');
+    expect(state.reviews[0]?.body).toContain(movedText);
+    expect(state.reviews[0]?.body).toContain(unread('3'.repeat(40)));
+  });
+
+  test('a finding the newer commits already fixed is applied with nothing to change: no commit is pushed, also when the tree the fixer left is not the one the review read', async () => {
+    const chosen = world();
+    reviewing(chosen, [onHunk]);
+    chosen.answers.push(byAuthor('apply_all'));
+    chosen.effects.apply = [authorPush(newer)];
+    await drive(flow(chosen), chosen, team);
+    expect(chosen.commits).toEqual([]);
+    expect(chosen.owed.at(-1)?.desired).toBe(
+      `I found nothing to change for F1. ${unread(newer)} ${doneText}`,
+    );
+    const first = world();
+    reviewing(first, [{ ...onHunk, severity: 'blocker' }]);
+    first.effects.bounce = [authorPush(newer)];
+    await drive(fixing(first), first, team);
+    expect(first.commits).toEqual([]);
+    expect(first.reviews).toHaveLength(1);
+    expect(first.reviews[0]?.body).toContain('Nothing left to change on the newer commits.');
+    expect(first.reviews[0]?.verdict).toBe('comment');
+  });
+
+  test('a fix on the new head that leaves the tree as the review first read it is still pushed', async () => {
     const state = world();
     reviewing(state, [onHunk]);
     state.answers.push(byAuthor('apply_all'));
     state.effects.apply = [
-      (each) => {
-        each.pullHead = 'e'.repeat(40);
-      },
+      authorPush(newer, (each) => {
+        each.tree = { ...each.tree, fingerprint: { kind: 'failed' } };
+      }),
     ];
-    const driven = await drive(flow(state), state, team);
-    expect(driven.cancelled?.code).toBe('error_flow_declined');
-    expect(state.owed.at(-1)?.desired).toBe(
-      'The branch moved since my review; ask me again to review the new head.',
-    );
-    expect(state.toSource).toContain(`comment:ended:${run}`);
-    expect(state.log).not.toContain('agent:fix');
+    state.effects.fix = [fixTo('tree-1')];
+    await drive(flow(state), state, team);
+    expect(state.commits.map((each) => each.expectedHead)).toEqual([newer]);
   });
 
-  test('a branch that moved during the fix refuses the push, says so on the pull request and ends declined', async () => {
+  test('what the checks write on the new head is not pushed as a fix the fixer did not make', async () => {
     const state = world();
     reviewing(state, [onHunk]);
     state.answers.push(byAuthor('apply_all'));
-    state.effects.fix = [fixTo('tree-2')];
-    state.commit = { ok: false, error: { ...unexpected, kind: 'conflict' } };
-    const driven = await drive(flow(state), state, team);
-    expect(driven.cancelled?.code).toBe('error_flow_declined');
-    expect(state.owed.at(-1)?.desired).toBe(
-      'The branch moved since my review; ask me again to review the new head.',
-    );
-    expect(state.toSource).toContain(`comment:ended:${run}`);
-    expect(state.noteReplies).toEqual([]);
+    state.effects.apply = [authorPush(newer)];
+    const faked = ports(state);
+    const merge: typeof faked.merge = async (context, repository, commits, signal) => {
+      checkouts.get(state)?.get(commits.head)?.(state);
+      return faked.merge(context, repository, commits, signal);
+    };
+    const checks: typeof faked.checks = () => async () => {
+      fixTo('tree-checked')(state);
+      return ok(state.verifyExit);
+    };
+    state.levels.set(team.item.authorId, 'ask_everything');
+    const forges = new Map([['github', guarded(state, same, [], every)]]);
+    const built = pullReview({ ...faked, merge, checks, forges });
+    if (!built.ok) throw new Error(built.error.code);
+    const driven = await drive(built.value, state, team);
+    expect(driven.cancelled).toBeUndefined();
+    expect(checkedOutAt(state)).toEqual([head, newer]);
+    expect(state.commits).toEqual([]);
   });
+
+  test("withdraws its request for changes with its own commit once the author's newer commit left nothing to change for the last blocker", async () => {
+    const state = world();
+    const blocking = { severity: 'blocker' };
+    reviewing(state, [
+      { ...onHunk, ...blocking },
+      { ...onLine(12), ...blocking },
+    ]);
+    state.answers.push(underNote('1'), underNote('2'));
+    state.effects.fix = [ownPush(made)];
+    state.effects.apply = [() => undefined, authorPush(newer)];
+    const driven = await drive(flow(state), state, team);
+    expect(driven).toMatchObject({ failure: undefined, waiting: undefined });
+    expect(state.commits).toHaveLength(1);
+    expect(state.dismissed.map((each) => each.message)).toEqual([
+      `The blockers are applied in ${made.slice(0, 7)}.`,
+    ]);
+  });
+
+  test("a check the author's newer commit fails is not blamed on the fix, which is pushed", async () => {
+    const state = world();
+    reviewing(state, [onHunk]);
+    state.answers.push(byAuthor('apply_all'));
+    state.effects.apply = [
+      authorPush(newer, (each) => {
+        each.verifyExit = { exitCode: 1, timedOut: false };
+      }),
+    ];
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.commits.map((each) => each.expectedHead)).toEqual([newer]);
+  });
+
+  test("a check the reviewed head failed and the author's newer commit mended is the fix's fault when it fails after it", async () => {
+    const state = world();
+    state.verifyExit = { exitCode: 1, timedOut: false };
+    reviewing(state, [onHunk]);
+    state.answers.push(byAuthor('apply_all'));
+    state.effects.apply = [
+      authorPush(newer, (each) => {
+        each.verifyExit = { exitCode: 0, timedOut: false };
+      }),
+    ];
+    state.effects.fix = [brokenFix];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure?.code).toBe('error_verify_failed');
+    expect(state.commits).toEqual([]);
+    expect(state.owed.at(-1)?.desired).toBe(
+      `I made the changes, but these checks did not pass after them: unit. I pushed nothing. ${unread(newer)}`,
+    );
+  });
+
+  test('checks that cannot run on the new head stop the run, or post the review of a fix made first with that', async () => {
+    const missing = (each: World) => {
+      each.verifyExit = { exitCode: 127, timedOut: false };
+    };
+    const chosen = world();
+    reviewing(chosen, [onHunk]);
+    chosen.answers.push(byAuthor('apply_all'));
+    chosen.effects.apply = [authorPush(newer, missing)];
+    const driven = await drive(flow(chosen), chosen, team);
+    expect(driven.failure?.code).toBe('error_check_command_missing');
+    expect(chosen.log).not.toContain('agent:fix');
+    const first = world();
+    reviewing(first, [onHunk]);
+    first.effects.bounce = [authorPush(newer, missing)];
+    expect((await drive(fixing(first), first, team)).failure).toBeUndefined();
+    expect(first.log).not.toContain('agent:fix');
+    expect(first.reviews).toHaveLength(1);
+    expect(first.reviews[0]?.body).toContain(
+      'I could not run the checks on the newer commits, so I fixed nothing:',
+    );
+  });
+
+  test.each([
+    ['was closed', (pull: PullRequest): PullRequest => ({ ...pull, state: 'closed' }), 'closed'],
+    ['was merged', (pull: PullRequest): PullRequest => ({ ...pull, state: 'merged' }), 'merged'],
+    ['comes from a fork now', forked, 'comes from outsider/example'],
+    ['goes into another branch now', retargeted, 'goes into release/1.x'],
+    ['is named by another author now', stranger, 'was not opened by the author'],
+  ])(
+    'a pull request that moved and %s is not checked out again, and the run says why',
+    async (_name, changed, why) => {
+      const shape = (pull: PullRequest): PullRequest =>
+        pull.headSha === newer ? changed(pull) : same(pull);
+      const chosen = world();
+      reviewing(chosen, [onHunk]);
+      chosen.answers.push(byAuthor('apply_all'));
+      chosen.effects.apply = [authorPush(newer)];
+      const driven = await drive(flow(chosen, shape), chosen, team);
+      expect(driven.cancelled?.code).toBe('error_flow_declined');
+      expect(driven.cancelled?.message).toContain(why);
+      expect(chosen.owed.at(-1)?.desired).toStartWith(
+        `The branch moved since my review of ${head.slice(0, 7)}, and I could not apply F1 to its new head: `,
+      );
+      expect(checkedOutAt(chosen)).toEqual([head]);
+      const first = world();
+      reviewing(first, [onHunk]);
+      first.effects.bounce = [authorPush(newer)];
+      const level = 'just_fix_it';
+      const after = await drive(flow(first, shape, [], every, level), first, team);
+      expect(after).toMatchObject({ failure: undefined, waiting: undefined });
+      expect(first.reviews).toHaveLength(1);
+      expect(first.reviews[0]?.commit).toBe(head);
+      expect(first.reviews[0]?.body).toContain('Double submit on Enter. Open.');
+      expect(first.reviews[0]?.body).toContain('and I could not apply F1 to its new head: ');
+      expect([chosen.commits, first.commits]).toEqual([[], []]);
+      expect([...chosen.log, ...first.log]).not.toContain('agent:fix');
+    },
+  );
+
+  test('a head branch the forge protects since the review is never checked out again or pushed to', async () => {
+    const state = world();
+    const protectedHeads: string[] = [];
+    reviewing(state, [onHunk]);
+    state.answers.push(byAuthor('apply_all'));
+    state.effects.apply = [
+      all(authorPush(newer), () => {
+        protectedHeads.push('move-button');
+      }),
+    ];
+    const driven = await drive(flow(state, same, protectedHeads), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(driven.cancelled?.message).toContain('a branch the forge protects');
+    expect(checkedOutAt(state)).toEqual([head]);
+    expect(state.commits).toEqual([]);
+  });
+
+  test('a new head that conflicts with its base is not fixed, and the run says which path', async () => {
+    const conflicting = (each: World) => {
+      each.conflicts = ['src/button.ts'];
+    };
+    const chosen = world();
+    reviewing(chosen, [onHunk]);
+    chosen.answers.push(byAuthor('apply_all'));
+    chosen.effects.apply = [authorPush(newer, conflicting)];
+    const driven = await drive(flow(chosen), chosen, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(chosen.owed.at(-1)?.desired).toContain('it conflicts with main in src/button.ts');
+    const first = world();
+    reviewing(first, [onHunk]);
+    first.effects.bounce = [authorPush(newer, conflicting)];
+    await drive(fixing(first), first, team);
+    expect(first.reviews).toHaveLength(1);
+    expect(first.reviews[0]?.body).toContain('it conflicts with main in src/button.ts');
+    expect([...chosen.log, ...first.log]).not.toContain('agent:fix');
+    expect([chosen.commits, first.commits]).toEqual([[], []]);
+  });
+
+  test('a checkout of the new head that fails outside the workflow fails the run with that problem', async () => {
+    const state = world();
+    reviewing(state, [onHunk]);
+    state.answers.push(byAuthor('apply_all'));
+    state.effects.apply = [authorPush(newer)];
+    const faked = ports(state);
+    const merge: typeof faked.merge = async (context, repository, commits, signal) =>
+      commits.head === newer ? err(unexpected) : faked.merge(context, repository, commits, signal);
+    state.levels.set(team.item.authorId, 'ask_everything');
+    const forges = new Map([['github', guarded(state, same, [], every)]]);
+    const built = pullReview({ ...faked, merge, forges });
+    if (!built.ok) throw new Error(built.error.code);
+    const driven = await drive(built.value, state, team);
+    expect(driven.failure?.code).toBe('error_unexpected');
+    expect(state.commits).toEqual([]);
+  });
+
+  test.each([
+    ['the fixer left as the newer commits wrote it goes through', false],
+    ['the fixer changed after the newer commits wrote it is refused', true],
+  ])('a protected path %s', async (_name, edited) => {
+    const path = '.github/workflows/ci.yml';
+    const changed = ['src/button.ts', path];
+    const state = world();
+    reviewing(state, [onHunk]);
+    state.tree = { ...state.tree, recorded: changed, changed };
+    state.answers.push(byAuthor('apply_all'));
+    state.effects.apply = [
+      authorPush(newer, (each) => {
+        each.contents.set(path, 'the author wrote this');
+      }),
+    ];
+    const edit = (each: World) => {
+      if (edited) each.contents.set(path, 'the fixer wrote this');
+    };
+    state.effects.fix = [all(edit, fixTo('tree-2'))];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure?.code).toBe(edited ? 'error_protected_path' : undefined);
+    expect(state.commits.map((each) => each.expectedHead)).toEqual(edited ? [] : [newer]);
+  });
+
+  test.each([
+    ['still reads as the review read it', 'src/form.ts', 1],
+    ['the newer commits changed', 'src/menu.ts', 0],
+  ])(
+    'after a catch-up, an open finding is a note only when its file %s',
+    async (_name, differs, notes) => {
+      const state = world();
+      state.project = { ...state.project, protected: ['src/menu.ts'] };
+      reviewing(state, [onHunk, { ...onHunk, id: 'm', path: 'src/menu.ts' }]);
+      const text = `${hunked}\n${hunked.replaceAll('src/button.ts', 'src/menu.ts')}`;
+      state.tree = { ...state.tree, text };
+      state.effects.bounce = [
+        authorPush(newer, (each) => {
+          each.trees.set(head, { ...each.tree, changed: ['src/button.ts', differs] });
+          each.trees.set(newer, { ...each.tree, changed: ['src/button.ts'] });
+        }),
+      ];
+      state.effects.fix = [fixTo('tree-2')];
+      const driven = await drive(fixing(state), state, team);
+      expect(driven.waiting).toBe('apply');
+      expect(state.reviews[0]?.notes).toHaveLength(notes);
+    },
+  );
+
+  test("after a catch-up, Edgar's own push does not count as a move, and the next round goes onto it", async () => {
+    const state = world();
+    reviewing(state, [onHunk, onLine(12)]);
+    state.answers.push(underNote('1'), underNote('2'));
+    state.effects.apply = [authorPush(newer)];
+    state.effects.fix = [
+      ownPush(made),
+      all(fixTo('tree-3'), (each) => {
+        each.commit = ok({ sha: second });
+      }),
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    expect(checkedOutAt(state)).toEqual([head, newer]);
+    expect(state.commits.map((each) => each.expectedHead)).toEqual([newer, made]);
+  });
+
+  test("the author's Apply under another note written while the run caught up is still read and applied", async () => {
+    const state = world();
+    reviewing(state, [onHunk, onLine(12)]);
+    state.answers.push(underNote('1'));
+    state.effects.fix = [
+      all(fixTo('tree-2'), authorPush(newer), (each) => {
+        conversations.set(each, [
+          { ...later('member-1', 'Apply'), createdAt: during, replyTo: '2' },
+        ]);
+        each.now = new Date(after);
+      }),
+      ownPush(made),
+      all(fixTo('tree-3'), (each) => {
+        each.commit = ok({ sha: second });
+      }),
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven).toMatchObject({ failure: undefined, waiting: undefined });
+    expect(state.asked).toHaveLength(1);
+    expect(state.commits.map((each) => each.expectedHead)).toEqual([head, newer, made]);
+    expect(state.noteReplies.map(({ note, body }) => [note, body])).toEqual([
+      ['1', `Applied in ${made.slice(0, 7)}.`],
+      ['2', `Applied in ${second.slice(0, 7)}.`],
+    ]);
+  });
+
+  test.each([
+    ['the commit the run pushed', made, 'found'],
+    ['the head the run caught up with', newer, 'absent'],
+    ['the head the run first checked out', head, 'moved'],
+    ['a commit the author pushed since', newest, 'moved'],
+  ])(
+    'after a catch-up, a lost push answer with the branch at %s is read right',
+    async (_name, at, expected) => {
+      const state = world();
+      reviewing(state, [onHunk]);
+      state.answers.push(byAuthor('apply_all'));
+      state.effects.apply = [authorPush(newer)];
+      state.effects.fix = [fixTo('tree-2')];
+      const workflow = flow(state);
+      expect((await drive(workflow, state, team)).cancelled).toBeUndefined();
+      state.heads.set('move-button', at);
+      const step = workflow.steps.find((entry) => entry.name === 'push');
+      if (step?.kind !== 'remote' || step.delivery !== 'lookup')
+        throw new Error('push has no lookup');
+      const found = await step.lookup(
+        { runId: run, step: 'push' },
+        callKey.parse('d'.repeat(64)),
+        new AbortController().signal,
+      );
+      if (!found.ok) throw new Error(found.error.kind);
+      const review = Posted.safeParse(found.value).data?.review;
+      const read = review?.moved === true ? 'moved' : 'found';
+      expect(found.value === 'absent' ? 'absent' : read).toBe(expected);
+    },
+  );
+
+  test.each([
+    ['waiting for its author', 'apply'],
+    ['after a push the branch refused', 'replied'],
+  ])(
+    'a run an earlier release stored %s, with no field of a catch-up, catches up under this one',
+    async (_name, from) => {
+      const state = world();
+      reviewing(state, [onHunk]);
+      await drive(flow(state), state, team);
+      const { review, ...stored } = Posted.parse(state.stored.get('apply'));
+      expect(Object.keys(review)).not.toContain('reviewed');
+      expect(Object.keys(review)).not.toContain('catchUps');
+      const refused = { ...review, chosen: ['F1'], moved: true };
+      const input = { ...stored, review: from === 'apply' ? review : refused };
+      authorPush(newer)(state);
+      state.answers.push(byAuthor('apply_all'));
+      state.effects.fix = [fixTo('tree-2')];
+      const driven = await drive(flow(state), state, input, from);
+      expect(driven).toMatchObject({ failure: undefined, waiting: undefined });
+      expect(driven.cancelled).toBeUndefined();
+      expect(state.commits.map((each) => each.expectedHead)).toEqual([newer]);
+      expect(state.reviews).toHaveLength(1);
+    },
+  );
 
   test.each([
     ['the author is applied', 'member-1', 1, 1],
@@ -1388,19 +1974,32 @@ describe('pullReview', () => {
   });
 
   test.each([
-    ["Edgar's own push", made, 2, false],
-    ["the author's push", 'e'.repeat(40), 1, true],
+    ["Edgar's own push", made, [head], made, []],
+    ["the author's push on top of it", newer, [head, newer], newer, [unread(newer)]],
   ])(
-    'the branch check before a later round passes after %s only',
-    async (_name, moved, commits, declined) => {
+    'a later round goes onto the head it finds after %s',
+    async (_name, moved, checked, onto, said) => {
       const state = world();
       reviewing(state, [onHunk, onLine(12)]);
       state.answers.push(underNote('1'), underNote('2'));
-      state.effects.fix = [ownPush(moved), fixTo('tree-3')];
+      state.effects.fix = [
+        ownPush(moved),
+        all(fixTo('tree-3'), (each) => {
+          each.commit = ok({ sha: second });
+        }),
+      ];
       const driven = await drive(flow(state), state, team);
-      expect(state.commits).toHaveLength(commits);
-      expect(driven.cancelled?.code === 'error_flow_declined').toBe(declined);
-      expect(state.owed.some((write) => write.desired === movedText)).toBe(declined);
+      expect(driven).toMatchObject({ failure: undefined, waiting: undefined });
+      expect(driven.cancelled).toBeUndefined();
+      expect(checkedOutAt(state)).toEqual(checked);
+      expect(state.commits.map((each) => each.expectedHead)).toEqual([head, onto]);
+      expect(state.owed.at(-1)?.desired).toBe(
+        [
+          `I applied F1 in ${made.slice(0, 7)}. I applied F2 in ${second.slice(0, 7)}.`,
+          ...said,
+          doneText,
+        ].join(' '),
+      );
     },
   );
 
@@ -1833,6 +2432,8 @@ describe('pullReview', () => {
       'chosen',
       'discuss',
       'discussed',
+      'catch-up',
+      'caught-up',
       'fix',
       'fixed',
       'push',

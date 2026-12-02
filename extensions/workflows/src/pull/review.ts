@@ -17,7 +17,7 @@ import { carried } from '../shared/reply';
 import { code, plain } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { stop, type Finding, type Reviewed } from '../shared/state';
-import { askIds, doneText, movedText } from './answers';
+import { askIds, doneText, unreadText } from './answers';
 import { planOf } from './plan';
 import { Opened, type Posted, type ReviewedPull } from './state';
 
@@ -167,11 +167,12 @@ function failingLine(state: z.infer<typeof Reviewed>): string[] {
   ];
 }
 
-/** What a review says besides its findings: the mark after each finding once a fix ran, the sentences after the list, and whether a question about the open findings follows it. */
+/** What a review says besides its findings: the mark after each finding once a fix ran, the sentences after the list, whether a question about the open findings follows it, and the commit it read, when that is no longer the head it is posted on. */
 interface Said {
   readonly marks?: ReadonlyMap<string, string>;
   readonly lines: readonly string[];
   readonly asking: boolean;
+  readonly reviewed?: string;
 }
 
 /** A finding as a review posts it: whether it goes on its lines, and whether it is still open. */
@@ -184,7 +185,7 @@ interface Entry {
 /**
  * The review's own text: its heading, every finding with where it is and, after a fix, whether it is fixed or open, whether or not it is also a note, the sentences given, the checks that did not pass, and where to answer when a question follows, or, after a fix, that the review is done; a review that could not read the change says why.
  * @param state The reviewed state.
- * @param head The pull request's head commit.
+ * @param head The commit the review read.
  * @param findings The posted findings.
  * @param said What the review says besides its findings.
  * @returns The text.
@@ -261,22 +262,22 @@ function requestOf(
   return {
     commit: head,
     verdict: blocker ? 'changes' : 'comment',
-    body: reviewBody(state, head, findings, said),
+    body: reviewBody(state, said.reviewed ?? head, findings, said),
     notes,
   };
 }
 /**
- * Reads the hunks of the change and the paths whose checkout differs from the pull request's head, both from the checkout's whole diff, never the reviewer's cut one, so a note only goes on lines the forge shows.
+ * Reads the hunks of the change and the paths whose checkout differs from the pull request's head or from the commit the review read, all from the checkout's whole diff, never the reviewer's cut one, so a note only goes on lines the forge shows as the review read them.
  * @param ports The ports.
  * @param state The reviewed state.
- * @param head The pull request's head commit.
+ * @param commits The pull request's head commit and the commit the review read.
  * @param signal Stops the reads.
  * @returns The diff, its hunks and the moved paths, or the failure.
  */
 async function linesOf(
   ports: CardPorts,
   state: z.infer<typeof Reviewed>,
-  head: string,
+  commits: ReadonlySet<string>,
   signal: AbortSignal,
 ): Promise<
   Result<
@@ -290,10 +291,14 @@ async function linesOf(
 > {
   const tree = await ports.tree(state.slot, signal);
   if (!tree.ok) return tree;
-  const atHead = await ports.tree({ path: state.slot.path, base: head }, signal);
-  if (!atHead.ok) return atHead;
+  const moved = new Set<string>();
+  for (const commit of commits) {
+    const at = await ports.tree({ path: state.slot.path, base: commit }, signal);
+    if (!at.ok) return at;
+    for (const path of at.value.changed) moved.add(path);
+  }
   const { text } = tree.value;
-  return ok({ text, hunks: hunksOf(text), moved: new Set(atHead.value.changed) });
+  return ok({ text, hunks: hunksOf(text), moved });
 }
 
 /** A review as the forge posted it: its id, link and findings, each with its note's id when it went on lines, and the change's diff it read. */
@@ -333,7 +338,8 @@ async function sent(
     return err(
       stop(problem(errors, 'error_forge_review_unsupported', { mount, number: pull.number })),
     );
-  const read = await linesOf(ports, state, pull.head, signal);
+  const reviewed = said.reviewed ?? pull.head;
+  const read = await linesOf(ports, state, new Set([pull.head, reviewed]), signal);
   if (!read.ok) return read;
   const entries = findings.all.map((finding) => {
     const open = findings.open.has(finding.id);
@@ -409,12 +415,12 @@ export async function posted(
 }
 
 /**
- * Posts the review after the fix ran, once per run, as its summary: every finding marked fixed in the commit Edgar pushed or open, notes only on the open ones, asking for changes only while an open one is a blocker, why nothing was pushed when it was not, the checks that did not pass, and where to answer when the review still asks about open findings, or that it is done.
+ * Posts the review after the fix ran, once per run, as its summary: every finding marked fixed in the commit Edgar pushed, with nothing left to change on newer commits the run caught up with, or open, notes only on the open ones, asking for changes only while an open one is a blocker, why nothing was pushed when it was not, which commits it did not read, the checks that did not pass, and where to answer when the review still asks about open findings, or that it is done.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The posted state, its review not posted yet.
  * @param signal Stops the reads and the post.
- * @returns The state with the posted review, and why nothing was pushed in place of a moved branch, or the failure.
+ * @returns The state with the posted review, or the failure.
  */
 export async function summarized(
   ports: CardPorts,
@@ -422,26 +428,24 @@ export async function summarized(
   state: Posted,
   signal: AbortSignal,
 ): Promise<Result<Posted, CallFailure>> {
-  const { moved, ...review } = state.review;
-  const stopped = review.stopped ?? (moved === true ? movedText : undefined);
+  const { review } = state;
+  const { reviewed, stopped } = review;
   const fixed = new Map(
-    (review.done ?? []).flatMap((each): [string, string][] =>
-      each.commit === undefined ? [] : [[each.id, each.commit.slice(0, 7)]],
-    ),
+    (review.done ?? []).flatMap(({ id, commit }): [string, string][] => {
+      if (commit !== undefined) return [[id, `Fixed in ${commit.slice(0, 7)}.`]];
+      return reviewed === undefined ? [] : [[id, 'Nothing left to change on the newer commits.']];
+    }),
   );
   const all = review.findings;
   const marks = new Map(
-    all.map((finding): [string, string] => {
-      const commit = fixed.get(finding.id);
-      return [finding.id, commit === undefined ? 'Open.' : `Fixed in ${commit}.`];
-    }),
+    all.map((finding): [string, string] => [finding.id, fixed.get(finding.id) ?? 'Open.']),
   );
   const open = new Set(all.filter((finding) => !fixed.has(finding.id)).map((each) => each.id));
   const asking = stopped === undefined && askIds(review).length > 0;
-  const said = { marks, lines: stopped === undefined ? [] : [stopped], asking };
+  const lines = [...(stopped === undefined ? [] : [stopped]), ...unreadText(state)];
+  const said = { marks, lines, asking, ...(reviewed === undefined ? {} : { reviewed }) };
   const posted = await sent(ports, context, state, { all, open }, said, signal);
   if (!posted.ok) return posted;
   const { diff: _diff, ...discussion } = posted.value;
-  const why = stopped === undefined ? {} : { stopped };
-  return ok({ ...state, review: { ...review, ...discussion, ...why } });
+  return ok({ ...state, review: { ...review, ...discussion } });
 }
