@@ -286,7 +286,7 @@ function memberStoreOf(
       upstream: dependencies.upstream,
       renewals: sessions.renewals,
       rests: sessions.rests,
-      told: tellRefused,
+      told: (open, marked) => tellRefused(open, marked, dependencies.providers),
       lost: (failure) => {
         dependencies.logger.log('error', 'credential not updated', {
           session: session.sessionId,

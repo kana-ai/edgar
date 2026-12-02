@@ -87,9 +87,6 @@ export interface UsageTable {
   readonly recorded_at: Generated<Date>;
 }
 
-/** The providers the `credentials_provider_check` constraint allows. */
-const credentialProviders = ['anthropic', 'openai'] as const;
-
 /** The credential kinds the `credentials_kind_check` constraint allows. */
 const credentialKinds = ['subscription', 'api_key'] as const;
 
@@ -100,7 +97,7 @@ const credentialStates = ['active', 'limited', 'broken', 'retired'] as const;
 export interface CredentialsTable {
   readonly id: Generated<string>;
   readonly member_id: string;
-  readonly provider: (typeof credentialProviders)[number];
+  readonly provider: string;
   readonly kind: (typeof credentialKinds)[number];
   readonly sealed: Buffer;
   readonly hint: string | null;

@@ -3,7 +3,9 @@ import { transaction } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import type { MarkedCredential } from '@edgar/runtime';
 import { afterAll, describe, expect, test } from 'bun:test';
-import { tellRefused } from '../../src/sessions/refused';
+import { anthropic } from '@edgar/extension-anthropic';
+import { openai } from '@edgar/extension-openai';
+import { credentialName, tellRefused } from '../../src/sessions/refused';
 
 const fresh = await freshDatabase();
 const database = fresh.database;
@@ -33,7 +35,9 @@ async function member(name: string): Promise<MemberId> {
  * @returns Once told.
  */
 async function told(marked: MarkedCredential, at: Date = now): Promise<void> {
-  const done = await transaction(database, async (open) => ok(await tellRefused(open, marked, at)));
+  const done = await transaction(database, async (open) =>
+    ok(await tellRefused(open, marked, [anthropic, openai], at)),
+  );
   if (!done.ok) throw new Error(`the mark was not told: ${done.error.code}`);
 }
 
@@ -112,5 +116,15 @@ describe('tellRefused', () => {
     await told({ member: linus, provider: 'openai', kind: 'api_key', mark: { state: 'active' } });
     await told({ member: alan, provider: 'openai', kind: 'api_key', mark: { state: 'broken' } });
     expect([await queuedFor(linus), await queuedFor(alan)]).toEqual([[], []]);
+  });
+});
+
+describe('credentialName', () => {
+  test("names a credential as its provider labels it, and by the provider's id when no mounted runtime uses it", () => {
+    const names = [
+      credentialName([anthropic, openai], { provider: 'openai', kind: 'subscription' }),
+      credentialName([anthropic], { provider: 'openai', kind: 'api_key' }),
+    ];
+    expect(names).toEqual(['ChatGPT login', 'openai API key']);
   });
 });

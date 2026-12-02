@@ -129,17 +129,21 @@ describe('the credential routes', () => {
     expect(after.length).toBe(before.length);
   });
 
-  test('add without a usable EDGAR_SECRET_KEY, for an OpenAI subscription that is not a ChatGPT login, or from the local socket is refused before any call', async () => {
+  test('add without a usable EDGAR_SECRET_KEY, for a provider no mounted runtime uses, with a token that is not one value, for an OpenAI subscription that is not a ChatGPT login, or from the local socket is refused before any call', async () => {
     const routes = handlers(200, null);
     const results = [
       await routes.add(input, ada),
       await handlers(200, 'c2hvcnQ=').add(input, ada),
+      await handlers(200).add({ ...input, provider: 'mistral' }, ada),
+      await handlers(200).add({ ...input, value: 'sentinel token\nsecond line' }, ada),
       await handlers(200).add({ ...input, provider: 'openai' }, ada),
       await handlers(200).add(input, local),
     ];
     expect(results.map((result) => (result.ok ? 'ok' : result.error.code))).toEqual([
       'error_credential_key_missing',
       'error_credential_key_invalid',
+      'error_provider_not_mounted',
+      'error_credential_value_invalid',
       'error_credential_login_invalid',
       'error_credential_member_only',
     ]);
