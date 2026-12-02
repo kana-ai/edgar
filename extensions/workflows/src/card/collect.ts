@@ -1,10 +1,15 @@
 import {
+  describeThrown,
+  err,
+  fromPromise,
+  keyedCall,
   ok,
   problem,
   RunEvidence,
   type CallFailure,
   type EvidenceProvider,
   type EvidenceRequest,
+  type Problem,
   type Result,
 } from '@edgar/core';
 import type { StepContext } from '@edgar/engine';
@@ -12,9 +17,57 @@ import type { z } from 'zod';
 import { errors } from '../error';
 import type { CardPorts } from '../shared/ports';
 import type { EvidenceEntry, Vetted } from '../shared/state';
+import { collectSeconds } from './catalog';
+
+/** Why a provider's evidence is missing. */
+type Missing = Pick<Problem, 'code' | 'message'>;
+
+/** What a provider answered: its evidence, its own failure, or that it threw or was late. */
+type Answer = Result<RunEvidence, Missing>;
+
+/** How much of its time a provider may use before its signal fires, so it can still hand over what it has. */
+const warned = 0.9;
 
 /**
- * Asks one provider for its evidence and keeps its files with the public names of its images; a failure, an answer outside the contract, or files that cannot be kept leave only the failure's code.
+ * Asks one provider within its time. Its signal fires a little before the end, so it can still give what it has. A throw becomes its failure, and an answer past its time is never used; a provider that ignores its signal is left behind.
+ * @param mount The provider's mount.
+ * @param provider The provider.
+ * @param request What it is asked about.
+ * @param milliseconds How long it may take.
+ * @returns Its answer.
+ */
+async function answerOf(
+  mount: string,
+  provider: EvidenceProvider,
+  request: EvidenceRequest,
+  milliseconds: number,
+): Promise<Answer> {
+  const ended = AbortSignal.any([request.signal, AbortSignal.timeout(milliseconds)]);
+  const signal = AbortSignal.any([
+    request.signal,
+    AbortSignal.timeout(Math.floor(milliseconds * warned)),
+  ]);
+  const call = async (): Promise<Answer> => {
+    const given = await fromPromise(
+      async (): Promise<Answer> => {
+        const answer = await provider.collect({ ...request, signal });
+        return answer.ok ? answer : err(answer.error);
+      },
+      (thrown) =>
+        problem(errors, 'error_evidence_threw', { mount, reason: describeThrown(thrown) }),
+    );
+    return given.ok ? given.value : given;
+  };
+  return keyedCall(`evidence:${request.runId}:${mount}`, ended, call, {
+    outcome: err(problem(errors, 'error_evidence_late', { mount })),
+    late: () => undefined,
+    busy: () => undefined,
+    afterEarlier: false,
+  });
+}
+
+/**
+ * Keeps a provider's files with the public names of its images; a failure, an answer outside the contract, or files that cannot be kept leave only the failure's code, and the host hears why.
  * @param ports The ports.
  * @param context The step's context.
  * @param mount The provider's mount.
@@ -22,12 +75,16 @@ import type { EvidenceEntry, Vetted } from '../shared/state';
  * @returns The provider's entry.
  */
 async function entryOf(
-  ports: Pick<CardPorts, 'keep'>,
+  ports: Pick<CardPorts, 'keep' | 'missed'>,
   context: StepContext,
   mount: string,
-  answer: Awaited<ReturnType<EvidenceProvider['collect']>>,
+  answer: Answer,
 ): Promise<EvidenceEntry> {
-  if (!answer.ok) return { mount, failure: answer.error.code };
+  const missing = (failure: Missing): EvidenceEntry => {
+    ports.missed(context, mount, failure);
+    return { mount, failure: failure.code };
+  };
+  if (!answer.ok) return missing(answer.error);
   const parsed = RunEvidence.safeParse(answer.value);
   if (!parsed.success) {
     const found = problem(errors, 'error_evidence_invalid', {
@@ -36,29 +93,31 @@ async function entryOf(
         .map((issue) => `${issue.path.map(String).join('.') || '(value)'}: ${issue.message}`)
         .join('; '),
     });
-    return { mount, failure: found.code };
+    return missing(found);
   }
   const kept = await ports.keep(context, mount, parsed.data.files);
-  if (!kept.ok) return { mount, failure: kept.error.code };
+  if (!kept.ok) return missing(kept.error);
   const files = parsed.data.files.map((entry) => entry.name);
   const images = Object.keys(kept.value).length === 0 ? {} : { images: kept.value };
   return { mount, section: parsed.data.section, files, ...images };
 }
 
 /**
- * Asks every mounted evidence provider what it shows about the change, after the checks passed and before the branch: each one's files go to the run's folder and its section to the pull request body. A provider that fails, answers outside the contract, or whose files cannot be kept leaves a one-line note instead, and never stops the pull request.
+ * Asks every mounted evidence provider what it shows about the change, after the checks passed and before the branch: each one's files go to the run's folder and its section to the pull request body. A provider that fails, throws, takes longer than its time, answers outside the contract, or whose files cannot be kept leaves a one-line note instead, and never stops the pull request. Each provider may take an even share of the time left, so one cannot use up the time of those after it.
  * shortcut: the providers run one after another within the step's one call and get no variables; a provider that needs the slot's variables, as the stack screenshots do, builds them itself.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The vetted state.
  * @param signal Stops the providers.
+ * @param seconds How long the providers may take together.
  * @returns The state with each provider's entry, or the state as it was when no provider is mounted.
  */
 export async function collected(
-  ports: Pick<CardPorts, 'evidence' | 'keep'>,
+  ports: Pick<CardPorts, 'evidence' | 'keep' | 'missed'>,
   context: StepContext,
   state: z.infer<typeof Vetted>,
   signal: AbortSignal,
+  seconds: number = collectSeconds,
 ): Promise<Result<z.infer<typeof Vetted>, CallFailure>> {
   if (ports.evidence.size === 0) return ok(state);
   const request: EvidenceRequest = {
@@ -69,8 +128,12 @@ export async function collected(
     variables: {},
     signal,
   };
+  const ends = performance.now() + seconds * 1000;
   const evidence: EvidenceEntry[] = [];
-  for (const [mount, provider] of ports.evidence)
-    evidence.push(await entryOf(ports, context, mount, await provider.collect(request)));
+  for (const [mount, provider] of ports.evidence) {
+    const share = Math.max(0, ends - performance.now()) / (ports.evidence.size - evidence.length);
+    const answer = await answerOf(mount, provider, request, Math.floor(share));
+    evidence.push(await entryOf(ports, context, mount, answer));
+  }
   return ok({ ...state, evidence });
 }

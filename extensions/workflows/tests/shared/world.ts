@@ -529,6 +529,9 @@ export function ports(state: World): CardPorts {
       state.kept.push({ mount, names: files.map((entry) => entry.name) });
       return state.keep;
     },
+    missed: (_context, mount, failure) => {
+      state.log.push(`missed:${mount}:${failure.code}`);
+    },
     publicAddress: state.publicAddress,
     now: () => state.now,
     admin: async (_context, account) => ok(state.admins.has(account)),

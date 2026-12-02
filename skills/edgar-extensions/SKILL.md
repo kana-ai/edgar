@@ -109,7 +109,7 @@ Every port method takes an `AbortSignal` and returns a `Result` whose error is a
 
 **releases** (`sources/releases.ts`): `running(target, signal)` answers what a service runs in one environment: `placed` with each fleet's `commit` and `deployedAt`, `empty` when the provider knows the service but nothing runs there, or `absent` when it does not know it. A provider that cannot tell returns a failure, never `empty`, so EDGAR never takes "cannot tell" for "not deployed".
 
-**evidence** (`sources/evidence.ts`): `collect(request)` shows what a change does before a person reviews it, such as screenshots, as a section of the pull request body. A failure leaves a note in the body and never stops the pull request.
+**evidence** (`sources/evidence.ts`): `collect(request)` shows what a change does before a person reviews it, such as screenshots, as a section of the pull request body. A failure, a throw or a provider out of its share of the 20 minutes leaves a note in the body and never stops the pull request. Stop the work when `request.signal` fires.
 
 **slotEnvironment** (`sources/environment.ts`): `acquire({ project, runId, checkout, signal })` gives one run a running environment, such as a dev stack, and answers its `variables` (upper snake names, one-line values) and a `release()` that gives it back. EDGAR calls it once the run's checkout is set up, and again for the same run after a restart, so hand back the run's lease when you hold one; `release` may be called once per lease and must be safe to repeat. An extension cannot start processes itself; the variables must point at services on loopback.
 
