@@ -181,6 +181,33 @@ describe('resolveScope', () => {
     });
   });
 
+  test('refuses a decision to a token sign-in that may write, and lets the same member decide when signed in otherwise', async () => {
+    const scopeOf = (viaToken: boolean) =>
+      resolveScope(
+        {
+          authentications: [async () => ok({ ...identity, readOnly: false, viaToken })],
+          members: async () => ok(operator),
+          refused: () => undefined,
+        },
+        request,
+      );
+    const [token, person] = await Promise.all([scopeOf(true), scopeOf(false)]);
+    if (!token.ok || !person.ok) throw new Error('no scope');
+    const codeOf = (result: ReturnType<typeof authorize>) =>
+      result.ok ? 'allowed' : result.error.code;
+    expect({
+      answer: codeOf(authorize(token.value, 'question.answer', web)),
+      approve: codeOf(authorize(token.value, 'approval.decide', web)),
+      cancel: codeOf(authorize(token.value, 'run.cancel', web)),
+      person: codeOf(authorize(person.value, 'question.answer', web)),
+    }).toEqual({
+      answer: 'error_access_token_decision',
+      approve: 'error_access_token_decision',
+      cancel: 'allowed',
+      person: 'allowed',
+    });
+  });
+
   test('keeps the roles the member holds when the proof may write', async () => {
     const scope = await resolveScope(
       {

@@ -107,7 +107,7 @@ export const ConnectionsSection = ({
             action={<MakeButton onMake={onMake} />}
           >
             Make a read-only token to let Claude Code read your runs, or one that acts with your
-            roles to also retry, stop and answer them.
+            roles to also retry and stop them. Answers and approvals stay yours to give.
           </StatePage>
         ) : null}
         {some ? <TokenList tokens={tokens} onRevoke={onRevoke} /> : null}

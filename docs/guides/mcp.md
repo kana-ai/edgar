@@ -1,6 +1,6 @@
 # Connect Claude Code over MCP
 
-EDGAR serves its tools on `/mcp`: list and read runs, read their timelines, checks and changes, search memory, and, with the right role, retry, return or stop a run and answer its questions. Any MCP client can call them. This page connects your own Claude Code with a personal access token.
+EDGAR serves its tools on `/mcp`: list and read runs, read their timelines, checks and changes, search memory, and, with the right role, retry, return or stop a run. Any MCP client can call them. This page connects your own Claude Code with a personal access token.
 
 ## How a token signs you in
 
@@ -8,6 +8,7 @@ A personal access token stands for you. EDGAR takes it only on `/mcp`; the HTTP 
 
 - A **read** token caps every role you hold at Viewer. Its tools read runs, timelines, checks, changes and memory. Anything that acts, such as `runs_cancel` or `questions_answer`, is refused with `error_access_denied`.
 - A **write** token acts with your real roles. You can make one only when you are an Operator or an Admin in the workspace or in a project; a Viewer everywhere is refused with `error_token_write_denied`.
+- No token answers a question or decides an approval: `questions_answer` and `approvals_decide` are refused with `error_access_token_decision`, so a tool that holds your token, or an agent tricked into using it, never clears a run's wait in your name. Answer in the web console or in chat.
 
 EDGAR keeps only the SHA-256 of a token, never its text, so it shows the token once, when you make it. A token cannot make or revoke tokens: those routes are not tools.
 

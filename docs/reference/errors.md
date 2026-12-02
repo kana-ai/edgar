@@ -299,18 +299,19 @@ Source: `packages/agents/src/error.ts`
 
 Source: `packages/access/src/error.ts`
 
-| Code                             | Kind            | Meaning                                                                                | Fix                                                                     |
-| -------------------------------- | --------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `error_access_unauthenticated`   | unauthenticated | This request does not prove who sent it.                                               | Sign in through the workspace address, or run edgar login.              |
-| `error_access_refused`           | denied          | This workspace refuses the request.                                                    | Ask an Admin of this workspace for access.                              |
-| `error_access_unavailable`       | unavailable     | Access cannot be checked right now.                                                    | Try again in a moment.                                                  |
-| `error_access_unconfigured`      | unauthenticated | No extension that proves who sends a request is mounted.                               | Mount an extension that provides authentication in edgar.config.ts.     |
-| `error_access_email_taken`       | conflict        | `<email>` already belongs to another account of this workspace.                        | Ask an Admin to archive the old member in Settings, then sign in again. |
-| `error_access_member_unresolved` | unavailable     | The member changed while signing in.                                                   | Send the request again.                                                 |
-| `error_access_no_role`           | denied          | `<email>` has no role in this workspace.                                               | Ask an Admin to add you in Settings.                                    |
-| `error_access_denied`            | denied          | You are `<role>` in `<place>`; `<action>` needs `<least>` or above.                    | Ask an Admin to give you the `<least>` role in Settings.                |
-| `error_access_reserved_email`    | rejected        | `<email>` uses a reserved domain that no person can sign in with.                      | Sign in with your own work address.                                     |
-| `error_access_local_decision`    | denied          | The local socket cannot take `<action>`: a decision must come from a signed-in person. | Answer or approve in the workspace, signed in as yourself.              |
+| Code                             | Kind            | Meaning                                                                                                   | Fix                                                                     |
+| -------------------------------- | --------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `error_access_unauthenticated`   | unauthenticated | This request does not prove who sent it.                                                                  | Sign in through the workspace address, or run edgar login.              |
+| `error_access_refused`           | denied          | This workspace refuses the request.                                                                       | Ask an Admin of this workspace for access.                              |
+| `error_access_unavailable`       | unavailable     | Access cannot be checked right now.                                                                       | Try again in a moment.                                                  |
+| `error_access_unconfigured`      | unauthenticated | No extension that proves who sends a request is mounted.                                                  | Mount an extension that provides authentication in edgar.config.ts.     |
+| `error_access_email_taken`       | conflict        | `<email>` already belongs to another account of this workspace.                                           | Ask an Admin to archive the old member in Settings, then sign in again. |
+| `error_access_member_unresolved` | unavailable     | The member changed while signing in.                                                                      | Send the request again.                                                 |
+| `error_access_no_role`           | denied          | `<email>` has no role in this workspace.                                                                  | Ask an Admin to add you in Settings.                                    |
+| `error_access_denied`            | denied          | You are `<role>` in `<place>`; `<action>` needs `<least>` or above.                                       | Ask an Admin to give you the `<least>` role in Settings.                |
+| `error_access_reserved_email`    | rejected        | `<email>` uses a reserved domain that no person can sign in with.                                         | Sign in with your own work address.                                     |
+| `error_access_token_decision`    | denied          | A personal access token cannot take `<action>`: a decision must come from the person, signed in to EDGAR. | Answer or approve in the web console or in chat, signed in as yourself. |
+| `error_access_local_decision`    | denied          | The local socket cannot take `<action>`: a decision must come from a signed-in person.                    | Answer or approve in the workspace, signed in as yourself.              |
 
 ## @edgar/doctor
 

@@ -50,7 +50,7 @@ describe('the access token sign-in', () => {
     const { authentication, looked } = setup({ ...owner, access: 'write' });
     const result = await authentication(headersWith(`Bearer ${token}`));
     expect({ result, hex: looked.map((hash) => hash.toString('hex')) }).toEqual({
-      result: ok({ ...owner, readOnly: false }),
+      result: ok({ ...owner, readOnly: false, viaToken: true }),
       hex: [createHash('sha256').update(token).digest('hex')],
     });
   });
@@ -58,7 +58,7 @@ describe('the access token sign-in', () => {
   test('marks the identity of a read token as read only', async () => {
     const { authentication } = setup({ ...owner, access: 'read' });
     expect(await authentication(headersWith(`bearer ${token}`))).toEqual(
-      ok({ ...owner, readOnly: true }),
+      ok({ ...owner, readOnly: true, viaToken: true }),
     );
   });
 

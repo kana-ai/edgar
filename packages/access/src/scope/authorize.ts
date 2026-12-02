@@ -43,7 +43,7 @@ export type Principal =
 /** The address shown for the local principal; `.invalid` is reserved, so it can never be a real member. */
 export const localEmail = 'local@edgar.invalid';
 
-/** Actions only a signed-in person may take: agents run on the same machine as the local socket. */
+/** Actions only a signed-in person may take: agents run on the same machine as the local socket, and a tool may hold a person's access token. */
 const humanOnly: ReadonlySet<Action> = new Set([
   'question.answer',
   'approval.decide',
@@ -54,15 +54,19 @@ const humanOnly: ReadonlySet<Action> = new Set([
 export class Scope {
   readonly #roles: Roles;
   readonly principal: Principal;
+  /** True when a personal access token signed the member in, so no decision is taken in their name. */
+  readonly viaToken: boolean;
 
   /**
    * Holds a principal and their roles.
    * @param principal Who the scope speaks for.
    * @param roles The roles from `[access]`, or Admin for the local principal.
+   * @param viaToken Whether a personal access token signed the member in.
    */
-  constructor(principal: Principal, roles: Roles) {
+  constructor(principal: Principal, roles: Roles, viaToken = false) {
     this.principal = principal;
     this.#roles = roles;
+    this.viaToken = viaToken;
   }
 
   /**
@@ -115,10 +119,16 @@ export class Scope {
  * @param member The member's id.
  * @param email The verified email.
  * @param roles The roles from `[access]`.
+ * @param viaToken Whether a personal access token signed them in.
  * @returns The scope, or `error_access_no_role`.
  */
-export function openScope(member: MemberId, email: string, roles: Roles): Result<Scope, Problem> {
-  const scope = new Scope({ kind: 'member', member, email }, roles);
+export function openScope(
+  member: MemberId,
+  email: string,
+  roles: Roles,
+  viaToken = false,
+): Result<Scope, Problem> {
+  const scope = new Scope({ kind: 'member', member, email }, roles, viaToken);
   return scope.hasAnyRole() ? ok(scope) : err(problem(errors, 'error_access_no_role', { email }));
 }
 
@@ -135,7 +145,7 @@ export function localScope(): Scope {
  * @param scope The member's scope.
  * @param action The action.
  * @param project The project it touches, or undefined for the whole workspace.
- * @returns The same scope, `error_access_denied` naming the role it needs, or `error_access_local_decision` when the local principal tries to answer or approve.
+ * @returns The same scope, `error_access_denied` naming the role it needs, `error_access_local_decision` when the local principal tries to answer or approve, or `error_access_token_decision` when a token sign-in does.
  */
 export function authorize(
   scope: Scope,
@@ -144,6 +154,9 @@ export function authorize(
 ): Result<Scope, Problem> {
   if (scope.principal.kind === 'local' && humanOnly.has(action)) {
     return err(problem(errors, 'error_access_local_decision', { action }));
+  }
+  if (scope.viaToken && humanOnly.has(action)) {
+    return err(problem(errors, 'error_access_token_decision', { action }));
   }
   const place = action === 'settings.write' ? undefined : project;
   const role = scope.roleIn(place);

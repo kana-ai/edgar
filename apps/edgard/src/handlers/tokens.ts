@@ -61,7 +61,7 @@ function tokenOf(headers: Headers): string | undefined {
 }
 
 /**
- * Builds the sign-in of personal access tokens, which edgard mounts on `/mcp` only: the member a stored token speaks for, read only when the token is.
+ * Builds the sign-in of personal access tokens, which edgard mounts on `/mcp` only: the member a stored token speaks for, read only when the token is, and marked as a token so it never answers or approves.
  * @param find The token store.
  * @returns The authentication; a missing, malformed, unknown or revoked token is `error_token_invalid`.
  */
@@ -73,7 +73,7 @@ export function createTokenAuthentication(find: FindToken): Authentication {
     if (!found.ok) return found;
     if (found.value === undefined) return err(problem(errors, 'error_token_invalid'));
     const { subject, email, access } = found.value;
-    return ok({ subject, email, readOnly: access === 'read' });
+    return ok({ subject, email, readOnly: access === 'read', viaToken: true });
   };
 }
 

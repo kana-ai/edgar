@@ -19,6 +19,7 @@ const shapes = {
   aws_session: `ASIA${'ABCD2345'.repeat(2)}`,
   slack_app: 'xapp-1-A0123456-7890-abcdef',
   github_server: `ghs_${'a1B2'.repeat(9)}`,
+  edgar_pat: `edgar_pat_${'k9_Q'.repeat(10)}abc`,
 };
 const cases = [
   ['a GitHub token', shapes.github, 'github'],
@@ -37,6 +38,7 @@ const cases = [
   ['an AWS session key', shapes.aws_session, 'aws'],
   ['a Slack app token', shapes.slack_app, 'slack'],
   ['a GitHub server token', shapes.github_server, 'github'],
+  ['an EDGAR access token', shapes.edgar_pat, 'edgar_pat'],
 ] as const;
 
 /**

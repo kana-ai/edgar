@@ -80,6 +80,7 @@ export async function resolveScope(
     member.value.id,
     identity.value.email,
     identity.value.readOnly === true ? readOnlyRoles(roles) : roles,
+    identity.value.viaToken === true,
   );
 }
 

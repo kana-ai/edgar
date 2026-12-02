@@ -209,16 +209,23 @@ function membersOf(
 }
 
 /**
- * Builds the API and tool endpoints of one listener; only `/mcp` also takes personal access tokens, after the extensions' sign-in, so `/v1` never does and a request with no token is refused as before.
+ * Builds the API and tool endpoints of one listener; only `/mcp` also takes personal access tokens, after the extensions' sign-in, so `/v1` never does and a request with no token is refused as before. `/mcp` counts failed sign-ins in a limiter of its own, and only after a sign-in fails, since every caller behind the proxy shares one address: junk tokens on `/mcp` never block `/v1` or a valid token.
  * @param options The pipeline's options.
  * @param tokens The sign-in of personal access tokens.
  * @returns The endpoints.
  */
 export function endpointsOf(options: PipelineOptions, tokens: Authentication): Endpoints {
   const authentications = [...options.access.authentications, tokens];
+  const failures = createLimiter({ limit: 60, windowMs: 60_000 });
   return {
     api: createPipeline(options),
-    mcp: createMcp({ ...options, access: { ...options.access, authentications }, version: '2' }),
+    mcp: createMcp({
+      ...options,
+      access: { ...options.access, authentications },
+      limits: { ...options.limits, failures },
+      failuresLast: true,
+      version: '2',
+    }),
   };
 }
 

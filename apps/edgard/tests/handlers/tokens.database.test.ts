@@ -102,7 +102,12 @@ describe('access tokens', () => {
     if (!made.ok) throw new Error(made.error.code);
     expect(await authenticate(bearer(made.value.token))).toEqual({
       ok: true,
-      value: { subject: 'subject:ada@example.com', email: 'ada@example.com', readOnly: true },
+      value: {
+        subject: 'subject:ada@example.com',
+        email: 'ada@example.com',
+        readOnly: true,
+        viaToken: true,
+      },
     });
   });
 

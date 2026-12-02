@@ -59,6 +59,8 @@ export interface VerifiedIdentity {
   readonly email: string;
   /** True when the proof only lets the member read, such as a read-only access token: every role they hold is capped at Viewer. */
   readonly readOnly?: boolean;
+  /** True when a personal access token proved it: a tool holding the token may act, but never answer or approve as the person. */
+  readonly viaToken?: boolean;
 }
 
 /** Proves who sent a request from its headers, or refuses it. */

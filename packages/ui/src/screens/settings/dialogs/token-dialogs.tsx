@@ -13,7 +13,7 @@ const ACCESS_CHOICES = [
   {
     value: 'write',
     label: 'Write',
-    description: 'Also retries, stops and answers, as your role allows',
+    description: 'Also retries and stops runs, as your role allows; never answers',
   },
 ] as const satisfies readonly { value: TokenAccess; label: string; description: string }[];
 
