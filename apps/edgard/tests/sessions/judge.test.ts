@@ -6,10 +6,11 @@ import {
   stepId,
 } from '@edgar/core';
 import type { AgentRequest } from '@edgar/engine';
+import { anthropic } from '@edgar/extension-anthropic';
+import { openai } from '@edgar/extension-openai';
 import { describe, expect, test } from 'bun:test';
 import {
   judgedReviewer,
-  judgeModel,
   sandboxBrief,
   sessionJudge,
   type JudgeProxy,
@@ -43,7 +44,7 @@ function proxyOf(seen: string[]): JudgeProxy {
     revoke: (token) => {
       seen.push(`revoke ${token}`);
     },
-    providers: [{ id: 'anthropic', base: '/anthropic' }],
+    providers: [openai, anthropic],
     baseUrl: (provider) => `http://127.0.0.1:4200${provider.base}`,
     tokenOf: () => 'session-token',
   };
@@ -56,7 +57,7 @@ const reply = (text: string): Response =>
   });
 
 describe('sessionJudge', () => {
-  test('asks the small model through the proxy under a token of its own, registered on first use and revoked on dispose', async () => {
+  test('asks the first provider that can judge through the proxy under a token of its own, registered on first use and revoked on dispose', async () => {
     const seen: string[] = [];
     const sent: { url: string; key: string | null; body: string }[] = [];
     const judge = sessionJudge(proxyOf(seen), request, (url, init) => {
@@ -71,16 +72,20 @@ describe('sessionJudge', () => {
     expect(await judge.judge('Is this call safe?', signal)).toEqual(ok('{"verdict":"clear"}'));
     await judge.judge('And this one?', signal);
     await judge.dispose();
-    expect(seen).toEqual([`register ${judgeModel} ${request.runId}`, 'revoke judge-token']);
+    expect(seen).toEqual([`register claude-haiku-5-5 ${request.runId}`, 'revoke judge-token']);
     expect(sent[0]?.url).toBe('http://127.0.0.1:4200/anthropic/v1/messages');
     expect(sent[0]?.key).toBe('judge-token');
-    expect(JSON.parse(sent[0]?.body ?? '{}')).toMatchObject({ model: judgeModel });
+    expect(JSON.parse(sent[0]?.body ?? '{}')).toMatchObject({
+      model: 'claude-haiku-5-5',
+      max_tokens: 400,
+      messages: [{ role: 'user', content: 'Is this call safe?' }],
+    });
   });
 
-  test('fails without a token or a call when no mounted runtime calls its provider', async () => {
+  test('fails without a token or a call when no mounted provider can judge', async () => {
     const seen: string[] = [];
     const sent: string[] = [];
-    const judge = sessionJudge({ ...proxyOf(seen), providers: [] }, request, (url) => {
+    const judge = sessionJudge({ ...proxyOf(seen), providers: [openai] }, request, (url) => {
       sent.push(url);
       return Promise.resolve(reply('{"verdict":"clear"}'));
     });
@@ -92,6 +97,7 @@ describe('sessionJudge', () => {
   test('fails on a refused answer, an answer that does not parse and a call that throws', async () => {
     const answers = [
       () => Promise.resolve(new Response('busy', { status: 529 })),
+      () => Promise.resolve(new Response(reply('{"verdict":"clear"}').body, { status: 403 })),
       () => Promise.resolve(Response.json({ nothing: true })),
       () => Promise.reject(new Error('timed out')),
     ];
