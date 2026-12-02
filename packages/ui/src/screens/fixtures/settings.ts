@@ -667,6 +667,7 @@ export const NOTIFICATIONS: NotificationsData = {
     keyRefused: { chat: false, email: true },
     dailySummary: { chat: false, email: true },
   },
+  reviewLevel: null,
 };
 
 /** A workspace whose .env sets no model key, so no row can be tested. */

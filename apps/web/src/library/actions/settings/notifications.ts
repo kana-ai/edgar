@@ -19,6 +19,20 @@ export async function setNotify(
 }
 
 /**
+ * Picks your review level for pull requests you write, then refreshes Settings.
+ * @param choice The level, as the page sent it.
+ * @returns Your notifications with the level, or the server's refusal; a level the route does not take is refused as invalid input.
+ */
+export async function setReviewLevel(
+  choice: InputOf<'accountReviewLevel'>,
+): Promise<Outcome<OutputOf<'accountReviewLevel'>>> {
+  const client = await requestClient();
+  const outcome = await client.call('accountReviewLevel', choice);
+  if (outcome.ok) revalidatePath('/settings');
+  return outcome;
+}
+
+/**
  * Links your chat account by the address you signed in with, then refreshes Settings.
  * @returns Your notifications with chat linked, or the refusal, such as no chat account using that address.
  */

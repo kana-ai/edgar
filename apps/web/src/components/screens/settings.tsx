@@ -31,6 +31,7 @@ import { addKey, removeKey, testKey, testWorkspaceKey } from '#web/library/actio
 import {
   linkChat,
   setNotify,
+  setReviewLevel,
   testEmail,
   unlinkChat,
 } from '#web/library/actions/settings/notifications';
@@ -295,12 +296,12 @@ function useWorkspaceKeys(): Pick<SettingsScreenProps, 'onTestWorkspaceKey'> {
 }
 
 /**
- * Changes your notifications through their actions, then reloads Settings, where the page shows the change; a refusal, such as no chat account using your address, is said in a toast, and so is a link, whose confirming direct message is already on the chat service.
+ * Changes your notifications and review level through their actions, then reloads Settings, where the page shows the change; a refusal, such as no chat account using your address, is said in a toast, and so is a link, whose confirming direct message is already on the chat service.
  * @returns Notifications' handlers.
  */
 function useNotifications(): Pick<
   SettingsScreenProps,
-  'onNotify' | 'onChatLink' | 'onChatUnlink' | 'onEmailTest'
+  'onNotify' | 'onReviewLevel' | 'onChatLink' | 'onChatUnlink' | 'onEmailTest'
 > {
   const router = useRouter();
   const settle = (outcome: Outcome<unknown>) => {
@@ -310,6 +311,9 @@ function useNotifications(): Pick<
   return {
     onNotify: (event, channel, on) => {
       setNotify({ event, channel, on }).then(settle, reportError);
+    },
+    onReviewLevel: (level) => {
+      setReviewLevel({ level }).then(settle, reportError);
     },
     onChatLink: () => {
       linkChat().then((outcome) => {

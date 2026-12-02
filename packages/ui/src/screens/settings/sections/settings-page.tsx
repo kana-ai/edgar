@@ -57,9 +57,10 @@ export const SettingsPageView = ({
         />
       );
     case 'notifications': {
-      const { onNotify, onChatLink, onChatUnlink, onEmailTest } = props;
+      const { onNotify, onReviewLevel, onChatLink, onChatUnlink, onEmailTest } = props;
       if (
         onNotify === undefined ||
+        onReviewLevel === undefined ||
         onChatLink === undefined ||
         onChatUnlink === undefined ||
         onEmailTest === undefined
@@ -71,6 +72,7 @@ export const SettingsPageView = ({
           data={data.notifications}
           editing={editing}
           onNotify={onNotify}
+          onReviewLevel={onReviewLevel}
           onChatLink={onChatLink}
           onChatUnlink={onChatUnlink}
           onEmailTest={onEmailTest}

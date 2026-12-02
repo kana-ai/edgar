@@ -7,6 +7,7 @@ import type {
   NewModelKey,
   NotifyChannel,
   NotifyEvent,
+  ReviewLevel,
   PreferencesData,
   Role,
   SettingsData,
@@ -83,6 +84,8 @@ export type SettingsScreenProps = {
   onStartPage: (page: string) => void;
   /** Turns one event on or off in one place; Notifications' actions are left out where the page is not listed. */
   onNotify?: ((event: NotifyEvent, channel: NotifyChannel, on: boolean) => void) | undefined;
+  /** Picks your review level for pull requests you write. */
+  onReviewLevel?: ((level: ReviewLevel) => void) | undefined;
   /** Starts linking your chat account. */
   onChatLink?: (() => void) | undefined;
   onChatUnlink?: (() => void) | undefined;

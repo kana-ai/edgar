@@ -13,6 +13,7 @@ const shown = {
     keyRefused: { chat: false, email: true },
     dailySummary: { chat: false, email: false },
   },
+  reviewLevel: null,
 };
 
 const notFound = {
@@ -47,7 +48,7 @@ await mock.module('#web/library/api/client', () => ({
   },
 }));
 
-const { linkChat, setNotify, testEmail, unlinkChat } =
+const { linkChat, setNotify, setReviewLevel, testEmail, unlinkChat } =
   await import('#web/library/actions/settings/notifications');
 
 beforeEach(() => {
@@ -69,6 +70,24 @@ describe('setNotify', () => {
   test('returns the refusal and refreshes nothing', async () => {
     state.answer = refused;
     const outcome = await setNotify({ event: 'failed', channel: 'email', on: true });
+    expect([outcome.ok ? 'ok' : outcome.error.code, revalidated]).toEqual(['not_permitted', []]);
+  });
+});
+
+describe('setReviewLevel', () => {
+  test('sends the level and refreshes Settings', async () => {
+    state.answer = accepted({ ...shown, reviewLevel: 'ask_blockers' });
+    const outcome = await setReviewLevel({ level: 'ask_blockers' });
+    expect([outcome.ok, state.asked, revalidated]).toEqual([
+      true,
+      ['/v1/account/notifications/review'],
+      ['/settings'],
+    ]);
+  });
+
+  test('returns the refusal and refreshes nothing', async () => {
+    state.answer = refused;
+    const outcome = await setReviewLevel({ level: 'review_only' });
     expect([outcome.ok ? 'ok' : outcome.error.code, revalidated]).toEqual(['not_permitted', []]);
   });
 });

@@ -96,7 +96,10 @@ export type NotifyChannel = 'chat' | 'email';
 /** What EDGAR can tell you about. */
 export type NotifyEvent = 'waiting' | 'finished' | 'failed' | 'keyRefused' | 'dailySummary';
 
-/** Where EDGAR tells you things, and which events go to each place. */
+/** How much EDGAR may do on a pull request you wrote before it asks you. */
+export type ReviewLevel = 'just_fix_it' | 'ask_blockers' | 'ask_everything' | 'review_only';
+
+/** Where EDGAR tells you things, which events go to each place, and your review level. */
 export type NotificationsData = {
   /** Your chat account, once linked: the name the chat service shows for you, "Sam Ortiz". */
   readonly chat: { readonly linked: true; readonly handle: string } | { readonly linked: false };
@@ -105,6 +108,8 @@ export type NotificationsData = {
   /** The address from your sign-in. */
   readonly email: string;
   readonly when: Readonly<Record<NotifyEvent, Readonly<Record<NotifyChannel, boolean>>>>;
+  /** The review level you picked; null when you picked none and the default, Just fix it, applies. */
+  readonly reviewLevel: ReviewLevel | null;
 };
 
 export type Member = {

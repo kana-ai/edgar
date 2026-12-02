@@ -130,6 +130,15 @@ const Stateful = ({ toast, tested = 'active', ...args }: StoryProps) => {
           }
           args.onNotify?.(event, channel, on);
         }}
+        onReviewLevel={(reviewLevel) => {
+          if (settings.state === 'loaded' && settings.result.ok) {
+            const data = settings.result.value;
+            const choices = data.notifications;
+            if (choices !== undefined)
+              setSettings(loaded({ ...data, notifications: { ...choices, reviewLevel } }));
+          }
+          args.onReviewLevel?.(reviewLevel);
+        }}
         onTestWorkspaceKey={async (variable) => {
           await args.onTestWorkspaceKey(variable);
           if (settings.state !== 'loaded' || !settings.result.ok) return;
@@ -240,6 +249,7 @@ const meta = {
     onTimeZone: fn<SettingsScreenProps['onTimeZone']>(),
     onStartPage: fn<SettingsScreenProps['onStartPage']>(),
     onNotify: fn<NonNullable<SettingsScreenProps['onNotify']>>(),
+    onReviewLevel: fn<NonNullable<SettingsScreenProps['onReviewLevel']>>(),
     onChatLink: fn<NonNullable<SettingsScreenProps['onChatLink']>>(),
     onChatUnlink: fn<NonNullable<SettingsScreenProps['onChatUnlink']>>(),
     onEmailTest: fn(async (): Promise<void> => undefined),
@@ -1415,6 +1425,26 @@ export const Notifications: Story = {
     ).toBeVisible();
     await expect(heightOf(canvas.getByText('Linked'))).toBe(20);
     await expect(canvas.getByText('sam.ortiz@acme.dev, from your sign-in')).toBeVisible();
+    await expect(canvas.getByRole('heading', { name: 'Pull request reviews' })).toBeVisible();
+    await expect(
+      canvas.getByText(
+        'How much EDGAR may do on pull requests you write. You haven’t picked one, so the default applies.',
+      ),
+    ).toBeVisible();
+    const levels = within(canvas.getByRole('radiogroup', { name: 'Pull request reviews' }));
+    await expect(
+      levels.getAllByRole('radio').map((radio) => radio.getAttribute('aria-checked')),
+    ).toEqual(['true', 'false', 'false', 'false']);
+    await expect(levels.getByText('Default')).toBeVisible();
+    await expect(
+      levels.getByText('EDGAR fixes what it finds and pushes, then tells you what it did.'),
+    ).toBeVisible();
+    await expect(levels.getByText('EDGAR reviews and pushes nothing.')).toBeVisible();
+    await userEvent.click(levels.getByText('Review only'));
+    await expect(args.onReviewLevel).toHaveBeenCalledWith('review_only');
+    await expect(
+      canvas.getByText('How much EDGAR may do on pull requests you write.'),
+    ).toBeVisible();
     await expect(canvas.getByRole('heading', { name: 'When' })).toBeVisible();
     await expect(
       canvas.getByText('Only runs you started or were asked about. Teammates’ runs stay quiet.'),
@@ -1453,6 +1483,31 @@ export const Notifications: Story = {
     await userEvent.click(canvas.getByRole('button', { name: 'Send a test' }));
     await expect(args.onEmailTest).toHaveBeenCalledTimes(1);
     await expect(canvas.queryByRole('button', { name: 'Link' })).toBeNull();
+  },
+};
+
+/** A person who picked Ask me about blockers: that level is chosen, and the line about the default is gone. */
+export const NotificationsReviewLevelChosen: Story = {
+  name: 'Notifications, review level chosen',
+  args: {
+    page: 'notifications',
+    pages: NOTIFY_PAGES,
+    accountName: 'Sam Ortiz',
+    settings: loaded({
+      ...SAM_NOTIFYING,
+      notifications: { ...NOTIFICATIONS, reviewLevel: 'ask_blockers' },
+    }),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const levels = within(canvas.getByRole('radiogroup', { name: 'Pull request reviews' }));
+    await expect(levels.getByRole('radio', { checked: true })).toBe(
+      levels.getAllByRole('radio')[1],
+    );
+    await expect(
+      levels.getByText('EDGAR fixes the rest and asks you before it touches a blocker.'),
+    ).toBeVisible();
+    await expect(canvas.queryByText(/You haven’t picked one/)).toBeNull();
   },
 };
 
