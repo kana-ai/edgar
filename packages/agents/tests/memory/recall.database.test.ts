@@ -2,7 +2,6 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { err, ok, projectId, type Embedder } from '@edgar/core';
 import { freshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
-import { embedMissing } from '../../src/memory/backfill';
 import { recallMemories, recallStatement } from '../../src/memory/recall';
 import { captureMemory, type CaptureInput } from '../../src/memory/slots';
 
@@ -79,12 +78,15 @@ const shipping = await captureMemory(
   { signal },
 );
 await database.updateTable('memories').set({ status: 'active' }).execute();
-await embedMissing(database, embedder, signal);
-await database
-  .updateTable('memories')
-  .set({ embedding_model: 'old-model' })
-  .where('title', '=', 'Running tests')
-  .execute();
+for (const [title, model, vector] of [
+  ['Running tests', 'old-model', '[0,1]'],
+  ['Shipping', 'fake-model', '[1,0]'],
+] as const)
+  await database
+    .updateTable('memories')
+    .set({ embedding: vector, embedding_model: model })
+    .where('title', '=', title)
+    .execute();
 
 describe('recall', () => {
   test('uses the ParadeDB scan with the project and status filters pushed into it', async () => {

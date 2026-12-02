@@ -1,6 +1,6 @@
 import { localScope } from '@edgar/access';
 import { routes } from '@edgar/contracts';
-import { err, ok, type Embedder } from '@edgar/core';
+import { ok } from '@edgar/core';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
 import {
@@ -37,25 +37,6 @@ const reader = await contextOf('reader@example.com', access);
 const admin = await contextOf('admin@example.com', access);
 const local = { scope: localScope(), signal: new AbortController().signal };
 const release = 'test-release';
-const down: Embedder = {
-  model: 'fake-model',
-  embed: () =>
-    Promise.resolve(
-      err({
-        code: 'error_embedding_unavailable',
-        kind: 'unavailable',
-        message: 'The embedding provider could not be reached.',
-        fix: 'Try again later.',
-        retry: 'temporary',
-        progress: 'refused',
-        provider: 'fake',
-        operation: 'embed',
-        target: 'fake-model',
-        vendorCode: undefined,
-        cause: undefined,
-      }),
-    ),
-};
 const search = createMemoriesSearch({ database, release });
 const capture = createMemoriesCapture({ database, release });
 const accept = createMemoriesAccept({ database });
@@ -133,47 +114,6 @@ describe('memories search', () => {
     expect((await pageOf({ q: 'green build', project: 'beta' })).memories).toEqual([]);
   });
 
-  test('says when it ran without the embedder', async () => {
-    const answer = await createMemoriesSearch({ database, release, embedder: down })(
-      routes.memoriesSearch.input.parse({ q: 'green build', project: 'alpha' }),
-      reader,
-    );
-    expect(answer).toMatchObject({
-      ok: true,
-      value: { degraded: 'embedding_unavailable: error_embedding_unavailable' },
-    });
-  });
-
-  test('embeds the search text once, whatever the number of projects', async () => {
-    const texts: string[] = [];
-    const embedder: Embedder = {
-      model: 'fake-model',
-      embed: (text) => {
-        texts.push(text);
-        return Promise.resolve(ok({ model: 'fake-model', vector: [1, 0] }));
-      },
-    };
-    const query = routes.memoriesSearch.input.parse({ q: 'green build' });
-    const answer = await createMemoriesSearch({ database, release, embedder })(query, admin);
-    expect(answer).toMatchObject({ ok: true, value: { degraded: null } });
-    expect(texts).toEqual(['green build']);
-  });
-
-  test('stops waiting for a slow embedder and searches by words', async () => {
-    const slow: Embedder = {
-      model: 'fake-model',
-      embed: (_text, signal) =>
-        new Promise((settle) => {
-          signal.addEventListener('abort', () => {
-            settle(down.embed('', signal));
-          });
-        }),
-    };
-    const query = routes.memoriesSearch.input.parse({ q: 'green build', project: 'alpha' });
-    const answer = await createMemoriesSearch({ database, release, embedder: slow })(query, reader);
-    expect(answer).toMatchObject({ ok: true, value: { memories: [{}, {}] } });
-  });
-
   test('refuses a cursor no page gives, and passes a database failure through', async () => {
     const query = routes.memoriesSearch.input.parse({ q: 'build', cursor: '9'.repeat(40) });
     const failed = createMemoriesSearch({ database: unreachable, release });
@@ -230,20 +170,6 @@ describe('memories capture', () => {
       'error_memory_duplicate',
       'error_memory_too_large',
     ]);
-  });
-
-  test('saves a memory without asking the embedder, so an outage never refuses one', async () => {
-    const answer = await createMemoriesCapture({ database, release, embedder: down })(
-      { project: 'alpha', content: 'Saved during an outage' },
-      ops,
-    );
-    if (!answer.ok) throw new Error(`the capture failed: ${answer.error.code}`);
-    const row = await database
-      .selectFrom('memories')
-      .select('embedding_model')
-      .where('id', '=', answer.value.memoryId)
-      .executeTakeFirstOrThrow();
-    expect(row.embedding_model).toBeNull();
   });
 });
 

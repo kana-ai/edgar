@@ -29,7 +29,6 @@ import { createFindShare, createShare, createUnshare, shareSecrets } from '../ha
 import { createWrite, createWriting } from '../handlers/writings';
 import type { Logger } from '../process/logger';
 import { mountHost, withSecrets } from '../process/mounts';
-import { embedderOf } from '../process/embedding';
 import { providerEnvironment } from '../sessions/proxy';
 import { findOf, publicImages } from './evidence';
 import { extensionEntries, serveExtensions, type ExtensionServing } from './extension';
@@ -268,8 +267,6 @@ interface Held {
  */
 function handlerDependencies(api: Held, runsRoot: string | undefined): HandlerDependencies {
   const { workspace, environment, mounts, database, logger, configuration } = api;
-  const held = workspaceDependencies(workspace, environment, mounts);
-  const embedder = embedderOf(held.providers, held.modelVariables, held.upstream);
   return {
     database,
     release: configuration.release,
@@ -277,8 +274,7 @@ function handlerDependencies(api: Held, runsRoot: string | undefined): HandlerDe
     access: workspace.file.access,
     senders: sendersOf(mounts, api.context, database, logger),
     ...(runsRoot === undefined ? {} : { runsRoot }),
-    ...held,
-    ...(embedder === undefined ? {} : { embedder }),
+    ...workspaceDependencies(workspace, environment, mounts),
   };
 }
 

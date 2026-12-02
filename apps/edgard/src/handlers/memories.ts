@@ -15,7 +15,6 @@ import {
   ok,
   problem,
   projectId,
-  type Embedder,
   type Problem,
   type ProjectId,
   type Result,
@@ -25,20 +24,16 @@ import { errors } from '../error';
 import type { Handler } from '../http/pipeline';
 import { canSee, visibleProjects } from './projects';
 
-/** What the memory handlers need: the database, the release a capture names, and the embedder when one is configured. */
+/** What the memory handlers need: the database and the release a capture names. */
 export interface MemoryDependencies {
   readonly database: Database;
   readonly release: string;
-  readonly embedder?: Embedder;
 }
 
 /** One memory as a search answers it. */
 type Found = OutputOf<'memoriesSearch'>['memories'][number];
 
 const maxBodyBytes = 65_536;
-
-/** How long a search waits for its text's embedding before it matches by words only. */
-const searchMilliseconds = 3_000;
 
 /**
  * Turns a recalled entry into a search row; the title leads the content unless the body already starts with it.
@@ -73,35 +68,28 @@ function rankOf(cursor: string | undefined): Result<number, Problem> {
 }
 
 /**
- * Builds the memory search: the accepted memory of each visible project, or of the one asked for, best first by the mixed score of words and meaning. The text is embedded once, each project is recalled on its own and the rows are merged by score; the cursor is the rank the next page starts at.
- * @param dependencies The database and the embedder.
+ * Builds the memory search: the accepted memory of each visible project, or of the one asked for, best first by its words. Each project is recalled on its own and the rows are merged by score; the cursor is the rank the next page starts at.
+ * @param dependencies The database.
  * @returns The handler.
  */
 export function createMemoriesSearch(dependencies: MemoryDependencies): Handler<'memoriesSearch'> {
-  const { database, embedder } = dependencies;
+  const { database } = dependencies;
   return async (input, context) => {
     const rank = rankOf(input.cursor);
     if (!rank.ok) return rank;
     const visible = await visibleProjects(database, context.scope);
     if (!visible.ok) return visible;
-    const embedded = await embedder?.embed(
-      input.q,
-      AbortSignal.any([context.signal, AbortSignal.timeout(searchMilliseconds)]),
-    );
     const end = rank.value + input.limit;
     const found: Found[] = [];
-    let degraded: string | null = null;
     for (const [id, slug] of visible.value) {
       if (input.project !== undefined && input.project !== slug) continue;
       const recalled = await recallMemories(
         database,
         { projectId: projectId.parse(id), agentId: null },
         input.q,
-        { limit: end + 1, ...(embedded === undefined ? {} : { embedded }) },
+        { limit: end + 1 },
       );
       if (!recalled.ok) return recalled;
-      const lost = recalled.value.degraded;
-      degraded ??= lost === null ? null : `${lost.reason}: ${lost.code}`.slice(0, 200);
       found.push(...recalled.value.entries.map((entry) => foundOf(entry, slug)));
     }
     const ranked = found.toSorted(
@@ -110,7 +98,7 @@ export function createMemoriesSearch(dependencies: MemoryDependencies): Handler<
     return ok({
       memories: ranked.slice(rank.value, end),
       nextCursor: ranked.length > end ? String(end) : null,
-      degraded,
+      degraded: null,
     });
   };
 }
