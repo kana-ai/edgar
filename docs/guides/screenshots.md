@@ -93,7 +93,7 @@ pages = ["/", "/settings"]
 | `serve`   | string          | none    | A line of the shell, at most 1,000 characters                          | Serves the pages, in place of what a build made, with no network. It is told its port in `PORT`, or says its own address. Without `prepare`, the package in the folder, if any, is installed and built first. |
 | `pages`   | list of strings | `[]`    | At most 20 paths, such as `/settings`, of letters, digits and `._~@/-` | The pages to look at before the ones found, such as one no link leads to. Stories ignore it.                                                                                                                  |
 
-Use `serve` for pages a server draws, such as the templates of a Go or Python program. With either line, no stories are shown for a change in the folder. The lines run in the sandbox, as a [check](../reference/configuration.md#checks-1) does. A run keeps the settings it started with.
+Use `serve` for pages a server draws, such as the templates of a Go or Python program. Where every page asks for a sign-in, `serve` can start the server with a stand-in for it, as the project's tests do; nothing outside the sandbox reaches that server. With either line, no stories are shown for a change in the folder. The lines run in the sandbox, as a [check](../reference/configuration.md#checks-1) does. A run keeps the settings it started with.
 
 `edgar doctor` refuses a key the extension does not know, a value that is not allowed, and a table for a mount that is not there. So does `edgard` when it starts.
 
@@ -126,6 +126,7 @@ Nothing itself. EDGAR puts the section on the pull request and keeps the picture
 - A picture over 3 MiB, or a page with more than 80 KB of text, is not shown.
 - A page that does not answer 200, sends the reader to a sign-in, shows nothing, is a template that a server fills, or whose text holds what looks like a credential is not shown. Its name and the reason are.
 - Text inside frames and pictures is not checked for credentials.
+- A page is waited for until it asks for nothing more, 10 seconds at most, and then shown as it is. A stream it keeps open is not waited for.
 - A build may take four minutes, and a server one minute to be ready.
 - A build that reads a service, a database or a private registry fails, and the section says which step did. The project's own [setup steps](../reference/configuration.md) run first, and can install what the build needs. The project's [`prepare` and `serve`](#settings-of-a-project) can do without it.
 - A change to code alone, such as a handler of a server that draws pages, takes no picture: a changed file must be one a page is made of.
