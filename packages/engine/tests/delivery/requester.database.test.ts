@@ -88,6 +88,19 @@ async function personalRows(run: RunId) {
     .toSorted((a, b) => a.subscriber.localeCompare(b.subscriber));
 }
 
+/**
+ * Ends a run whose work was left unfinished, as a workflow's last step and the engine after it do.
+ * @param run The run.
+ * @returns Once told.
+ */
+async function endUnfinished(run: RunId): Promise<void> {
+  await transaction(fresh.database, async (open) => {
+    await tellRequesterEnded(open, run, 'unfinished', { text: 'I pushed nothing.' });
+    return ok(undefined);
+  });
+  await end(run, 'succeeded');
+}
+
 describe('notices for the person who started a run', () => {
   test('a finished run tells them by chat, as the defaults say, naming its card', async () => {
     const ada = await personNamed('ada');
@@ -139,9 +152,52 @@ describe('notices for the person who started a run', () => {
     ]);
   });
 
+  test('a run that left its work unfinished says why, in place of the plain ending after it', async () => {
+    const fay = await personNamed('fay');
+    const run = await runOf(fay);
+    await endUnfinished(run);
+    expect(await personalRows(run)).toEqual([
+      {
+        subscriber: `person:${fay}:chat`,
+        key: `${run}:requester-ended`,
+        payload: {
+          kind: 'ended',
+          outcome: 'stopped',
+          card: { title: 'Fix the login page' },
+          text: 'I pushed nothing.',
+          link: 'Open run',
+        },
+      },
+    ]);
+  });
+
+  test.each([
+    ['by email only hears it there, once', true, ['email']],
+    ['nowhere hears nothing', false, []],
+  ] as const)(
+    'a person who chose to hear finished runs %s when one is left unfinished',
+    async (name, email, channels) => {
+      const person = await personNamed(name);
+      const run = await runOf(person);
+      await fresh.database
+        .insertInto('member_notifications')
+        .values([
+          { member_id: person, event: 'finished', channel: 'chat', enabled: false },
+          { member_id: person, event: 'finished', channel: 'email', enabled: email },
+        ])
+        .execute();
+      await endUnfinished(run);
+      const rows = await personalRows(run);
+      expect(rows.map((row) => row.subscriber)).toEqual(
+        channels.map((channel) => `person:${person}:${channel}`),
+      );
+      for (const row of rows) expect(row.payload).toMatchObject({ text: 'I pushed nothing.' });
+    },
+  );
+
   test('a run nobody asked for tells nobody', async () => {
     const run = await runOf(null);
-    await end(run, 'succeeded');
+    await endUnfinished(run);
     expect(await personalRows(run)).toEqual([]);
   });
 

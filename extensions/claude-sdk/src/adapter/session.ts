@@ -19,6 +19,7 @@ import {
   claudeToolsFor,
   readClaudeMessage,
   shellToolOf,
+  toolServersFor,
 } from '@edgar/extension-claude-code';
 import {
   guardReachable,
@@ -49,12 +50,18 @@ export interface ClaudeSdkOptions {
   readonly query: Query;
   readonly executable: string;
   readonly askTimeoutMilliseconds: number;
+  readonly toolsCommand: (socket: string) => readonly string[];
   readonly spawn: (spec: SessionSpec, command: readonly string[]) => Result<SessionPipe, Problem>;
   readonly stop: (spec: SessionSpec) => Promise<void>;
 }
 
 /** What the Claude Agent SDK runtime can do. */
-const claudeSdkCapabilities = { resume: true, preToolHook: true, osSandboxOnly: false };
+const claudeSdkCapabilities = {
+  resume: true,
+  preToolHook: true,
+  osSandboxOnly: false,
+  mountedTools: true,
+};
 
 /** How long the guard client waits for an answer: past the guard's 120 s wait for a reviewer or a person, inside the hook's own timeout. */
 const askTimeoutMilliseconds = 130_000;
@@ -109,6 +116,7 @@ export function sdkOptions(
     },
     settingSources: [],
     strictMcpConfig: true,
+    mcpServers: toolServersFor(spec.tools, options.toolsCommand(spec.guardSocket)),
     permissionMode: 'default',
     tools: [...claudeToolsFor(spec.tools)],
     canUseTool: guardPermission(target),
@@ -238,6 +246,7 @@ export const claudeSdkAdapter: RuntimeAdapter = defineRuntime({
         query,
         executable: binary,
         askTimeoutMilliseconds,
+        toolsCommand: host.toolsCommand,
         spawn: host.spawn,
         stop: (spec) => host.processes(spec).stop(),
       }),
