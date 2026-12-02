@@ -20,7 +20,7 @@ import { sql } from 'kysely';
 import { pollFeed } from '../../src/feeds/poll';
 import type { PollOptions } from '../../src/feeds/types';
 import { syncFeeds } from '../../src/feeds/sync';
-import { placeRun, release, seedProject, testWorkflow } from '../seed';
+import { placeRun, release, seedProject, sendBack, testWorkflow } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
 
@@ -253,6 +253,24 @@ describe('pollFeed on cards a person took', () => {
       ['c-1', 'c-2', 'c-3'],
       ['c-2', 'c-3'],
     ]);
+  });
+
+  test('tells the thread once that a person took the card of a run that was sent back', async () => {
+    const source = feeder(
+      ['c-1'],
+      [ok(new Map<UpstreamId, Assignee>([[upstreamId.parse('c-1'), lead]]))],
+    );
+    const project = await waitingOnPeople(source.feeder);
+    const run = runId.parse((await runsOf(project))[0]?.id ?? '');
+    await sendBack(database(), run);
+    await pollFeed(database(), options(source.feeder));
+    const updates = await database()
+      .selectFrom('outbox')
+      .select(sql<string>`payload->'update'->>'kind'`.as('kind'))
+      .where('run_id', '=', run)
+      .where('dedupe_key', 'like', `${run}:ended%`)
+      .execute();
+    expect(updates.map((row) => row.kind)).toEqual(['taken']);
   });
 
   test('asks about the waiting next run of a card once its first run ended', async () => {

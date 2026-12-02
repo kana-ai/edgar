@@ -21,7 +21,8 @@ import { outwardRedactor } from '../../src/delivery/owe';
 import { deliverPersonal, enqueuePersonal, personOf } from '../../src/delivery/personal';
 import { errors } from '../../src/error';
 import { tellEnded } from '../../src/delivery/endings';
-import { release, seedProject, seedRun } from '../seed';
+import { tellRequesterEnded } from '../../src/delivery/requester';
+import { release, seedProject, seedRun, sendBack } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
 
@@ -279,6 +280,7 @@ describe('a notice of a run someone asked for', () => {
     const { run, who } = await askedRun();
     const { notifier, posts, direct } = chat();
     await queue(run, undefined, declined, `${run}:declined`);
+    await sendBack(database(), await seedRun(database(), await seedProject(database())));
     await transaction(database(), async (open) => {
       await enqueuePersonal(open, {
         runId: run,
@@ -305,6 +307,61 @@ describe('a notice of a run someone asked for', () => {
     });
     await deliver(notifier);
     expect(posts.map(({ notice }) => notice.kind)).toEqual(['question', 'question_update']);
+    expect(direct).toEqual([]);
+  });
+
+  test('how a run ended after it was sent back is told, though the conversation heard how it stopped before', async () => {
+    const { run, who } = await askedRun();
+    const { notifier, posts, direct } = chat();
+    await queue(run, who, question, 'q');
+    await deliver(notifier);
+    await transaction(database(), async (open) => {
+      await tellEnded(open, run, 'crashed');
+      return ok(undefined);
+    });
+    await deliver(notifier);
+    await sendBack(database(), run);
+    await transaction(database(), async (open) => {
+      await tellRequesterEnded(open, run, 'unfinished', { text: 'The branch moved.' });
+      return ok(undefined);
+    });
+    await deliver(notifier);
+    expect(posts.map(({ notice }) => notice.kind)).toEqual(['question', 'question_update']);
+    expect(direct).toMatchObject([{ notice: { kind: 'ended', text: 'The branch moved.' } }]);
+  });
+
+  test('a stop the conversation told is not told again because a person sent the run back before the chat notice went out', async () => {
+    const { run, who } = await askedRun();
+    const { notifier, direct } = chat();
+    await queue(run, who, question, 'q');
+    await deliver(notifier);
+    await transaction(database(), async (open) => {
+      await tellEnded(open, run, 'crashed');
+      return ok(undefined);
+    });
+    await sendBack(database(), run);
+    await deliver(notifier);
+    expect(direct).toEqual([]);
+  });
+
+  test('a second stop the conversation told is not told again after a person sent the run back', async () => {
+    const { run, who } = await askedRun();
+    const { notifier, posts, direct } = chat();
+    await queue(run, who, question, 'q');
+    await deliver(notifier);
+    for (const ending of ['crashed', 'failed'] as const) {
+      await transaction(database(), async (open) => {
+        await tellEnded(open, run, ending);
+        return ok(undefined);
+      });
+      await deliver(notifier);
+      await sendBack(database(), run);
+    }
+    expect(posts.map(({ notice }) => notice.kind)).toEqual([
+      'question',
+      'question_update',
+      'question_update',
+    ]);
     expect(direct).toEqual([]);
   });
 
