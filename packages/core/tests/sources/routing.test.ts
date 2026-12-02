@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { placeLabels } from '../../src/sources/routing';
+import { placedProject, placeLabels } from '../../src/sources/routing';
 
 describe('placeLabels', () => {
   test('names each place by the project the map gives it, case aside, then by its last path segment', () => {
@@ -53,5 +53,15 @@ describe('placeLabels', () => {
       'svc:web',
       'default:api',
     ]);
+  });
+});
+
+describe('placedProject', () => {
+  test('is the project of a place in lower case, cut to the longest name, and nothing for a blank place', () => {
+    expect(
+      placedProject('registry/images/payments:1.2', { 'registry/images/payments': 'API' }),
+    ).toBe('api');
+    expect(placedProject(`acme/${'W'.repeat(90)}`, {})).toBe('w'.repeat(80));
+    expect(placedProject(' ', {})).toBeUndefined();
   });
 });

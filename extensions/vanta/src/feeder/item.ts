@@ -2,13 +2,16 @@ import {
   bareName,
   fence,
   findingAuthor,
+  placedProject,
   placeLabels,
+  projectLabel,
   untrusted,
   upstreamId,
   type FeedItem,
   type Placement,
 } from '@edgar/core';
 import { z } from 'zod';
+import type { Place } from './places';
 
 /** One test of Vanta's test list, with the fields the feeder reads; the others are dropped. */
 export const Test = z.object({
@@ -43,9 +46,14 @@ export const Entity = z.object({
 /** One resource that fails a test. */
 export type Entity = z.output<typeof Entity>;
 
+/** One resource that fails a test, with where it is when Vanta says so. */
+export interface Resource extends Entity {
+  readonly place?: Place | undefined;
+}
+
 /** The resources failing one test, as far as one page of them goes. */
 export interface Failing {
-  readonly entities: readonly Entity[];
+  readonly entities: readonly Resource[];
   readonly more: boolean;
 }
 
@@ -82,54 +90,68 @@ export function changedAt(test: Test): string {
  */
 function resourcesOf(failing: Failing | undefined): string {
   if (failing === undefined) return 'Not read in this poll; see the test in Vanta.';
-  const lines = failing.entities.map(
-    (entity) => `- ${entity.displayName} (${entity.responseType})`,
-  );
+  const lines = failing.entities.map(({ displayName, responseType, place }) => {
+    const where = place === undefined ? '' : ` in ${place.asset}`;
+    const fixed = place?.fixedVersion === undefined ? '' : `, fixed in ${place.fixedVersion}`;
+    return `- ${displayName} (${responseType})${where}${fixed}`;
+  });
   return [...lines, ...(failing.more ? ['and more'] : [])].join('\n') || 'None listed.';
 }
 
 /**
- * Tells whether a resource belongs to an internal repository: its name is the repository, or starts with it and a character that cannot continue a repository name, as in acme/tools#12, case aside.
+ * Tells whether a resource belongs to an internal repository: its name, or the asset it is in, is the repository, or starts with it and a character that cannot continue a repository name, as in acme/tools#12, case aside.
  * @param entity The failing resource.
  * @param repositories The internal repositories, as owner/name.
  * @returns True when it is internal.
  */
-export function internal(entity: Entity, repositories: readonly string[]): boolean {
-  const name = entity.displayName.trim().toLowerCase();
+export function internal(
+  { displayName, place }: Resource,
+  repositories: readonly string[],
+): boolean {
+  const names = [displayName, place?.asset ?? ''].map((name) => name.trim().toLowerCase());
   return repositories.some((repository) => {
     const lowered = repository.toLowerCase();
-    return name.startsWith(lowered) && !/[a-z0-9._-]/.test(name.charAt(lowered.length));
+    return names.some(
+      (name) => name.startsWith(lowered) && !/[a-z0-9._-]/.test(name.charAt(lowered.length)),
+    );
   });
 }
 
 /**
- * Names the findings of a failing test: the test with each failing resource's name without its tag or digest, which a newer record of the resource, such as an image's next push, shares; none unless every failing resource was read.
+ * Names the findings of a failing test: the test with each failing resource's name without its tag or digest, which a newer record of the resource, such as an image's next push, shares, and the bare name of the asset it is in, so a decision about one image says nothing of another; none unless every failing resource was read.
  * @param test The test.
  * @param failing The resources failing it, when they were read.
  * @returns The finding keys, or undefined.
  */
 function findingsOf(test: Test, failing: Failing | undefined): readonly string[] | undefined {
   if (failing === undefined || failing.more || failing.entities.length === 0) return undefined;
-  return failing.entities.map((entity) => `${test.id}|${bareName(entity.displayName)}`);
+  return failing.entities.map(({ displayName, place }) =>
+    [test.id, ...(place === undefined ? [] : [bareName(place.asset)]), bareName(displayName)].join(
+      '|',
+    ),
+  );
+}
+
+/** What an item holds of its test: its state, its failing resources when they were read, how they route, and the project whose part of the test it is, when the test was split. */
+interface Part {
+  readonly state: FeedItem['state'];
+  readonly failing: Failing | undefined;
+  readonly placement: Placement;
+  readonly project?: string | undefined;
 }
 
 /**
- * Builds the work item of a Vanta test: its id names it, its last flip versions it, every text Vanta wrote is fenced as data, its failing resources become routing labels, and, when every one was read, its findings.
+ * Builds the work item of a Vanta test, or of one project's part of it: its id names it, its last flip versions it, every text Vanta wrote is fenced as data, its failing resources become routing labels, and, when every one was read and is the item's own, its findings.
  * @param test The test.
- * @param state open while it fails, closed once it passes.
- * @param failing The resources failing it, when they were read.
- * @param placement The map of resources to projects and the default project.
+ * @param part What the item holds of it.
  * @returns The feed item.
  */
-export function testItem(
-  test: Test,
-  state: FeedItem['state'],
-  failing: Failing | undefined,
-  placement: Placement,
-): FeedItem {
+export function testItem(test: Test, part: Part): FeedItem {
+  const { state, failing, project } = part;
   const remediation = test.remediationStatusInfo;
   const due = remediation?.soonestRemediateByDate ?? 'none';
-  const findings = findingsOf(test, failing);
+  const shared = project !== undefined && failing?.entities.some((each) => !each.place) === true;
+  const findings = shared ? undefined : findingsOf(test, failing);
   const body = [
     state === 'open'
       ? 'A Vanta test is failing.'
@@ -142,20 +164,71 @@ export function testItem(
     fence(untrusted(resourcesOf(failing)), 'vanta failing resources'),
   ];
   return {
-    upstreamId: upstreamId.parse(test.id),
+    upstreamId: upstreamId.parse(project === undefined ? test.id : `${test.id}:${project}`),
     version: changedAt(test),
     author: { id: `${findingAuthor}vanta`, email: undefined },
-    title: untrusted(`Vanta test failing: ${test.name}`),
+    title: untrusted(
+      `Vanta test failing: ${test.name}${project === undefined ? '' : ` (${project})`}`,
+    ),
     body: untrusted(body.join('\n')),
-    labels: [
-      'compliance',
-      ...placeLabels(
-        (failing?.entities ?? []).map((entity) => entity.displayName),
-        placement,
-      ),
-    ],
+    labels: ['compliance', ...labelsOf(part)],
     url: `https://app.vanta.com/tests/${encodeURIComponent(test.id)}`,
     state,
     ...(findings === undefined ? {} : { findings }),
   };
+}
+
+/**
+ * Builds an item's routing labels: the project whose part of the test it is, else the project of each failing resource, by the asset it is in or its own name; then the default project.
+ * @param part What the item holds of its test.
+ * @returns The labels.
+ */
+function labelsOf({ failing, placement, project }: Part): readonly string[] {
+  const places = (failing?.entities ?? []).map(
+    (entity) => entity.place?.asset ?? entity.displayName,
+  );
+  if (project === undefined) return placeLabels(places, placement);
+  return [`${projectLabel}${project}`, ...placeLabels([], placement)];
+}
+
+/**
+ * The project a resource is in, when Vanta says which asset it is in.
+ * @param resource The resource.
+ * @param placement The map of places to projects.
+ * @returns The project, or undefined for a resource with no place.
+ */
+export function projectIn(
+  resource: Pick<Resource, 'place'>,
+  placement: Placement,
+): string | undefined {
+  return resource.place === undefined
+    ? undefined
+    : placedProject(resource.place.asset, placement.places);
+}
+
+/**
+ * Builds the open items of a failing test: one per project its resources are in, with the id <test>:<project>, that project's resources and those with no place; one, with the test's own id, when no resource has a place.
+ * shortcut: a test splits by the names its assets label, so two aliases of one project, or an asset that names no project, make items of their own; map such assets in `assets`, until the feeder can see the workspace's projects.
+ * @param test The test.
+ * @param failing The resources failing it.
+ * @param placement The map of resources to projects and the default project.
+ * @returns The items.
+ */
+export function openItems(test: Test, failing: Failing, placement: Placement): readonly FeedItem[] {
+  const projects = new Set(
+    failing.entities.flatMap((entity) => projectIn(entity, placement) ?? []),
+  );
+  if (projects.size === 0 || test.id.includes(':'))
+    return [testItem(test, { state: 'open', failing, placement })];
+  return [...projects].map((project) => {
+    const entities = failing.entities.filter(
+      (entity) => (projectIn(entity, placement) ?? project) === project,
+    );
+    return testItem(test, {
+      state: 'open',
+      failing: { entities, more: failing.more },
+      placement,
+      project,
+    });
+  });
 }

@@ -14,13 +14,16 @@ The `vanta` extension turns failing Vanta tests into work items, and fills one s
 - The first sweep takes every failing test as history: it is stored, and starts no run.
 - Later sweeps take each test whose latest flip came after the last sweep began, less five minutes. A test that needs attention opens its item. One that is `OK`, `DEACTIVATED` or `NOT_APPLICABLE` archives it. A test `IN_PROGRESS` or `INVALID` changes nothing.
 - An item's version is the test's latest flip, so a test that fails again becomes a new version of the same item.
-- For each newly failing test it reads the first 20 failing resources, for at most 10 tests a poll.
+- For each newly failing test it reads the first 100 failing resources, or 20 for a test in `internalPulls`, for at most 10 tests a poll.
+- When a newly failing test has resources, it also reads Vanta's lists of vulnerabilities and of the assets they are in, once a poll. A resource that is a vulnerability then carries its asset, such as an image or a repository, and the version that fixes it when Vanta names one.
 - The test's name, description, failure text, remediation text and resources are vendor text. Each is fenced as untrusted data.
-- A resource whose name is an internal repository, or starts with it and a character such as `#`, `/` or a space, is left out. A test whose resources read were all internal, with no more to read, is not raised.
+- A resource whose name, or whose asset's name, is an internal repository, or starts with it and a character such as `#`, `/` or a space, is left out. A test whose resources read were all internal, with no more to read, is not raised.
 
 ### Routing to projects
 
-Each test is labelled `svc:<project>` for every failing resource read, mapped through `assets` or else by its last path segment without a tag, digest or number. It is also labelled `default:<project>` when `defaultProject` is set. So several projects can share one mount through [`[routing]`](../reference/configuration.md#routing). A test whose resources were not read gets only the `default:` label.
+A test that fails on vulnerabilities becomes one item per project its assets are in, with the id `<test>:<project>` and the label `svc:<project>`. Each holds that project's resources, and those with no known asset. A project comes from the asset's name through `assets`, or else from its last path segment without a tag or digest. An item is archived when the test no longer fails in its project.
+
+Any other test stays one item, labelled `svc:<project>` for every failing resource read, mapped through `assets` or else by its last path segment without a tag, digest or number. It is also labelled `default:<project>` when `defaultProject` is set. So several projects can share one mount through [`[routing]`](../reference/configuration.md#routing). A test whose resources were not read gets only the `default:` label.
 
 ### Close a finding on a person's word
 
@@ -115,17 +118,17 @@ GITHUB_TOKEN=<a token that reads the organization>
 
 ## Options
 
-| Option                 | Type            | Default | Allowed values         | What it does                                               |
-| ---------------------- | --------------- | ------- | ---------------------- | ---------------------------------------------------------- |
-| `assets`               | map of strings  | `{}`    | up to 200 entries      | Maps a failing resource's name to a project name or alias. |
-| `defaultProject`       | string          | none    | 1 to 80 characters     | The project a test falls back to.                          |
-| `internalRepositories` | list of strings | `[]`    | up to 50 `owner/name`  | Repositories whose resources are left out of a test.       |
-| `upstream`             | boolean         | `false` | `true`, `false`        | Lets a team member's word deactivate failing resources.    |
-| `internalPulls`        | object          | none    | `{ tests, reason }`    | Tests whose internal merges are deactivated in Vanta.      |
-| `internalPulls.tests`  | list of strings | none    | 1 to 50 Vanta test ids | The tests to look at.                                      |
-| `internalPulls.reason` | string          | none    | 1 to 300 characters    | The reason Vanta records.                                  |
+| Option                 | Type            | Default | Allowed values         | What it does                                                 |
+| ---------------------- | --------------- | ------- | ---------------------- | ------------------------------------------------------------ |
+| `assets`               | map of strings  | `{}`    | up to 200 entries      | Maps a resource's or asset's name to a project or its alias. |
+| `defaultProject`       | string          | none    | 1 to 80 characters     | The project a test falls back to.                            |
+| `internalRepositories` | list of strings | `[]`    | up to 50 `owner/name`  | Repositories whose resources are left out of a test.         |
+| `upstream`             | boolean         | `false` | `true`, `false`        | Lets a team member's word deactivate failing resources.      |
+| `internalPulls`        | object          | none    | `{ tests, reason }`    | Tests whose internal merges are deactivated in Vanta.        |
+| `internalPulls.tests`  | list of strings | none    | 1 to 50 Vanta test ids | The tests to look at.                                        |
+| `internalPulls.reason` | string          | none    | 1 to 300 characters    | The reason Vanta records.                                    |
 
-- `assets`: a key is a resource name, case aside, up to 500 characters. A name is tried whole, then without an image tag or digest (`:1.2`, `@sha256:...`) or a pull request number (`#12`), then by the last path segment of that. A resource not in the map routes by that last segment.
+- `assets`: a key is the name of a resource, or of the asset a vulnerability is in, case aside, up to 500 characters. A name is tried whole, then without an image tag or digest (`:1.2`, `@sha256:...`) or a pull request number (`#12`), then by the last path segment of that. A resource not in the map routes by that last segment.
 - `defaultProject` is used when no label or text routes a test, before the workspace's `default_project`.
 - `internalRepositories`: a test that fails only on them, such as tooling that never reaches production, is not raised.
 - `internalPulls` needs `upstream: true`, `internalRepositories`, and `GITHUB_TOKEN` or the three `GITHUB_APP_` variables.
@@ -158,7 +161,9 @@ It uses these calls of Vanta's API:
 
 - `POST /oauth/token`, a JSON body with `client_id`, `client_secret`, `scope` and `grant_type=client_credentials`.
 - `GET /v1/tests?pageSize=100&pageCursor=...`, to list tests.
-- `GET /v1/tests/{testId}/entities?entityStatus=FAILING&pageSize=20`, to read a test's failing resources, and with `pageSize=100` and `pageCursor` before a close.
+- `GET /v1/tests/{testId}/entities?entityStatus=FAILING&pageSize=100`, to read a test's failing resources, with `pageSize=20` for a test in `internalPulls`, and with `pageCursor` before a close.
+- `GET /v1/vulnerabilities?pageSize=100&pageCursor=...` and `GET /v1/vulnerable-assets?pageSize=100&pageCursor=...`, to find which asset each vulnerability is in.
+- `GET /v1/tests/{testId}`, when a person names one test.
 - `POST /v1/tests/{testId}/entities/{entityId}/deactivate`, a JSON body with `deactivateReason`, answered `202` with no body.
 
 With `internalPulls`, it uses these calls of GitHub's REST API:
@@ -169,13 +174,17 @@ With `internalPulls`, it uses these calls of GitHub's REST API:
 
 ## What it writes back
 
-Nothing, unless `upstream` is true. Then it deactivates failing resources of a test in Vanta, with the person's words, or the `internalPulls` reason, as the reason.
+Nothing, unless `upstream` is true. Then it deactivates failing resources of a test in Vanta, with the person's words, or the `internalPulls` reason, as the reason. For an item of one project, it deactivates only the resources in that project's assets.
 
 ## Limits
 
 - Each answer is cut at 8 MiB, and each call waits at most 15 seconds.
 - Vanta allows 50 calls a minute and sends no `Retry-After`. A rate limit backs off with the feed, and a `Retry-After`, when sent, holds every call until it passes.
 - A close reads every failing resource of the test first, at most 10 pages of 100. More than 1,000 failing resources is `error_vanta_test_too_large`, and nothing is written.
+- At most 500 vulnerabilities and 500 assets are read. A resource past that has no known asset, so it is listed in every project's item of its test, or routes by its own name when none of the test's resources has one.
+- If Vanta refuses those lists for good, a warning is logged and a test stays one item, routed by its resources' names. While it only fails for a moment, the poll tries again.
+- The feed remembers 80 open items of split tests. One past that, or one started by hand that no poll raised, is not archived when its test passes.
+- A test that keeps failing while new resources fail it never flips, so it raises no new item.
 - For `internalPulls`, at most 100 reviews or title matches are read for one pull request, and at most 10 merges are checked under one title. Past those, the pull request is taken as not internal.
 - Closing a finding in Vanta once its fix merges is not yet built.
 - Vanta Gov accounts are not served: that is not yet built.

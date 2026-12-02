@@ -65,3 +65,17 @@ export function placeLabels(places: readonly string[], placement: Placement): re
     placement.defaultProject === undefined ? [] : [`${defaultLabel}${placement.defaultProject}`];
   return [...new Set([...named, ...fallback])];
 }
+
+/** The longest project name or alias, so a longer label names no project and is cut in an item id. */
+const projectLimit = 80;
+
+/**
+ * The project a place labels, as the id of an item a scanner splits by project holds it: lower case, cut to the longest project name.
+ * @param place The repository, image or other resource.
+ * @param places The map of places to projects.
+ * @returns The project, or undefined for an empty place.
+ */
+export function placedProject(place: string, places: Placement['places']): string | undefined {
+  const [label] = placeLabels([place], { places });
+  return label?.slice(projectLabel.length).toLowerCase().slice(0, projectLimit);
+}

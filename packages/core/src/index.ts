@@ -118,6 +118,7 @@ export { fence, untrusted, type Fenced, type UntrustedText } from './sources/fen
 export {
   bareName,
   defaultLabel,
+  placedProject,
   placeLabels,
   projectLabel,
   type Placement,
