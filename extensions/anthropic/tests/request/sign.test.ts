@@ -60,6 +60,19 @@ describe('outgoing', () => {
   });
 });
 
+describe('the beta flags of a call', () => {
+  test('keep the flag of the effort a message carries, which Anthropic refuses the call without', () => {
+    const body = '{"messages":[{"role":"system","content":[],"output_config":{"effort":"low"}}]}';
+    const headers = {
+      'anthropic-beta': 'per-turn-control-2026-07-01,mid-conversation-tool-changes-2026-07-01',
+    };
+    expect(kinds.map((kind) => signed(body, kind, headers).headers['anthropic-beta'])).toEqual([
+      'per-turn-control-2026-07-01',
+      'per-turn-control-2026-07-01,oauth-2025-04-20',
+    ]);
+  });
+});
+
 describe('probe', () => {
   test('asks for one token, with the subscription flag and system line only on a subscription token', () => {
     const [key, subscription] = kinds.map((kind) => probe({ kind, value: token }));
