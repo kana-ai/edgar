@@ -130,6 +130,7 @@ export function textOf(
     evidence: state.evidence ?? [],
     publicAddress: ports.publicAddress,
     reviewOff: state.project.stages.review?.enabled === false,
+    decisions: state.decisions ?? [],
   });
 }
 

@@ -44,24 +44,48 @@ export type Plan = z.infer<typeof Plan>;
 /** What a planner answers instead of a plan when the card should get no code change: the reason people read. */
 export const PlanDecline = z.strictObject({ decline: prose(1000) });
 
-/** One choice a planner's question offers a person: the id an answer names, and the words a person reads. */
+/** What carrying out an option needs beyond Edgar's own work: `nothing`, a value a person types (`input`), or an authority only a person holds. */
+const OptionNeeds = z.enum([
+  'nothing',
+  'input',
+  'money',
+  'access',
+  'production',
+  'risk',
+  'irreversible',
+]);
+
+const optionId = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9-]{0,39}$/, 'is lowercase letters, digits and dashes');
+
+/** One choice a planner's question offers a person: the id an answer names, the words a person reads, and what carrying it out needs, which a reply written before it was asked for leaves out. */
 const PlanOption = z.strictObject({
-  id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/, 'is lowercase letters, digits and dashes'),
+  id: optionId,
   label: prose(200),
+  needs: OptionNeeds.exactOptional(),
 });
 
-/** What a planner answers instead of a plan when a person must decide first: the question, and two to six choices with distinct ids. */
-export const PlanAsk = z.strictObject({
-  ask: prose(1600),
-  options: z
-    .array(PlanOption)
-    .min(2)
-    .max(6)
-    .refine(
-      (options) => new Set(options.map((option) => option.id)).size === options.length,
-      'gives each option its own id',
-    ),
-});
+/** What a planner answers instead of a plan when a person must decide first: the question, two to six choices with distinct ids, and the id of the one it recommends, which a reply written before it was asked for leaves out. */
+export const PlanAsk = z
+  .strictObject({
+    ask: prose(1600),
+    options: z
+      .array(PlanOption)
+      .min(2)
+      .max(6)
+      .refine(
+        (options) => new Set(options.map((option) => option.id)).size === options.length,
+        'gives each option its own id',
+      ),
+    recommended: optionId.exactOptional(),
+  })
+  .refine(
+    (asked) =>
+      asked.recommended === undefined ||
+      asked.options.some((option) => option.id === asked.recommended),
+    { path: ['recommended'], message: 'names the id of one of the options' },
+  );
 /** What a planner answers when a person must decide first. */
 export type PlanAsk = z.infer<typeof PlanAsk>;
 
