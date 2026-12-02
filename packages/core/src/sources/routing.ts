@@ -1,8 +1,17 @@
+import { z } from 'zod';
+
 /** The prefix of a label that names the project an item belongs to, as in svc:api; routing matches it to a project's name or alias. */
 export const projectLabel = 'svc:';
 
 /** The prefix of a label that names the project an item falls back to when no label or text routes it, as in default:api. */
 export const defaultLabel = 'default:';
+
+/** A project's name or alias, as an extension's options name it. */
+export const projectName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80, 'keep a project name or alias to 80 characters');
 
 /** How a feeder names the project of each place it found something in: a map from a place, case aside, to a project name or alias, and the project an item with no place falls back to. */
 export interface Placement {
@@ -64,4 +73,18 @@ export function placeLabels(places: readonly string[], placement: Placement): re
   const fallback =
     placement.defaultProject === undefined ? [] : [`${defaultLabel}${placement.defaultProject}`];
   return [...new Set([...named, ...fallback])];
+}
+
+/** The longest project name or alias, so a longer label names no project and is cut in an item id. */
+const projectLimit = 80;
+
+/**
+ * The project a place labels, as the id of an item a scanner splits by project holds it: lower case, cut to the longest project name.
+ * @param place The repository, image or other resource.
+ * @param places The map of places to projects.
+ * @returns The project, or undefined for an empty place.
+ */
+export function placedProject(place: string, places: Placement['places']): string | undefined {
+  const [label] = placeLabels([place], { places });
+  return label?.slice(projectLabel.length).toLowerCase().slice(0, projectLimit);
 }
