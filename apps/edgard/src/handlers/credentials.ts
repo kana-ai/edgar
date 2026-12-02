@@ -17,8 +17,8 @@ import {
   type CredentialView,
   type Mark,
   type ModelProvider,
+  type ProviderId,
   type ProviderCredential,
-  type Vendor,
 } from '@edgar/runtime';
 import { errors } from '../error';
 import type { Handler } from '../http/pipeline';
@@ -40,7 +40,7 @@ export interface CredentialsDependencies {
  */
 export async function checkWith(
   dependencies: Pick<CredentialsDependencies, 'providers' | 'upstream'>,
-  provider: Vendor,
+  provider: ProviderId,
   credential: ProviderCredential,
 ): Promise<Result<Checked, Problem>> {
   const mounted = dependencies.providers.find((entry) => entry.id === provider);
@@ -95,6 +95,9 @@ export function createCredentialsList(
   };
 }
 
+/** One credential value: printable, with no spaces or line breaks, as every credential but a login file is. */
+const oneValue = /^[!-~]{1,4096}$/;
+
 /**
  * Builds the handler that stores one of the caller's credentials after one tiny model call proves it works, or, for a provider whose subscriptions are logins, after the login is read; the value is never returned.
  * @param dependencies The database, the sealing key and the upstream.
@@ -109,9 +112,11 @@ export function createCredentialsAdd(
     const key = sealingKey(dependencies.secretKey);
     if (!key.ok) return key;
     const { provider, kind, value } = input;
+    const mounted = dependencies.providers.find((entry) => entry.id === provider);
+    if (mounted !== undefined && mounted.logins === undefined && !oneValue.test(value))
+      return err(problem(errors, 'error_credential_value_invalid', { provider }));
     const checked = await checkWith(dependencies, provider, { kind, value });
     if (!checked.ok) return checked;
-    const mounted = dependencies.providers.find((entry) => entry.id === provider);
     const fields = { member: member.value, provider, kind, value };
     const stored = await storeCredential(
       dependencies.database,

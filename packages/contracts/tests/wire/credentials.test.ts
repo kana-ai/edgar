@@ -11,14 +11,22 @@ describe('CredentialInput', () => {
     ).toBe(true);
   });
 
-  it('still takes any other credential as one value with no spaces or line breaks', () => {
+  it('takes any subscription as a token or a login file, and an API key only as one value with no spaces or line breaks', () => {
     const results = [
       { provider: 'anthropic', kind: 'subscription', value: 'sentinel-token-1' },
       { provider: 'anthropic', kind: 'subscription', value: authFile },
       { provider: 'openai', kind: 'api_key', value: 'sentinel key' },
       { provider: 'openai', kind: 'api_key', value: 'k'.repeat(4097) },
     ].map((input) => CredentialInput.safeParse(input).success);
-    expect(results).toEqual([true, false, false, false]);
+    expect(results).toEqual([true, true, false, false]);
+  });
+
+  it('takes any provider id, and refuses one that is not a lowercase id', () => {
+    const results = ['mistral', 'open-router', 'Anthropic', 'an thropic', 'x'].map(
+      (provider) =>
+        CredentialInput.safeParse({ provider, kind: 'api_key', value: 'sentinel-key-1' }).success,
+    );
+    expect(results).toEqual([true, true, false, false, false]);
   });
 
   it('refuses a credential sent to be lent, since no member chooses to lend a key', () => {
@@ -67,11 +75,11 @@ describe('WorkspaceKey', () => {
     check: { state: 'active', limitedUntil: null, checkedAt: '2026-11-30T10:00:00.000Z' },
   };
 
-  it('takes a variable edgard reads and no field that could carry the value', () => {
+  it('takes the name of an environment variable and no field that could carry the value', () => {
     const results = [
       key,
       { ...key, check: null },
-      { ...key, variable: 'GITHUB_TOKEN' },
+      { ...key, variable: 'openai_api_key' },
       { ...key, value: 'sentinel-key' },
       { ...key, hint: '4F2a' },
     ].map((workspaceKey) => WorkspaceKey.safeParse(workspaceKey).success);

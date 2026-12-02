@@ -147,6 +147,7 @@ export {
   type ModelProvider,
   type Outgoing,
   type ProviderCall,
+  type ProviderId,
   type ProviderCredential,
   type Login,
   type ProviderLimits,
@@ -154,7 +155,6 @@ export {
   type ProviderRequest,
   type ProviderVariables,
   type UsageFold,
-  type Vendor,
 } from './port/provider';
 export {
   credentialStore,

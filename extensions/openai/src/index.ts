@@ -13,6 +13,7 @@ export const openai = defineProvider({
   host,
   prefix: '/openai',
   base: '/openai/v1',
+  labels: { api_key: 'OpenAI API key', subscription: 'ChatGPT login' },
   variables: { baseUrl: 'OPENAI_BASE_URL', apiKey: 'OPENAI_API_KEY', subscriptions: [] },
   usage: foldUsage,
   calls: new Map([['/v1/responses', { body: responsesBody, metered: true }]]),

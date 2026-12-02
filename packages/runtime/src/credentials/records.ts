@@ -3,9 +3,8 @@ import { err, memberId, ok, problem, type MemberId, type Problem, type Result } 
 import { read, transaction, type Database, type DatabaseTransaction } from '@edgar/database';
 import { errors } from '../error';
 import type { CredentialKind } from '../proxy/credentials';
-import type { Vendor } from '../port/provider';
 import { seal, unseal } from './cipher';
-import type { Login, ProviderLogins } from '../port/provider';
+import type { Login, ProviderId, ProviderLogins } from '../port/provider';
 import type { Checked } from './probe';
 import type { Mark } from './rotation';
 
@@ -13,7 +12,7 @@ import type { Mark } from './rotation';
 export interface CredentialView {
   readonly id: string;
   readonly owner: string;
-  readonly provider: Vendor;
+  readonly provider: ProviderId;
   readonly kind: CredentialKind;
   readonly hint: string | null;
   readonly state: 'active' | 'limited' | 'broken' | 'retired';
@@ -25,7 +24,7 @@ export interface CredentialView {
 /** A credential to store: whose it is, what it is, and what its check found. */
 export interface NewCredential {
   readonly member: MemberId;
-  readonly provider: Vendor;
+  readonly provider: ProviderId;
   readonly kind: CredentialKind;
   readonly value: string;
   readonly checked: Checked;
@@ -209,7 +208,7 @@ export async function ownCredential(
 /** A stored credential a mark was written to: whose it is, what it is, and the mark. */
 export interface MarkedCredential {
   readonly member: MemberId;
-  readonly provider: Vendor;
+  readonly provider: ProviderId;
   readonly kind: CredentialKind;
   readonly mark: Mark;
 }

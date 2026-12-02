@@ -120,9 +120,9 @@ describe('testWorkspaceKey', () => {
     ]);
   });
 
-  test('refuses a name that is no workspace variable without asking the server', async () => {
+  test('refuses a name that is no environment variable without asking the server', async () => {
     state.asked = [];
-    const outcome = await testWorkspaceKey('GITHUB_TOKEN');
+    const outcome = await testWorkspaceKey('github token');
     expect([outcome.ok ? 'ok' : outcome.error.code, state.asked, revalidated]).toEqual([
       'invalid_input',
       [],

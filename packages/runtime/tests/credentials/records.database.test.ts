@@ -249,6 +249,12 @@ describe('stored credentials', () => {
     expect(refused).toMatchObject({ ok: false, error: { code: 'error_credential_login_invalid' } });
   });
 
+  test('a credential of any provider id is stored, not only the providers EDGAR first knew', async () => {
+    const id = await stored({ ...credential(ada, 'sentinel-mistral-key'), provider: 'mistral' });
+    const read = await ownCredential(database, key, { member: ada, id });
+    expect(read).toMatchObject({ ok: true, value: { view: { provider: 'mistral' } } });
+  });
+
   test('a subscription of a provider that keeps no logins is stored as given', async () => {
     const result = await storeCredential(database, key, credential(ada, 'sentinel-plain-token'));
     const read = result.ok
