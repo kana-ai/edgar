@@ -84,12 +84,13 @@ function credential(owner: MemberId, value: string): NewCredential {
 }
 
 /**
- * Stores a credential a test needs, a subscription read as a login of the test provider.
+ * Stores a credential a test needs.
  * @param input The credential.
+ * @param read Reads a login, when the credential's provider keeps its subscriptions as logins.
  * @returns Its id.
  */
-async function stored(input: NewCredential): Promise<string> {
-  const result = await storeCredential(database, key, input, testLogins.read);
+async function stored(input: NewCredential, read?: typeof testLogins.read): Promise<string> {
+  const result = await storeCredential(database, key, input, read);
   if (!result.ok) throw new Error(result.error.code);
   return result.value.id;
 }
@@ -229,7 +230,10 @@ describe('stored credentials', () => {
   });
 
   test("a subscription of a provider that keeps logins is stored in the provider's form without the API key of its file, and anything else is refused", async () => {
-    const id = await stored({ ...credential(ada, testLoginFile('kept')), provider: 'openai' });
+    const id = await stored(
+      { ...credential(ada, testLoginFile('kept')), provider: 'openai' },
+      testLogins.read,
+    );
     const read = await ownCredential(database, key, { member: ada, id });
     const refused = await storeCredential(
       database,
@@ -260,7 +264,10 @@ describe('stored credentials', () => {
  * @returns Its id and login.
  */
 async function storedLogin(name: string) {
-  const id = await stored({ ...credential(ada, testLoginFile(name)), provider: 'openai' });
+  const id = await stored(
+    { ...credential(ada, testLoginFile(name)), provider: 'openai' },
+    testLogins.read,
+  );
   const login = testLogins.read(testLoginFile(name));
   if (!login.ok) throw new Error(login.error.code);
   return { id, login: login.value };
