@@ -1,4 +1,4 @@
-import { defineExtension, secret } from '@edgar/core';
+import { defineExtension, projectName, secret } from '@edgar/core';
 import { githubAppVariables } from '@edgar/extension-github';
 import { z } from 'zod';
 import { githubCredential, githubReader } from './client/github';
@@ -7,13 +7,6 @@ import { vantaFeeder } from './feeder/poll';
 
 export { session, type Session, type SessionContext } from './client/token';
 export { vantaFeeder, type VantaFeedContext } from './feeder/poll';
-
-/** A project name or alias a test routes to. */
-const projectName = z
-  .string()
-  .trim()
-  .min(1)
-  .max(80, 'keep a project name or alias to 80 characters');
 
 /** A repository as owner/name. */
 const repository = z

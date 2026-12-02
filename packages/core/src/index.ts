@@ -120,6 +120,7 @@ export {
   defaultLabel,
   placedProject,
   placeLabels,
+  projectName,
   projectLabel,
   type Placement,
 } from './sources/routing';

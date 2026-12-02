@@ -1,4 +1,4 @@
-import { defineExtension, incidentFeeder, secret, severity } from '@edgar/core';
+import { defineExtension, incidentFeeder, projectName, secret, severity } from '@edgar/core';
 import { z } from 'zod';
 import { tokenSource } from './auth/token';
 import { cloudSource } from './logs/source';
@@ -19,6 +19,11 @@ export const googleCloudLogging = defineExtension({
     filter: z.string().min(1).max(2000).optional(),
     minSeverity: severity.default('error'),
     dailyCap: z.int().min(1).max(1000).default(10),
+    services: z
+      .record(z.string().trim().min(1).max(500), projectName)
+      .refine((map) => Object.keys(map).length <= 200, 'map at most 200 services')
+      .default({}),
+    defaultProject: projectName.optional(),
   }),
   environment: z.object({ GOOGLE_APPLICATION_CREDENTIALS_JSON: secret }),
   hosts: ['logging.googleapis.com', 'oauth2.googleapis.com'],
@@ -43,6 +48,7 @@ export const googleCloudLogging = defineExtension({
         minSeverity: options.minSeverity,
         dailyCap: options.dailyCap,
         windowMinutes,
+        placement: { places: options.services, defaultProject: options.defaultProject },
         log,
         link: `https://console.cloud.google.com/logs/query?project=${options.projectId}`,
       },

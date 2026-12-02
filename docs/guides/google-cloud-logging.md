@@ -66,12 +66,14 @@ Its incidents then start team runs that may open a pull request. The log text st
 
 ## Options
 
-| Option        | Type   | Default  | Allowed values                                  | What it does                                  |
-| ------------- | ------ | -------- | ----------------------------------------------- | --------------------------------------------- |
-| `projectId`   | string | required | A Google Cloud project id                       | The project to read.                          |
-| `filter`      | string | none     | 1 to 2000 characters                            | A filter added to every read.                 |
-| `minSeverity` | string | `error`  | `debug`, `info`, `warning`, `error`, `critical` | The lowest severity that becomes an incident. |
-| `dailyCap`    | number | `10`     | A whole number from 1 to 1000                   | The most new incidents a day.                 |
+| Option           | Type   | Default  | Allowed values                                               | What it does                                                 |
+| ---------------- | ------ | -------- | ------------------------------------------------------------ | ------------------------------------------------------------ |
+| `projectId`      | string | required | A Google Cloud project id                                    | The project to read.                                         |
+| `filter`         | string | none     | 1 to 2000 characters                                         | A filter added to every read.                                |
+| `minSeverity`    | string | `error`  | `debug`, `info`, `warning`, `error`, `critical`              | The lowest severity that becomes an incident.                |
+| `dailyCap`       | number | `10`     | A whole number from 1 to 1000                                | The most new incidents a day.                                |
+| `services`       | table  | `{}`     | At most 200 service names, each with a project name or alias | The project each service's incidents go to.                  |
+| `defaultProject` | string | none     | A project name or alias                                      | The project of an incident whose service maps to no project. |
 
 A project id is 6 to 30 characters: lowercase letters, digits and dashes, starting with a letter and not ending with a dash. `filter` uses the [Logging query language](https://cloud.google.com/logging/docs/view/logging-query-language).
 
@@ -102,6 +104,18 @@ A mount can rename the variable with its second argument, as in [Extensions](../
 - Each line says where it ran and on which build, when the entry carries it. The environment is the resource's Kubernetes namespace (`namespace_name`), or else its location (`location`, such as the region of a Cloud Run service). Use the same names your releases extension uses for its environments.
 - The commit is the entry label `commit-sha`, or the pod label `k8s-pod/commit-sha` on GKE, only when it is a full 40-character commit id in lowercase hex. Anything else is left out, never guessed.
 - Each incident carries the environment and the commit of its newest line, so EDGAR can tell whether a fix reached the build that wrote it.
+
+### Routing to projects
+
+Each incident is labelled `svc:<project>` with the project `services` gives the service that wrote it, or with the service's own name, and `default:<project>` when `defaultProject` is set. The engine routes a shared mount's items by these labels, so several projects can share one mount through [`[routing]`](../reference/configuration.md#routing): add the feeder to each project whose services write to it. The service is the resource's `service_name`, `module_id`, `function_name`, `container_name` or `job_name` label, in that order, else the resource type.
+
+```ts
+googleCloudLogging({
+  projectId: 'acme-production',
+  services: { 'checkout-worker': 'payments' },
+  defaultProject: 'platform',
+});
+```
 
 ### Tokens for other Google APIs
 

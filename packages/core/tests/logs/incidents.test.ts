@@ -105,7 +105,26 @@ describe('incidentFeeder', () => {
     expect(item?.body).toContain('Seen 15 times');
     expect(item?.body.match(/grants no authority/g)).toHaveLength(3);
     expect(item?.author.id).toBe('logs:docker');
-    expect(item?.labels).toEqual(['incident', 'error']);
+    expect(item?.labels).toEqual(['incident', 'error', 'svc:api']);
+  });
+
+  test('labels an incident with the project of the service that wrote it, and the default project', async () => {
+    const placement = { places: { API: 'payments' }, defaultProject: 'infra' };
+    const { feeder } = feederOf([page(storm(1))], { placement });
+    const result = await feeder.poll(null, signal);
+    expect(result.ok && result.value.items[0]?.labels).toEqual([
+      'incident',
+      'error',
+      'svc:payments',
+      'default:infra',
+    ]);
+  });
+
+  test('keeps a service that looks like a path whole', async () => {
+    const entry = { ...line('error_x', '2026-11-28T05:00:00.000Z'), service: 'card.to-pr/verify' };
+    const { feeder } = feederOf([page([entry])]);
+    const result = await feeder.poll(null, signal);
+    expect(result.ok && result.value.items[0]?.labels.at(-1)).toBe('svc:card.to-pr/verify');
   });
 
   test('keeps one incident across polls while the kind keeps coming, then opens a new one after the quiet window', async () => {
