@@ -49,7 +49,8 @@ async function placeOf(
   path: string,
 ): Promise<'folder' | { readonly file: string } | undefined> {
   const wanted = resolve(top, `.${path}`);
-  if (wanted !== top && !wanted.startsWith(`${top}${sep}`)) return undefined;
+  if (wanted === top) return 'folder';
+  if (!wanted.startsWith(`${top}${sep}`)) return undefined;
   const real = await realpath(wanted).catch(() => undefined);
   if (real === undefined || (real !== top && !real.startsWith(`${top}${sep}`))) return undefined;
   const facts = await lstat(real).catch(() => undefined);
