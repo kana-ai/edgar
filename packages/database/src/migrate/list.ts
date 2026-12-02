@@ -57,6 +57,7 @@ import * as feedItemSightingBackfill from '../../migrations/0055_feed_item_sight
 import * as memberReviewLevel from '../../migrations/0056_member_review_level';
 import * as credentialProviders from '../../migrations/0057_credential_providers';
 import * as sessionRuntimes from '../../migrations/0058_session_runtimes';
+import * as memoryVectors from '../../migrations/0059_memory_vectors';
 
 /** Every migration by name, imported statically so a bundled release carries them. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -118,4 +119,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0056_member_review_level': memberReviewLevel,
   '0057_credential_providers': credentialProviders,
   '0058_session_runtimes': sessionRuntimes,
+  '0059_memory_vectors': memoryVectors,
 };

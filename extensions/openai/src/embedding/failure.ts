@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { errors } from '../error';
 
 /** The OpenAI embedding model memory uses. */
-export const embeddingModel = 'text-embedding-3-small';
+export const embeddingModel = 'text-embedding-3-large';
 
 type MappedCode = Exclude<
   keyof typeof errors & `error_embedding_${string}`,
