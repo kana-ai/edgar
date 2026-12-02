@@ -35,9 +35,21 @@ export const Credential = z.strictObject({
   createdAt: Instant,
 });
 
-/** The caller's own credentials, for every role; nobody lists another member's. */
+/** A model provider a mounted runtime uses, as Settings offers it: its id, its name, what its API key and subscription are called, and whether a subscription is one token or a login file, which only the command line takes. */
+export const CredentialProvider = z.strictObject({
+  id: Provider,
+  name: z.string().min(1).max(64),
+  labels: z.strictObject({
+    api_key: z.string().min(1).max(64),
+    subscription: z.string().min(1).max(64),
+  }),
+  subscription: z.enum(['token', 'login']),
+});
+
+/** The caller's own credentials, for every role; nobody lists another member's. With them, the model providers a credential may name. */
 export const Credentials = z.strictObject({
   credentials: z.array(Credential).max(1000),
+  providers: z.array(CredentialProvider).max(32),
 });
 
 /** The name of a variable a workspace model key is read from, as the mounted model providers name them and `edgard` reads them from .env. */

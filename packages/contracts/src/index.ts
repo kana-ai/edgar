@@ -33,6 +33,7 @@ export {
   Credential,
   CredentialInput,
   CredentialRef,
+  CredentialProvider,
   Credentials,
   WorkspaceKey,
   WorkspaceKeyRef,
