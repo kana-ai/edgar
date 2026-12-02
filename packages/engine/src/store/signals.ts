@@ -10,6 +10,7 @@ import {
 } from '@edgar/core';
 import { jsonb, type DatabaseTransaction, type JsonValue } from '@edgar/database';
 import { sql } from 'kysely';
+import { z } from 'zod';
 import { errors } from '../error';
 import { followThread } from '../delivery/notify';
 import { notifyWake, rearmed } from '../scheduler/wake';
@@ -29,7 +30,7 @@ export interface SignalInput {
   readonly payload: JsonValue;
   readonly sender: JournalActor;
   readonly release: string;
-  /** The email of the person who answered, when a person's answer is the signal; the question's thread hears who it was, if they are a member. */
+  /** The email of the person who answered, when a person's answer is the signal; once a wait takes it, the question's thread hears who it was, if they are a member. */
   readonly answeredBy?: string;
   /** What that person answered, in their words, which the thread quotes after their name. */
   readonly answer?: string;
@@ -42,7 +43,7 @@ export interface SignalReceipt {
 }
 
 /**
- * Keeps a signal for a run once, a refused one aside, and wakes the run when it waits on a signal of this name; waking it from a person wait grants its deadline window again, and tells the question's thread which member answered.
+ * Keeps a signal for a run once, a refused one aside, and wakes the run when it waits on a signal of this name; waking it from a person wait grants its deadline window again. Nobody is told who answered until a wait takes the answer.
  * @param transaction The sender's transaction.
  * @param input The signal.
  * @returns The receipt, or error_run_not_found.
@@ -66,6 +67,7 @@ export async function sendSignal(
       dedupe_key: input.dedupeKey,
       payload: jsonb(input.payload),
       sent_by: input.sender.id,
+      answered: answeredOf(input),
     })
     .onConflict((conflict) =>
       conflict
@@ -123,12 +125,21 @@ async function wake(
   });
   if (!woken.ok) return woken;
   await notifyWake(transaction);
-  if (run.waiting_on === 'person' && input.answeredBy !== undefined)
-    await tellAnswered(transaction, input.runId, input.dedupeKey, {
-      email: input.answeredBy,
-      answer: input.answer,
-    });
   return ok(undefined);
+}
+
+/** Who sent an answer, by email, and the words the thread quotes, as a kept signal holds them. */
+const KeptAnswer = z.strictObject({ email: z.string(), answer: z.string().exactOptional() });
+
+/**
+ * Reads who a signal's answer is from, to keep with it.
+ * @param input The signal.
+ * @returns The person and the words to quote, or null when no person is named.
+ */
+function answeredOf(input: SignalInput): ReturnType<typeof jsonb> | null {
+  if (input.answeredBy === undefined) return null;
+  const quote = quoteOf(input.answer);
+  return jsonb({ email: input.answeredBy, ...(quote === undefined ? {} : { answer: quote }) });
 }
 
 /** The most characters of a person's answer the thread quotes. */
@@ -147,21 +158,29 @@ function quoteOf(text: string | undefined): string | undefined {
     : `${line.slice(0, longestQuote).replace(/\s+\S*$/, '')}…`;
 }
 
+/** A signal a wait consumed. */
+export interface ConsumedSignal {
+  readonly signalId: string;
+  readonly payload: JsonValue;
+  /** Who sent the answer, as it was kept, or null when no person is named. */
+  readonly answered: JsonValue | null;
+}
+
 /**
- * Queues "It was taken by" with the person's answer to the run's latest thread, once per answer, when the email belongs to an active member; nobody else is named.
- * @param transaction The sender's transaction.
- * @param run The run the answer woke.
- * @param key The answer's dedupe key.
- * @param by Who answered, by email, and what they answered.
+ * Queues who answered, with their words, to the run's latest thread, once per kept signal, so a refused answer to the same question never silences it, when a wait takes it and the email belongs to an active member; nobody else is named.
+ * @param transaction The holder's transaction, in which the wait takes the answer.
+ * @param run The run.
+ * @param signal The taken signal.
  * @returns Once the update is queued or skipped.
  */
-async function tellAnswered(
+export async function tellAnswered(
   transaction: DatabaseTransaction,
   run: RunId,
-  key: string,
-  by: { readonly email: string; readonly answer: string | undefined },
+  signal: ConsumedSignal,
 ): Promise<void> {
-  const { email } = by;
+  const kept = KeptAnswer.safeParse(signal.answered);
+  if (!kept.success) return;
+  const { email, answer } = kept.data;
   const member = await transaction
     .selectFrom('members')
     .select(['display_name', 'email'])
@@ -169,11 +188,10 @@ async function tellAnswered(
     .where('archived_at', 'is', null)
     .executeTakeFirst();
   if (member === undefined) return;
-  const quote = quoteOf(by.answer);
-  await followThread(transaction, run, `${run}:answered:${key}`, {
+  await followThread(transaction, run, `${run}:answered:${signal.signalId}`, {
     kind: 'answered',
     by: { name: member.display_name, email: member.email },
-    ...(quote === undefined ? {} : { answer: quote }),
+    ...(answer === undefined ? {} : { answer }),
   });
 }
 
@@ -216,12 +234,12 @@ export async function refuseSignal(
  * Consumes the earliest kept signal of a name for a wait step; the caller holds the run's fence and commits signal_consumed.
  * @param transaction The holder's transaction.
  * @param wait The run, the signal name and the consuming step.
- * @returns The signal's payload, or undefined when none is kept.
+ * @returns The signal, or undefined when none is kept.
  */
 export async function consumeSignal(
   transaction: DatabaseTransaction,
   wait: { readonly runId: RunId; readonly name: string; readonly stepId: StepId },
-): Promise<{ readonly signalId: string; readonly payload: JsonValue } | undefined> {
+): Promise<ConsumedSignal | undefined> {
   return transaction
     .updateTable('signals')
     .set({ status: 'consumed', consumed_by: wait.stepId })
@@ -237,6 +255,6 @@ export async function consumeSignal(
         .limit(1)
         .forUpdate(),
     )
-    .returning(['id as signalId', 'payload'])
+    .returning(['id as signalId', 'payload', 'answered'])
     .executeTakeFirst();
 }

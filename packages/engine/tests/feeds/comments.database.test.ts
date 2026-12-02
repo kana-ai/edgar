@@ -526,6 +526,16 @@ describe('comments', () => {
       { ...reply('c23', 'CARD-6', 'Stop'), replyTo: 'c20' },
     ];
     expect(await poll(project, answers)).toBe(0);
+    const kept = await database()
+      .selectFrom('signals')
+      .select('answered')
+      .where('run_id', 'in', [alone.run, threaded.run])
+      .orderBy('dedupe_key')
+      .execute();
+    expect(kept.map((signal) => signal.answered)).toEqual([
+      { email: 'team@example.com', answer: 'Use Go 1.27.2 instead' },
+      { email: 'team@example.com', answer: 'Stop' },
+    ]);
     const signals = await database()
       .selectFrom('signals')
       .select(['run_id', 'name', 'dedupe_key', 'payload'])

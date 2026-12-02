@@ -67,6 +67,16 @@ describe('said', () => {
     });
   });
 
+  test('counts a thread reply as the answer of the newest question of the thread', async () => {
+    const newer: OpenAsk = { ...question, id: 'q-2' };
+    const elsewhere: OpenAsk = { ...question, id: 'q-3', thread: 'C0QUESTION1:1795701157.992090' };
+    const asks = [question, newer, elsewhere];
+    expect(said(await payload('reply'), 'U0BOT00001', asks)?.event(actor)).toMatchObject({
+      kind: 'answer',
+      questionId: 'q-2',
+    });
+  });
+
   test("reads a reply under Edgar's own post as a message, and ignores other threads", async () => {
     const reply = await payload('reply');
     expect(said(reply, 'U0BOT00001', [])?.event(actor)).toMatchObject({
