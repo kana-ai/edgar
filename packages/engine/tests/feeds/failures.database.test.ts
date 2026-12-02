@@ -123,6 +123,12 @@ describe('failureLog', () => {
     await failedRun(project, { ticket: 'abcd-1', code: 'error_loop_retry', ago: 300 });
     await feedItem(project, 'edgar-self', 'abcd-1');
     const later = await failedRun(project, { code: 'error_workflow_bug', ago: 200 });
+    const unread = await failedRun(project, {
+      code: 'error_step_input_invalid',
+      kind: 'invalid',
+      ago: 100,
+    });
+    await failedRun(project, { code: 'error_flow_answer_invalid', kind: 'invalid', ago: 90 });
     await failedRun(project, { code: 'error_too_fresh', ago: 5 });
     const source = failureLog(database(), 'edgar-self');
     const since = '2000-01-01T00:00:00.000Z';
@@ -144,6 +150,7 @@ describe('failureLog', () => {
     expect(lines).toEqual([
       ['test.flow/prepare', 'error_github_unexpected', stepped],
       ['test.flow/run', 'error_workflow_bug', later],
+      ['test.flow/run', 'error_step_input_invalid', unread],
     ]);
     expect(second.value.complete).toBe(true);
     expect([...first.value.gaps, ...second.value.gaps]).toEqual([]);

@@ -32,9 +32,12 @@ const Cursor = z.strictObject({ at: z.iso.datetime(), id: z.uuid() });
 
 type Cursor = z.output<typeof Cursor>;
 
+/** The code of a failed run whose stored step input does not match: Edgar wrote it, so it is a bug, though the same code refuses a caller's bad input, which starts no run. */
+const unreadInput = 'error_step_input_invalid';
+
 const Failure = z.strictObject({
   code: z.string().min(1).max(200).nullable(),
-  kind: z.literal('internal'),
+  kind: z.string().max(40),
   message: z.string().max(8192).nullable(),
   retry: z.string().max(20).nullable(),
   progress: z.string().max(40).nullable(),
@@ -59,7 +62,8 @@ export interface FailedRun {
 export function failureEntry(source: string, run: FailedRun): LogEntry | undefined {
   const failure = Failure.safeParse(run.failure);
   if (!failure.success) return undefined;
-  const { code, message } = failure.data;
+  const { code, kind, message } = failure.data;
+  if (kind !== 'internal' && code !== unreadInput) return undefined;
   return {
     source,
     service: `${run.workflow}/${run.step ?? 'run'}`,
@@ -88,7 +92,7 @@ function startOf(query: LogQuery): Cursor | undefined {
 }
 
 /**
- * Reads the failed runs after a cursor whose failure is a bug, oldest first: a run's failure kind is internal, it settled, and no feed of this mount started it: its ticket is not one a feed item of this mount holds, which covers the item's own run, its retries and its revisions.
+ * Reads the failed runs after a cursor whose failure is a bug, oldest first: a run's failure kind is internal, or it could not read a step input Edgar stored, it settled, and no feed of this mount started it: its ticket is not one a feed item of this mount holds, which covers the item's own run, its retries and its revisions.
  * shortcut: no index covers failed runs by end time, so each read scans the failed runs; add a partial index if a workspace keeps very many.
  * @param open The read's transaction.
  * @param mountId The edgar-self mount, whose own runs never count.
@@ -114,7 +118,7 @@ async function failedRuns(
       ),
     )
     .where('r.status', '=', 'failed')
-    .where(sql<boolean>`r.failure->>'kind' = 'internal'`)
+    .where(sql<boolean>`(r.failure->>'kind' = 'internal' OR r.failure->>'code' = ${unreadInput})`)
     .where(sql<boolean>`r.finished_at <= now() - make_interval(secs => ${settleSeconds})`)
     .where(sql<boolean>`(r.finished_at, r.id) > (${start.at}::timestamptz, ${start.id}::uuid)`)
     .where(
