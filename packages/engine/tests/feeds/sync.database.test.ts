@@ -122,6 +122,18 @@ describe('syncFeeds', () => {
     ]);
   });
 
+  test('keeps the author starts a feeder counts as the team in the feed settings, and drops them when it names none', async () => {
+    const project = await seedProject(database());
+    await sync([{ projectId: project, feeders: [entry({ team_authors: ['user:'] })] }]);
+    expect((await feedsOf(project)).map((feed) => feed.settings)).toEqual([
+      { workflow: 'test.flow', tracker: 'none', team_authors: ['user:'] },
+    ]);
+    await sync([{ projectId: project, feeders: [entry()] }]);
+    expect((await feedsOf(project)).map((feed) => feed.settings)).toEqual([
+      { workflow: 'test.flow', tracker: 'none' },
+    ]);
+  });
+
   test('keeps the states a feeder moves its cards to in the feed settings, and drops them when the feeder no longer sets them', async () => {
     const project = await seedProject(database());
     const statuses = { working: 'In Progress', testing: 'In Testing' };

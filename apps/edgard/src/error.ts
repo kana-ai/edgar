@@ -50,7 +50,7 @@ export const errors = {
     kind: 'denied',
     description:
       "Run #{run} of project #{project} was not started by the team, so it gets no stack: a stack runs the run's code with network access.",
-    fix: 'Run the card as a team member, or from a feeder with trust = "team", to give it a stack.',
+    fix: "Run the card as a team member, or from a feeder that counts its author as the team's, to give it a stack.",
   },
   error_stack_ports_public: {
     kind: 'invalid',
