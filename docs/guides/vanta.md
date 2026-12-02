@@ -13,7 +13,8 @@ The `vanta` extension turns failing Vanta tests into work items, and fills one s
 - It sweeps every test, 100 a page, one page per poll, until the last page. A sweep then starts again.
 - The first sweep takes every failing test as history: it is stored, and starts no run.
 - Later sweeps take each test whose latest flip came after the last sweep began, less five minutes. A test that needs attention opens its item. One that is `OK`, `DEACTIVATED` or `NOT_APPLICABLE` archives it. A test `IN_PROGRESS` or `INVALID` changes nothing.
-- An item's version is the test's latest flip, so a test that fails again becomes a new version of the same item.
+- A test that keeps failing is read again, at most 10 tests a poll, the one read longest ago first. When other resources fail it than before, only the project's item that changed opens again. A project with no failing resource left has its item archived. A resource keeps its name across image tags and digests, so a new push alone raises nothing.
+- An item's version is the test's latest flip, or the time of the poll that saw its resources change.
 - For each newly failing test it reads the first 100 failing resources, or 20 for a test in `internalPulls`, for at most 10 tests a poll.
 - When a newly failing test has resources, it also reads Vanta's lists of vulnerabilities and of the assets they are in, once a poll. A resource that is a vulnerability then carries its asset, such as an image or a repository, and the version that fixes it when Vanta names one.
 - The test's name, description, failure text, remediation text and resources are vendor text. Each is fenced as untrusted data.
@@ -183,8 +184,8 @@ Nothing, unless `upstream` is true. Then it deactivates failing resources of a t
 - A close reads every failing resource of the test first, at most 10 pages of 100. More than 1,000 failing resources is `error_vanta_test_too_large`, and nothing is written.
 - At most 500 vulnerabilities and 500 assets are read. A resource past that has no known asset, so it is listed in every project's item of its test, or routes by its own name when none of the test's resources has one.
 - If Vanta refuses those lists for good, a warning is logged and a test stays one item, routed by its resources' names. While it only fails for a moment, the poll tries again.
-- The feed remembers 80 open items of split tests. One past that, or one started by hand that no poll raised, is not archived when its test passes.
-- A test that keeps failing while new resources fail it never flips, so it raises no new item.
+- The feed remembers 80 open items. A project's item past that, or one started by hand that no poll raised, is not archived when its test passes, and a test past that raises nothing while it keeps failing.
+- A test that keeps failing raises and archives nothing while more than 100 resources fail it, while Vanta lists none, or, once it is split by project, while one of its resources has no known asset. A test listed in `internalPulls` is read again only when it flips.
 - For `internalPulls`, at most 100 reviews or title matches are read for one pull request, and at most 10 merges are checked under one title. Past those, the pull request is taken as not internal.
 - Closing a finding in Vanta once its fix merges is not yet built.
 - Vanta Gov accounts are not served: that is not yet built.
@@ -218,11 +219,11 @@ Every code is in [Error codes](../reference/errors.md#vanta-extension).
 
 ## Troubleshooting
 
-| You see                                       | What to do                                                                                   |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| No work items after the first sweep           | The first sweep only stores today's failing tests. New flips start runs.                     |
-| `error_vanta_unauthenticated` comes and goes  | Another service mints tokens for the same application. Give EDGAR its own.                   |
-| Tests start read-only runs                    | Set `trust = "team"` on the feeder.                                                          |
-| A test goes to the wrong project              | Map its resource in `assets`, or set `defaultProject`.                                       |
-| Internal pull requests are still filed        | Check `upstream`, the GitHub sign-in, and that it sees every repository of the organization. |
-| The mount does not load with GitHub variables | Set `GITHUB_TOKEN` or all three `GITHUB_APP_` variables, not both.                           |
+| You see                                       | What to do                                                                                                  |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| No work items after the first sweep           | The first sweep only stores today's failing tests. New flips, and changes of what fails a test, start runs. |
+| `error_vanta_unauthenticated` comes and goes  | Another service mints tokens for the same application. Give EDGAR its own.                                  |
+| Tests start read-only runs                    | Set `trust = "team"` on the feeder.                                                                         |
+| A test goes to the wrong project              | Map its resource in `assets`, or set `defaultProject`.                                                      |
+| Internal pull requests are still filed        | Check `upstream`, the GitHub sign-in, and that it sees every repository of the organization.                |
+| The mount does not load with GitHub variables | Set `GITHUB_TOKEN` or all three `GITHUB_APP_` variables, not both.                                          |

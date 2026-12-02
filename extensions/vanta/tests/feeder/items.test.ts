@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { refusedWrite } from '../../src/client/mapping';
 import type { Answer } from '../../src/client/rest';
 import type { Session } from '../../src/client/token';
+import { entityLimit } from '../../src/feeder/items';
 import { placePages } from '../../src/feeder/places';
 import { vantaFeeder, type VantaFeedContext } from '../../src/feeder/poll';
 
@@ -132,34 +133,52 @@ function sessionOf(account: Account) {
   return { session, reads, sizes, cursors, posts };
 }
 
-const Split = z.object({ split: z.array(z.string()).default([]) });
+const Remembered = z.object({ raised: z.array(z.tuple([z.string(), z.string()])).default([]) });
+
+/** An item the position remembers: its id, and the mark of the resources it was raised with. */
+type Raised = [string, string];
+
+/**
+ * Remembers items by id, with a mark no resources have.
+ * @param ids The ids.
+ * @returns What the position holds.
+ */
+function known(ids: readonly string[]): Raised[] {
+  return ids.map((id) => [id, '00000000']);
+}
 
 /**
  * Polls an account once in a later sweep.
  * @param account The account.
- * @param split The items of split tests the position remembers.
+ * @param raised The items the position remembers.
  * @param mount The mount's other settings.
  * @returns The items, what the position then remembers, and what was read.
  */
 async function poll(
   account: Account,
-  split?: readonly string[],
-  mount: Pick<VantaFeedContext, 'log' | 'internalRepositories' | 'internalPulls'> = {},
+  raised?: readonly Raised[],
+  mount: Pick<
+    VantaFeedContext,
+    'log' | 'internalRepositories' | 'internalPulls' | 'placement'
+  > = {},
 ) {
   const { session, reads, sizes, cursors } = sessionOf(account);
   const position = {
     since,
     started: null,
     cursor: null,
-    ...(split === undefined ? {} : { split }),
+    ...(raised === undefined ? {} : { raised }),
   };
   const result = await vantaFeeder({ session, now: () => now, placement, ...mount }).poll(
     feedPosition.parse(JSON.stringify(position)),
     signal,
   );
-  if (!result.ok) return { failure: result.error, items: [], split: [], reads, sizes, cursors };
-  const kept = Split.parse(JSON.parse(result.value.next)).split;
-  return { failure: undefined, items: result.value.items, split: kept, reads, sizes, cursors };
+  if (!result.ok)
+    return { failure: result.error, items: [], raised: [], ids: [], reads, sizes, cursors };
+  const kept = Remembered.parse(JSON.parse(result.value.next)).raised;
+  const ids = kept.map(([id]) => id);
+  const { items } = result.value;
+  return { failure: undefined, items, raised: kept, ids, reads, sizes, cursors };
 }
 
 /**
@@ -185,7 +204,7 @@ function failure(retry: 'temporary' | 'permanent'): ProviderError {
 
 describe('a test that fails on vulnerabilities', () => {
   test('is one item per project, each with its own resources, where they are and the version that fixes them', async () => {
-    const { items, split } = await poll({ tests: [vantaTest()], ...images });
+    const { items, ids } = await poll({ tests: [vantaTest()], ...images });
     expect(named(items)).toEqual([`${testId}:api open`, `${testId}:web open`]);
     expect(items.map((item) => item.labels)).toEqual([
       ['compliance', 'svc:api', 'default:infra'],
@@ -198,7 +217,7 @@ describe('a test that fails on vulnerabilities', () => {
     expect(items[0]?.body).not.toContain('images/web');
     expect(items[1]?.body).toContain('images/web');
     expect(items[1]?.body).toContain('zlib');
-    expect(split).toEqual([`${testId}:api`, `${testId}:web`]);
+    expect(ids).toEqual([`${testId}:api`, `${testId}:web`]);
   });
 
   test('says that more resources fail it, in each project, and names no findings then', async () => {
@@ -303,16 +322,16 @@ describe('a test that fails on vulnerabilities', () => {
 });
 
 describe('the items of a split test', () => {
-  const both = [`${testId}:api`, `${testId}:web`, 'other-test:web'];
+  const both = known([`${testId}:api`, `${testId}:web`, 'other-test:web']);
 
   test('close when the test passes, and leave another test alone', async () => {
-    const { items, split } = await poll({ tests: [vantaTest({ status: 'OK' })] }, both);
+    const { items, ids } = await poll({ tests: [vantaTest({ status: 'OK' })] }, both);
     expect(named(items)).toEqual([
       `${testId} closed`,
       `${testId}:api closed`,
       `${testId}:web closed`,
     ]);
-    expect(split).toEqual(['other-test:web']);
+    expect(ids).toEqual(['other-test:web']);
   });
 
   test('close for a project the test no longer fails in, unless more resources were to read', async () => {
@@ -320,25 +339,265 @@ describe('the items of a split test', () => {
     const account = { tests: [vantaTest()], ...images, entities };
     const whole = await poll(account, both);
     expect(named(whole.items)).toEqual([`${testId}:api open`, `${testId}:web closed`]);
-    expect(whole.split).toEqual(['other-test:web', `${testId}:api`]);
+    expect(whole.ids).toEqual(['other-test:web', `${testId}:api`]);
     const part = await poll({ ...account, moreEntities: true }, both);
     expect(named(part.items)).toEqual([`${testId}:api open`]);
-    expect(part.split).toEqual([`${testId}:web`, 'other-test:web', `${testId}:api`]);
+    expect(part.ids).toEqual([`${testId}:web`, 'other-test:web', `${testId}:api`]);
+  });
+});
+
+describe('a test that keeps failing', () => {
+  const still = { tests: [vantaTest({ latestFlipDate: '2026-11-20T09:00:00.000Z' })], ...images };
+  const moment = new Date(now).toISOString();
+
+  test('raises nothing while the same resources fail it, whatever their tag or digest', async () => {
+    const { raised } = await poll({ tests: [vantaTest()], ...images });
+    expect(raised.every(([, mark]) => /^[0-9a-f]{8}$/.test(mark))).toBe(true);
+    const assets = [
+      { id: 'a-1', name: 'registry.example.com/images/payments:1.3' },
+      { id: 'a-2', name: 'registry.example.com/images/web@sha256:def2' },
+    ];
+    const again = await poll({ ...still, entities: images.entities.toReversed(), assets }, raised);
+    expect(again.items).toEqual([]);
+    expect(new Map(again.raised)).toEqual(new Map(raised));
+  });
+
+  test('raises the project whose resources changed, as a version of this poll', async () => {
+    const { raised } = await poll({ tests: [vantaTest()], ...images });
+    const account = {
+      ...still,
+      entities: [...images.entities, entity('v-5', 'curl:8.1/CVE-2026-9')],
+      vulnerabilities: [...images.vulnerabilities, { id: 'v-5', targetId: 'a-1' }],
+    };
+    const { items, raised: next } = await poll(account, raised);
+    expect(named(items)).toEqual([`${testId}:api open`]);
+    expect(items[0]?.version).toBe(moment);
+    expect(items[0]?.body).toContain('curl');
+    expect((await poll(account, next)).items).toEqual([]);
+  });
+
+  test('closes the project that has no failing resource left, as a version of this poll', async () => {
+    const { raised } = await poll({ tests: [vantaTest()], ...images });
+    const { items, ids } = await poll({ ...still, entities: [entity('v-1')] }, raised);
+    expect(named(items)).toEqual([`${testId}:web closed`]);
+    expect(items[0]?.version).toBe(moment);
+    expect(ids).toEqual([`${testId}:api`]);
+  });
+
+  test('raises a test the position does not know, and closes its own item once it splits', async () => {
+    const unknown = await poll(still);
+    expect(named(unknown.items)).toEqual([`${testId}:api open`, `${testId}:web open`]);
+    const unsplit = await poll(still, known([testId]));
+    expect(named(unsplit.items)).toEqual([
+      `${testId}:api open`,
+      `${testId}:web open`,
+      `${testId} closed`,
+    ]);
+  });
+
+  test('raises no test stored as history until its resources change', async () => {
+    const { items, raised } = await poll(still, [[testId, '']]);
+    expect(items).toEqual([]);
+    expect((await poll(still, raised)).items).toEqual([]);
+    const fewer = await poll({ ...still, entities: [entity('v-1')] }, raised);
+    expect(named(fewer.items)).toEqual([`${testId}:web closed`]);
+  });
+
+  test('raises nothing while more resources were to read, and what changed once every one was', async () => {
+    const { raised } = await poll({ tests: [vantaTest()], ...images });
+    const account = {
+      ...still,
+      entities: [entity('v-1'), entity('v-5', 'curl:8.1/CVE-2026-9')],
+      vulnerabilities: [...images.vulnerabilities, { id: 'v-5', targetId: 'a-1' }],
+    };
+    const part = await poll({ ...account, moreEntities: true }, raised);
+    expect(part.items).toEqual([]);
+    expect(new Map(part.raised)).toEqual(new Map(raised));
+    const whole = await poll(account, part.raised);
+    expect(named(whole.items)).toEqual([`${testId}:api open`, `${testId}:web closed`]);
+  });
+
+  test('raises a project whose resource moved to another of its images', async () => {
+    const both = {
+      ...placement,
+      places: { ...placement.places, 'registry.example.com/images/jobs': 'api' },
+    };
+    const account = { ...still, entities: [entity('v-1')] };
+    const { raised } = await poll(account, [], { placement: both });
+    const assets = [{ id: 'a-1', name: 'registry.example.com/images/jobs:1.2' }];
+    const { items } = await poll({ ...account, assets }, raised, { placement: both });
+    expect(named(items)).toEqual([`${testId}:api open`]);
+  });
+
+  test('leaves the items of a test whose id only starts as its own does', async () => {
+    const other = known([`${testId}-nightly`, `${testId}-nightly:web`]);
+    const { items, ids } = await poll(still, other);
+    expect(named(items)).toEqual([`${testId}:api open`, `${testId}:web open`]);
+    expect(ids.slice(0, 2)).toEqual(other.map(([id]) => id));
+  });
+
+  test('keeps its own item when its projects do not fit in the position', async () => {
+    const full = known(Array.from({ length: 79 }, (_unused, index) => `other-test:${index}`));
+    const { items } = await poll(still, [...full, [testId, '00000000']]);
+    expect(items).toEqual([]);
+  });
+
+  test('that was history opens at its flip', async () => {
+    const { items } = await poll({ ...still, tests: [vantaTest()], vulnerabilities: [] }, [
+      [testId, ''],
+    ]);
+    expect(named(items)).toEqual([`${testId} open`]);
+    expect(items[0]?.version).toBe('2026-11-28T09:00:00.000Z');
+  });
+
+  test('that flips while Vanta lists no resource is raised all the same', async () => {
+    const { items } = await poll({ tests: [vantaTest()] });
+    expect(named(items)).toEqual([`${testId} open`]);
+  });
+
+  test('is raised only once its resources were read', async () => {
+    const tests = Array.from({ length: entityLimit + 2 }, (_unused, index) => ({
+      ...still.tests[0],
+      id: `test-${index}`,
+    }));
+    const { items } = await poll({ ...still, tests, vulnerabilities: [] });
+    expect(items).toHaveLength(entityLimit);
+  });
+
+  test('raises nothing new when the position is full, so it is not raised at each sweep', async () => {
+    const full = known(Array.from({ length: 80 }, (_unused, index) => `other-test:${index}`));
+    const { items, raised, reads } = await poll(still, full);
+    expect(items).toEqual([]);
+    expect(raised).toEqual(full);
+    expect(reads).toEqual(['/v1/tests']);
+    const long = { ...still, tests: [{ ...still.tests[0], id: 'a'.repeat(149) }] };
+    expect((await poll(long)).items).toEqual([]);
+  });
+
+  test.each([
+    ['lists no resource', { entities: [] }],
+    ['lists a resource with no place', { entities: [entity('v-1'), entity('v-9')] }],
+    [
+      'refuses the list of assets for good',
+      { failures: { '/v1/vulnerable-assets': failure('permanent') } },
+    ],
+  ])('keeps its projects as they are when Vanta %s', async (_name, answer) => {
+    const { raised } = await poll({ tests: [vantaTest()], ...images });
+    const { items, raised: next } = await poll({ ...still, ...answer }, raised);
+    expect(items).toEqual([]);
+    expect(new Map(next)).toEqual(new Map(raised));
+  });
+
+  test('takes its turn behind the others when it raises nothing, and raises once it has something', async () => {
+    const path = `/v1/tests/${testId}/entities`;
+    const refused = await poll({ ...still, failures: { [path]: failure('permanent') } }, [
+      ['other-test', '00000000'],
+    ]);
+    expect(refused.ids).toEqual(['other-test', testId]);
+    const inside = await poll(still, [], {
+      internalRepositories: [
+        'registry.example.com/images/payments',
+        'registry.example.com/images/web',
+      ],
+    });
+    expect(inside.items).toEqual([]);
+    expect(inside.ids).toEqual([testId]);
+    const { items } = await poll(still, inside.raised);
+    expect(named(items)).toEqual([`${testId}:api open`, `${testId}:web open`]);
+  });
+
+  test('tells two pull requests of one repository apart', async () => {
+    const pulls = (number: number) => ({
+      ...still,
+      entities: [{ ...entity('p-1', `acme/api#${number}`), responseType: 'Pull request' }],
+      vulnerabilities: [],
+    });
+    const { raised } = await poll(pulls(12), known([testId]));
+    const { items } = await poll(pulls(13), raised);
+    expect(named(items)).toEqual([`${testId} open`]);
+  });
+
+  test('is not read again when it deactivates internal pull requests', async () => {
+    const { items, reads } = await poll(still, [], {
+      internalPulls: { tests: [testId], reason: 'Internal.' },
+    });
+    expect(items).toEqual([]);
+    expect(reads).toEqual(['/v1/tests']);
+  });
+
+  test('is left for a later sweep when Vanta refuses its resources for good, and asked again when it fails for now', async () => {
+    const path = `/v1/tests/${testId}/entities`;
+    const refused = await poll({ ...still, failures: { [path]: failure('permanent') } });
+    expect(refused.failure).toBeUndefined();
+    expect(refused.items).toEqual([]);
+    const busy = await poll({ ...still, failures: { [path]: failure('temporary') } });
+    expect(busy.failure?.retry).toBe('temporary');
+  });
+
+  test.each([
+    ['stored as history', '', 1],
+    ['read without raising anything', 'none', 1],
+    ['raised before', '00000000', 0],
+  ])(
+    'past the read bound, opens when it flips only when no item of it is open: %s',
+    async (_name, mark, count) => {
+      const busy = Array.from({ length: entityLimit }, (_unused, at) =>
+        vantaTest({ id: `test-${at}` }),
+      );
+      const { items, raised } = await poll({ tests: [...busy, vantaTest()] }, [[testId, mark]]);
+      expect(items.filter((item) => item.upstreamId === testId)).toHaveLength(count);
+      expect(new Map(raised).get(testId)).toBe(count === 1 ? 'unread' : mark);
+    },
+  );
+
+  test('is raised with its resources by the next poll when they were not read at its flip', async () => {
+    const { items } = await poll(still, [[testId, 'unread']]);
+    expect(named(items)).toEqual([`${testId}:api open`, `${testId}:web open`, `${testId} closed`]);
+  });
+
+  test('is raised and split without closing an item no poll raised', async () => {
+    const { items } = await poll(still, [[testId, 'none']]);
+    expect(named(items)).toEqual([`${testId}:api open`, `${testId}:web open`]);
+  });
+
+  test('is stored by the first sweep as history', async () => {
+    const { session } = sessionOf(still);
+    const first = await vantaFeeder({ session, now: () => now, placement }).poll(null, signal);
+    if (!first.ok) throw new Error(first.error.code);
+    expect(Remembered.parse(JSON.parse(first.value.next)).raised).toEqual([[testId, '']]);
+  });
+
+  test('is read after the tests that flipped, the one read longest ago first', async () => {
+    const tests = Array.from({ length: entityLimit + 1 }, (_unused, index) =>
+      vantaTest({ id: `test-${index}`, latestFlipDate: '2026-11-20T09:00:00.000Z' }),
+    );
+    const flipped = vantaTest({ id: 'flipped' });
+    const order = tests.map((each) => String(each.id)).toReversed();
+    const { reads } = await poll({ tests: [...tests, flipped] }, known([...order, 'flipped']));
+    expect(reads.filter((path) => path.endsWith('/entities'))).toEqual(
+      ['flipped', ...order.slice(0, entityLimit - 1)].map((id) => `/v1/tests/${id}/entities`),
+    );
   });
 });
 
 describe('the position', () => {
-  test('keeps the open items of split tests while a sweep still has pages', async () => {
-    const { split } = await poll({ tests: [], moreTests: true }, ['other-test:web']);
-    expect(split).toEqual(['other-test:web']);
+  test('keeps the items while a sweep still has pages', async () => {
+    const { ids } = await poll({ tests: [], moreTests: true }, known(['other-test:web']));
+    expect(ids).toEqual(['other-test:web']);
   });
 
   test('keeps the newest 80 of them, and none whose id is too long', async () => {
     const old = Array.from({ length: 80 }, (_unused, index) => `other-test:${index}`);
     const account = { tests: [vantaTest({ id: 'a'.repeat(149) }), vantaTest()], ...images };
-    const { items, split } = await poll(account, old);
+    const { items, ids } = await poll(account, known(old));
     expect(items).toHaveLength(4);
-    expect(split).toEqual([...old.slice(2), `${testId}:api`, `${testId}:web`]);
+    expect(ids).toEqual([...old.slice(2), `${testId}:api`, `${testId}:web`]);
+  });
+
+  test('stays within its bound when it is full of the longest ids', async () => {
+    const full = known(Array.from({ length: 80 }, (_unused, at) => `${at}`.padEnd(150, 'x')));
+    const { ids } = await poll({ tests: [] }, full);
+    expect(ids).toHaveLength(80);
   });
 });
 

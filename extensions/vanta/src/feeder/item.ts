@@ -132,16 +132,17 @@ function findingsOf(test: Test, failing: Failing | undefined): readonly string[]
   );
 }
 
-/** What an item holds of its test: its state, its failing resources when they were read, how they route, and the project whose part of the test it is, when the test was split. */
+/** What an item holds of its test: its state, its failing resources when they were read, how they route, the project whose part of the test it is, when the test was split, and its version, when it is not the test's last flip. */
 interface Part {
   readonly state: FeedItem['state'];
   readonly failing: Failing | undefined;
   readonly placement: Placement;
   readonly project?: string | undefined;
+  readonly version?: string | undefined;
 }
 
 /**
- * Builds the work item of a Vanta test, or of one project's part of it: its id names it, its last flip versions it, every text Vanta wrote is fenced as data, its failing resources become routing labels, and, when every one was read and is the item's own, its findings.
+ * Builds the work item of a Vanta test, or of one project's part of it: its id names it, its last flip versions it unless the part names a version, every text Vanta wrote is fenced as data, its failing resources become routing labels, and, when every one was read and is the item's own, its findings.
  * @param test The test.
  * @param part What the item holds of it.
  * @returns The feed item.
@@ -165,7 +166,7 @@ export function testItem(test: Test, part: Part): FeedItem {
   ];
   return {
     upstreamId: upstreamId.parse(project === undefined ? test.id : `${test.id}:${project}`),
-    version: changedAt(test),
+    version: part.version ?? changedAt(test),
     author: { id: `${findingAuthor}vanta`, email: undefined },
     title: untrusted(
       `Vanta test failing: ${test.name}${project === undefined ? '' : ` (${project})`}`,
@@ -206,29 +207,32 @@ export function projectIn(
     : placedProject(resource.place.asset, placement.places);
 }
 
+/** One open item's part of a failing test: its resources, and its project when the test was split. */
+export interface OpenPart {
+  readonly failing: Failing;
+  readonly project?: string;
+}
+
 /**
- * Builds the open items of a failing test: one per project its resources are in, with the id <test>:<project>, that project's resources and those with no place; one, with the test's own id, when no resource has a place.
+ * Splits a failing test into the parts its items hold: one per project its resources are in, with that project's resources and those with no place; one, with no project, when no resource has a place.
  * shortcut: a test splits by the names its assets label, so two aliases of one project, or an asset that names no project, make items of their own; map such assets in `assets`, until the feeder can see the workspace's projects.
  * @param test The test.
  * @param failing The resources failing it.
  * @param placement The map of resources to projects and the default project.
- * @returns The items.
+ * @returns The parts.
  */
-export function openItems(test: Test, failing: Failing, placement: Placement): readonly FeedItem[] {
+export function openParts(test: Test, failing: Failing, placement: Placement): readonly OpenPart[] {
   const projects = new Set(
     failing.entities.flatMap((entity) => projectIn(entity, placement) ?? []),
   );
-  if (projects.size === 0 || test.id.includes(':'))
-    return [testItem(test, { state: 'open', failing, placement })];
-  return [...projects].map((project) => {
-    const entities = failing.entities.filter(
-      (entity) => (projectIn(entity, placement) ?? project) === project,
-    );
-    return testItem(test, {
-      state: 'open',
-      failing: { entities, more: failing.more },
-      placement,
-      project,
-    });
-  });
+  if (projects.size === 0 || test.id.includes(':')) return [{ failing }];
+  return [...projects].map((project) => ({
+    project,
+    failing: {
+      entities: failing.entities.filter(
+        (entity) => (projectIn(entity, placement) ?? project) === project,
+      ),
+      more: failing.more,
+    },
+  }));
 }

@@ -16,7 +16,8 @@ import type { GithubReader } from '../client/github';
 import { badAnswer, type Call } from '../client/mapping';
 import type { Session } from '../client/token';
 import { changedAt, stateOf, Test } from './item';
-import { itemsOf, readItem, type Changed } from './items';
+import { itemsOf, readItem } from './items';
+import { raisedCharacters, raisedLimit, type Changed } from './raised';
 import { deactivateFailing } from './silence';
 
 /** The tests whose failing pull requests merged in an internal repository without an approval are deactivated in Vanta, never filed, and the reason Vanta records. */
@@ -43,15 +44,14 @@ export const pageSize = 100;
 /** How far back each sweep looks before the last one began, so a flip saved while it ran is not missed. */
 export const overlapMilliseconds = 300_000;
 
-/** The most items of split tests, <test>:<project>, the position remembers, and the longest id of one, so it stays well within 16 KiB. */
-const splitLimit = 80;
-const splitCharacters = 150;
-
 const Position = z.strictObject({
   since: z.iso.datetime().nullable(),
   started: z.iso.datetime().nullable(),
   cursor: z.string().min(1).max(1000).nullable(),
-  split: z.array(z.string().max(splitCharacters)).max(splitLimit).default([]),
+  raised: z
+    .array(z.tuple([z.string().max(raisedCharacters), z.string().max(8)]))
+    .max(raisedLimit)
+    .default([]),
 });
 
 type Position = z.output<typeof Position>;
@@ -65,21 +65,29 @@ const Page = z.object({
 const listCall: Call = { operation: 'tests.list', target: undefined };
 
 /**
- * Tells whether a test becomes an item in this sweep: the first sweep takes every failing test as history, later sweeps take every test that flipped since the last one began.
+ * Tells how a test takes part in this sweep: the first sweep takes every failing test as history; later sweeps take every test that flipped since the last one began, and every test that keeps failing, whose resources may have changed, except one that deactivates internal pull requests, since each read of it may cost GitHub searches.
+ * @param context The tests that deactivate internal pull requests.
  * @param test The test.
  * @param since When the last sweep began, less the overlap; null in the first sweep.
- * @returns The test and its item state, or nothing when it does not become an item.
+ * @returns The test, or nothing when it takes no part.
  */
-function changedOf(test: Test, since: string | null): readonly Changed[] {
+function changedOf(
+  { internalPulls }: VantaFeedContext,
+  test: Test,
+  since: string | null,
+): readonly Changed[] {
   const state = stateOf(test);
   if (state === undefined) return [];
-  if (since === null) return state === 'open' ? [{ test, state }] : [];
-  return Date.parse(changedAt(test)) >= Date.parse(since) ? [{ test, state }] : [];
+  const flipped =
+    since === null ? state === 'open' : Date.parse(changedAt(test)) >= Date.parse(since);
+  if (flipped) return [{ test, state, flipped }];
+  const keeps = state === 'open' && !internalPulls?.tests.includes(test.id);
+  return keeps ? [{ test, state, flipped }] : [];
 }
 
 /**
- * Reads one page of tests in the current sweep and makes items of the tests that flipped: failing tests open, passing tests archive, and so does each project's part of a split test that no longer fails there.
- * shortcut: the position remembers at most 80 items of split tests, so one past that bound is not archived when its test passes; keep the set in mount state when a mount holds more.
+ * Reads one page of tests in the current sweep and makes items of the tests that flipped, or that keep failing with other resources: failing tests open, passing tests archive, and so does each project's part of a split test that no longer fails there.
+ * shortcut: the position remembers at most 80 open items, so past that a project's part is not archived when its test passes, and a test that keeps failing is not raised again; keep the set in mount state when a mount holds more.
  * @param context The session and the clock.
  * @param position Where the sweep stands.
  * @param signal Cancels the calls.
@@ -94,10 +102,11 @@ async function pollPage(
     since: null,
     started: null,
     cursor: null,
-    split: [],
+    raised: [],
   });
   const { since, cursor } = at;
-  const started = at.started ?? new Date(context.now()).toISOString();
+  const moment = new Date(context.now()).toISOString();
+  const started = at.started ?? moment;
   const query = new URLSearchParams({
     pageSize: String(pageSize),
     ...(cursor === null ? {} : { pageCursor: cursor }),
@@ -108,21 +117,27 @@ async function pollPage(
   if (!page.success) return err(badAnswer(listCall, page.error.issues));
   const tests = page.data.results.data.flatMap((test) => {
     const parsed = Test.safeParse(test);
-    return parsed.success ? changedOf(parsed.data, since) : [];
+    return parsed.success ? changedOf(context, parsed.data, since) : [];
   });
-  const read = await itemsOf(context, tests, { history: since === null, split: at.split }, signal);
+  const sweep = {
+    history: since === null,
+    raised: new Map(at.raised),
+    placement: context.placement ?? { places: {} },
+    at: moment,
+  };
+  const read = await itemsOf(context, tests, sweep, signal);
   if (!read.ok) return read;
-  const kept = read.value.split.filter((id) => id.length <= splitCharacters).slice(-splitLimit);
-  const split = kept.length === 0 ? {} : { split: kept };
+  const kept = [...read.value.raised].filter(([id]) => id.length <= raisedCharacters);
+  const raised = kept.length === 0 ? {} : { raised: kept.slice(-raisedLimit) };
   const { hasNextPage, endCursor } = page.data.results.pageInfo;
   const more = hasNextPage && endCursor !== null && endCursor !== cursor;
   const next = more
-    ? { since, started, cursor: endCursor, ...split }
+    ? { since, started, cursor: endCursor, ...raised }
     : {
         since: new Date(Date.parse(started) - overlapMilliseconds).toISOString(),
         started: null,
         cursor: null,
-        ...split,
+        ...raised,
       };
   return ok({
     items: read.value.items,
@@ -132,7 +147,7 @@ async function pollPage(
 }
 
 /**
- * Builds the Vanta feeder: it sweeps every test, page by page, and turns each flip into machine-written work items, one per project its failing resources are in, open while the test fails and archived once it passes; it reads one failing test by its id or link; with upstream set, a person's word deactivates an item's failing resources.
+ * Builds the Vanta feeder: it sweeps every test, page by page, and turns each flip, and each change of what fails a test, into machine-written work items, one per project its failing resources are in, open while the test fails and archived once it passes; it reads one failing test by its id or link; with upstream set, a person's word deactivates an item's failing resources.
  * @param context The session, the clock and the mount's routing, internal repositories and upstream option.
  * @returns The feeder.
  */

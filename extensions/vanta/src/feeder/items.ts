@@ -1,19 +1,11 @@
 import { err, ok, type FeedItem, type ProviderError, type Result } from '@edgar/core';
 import { z } from 'zod';
 import { badAnswer, type Call } from '../client/mapping';
-import {
-  Entity,
-  internal,
-  openItems,
-  stateOf,
-  Test,
-  testItem,
-  type Failing,
-  type Resource,
-} from './item';
+import { Entity, internal, stateOf, Test, type Failing, type Resource } from './item';
 import { internalMerges } from './merges';
 import { placesOf, type Places } from './places';
 import type { VantaFeedContext } from './poll';
+import { fits, madeRead, madeUnread, passed, type Changed, type Made, type Sweep } from './raised';
 
 /** The most tests whose failing resources one poll reads, to stay within Vanta's rate limit. */
 export const entityLimit = 10;
@@ -29,12 +21,6 @@ const Entities = z.object({
     pageInfo: z.object({ hasNextPage: z.boolean() }),
   }),
 });
-
-/** A test that becomes an item, and the state of that item. */
-export interface Changed {
-  readonly test: Test;
-  readonly state: FeedItem['state'];
-}
 
 /**
  * Reads one page of the resources failing a test.
@@ -168,80 +154,79 @@ async function heldOf(
   return ok(outsideOf({ entities, more: named.more }, repositories));
 }
 
-/** The items of one poll page, and the ids of the items of split tests that are still open. */
-export interface Made {
-  readonly items: readonly FeedItem[];
-  readonly split: readonly string[];
-}
-
 /**
- * Builds the items of one test that changed: its open items, and the archived ones of the projects it no longer fails in, unless more resources were to read; a test that passes archives its own item and each project's.
- * @param test The test and its item state.
- * @param failing The resources failing it, when they were read.
- * @param split The ids of the open items of split tests.
- * @param placement How resources route.
- * @returns The test's items, and the ids of split tests that stay open.
+ * Orders the tests of a page: the ones that flipped, then the ones that keep failing, the one read longest ago first; one the position does not know and has no room for is left out, since it would be raised at every sweep.
+ * @param tests The tests.
+ * @param sweep The items remembered, the one read longest ago first.
+ * @returns The tests in order.
  */
-function madeOf(
-  { test, state }: Changed,
-  failing: Failing | undefined,
-  split: readonly string[],
-  placement: NonNullable<VantaFeedContext['placement']>,
-): Made {
-  const prefix = `${test.id}:`;
-  const open =
-    state === 'open' && failing !== undefined
-      ? openItems(test, failing, placement)
-      : [testItem(test, { state, failing, placement })];
-  const made = open.map((item) => String(item.upstreamId)).filter((id) => id.startsWith(prefix));
-  const whole = state !== 'open' || (failing !== undefined && !failing.more);
-  const gone = split.filter((id) => whole && id.startsWith(prefix) && !made.includes(id));
-  const closed = gone.map((id) =>
-    testItem(test, {
-      state: 'closed',
-      failing: undefined,
-      placement,
-      project: id.slice(prefix.length),
-    }),
-  );
-  const kept = split.filter((id) => !gone.includes(id) && !made.includes(id));
-  return { items: [...open, ...closed], split: [...kept, ...made] };
+function ordered(tests: readonly Changed[], { raised }: Sweep): readonly Changed[] {
+  const ids = [...raised.keys()];
+  const read = ({ test }: Changed) =>
+    ids.findIndex((id) => id === test.id || id.startsWith(`${test.id}:`));
+  const turn = (changed: Changed) => (changed.flipped ? -2 : read(changed));
+  return tests
+    .filter((each) => each.flipped || read(each) >= 0 || fits(raised, each.test.id))
+    .toSorted((one, other) => turn(one) - turn(other));
 }
 
 /**
- * Builds the items of the tests that changed, reading the failing resources of newly failing tests up to the bound, and where they are once; the first sweep reads none, since its items are history; a test that fails only on internal repositories, or only on internal merges it deactivated, is not raised.
+ * Says what a failed read of a test's resources means: a failure for now fails the poll, so it asks again, and so does one of a test that flipped; a test that keeps failing is left for a later sweep when Vanta refuses for good.
+ * @param context The log.
+ * @param changed The test.
+ * @param failure The classified failure.
+ * @returns True when the test is left out.
+ */
+function leftOut(
+  { log }: VantaFeedContext,
+  { test, flipped }: Changed,
+  failure: ProviderError,
+): boolean {
+  if (flipped || failure.retry === 'temporary') return false;
+  log?.warn('vanta: could not read what fails a test', { test: test.id, code: failure.code });
+  return true;
+}
+
+/**
+ * Builds the items of a page's tests: those that flipped, and those that keep failing whose resources changed. It reads the failing resources up to the bound, and where they are once; the first sweep reads none, since its items are history; a test that fails only on internal repositories, or only on internal merges it deactivated, is not raised.
  * @param context The session.
- * @param tests The tests that changed.
- * @param sweep Whether this is the first sweep, and the ids of the open items of split tests.
+ * @param tests The tests that flipped or keep failing.
+ * @param sweep What the items are made with.
  * @param signal Cancels the calls.
- * @returns The items and the ids of split tests that stay open, or the classified failure.
+ * @returns The items and the open items to remember, or the classified failure.
  */
 export async function itemsOf(
   context: VantaFeedContext,
   tests: readonly Changed[],
-  sweep: { readonly history: boolean; readonly split: readonly string[] },
+  sweep: Sweep,
   signal: AbortSignal,
 ): Promise<Result<Made, ProviderError>> {
   const items: FeedItem[] = [];
-  const placement = context.placement ?? { places: {} };
-  let { split } = sweep;
+  let { raised } = sweep;
   let reads = 0;
   let known: ReturnType<typeof knownPlaces> | undefined;
   const places = () => (known ??= knownPlaces(context, signal));
-  for (const changed of tests) {
-    let failing: Failing | undefined;
-    if (changed.state === 'open' && !sweep.history && reads < entityLimit) {
-      reads += 1;
-      const held = await heldOf(context, changed.test, places, signal);
-      if (!held.ok) return held;
-      if (held.value === undefined) continue;
-      failing = held.value;
+  for (const changed of ordered(tests, sweep)) {
+    const read = changed.state === 'open' && !sweep.history && reads < entityLimit;
+    if (!read && !changed.flipped) continue;
+    if (!read) {
+      const made = madeUnread(changed, { ...sweep, raised });
+      items.push(...made.items);
+      raised = made.raised;
+      continue;
     }
-    const made = madeOf(changed, failing, split, placement);
+    reads += 1;
+    const held = await heldOf(context, changed.test, places, signal);
+    if (!held.ok && !leftOut(context, changed, held.error)) return held;
+    if (!held.ok || held.value === undefined) {
+      if (!changed.flipped) raised = passed(changed.test, raised);
+      continue;
+    }
+    const made = madeRead(changed, held.value, { ...sweep, raised });
     items.push(...made.items);
-    split = made.split;
+    raised = made.raised;
   }
-  return ok({ items, split });
+  return ok({ items, raised });
 }
 
 /** A test's page in Vanta's console, or a test's id, with the project of one part of it after a colon. */
@@ -269,8 +254,14 @@ export async function readItem(
   const test = Test.safeParse(answer.value.json);
   if (!test.success) return err(badAnswer(call, test.error.issues));
   if (stateOf(test.data) !== 'open') return ok(undefined);
-  const changed: Changed = { test: test.data, state: 'open' };
-  const made = await itemsOf(context, [changed], { history: false, split: [] }, signal);
+  const changed: Changed = { test: test.data, state: 'open', flipped: true };
+  const sweep: Sweep = {
+    history: false,
+    raised: new Map(),
+    placement: context.placement ?? { places: {} },
+    at: new Date(context.now()).toISOString(),
+  };
+  const made = await itemsOf(context, [changed], sweep, signal);
   if (!made.ok) return made;
   const { items } = made.value;
   const wanted = project === undefined ? undefined : `${id}:${project.toLowerCase()}`;
