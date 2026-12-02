@@ -434,18 +434,14 @@ export type TicketFacts = Pick<
 >;
 
 /**
- * Reads a GitHub issue a ticket names, as `owner/name#13`; the owner is dropped, as Chat's # menu names runs.
+ * Reads an issue a ticket names, as `owner/name#13`; the owner is dropped, as Chat's # menu names runs.
  * @param shown The ticket or its key.
- * @returns "web#13" and the issue's address, or undefined for any other ticket.
+ * @returns "web#13", or undefined for any other ticket.
  */
-function issueOf(shown: string): { readonly label: string; readonly href: string } | undefined {
+function issueOf(shown: string): string | undefined {
   const issue = /^([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9_.-]{1,100})#(\d+)$/.exec(shown);
-  const [, owner, name, number] = issue ?? [];
-  if (owner === undefined || name === undefined || number === undefined) return undefined;
-  return {
-    label: `${name}#${number}`,
-    href: `https://github.com/${owner}/${name}/issues/${number}`,
-  };
+  const [, , name, number] = issue ?? [];
+  return name === undefined || number === undefined ? undefined : `${name}#${number}`;
 }
 
 /** What a run is named from where edgard may not say what started it. */
@@ -463,26 +459,25 @@ export function noteOf(run: RunNaming): string | undefined {
 }
 
 /**
- * Names a run for a place that shows one name: the card's short key or the GitHub issue, else what started it, or for a retry what started its ticket's first run, and "run", never a piece of its id.
+ * Names a run for a place that shows one name: the card's short key or the issue, else what started it, or for a retry what started its ticket's first run, and "run", never a piece of its id.
  * @param run The run's ticket facts; a run without its source is named "Run".
  * @returns "ENG-412", "web#13", "Cloud Logging run" or "Run".
  */
 export function runNameOf(run: RunNaming): string {
-  const card = issueOf(run.ticketKey ?? run.ticket)?.label ?? run.ticketKey;
+  const card = issueOf(run.ticketKey ?? run.ticket) ?? run.ticketKey;
   if (card !== undefined) return card;
   const source = startedFrom(run);
   return source === '' ? 'Run' : `${source} run`;
 }
 
 /**
- * Names a run's ticket for a list: the card's short key or the GitHub issue, noted "revision 2" or "retry", else what started the run, or for a retry what started its ticket's first run, noted "retry", since a tracker's own id means nothing to a person. It links to the page the tracker stored, else the GitHub issue.
+ * Names a run's ticket for a list: the card's short key or the issue, noted "revision 2" or "retry", else what started the run, or for a retry what started its ticket's first run, noted "retry", since a tracker's own id means nothing to a person. It links to the page the tracker stored.
  * @param run The run's ticket facts.
  * @returns "ENG-412", "web#13" or "Aikido", with its address and note when it has them.
  */
 export function ticketOf(run: TicketFacts): TicketLink {
-  const issue = issueOf(run.ticketKey ?? run.ticket);
-  const href = run.ticketUrl ?? issue?.href;
-  const card = issue?.label ?? run.ticketKey;
+  const href = run.ticketUrl;
+  const card = issueOf(run.ticketKey ?? run.ticket) ?? run.ticketKey;
   const meta = noteOf(run);
   return {
     label: card ?? startedFrom(run),

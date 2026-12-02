@@ -107,7 +107,7 @@ export const Light: Story = {
     const canvas = within(canvasElement);
     await expect(
       canvas.getByText(
-        'Costs are estimates at API list prices. Runs on a Claude or ChatGPT subscription are not billed per token.',
+        'Costs are estimates at API list prices. Runs on a subscription are not billed per token.',
       ),
     ).toBeVisible();
     await expect(canvas.getByRole('meter', { name: /Today/ })).toBeVisible();

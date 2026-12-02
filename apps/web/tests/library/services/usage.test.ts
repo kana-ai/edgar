@@ -153,9 +153,10 @@ describe('usageOf', () => {
     ]);
   });
 
-  test('shortens a GitHub ticket, links it, and names a feed starter by its source', () => {
+  test('shortens a forge ticket, links its stored page, and names a feed starter by its source', () => {
     const issue = detail({
       ticket: 'acme/web#13',
+      ticketUrl: 'https://forge.example/acme/web/issues/13',
       who: 'github:acme/web#13',
       sourceName: 'GitHub',
     });
@@ -170,7 +171,7 @@ describe('usageOf', () => {
       rows: [
         {
           ticket: 'web#13',
-          href: 'https://github.com/acme/web/issues/13',
+          href: 'https://forge.example/acme/web/issues/13',
           startedBy: 'GitHub',
         },
       ],

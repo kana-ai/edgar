@@ -176,7 +176,7 @@ const RunsBody = (props: RunsScreenProps & { fit: Fit }) => {
           )
         }
       >
-        Runs start from a Linear or GitHub ticket, or from the CLI.
+        Runs start from a ticket, or from the CLI.
       </StatePage>
     );
   }
