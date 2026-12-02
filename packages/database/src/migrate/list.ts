@@ -60,6 +60,7 @@ import * as sessionRuntimes from '../../migrations/0058_session_runtimes';
 import * as memoryVectors from '../../migrations/0059_memory_vectors';
 import * as alertAuthors from '../../migrations/0060_alert_authors';
 import * as signalAnswers from '../../migrations/0061_signal_answers';
+import * as orphanRetries from '../../migrations/0062_orphan_retries';
 
 /** Every migration by name, imported statically so a bundled release carries them. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -124,4 +125,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0059_memory_vectors': memoryVectors,
   '0060_alert_authors': alertAuthors,
   '0061_signal_answers': signalAnswers,
+  '0062_orphan_retries': orphanRetries,
 };

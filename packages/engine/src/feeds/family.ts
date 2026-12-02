@@ -54,8 +54,11 @@ export function nextNumber(runs: readonly { readonly trigger_key: string }[]): n
   return Math.max(0, ...used) + 1;
 }
 
+/** A retry whose retried run the retention purge deleted, which leaves its trigger key and clears its link: it stands as a root of its card's family, so what it decided still holds once the run it retried is gone. */
+const orphaned = sql<boolean>`(retry_of IS NULL AND starts_with(trigger_key, 'retry:'))`;
+
 /**
- * Reads a family's runs, newest first: the runs its trigger key or fingerprint names, and every retry of them down the retry chain, since a retry copies the run's card under a trigger key of its own.
+ * Reads a family's runs, newest first: the runs its trigger key or fingerprint names, and every retry of them down the retry chain, since a retry copies the run's card under a trigger key of its own. A retry whose retried run the retention purge deleted is found by its own card or fingerprint, so its decision outlives the run it retried.
  * @param open The transaction.
  * @param family The trigger key, or the mount and fingerprint.
  * @param project The project whose runs count, or undefined on a mount several projects share.
@@ -73,10 +76,19 @@ export async function familyRuns(
         .select('id')
         .where((where) =>
           'key' in family
-            ? where.and([where('ticket', '=', family.ticket), startedBy('trigger_key', family.key)])
-            : where.and([
-                sql<boolean>`input->'item'->>'fingerprint' = ${family.fingerprint}`,
-                sql<boolean>`starts_with(trigger_key, ${`${family.extension}:`})`,
+            ? where.and([
+                where('ticket', '=', family.ticket),
+                where.or([startedBy('trigger_key', family.key), orphaned]),
+              ])
+            : where.or([
+                where.and([
+                  sql<boolean>`input->'item'->>'fingerprint' = ${family.fingerprint}`,
+                  sql<boolean>`starts_with(trigger_key, ${`${family.extension}:`})`,
+                ]),
+                where.and([
+                  sql<boolean>`coalesce(input->'item', input->'input'->'item')->>'fingerprint' = ${family.fingerprint}`,
+                  orphaned,
+                ]),
               ]),
         );
       const roots = project === undefined ? named : named.where('project_id', '=', project);
