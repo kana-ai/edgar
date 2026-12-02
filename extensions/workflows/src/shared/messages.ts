@@ -438,16 +438,12 @@ export const uncheckedQuestion: Asking = {
 };
 
 /**
- * The question a fixer's refusal parks the review loop with.
+ * The comment a card gets when the fixer could not fix what the review found, and the run ends without a pull request.
  * @param reason The fixer's reason.
- * @returns The question, with where to answer, and its brief.
+ * @returns The comment.
  */
-export function refusedQuestion(reason: string): Asking {
-  const opening = "I couldn't fix what the review found.";
-  return {
-    prompt: `${opening} ${sentence(clip(reason, 120))} ${parkChoice} ${answerWhere}`,
-    brief: briefOf(parkChoice, opening),
-  };
+export function fixRefusedText(reason: string): string {
+  return `I stopped without a pull request: I couldn't fix what the review found. ${sentence(clip(reason, 300))}`;
 }
 
 /**

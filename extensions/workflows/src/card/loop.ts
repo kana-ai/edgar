@@ -5,7 +5,7 @@ import { errors } from '../error';
 import {
   blockedQuestion,
   declinedText,
-  refusedQuestion,
+  fixRefusedText,
   stoppedText,
   uncheckedQuestion,
 } from '../shared/messages';
@@ -187,11 +187,11 @@ export async function decided(
 }
 
 /**
- * Reads the fixer's reply: a fixed change goes back to verify, which runs the checks again before the next review; a refusal parks on a person right away with the fixer's reason.
+ * Reads the fixer's reply: a fixed change goes back to verify, which runs the checks again before the next review; a refusal ends the run with the fixer's reason on the card and asks nobody, since stopping is the only answer Edgar would recommend and a person could add no new fact.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply The fixer's reply.
- * @returns A jump to verify with the proved state, a jump to the park, the jump back to the fixer for a reply that does not match, or the failure.
+ * @returns A jump to verify with the proved state, the end of the run, the jump back to the fixer for a reply that does not match, or the failure.
  */
 export async function fixed(
   ports: CardPorts,
@@ -199,7 +199,10 @@ export async function fixed(
   reply: Reply,
 ): Promise<
   Result<
-    Jump<'verify' | 'park' | 'fix', z.infer<typeof Proved> | z.infer<typeof Reviewed>>,
+    Jump<
+      'verify' | 'ended' | 'fix',
+      z.infer<typeof Proved> | z.infer<typeof Reviewed> | z.infer<typeof Halt>
+    >,
     CallFailure
   >
 > {
@@ -210,10 +213,8 @@ export async function fixed(
   if (read.value instanceof Jump) return ok(read.value);
   const { value: said, state } = read.value;
   if ('refusal' in said) {
-    const advice = advised(refusedQuestion(said.refusal), 'stop');
-    const options = optionsOf(ParkOption.options);
-    const parked = await ask(ports, context, state, { waitStep: 'park', options, ...advice });
-    return ok(new Jump('park', parked));
+    const found = problem(errors, 'error_fix_refused', { reason: said.refusal });
+    return ok(await halted(ports, context, state, fixRefusedText(said.refusal), found));
   }
   const { verify: _verify, ...proved } = state;
   return ok(new Jump('verify', proved));
