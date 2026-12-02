@@ -1,4 +1,5 @@
-import type { ProviderError, Result } from '@edgar/core';
+import type { ProviderError } from '../errors/provider';
+import type { Result } from '../result/value';
 
 /** One text's embedding, tagged with the model that made it; vectors of different models never compare. */
 export interface Embedding {
@@ -10,13 +11,4 @@ export interface Embedding {
 export interface Embedder {
   readonly model: string;
   readonly embed: (text: string, signal: AbortSignal) => Promise<Result<Embedding, ProviderError>>;
-}
-
-/**
- * Writes a vector in the text form pgvector reads.
- * @param vector The vector.
- * @returns The vector as text, such as [0.1,0.2].
- */
-export function vectorText(vector: readonly number[]): string {
-  return `[${vector.join(',')}]`;
 }

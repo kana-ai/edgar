@@ -1,4 +1,4 @@
-import type { Problem, Result } from '@edgar/core';
+import type { Embedder, Problem, Result } from '@edgar/core';
 import type { CredentialKind } from '../proxy/credentials';
 import type { BodySchema } from '../proxy/request';
 import type { Usage } from './types';
@@ -106,6 +106,11 @@ export interface ModelProvider {
   readonly limits: ProviderLimits;
   readonly logins?: ProviderLogins;
   readonly judge?: ProviderJudge;
+  /** Builds its text embedder from an API key and what sends a request; none when its models cannot embed. */
+  readonly embedder?: (
+    apiKey: string,
+    send: (url: string, init: RequestInit) => Promise<Response>,
+  ) => Embedder;
 }
 
 /**

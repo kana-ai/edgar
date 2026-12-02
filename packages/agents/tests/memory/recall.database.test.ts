@@ -1,9 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { ok, projectId } from '@edgar/core';
+import { err, ok, projectId, type Embedder } from '@edgar/core';
 import { freshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
-import type { Embedder } from '../../src/memory/embedder';
-import { openAiEmbedder } from '../../src/memory/openai';
 import { recallMemories, recallStatement } from '../../src/memory/recall';
 import { captureMemory, type CaptureInput } from '../../src/memory/slots';
 
@@ -91,11 +89,25 @@ describe('recall', () => {
   });
 
   test('a failed embedding falls back to lexical-only and says so', async () => {
-    const down = openAiEmbedder('sk-test', () =>
-      Promise.resolve(
-        Response.json({ error: { type: 'server_error', code: null } }, { status: 503 }),
-      ),
-    );
+    const down: Embedder = {
+      model: 'fake-model',
+      embed: () =>
+        Promise.resolve(
+          err({
+            code: 'error_embedding_unavailable',
+            kind: 'unavailable',
+            message: 'The embedding provider could not be reached.',
+            fix: 'Try again later.',
+            retry: 'temporary',
+            progress: 'refused',
+            provider: 'fake',
+            operation: 'embed',
+            target: 'fake-model',
+            vendorCode: undefined,
+            cause: undefined,
+          }),
+        ),
+    };
     expect(
       await recallMemories(database, scope, 'tests', { signal, embedder: down }),
     ).toMatchObject({

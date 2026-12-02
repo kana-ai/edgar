@@ -12,7 +12,8 @@ It tells EDGAR's model proxy:
 - how a credential is tested: an API key with a small call, a ChatGPT login by reading it;
 - how an answer reports the tokens it used, so each call is priced;
 - how a limited credential rests: on the one model it was limited on, until the reset durations OpenAI's rate-limit headers name;
-- how a ChatGPT login is read from the auth.json that `codex login` writes, stored without any API key in the file, and renewed with its refresh token five minutes before its access token expires, or after a 401.
+- how a ChatGPT login is read from the auth.json that `codex login` writes, stored without any API key in the file, and renewed with its refresh token five minutes before its access token expires, or after a 401;
+- how a text is embedded for memory search, with the API key.
 
 ```ts
 import { openai } from '@edgar/extension-openai';

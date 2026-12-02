@@ -1,4 +1,5 @@
 import { defineProvider } from '@edgar/runtime';
+import { embedder } from './embedding/embedder';
 import { responsesBody } from './request/body';
 import { host, outgoing, probe } from './request/sign';
 import { foldUsage } from './usage/fold';
@@ -22,4 +23,5 @@ export const openai = defineProvider({
   probe,
   limits,
   logins,
+  embedder,
 });
