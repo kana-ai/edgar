@@ -113,6 +113,8 @@ export {
   type ChatActor,
   type ChatAsk,
   type ChatOption,
+  type LiveQuestion,
+  type LiveQuestions,
 } from './sources/chat';
 export { fence, untrusted, type Fenced, type UntrustedText } from './sources/fence';
 export {

@@ -1,5 +1,15 @@
 import { describe, expect, test } from 'bun:test';
-import { ok, Secret, type ExtensionState, type Logger } from '@edgar/core';
+import {
+  err,
+  ok,
+  problem,
+  Secret,
+  type ExtensionState,
+  type LiveQuestion,
+  type LiveQuestions,
+  type Logger,
+} from '@edgar/core';
+import { errors } from '../../src/error';
 import { remind } from '../../src/channel/remind';
 import { accounts, type Accounts } from '../../src/notifier/people';
 import { answer, fixture, replay } from '../fixtures/replay';
@@ -8,16 +18,27 @@ import { memoryState } from '../fixtures/state';
 const hour = 3_600_000;
 const silent: Logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
 const thread = 'C0QUESTION1:1795701157.992089';
-const posted = answer(200, { ok: true, channel: 'C0QUESTION1', ts: '1795709999.000001' });
+/**
+ * Builds Slack's answer to a post.
+ * @returns The answer.
+ */
+const post = () => answer(200, { ok: true, channel: 'C0QUESTION1', ts: '1795709999.000001' });
+const posted = post();
 
 /**
  * Runs one reminder pass over the given asks.
  * @param asks The open asks.
  * @param answers The fetcher's answers.
  * @param now The time of the pass.
+ * @param live What the host says of the questions, if it can tell.
  * @returns What was sent and what the state holds after.
  */
-async function pass(asks: readonly object[], answers: readonly (Response | Error)[], now: number) {
+async function pass(
+  asks: readonly object[],
+  answers: readonly (Response | Error)[],
+  now: number,
+  live?: LiveQuestions,
+) {
   const fake = replay(answers);
   const memory = memoryState();
   memory.entries.set('asks', { value: asks, version: 1 });
@@ -28,7 +49,51 @@ async function pass(asks: readonly object[], answers: readonly (Response | Error
     state: memory.state,
     log: silent,
   };
-  await remind(context, accounts(context), now, new AbortController().signal);
+  await remind(context, accounts(context), now, new AbortController().signal, live);
+  const entry = memory.entries.get('asks');
+  return { sent: fake.sent, asks: entry?.value, version: entry?.version };
+}
+
+/**
+ * Builds a host that knows how some questions stand.
+ * @param known The questions that can still take an answer.
+ * @returns The lookup and the ids each call asked about.
+ */
+function host(known: Readonly<Record<string, LiveQuestion>>) {
+  const calls: (readonly string[])[] = [];
+  const live: LiveQuestions = async (ids) => {
+    calls.push(ids);
+    return ok(new Map(Object.entries(known)));
+  };
+  return { live, calls };
+}
+
+/**
+ * Runs one pass over a state that changes while the host is asked.
+ * @param before The asks the pass reads.
+ * @param after The asks the state holds once the host answered.
+ * @param known The questions that can still take an answer.
+ * @returns What was sent and the asks after.
+ */
+async function racing(
+  before: readonly object[],
+  after: readonly object[],
+  known: Readonly<Record<string, LiveQuestion>>,
+) {
+  const fake = replay([post()]);
+  const memory = memoryState();
+  memory.entries.set('asks', { value: before, version: 1 });
+  const context = {
+    options: { reminderHours: 8 },
+    environment: { SLACK_BOT_TOKEN: new Secret('xoxb-1') },
+    fetch: fake.fetch,
+    state: memory.state,
+    log: silent,
+  };
+  await remind(context, accounts(context), 8 * hour, new AbortController().signal, async () => {
+    memory.entries.set('asks', { value: after, version: 2 });
+    return ok(new Map(Object.entries(known)));
+  });
   return { sent: fake.sent, asks: memory.entries.get('asks')?.value };
 }
 
@@ -130,5 +195,83 @@ describe('remind', () => {
     const failed = await pass([ask], [new TypeError('down')], 9 * hour);
     expect(failed.sent[0]?.body).toMatchObject({ text: 'Still waiting on a decision here.' });
     expect(failed.asks).toEqual([{ ...ask, at: 9 * hour }]);
+  });
+
+  const question = { thread, kind: 'question', id: 'q-1', people: [], at: 0 };
+  const waits = { current: 'q-1', waits: true };
+
+  test('drops a closed question without a post, due or not, and keeps the one its run waits on', async () => {
+    const other = { ...question, id: 'q-2' };
+    const early = await pass([question, other], [], hour, host({ 'q-1': waits }).live);
+    expect([early.sent, early.asks]).toEqual([[], [question]]);
+    const late = await pass([question, other], [post()], 8 * hour, host({ 'q-1': waits }).live);
+    expect(late.sent).toHaveLength(1);
+    expect(late.asks).toEqual([{ ...question, at: 8 * hour }]);
+  });
+
+  test('reminds a live question each window, and writes nothing when nothing is due or closed', async () => {
+    const { live, calls } = host({ 'q-1': waits });
+    const first = await pass([question], [post()], 8 * hour, live);
+    const next = [{ ...question, at: 8 * hour }];
+    expect(first.asks).toEqual(next);
+    const quiet = await pass(next, [], 15 * hour, live);
+    expect([quiet.sent.length, quiet.version]).toEqual([0, 1]);
+    expect((await pass(next, [post()], 16 * hour, live)).sent).toHaveLength(1);
+    expect(calls).toEqual([['q-1'], ['q-1'], ['q-1']]);
+  });
+
+  test('keeps a question whose run is not waiting on a person now, reminds nobody, and reminds once it waits again', async () => {
+    const paused = host({ 'q-1': { current: 'q-1', waits: false } });
+    const held = await pass([question], [], 9 * hour, paused.live);
+    expect([held.sent, held.asks, held.version]).toEqual([[], [question], 1]);
+    const again = await pass([question], [post()], 9 * hour, host({ 'q-1': waits }).live);
+    expect(again.sent).toHaveLength(1);
+  });
+
+  test('reminds one ask of a question asked again: the current one, else the last kept', async () => {
+    const current = { current: 'q-2', waits: true };
+    const newer = { ...question, id: 'q-2' };
+    const both = host({ 'q-1': current, 'q-2': current });
+    const once = await pass([newer, question], [post()], 8 * hour, both.live);
+    expect(once.sent.map((request) => request.body)).toMatchObject([
+      { metadata: { event_payload: { op: 'remind:q-2:0' } } },
+    ]);
+    expect(once.asks).toEqual([{ ...newer, at: 8 * hour }, question]);
+    const third = { current: 'q-3', waits: true };
+    const lost = host({ 'q-1': third, 'q-2': third });
+    const last = await pass([question, newer], [post()], 8 * hour, lost.live);
+    expect(last.sent.map((request) => request.body)).toMatchObject([
+      { metadata: { event_payload: { op: 'remind:q-2:0' } } },
+    ]);
+  });
+
+  test('posts and drops nothing while the host cannot tell, and goes on at the next pass', async () => {
+    const cannot: LiveQuestions = async () =>
+      err(problem(errors, 'error_slack_unavailable', { operation: 'questions' }));
+    const failed = await pass([question], [], 9 * hour, cannot);
+    expect([failed.sent, failed.asks, failed.version]).toEqual([[], [question], 1]);
+    expect(
+      (await pass([question], [post()], 9 * hour, host({ 'q-1': waits }).live)).sent,
+    ).toHaveLength(1);
+  });
+
+  test('keeps an ask that arrived while the host was asked, and drops the closed one', async () => {
+    const fresh = { ...question, id: 'q-9', at: 8 * hour };
+    const raced = await racing([question], [question, fresh], {});
+    expect([raced.sent, raced.asks]).toEqual([[], [fresh]]);
+  });
+
+  test('posts nothing for a question another listener reminded while the host was asked', async () => {
+    const claimed = { ...question, at: 8 * hour };
+    const raced = await racing([question], [claimed], { 'q-1': waits });
+    expect([raced.sent, raced.asks]).toEqual([[], [claimed]]);
+  });
+
+  test('leaves approvals as they were and never asks the host about them', async () => {
+    const approval = { thread, kind: 'approval', id: 'deploy-7:3', people: [], at: 0 };
+    const { live, calls } = host({});
+    const done = await pass([approval], [post()], 8 * hour, live);
+    expect([done.sent.length, done.asks]).toEqual([1, [{ ...approval, at: 8 * hour }]]);
+    expect(calls).toEqual([]);
   });
 });

@@ -8,6 +8,7 @@ import {
   type ChannelOutcome,
   type ChatActor,
   type Connector,
+  type LiveQuestions,
   type ProviderError,
   type Result,
   type Secret,
@@ -218,6 +219,7 @@ async function stayConnected(
  * @param people The mount's accounts.
  * @param clock The clock.
  * @param signal Stops it.
+ * @param live The host's lookup of how questions stand, if it has one.
  * @returns Nothing.
  */
 async function keepReminding(
@@ -225,10 +227,11 @@ async function keepReminding(
   people: Accounts,
   clock: Clock,
   signal: AbortSignal,
+  live: LiveQuestions | undefined,
 ): Promise<void> {
   while (!signal.aborted) {
     const checked = await fromPromise(
-      () => remind(context, people, clock.now(), signal),
+      () => remind(context, people, clock.now(), signal, live),
       () => problem(errors, 'error_slack_reminders_unchecked'),
     );
     if (!checked.ok) context.log.error('slack reminders not checked', { code: checked.error.code });
@@ -249,7 +252,7 @@ export function slackChannel(context: ChannelContext, clock: Clock = systemClock
   const fresh = firstSight();
   return {
     service: 'Slack',
-    listen: async (handler, signal, connected = () => undefined) => {
+    listen: async (handler, signal, connected = () => undefined, live) => {
       const token = context.environment.SLACK_APP_TOKEN;
       const operation = 'apps.connections.open';
       if (token === undefined) {
@@ -267,7 +270,7 @@ export function slackChannel(context: ChannelContext, clock: Clock = systemClock
           return context.log.info('slack envelope repeated', { type: envelope.type });
         chain = chain.then(() => handle(listening, envelope, stop));
       };
-      const reminding = keepReminding(context, people, clock, stop);
+      const reminding = keepReminding(context, people, clock, stop, live);
       const result = await stayConnected(context, token, deliver, clock, stop, connected);
       inner.abort();
       await Promise.all([chain, reminding]);

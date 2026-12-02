@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  ok,
   err,
   fromPromise,
   problem,
@@ -284,6 +285,28 @@ describe('slackChannel.listen', () => {
     expect(logger.lines).toContain(
       'error slack reminders not checked error_slack_reminders_unchecked',
     );
+  });
+
+  test('drops the questions the host says are closed while it listens, and logs how many', async () => {
+    const stopper = new AbortController();
+    const { clock } = fakeClock(stopper);
+    const answers = [await fixture('identity'), await fixture('connection')];
+    const { channel, memory, sockets, logger } = build(answers, { clock });
+    const closed = { thread, kind: 'question', id: 'q-1', people: [], at: clock.now() };
+    const open = { ...closed, id: 'q-2' };
+    memory.entries.set('asks', { value: [closed, open], version: 1 });
+    const standing = new Map([['q-2', { current: 'q-2', waits: true }]]);
+    const listening = channel.listen(
+      async () => 'accepted',
+      stopper.signal,
+      undefined,
+      async () => ok(standing),
+    );
+    await opened(sockets);
+    stopper.abort();
+    await listening;
+    expect(memory.entries.get('asks')?.value).toEqual([open]);
+    expect(logger.lines.filter((line) => line.includes('closed asks dropped'))).toHaveLength(1);
   });
 
   test('refuses to listen without an app token, sending nothing', async () => {
