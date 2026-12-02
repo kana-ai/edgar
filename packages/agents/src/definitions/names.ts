@@ -31,8 +31,10 @@ export const ToolName = z.enum(toolNames);
 /** One tool name. */
 export type ToolName = z.infer<typeof ToolName>;
 
-/** The runtimes an agent can run on; each is also the name of the extension that provides it. */
-export const runtimeNames = ['claude-code', 'claude-sdk', 'codex', 'edgar'] as const;
+/** Parses the name of the runtime an agent runs on, which a mounted extension provides, or `edgar`, the built-in one. */
+export const runtimeName = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]{1,39}$/, 'use a runtime name, such as claude-code');
 
 /** How hard an agent's model may reason, lowest first; each runtime passes it to its vendor's own setting. */
 export const effortLevels = ['low', 'medium', 'high', 'xhigh', 'max'] as const;

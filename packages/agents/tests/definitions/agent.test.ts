@@ -37,6 +37,17 @@ describe('parseAgent', () => {
     expect(parsed.ok ? parsed.value.definitionSha256 : '').toMatch(/^[0-9a-f]{64}$/);
   });
 
+  test('takes any runtime name, and refuses one that is not a name', () => {
+    const runtimes = ['acme-agent', 'Claude Code', '', 'x'].map((runtime) => {
+      const lines = frontmatter.map((line) =>
+        line.startsWith('runtime:') ? `runtime: "${runtime}"` : line,
+      );
+      const parsed = parseAgent('a', 'assistant', agentText(lines));
+      return parsed.ok ? parsed.value.frontmatter.runtime : 'refused';
+    });
+    expect(runtimes).toEqual(['acme-agent', 'refused', 'refused', 'refused']);
+  });
+
   test('keeps an effort the agent sets, and leaves it unset otherwise', () => {
     const efforts = [[], ['effort: max']].map((lines) => {
       const parsed = parseAgent('a', 'assistant', agentText([...frontmatter, ...lines]));
