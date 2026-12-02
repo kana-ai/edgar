@@ -93,7 +93,7 @@ function harness(answer: Result<void, string> = ok(undefined)) {
 describe('takeAsk', () => {
   test("starts a colleague's ask as a chat answer keyed by its message, carrying the card it files as work", async () => {
     const { dependencies, started, said } = harness();
-    const ask = message('<@U0BOT00001> In the playground, add the uptime to the health check.');
+    const ask = message('In the playground, add the uptime to the health check.');
     expect(await takeAsk(dependencies, ask)).toBe('accepted');
     expect(await takeAsk(dependencies, ask)).toBe('accepted');
     const [first, again] = started;
@@ -119,7 +119,7 @@ describe('takeAsk', () => {
 
   test('cuts a long ask once, so its card and its answer carry the same words within their limits', async () => {
     const { dependencies, started } = harness();
-    await takeAsk(dependencies, message(`<@U0BOT00001> ${'a'.repeat(12_000)}`));
+    await takeAsk(dependencies, message('a'.repeat(12_000)));
     const ask = started[0]?.ask;
     expect(ask?.text).toHaveLength(4000);
     expect(ask?.channel.card.body).toBe(`${ask?.text ?? ''}\n\nAsked in chat by ana@example.com.`);
@@ -163,7 +163,7 @@ describe('takeAsk', () => {
   test('leaves a reply under its own post alone, and asks what to do for a bare mention', async () => {
     const { dependencies, started, said } = harness();
     expect(await takeAsk(dependencies, message('thanks', {}, false))).toBe('refused');
-    expect(await takeAsk(dependencies, message('<@U0BOT00001>  '))).toBe('refused');
+    expect(await takeAsk(dependencies, message('  '))).toBe('refused');
     expect(started).toEqual([]);
     expect(said).toEqual([`${thread} ${askLines.empty}`]);
   });
@@ -332,8 +332,8 @@ describe('deliverAsk', () => {
 
 describe('titleOf', () => {
   test('drops the mentions, joins the lines and cuts a long ask to 80 characters', () => {
-    expect(titleOf('<@U0BOT00001>\nfix   the\nlogin')).toBe('fix the login');
-    const long = titleOf(`<@U0BOT00001> ${'word '.repeat(40)}`);
+    expect(titleOf('\nfix   the\nlogin')).toBe('fix the login');
+    const long = titleOf(`${'word '.repeat(40)}`);
     expect(long).toHaveLength(80);
     expect(long.endsWith('…')).toBe(true);
   });

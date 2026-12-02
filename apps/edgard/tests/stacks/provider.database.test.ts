@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { ProjectFile, type Project } from '@edgar/configuration';
-import { ok, runId, type RunId, type SlotEnvironment } from '@edgar/core';
+import { ok, runId, type EvidenceRequest, type RunId, type SlotEnvironment } from '@edgar/core';
 import { freshDatabase } from '@edgar/database/harness';
 import type { HostFacts } from '@edgar/runtime';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -8,9 +8,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checksOf, type ChecksContext } from '../../src/cards/checks';
 import { releaseBefore, runEnvironments } from '../../src/cards/environments';
+import type { Logger } from '../../src/process/logger';
 import { stackHelper } from '@edgar/runtime';
 import { heldLease } from '../../src/stacks/leases';
 import { stackEnvironments, type HostRoom, type Stacks } from '../../src/stacks/provider';
+import { screenshotMount } from '../../src/stacks/screenshots';
 import { seedProject, seedRun } from '../handlers/seed';
 
 const fresh = await freshDatabase();
@@ -24,6 +26,32 @@ afterAll(async () => {
 const projectId = await seedProject(fresh.database, 'web');
 const signal = new AbortController().signal;
 const quiet = { log: () => undefined };
+
+/** One line a logger was given. */
+interface Line {
+  readonly level: string;
+  readonly message: string;
+  readonly fields: Readonly<Record<string, unknown>> | undefined;
+}
+
+/** A logger that keeps each line it is given. */
+interface Listening extends Logger {
+  readonly lines: Line[];
+}
+
+/**
+ * Builds a logger that keeps each line it is given.
+ * @returns The logger.
+ */
+function listening(): Listening {
+  const lines: Line[] = [];
+  return {
+    lines,
+    log: (level, message, fields) => {
+      lines.push({ level, message, fields });
+    },
+  };
+}
 const plenty: HostRoom = { diskBytes: 500 * 1024 ** 3, memoryBytes: 64 * 1024 ** 3 };
 const everything: HostFacts = {
   systemd: 999,
@@ -102,16 +130,22 @@ function hostOf(answers: Readonly<Partial<Record<string, readonly number[]>>> = 
  * @param projects The projects.
  * @param host The fake host.
  * @param room The host's free room.
+ * @param logger Where the stacks log.
  * @returns The stacks.
  */
-function stacksOf(projects: readonly Project[], host: Host, room: HostRoom = plenty): Stacks {
+function stacksOf(
+  projects: readonly Project[],
+  host: Host,
+  room: HostRoom = plenty,
+  logger: Logger = quiet,
+): Stacks {
   const built = stackEnvironments(projects, {
     database: fresh.database,
     effects: host.effects,
     room: async () => room,
     pauseMilliseconds: 10,
     callMilliseconds: 60_000,
-    logger: quiet,
+    logger,
   });
   if (!built.ok) throw new Error('the stacks must build');
   return built.value;
@@ -310,6 +344,60 @@ describe('a stack that cannot be given', () => {
       logger: quiet,
     });
     expect(built).toMatchObject({ ok: false, error: [{ code: 'error_stack_ports_clash' }] });
+  });
+
+  test('logs why the helper could not take a stack down', async () => {
+    const run = await newRun();
+    const logger = listening();
+    const stacks = stacksOf([webLike('stuck')], hostOf({ down: [1] }), plenty, logger);
+    const request = { project: 'stuck', runId: run, checkout: `/srv/slots/${run}`, signal };
+    expect(await providerOf(stacks, 'stuck').acquire(request)).toMatchObject({ ok: true });
+    await stacks.release(run);
+    expect(logger.lines).toContainEqual({
+      level: 'warn',
+      message: 'stack release failed',
+      fields: {
+        run,
+        code: 'error_stack_helper_failed',
+        reason: expect.stringContaining('down said no'),
+      },
+    });
+  });
+
+  test('logs why the screenshots of a stack could not be taken, and still answers the failure', async () => {
+    const run = await newRun();
+    const logger = listening();
+    const shooting = stacked('shots', {
+      environment: { APP_PORT: '{port:3000}' },
+      screenshots: [{ name: 'home', port_variable: 'APP_PORT', path: '/' }],
+    });
+    const stacks = stacksOf([shooting], hostOf({ health: [0, 75] }), plenty, logger);
+    const request = { project: 'shots', runId: run, checkout: `/srv/slots/${run}`, signal };
+    expect(await providerOf(stacks, 'shots').acquire(request)).toMatchObject({ ok: true });
+    const provider = stacks.evidence.get(screenshotMount);
+    if (provider === undefined) throw new Error('the stacks must take screenshots');
+    const asked: EvidenceRequest = {
+      runId: run,
+      repository: 'acme/shots',
+      checkout: `/srv/slots/${run}`,
+      changedPaths: [],
+      variables: {},
+      signal,
+    };
+    expect(await provider.collect(asked)).toMatchObject({
+      ok: false,
+      error: { code: 'error_stack_helper_failed' },
+    });
+    expect(logger.lines).toContainEqual({
+      level: 'warn',
+      message: 'stack screenshot failed',
+      fields: {
+        run,
+        code: 'error_stack_helper_failed',
+        reason: expect.stringContaining('health said no'),
+      },
+    });
+    await stacks.release(run);
   });
 
   test('answers the slot environment failure through the run environments, so the verify fails with it', async () => {

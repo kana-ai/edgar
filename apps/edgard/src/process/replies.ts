@@ -112,7 +112,7 @@ export function replyHandler(
       case 'answer': {
         const done = await answered(dependencies, event, signal);
         if (done.ok) return 'accepted';
-        dependencies.logger.log('info', 'slack answer refused', { reason: done.error });
+        dependencies.logger.log('info', 'chat answer refused', { reason: done.error });
         return 'refused';
       }
       case 'message':
@@ -219,7 +219,7 @@ export async function hearReplies(
     if (!state.stopped) return;
     state.stopped = false;
     state.code = undefined;
-    logger.log('info', 'slack replies on', {});
+    logger.log('info', 'chat replies on', {});
     told = care.well();
   };
   while (!signal.aborted) {
@@ -235,7 +235,7 @@ export async function hearReplies(
     const wait = Math.min(restartCapMilliseconds, restartMilliseconds * 2 ** (stops - 1));
     state.stopped = true;
     state.code = code;
-    logger.log('error', 'slack replies stopped', {
+    logger.log('error', 'chat replies stopped', {
       ...(code === undefined ? {} : { code }),
       retrySeconds: wait / 1000,
     });

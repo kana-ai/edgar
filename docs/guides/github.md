@@ -233,7 +233,7 @@ A literal `\n` in `GITHUB_APP_PRIVATE_KEY` counts as a line break, so the key fi
 
 As an App, EDGAR signs a short JWT with the key and trades it for an installation token. It keeps that token, and fetches a new one when under five minutes are left. When GitHub refuses a kept token, EDGAR fetches a new one and sends the call once more. EDGAR's own account is then the App's bot user. The key and the tokens never reach an agent session.
 
-`edgard` also gives the token, or an installation token of the App, to Git through its credential helper only, for private mirrors on `github.com`. Git gets a token that is valid at each fetch. It is never written in a remote URL or a file.
+The forge also gives Git its sign-in for private mirrors on `github.com`: the mount's token, or an installation token of its App, under the names the mount gives its variables. When several forges are mounted, Git uses the first one that offers a sign-in. Git asks for the token at each fetch, so it is always valid, and only through its credential helper. It is never written in a remote URL or a file. Without a GitHub mount, Git fetches public repositories only.
 
 A mount can rename each variable with its second argument, as in [Extensions](../concepts/extensions.md#mounting).
 

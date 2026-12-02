@@ -46,6 +46,7 @@ export type ChannelEvent =
     }
   | {
       readonly kind: 'message';
+      /** What the person wrote, without the chat's own markup for a mention of a user. */
       readonly text: UntrustedText;
       readonly actor: ChatActor;
       readonly thread: string;

@@ -29,6 +29,7 @@ interface World {
   signals: AbortSignal[];
   lease: { readonly project: string; readonly slot: number } | undefined;
   readable: boolean;
+  readonly logged: string[];
 }
 
 function worldOf(): { readonly world: World; readonly context: ScreenshotContext } {
@@ -40,6 +41,7 @@ function worldOf(): { readonly world: World; readonly context: ScreenshotContext
     signals: [],
     lease: { project: 'web', slot: 2 },
     readable: true,
+    logged: [],
   };
   const context: ScreenshotContext = {
     callMilliseconds: 60_000,
@@ -56,6 +58,11 @@ function worldOf(): { readonly world: World; readonly context: ScreenshotContext
     read: async (path) => {
       world.reads.push(path);
       return world.readable ? ok(png) : err('EACCES: permission denied');
+    },
+    logger: {
+      log: (level, message, fields) => {
+        world.logged.push(`${level} ${message} ${JSON.stringify(fields)}`);
+      },
     },
   };
   return { world, context };
@@ -112,6 +119,15 @@ describe('screenshotEvidence', () => {
         files: [{ name: 'settings-dark.png', contents: png }],
       }),
     );
+    expect(world.logged).toEqual([
+      `warn stack screenshot failed ${JSON.stringify({
+        run,
+        shot: 'home',
+        code: 'error_stack_helper_failed',
+        reason:
+          'The stack helper failed to capture slot 2 of project web (exit 64): edgar-stack-run: no page',
+      })}`,
+    ]);
   });
 
   test("stops the helper's calls when the step that asked for them is stopped", async () => {
@@ -183,6 +199,14 @@ describe('screenshotEvidence', () => {
     world.exits = { health: 75 };
     expect(await codeOf(context)).toBe('error_stack_helper_failed');
     expect(world.calls).toEqual([`health web 2 ${run}`]);
+    expect(world.logged).toEqual([
+      `warn stack screenshot failed ${JSON.stringify({
+        run,
+        code: 'error_stack_helper_failed',
+        reason:
+          'The stack helper failed to health slot 2 of project web (exit 75): edgar-stack-run: no page',
+      })}`,
+    ]);
   });
 
   test('names a capture the helper refused, and an image it cannot read', async () => {
@@ -190,6 +214,10 @@ describe('screenshotEvidence', () => {
     refused.world.exits = { capture: 64 };
     expect(await codeOf(refused.context)).toBe('error_stack_helper_failed');
     expect(refused.world.reads).toEqual([]);
+    expect(refused.world.logged.map((line) => /"shot":"([a-z-]+)"/.exec(line)?.[1])).toEqual([
+      'home',
+      'settings-dark',
+    ]);
     const unreadable = worldOf();
     unreadable.world.readable = false;
     expect(await codeOf(unreadable.context)).toBe('error_stack_capture_unreadable');

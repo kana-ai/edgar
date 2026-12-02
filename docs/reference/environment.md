@@ -108,7 +108,7 @@ On a ChatGPT login, the proxy sends the Codex request to the ChatGPT backend (`c
 
 On a subscription token, the proxy adds the `oauth-2025-04-20` beta flag and puts Claude Code's system line first in the request when the runtime did not send it, as the Messages API asks of a subscription. Claude Code and the Agent SDK already send it.
 
-`edgard` also reads `GITHUB_TOKEN`, or the three `GITHUB_APP_` variables, to give Git its credentials for private mirrors on `github.com`. Git gets the token, or an installation token of the App that is valid at that moment, only through its credential helper, at each fetch.
+Git signs in for private mirrors with the sign-in of the first mounted forge that offers one, such as a GitHub mount's token or App (see [GitHub](../guides/github.md)). It reads no variable of its own. Git asks the forge for a token at each fetch, only through its credential helper.
 
 ## Extensions
 

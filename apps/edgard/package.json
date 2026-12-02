@@ -25,7 +25,6 @@
     "@edgar/database": "workspace:*",
     "@edgar/doctor": "workspace:*",
     "@edgar/engine": "workspace:*",
-    "@edgar/extension-github": "workspace:*",
     "@edgar/extension-workflows": "workspace:*",
     "@edgar/extensions": "workspace:*",
     "@edgar/runtime": "workspace:*",
