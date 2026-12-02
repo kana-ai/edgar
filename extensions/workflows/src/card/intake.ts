@@ -1,4 +1,12 @@
-import { answerWhere, ok, operationId, problem, type CallFailure, type Result } from '@edgar/core';
+import {
+  answerWhere,
+  ok,
+  operationId,
+  problem,
+  type CallFailure,
+  type Result,
+  type UpstreamId,
+} from '@edgar/core';
 import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
@@ -114,7 +122,32 @@ async function asking(
 }
 
 /**
- * Saves the plan and freezes the input and non-secret configuration; an outside author's card gets the plan as a read-only answer and the run ends declined there, a planner that asks a person waits for their decision, a planner that declines tells the card why and ends the run, and a reply that does not match goes back to the planner once.
+ * Answers an outside author's card read-only and ends the run there, so nothing on such a card starts work or asks a person.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the answer joins.
+ * @param target The card the answer goes on.
+ * @param answer What the card is told: the plan's summary, or the planner's question.
+ * @returns The jump that ends the run.
+ */
+async function answeredReadOnly(
+  ports: CardPorts,
+  context: LocalContext,
+  target: UpstreamId,
+  answer: string,
+): Promise<Jump<'ended', z.infer<typeof Halt>>> {
+  const write = {
+    operationId: operationId(context.runId, 1),
+    target,
+    slot: commentSlot('answer', context.runId),
+    desired: answer,
+    queuedAt: ports.now(),
+  } as const;
+  await ports.owe(context, write);
+  return new Jump('ended', { halt: problem(errors, 'error_flow_read_only') });
+}
+
+/**
+ * Saves the plan and freezes the input and non-secret configuration; an outside author's card gets the plan, or the planner's question, as a read-only answer and the run ends declined there, before any person is asked; a planner that asks a person waits for their decision, a planner that declines tells the card why and ends the run, and a reply that does not match goes back to the planner once.
  * @param ports The ports.
  * @param context The step's context, whose transaction the answer joins.
  * @param reply The planner's reply.
@@ -143,21 +176,15 @@ export async function planned(
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: plan, state } = read.value;
-  if ('ask' in plan) return ok(await asking(ports, context, state, plan));
-  if ('decline' in plan) return ok(await declined(ports, context, state, plan.decline));
-  const frozen = freeze(state.input, state.project.configuration);
-  if (state.input.trust !== 'team') {
-    const operation = operationId(context.runId, 1);
-    const write = {
-      operationId: operation,
-      target: state.input.item.upstreamId,
-      slot: commentSlot('answer', context.runId),
-      desired: plan.summary,
-      queuedAt: ports.now(),
-    } as const;
-    await ports.owe(context, write);
-    return ok(new Jump('ended', { halt: problem(errors, 'error_flow_read_only') }));
+  const outside = state.input.trust !== 'team';
+  const target = state.input.item.upstreamId;
+  if ('ask' in plan) {
+    if (outside) return ok(await answeredReadOnly(ports, context, target, plain(plan.ask)));
+    return ok(await asking(ports, context, state, plan));
   }
+  if ('decline' in plan) return ok(await declined(ports, context, state, plan.decline));
+  if (outside) return ok(await answeredReadOnly(ports, context, target, plan.summary));
+  const frozen = freeze(state.input, state.project.configuration);
   const planned = { ...state, plan, frozen };
   const started = await startParts(ports, context, planned);
   return started.ok ? ok(planned) : started;

@@ -121,6 +121,23 @@ describe('the planner asks a person', () => {
     ).toEqual(['Nothing to change, as a person decided. The alert is dismissed as not reachable.']);
   });
 
+  test("an outside author's card never reaches a person's question: the planner's question is its read-only answer and the run ends there", async () => {
+    const state = asking('');
+    const driven = await drive(flow(state), state, { ...team, trust: 'outside' });
+    expect(driven.failure).toBeUndefined();
+    expect(driven.waiting).toBeUndefined();
+    expect(driven.cancelled?.code).toBe('error_flow_read_only');
+    expect(state.asked).toEqual([]);
+    expect(state.notified).toEqual([]);
+    expect(state.owed.map((write) => [write.slot, write.desired])).toEqual([
+      ['reaction:seen', 'eyes'],
+      [
+        `comment:answer:${run}`,
+        'The fixed tar is a rewrite that the build tools cannot use yet. Which should I do? I recommend waiting for a fixed tar 7.',
+      ],
+    ]);
+  });
+
   test('with a feed that takes no comments, the question is still recorded for the run page and the chat notice', async () => {
     const state = asking('');
     const driven = await drive(flow(state, { owe: async () => undefined }), state, team);
