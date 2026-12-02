@@ -11,6 +11,7 @@ import { googleCloudLogging } from '@edgar/extension-google-cloud-logging';
 import { googleCloudSecretManager } from '@edgar/extension-google-cloud-secret-manager';
 import { googleIap } from '@edgar/extension-google-iap';
 import { linear } from '@edgar/extension-linear';
+import { screenshots } from '@edgar/extension-screenshots';
 import { slack } from '@edgar/extension-slack';
 import { uptimerobot } from '@edgar/extension-uptimerobot';
 import { vanta } from '@edgar/extension-vanta';
@@ -39,6 +40,7 @@ export const builtInNames = [
   'google-cloud-logging',
   'google-cloud-secret-manager',
   'docker',
+  'screenshots',
 ] as const;
 
 /** A name from `builtInNames`. */
@@ -120,5 +122,10 @@ export const builtInExtensions = {
     importFrom: '@edgar/extension-docker',
     exportName: 'docker',
     definition: docker.definition,
+  },
+  screenshots: {
+    importFrom: '@edgar/extension-screenshots',
+    exportName: 'screenshots',
+    definition: screenshots.definition,
   },
 } as const satisfies Record<BuiltInName, BuiltInExtension>;

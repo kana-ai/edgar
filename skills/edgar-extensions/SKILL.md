@@ -109,7 +109,7 @@ Every port method takes an `AbortSignal` and returns a `Result` whose error is a
 
 **releases** (`sources/releases.ts`): `running(target, signal)` answers what a service runs in one environment: `placed` with each fleet's `commit` and `deployedAt`, `empty` when the provider knows the service but nothing runs there, or `absent` when it does not know it. A provider that cannot tell returns a failure, never `empty`, so EDGAR never takes "cannot tell" for "not deployed".
 
-**evidence** (`sources/evidence.ts`): `collect(request)` shows what a change does before a person reviews it, such as screenshots, as a section of the pull request body. A failure, a throw or a provider out of its share of the 20 minutes leaves a note in the body and never stops the pull request. Stop the work when `request.signal` fires. An extension cannot start processes itself: `request.sandbox.run(program, signal)` (`sources/sandbox.ts`) runs its program on a clean copy of the base commit or of the change, with the registries or no network, and gives back the plain files it left in `EDGAR_OUTPUT`. The project's code runs beside it there, so check what those files hold.
+**evidence** (`sources/evidence.ts`): `collect(request)` shows what a change does before a person reviews it, such as screenshots, as a section of the pull request body. A failure, a throw or a provider out of its share of the 20 minutes leaves a note in the body and never stops the pull request. Stop the work when `request.signal` fires. An extension cannot start processes itself: `request.sandbox.run(program, signal)` (`sources/sandbox.ts`) runs its program on a clean copy of the base commit or of the change, with the registries or no network, and gives back the plain files it left in `EDGAR_OUTPUT`. The project's code runs beside it there, so check what those files hold. `extensions/screenshots` is the one to copy: its program is in `src/program`, run by Node as it is written, and a macro in `src/source` carries it into a compiled EDGAR. Ship a `package.json` with it, since the project's own would decide what its files are.
 
 **slotEnvironment** (`sources/environment.ts`): `acquire({ project, runId, checkout, signal })` gives one run a running environment, such as a dev stack, and answers its `variables` (upper snake names, one-line values) and a `release()` that gives it back. EDGAR calls it once the run's checkout is set up, and again for the same run after a restart, so hand back the run's lease when you hold one; `release` may be called once per lease and must be safe to repeat. An extension cannot start processes itself; the variables must point at services on loopback.
 
@@ -195,7 +195,7 @@ A paged read:
 
 - [ ] The definition declares only the slots it fills, a strict options schema with a default, and every token through `secret`.
 - [ ] Every host is declared, exact or one label under `*.`, and nothing reaches the network but `context.fetch` and `context.connect`.
-- [ ] No `process.env`, child process, `eval` or computed `import()`.
+- [ ] No `process.env`, child process, `eval` or computed `import()`, outside a program for the sandbox.
 - [ ] Each port method honours its signal, returns a `ProviderError`, and follows its contract above.
 - [ ] Outside text is `untrusted()` from the moment it is read.
 - [ ] One mapping table with an `unexpected` fallback; only listed rows are `temporary`; a write that may have landed is not retried.
