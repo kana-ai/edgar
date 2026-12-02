@@ -353,14 +353,18 @@ function linked(
 }
 
 /**
- * The sections the providers gave, which the body shows at the top: each with what must never reach a pull request dropped, mentions put in code spans and each file reference linked, its lines, links and images kept.
+ * What the providers gave, which the body shows at the top: one line with its code for each that gave none, and the sections of the others, each with what must never reach a pull request dropped, mentions put in code spans and each file reference linked, its lines, links and images kept.
  * @param evidence What the providers gave.
  * @param publicAddress The address kept images are linked under, or null.
- * @returns The sections' lines, each followed by a blank line, or none when no provider gave one.
+ * @returns The lines, each section and note followed by a blank line, or none when no provider gave one.
  */
 function evidenceLines(evidence: BodyInput['evidence'], publicAddress: string | null): string[] {
   return evidence.flatMap((entry) => {
-    if (!('section' in entry)) return [];
+    if ('failure' in entry)
+      return [
+        `The evidence from ${code(entry.mount)} could not be collected: ${code(entry.failure)}.`,
+        '',
+      ];
     const quiet = stripped(entry.section).replace(
       /(?<![\w/`])@[\w-]+/g,
       (mention) => `\`${mention}\``,
@@ -368,19 +372,6 @@ function evidenceLines(evidence: BodyInput['evidence'], publicAddress: string | 
     const section = linked(quiet, entry.images ?? {}, publicAddress).trim();
     return section === '' ? [] : [section, ''];
   });
-}
-
-/**
- * One line for each provider that gave no evidence, with its code, for the folded details.
- * @param evidence What the providers gave.
- * @returns The lines, or none.
- */
-function evidenceNotes(evidence: BodyInput['evidence']): string[] {
-  return evidence.flatMap((entry) =>
-    'failure' in entry
-      ? [`- The evidence from ${code(entry.mount)} could not be collected: ${code(entry.failure)}.`]
-      : [],
-  );
 }
 
 /**
@@ -457,7 +448,7 @@ function partLines(parts: BodyInput['parts']): string[] {
 }
 
 /**
- * The folded details: why, the cause, the other cards it fixes, a notice when the change is large, the rest of what changed and the files, how it was checked, the evidence providers that gave none, the review, the implementer's notes, the risk and the new tests a reviewer should read.
+ * The folded details: why, the cause, the other cards it fixes, a notice when the change is large, the rest of what changed and the files, how it was checked, the review, the implementer's notes, the risk and the new tests a reviewer should read.
  * @param input The body input.
  * @param rest The paragraphs of what changed after the first.
  * @returns The lines inside the fold.
@@ -477,7 +468,6 @@ function detailLines(input: BodyInput, rest: readonly string[]): string[] {
     ...section('Large change', largeLines(input, changed.length)),
     ...section('What changed', [...rest.flatMap((line) => [line, '']), ...files]),
     ...section('How it was checked', checkedLines(input)),
-    ...section('Evidence', evidenceNotes(input.evidence)),
     ...section('Code review', reviewLines(input.rounds, input.reviewOff)),
     ...section('Notes from the implementer', input.notes === null ? [] : [paragraphs(input.notes)]),
     ...section('Risk', riskLines(input)),

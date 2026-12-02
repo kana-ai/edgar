@@ -12,6 +12,7 @@ import {
   plain,
   questionNotice,
   reviseQuestion,
+  withEvidence,
 } from '../../src/shared/messages';
 import { RunInput } from '../../src/shared/state';
 
@@ -199,6 +200,44 @@ describe('the brief a chat channel shows', () => {
       'My pull request conflicts with main, and I could not merge main into it twice; should I try once more, or stop?',
     );
     expect(question.prompt).toContain('acme/web#13');
+  });
+});
+
+describe('withEvidence', () => {
+  const asking = holdQuestion('It touches billing');
+  const shown = { mount: 'screens', section: 'Screens', files: ['a.png'] };
+
+  test('a question with no evidence stays as it was', () => {
+    expect(withEvidence(asking)).toEqual(asking);
+    expect(withEvidence(asking, [{ mount: 'notes', section: 'Read it.', files: [] }])).toEqual(
+      asking,
+    );
+  });
+
+  test('says what there is to see before where to answer, and leaves the brief alone', () => {
+    const asked = withEvidence(asking, [
+      shown,
+      { ...shown, mount: 'more', files: ['b.png', 'c.png'] },
+    ]);
+    const [question, where] = asked.prompt.split(
+      "The run's page has 3 files that show the change. ",
+    );
+    expect(`${question}${where}`).toBe(asking.prompt);
+    expect(where).not.toBe('');
+    expect(asked.brief).toBe(asking.brief);
+  });
+
+  test('names every provider that gave none in one sentence, cut so the question stays short', () => {
+    const many = Array.from({ length: 32 }, (_, index) => ({
+      mount: `${index}-${'m'.repeat(60)}`,
+      failure: 'error_evidence_late',
+    }));
+    const [first, second] = many;
+    if (first === undefined || second === undefined) throw new Error('the list is empty');
+    expect(withEvidence(asking, [first, second]).prompt).toContain(
+      `The evidence from ${first.mount}, ${second.mount} could not be collected. `,
+    );
+    expect(withEvidence(asking, many).prompt.length - asking.prompt.length).toBeLessThan(260);
   });
 });
 

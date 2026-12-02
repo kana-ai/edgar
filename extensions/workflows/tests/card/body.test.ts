@@ -495,7 +495,7 @@ describe('evidence', () => {
     expect(body).not.toContain('/Users/');
   });
 
-  test('a provider that gave none leaves one line with its code, and an empty section leaves nothing', () => {
+  test('a provider that gave none leaves one line at the top with its code, and an empty section leaves nothing', () => {
     const { body } = pullText({
       ...input,
       evidence: [
@@ -504,12 +504,13 @@ describe('evidence', () => {
       ],
     });
     expect(body).toContain(
-      '**Evidence.**\n\n- The evidence from `screens` could not be collected: `error_unexpected`.\n\n**Code review.**',
+      'The evidence from `screens` could not be collected: `error_unexpected`.\n\n<details>',
     );
+    expect(body).not.toContain('**Evidence.**');
     expect(body).not.toContain('empty');
     expect(
       pullText({ ...input, evidence: [{ mount: 'empty', section: '', files: [] }] }).body,
-    ).not.toContain('**Evidence.**');
+    ).not.toContain('could not be collected');
   });
 
   const name = `${'a'.repeat(32)}.png`;

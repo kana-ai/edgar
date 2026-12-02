@@ -1,6 +1,6 @@
 import { fence, untrusted } from '@edgar/core';
 import type { z } from 'zod';
-import { cutAtWord } from './messages';
+import { cutAtWord, filesText } from './messages';
 import { factName } from '../verdicts/triage';
 import { siblingsOf } from '../card/parts';
 import type { Finding, RoundFacts } from '../verdicts/review';
@@ -701,7 +701,23 @@ function bouncerRisk(state: z.infer<typeof Reviewed>): string[] {
 }
 
 /**
- * The verify prompt, with the card, the plan, the diff stat, each check with its command and verdict, the implementer's test with its base result, the bouncer's risk, and, with no CI, the rule to hold code no check reaches.
+ * Tells the verifier which evidence the run collected, so it weighs what is missing; the evidence's own words come from the change's own code, so none of them is told.
+ * @param state The reviewed state.
+ * @returns The note, or nothing when no provider was asked.
+ */
+function collectedLines(state: z.infer<typeof Reviewed>): string[] {
+  const lines = (state.evidence ?? []).map((entry) =>
+    'failure' in entry
+      ? `- ${entry.mount}: could not be collected (${entry.failure})`
+      : `- ${entry.mount}: ${entry.section === '' ? 'nothing to show' : filesText(entry.files.length)}`,
+  );
+  return lines.length === 0
+    ? []
+    : [['Evidence a person will see, which proves nothing to you:', ...lines].join('\n')];
+}
+
+/**
+ * The verify prompt, with the card, the plan, the diff stat, each check with its command and verdict, the implementer's test with its base result, the bouncer's risk, the evidence collected, and, with no CI, the rule to hold code no check reaches.
  * @param state The reviewed state.
  * @returns The prompt.
  */
@@ -719,6 +735,7 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
     ['Checks:', ...(checks.length === 0 ? ['The project lists no checks.'] : checks)].join('\n'),
     baseLine(state),
     ...bouncerRisk(state),
+    ...collectedLines(state),
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
     "A changed path whose tests no check's command runs is untested: read each command to see which directories and modules it reaches, and list every changed path outside them.",

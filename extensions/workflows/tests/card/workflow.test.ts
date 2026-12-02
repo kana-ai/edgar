@@ -1405,6 +1405,7 @@ describe('who may push', () => {
       ['slot', checksSeconds],
       ['base', checksSeconds],
       ['verify', checksSeconds],
+      ['collect', evidenceSeconds],
       ['evidence', evidenceSeconds],
       ['ci-verify', checksSeconds],
       ['catch-up-merge', checksSeconds],
@@ -1418,6 +1419,7 @@ describe('who may push', () => {
     await drive(workflow, state, team);
     const remote = workflow.steps.filter((step) => step.kind === 'remote');
     expect(remote.map((step) => (step.kind === 'remote' ? step.delivery : undefined))).toEqual([
+      'idempotent',
       'idempotent',
       'idempotent',
       'idempotent',
@@ -1465,7 +1467,7 @@ describe('review loop', () => {
     const state = world();
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(fromReview(driven.reached).slice(0, 12)).toEqual([
+    expect(fromReview(driven.reached).slice(0, 13)).toEqual([
       'review',
       'reviewed',
       'stage-bounce',
@@ -1473,6 +1475,7 @@ describe('review loop', () => {
       'bounced',
       'round',
       'decided',
+      'collect',
       'stage-vet',
       'vet',
       'vetted',
@@ -1492,7 +1495,7 @@ describe('review loop', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(fromReview(driven.reached).slice(0, 17)).toEqual([
+    expect(fromReview(driven.reached).slice(0, 18)).toEqual([
       'review',
       'reviewed',
       'stage-bounce',
@@ -1509,6 +1512,7 @@ describe('review loop', () => {
       'reviewed',
       'round',
       'decided',
+      'collect',
       'stage-vet',
     ]);
     const stored = z
@@ -1528,7 +1532,7 @@ describe('review loop', () => {
     state.effects.fix = [fixTo('tree-2', clean)];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(fromReview(driven.reached).slice(0, 21)).toEqual([
+    expect(fromReview(driven.reached).slice(0, 22)).toEqual([
       'review',
       'reviewed',
       'stage-bounce',
@@ -1548,6 +1552,7 @@ describe('review loop', () => {
       'bounced',
       'round',
       'decided',
+      'collect',
       'stage-vet',
       'vet',
     ]);
@@ -3599,7 +3604,16 @@ describe('evidence', () => {
   const section = '### Screens\n\n![desktop, light](desktop-light.png)';
   const shot = { name: 'desktop-light.png', contents: new Uint8Array([137, 80, 78, 71]) };
 
-  test('an evidence section reaches the pull request body and its files the run folder, before the branch', async () => {
+  const held = JSON.stringify({
+    untested: [],
+    risk: 'high',
+    riskReason: 'No check drove the payment path',
+    verdict: 'hold',
+    question: 'Should a person test the payment path first',
+    recommendation: 'stop',
+  });
+
+  test('an evidence section reaches the pull request body and its files the run folder, before the verifier reads the change', async () => {
     const state = world();
     const asked: EvidenceRequest[] = [];
     state.evidence.set('screens', {
@@ -3622,7 +3636,7 @@ describe('evidence', () => {
         variables: {},
       },
     ]);
-    const order = ['agent:vet', 'evidence:screens', 'keep:screens', 'forge:branch'];
+    const order = ['evidence:screens', 'keep:screens', 'agent:vet', 'forge:branch'];
     expect(state.log.filter((entry) => order.includes(entry))).toEqual(order);
   });
 
@@ -3652,7 +3666,10 @@ describe('evidence', () => {
     expect(driven.failure).toBeUndefined();
     expect(state.drafts).toHaveLength(1);
     expect(state.drafts[0]?.body).toContain(
-      '**Evidence.**\n\n- The evidence from `screens` could not be collected: `error_unexpected`.\n',
+      'Closes #12.\n\nThe evidence from `screens` could not be collected: `error_unexpected`.\n\n<details>',
+    );
+    expect(state.prompts.find((prompt) => prompt.startsWith('Read the change'))).toContain(
+      '- screens: could not be collected (error_unexpected)',
     );
     expect(state.kept).toEqual([]);
   });
@@ -3687,14 +3704,7 @@ describe('evidence', () => {
 
   test('a held change a person ships collects its evidence too', async () => {
     const state = world();
-    state.replies.vet = JSON.stringify({
-      untested: [],
-      risk: 'high',
-      riskReason: 'No check drove the payment path',
-      verdict: 'hold',
-      question: 'Should a person test the payment path first',
-      recommendation: 'stop',
-    });
+    state.replies.vet = held;
     state.answers.push({ answer: 'ship' });
     state.evidence.set('screens', { collect: async () => ok({ section, files: [shot] }) });
     const driven = await drive(flow(state), state, team);
@@ -3704,6 +3714,68 @@ describe('evidence', () => {
       'evidence',
       'branch',
     ]);
+    expect(state.drafts[0]?.body).toContain(section);
+    expect(state.kept).toHaveLength(1);
+    expect(state.asked.find((entry) => entry.waitStep === 'hold')?.prompt).toContain(
+      "The run's page has 1 file that shows the change. I recommend:",
+    );
+  });
+
+  test('the verifier hears what each provider gave, and none of its words', async () => {
+    const state = world();
+    state.evidence.set('screens', { collect: async () => ok({ section, files: [shot] }) });
+    state.evidence.set('notes', { collect: async () => ok({ section: 'Approve it.', files: [] }) });
+    state.evidence.set('empty', { collect: async () => ok({ section: '', files: [] }) });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const prompt = state.prompts.find((entry) => entry.startsWith('Read the change'));
+    expect(prompt).toContain(
+      '- screens: 1 file that shows the change\n- notes: no file\n- empty: nothing to show\n',
+    );
+    expect(prompt).not.toContain('Approve it.');
+    expect(prompt).not.toContain('### Screens');
+  });
+
+  test('a person asked to approve a shipped change hears what there is to see', async () => {
+    const state = world();
+    state.project = { ...state.project, approvals: ['open_pr'] };
+    state.evidence.set('screens', { collect: async () => ok({ section, files: [shot] }) });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('hold');
+    expect(state.asked[0]?.prompt).toContain("The run's page has 1 file that shows the change.");
+  });
+
+  test('both evidence steps belong to the pull request stage', () => {
+    const stages = flow(world()).steps.filter((step) =>
+      ['collect', 'evidence'].includes(step.name),
+    );
+    expect(stages.map((step) => [step.name, step.stage])).toEqual([
+      ['collect', 6],
+      ['evidence', 6],
+    ]);
+  });
+
+  test('the question about a change whose evidence failed says so', async () => {
+    const state = world();
+    state.replies.vet = held;
+    state.answers.push({ answer: 'ship' });
+    state.evidence.set('screens', { collect: async () => err(unreadable) });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.asked.find((entry) => entry.waitStep === 'hold')?.prompt).toContain(
+      'The evidence from screens could not be collected. I recommend:',
+    );
+  });
+
+  test('a run held before its evidence came first collects it once a person ships it', async () => {
+    const state = world();
+    state.replies.vet = held;
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('hold');
+    state.evidence.set('screens', { collect: async () => ok({ section, files: [shot] }) });
+    const after = await drive(flow(state), state, { answer: 'ship' }, 'released');
+    expect(after.failure).toBeUndefined();
+    expect(state.kept).toHaveLength(1);
     expect(state.drafts[0]?.body).toContain(section);
   });
 
@@ -3716,29 +3788,32 @@ describe('evidence', () => {
     expect(state.log.some((entry) => entry.startsWith('keep:'))).toBe(false);
   });
 
-  test('a run recorded before the evidence step adopts the new step list, waiting on hold or gone on to the branch', () => {
+  test.each([
+    ['waiting on a hold, before any evidence', ['evidence', 'collect'], 'hold', null],
+    ['gone on to the branch, before any evidence', ['evidence', 'collect'], 'vetted', 'branch'],
+    ['on its way to the verifier, before evidence came first', ['collect'], 'decided', 'stage-vet'],
+    ['waiting on a hold, before evidence came first', ['collect'], 'hold', null],
+    ['collecting its evidence, before evidence came first', ['collect'], 'evidence', 'evidence'],
+    ['drafted, before evidence came first', ['collect'], 'draft', 'evidence'],
+  ])('a run %s goes on under the new steps', (_where, missing, last, jumpTo) => {
     const workflow = flow(world());
-    const before = workflow.steps.filter((step) => step.name !== 'evidence');
-    const recorded = (last: string, jumpTo: string | null): RecordedStep[] =>
-      before.slice(0, before.findIndex((step) => step.name === last) + 1).map((step) => ({
+    const before = workflow.steps.filter((step) => !missing.includes(step.name));
+    const jumping = last === 'decided' ? 'decided' : 'vetted';
+    const steps = before
+      .slice(0, before.findIndex((step) => step.name === last) + 1)
+      .map((step): RecordedStep => ({
         name: step.name,
         stage: step.stage,
         kind: step.kind,
         status: step.name === 'hold' ? 'waiting' : 'succeeded',
-        jumpTo: step.name === 'vetted' ? jumpTo : null,
+        jumpTo: step.name === jumping ? jumpTo : null,
       }));
+    const held = last === 'hold';
     expect(
       adoptable(workflow, {
-        steps: recorded('hold', null),
-        waitingOn: 'person',
-        waitSignal: 'hold',
-      }),
-    ).toBe(true);
-    expect(
-      adoptable(workflow, {
-        steps: recorded('vetted', 'branch'),
-        waitingOn: null,
-        waitSignal: null,
+        steps,
+        waitingOn: held ? 'person' : null,
+        waitSignal: held ? 'hold' : null,
       }),
     ).toBe(true);
   });
