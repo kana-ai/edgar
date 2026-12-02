@@ -18,6 +18,7 @@ import {
   createAccountNotifications,
   createAccountNotificationsTest,
   createAccountNotificationsWhen,
+  createAccountReviewLevel,
   createAccountChatLink,
   createAccountChatUnlink,
 } from '../../src/handlers/notifications';
@@ -133,6 +134,7 @@ describe('accountNotifications', () => {
       chatService: null,
       email: ada.email,
       when: notifyDefaults,
+      reviewLevel: null,
     });
   });
 
@@ -180,6 +182,42 @@ describe('accountNotificationsWhen', () => {
   test('refuses the local socket', async () => {
     const answer = await createAccountNotificationsWhen({ database, senders: [] })(
       { event: 'waiting', channel: 'email', on: true },
+      { scope: localScope(), signal },
+    );
+    expect(answer).toMatchObject({ ok: false, error: { code: 'error_account_member_only' } });
+  });
+});
+
+describe('accountReviewLevel', () => {
+  test("sets and reads the caller's own level, changes it in place, and leaves everyone else's", async () => {
+    const [ada, bob] = await Promise.all([seedMember('ada'), seedMember('bob')]);
+    const level = createAccountReviewLevel({ database, senders: [] });
+    const context = await asMember(ada);
+    const blockers = await level({ level: 'ask_blockers' }, context);
+    const only = await level({ level: 'review_only' }, context);
+    const read = await createAccountNotifications({ database, senders: [] })({}, context);
+    expect(blockers).toMatchObject({ ok: true, value: { reviewLevel: 'ask_blockers' } });
+    expect(only).toMatchObject({ ok: true, value: { reviewLevel: 'review_only' } });
+    expect(read).toMatchObject({ ok: true, value: { reviewLevel: 'review_only' } });
+    const rows = await database
+      .selectFrom('members')
+      .select(['id', 'review_level'])
+      .where('id', 'in', [ada.id, bob.id])
+      .execute();
+    expect(rows.toSorted((left) => (left.id === ada.id ? -1 : 1))).toEqual([
+      { id: ada.id, review_level: 'review_only' },
+      { id: bob.id, review_level: null },
+    ]);
+  });
+
+  test('refuses a level that is not one of the four before it reaches the handler', () => {
+    const refused = routes.accountReviewLevel.input.safeParse({ level: 'fix_everything' });
+    expect(refused.error?.issues.map((issue) => issue.code)).toEqual(['invalid_value']);
+  });
+
+  test('refuses the local socket', async () => {
+    const answer = await createAccountReviewLevel({ database, senders: [] })(
+      { level: 'review_only' },
       { scope: localScope(), signal },
     );
     expect(answer).toMatchObject({ ok: false, error: { code: 'error_account_member_only' } });

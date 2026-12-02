@@ -1,3 +1,4 @@
+import type { ReviewLevel } from '@edgar/core';
 import type { Generated } from 'kysely';
 import type { Json } from './json';
 
@@ -40,6 +41,7 @@ export interface MembersTable {
   readonly created_at: Generated<Date>;
   readonly archived_at: Date | null;
   readonly last_seen_at: Date | null;
+  readonly review_level: ReviewLevel | null;
 }
 
 /** The `audit_log` table: who did what to what, and when; the actor is null for the server's own command line. */

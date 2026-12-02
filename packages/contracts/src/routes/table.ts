@@ -19,7 +19,12 @@ import {
 } from '../wire/credentials';
 import { Cursor, Identifier } from '../wire/fields';
 import { AcceptInput, CaptureInput, Memories, MemoriesQuery, MemoryChange } from '../wire/memory';
-import { Notifications, NotifyChoice, NotifyTestSent } from '../wire/notifications';
+import {
+  Notifications,
+  NotifyChoice,
+  NotifyTestSent,
+  ReviewLevelChoice,
+} from '../wire/notifications';
 import { Releases, ReleasesQuery } from '../wire/releases';
 import { Events, EventsQuery } from '../wire/events';
 import {
@@ -142,6 +147,16 @@ export const routes = {
     refusals: readRefusals,
     mcp: false,
     cli: { command: ['account', 'notifications', 'when'] },
+  },
+  accountReviewLevel: {
+    method: 'PUT',
+    path: '/v1/account/notifications/review',
+    role: 'viewer',
+    input: ReviewLevelChoice,
+    output: Notifications,
+    refusals: readRefusals,
+    mcp: false,
+    cli: { command: ['account', 'notifications', 'review'] },
   },
   accountChatLink: {
     method: 'POST',

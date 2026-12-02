@@ -1,6 +1,7 @@
+import type { ReviewLevel } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
 import type { z } from 'zod';
-import { planOf, type ReviewLevel, type ReviewPlan } from '../../src/pull/plan';
+import { planOf, type ReviewPlan } from '../../src/pull/plan';
 import type { Finding } from '../../src/shared/state';
 
 /** A review's findings: a blocker, a suggestion, and a major one on a protected path. */

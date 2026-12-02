@@ -58,6 +58,7 @@ import {
   parentOf,
   projectOf,
   reviewedOf,
+  reviewLevelOf,
   storedOf,
 } from './records';
 import { partsOf, startPartOf } from './parts';
@@ -250,6 +251,7 @@ export function cardPorts(context: CardContext): CardPorts {
     publicAddress: context.publicAddress ?? null,
     now: () => new Date(),
     admin: adminOf(database, workspace.file.access),
+    reviewLevel: reviewLevelOf(database, workspace.file.access),
   };
 }
 

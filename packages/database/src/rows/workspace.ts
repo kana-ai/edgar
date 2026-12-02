@@ -1,4 +1,4 @@
-import { memberId, projectId } from '@edgar/core';
+import { memberId, projectId, reviewLevels } from '@edgar/core';
 import { z } from 'zod';
 import { jsonValue, timestamp } from './parse';
 
@@ -26,6 +26,7 @@ export const memberRow = z.strictObject({
   created_at: timestamp,
   archived_at: timestamp.nullable(),
   last_seen_at: timestamp.nullable(),
+  review_level: z.enum(reviewLevels).nullable(),
 });
 
 /** A row of `config_generations`. */

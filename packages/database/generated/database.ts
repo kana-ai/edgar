@@ -237,6 +237,7 @@ export interface Members {
   identity: string;
   last_seen_at: Timestamp | null;
   name: string | null;
+  review_level: string | null;
   role: string | null;
 }
 

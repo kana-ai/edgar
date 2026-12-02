@@ -18,7 +18,7 @@ import { code, plain } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { stop, type Finding, type Reviewed } from '../shared/state';
 import { askIds, doneText, movedText } from './answers';
-import { planOf, type ReviewLevel } from './plan';
+import { planOf } from './plan';
 import { Opened, type Posted, type ReviewedPull } from './state';
 
 /** The lines of one hunk on the new side of a diff, first to last. */
@@ -364,11 +364,10 @@ async function sent(
 }
 
 /**
- * Plans the review once per run: the last round's upheld findings, numbered F1, F2 and on, split by the author's level and the rails into those it fixes at once and those it asks about. With a finding to fix, nothing is posted yet: the fix runs first, and the review is posted after it with what it fixed. With none, the review is posted now, every finding open; a review with no finding only comments. It never approves. A forge that cannot post a review stops the run before any fix.
+ * Plans the review once per run: the last round's upheld findings, numbered F1, F2 and on, split by the level the pull request's author picked, read now, and the rails into those it fixes at once and those it asks about. With a finding to fix, nothing is posted yet: the fix runs first, and the review is posted after it with what it fixed. With none, the review is posted now, every finding open; a review with no finding only comments. It never approves. A forge that cannot post a review stops the run before any fix.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The reviewed state.
- * @param level The level of the pull request's author.
  * @param signal Stops the reads and the post.
  * @returns The state with the planned or posted review, or the failure.
  */
@@ -376,7 +375,6 @@ export async function posted(
   ports: CardPorts,
   context: StepContext,
   state: z.infer<typeof Reviewed>,
-  level: ReviewLevel,
   signal: AbortSignal,
 ): Promise<Result<Posted, CallFailure>> {
   const opened = await carried(ports, context, 'checked-out', Opened);
@@ -391,8 +389,10 @@ export async function posted(
     );
   const upheld = state.rounds.at(-1)?.upheld ?? [];
   const all = upheld.map((finding, index) => ({ ...finding, id: `F${index + 1}` }));
+  const level = await ports.reviewLevel(context, state.input.item.authorId);
+  if (!level.ok) return level;
   const rails = { root: state.slot.path, protected: state.project.protected };
-  const plan = planOf(all, level, rails);
+  const plan = planOf(all, level.value, rails);
   const planned = { exchanges: 0, turns: [], revised: [], asks: [...plan.ask] };
   if (plan.fix.length > 0) {
     const tree = await ports.tree(state.slot, signal);

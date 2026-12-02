@@ -15,11 +15,13 @@ import {
   type WorkspaceFile,
 } from '@edgar/configuration';
 import {
+  defaultReviewLevel,
   err,
   ok,
   problem,
   runId,
   type CallFailure,
+  type ReviewLevel,
   type Problem,
   type Result,
   type Retry,
@@ -162,26 +164,62 @@ async function inputOf(
   return row.value === undefined ? missing : ok(row.value.input);
 }
 
+/** The member a forge account's grant links: their workspace role and the review level they picked. */
+interface Linked {
+  readonly role: string | null;
+  readonly review_level: ReviewLevel | null;
+}
+
 /**
- * Builds the port that tells whether a GitHub account belongs to a workspace Admin: the email the `[access]` grant that links the account names, signed in as a member whose workspace role is admin.
+ * Reads the member the `[access]` grant that links a GitHub account names by email, while they are in the workspace.
  * shortcut: a grant links a GitHub user id only, the one forge that reviews today; carry the forge beside the id once a second forge links accounts.
+ * @param database The worker's database.
+ * @param access The `[access]` section.
+ * @param context The step's context.
+ * @param account The GitHub user id.
+ * @returns Their workspace role and review level, undefined when no grant links the account or its member left, or the database failure.
+ */
+async function linkedOf(
+  database: Database,
+  access: AccessSection,
+  context: StepContext,
+  account: string,
+): Promise<Result<Linked | undefined, CallFailure>> {
+  const grant = access.grants.find((each) => String(each.github_id) === account);
+  if (grant === undefined || grant.github_id === undefined) return ok(undefined);
+  return reading(database, context, (open) =>
+    open
+      .selectFrom('members')
+      .select(['role', 'review_level'])
+      .where('email', '=', grant.email)
+      .where('archived_at', 'is', null)
+      .executeTakeFirst(),
+  );
+}
+
+/**
+ * Builds the port that tells whether a GitHub account belongs to a workspace Admin: the member the account's grant links, whose workspace role is admin.
  * @param database The worker's database.
  * @param access The `[access]` section.
  * @returns The port; an account no grant links is no Admin's.
  */
 export function adminOf(database: Database, access: AccessSection): CardPorts['admin'] {
   return async (context, account) => {
-    const grant = access.grants.find((each) => String(each.github_id) === account);
-    if (grant === undefined || grant.github_id === undefined) return ok(false);
-    const row = await reading(database, context, (open) =>
-      open
-        .selectFrom('members')
-        .select('role')
-        .where('email', '=', grant.email)
-        .where('archived_at', 'is', null)
-        .executeTakeFirst(),
-    );
-    return row.ok ? ok(row.value?.role === 'admin') : row;
+    const member = await linkedOf(database, access, context, account);
+    return member.ok ? ok(member.value?.role === 'admin') : member;
+  };
+}
+
+/**
+ * Builds the port that reads the review level of the member a GitHub account's grant links, as they picked it in Settings › Notifications.
+ * @param database The worker's database.
+ * @param access The `[access]` section.
+ * @returns The port; an account no grant links, or a member who picked no level, is at the default level.
+ */
+export function reviewLevelOf(database: Database, access: AccessSection): CardPorts['reviewLevel'] {
+  return async (context, account) => {
+    const member = await linkedOf(database, access, context, account);
+    return member.ok ? ok(member.value?.review_level ?? defaultReviewLevel) : member;
   };
 }
 

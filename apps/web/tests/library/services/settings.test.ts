@@ -948,6 +948,7 @@ describe('loadSettings', () => {
         keyRefused: { chat: false, email: true },
         dailySummary: { chat: false, email: false },
       },
+      reviewLevel: 'review_only',
     };
     const notificationsOf = async (
       role: 'admin' | 'viewer',

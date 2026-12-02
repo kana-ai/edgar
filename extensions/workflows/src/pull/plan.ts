@@ -1,12 +1,6 @@
-import { protectedPaths } from '@edgar/core';
+import { protectedPaths, type ReviewLevel } from '@edgar/core';
 import type { z } from 'zod';
 import type { Finding } from '../shared/state';
-
-/** How much a person lets EDGAR fix on their pull request before it asks: every finding, all but blockers, nothing until asked, or nothing and no question. */
-export type ReviewLevel = 'just_fix_it' | 'ask_blockers' | 'ask_everything' | 'review_only';
-
-/** The level everyone is at until a person picks one. */
-export const defaultLevel: ReviewLevel = 'just_fix_it';
 
 /** What holds a finding back from a fix without a person at every level: the protected globs, read under the checkout's root. */
 export interface Rails {

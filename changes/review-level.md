@@ -1,0 +1,3 @@
+### Added
+
+- Each member picks their own review level for the pull requests they write, in Settings › Notifications under Pull request reviews, or with `edgar account notifications review --level <level>`. Just fix it, the default, fixes every finding and pushes. Ask me about blockers fixes the rest and asks before it touches a blocker. Ask me about everything asks before every fix. Review only reviews and pushes nothing. A pull request review reads its author's level when it plans the review, through the `[access]` grant that links the author's GitHub account; an author no grant links stays at Just fix it. Before, everyone was at Just fix it.

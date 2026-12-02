@@ -53,6 +53,7 @@ import {
   createAccountNotifications,
   createAccountNotificationsTest,
   createAccountNotificationsWhen,
+  createAccountReviewLevel,
   createAccountChatLink,
   createAccountChatUnlink,
   type NotificationsDependencies,
@@ -115,7 +116,7 @@ function keyHandlers(
 }
 
 /**
- * Builds the handlers of the caller's own notifications: their choices, their chat link and a test email.
+ * Builds the handlers of the caller's own notifications: their choices, their review level, their chat link and a test email.
  * @param dependencies The database and the personal senders.
  * @returns Those handlers, by route.
  */
@@ -125,6 +126,7 @@ function notificationHandlers(
   Handlers,
   | 'accountNotifications'
   | 'accountNotificationsWhen'
+  | 'accountReviewLevel'
   | 'accountChatLink'
   | 'accountChatUnlink'
   | 'accountNotificationsTest'
@@ -132,6 +134,7 @@ function notificationHandlers(
   return {
     accountNotifications: createAccountNotifications(dependencies),
     accountNotificationsWhen: createAccountNotificationsWhen(dependencies),
+    accountReviewLevel: createAccountReviewLevel(dependencies),
     accountChatLink: createAccountChatLink(dependencies),
     accountChatUnlink: createAccountChatUnlink(dependencies),
     accountNotificationsTest: createAccountNotificationsTest(dependencies),

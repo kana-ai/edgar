@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { Notifications, NotifyChoice } from '../../src/wire/notifications';
+import { Notifications, NotifyChoice, ReviewLevelChoice } from '../../src/wire/notifications';
 
 const both = { chat: true, email: false };
 const data = {
@@ -7,6 +7,7 @@ const data = {
   chatService: 'Slack',
   email: 'sam@example.com',
   when: { waiting: both, finished: both, failed: both, keyRefused: both, dailySummary: both },
+  reviewLevel: null,
 };
 
 describe('Notifications', () => {
@@ -19,8 +20,10 @@ describe('Notifications', () => {
       { ...data, chat: { linked: true, handle: 'sam', user: 'U0123' } },
       { ...data, when: fourEvents },
       { ...data, chatService: '' },
+      { ...data, reviewLevel: 'ask_blockers' },
+      { ...data, reviewLevel: 'yolo' },
     ].map((shown) => Notifications.safeParse(shown).success);
-    expect(results).toEqual([true, true, false, false, false, false]);
+    expect(results).toEqual([true, true, false, false, false, false, true, false]);
   });
 });
 
@@ -33,5 +36,20 @@ describe('NotifyChoice', () => {
       { event: 'failed', channel: 'chat', on: 'yes' },
     ].map((choice) => NotifyChoice.safeParse(choice).success);
     expect(results).toEqual([true, false, false, false]);
+  });
+});
+
+describe('ReviewLevelChoice', () => {
+  it('takes one of the four levels, and refuses any other value or none', () => {
+    const results = [
+      { level: 'just_fix_it' },
+      { level: 'ask_blockers' },
+      { level: 'ask_everything' },
+      { level: 'review_only' },
+      { level: 'yolo' },
+      { level: null },
+      {},
+    ].map((choice) => ReviewLevelChoice.safeParse(choice).success);
+    expect(results).toEqual([true, true, true, true, false, false, false]);
   });
 });

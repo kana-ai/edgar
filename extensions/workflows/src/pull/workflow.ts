@@ -25,7 +25,6 @@ import { agentStep, checksSeconds, idempotent } from '../shared/define';
 import { applyPrompt, discussPrompt, pullReviewPrompt } from '../shared/prompts';
 import { Reply } from '../shared/reply';
 import { chosen, discussed, noted, offered } from './answers';
-import { defaultLevel, type ReviewLevel } from './plan';
 import { posted } from './review';
 import { Opened, Posted, Unreviewable } from './state';
 import {
@@ -90,19 +89,18 @@ function openSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The review planned, and posted on the pull request at once when it fixes nothing first, the revised suggestions posted in their threads, the fix the plan names, and the question to the author about what is left, asked again after each discussion and closed after 24 hours with no answer.
+ * The review planned by the level the pull request's author picked, and posted on the pull request at once when it fixes nothing first, the revised suggestions posted in their threads, the fix the plan names, and the question to the author about what is left, asked again after each discussion and closed after 24 hours with no answer.
  * @param ports The ports.
- * @param level The level of the pull request's author.
  * @returns The steps.
  */
-function postSteps(ports: CardPorts, level: ReviewLevel): readonly Step<unknown, unknown>[] {
+function postSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   return [
     idempotent(
       'posted',
       5,
       { input: Reviewed, output: Posted },
       (state) => state.input.item.upstreamId,
-      (context, state, signal) => posted(ports, context, state, level, signal),
+      (context, state, signal) => posted(ports, context, state, signal),
     ),
     idempotent(
       'noted',
@@ -225,24 +223,19 @@ function replySteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The pr.review workflow: a pull request a person opened, checked out with its base merged in, checked, reviewed and bounced with card.to-pr's own steps. At the default level, Just fix it, EDGAR then fixes every upheld finding at once, checks the fix and pushes one commit to the pull request's own branch, and posts the review after it, each finding marked fixed in that commit or open, with notes on the open ones. A finding on a protected path is never fixed without a person: the review asks the pull request's author about it, talks with the team there, and fixes only what the author approves, round after round, until every finding is applied or the author skips the rest. It comments or asks for changes, and never approves or merges: a person does. An outside author's pull request is never checked out.
+ * The pr.review workflow: a pull request a person opened, checked out with its base merged in, checked, reviewed and bounced with card.to-pr's own steps. The review level the pull request's author picked, read when the review is planned, says how much EDGAR fixes before it asks. At the default level, Just fix it, EDGAR then fixes every upheld finding at once, checks the fix and pushes one commit to the pull request's own branch, and posts the review after it, each finding marked fixed in that commit or open, with notes on the open ones. A finding on a protected path is never fixed without a person: the review asks the pull request's author about it, talks with the team there, and fixes only what the author approves, round after round, until every finding is applied or the author skips the rest. It comments or asks for changes, and never approves or merges: a person does. An outside author's pull request is never checked out.
  * shortcut: an outside author's pull request gets no review yet, since reading it needs a checkout of code no team member vouched for; give it a review from the forge's diff once that is decided.
- * shortcut: everyone is at the default level, since no person's level is stored yet; read the author's own level once people can pick one.
  * @param ports Every outside effect.
- * @param level The level every pull request's author is at.
  * @returns The checked workflow, or the first problem with its definition.
  */
-export function pullReview(
-  ports: CardPorts,
-  level: ReviewLevel = defaultLevel,
-): Result<Workflow, Problem> {
+export function pullReview(ports: CardPorts): Result<Workflow, Problem> {
   return defineWorkflow({
     name: pullReviewWorkflow,
     revisable: false,
     steps: [
       ...openSteps(ports),
       ...roundSteps(ports, pullReviewPrompt),
-      ...postSteps(ports, level),
+      ...postSteps(ports),
       ...talkSteps(ports),
       ...replySteps(ports),
     ],
