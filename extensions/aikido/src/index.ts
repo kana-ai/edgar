@@ -1,4 +1,4 @@
-import { defineExtension, secret } from '@edgar/core';
+import { defineExtension, projectName, secret } from '@edgar/core';
 import { z } from 'zod';
 import { session } from './client/token';
 import { placelessDefault, severities } from './feeder/item';
@@ -14,13 +14,6 @@ const regions = {
   au: 'app.au.aikido.dev',
   me: 'app.me.aikido.dev',
 } as const satisfies Record<string, string>;
-
-/** A project name or alias a finding routes to. */
-const projectName = z
-  .string()
-  .trim()
-  .min(1)
-  .max(80, 'keep a project name or alias to 80 characters');
 
 /** Aikido: open security issues, one work item per issue group that names a place or is of a placeless type, or one per project when its places name several, archived when the group or the project's part of it is fixed, ignored or snoozed; each item's places name the project it routes to; with upstream set, a person's word ignores a finding in Aikido. */
 export const aikido = defineExtension({

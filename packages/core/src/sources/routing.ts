@@ -1,8 +1,17 @@
+import { z } from 'zod';
+
 /** The prefix of a label that names the project an item belongs to, as in svc:api; routing matches it to a project's name or alias. */
 export const projectLabel = 'svc:';
 
 /** The prefix of a label that names the project an item falls back to when no label or text routes it, as in default:api. */
 export const defaultLabel = 'default:';
+
+/** A project's name or alias, as an extension's options name it. */
+export const projectName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80, 'keep a project name or alias to 80 characters');
 
 /** How a feeder names the project of each place it found something in: a map from a place, case aside, to a project name or alias, and the project an item with no place falls back to. */
 export interface Placement {
