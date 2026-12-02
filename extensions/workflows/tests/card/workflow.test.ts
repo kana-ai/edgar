@@ -539,30 +539,66 @@ describe('cardToPr', () => {
     expect(state.notified).toEqual([]);
   });
 
-  test('triage that answers a person must act cancels the run and posts the reason where questions go', async () => {
+  test('triage that answers a person must act waits on that person, with work or stop, and the card moves to waiting', async () => {
     const state = world();
     const reason = 'The merged pull request needs a written justification in the compliance tool';
     state.replies.triage = JSON.stringify({ decision: 'person', reason, facts: [] });
     const driven = await drive(flow(state), state, team);
-    expect(driven.reached.slice(-3)).toEqual(['confirmed', 'triaged', 'ended']);
-    expect([driven.failure, driven.cancelled?.code]).toEqual([undefined, 'error_flow_declined']);
-    expect(state.notified).toMatchObject([
-      {
-        key: 'declined',
-        notice: { kind: 'declined', reason },
-      },
-    ]);
+    expect(driven.reached.slice(-3)).toEqual(['confirmed', 'triaged', 'ask']);
+    expect(driven.waiting).toBe('ask');
+    expect(driven.cancelled).toBeUndefined();
+    expect(
+      state.asked.map((entry) => [entry.waitStep, entry.options.map((each) => each.optionId)]),
+    ).toEqual([['ask', ['work', 'stop']]]);
+    expect(state.asked[0]?.prompt).toContain(reason);
+    expect(state.notified.map((entry) => entry.key)).toEqual(['question:ask']);
+    expect(moves(state)).toEqual(['waiting']);
   });
 
-  test('triage that answers a person must act says in the notice what they must do, however long the reason is', async () => {
+  test('triage that answers a person must act asks them for that one act, however long the reason is', async () => {
     const state = world();
     const reason = `I traced every place the scanner names. ${'No caller reaches it. '.repeat(20)}Please mark them in the scanner`;
     const ask = 'Mark the 18 places as false positives in the scanner: no path comes from a caller';
     state.replies.triage = JSON.stringify({ decision: 'person', reason, ask, facts: [] });
     await drive(flow(state), state, team);
     expect(state.notified).toMatchObject([
-      { notice: { kind: 'declined', reason, brief: `${ask}; can a person take it from here?` } },
+      { notice: { kind: 'question', brief: `${ask}; should I work on it after all, or stop?` } },
     ]);
+    expect(state.asked[0]?.prompt).toContain(`What a person must do: ${ask}.`);
+  });
+
+  test.each([
+    [
+      'works the card with their words',
+      { answer: 'work', text: 'The justification is in; fix the check too' },
+      'agent:plan',
+      undefined,
+    ],
+    ['stops', { answer: 'stop' }, 'owe:status', 'error_flow_stopped'],
+  ])('a person asked for a triage act who %s is followed', async (_case, answer, logged, code) => {
+    const state = world();
+    state.replies.triage = JSON.stringify({
+      decision: 'person',
+      reason: 'A person must record it',
+      facts: [],
+    });
+    state.answers.push(answer);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure?.code).toBe(code);
+    expect(state.log).toContain(logged);
+  });
+
+  test("triage that answers a person must act on an outside author's card ends declined, asking nobody on the team", async () => {
+    const state = world();
+    state.replies.triage = JSON.stringify({
+      decision: 'person',
+      reason: 'A person must record it',
+      facts: [],
+    });
+    const driven = await drive(flow(state), state, { ...team, trust: 'outside' });
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.asked).toEqual([]);
+    expect(state.notified.map((entry) => entry.key)).toEqual(['declined']);
   });
 
   test('triage that declines as already done on a commit of the default branch ends the run, after one compare per commit', async () => {
@@ -700,12 +736,16 @@ describe('cardToPr', () => {
     JSON.stringify({ decision: 'decline', reason: 'r', facts: [] }),
     JSON.stringify({ decision: 'ask', reason: 'Which form? 1. Login 2. Signup', facts: [] }),
   ])(
-    'a triage reply that cannot be read goes back to triage once, and a second ends the run and asks a person where questions go, never working the card (%#)',
+    'a triage reply that cannot be read goes back to triage once, and a second waits on a person, never working the card and never declined (%#)',
     async (reply) => {
       const state = world();
       state.replies.triage = reply;
       const driven = await drive(flow(state), state, team);
-      expect([driven.failure, driven.cancelled?.code]).toEqual([undefined, 'error_flow_declined']);
+      expect([driven.failure, driven.cancelled, driven.waiting]).toEqual([
+        undefined,
+        undefined,
+        'ask',
+      ]);
       expect(driven.reached).toEqual([
         'seen',
         'stage-triage',
@@ -715,16 +755,15 @@ describe('cardToPr', () => {
         'triage',
         'confirmed',
         'triaged',
-        'ended',
+        'ask',
       ]);
       expect(state.log.filter((entry) => entry.startsWith('agent:'))).toEqual([
         'agent:triage',
         'agent:triage',
       ]);
       expect(state.prompts[1]).toContain('Your last reply did not match the format');
-      expect(state.notified).toMatchObject([{ key: 'declined', notice: { kind: 'declined' } }]);
-      const [notice] = state.notified;
-      expect(JSON.stringify(notice)).toContain(
+      expect(state.notified.map((entry) => entry.key)).toEqual(['question:ask']);
+      expect(state.asked[0]?.prompt).toContain(
         'so a person should decide whether Edgar works on the card',
       );
     },
@@ -935,17 +974,30 @@ describe('cardToPr', () => {
     test.each([
       ['its mount cannot close findings', finding, close, false],
       ['the run carries another finding', { ...finding, riders: [finding.item] }, close, true],
-      ['an outside author wrote the card', { ...finding, trust: 'outside' }, close, true],
       ['triage would have someone accept a risk', finding, { note, reason: 'accepted' }, true],
       ['triage proposes no note', finding, { reason: 'unused' }, true],
-    ])('is declined as before when %s', async (_case, input, proposed, closable) => {
-      const state = proposing(proposed);
-      state.closable = closable;
-      const driven = await drive(flow(state), state, input);
+    ])(
+      'offers no close, and asks a person to have it worked or stopped, when %s',
+      async (_case, input, proposed, closable) => {
+        const state = proposing(proposed);
+        state.closable = closable;
+        const driven = await drive(flow(state), state, input);
+        expect(driven.waiting).toBe('ask');
+        expect(state.asked.map((entry) => entry.options.map((each) => each.optionId))).toEqual([
+          ['work', 'stop'],
+        ]);
+        expect(state.silenced).toEqual([]);
+        expect(state.log.filter((entry) => entry === 'agent:triage')).toHaveLength(1);
+      },
+    );
+
+    test("is declined as before on an outside author's card, asking nobody", async () => {
+      const state = proposing(close);
+      state.closable = true;
+      const driven = await drive(flow(state), state, { ...finding, trust: 'outside' });
       expect(driven.cancelled?.code).toBe('error_flow_declined');
       expect(state.asked).toEqual([]);
       expect(state.notified.map((entry) => entry.key)).toEqual(['declined']);
-      expect(state.log.filter((entry) => entry === 'agent:triage')).toHaveLength(1);
     });
 
     test('keeps the markup and mentions of the note and the words out of the question and the comment', async () => {

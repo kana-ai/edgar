@@ -690,6 +690,23 @@ export function closeQuestion(reason: string, note: string): Asking {
   };
 }
 
+/** The choice a question asks when triage says only a person can resolve the card. */
+const personChoice = 'Should I work on it after all, or stop?';
+
+/**
+ * The question triage asks when only a person can resolve the card: why, the one act it names when it named one, and the choice once that is done or not needed.
+ * @param reason Triage's reason.
+ * @param act What the person must do, in one sentence, when triage said it.
+ * @returns The question, with where to answer, and its brief.
+ */
+export function personQuestion(reason: string, act: string | undefined): Asking {
+  const asked = act === undefined ? '' : ` What a person must do: ${sentence(plain(act))}`;
+  return {
+    prompt: `${sentence(plain(reason))}${asked} ${personChoice} ${answerWhere}`,
+    brief: briefOf(personChoice, ...(act === undefined ? [] : [act]), reason),
+  };
+}
+
 /**
  * The comment a card gets when a person chose to close its finding in the scanner.
  * @param note The note the scanner keeps.
