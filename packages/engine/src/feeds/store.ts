@@ -150,7 +150,7 @@ async function storeItem(
 }
 
 /**
- * Stores a page's fitting items, then its comments, starting the runs they wake.
+ * Stores a page's fitting items, then its comments, starting the runs they wake; a mention that a card's item carries into the run it started in this page starts no answer run, since that run reads it.
  * @param open The page's transaction.
  * @param feed The claimed feed.
  * @param items The items that fit their columns.
@@ -176,8 +176,13 @@ async function storeAll(
   const feeds = await feedsOf(open, feed, routing, names);
   const page = { feeds, notes, sightings, untold, renewed };
   const outcomes = [];
-  for (const item of items) outcomes.push(await storeItem(open, feed, item, options, page));
-  outcomes.push(...(await storeComments(open, feed, comments, options, page.feeds)));
+  const woken = new Map<string, readonly string[]>();
+  for (const item of items) {
+    const outcome = await storeItem(open, feed, item, options, page);
+    if (outcome === 'started') woken.set(item.upstreamId, item.comments ?? []);
+    outcomes.push(outcome);
+  }
+  outcomes.push(...(await storeComments(open, feed, comments, options, page.feeds, woken)));
   for (const outcome of outcomes) {
     tally.stored += outcome === 'skipped' ? 0 : 1;
     tally.started += outcome === 'started' ? 1 : 0;

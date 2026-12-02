@@ -6,6 +6,7 @@ import {
   untrusted,
   upstreamId,
   type FeedComment,
+  type FeedItem,
   type ProjectId,
   type RunId,
 } from '@edgar/core';
@@ -85,14 +86,16 @@ function keysOf(input: unknown): string[] {
  * The options of one tick over a feeder that answers one page of comments.
  * @param comments The page's comments.
  * @param flows The workflows the worker runs.
+ * @param items The page's items.
  * @returns The options.
  */
 function options(
   comments: readonly FeedComment[],
   flows: readonly Workflow[] = workflows,
+  items: readonly FeedItem[] = [],
 ): PollOptions {
   const page = {
-    items: [],
+    items,
     comments,
     next: feedPosition.parse(crypto.randomUUID()),
     complete: true,
@@ -202,17 +205,19 @@ async function retries(retry: RunId, of: RunId): Promise<void> {
  * @param project The project.
  * @param comments The page's comments.
  * @param flows The workflows the worker runs.
+ * @param items The page's items.
  * @returns The tick's started count.
  */
 async function poll(
   project: ProjectId,
   comments: readonly FeedComment[],
   flows: readonly Workflow[] = workflows,
+  items: readonly FeedItem[] = [],
 ): Promise<number> {
   await sql`UPDATE cursors SET due_at = now() - interval '1 second' FROM feeds WHERE feeds.id = cursors.feed_id AND feeds.project_id = ${project} AND feeds.archived_at IS NULL`.execute(
     database(),
   );
-  const tick = await pollFeed(database(), options(comments, flows));
+  const tick = await pollFeed(database(), options(comments, flows, items));
   return tick.ok ? (tick.value?.started ?? -1) : -1;
 }
 
@@ -394,6 +399,71 @@ describe('comments', () => {
       .where('run_id', 'in', [first, run])
       .execute();
     expect(signals).toEqual([{ run_id: run, dedupe_key: `question:${question}` }]);
+  });
+
+  describe('a mention on a card whose item starts a run in the same page', () => {
+    const ask = untrusted('@edgar please review this pull request');
+    const card = (id: string, comments?: readonly string[]): FeedItem => ({
+      upstreamId: upstreamId.parse(id),
+      version: '2099-01-01T00:00:00.000Z',
+      author: { id: 'author-team', email: 'team@example.com' },
+      title: untrusted('Upgrade the backup tool'),
+      body: untrusted('Please upgrade it.'),
+      labels: ['bug'],
+      url: `https://tracker.example.com/${id}`,
+      state: 'open',
+      assignedToEdgar: true,
+      ...(comments === undefined ? {} : { comments: comments.map((text) => untrusted(text)) }),
+    });
+    const on = (id: string, commentId: string) =>
+      comment(commentId, {
+        on: upstreamId.parse(id),
+        onUrl: `https://tracker.example.com/${id}`,
+        body: ask,
+        source: 'card',
+      });
+    const runsOf = (project: ProjectId) =>
+      database()
+        .selectFrom('runs')
+        .select(['workflow', 'ticket', 'input'])
+        .where('project_id', '=', project)
+        .orderBy('workflow')
+        .execute();
+
+    test("starts no answer run when the card's run carries the mention, so one request starts one run", async () => {
+      const project = await oneFeed();
+      expect(await poll(project, [on('CARD-W', 'w1')], workflows, [card('CARD-W', [ask])])).toBe(1);
+      const runs = await runsOf(project);
+      expect(runs.map((run) => [run.workflow, run.ticket])).toEqual([['test.flow', 'CARD-W']]);
+      expect(JSON.stringify(runs[0]?.input)).toContain('please review this pull request');
+    });
+
+    test("still starts the answer run when the card's run does not carry the mention", async () => {
+      const project = await oneFeed();
+      expect(await poll(project, [on('CARD-X', 'x1')], workflows, [card('CARD-X')])).toBe(2);
+      const runs = await runsOf(project);
+      expect(runs.map((run) => run.workflow)).toEqual([answerWorkflow, 'test.flow']);
+    });
+
+    test('still starts the answer run when the run carries only a shorter comment that this one begins with', async () => {
+      const project = await oneFeed();
+      expect(
+        await poll(project, [on('CARD-P', 'p1')], workflows, [card('CARD-P', ['@edgar'])]),
+      ).toBe(2);
+      const runs = await runsOf(project);
+      expect(runs.map((run) => run.workflow)).toEqual([answerWorkflow, 'test.flow']);
+    });
+
+    test('still answers a mention on another card of the same page', async () => {
+      const project = await oneFeed();
+      const items = [card('CARD-Y', [ask])];
+      expect(await poll(project, [on('CARD-Z', 'z1')], workflows, items)).toBe(2);
+      const runs = await runsOf(project);
+      expect(runs.map((run) => [run.workflow, run.ticket])).toEqual([
+        [answerWorkflow, 'CARD-Z'],
+        ['test.flow', 'CARD-Y'],
+      ]);
+    });
   });
 
   test('answers a mention, fenced, and never revises for an outside author or acts on Edgar or old comments', async () => {
