@@ -181,6 +181,19 @@ describe('the planner asks a person', () => {
     expect(state.drafts[0]?.body).toContain(
       "Remove npm from the image (Edgar's own recommendation; nobody was asked)",
     );
+    const vet = state.prompts.find((prompt) => prompt.includes('list what no check proved')) ?? '';
+    expect(vet).toContain('Edgar took these options itself, without asking a person');
+    expect(vet).toContain('Remove npm from the image');
+    expect(vet).toContain('choose "hold" and ask the person about that decision');
+  });
+
+  test('a run whose decisions were all made by people tells the verifier of none of its own', async () => {
+    const state = asking(world().replies.plan ?? '');
+    state.answers.push({ answer: 'wait-for-a-fix' });
+    await drive(flow(state), state, team);
+    const vet = state.prompts.find((prompt) => prompt.includes('list what no check proved')) ?? '';
+    expect(vet).not.toBe('');
+    expect(vet).not.toContain('Edgar took these options itself');
   });
 
   test('a recommended option that needs a person, such as accepting a risk, is still asked', async () => {
