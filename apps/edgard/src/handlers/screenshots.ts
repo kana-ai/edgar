@@ -2,13 +2,14 @@ import { ok } from '@edgar/core';
 import { read, type Database } from '@edgar/database';
 import { posix } from 'node:path';
 import type { Handler } from '../http/pipeline';
+import { evidenceSaid } from './evidence';
 import { findRun } from './record';
 
 /** The most images one run lists, as many as the route answers. */
 const imageLimit = 200;
 
 /**
- * Builds the handler that lists the images a run kept as evidence, such as screenshots of its stack, in path order: each by its file name and the public name `/pub/` serves it under.
+ * Builds the handler that lists the images a run kept as evidence, such as screenshots, as the providers showed them: in their order, each by the words of its mark, and any other after them in path order by its file name, with the public name `/pub/` serves it under; and the lines the providers wrote beside them, such as why there is no image.
  * @param dependencies The database.
  * @returns The handler.
  */
@@ -30,12 +31,16 @@ export function createRunsScreenshots(dependencies: {
         .execute(),
     );
     if (!rows.ok) return rows;
-    return ok({
-      images: rows.value.flatMap((row) =>
-        row.public_name === null
-          ? []
-          : [{ name: posix.basename(row.path), publicName: row.public_name }],
-      ),
-    });
+    const said = await evidenceSaid(database, input.runId);
+    if (!said.ok) return said;
+    const { labels, notes } = said.value;
+    const places = [...labels.keys()];
+    const placeOf = (path: string) => (labels.has(path) ? places.indexOf(path) : places.length);
+    const images = rows.value
+      .toSorted((left, right) => placeOf(left.path) - placeOf(right.path))
+      .flatMap(({ path, public_name: publicName }) =>
+        publicName === null ? [] : [{ name: labels.get(path) ?? posix.basename(path), publicName }],
+      );
+    return ok({ images, notes: [...notes] });
   };
 }

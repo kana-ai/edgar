@@ -1,4 +1,5 @@
 import { routes } from '@edgar/contracts';
+import { jsonb, type Json } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createRunsScreenshots } from '../../src/handlers/screenshots';
@@ -44,6 +45,30 @@ async function keep(runId: string, path: string, publicName: string | null): Pro
     .execute();
 }
 
+/**
+ * Records a step of a run with what it stored.
+ * @param runId The run.
+ * @param name The step.
+ * @param seq Its place in the run.
+ * @param output What it stored.
+ * @returns Nothing.
+ */
+async function stepWith(runId: string, name: string, seq: number, output: Json): Promise<void> {
+  await database
+    .insertInto('steps')
+    .values({
+      run_id: runId,
+      name,
+      seq,
+      stage: 6,
+      kind: 'local',
+      display: 'hidden',
+      max_attempts: 1,
+      output: jsonb(output),
+    })
+    .execute();
+}
+
 await keep(run, 'evidence/stack-screenshots/home.png', home);
 await keep(run, 'evidence/stack-screenshots/health.webp', health);
 await keep(run, 'evidence/stack-screenshots/notes.txt', null);
@@ -64,13 +89,53 @@ describe('runsScreenshots', () => {
         { name: 'health.webp', publicName: health },
         { name: 'home.png', publicName: home },
       ],
+      notes: [],
+    });
+  });
+
+  test('lists the images as the latest evidence shows them, with the lines beside them', async () => {
+    const shown = await seedRun(database, alpha, done);
+    const names = ['a', 'b', 'c'].map((letter) => `${letter}${'d'.repeat(31)}.png`);
+    const [after, before, other] = names;
+    if (after === undefined || before === undefined || other === undefined)
+      throw new Error('three names were made');
+    await keep(shown, 'evidence/screens/after-1.png', after);
+    await keep(shown, 'evidence/screens/before-1.png', before);
+    await keep(shown, 'evidence/a-stack/home.png', other);
+    const section =
+      'One page.\n![Before: /](evidence:before-1.png)![After: /](evidence:after-1.png)';
+    await stepWith(shown, 'evidence', 1, { evidence: [{ mount: 'screens', section: 'Old.' }] });
+    await stepWith(shown, 'collect', 2, {
+      evidence: [{ mount: 'screens', section, files: [] }],
+      slot: 'kept apart',
+    });
+    await stepWith(shown, 'vet', 3, { evidence: 'not read' });
+    expect(await screenshots({ runId: shown }, viewer)).toEqual({
+      ok: true,
+      value: {
+        images: [
+          { name: 'Before: /', publicName: before },
+          { name: 'After: /', publicName: after },
+          { name: 'home.png', publicName: other },
+        ],
+        notes: ['One page.'],
+      },
+    });
+  });
+
+  test('refuses evidence of another shape', async () => {
+    const broken = await seedRun(database, alpha, done);
+    await stepWith(broken, 'collect', 1, { evidence: [{ mount: 'screens' }] });
+    expect(await screenshots({ runId: broken }, viewer)).toMatchObject({
+      ok: false,
+      error: { code: 'error_step_output_invalid' },
     });
   });
 
   test('answers no images for a run that kept none', async () => {
     expect(await screenshots({ runId: empty }, viewer)).toEqual({
       ok: true,
-      value: { images: [] },
+      value: { images: [], notes: [] },
     });
   });
 

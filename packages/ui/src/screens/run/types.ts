@@ -170,7 +170,9 @@ export type RunPage = {
         readonly listed?: boolean | undefined;
       }
     | undefined;
-  /** The images the run kept, such as screenshots of its stack: each by its file name and the address it is served at. */
+  /** What was written beside the run's images, such as why there is none. */
+  readonly screenshotNotes?: readonly string[] | undefined;
+  /** The images the run kept, such as screenshots: each by the words it was shown with and the address it is served at. */
   readonly screenshots?: readonly { readonly name: string; readonly src: string }[] | undefined;
   readonly transcript?:
     | {

@@ -104,6 +104,40 @@ export const ChecksDidNotLoad: Story = {
   },
 };
 
+/** A picture of a white page with one word. */
+const WHITE_PAGE = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 800"><rect width="1280" height="800" fill="#fff"/><text x="40" y="90" font-family="sans-serif" font-size="48" fill="#111">Exports</text></svg>',
+)}`;
+
+/** The pictures of the pages a change reached: a white page keeps an edge, and a long name stays under its picture. */
+export const Screenshots: Story = {
+  args: {
+    run: loaded({
+      ...AUDIT_RUN,
+      screenshotNotes: ['1 page looks different, 1 is new, 4 look the same.'],
+      screenshots: [
+        { name: '/settings/exports, before', src: WHITE_PAGE },
+        { name: '/settings/exports, after', src: `${WHITE_PAGE}#after` },
+        {
+          name: '/settings/organisation/audit-log/exports/scheduled/new, new page',
+          src: `${WHITE_PAGE}#new`,
+        },
+      ],
+    }),
+    initialTab: 'screenshots',
+    initialStep: undefined,
+  },
+  play: async ({ canvasElement }) => {
+    const images = within(canvasElement).getByRole('list', { name: 'Images' });
+    await expect(within(images).getAllByRole('listitem')).toHaveLength(3);
+    for (const item of within(images).getAllByRole('listitem')) {
+      const open = within(item).getByRole('button');
+      await expect(item.offsetWidth).toBe(open.offsetWidth);
+      await expect(getComputedStyle(open, '::after').boxShadow).not.toBe('none');
+    }
+  },
+};
+
 export const Requests: Story = {
   args: { run: loaded({ ...AUDIT_RUN, requests: { 'review-1': STEP_REQUESTS } }) },
   play: async ({ canvasElement }) => {

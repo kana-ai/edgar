@@ -556,7 +556,7 @@ function countsOf(parts: RunParts): RunPage['counts'] {
 }
 
 /**
- * Lists the images the run kept, each by its file name and the address `/pub/` serves it at, beside the console behind the same proxy.
+ * Lists the images the run kept, each by the words it was shown with and the address `/pub/` serves it at, beside the console behind the same proxy.
  * @param screenshots The images, when they loaded.
  * @returns The images, or undefined when there are none.
  */
@@ -566,6 +566,16 @@ function screenshotsOf(
   const images = screenshots?.images ?? [];
   if (images.length === 0) return undefined;
   return images.map((image) => ({ name: image.name, src: `/pub/${image.publicName}` }));
+}
+
+/**
+ * Lists what was written beside the images the run kept.
+ * @param screenshots The images and the lines, when they loaded.
+ * @returns The lines, or undefined when there are none.
+ */
+function notesOf(screenshots: OutputOf<'runsScreenshots'> | undefined): RunPage['screenshotNotes'] {
+  const notes = screenshots?.notes ?? [];
+  return notes.length === 0 ? undefined : notes;
 }
 
 /**
@@ -607,6 +617,7 @@ export function pageOf(parts: RunParts, zone: string): RunPage {
     changes: changesOf(parts),
     checks: checksOf(parts.checks),
     screenshots: screenshotsOf(parts.screenshots),
+    screenshotNotes: notesOf(parts.screenshots),
     transcript: transcriptOf(parts.transcript, zone, detail.runId, parts.timeline, timeline),
     failed: parts.failed?.map(({ tab, refusal }) => ({ tab, cause: refusalCauses[refusal.code] })),
     queue:
