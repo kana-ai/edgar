@@ -27,19 +27,25 @@ async function write(files: Readonly<Record<string, unknown>>): Promise<void> {
  * Builds a folder of the copy.
  * @param folder The folder.
  * @param answer What each command does.
+ * @param stories The story files to show, none for its pages.
  * @returns What it gave, the commands it ran, and what it said before each.
  */
-async function build(folder: string, answer: Run = () => Promise.resolve('done')) {
+async function build(
+  folder: string,
+  answer: Run = () => Promise.resolve('done'),
+  stories: readonly string[] = [],
+) {
   const ran: string[] = [];
   const said: Built[] = [];
   const run: Run = async (program, given, where) => {
     ran.push(`${where}: ${[program, ...given].join(' ')}`);
     return answer(program, given, where);
   };
-  const given = await built(top, folder, run, (before) => {
+  const say = (before: Built): Promise<void> => {
     said.push(before);
     return Promise.resolve();
-  });
+  };
+  const given = await built(top, { folder, stories }, run, say);
   return { given, ran, said };
 }
 
@@ -70,6 +76,39 @@ describe('built', () => {
       'node_modules/a/package.json': {},
     });
     expect((await build('app')).ran).toEqual(['app: yarn run build']);
+  });
+
+  test('prepares what Yarn 2 and later installed or found, which it does not do by itself', async () => {
+    await write({
+      'app/package.json': { scripts: { build: 'x' } },
+      'package.json': { scripts: { prepare: 'y' } },
+      'yarn.lock': '',
+    });
+    expect((await build('app')).ran[1]).toBe('app: yarn run build');
+    await write({ '.yarnrc.yml': 'nodeLinker: node-modules' });
+    const { ran } = await build('app');
+    expect(ran.slice(0, 3)).toEqual([
+      '.: yarn install --frozen-lockfile',
+      '.: yarn run prepare',
+      'app: yarn run build',
+    ]);
+    await write({ 'node_modules/a/package.json': {} });
+    expect((await build('app')).ran[0]).toBe('.: yarn run prepare');
+    const fails: Run = (_, given) => Promise.resolve(given.includes('prepare') ? 'failed' : 'done');
+    const broken = await build('app', fails);
+    expect(broken.given).toEqual({ kind: 'failed', step: 'build', program: 'yarn' });
+    expect(broken.ran).toHaveLength(1);
+    await write({
+      'other/package.json': { scripts: { build: 'x', prepare: 'y' } },
+      'other/.yarnrc.yml': '',
+      'other/pnpm-lock.yaml': '',
+    });
+    expect((await build('other')).ran).toEqual([
+      'other: pnpm install --frozen-lockfile',
+      'other: pnpm run build',
+    ]);
+    await write({ 'package.json': {} });
+    expect((await build('app')).ran[0]).toBe('app: yarn run build');
   });
 
   test('serves with a script when the build made no page, and without a build when there is none', async () => {
@@ -169,5 +208,45 @@ describe('built', () => {
 
   test('says so when the copy has no such package, and runs nothing', async () => {
     expect(await build('gone')).toEqual({ given: { kind: 'gone' }, ran: [], said: [] });
+  });
+
+  test('builds the stories, and names those of the files', async () => {
+    await write({
+      'app/package.json': { scripts: { build: 'x', 'build-storybook': 'y' } },
+      'app/a/index.json': {},
+      'app/a/iframe.html': 'x',
+    });
+    const { given, ran } = await build(
+      'app',
+      async (_, given) => {
+        const told = { id: 'a--one', importPath: './a.stories.ts', type: 'story' };
+        if (given.includes('build-storybook'))
+          await write({
+            'app/b/iframe.html': 'x',
+            'app/book/index.json': { entries: { a: told } },
+            'app/book/iframe.html': 'x',
+            'app/book/index.html': 'x',
+          });
+        return 'done';
+      },
+      ['app/a.stories.ts'],
+    );
+    expect(ran.at(-1)).toBe('app: npm run build-storybook');
+    expect(ran).toHaveLength(2);
+    expect(given).toEqual({ kind: 'stories', root: 'app/book', stories: ['a--one'] });
+  });
+
+  test('says which step of the stories failed, and that a copy tells none yet', async () => {
+    const stories = ['a.stories.ts'];
+    await write({ 'package.json': { scripts: { 'build-storybook': 'y' } } });
+    const done: Run = () => Promise.resolve('done');
+    expect((await build('.', done, stories)).given).toMatchObject({ step: 'page' });
+    const fails: Run = (_, given) =>
+      Promise.resolve(given.includes('build-storybook') ? 'failed' : 'done');
+    expect((await build('.', fails, stories)).given).toMatchObject({ step: 'build' });
+    await write({ 'package.json': { scripts: { build: 'x' } } });
+    const none = await build('.', done, stories);
+    expect(none.given).toEqual({ kind: 'gone' });
+    expect(none.ran).toEqual([]);
   });
 });

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildersOf, listed } from '../../src/program/files.ts';
+import { buildersOf, listed, packagesOf, sourcesOf, tellersOf } from '../../src/program/files.ts';
 
 let top = '';
 
@@ -17,6 +17,16 @@ beforeAll(async () => {
   await writeFile(join(top, 'app/package.json'), JSON.stringify({ scripts: { build: 'x' } }));
   await writeFile(join(top, 'bad/package.json'), '{');
   await writeFile(join(top, 'plain/package.json'), JSON.stringify({ scripts: { lint: 'x' } }));
+  await mkdir(join(top, 'book/.storybook'), { recursive: true });
+  const book = {
+    name: '@m/book',
+    scripts: { 'build-storybook': 'x' },
+    peerDependencies: { vue: '3' },
+  };
+  await writeFile(join(top, 'book/package.json'), JSON.stringify(book));
+  await writeFile(join(top, 'book/.storybook/preview.ts'), 'y');
+  await writeFile(join(top, 'book/a.tsx'), 'z');
+  await writeFile(join(top, 'book/large.ts'), 'z'.repeat(600_000));
   await symlink('/etc', join(top, 'web/link'));
 });
 afterAll(() => rm(top, { recursive: true, force: true }));
@@ -26,6 +36,9 @@ describe('listed', () => {
     expect(await listed(top, 100)).toEqual([
       'app/package.json',
       'bad/package.json',
+      'book/a.tsx',
+      'book/large.ts',
+      'book/package.json',
       'plain/package.json',
       'web/index.html',
     ]);
@@ -42,6 +55,26 @@ describe('listed', () => {
 
 describe('buildersOf', () => {
   test('names the folders whose package builds or serves its pages', async () => {
-    expect(await buildersOf(top, await listed(top, 100))).toEqual(['app']);
+    const packages = await packagesOf(top, await listed(top, 100));
+    expect(buildersOf(packages)).toEqual(['app', 'book']);
+    expect(tellersOf(packages)).toEqual(['book']);
+    expect(packages.find(({ folder }) => folder === 'book')).toEqual({
+      folder: 'book',
+      name: '@m/book',
+      scripts: ['build-storybook'],
+      needs: ['vue'],
+    });
+  });
+});
+
+describe('sourcesOf', () => {
+  test('reads what imports and is imported, and how stories are drawn, but no file too large to be written by hand', async () => {
+    const files = await listed(top, 100);
+    expect(await sourcesOf(top, files, ['book'])).toEqual(
+      new Map([
+        ['book/a.tsx', 'z'],
+        ['book/.storybook/preview.ts', 'y'],
+      ]),
+    );
   });
 });

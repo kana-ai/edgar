@@ -231,6 +231,9 @@ describe('glanced', () => {
     expect((await glanced(pageOf({ facts }).page, address, '/', waits)).withheld).toBe('login');
     const own = await glanced(pageOf({ facts }).page, address, '/sign-in', waits);
     expect(own.withheld).toBeNull();
+    const story = { ...plain, path: '/iframe.html', asks: true };
+    const asked = await glanced(pageOf({ facts: story }).page, address, '/iframe.html?id=a', waits);
+    expect(asked.withheld).toBeNull();
     const moved = { ...plain, path: '/home', asks: false };
     const { withheld } = await glanced(pageOf({ facts: moved }).page, address, '/', waits);
     expect(withheld).toBeNull();

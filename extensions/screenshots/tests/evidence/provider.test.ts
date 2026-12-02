@@ -227,7 +227,7 @@ describe('screenshots', () => {
       ['look', 'change', 'none'],
       ['look', 'base', 'none'],
     ]);
-    expect(planIn(ran[1])).toEqual({ task: 'build', folder: 'app' });
+    expect(planIn(ran[1])).toEqual({ task: 'build', folder: 'app', stories: [] });
     expect(planIn(ran[3])).toEqual({ task: 'look', browser: '/usr/bin/browser', source: dist });
     expect(planIn(ran[4])).toMatchObject({ source: server });
     expect(ran.reduce((sum, program) => sum + program.timeoutSeconds, 0)).toBeLessThan(20 * 60);
@@ -253,7 +253,7 @@ describe('screenshots', () => {
       ['registry', 'its packages come from a private registry'],
       ['install', 'its packages could not be installed'],
       ['build', 'its build failed'],
-      ['page', 'nothing in it makes or serves a page'],
+      ['page', 'nothing in it makes or serves a page that shows the change'],
     ] as const) {
       const failed = made({ kind: 'failed', step, program: 'pnpm' }, { exitCode: 1 });
       const base = await ask([found, failed]);
@@ -357,6 +357,43 @@ describe('screenshots', () => {
     expect(section.indexOf('`/z.html` changed')).toBeLessThan(section.indexOf('`/` changed'));
   });
 
+  test('shows the stories a change reaches, in their order, by their names', async () => {
+    const found = left({
+      'found.json': { kind: 'stories', folder: 'app', stories: ['app/z.stories.tsx'] },
+    });
+    const told = made({ kind: 'stories', root: 'app/book', stories: ['z--one', 'a--one'] });
+    const before = look({ '/z--one': png, '/a--one': png });
+    const after = look({ '/z--one': other, '/a--one': other });
+    const { given, ran } = await ask([found, told, told, before, after, before]);
+    expect(ran.map((program) => program.name)).toEqual([
+      'find',
+      'build',
+      'build',
+      'look',
+      'look',
+      'look',
+    ]);
+    const section = given.ok ? given.value.section : '';
+    expect(section).toContain('2 of 2 stories look different.');
+    expect(section.indexOf('`z--one` changed')).toBeGreaterThan(0);
+    expect(section.indexOf('`z--one` changed')).toBeLessThan(section.indexOf('`a--one` changed'));
+    const plan: unknown = JSON.parse(
+      String(ran[1]?.files.find(({ name }) => name === 'plan.json')?.contents),
+    );
+    expect(plan).toEqual({ task: 'build', folder: 'app', stories: ['app/z.stories.tsx'] });
+  });
+
+  test('does not look for stories in a copy that has none of them', async () => {
+    const found = left({
+      'found.json': { kind: 'stories', folder: 'app', stories: ['app/z.stories.tsx'] },
+    });
+    const none = made({ kind: 'stories', root: 'app/book', stories: [] });
+    const told = made({ kind: 'stories', root: 'app/book', stories: ['z--one'] });
+    const { given, ran } = await ask([found, none, told, look({ '/z--one': png })]);
+    expect(ran).toHaveLength(4);
+    expect(given.ok ? given.value.section : '').toContain('`z--one` is new');
+  });
+
   test('refuses an answer that is not the program’s', async () => {
     for (const answer of [
       left({ 'found.json': { kind: 'site', root: '../x', entries: ['a.html'] } }),
@@ -364,6 +401,8 @@ describe('screenshots', () => {
       left({ 'found.json': { kind: 'site', root: 'web', entries: ['../a.html'] } }),
       left({ 'found.json': { kind: 'other' } }),
       left({ 'found.json': { kind: 'build', folder: '../app' } }),
+      left({ 'found.json': { kind: 'stories', folder: '.', stories: ['../a.stories.ts'] } }),
+      left({ 'found.json': { kind: 'stories', folder: '.', stories: Array(11).fill('a.ts') } }),
       left({ 'found.json': new Uint8Array([123]) }),
     ])
       expect((await ask([answer])).given).toMatchObject({

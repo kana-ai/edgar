@@ -1,4 +1,4 @@
-/** Where the pages of a copy come from: a folder of files, whose one page draws every address when it is single, or a script of a package that serves them. */
+/** Where the pages of a copy come from: a folder of files, whose one page draws every address when it is single, a folder of built stories with the names of those to look at, or a script of a package that serves them. */
 export type Source =
   | {
       readonly kind: 'files';
@@ -6,6 +6,7 @@ export type Source =
       readonly entries: readonly string[];
       readonly single: boolean;
     }
+  | { readonly kind: 'stories'; readonly root: string; readonly stories: readonly string[] }
   | {
       readonly kind: 'server';
       readonly folder: string;
@@ -23,16 +24,17 @@ export type Built =
       readonly program: string;
     };
 
-/** What the program is asked to do: find the pages a change reaches, build them, or look at them. */
+/** What the program is asked to do: find the pages a change reaches, build them or the stories of some files, or look at them. */
 export type Plan =
   | { readonly task: 'find'; readonly changed: readonly string[] }
-  | { readonly task: 'build'; readonly folder: string }
+  | { readonly task: 'build'; readonly folder: string; readonly stories: readonly string[] }
   | { readonly task: 'look'; readonly browser: string; readonly source: Source };
 
-/** What was found: a folder of pages to look at with the pages to start from, a folder that must be built first, or nothing that draws a page. */
+/** What was found: a folder of pages to look at with the pages to start from, a folder that must be built first, a folder whose stories must be with their files, or nothing that draws a page. */
 export type Found =
   | { readonly kind: 'site'; readonly root: string; readonly entries: readonly string[] }
   | { readonly kind: 'build'; readonly folder: string }
+  | { readonly kind: 'stories'; readonly folder: string; readonly stories: readonly string[] }
   | { readonly kind: 'none' };
 
 /** Why a page has no picture: its status is not 200, it asks for a sign-in, it shows nothing, it is a template no server filled, it took too long, the browser could not draw it, or its picture or text is too large. */

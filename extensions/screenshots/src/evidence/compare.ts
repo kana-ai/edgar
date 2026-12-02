@@ -93,11 +93,11 @@ function outcomeOf(pair: Pair, again: Looked | undefined): Outcome | undefined {
 }
 
 /**
- * Compares the looks at the base and at the change, page by page: pages whose own file changed first, then the others by path. A page only one look saw is never called new or removed when the other left pages out.
+ * Compares the looks at the base and at the change, page by page: those that are shown first, in their order, then the others by path. A page only one look saw is never called new or removed when the other left pages out.
  * @param base The first look at the base.
  * @param change The look at the change.
  * @param again The second look at the base, if there was one.
- * @param first The paths of the pages whose own file changed.
+ * @param first The paths of the pages that are shown first.
  * @returns The pages there is something to say of.
  */
 export function compared(
@@ -108,7 +108,8 @@ export function compared(
 ): Compared[] {
   const old = new Map(base.pages.map((page) => [page.path, page]));
   const young = new Map(change.pages.map((page) => [page.path, page]));
-  const rank = (path: string): number => (first.includes(path) ? 0 : 1);
+  const places = new Map(first.map((path, index) => [path, index]));
+  const rank = (path: string): number => places.get(path) ?? first.length;
   const paths = [...new Set([...old.keys(), ...young.keys()])].toSorted(
     (left, right) => rank(left) - rank(right) || (left < right ? -1 : 1),
   );

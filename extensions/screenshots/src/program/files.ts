@@ -1,5 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { inside } from './site.ts';
 
 /** The most files of a copy that are listed. */
 export const fileLimit = 50_000;
@@ -7,8 +8,31 @@ export const fileLimit = 50_000;
 /** Folders whose files a project did not write. */
 const foreign = new Set(['node_modules', 'bower_components', 'vendor']);
 
+/** The script of a package that builds its stories. */
+export const storyScript = 'build-storybook';
+
 /** The scripts of a package that make or serve pages. */
-const buildScripts = ['build', 'dev', 'start', 'preview', 'storybook', 'build-storybook'];
+const buildScripts = new Set(['build', 'dev', 'start', 'preview', 'storybook', storyScript]);
+
+/** Where a package names what it takes from outside. */
+const needing = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
+
+/** The folder of a package that says how its stories are drawn. */
+export const drawnBy = '.storybook';
+
+/** A file that imports others or is imported without its ending. */
+export const importing = /\.(?:m?[jt]sx?|vue|svelte|astro|css|scss|sass|less)$/i;
+
+/** The longest file whose imports are read, in characters. */
+const sourceLimit = 500_000;
+
+/** A package of the copy: its folder, its name, its scripts and the names of what it takes from outside. */
+export interface Package {
+  readonly folder: string;
+  readonly name: string | undefined;
+  readonly scripts: readonly string[];
+  readonly needs: readonly string[];
+}
 
 /**
  * Lists the files of a folder by path, in one stable order, without hidden ones, installed packages or anything behind a link.
@@ -53,19 +77,74 @@ export async function jsonOf(path: string): Promise<unknown> {
 }
 
 /**
- * Names the folders whose package makes or serves its pages with a script.
+ * Reads the packages of the copy.
  * @param top The folder.
  * @param files Its files.
- * @returns The folders, `.` for the top.
+ * @returns The packages.
  */
-export async function buildersOf(top: string, files: readonly string[]): Promise<string[]> {
-  const found: string[] = [];
+export async function packagesOf(top: string, files: readonly string[]): Promise<Package[]> {
+  const found: Package[] = [];
   for (const file of files) {
     if (file !== 'package.json' && !file.endsWith('/package.json')) continue;
     const read = await jsonOf(join(top, file));
-    const scripts = isFields(read) ? read['scripts'] : undefined;
-    if (isFields(scripts) && buildScripts.some((name) => typeof scripts[name] === 'string'))
-      found.push(file === 'package.json' ? '.' : file.slice(0, -'/package.json'.length));
+    if (!isFields(read)) continue;
+    const { name, scripts } = read;
+    const named = isFields(scripts) ? scripts : {};
+    found.push({
+      folder: file === 'package.json' ? '.' : file.slice(0, -'/package.json'.length),
+      name: typeof name === 'string' ? name : undefined,
+      scripts: Object.keys(named).filter((script) => typeof named[script] === 'string'),
+      needs: needing.flatMap((list) => (isFields(read[list]) ? Object.keys(read[list]) : [])),
+    });
   }
   return found;
+}
+
+/**
+ * Names the folders whose package makes or serves its pages with a script.
+ * @param packages The packages of the copy.
+ * @returns The folders, `.` for the top.
+ */
+export function buildersOf(packages: readonly Package[]): string[] {
+  return packages
+    .filter(({ scripts }) => scripts.some((name) => buildScripts.has(name)))
+    .map(({ folder }) => folder);
+}
+
+/**
+ * Names the folders whose package tells stories.
+ * @param packages The packages of the copy.
+ * @returns The folders, `.` for the top.
+ */
+export function tellersOf(packages: readonly Package[]): string[] {
+  return packages
+    .filter(({ scripts }) => scripts.includes(storyScript))
+    .map(({ folder }) => folder);
+}
+
+/**
+ * Reads the files of the copy that import others, with those that say how stories are drawn; none too large to be written by hand.
+ * @param top The folder.
+ * @param files Its files.
+ * @param tellers The folders whose package tells stories.
+ * @returns The files with their text.
+ */
+export async function sourcesOf(
+  top: string,
+  files: readonly string[],
+  tellers: readonly string[],
+): Promise<Map<string, string>> {
+  const drawing: string[] = [];
+  for (const folder of tellers) {
+    const place = inside(folder, drawnBy);
+    const names = await listed(join(top, place), fileLimit);
+    drawing.push(...names.map((name) => `${place}/${name}`));
+  }
+  const sources = new Map<string, string>();
+  for (const file of [...files, ...drawing]) {
+    if (!importing.test(file)) continue;
+    const text = await readFile(join(top, file), 'utf8').catch(() => '');
+    if (text !== '' && text.length <= sourceLimit) sources.set(file, text);
+  }
+  return sources;
 }
