@@ -186,6 +186,7 @@ The same extension can be mounted twice with different ids. A project's `[[feede
 | [Docker](../guides/docker.md)                                           | `@edgar/extension-docker`                      | logs, feeder                           | yes             |
 | [Google Cloud Logging](../guides/google-cloud-logging.md)               | `@edgar/extension-google-cloud-logging`        | logs, feeder                           | yes             |
 | [Google Cloud Secret Manager](../guides/google-cloud-secret-manager.md) | `@edgar/extension-google-cloud-secret-manager` | secrets                                | yes             |
+| [Screenshots](../guides/screenshots.md)                                 | `@edgar/extension-screenshots`                 | evidence                               | yes             |
 | [Workflows](../guides/workflows.md)                                     | `@edgar/extension-workflows`                   | none; `edgard` registers its workflows | no; not mounted |
 
 "Built in" means the package is in `packages/extensions/src/registry/builtin.ts`. A workspace can import a built-in extension without installing it. Each extension's guide holds everything about it: setup, options, variables, hosts, limits and errors. Its `README.md` is the short page npm shows, with a link to the guide.

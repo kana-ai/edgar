@@ -12,6 +12,7 @@ import * as googleCloudLogging from '@edgar/extension-google-cloud-logging';
 import * as googleCloudSecretManager from '@edgar/extension-google-cloud-secret-manager';
 import * as googleIap from '@edgar/extension-google-iap';
 import * as linear from '@edgar/extension-linear';
+import * as screenshots from '@edgar/extension-screenshots';
 import * as slack from '@edgar/extension-slack';
 import * as uptimerobot from '@edgar/extension-uptimerobot';
 import * as vanta from '@edgar/extension-vanta';
@@ -31,6 +32,7 @@ export const resolveHostModule = hostResolver({
   '@edgar/extension-google-cloud-secret-manager': googleCloudSecretManager,
   '@edgar/extension-google-iap': googleIap,
   '@edgar/extension-linear': linear,
+  '@edgar/extension-screenshots': screenshots,
   '@edgar/extension-slack': slack,
   '@edgar/extension-uptimerobot': uptimerobot,
   '@edgar/extension-vanta': vanta,

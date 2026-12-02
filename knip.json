@@ -11,6 +11,9 @@
     "packages/database": {
       "entry": ["kysely.config.ts", "tables/drift.ts", "migrations/*.ts", "tests/**/*.test.ts"],
       "ignoreDependencies": ["kysely-codegen"]
+    },
+    "extensions/screenshots": {
+      "entry": ["src/program/main.ts"]
     }
   }
 }
