@@ -32,8 +32,13 @@ describe('installOf', () => {
 
   test('never changes a lockfile, and installs with npm where there is none', () => {
     expect(installOf(['package-lock.json'], '.').arguments[0]).toBe('ci');
-    for (const lock of ['pnpm-lock.yaml', 'yarn.lock', 'bun.lock'])
+    for (const lock of ['yarn.lock', 'bun.lock'])
       expect(installOf([lock], '.').arguments).toEqual(['install', '--frozen-lockfile']);
+    expect(installOf(['pnpm-lock.yaml'], '.').arguments).toEqual([
+      'install',
+      '--frozen-lockfile',
+      '--config.strict-dep-builds=false',
+    ]);
     expect(installOf(['app/package.json', 'other/yarn.lock'], 'app')).toEqual({
       root: 'app',
       program: 'npm',

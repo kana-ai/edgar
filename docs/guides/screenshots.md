@@ -22,7 +22,7 @@ A change in a folder whose `package.json` builds or serves pages is built first,
 
 Both copies are built in the sandbox, where only the package registries are reachable:
 
-1. It installs with the lockfile nearest over the folder, and the program that wrote it: npm, pnpm, Yarn or Bun. The lockfile is never changed. What the project's own setup steps installed is used as it is.
+1. It installs with the lockfile nearest over the folder, and the program that wrote it: npm, pnpm, Yarn or Bun. The lockfile is never changed, and a dependency's own scripts run only where the program runs them by itself: what pnpm leaves out is no reason to stop. What the project's own setup steps installed is used as it is.
 2. It runs the `build` script, if there is one, and takes the topmost folder the build wrote an `index.html` in. A build that only writes scripts below a page that was there takes that page's folder.
 3. When the build makes no page, the first of the scripts `start`, `preview` and `dev` serves the pages, with no network. It is told its port in `PORT`, or says its own address.
 4. A package that makes no page, such as a library of a workspace, is tried again from the package around it.

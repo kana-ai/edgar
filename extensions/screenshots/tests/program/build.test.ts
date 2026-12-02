@@ -58,7 +58,10 @@ describe('built', () => {
       if (given.includes('build')) await write({ 'app/dist/index.html': 'x' });
       return 'done';
     });
-    expect(ran).toEqual(['.: pnpm install --frozen-lockfile', 'app: pnpm run build']);
+    expect(ran).toEqual([
+      '.: pnpm install --frozen-lockfile --config.strict-dep-builds=false',
+      'app: pnpm run build',
+    ]);
     expect(given).toEqual({
       kind: 'files',
       root: 'app/dist',
@@ -106,7 +109,7 @@ describe('built', () => {
       'other/pnpm-lock.yaml': '',
     });
     expect((await build('other')).ran).toEqual([
-      'other: pnpm install --frozen-lockfile',
+      'other: pnpm install --frozen-lockfile --config.strict-dep-builds=false',
       'other: pnpm run build',
     ]);
     await write({ 'package.json': {} });

@@ -8,10 +8,13 @@ export interface Install {
   readonly arguments: readonly string[];
 }
 
+/** Installs a package whose own scripts pnpm does not run, where its newer releases fail the install; the scripts stay unrun. */
+const allowance = '--config.strict-dep-builds=false';
+
 /** The lockfiles, and how the program that wrote each installs from it without changing it. */
 const locks: readonly (readonly [file: string, program: string, arguments_: readonly string[]])[] =
   [
-    ['pnpm-lock.yaml', 'pnpm', ['install', '--frozen-lockfile']],
+    ['pnpm-lock.yaml', 'pnpm', ['install', '--frozen-lockfile', allowance]],
     ['bun.lock', 'bun', ['install', '--frozen-lockfile']],
     ['bun.lockb', 'bun', ['install', '--frozen-lockfile']],
     ['yarn.lock', 'yarn', ['install', '--frozen-lockfile']],
