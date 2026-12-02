@@ -390,6 +390,9 @@ function factsOf(project: Project, context: RecordsContext): Result<ProjectFacts
     private: first.private,
     configuration: { repository: { url: first.url, branch: first.branch ?? null }, checks },
     ...(releases === undefined ? {} : { releases }),
+    ...(Object.keys(project.file.extensions).length === 0
+      ? {}
+      : { extensions: project.file.extensions }),
   });
 }
 

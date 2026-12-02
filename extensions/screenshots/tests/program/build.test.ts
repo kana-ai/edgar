@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { built, type Run } from '../../src/program/build.ts';
-import type { Built } from '../../src/program/shapes.ts';
+import type { Built, Lines } from '../../src/program/shapes.ts';
 
 let top = '';
 
@@ -28,12 +28,14 @@ async function write(files: Readonly<Record<string, unknown>>): Promise<void> {
  * @param folder The folder.
  * @param answer What each command does.
  * @param stories The story files to show, none for its pages.
+ * @param lines The lines its project sets.
  * @returns What it gave, the commands it ran, and what it said before each.
  */
 async function build(
   folder: string,
   answer: Run = () => Promise.resolve('done'),
   stories: readonly string[] = [],
+  lines: Lines = { prepare: null, serve: null },
 ) {
   const ran: string[] = [];
   const said: Built[] = [];
@@ -45,7 +47,7 @@ async function build(
     said.push(before);
     return Promise.resolve();
   };
-  const given = await built(top, { folder, stories }, run, say);
+  const given = await built(top, { folder, stories, lines }, run, say);
   return { given, ran, said };
 }
 
@@ -248,5 +250,76 @@ describe('built', () => {
     const none = await build('.', done, stories);
     expect(none.given).toEqual({ kind: 'gone' });
     expect(none.ran).toEqual([]);
+  });
+});
+
+describe('built with the lines of a project', () => {
+  const done: Run = () => Promise.resolve('done');
+
+  test('prepares with its line in place of the install and the build, and finds what that made', async () => {
+    await write({ 'app/package.json': { scripts: { build: 'x' } }, 'package-lock.json': '' });
+    const makes: Run = async () => {
+      await write({ 'app/out/index.html': 'x' });
+      return 'done';
+    };
+    const lines = { prepare: 'make ready', serve: null };
+    const { given, ran, said } = await build('app', makes, [], lines);
+    expect(ran).toEqual(['app: /bin/sh -c make ready']);
+    expect(given).toMatchObject({ kind: 'files', root: 'app/out' });
+    expect(said).toEqual([{ kind: 'failed', step: 'prepare', program: 'sh' }]);
+  });
+
+  test('serves with its line, whatever was made', async () => {
+    await write({ 'app/package.json': { scripts: { start: 'x' } } });
+    const lines = { prepare: 'make ready', serve: 'make serve' };
+    const makes: Run = async () => {
+      await write({ 'app/out/index.html': 'x' });
+      return 'done';
+    };
+    expect((await build('app', makes, [], lines)).given).toEqual({
+      kind: 'server',
+      folder: 'app',
+      program: 'sh',
+      script: 'make serve',
+    });
+  });
+
+  test('installs and builds as the package does when only a serving line is set', async () => {
+    await write({ 'app/package.json': { scripts: { build: 'x' } }, 'app/package-lock.json': '' });
+    const lines = { prepare: null, serve: 'make serve' };
+    const { given, ran } = await build('app', done, [], lines);
+    expect(ran).toEqual(['app: npm ci --no-audit --no-fund', 'app: npm run build']);
+    expect(given).toMatchObject({ kind: 'server', program: 'sh' });
+    const broken = await build('app', () => Promise.resolve('failed'), [], lines);
+    expect(broken.given).toMatchObject({ kind: 'failed', step: 'install', program: 'npm' });
+  });
+
+  test('runs nothing before it serves a folder with no package', async () => {
+    await write({ 'app/a.html': 'x' });
+    const { given, ran } = await build('app', done, [], { prepare: null, serve: 'make serve' });
+    expect(ran).toEqual([]);
+    expect(given).toMatchObject({ kind: 'server', script: 'make serve' });
+  });
+
+  test('serves with a script of the package when only a preparing line is set and it makes no page', async () => {
+    await write({ 'app/package.json': { scripts: { start: 'x' } }, 'app/yarn.lock': '' });
+    const lines = { prepare: 'make ready', serve: null };
+    expect((await build('app', done, [], lines)).given).toEqual({
+      kind: 'server',
+      folder: 'app',
+      program: 'yarn',
+      script: 'start',
+    });
+  });
+
+  test('says that its line failed, that nothing serves a page, and that the copy has no such folder', async () => {
+    await write({ 'app/a.html': 'x' });
+    const lines = { prepare: 'make ready', serve: null };
+    const failed = await build('app', () => Promise.resolve('failed'), [], lines);
+    expect(failed.given).toEqual({ kind: 'failed', step: 'prepare', program: 'sh' });
+    expect((await build('app', done, [], lines)).given).toMatchObject({ step: 'page' });
+    const gone = await build('other', done, [], lines);
+    expect(gone.given).toEqual({ kind: 'gone' });
+    expect(gone.ran).toEqual([]);
   });
 });

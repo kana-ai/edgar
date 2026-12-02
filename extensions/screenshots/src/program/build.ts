@@ -2,7 +2,8 @@ import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileLimit, isFields, jsonOf, listed, storyScript } from './files.ts';
 import { bookOf, installOf, outputOf, scriptsOf, type Install } from './recipe.ts';
-import type { Built } from './shapes.ts';
+import type { Built, Lines } from './shapes.ts';
+import { shell } from './launch.ts';
 import { foldersOf, inside } from './site.ts';
 import { toldIn } from './stories.ts';
 
@@ -111,6 +112,26 @@ async function installed(
 }
 
 /**
+ * Runs the line of the shell that makes a folder's pages ready.
+ * @param top The copy.
+ * @param folder The folder.
+ * @param line The line.
+ * @param run Runs a command.
+ * @returns The files before and after it, or that it failed.
+ */
+async function prepared(
+  top: string,
+  folder: string,
+  line: string,
+  run: Run,
+): Promise<Written | Failed> {
+  const before = await marked(top);
+  const ended = await run(shell, ['-c', line], folder);
+  if (ended !== 'done') return { kind: 'failed', step: 'prepare', program: 'sh' };
+  return { kind: 'written', program: 'sh', before, after: await marked(top) };
+}
+
+/**
  * Installs what a package needs and runs its script, told which step would have failed, before each.
  * @param top The copy.
  * @param folder The package's folder.
@@ -188,20 +209,59 @@ async function told(
 }
 
 /**
- * Makes the pages of a package the way its own scripts do, or its stories; one that makes no page, such as a library of a workspace, by the packages around it, the nearest first.
+ * Makes the pages of a folder with the lines its project sets, and the package's own scripts where a line is left out.
  * @param top The copy.
- * @param what The package's folder, and the story files to show, none for its pages.
+ * @param folder The folder.
+ * @param lines The lines.
+ * @param run Runs a command.
+ * @param say Told which step would have failed, before each.
+ * @returns The pages, what serves them, that the copy has no such folder, or the step that failed.
+ */
+async function lined(
+  top: string,
+  folder: string,
+  { prepare, serve }: Lines,
+  run: Run,
+  say: Say,
+): Promise<Built> {
+  if (!(await isThere(join(top, folder)))) return { kind: 'gone' };
+  const scripts = scriptsOf(await jsonOf(join(top, folder, 'package.json')));
+  if (prepare !== null) await say({ kind: 'failed', step: 'prepare', program: 'sh' });
+  const packaged = await isThere(join(top, folder, 'package.json'));
+  if (prepare !== null || packaged) {
+    const ended =
+      prepare === null
+        ? await scripted(top, folder, scripts.build ? 'build' : undefined, run, say)
+        : await prepared(top, folder, prepare, run);
+    if (ended.kind === 'failed') return ended;
+    const output = outputOf(ended.before, ended.after, folder);
+    if (serve === null && output !== undefined) return { kind: 'files', ...output };
+    if (serve === null && scripts.serve !== undefined) {
+      const { program } = installOf(await listed(top, fileLimit), folder);
+      return { kind: 'server', folder, program, script: scripts.serve };
+    }
+  }
+  return serve === null
+    ? { kind: 'failed', step: 'page', program: 'sh' }
+    : { kind: 'server', folder, program: 'sh', script: serve };
+}
+
+/**
+ * Makes the pages of a package the way its own scripts do, or with the lines its project sets, or its stories; one that makes no page, such as a library of a workspace, by the packages around it, the nearest first.
+ * @param top The copy.
+ * @param what The package's folder, the story files to show, none for its pages, and the lines its project sets.
  * @param run Runs a command.
  * @param say Told which step would have failed, before each, so a build that is stopped still says where.
  * @returns The pages, the script that serves them, that there is no such package, or the step that failed.
  */
 export async function built(
   top: string,
-  what: { readonly folder: string; readonly stories: readonly string[] },
+  what: { readonly folder: string; readonly stories: readonly string[]; readonly lines: Lines },
   run: Run,
   say: Say,
 ): Promise<Built> {
-  const { folder, stories } = what;
+  const { folder, stories, lines } = what;
+  if (lines.prepare !== null || lines.serve !== null) return lined(top, folder, lines, run, say);
   const files = new Set(await listed(top, fileLimit));
   if (!files.has(inside(folder, 'package.json'))) return { kind: 'gone' };
   if (stories.length > 0) return told(top, folder, stories, run, say);

@@ -5,7 +5,7 @@ The `screenshots` extension shows what a change does to the pages it reaches: pi
 ## What it does
 
 - It looks at the files a change touched. A change that cannot draw a page runs nothing and says nothing.
-- It finds the pages by itself, in a project of plain files and in one that builds its pages with any framework. No project lists its pages.
+- It finds the pages by itself, in a project of plain files and in one that builds its pages with any framework. No project has to list its pages. One that needs it can [say how](#settings-of-a-project) they are made.
 - It opens each page in a browser, on a clean copy of the base commit and on one with the change, and follows the links of the site.
 - A page that looks different is shown before and after. A new page is shown as new, and one that is gone as it was.
 - A page that lost its picture, because it now answers an error, shows nothing or is not ready in time, is named with the reason.
@@ -73,6 +73,30 @@ Each program runs in a session unit with no network. See [Programs in the sandbo
 
 Every project of the workspace then gets its pictures. No project file changes.
 
+## Settings of a project
+
+A project whose pages cannot be found, built or served as they are can say how, in its own `edgar.toml`. The table is named after the mount's id:
+
+```toml
+[extensions.screenshots]
+folder = "apps/dashboard"
+prepare = "npm ci && npm run build"
+serve = "mkdir -p /tmp/data && DATA_DIR=/tmp/data npm start"
+pages = ["/", "/settings"]
+```
+
+| Key       | Type            | Default | Allowed values                                                         | What it does                                                                                                                                                                                                  |
+| --------- | --------------- | ------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled` | boolean         | `true`  | `true`, `false`                                                        | `false` takes no picture of this project.                                                                                                                                                                     |
+| `folder`  | string          | `.`     | A folder of the repository; only with `prepare` or `serve`             | Where the two lines run. A change in it uses them; a change outside it is found [as above](#how-it-finds-the-pages).                                                                                          |
+| `prepare` | string          | none    | A line of the shell, at most 1,000 characters                          | Runs in place of the install and the `build` script, on both copies, where only the package registries are reachable. Without `serve`, its pages are found [as a build's](#how-it-builds).                    |
+| `serve`   | string          | none    | A line of the shell, at most 1,000 characters                          | Serves the pages, in place of what a build made, with no network. It is told its port in `PORT`, or says its own address. Without `prepare`, the package in the folder, if any, is installed and built first. |
+| `pages`   | list of strings | `[]`    | At most 20 paths, such as `/settings`, of letters, digits and `._~@/-` | The pages to look at before the ones found, such as one no link leads to. Stories ignore it.                                                                                                                  |
+
+Use `serve` for pages a server draws, such as the templates of a Go or Python program. With either line, no stories are shown for a change in the folder. The lines run in the sandbox, as a [check](../reference/configuration.md#checks-1) does. A run keeps the settings it started with.
+
+`edgar doctor` refuses a key the extension does not know, a value that is not allowed, and a table for a mount that is not there. So does `edgard` when it starts.
+
 ## Options
 
 | Option    | Type   | Default                  | Allowed values                              | What it does                    |
@@ -102,23 +126,25 @@ Nothing itself. EDGAR puts the section on the pull request and keeps the picture
 - A page that does not answer 200, sends the reader to a sign-in, shows nothing, is a template that a server fills, or whose text holds what looks like a credential is not shown. Its name and the reason are.
 - Text inside frames and pictures is not checked for credentials.
 - A build may take four minutes, and a server one minute to be ready.
-- A build that reads a service, a database or a private registry fails, and the section says which step did. The project's own [setup steps](../reference/configuration.md) run first, and can install what the build needs.
+- A build that reads a service, a database or a private registry fails, and the section says which step did. The project's own [setup steps](../reference/configuration.md) run first, and can install what the build needs. The project's [`prepare` and `serve`](#settings-of-a-project) can do without it.
+- A change to code alone, such as a handler of a server that draws pages, takes no picture: a changed file must be one a page is made of.
 - It shares the time all evidence providers have: 20 minutes together. A look that was stopped counts what it left out as not looked at, never as new or gone.
 - A change that reaches a story shows stories only. An import through a name that a bundler or `tsconfig.json` maps to another path is followed only when the paths end the same; a change of a configuration file, such as Tailwind's, reaches no story.
 - Not yet built: pages behind a sign-in, other window sizes, dark colours, and pages after a click.
 
 ## Errors
 
-| Code                               | When                                                 | Fix                                                                                 |
-| ---------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `error_screenshots_look_failed`    | The program ended, or was stopped, and left nothing. | Check that `node` and `browser` name programs a session may run. Read EDGAR's log.  |
-| `error_screenshots_answer_invalid` | The program left an answer that is not its own.      | Run the card again. If it happens again, look at what the change does to its pages. |
+| Code                                 | When                                                 | Fix                                                                                 |
+| ------------------------------------ | ---------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `error_screenshots_look_failed`      | The program ended, or was stopped, and left nothing. | Check that `node` and `browser` name programs a session may run. Read EDGAR's log.  |
+| `error_screenshots_answer_invalid`   | The program left an answer that is not its own.      | Run the card again. If it happens again, look at what the change does to its pages. |
+| `error_screenshots_settings_invalid` | The run keeps settings this version does not take.   | Correct the project's table, then run the card again.                               |
 
 A failure of the sandbox itself has its own code, such as `error_check_refused` for a host that cannot take the network away. Every code is in [Error codes](../reference/errors.md#screenshots-extension). A failure leaves a note on the pull request and never stops it.
 
 ## Troubleshooting
 
-- **No section appears.** The change touched no file that draws a page, or no page was found over it.
-- **The section says why there is no picture of a folder.** It names the copy and the step: the program that builds it is not on the host, its packages could not be installed, its build failed, nothing makes or serves a page, or its server was not ready. EDGAR's log has the line `screenshots program failed` with what the step said.
+- **No section appears.** The change touched no file that draws a page, no page was found over it, or the project sets `enabled = false`.
+- **The section says why there is no picture of a folder.** It names the copy and the step: the program that builds it is not on the host, its packages could not be installed, its `prepare` line or its build failed, nothing makes or serves a page, or its server was not ready. EDGAR's log has the line `screenshots program failed` with what the step said.
 - **Every page is `not ready in time` or could not be drawn.** The browser does not run as an agent user. EDGAR's log has the line `screenshots program failed` with what it said.
 - **A page is named as not compared.** It differs each time it is drawn, so a difference would say nothing.

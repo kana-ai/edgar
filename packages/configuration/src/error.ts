@@ -62,6 +62,12 @@ export const errors = {
     description: '#{where} has an id that is not a lowercase slug.',
     fix: "Use lowercase letters, digits and dashes: { id: 'linear-two' }.",
   },
+  error_project_extension_unknown: {
+    kind: 'invalid',
+    description:
+      'Project #{project} has settings under [extensions.#{mount}], but no mounted extension with that id takes settings of a project.',
+    fix: 'Remove [extensions.#{mount}] from projects/#{project}/edgar.toml, or mount that extension under the id #{mount} in edgar.config.ts.',
+  },
   error_mount_duplicate: {
     kind: 'conflict',
     description: '#{where} is mounted twice.',

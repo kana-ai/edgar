@@ -1,4 +1,4 @@
-/** Where the pages of a copy come from: a folder of files, whose one page draws every address when it is single, a folder of built stories with the names of those to look at, or a script of a package that serves them. */
+/** Where the pages of a copy come from: a folder of files, whose one page draws every address when it is single, a folder of built stories with the names of those to look at, or what serves them: a script of a package, or a line of the shell. */
 export type Source =
   | {
       readonly kind: 'files';
@@ -14,21 +14,37 @@ export type Source =
       readonly script: string;
     };
 
-/** What a build made, that the copy has no such package, or the step that failed and the program it ran: the program is not there, the packages come from a private registry or were not installed, the build failed, or nothing makes or serves a page. */
+/** The lines of the shell a project sets: one that makes its pages ready, in place of its install and its build, and one that serves them, in place of what the build made. */
+export interface Lines {
+  readonly prepare: string | null;
+  readonly serve: string | null;
+}
+
+/** What a build made, that the copy has no such package, or the step that failed and the program it ran: the program is not there, the packages come from a private registry or were not installed, the build or the line that prepares failed, or nothing makes or serves a page. */
 export type Built =
   | Source
   | { readonly kind: 'gone' }
   | {
       readonly kind: 'failed';
-      readonly step: 'program' | 'registry' | 'install' | 'build' | 'page';
+      readonly step: 'program' | 'registry' | 'install' | 'prepare' | 'build' | 'page';
       readonly program: string;
     };
 
-/** What the program is asked to do: find the pages a change reaches, build them or the stories of some files, or look at them. */
+/** What the program is asked to do: find the pages a change reaches, build them or the stories of some files, or look at them, from some pages first. */
 export type Plan =
   | { readonly task: 'find'; readonly changed: readonly string[] }
-  | { readonly task: 'build'; readonly folder: string; readonly stories: readonly string[] }
-  | { readonly task: 'look'; readonly browser: string; readonly source: Source };
+  | {
+      readonly task: 'build';
+      readonly folder: string;
+      readonly stories: readonly string[];
+      readonly lines: Lines;
+    }
+  | {
+      readonly task: 'look';
+      readonly browser: string;
+      readonly source: Source;
+      readonly pages: readonly string[];
+    };
 
 /** What was found: a folder of pages to look at with the pages to start from, a folder that must be built first, a folder whose stories must be with their files, or nothing that draws a page. */
 export type Found =

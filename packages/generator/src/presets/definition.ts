@@ -30,6 +30,7 @@ export interface PresetProject {
   readonly slot_environment?: NonNullable<ProjectFile['slot_environment']>;
   readonly stack?: NonNullable<ProjectFile['stack']>;
   readonly workflows?: ProjectFile['workflows'];
+  readonly extensions?: ProjectFile['extensions'];
 }
 
 /** An extension `edgar init` mounts: its mount id, the import and call written into edgar.config.ts, and the variables it reads after its map; a workspace's own extension lists only the variables its map renames. */

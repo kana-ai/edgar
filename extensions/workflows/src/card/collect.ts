@@ -141,7 +141,9 @@ export async function collected<State extends z.infer<typeof Reviewed>>(
   const evidence: EvidenceEntry[] = [];
   for (const [mount, provider] of ports.evidence) {
     const share = Math.max(0, ends - performance.now()) / (ports.evidence.size - evidence.length);
-    const answer = await answerOf(mount, provider, request, Math.floor(share), (ended) =>
+    const settings = state.project.extensions?.[mount] ?? {};
+    const asked = { ...request, settings };
+    const answer = await answerOf(mount, provider, asked, Math.floor(share), (ended) =>
       ports.sandbox(state.slot, changedPaths, ended),
     );
     evidence.push(await entryOf(ports, context, mount, answer));

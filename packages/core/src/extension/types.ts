@@ -47,6 +47,8 @@ export interface ExtensionDefinition<
   readonly version: string;
   readonly options: Options;
   readonly environment: Variables;
+  /** What a project may set for the mount under `[extensions.<mount>]` of its edgar.toml; nothing when left out. */
+  readonly project?: z.ZodType;
   /** The exact https hostnames its capabilities may fetch; an authentication declaring none keeps the host's fetcher. */
   readonly hosts?: readonly string[];
 }

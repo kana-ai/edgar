@@ -71,12 +71,14 @@ function look(
  * @param answers The answers.
  * @param changedPaths The changed paths.
  * @param checkout The run's checkout.
+ * @param settings What the project sets.
  * @returns What it gave, the programs it ran and the lines it logged.
  */
 async function ask(
   answers: readonly (Given | 'refused')[],
   changedPaths: readonly string[] = ['web/a.html'],
   checkout = '/nowhere',
+  settings: Readonly<Record<string, unknown>> = {},
 ) {
   const ran: SandboxProgram[] = [];
   const lines: unknown[] = [];
@@ -105,6 +107,7 @@ async function ask(
     checkout,
     changedPaths,
     variables: {},
+    settings,
     sandbox,
     signal: new AbortController().signal,
   });
@@ -129,6 +132,9 @@ function made(value: unknown, more: Given = {}): Given {
 function planIn(program: SandboxProgram | undefined): unknown {
   return JSON.parse(program?.files.find((file) => file.name === 'plan.json')?.contents ?? '');
 }
+
+/** The lines of a project that sets none. */
+const noLines = { prepare: null, serve: null };
 
 describe('screenshots', () => {
   test('runs nothing and says nothing when no changed file can draw a page', async () => {
@@ -191,6 +197,7 @@ describe('screenshots', () => {
       task: 'look',
       browser: '/usr/bin/browser',
       source: { kind: 'files', root: 'web', entries: ['index.html', 'a.html'], single: false },
+      pages: [],
     });
   });
 
@@ -227,8 +234,18 @@ describe('screenshots', () => {
       ['look', 'change', 'none'],
       ['look', 'base', 'none'],
     ]);
-    expect(planIn(ran[1])).toEqual({ task: 'build', folder: 'app', stories: [] });
-    expect(planIn(ran[3])).toEqual({ task: 'look', browser: '/usr/bin/browser', source: dist });
+    expect(planIn(ran[1])).toEqual({
+      task: 'build',
+      folder: 'app',
+      stories: [],
+      lines: noLines,
+    });
+    expect(planIn(ran[3])).toEqual({
+      task: 'look',
+      browser: '/usr/bin/browser',
+      source: dist,
+      pages: [],
+    });
     expect(planIn(ran[4])).toMatchObject({ source: server });
     expect(ran.reduce((sum, program) => sum + program.timeoutSeconds, 0)).toBeLessThan(20 * 60);
     expect(given.ok ? given.value.section : '').toContain('1 of 1 page looks different.');
@@ -252,6 +269,7 @@ describe('screenshots', () => {
       ['program', 'it is built with `pnpm`, which this host does not have'],
       ['registry', 'its packages come from a private registry'],
       ['install', 'its packages could not be installed'],
+      ['prepare', 'the line that `prepare` sets for it failed'],
       ['build', 'its build failed'],
       ['page', 'nothing in it makes or serves a page that shows the change'],
     ] as const) {
@@ -380,7 +398,12 @@ describe('screenshots', () => {
     const plan: unknown = JSON.parse(
       String(ran[1]?.files.find(({ name }) => name === 'plan.json')?.contents),
     );
-    expect(plan).toEqual({ task: 'build', folder: 'app', stories: ['app/z.stories.tsx'] });
+    expect(plan).toEqual({
+      task: 'build',
+      folder: 'app',
+      stories: ['app/z.stories.tsx'],
+      lines: noLines,
+    });
   });
 
   test('does not look for stories in a copy that has none of them', async () => {
@@ -434,6 +457,7 @@ describe('screenshots', () => {
       { kind: 'files', root: '/etc', entries: ['index.html'], single: true },
       { kind: 'server', folder: 'app', program: 'rm', script: 'start' },
       { kind: 'server', folder: 'app', program: 'npm', script: 'x; y' },
+      { kind: 'server', folder: 'app', program: 'sh', script: '' },
       { kind: 'failed', step: 'other', program: 'npm' },
     ])
       expect(
@@ -455,5 +479,84 @@ describe('screenshots', () => {
     const many = Array.from({ length: 60_000 }, (_, index) => `web/${'p'.repeat(300)}${index}.css`);
     const { ran } = await ask([left({ 'found.json': { kind: 'none' } })], many);
     expect(ran).toHaveLength(1);
+  });
+});
+
+describe('the settings of a project', () => {
+  test('turn the pictures off', async () => {
+    const { given, ran } = await ask([], ['web/a.html'], '/nowhere', { enabled: false });
+    expect(given).toEqual(ok({ section: '', files: [] }));
+    expect(ran).toEqual([]);
+  });
+
+  test('build and serve a folder with their own lines, without looking for its pages', async () => {
+    const server = { kind: 'server', folder: 'app', program: 'sh', script: 'make serve' };
+    const settings = { folder: 'app', prepare: 'make ready', serve: 'make serve' };
+    const looks = [look({ '/': png }), look({ '/': png })];
+    const { given, ran } = await ask(
+      [made(server), made(server), ...looks],
+      ['api/a.css', 'app/a.html'],
+      '/nowhere',
+      settings,
+    );
+    expect(ran.map((program) => program.name)).toEqual(['build', 'build', 'look', 'look']);
+    expect(planIn(ran[0])).toEqual({
+      task: 'build',
+      folder: 'app',
+      stories: [],
+      lines: { prepare: 'make ready', serve: 'make serve' },
+    });
+    expect(planIn(ran[2])).toMatchObject({ source: server });
+    expect(given.ok ? given.value.section : '').toContain('looks the same as before');
+  });
+
+  test('leave a change outside their folder to what is found', async () => {
+    const found = left({ 'found.json': { kind: 'none' } });
+    const { ran } = await ask([found], ['api/a.css', 'application/a.html'], '/nowhere', {
+      folder: 'app',
+      serve: 'make serve',
+    });
+    expect(ran.map((program) => program.name)).toEqual(['find']);
+  });
+
+  test('keep the line they leave out empty', async () => {
+    const served = await ask([], ['a.html'], '/nowhere', { serve: 'make serve' });
+    expect(planIn(served.ran[0])).toMatchObject({
+      folder: '.',
+      lines: { prepare: null, serve: 'make serve' },
+    });
+    const ready = await ask([], ['a.html'], '/nowhere', { prepare: 'make ready' });
+    expect(planIn(ready.ran[0])).toMatchObject({ lines: { prepare: 'make ready', serve: null } });
+  });
+
+  test('name pages to start from', async () => {
+    const answers = [left({ 'found.json': site }), look({ '/': png }), look({ '/': png })];
+    const { ran } = await ask(answers, ['web/a.html'], '/nowhere', { pages: ['/', '/team/all'] });
+    expect(planIn(ran[1])).toMatchObject({ pages: ['', 'team/all'] });
+  });
+
+  test('are refused when they are not right, and nothing runs', async () => {
+    for (const settings of [
+      { other: 1 },
+      { enabled: 'no' },
+      { folder: 'app' },
+      { folder: '/app', serve: 'x' },
+      { folder: 'a/../b', serve: 'x' },
+      { folder: '..', serve: 'x' },
+      { folder: 'a/', serve: 'x' },
+      { serve: ' ' },
+      { prepare: 'x'.repeat(1001) },
+      { pages: ['settings'] },
+      { pages: ['/a?b'] },
+      { pages: ['//example.com'] },
+      { pages: Array.from({ length: 21 }, (_, index) => `/${index}`) },
+    ]) {
+      const { given, ran } = await ask([], ['web/a.html'], '/nowhere', settings);
+      expect(given).toMatchObject({
+        ok: false,
+        error: { code: 'error_screenshots_settings_invalid', retry: 'permanent' },
+      });
+      expect(ran).toEqual([]);
+    }
   });
 });

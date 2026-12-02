@@ -225,6 +225,9 @@ function projectToml(project: PresetProject): string {
     '',
     ...sectionOf(`stages.${step}`, stage).slice(0, -1),
   ]);
+  const extensions = Object.entries(project.extensions ?? {}).flatMap(([mount, settings]) =>
+    innerSection(`extensions.${mount}`, settings),
+  );
   const aliases = project.routing?.aliases ?? [];
   return [
     '[project]',
@@ -243,6 +246,7 @@ function projectToml(project: PresetProject): string {
     ...innerSection('approvals', project.approvals),
     ...innerSection('slot_environment', project.slot_environment),
     ...stackLines(project.stack),
+    ...extensions,
     ...(aliases.length === 0 ? [] : ['', '[routing]', `aliases = ${valueOf(aliases)}`]),
     ...knobLines(project.workflows ?? {}),
     '',

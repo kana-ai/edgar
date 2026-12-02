@@ -584,6 +584,41 @@ describe('a preset project with log investigations and releases', () => {
   });
 });
 
+describe('a preset project with settings for an extension', () => {
+  test('writes [extensions.<mount>] into a project file that loads with the same values', () => {
+    const text = [
+      '[workspace]\nname = "team"\nextensions = ["github"]',
+      '[[projects]]\nname = "api"\nrepositories = ["https://github.com/example/api"]',
+      '[projects.extensions.shots]\nenabled = false\nserve = "run \\"it\\""\npages = ["/a", "/b"]\nlimit = 2\n',
+      '[projects.extensions.other]\n',
+    ].join('\n');
+    const preset = parsePresetFile('team.toml', text);
+    const project = (preset.ok ? workspaceFiles(preset.value) : []).find(
+      (generated) => generated.path === 'projects/api/edgar.toml',
+    );
+    expect(
+      parseTomlFile('projects/api/edgar.toml', project?.content ?? '', ProjectFile),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        extensions: {
+          shots: { enabled: false, serve: 'run "it"', pages: ['/a', '/b'], limit: 2 },
+          other: {},
+        },
+      },
+    });
+  });
+
+  test('writes no table when it sets none', () => {
+    const text =
+      '[workspace]\nname = "team"\nextensions = ["github"]\n[[projects]]\nname = "api"\nrepositories = ["https://github.com/example/api"]\n';
+    const preset = parsePresetFile('team.toml', text);
+    const [project] = preset.ok ? preset.value.projects : [];
+    expect(project?.name).toBe('api');
+    expect(Object.keys(project ?? {})).not.toContain('extensions');
+  });
+});
+
 describe('a preset project with pull request labels', () => {
   test('writes labels into each [[repositories]] entry of a project file that loads with the same values', () => {
     const text = [

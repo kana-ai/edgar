@@ -303,6 +303,20 @@ describe('the project port', () => {
     });
   });
 
+  test('freezes what the project sets for the mounted extensions, and nothing when it sets none', async () => {
+    const run = await runOf('web');
+    const extensions = { shots: { folder: 'app', pages: ['/a'] } };
+    const set = { ...web, file: { ...web.file, extensions } };
+    const read = (project: typeof web) =>
+      projectOf({ ...context, projects: [project], forges: ['github'] })({
+        runId: run,
+        step: 'seen',
+      });
+    expect(await read(set)).toMatchObject({ ok: true, value: { extensions } });
+    const none = await read(web);
+    expect(none.ok && Object.keys(none.value)).not.toContain('extensions');
+  });
+
   test('refuses a workspace with no forge, and two forges when the repository names none', async () => {
     const run = await runOf('web');
     const read = (forges: readonly string[]) =>

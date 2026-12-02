@@ -1,4 +1,4 @@
-import { forgeProblems, type Project } from '@edgar/configuration';
+import { forgeProblems, settingsProblems, type Project } from '@edgar/configuration';
 import {
   err,
   fromPromise,
@@ -277,6 +277,38 @@ function feederMounts(projects: readonly Project[]): {
 }
 
 /**
+ * Builds the feeder of each mount a project reads and the tracker of each mount a project or a feeder writes to.
+ * @param mounts The mounted extensions.
+ * @param context The host context the capabilities are built with.
+ * @param feeding The mounts the feeders read and the trackers they name.
+ * @param feeding.read The mounts the feeders read.
+ * @param feeding.named The trackers the feeders and the `[[investigate]]` entries name.
+ * @returns The feeders, the trackers, those of the mounts a feeder reads apart, and every one that failed to build.
+ */
+function itemPortsOf(
+  mounts: readonly ExtensionMount[],
+  context: MountContext,
+  { read, named }: { readonly read: ReadonlySet<string>; readonly named: ReadonlySet<string> },
+) {
+  const feeders = new Map<string, { readonly feeder: Feeder; readonly kind: string }>();
+  const trackers = new Map<string, Tracker>();
+  const conversations = new Map<string, Tracker>();
+  const problems: Problem[] = [];
+  for (const mount of mounts) {
+    const feeder = read.has(mount.mountId) ? mount.feeder?.(context) : undefined;
+    if (feeder?.ok === true)
+      feeders.set(mount.mountId, { feeder: feeder.value, kind: mount.definition.name });
+    if (feeder?.ok === false) problems.push(feeder.error);
+    const writes = named.has(mount.mountId) || feeder?.ok === true;
+    const tracker = writes ? mount.tracker?.(context) : undefined;
+    if (tracker?.ok === true)
+      (read.has(mount.mountId) ? conversations : trackers).set(mount.mountId, tracker.value);
+    if (tracker?.ok === false) problems.push(tracker.error);
+  }
+  return { feeders, trackers, conversations, problems };
+}
+
+/**
  * Builds the feeders the projects read from and the trackers they write back to; every mount a feeder reads gets its tracker for comments and the seen reaction on the run's own item, so a question or a reply lands where the person can answer, and the card's status when its feeder sets `statuses`; a tracker that is also some feeder's mount, and that no feeder lets Edgar move, is a team tracker, listed as refused, whose status and labels Edgar never writes; "none" writes nowhere. A repository whose forge mount cannot be picked fails the sources, so a second forge never breaks runs only once they start.
  * Every mount with a notifier posts every notice, each from its own outbox row; only the first one, in mount order, posts a question's updates, into the thread its question's post opened.
  * shortcut: one channel per workspace, the first mount that offers one, a mount whose settings leave listening off offering none; route replies by mount when a workspace mounts two.
@@ -290,7 +322,8 @@ export function sourcesOf(
   context: MountContext,
   projects: readonly Project[],
 ): Result<Sources, Problems> {
-  const { read, named, moves, refused } = feederMounts(projects);
+  const { moves, refused, ...feeding } = feederMounts(projects);
+  const { feeders, trackers, conversations, ...fed } = itemPortsOf(mounts, context, feeding);
   const built = forgesOf(mounts, context);
   const shown = evidenceOf(mounts, context);
   const projected = projectedOf(mounts, context, projects);
@@ -298,25 +331,12 @@ export function sourcesOf(
   const { notifiers, channel, ...heard } = noticesOf(mounts, context);
   const timed = schedulesOf(mounts, context);
   const offered = toolsOf(mounts, context);
-  const parts = [built, shown, sourced, heard, projected, timed, offered];
+  const parts = [built, shown, sourced, heard, projected, timed, offered, fed];
   const problems: Problem[] = parts.flatMap((part) => part.problems);
-  const feeders = new Map<string, { readonly feeder: Feeder; readonly kind: string }>();
-  const trackers = new Map<string, Tracker>();
-  const conversations = new Map<string, Tracker>();
-  for (const mount of mounts) {
-    const feeder = read.has(mount.mountId) ? mount.feeder?.(context) : undefined;
-    if (feeder?.ok === true)
-      feeders.set(mount.mountId, { feeder: feeder.value, kind: mount.definition.name });
-    if (feeder?.ok === false) problems.push(feeder.error);
-    const writes = named.has(mount.mountId) || feeder?.ok === true;
-    const tracker = writes ? mount.tracker?.(context) : undefined;
-    if (tracker?.ok === true)
-      (read.has(mount.mountId) ? conversations : trackers).set(mount.mountId, tracker.value);
-    if (tracker?.ok === false) problems.push(tracker.error);
-  }
   problems.push(
     ...misplacedTrust(mounts, projects, feeders),
     ...forgeProblems(projects, [...built.forges.keys()]),
+    ...settingsProblems(projects, mounts),
   );
   if (problems.length > 0) return err(problems);
   return ok({

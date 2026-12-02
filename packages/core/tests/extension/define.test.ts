@@ -31,6 +31,13 @@ describe('defineExtension', () => {
     expect(Object.keys(demo.definition)).not.toContain('title');
   });
 
+  test('keeps what a project may set, and leaves it out when none is given', () => {
+    const project = z.strictObject({ folder: z.string() });
+    const settable = defineExtension({ ...demo.definition, project });
+    expect(settable().definition.project).toBe(project);
+    expect(Object.keys(demo.definition)).not.toContain('project');
+  });
+
   test('brands only the mounts it made, never a copy', () => {
     const mount = demo();
     expect(isExtensionMount(mount)).toBe(true);

@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { redactor } from '@edgar/runtime';
 import type { Built, Found, Look, Seen } from '../program/shapes';
 import type { Looked, Viewed } from './compare';
+import { lineLimit } from './settings';
 
 /** The first bytes of every PNG picture. */
 const pngMark = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -55,16 +56,24 @@ const BuiltAnswer: z.ZodType<Built> = z.discriminatedUnion('kind', [
     root: Inside,
     stories: z.array(z.string().min(1).max(300)).max(40),
   }),
-  z.strictObject({
-    kind: z.literal('server'),
-    folder: Inside,
-    program: Manager,
-    script: z.enum(['start', 'preview', 'dev']),
-  }),
+  z.discriminatedUnion('program', [
+    z.strictObject({
+      kind: z.literal('server'),
+      folder: Inside,
+      program: Manager,
+      script: z.enum(['start', 'preview', 'dev']),
+    }),
+    z.strictObject({
+      kind: z.literal('server'),
+      folder: Inside,
+      program: z.literal('sh'),
+      script: z.string().min(1).max(lineLimit),
+    }),
+  ]),
   z.strictObject({
     kind: z.literal('failed'),
-    step: z.enum(['program', 'registry', 'install', 'build', 'page']),
-    program: Manager,
+    step: z.enum(['program', 'registry', 'install', 'prepare', 'build', 'page']),
+    program: z.enum(['npm', 'pnpm', 'yarn', 'bun', 'sh']),
   }),
   z.strictObject({ kind: z.literal('gone') }),
 ]);

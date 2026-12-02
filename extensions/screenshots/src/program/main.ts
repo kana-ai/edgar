@@ -7,7 +7,7 @@ import { sought } from './find.ts';
 import { commanded, launched } from './launch.ts';
 import { glanced, missedPage } from './page.ts';
 import { served } from './server.ts';
-import type { Built, Look, Plan, Source } from './shapes.ts';
+import type { Built, Lines, Look, Plan, Source } from './shapes.ts';
 import { pageLimit } from './site.ts';
 import { storyAt } from './stories.ts';
 import { walked, type Glance } from './walk.ts';
@@ -51,6 +51,18 @@ function sourceOf(value: unknown): Source | undefined {
 }
 
 /**
+ * Reads the lines of the shell a project sets.
+ * @param value The value.
+ * @returns The lines, or undefined when they are none.
+ */
+function linesOf(value: unknown): Lines | undefined {
+  if (!isFields(value)) return undefined;
+  const { prepare, serve } = value;
+  if (prepare !== null && typeof prepare !== 'string') return undefined;
+  return serve === null || typeof serve === 'string' ? { prepare, serve } : undefined;
+}
+
+/**
  * Reads the plan this program was started with.
  * @param text The plan.
  * @returns The plan, or undefined when it is none.
@@ -58,13 +70,14 @@ function sourceOf(value: unknown): Source | undefined {
 function planOf(text: string): Plan | undefined {
   const value: unknown = JSON.parse(text);
   if (!isFields(value)) return undefined;
-  const { task, changed, folder, stories, browser } = value;
+  const { task, changed, folder, stories, browser, pages } = value;
   if (task === 'find' && areTexts(changed)) return { task, changed };
+  const lines = linesOf(value['lines']);
   if (task === 'build' && typeof folder === 'string' && areTexts(stories))
-    return { task, folder, stories };
+    return lines === undefined ? undefined : { task, folder, stories, lines };
   const source = sourceOf(value['source']);
-  if (task !== 'look' || typeof browser !== 'string') return undefined;
-  return source === undefined ? undefined : { task, browser, source };
+  if (task !== 'look' || typeof browser !== 'string' || !areTexts(pages)) return undefined;
+  return source === undefined ? undefined : { task, browser, source, pages };
 }
 
 /**
@@ -92,18 +105,19 @@ async function addressed(source: Source): Promise<string | undefined> {
 }
 
 /**
- * Names where a look starts.
+ * Names where a look starts: the pages a project sets first, which stories have none of.
  * @param source Where the pages come from.
+ * @param pages The pages a project sets.
  * @returns The files or the stories to start from.
  */
-function startsOf(source: Source): readonly string[] {
+function startsOf(source: Source, pages: readonly string[]): readonly string[] {
   switch (source.kind) {
     case 'files':
-      return source.entries;
+      return [...pages, ...source.entries];
     case 'stories':
       return source.stories;
     case 'server':
-      return ['index.html'];
+      return [...pages, 'index.html'];
     default:
       source satisfies never;
       throw new Error('unreachable');
@@ -146,7 +160,7 @@ async function looked(plan: Extract<Plan, { task: 'look' }>): Promise<string | u
       await opened.close();
       return source.kind === 'stories' ? { ...seen, links: [] } : seen;
     },
-    startsOf(source),
+    startsOf(source, plan.pages),
     keep,
     limits,
   );

@@ -174,6 +174,7 @@ const PresetFile = z
             slot_environment: ProjectFile.shape.slot_environment,
             stack: ProjectFile.shape.stack,
             workflows: ProjectFile.shape.workflows.unwrap().optional(),
+            extensions: ProjectFile.shape.extensions,
           })
           .refine(
             (project) => project.stack === undefined || project.slot_environment === undefined,
@@ -295,6 +296,7 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
       slot_environment,
       stack,
       workflows,
+      extensions,
       ...lists
     }) => ({
       name,
@@ -317,6 +319,7 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
       ...(slot_environment === undefined ? {} : { slot_environment }),
       ...(stack === undefined ? {} : { stack }),
       ...(workflows === undefined ? {} : { workflows }),
+      ...(Object.keys(extensions).length === 0 ? {} : { extensions }),
     }),
   );
 }

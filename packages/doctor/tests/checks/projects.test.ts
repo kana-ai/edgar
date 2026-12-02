@@ -1,6 +1,6 @@
 import { ProjectFile, WorkspaceFile, type Project, type Workspace } from '@edgar/configuration';
 import { describe, expect, test } from 'bun:test';
-import { checkForges, checkProjects } from '../../src/checks/projects';
+import { checkForges, checkProjects, checkSettings } from '../../src/checks/projects';
 
 /**
  * Builds a loaded project.
@@ -88,5 +88,26 @@ describe('checkForges', () => {
     expect(checkForges(workspaceWith([tested]), ['github'])).toEqual([]);
     expect(checkForges(workspaceWith([tested]), undefined)).toEqual([]);
     expect(checkForges(undefined, ['github', 'gitlab'])).toEqual([]);
+  });
+});
+
+describe('checkSettings', () => {
+  const file = { ...tested.file, extensions: { shots: { enabled: true } } };
+  const set = workspaceWith([{ ...tested, file }]);
+
+  test('fails for settings no mounted extension takes', () => {
+    expect(checkSettings(set, [])).toEqual([
+      expect.objectContaining({
+        name: 'projects',
+        status: 'fail',
+        code: 'error_project_extension_unknown',
+      }),
+    ]);
+  });
+
+  test('says nothing when no project sets any, or when the configuration did not load', () => {
+    expect(checkSettings(workspaceWith([tested]), [])).toEqual([]);
+    expect(checkSettings(set, undefined)).toEqual([]);
+    expect(checkSettings(undefined, [])).toEqual([]);
   });
 });

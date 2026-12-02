@@ -560,6 +560,20 @@ describe('the notifiers of a worker', () => {
   });
 });
 
+describe('the settings of a project for an extension', () => {
+  test('start no worker when no mounted extension takes them', () => {
+    const file = ProjectFile.parse({
+      project: { name: 'qa' },
+      repositories: [{ url: 'https://example.com/qa' }],
+      extensions: { cards: { folder: 'app' } },
+    });
+    expect(sourcesOf(mounts, context, [{ folder: '/w/projects/qa', file }])).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_project_extension_unknown' }],
+    });
+  });
+});
+
 describe('releases', () => {
   const ledger = defineExtension({
     name: 'ledger',

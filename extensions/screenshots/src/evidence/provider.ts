@@ -18,7 +18,7 @@ import {
 import { readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { errors } from '../error';
-import type { Built, Plan, Source } from '../program/shapes';
+import type { Built, Lines, Plan, Source } from '../program/shapes';
 import { drawn, within } from '../program/site';
 import { addressOf } from '../program/walk';
 import { programSources } from '../source/files';
@@ -26,6 +26,7 @@ import { builtOf, foundOf, lookOf } from './answer';
 import { compared, type Looked } from './compare';
 import { unseen } from './failure';
 import { shown } from './section';
+import { Settings } from './settings';
 
 /** Where a host keeps the programs the sandbox runs. */
 export interface Programs {
@@ -45,11 +46,15 @@ const planned = { files: 4000, characters: 500_000 };
 /** Evidence that shows nothing. */
 const nothing: RunEvidence = { section: '', files: [] };
 
+/** No lines: a package's own scripts make and serve its pages. */
+const noLines: Lines = { prepare: null, serve: null };
+
 /** What one collection works with. */
 interface Work {
   readonly programs: Programs;
   readonly log: Log;
   readonly request: EvidenceRequest;
+  readonly settings: Settings;
 }
 
 /** Where the pages of both copies come from, and the paths of the pages that are shown first, and what a page is called. */
@@ -155,7 +160,8 @@ async function lookedAt(
   if (source.kind === 'gone' || (source.kind === 'stories' && source.stories.length === 0))
     return ok(emptyLook);
   const { browser } = work.programs;
-  const answer = await ran(work, copy, { task: 'look', browser, source });
+  const pages = work.settings.pages.map((page) => page.slice(1));
+  const answer = await ran(work, copy, { task: 'look', browser, source, pages });
   return answer.ok ? readOf(copy, 'look', answer.value, lookOf) : answer;
 }
 
@@ -195,16 +201,17 @@ async function walkedThrough(work: Work, walk: Walk): Promise<Result<RunEvidence
 /**
  * Builds a package on both copies, over the package registries, and looks at what each made.
  * @param work The collection.
- * @param what The package's folder, and the story files to show, none for its pages.
+ * @param what The package's folder, the story files to show, none for its pages, and the lines its project sets.
  * @returns The evidence, which says why when a build failed.
  */
 async function builtThrough(
   work: Work,
-  { folder, stories }: { readonly folder: string; readonly stories: readonly string[] },
+  what: { readonly folder: string; readonly stories: readonly string[]; readonly lines: Lines },
 ): Promise<Result<RunEvidence, ProviderError>> {
+  const { folder, stories } = what;
   const made: (Source | Gone)[] = [];
   for (const copy of ['base', 'change'] as const) {
-    const answer = await ran(work, copy, { task: 'build', folder, stories });
+    const answer = await ran(work, copy, { task: 'build', ...what });
     if (!answer.ok) return answer;
     const read = readOf(copy, 'build', answer.value, builtOf);
     if (!read.ok) return read;
@@ -266,13 +273,32 @@ async function drawing({ checkout, changedPaths }: EvidenceRequest): Promise<str
 }
 
 /**
- * Takes the pictures of the pages a change reaches, before and after. A change with no file that can draw a page runs nothing.
+ * Reads the lines of the shell a project sets for a change to these files.
+ * @param settings What the project sets.
+ * @param changed The changed files that can draw a page.
+ * @returns The lines, or undefined when it sets none or none of the files is in their folder.
+ */
+function linesFor(
+  { folder, prepare, serve }: Settings,
+  changed: readonly string[],
+): Lines | undefined {
+  if (prepare === undefined && serve === undefined) return undefined;
+  if (!changed.some((path) => within(folder, path) !== undefined)) return undefined;
+  return { prepare: prepare ?? null, serve: serve ?? null };
+}
+
+/**
+ * Takes the pictures of the pages a change reaches, before and after. A change with no file that can draw a page runs nothing, and neither does a project that turned them off.
  * @param work The collection.
  * @returns The evidence, or why it could not be taken.
  */
 async function collected(work: Work): Promise<Result<RunEvidence, ProviderError>> {
+  if (!work.settings.enabled) return ok(nothing);
   const changed = await drawing(work.request);
   if (changed.length === 0) return ok(nothing);
+  const lines = linesFor(work.settings, changed);
+  if (lines !== undefined)
+    return builtThrough(work, { folder: work.settings.folder, stories: [], lines });
   const answer = await ran(work, 'change', { task: 'find', changed });
   if (!answer.ok) return answer;
   const found = readOf('change', 'find', answer.value, foundOf);
@@ -281,9 +307,17 @@ async function collected(work: Work): Promise<Result<RunEvidence, ProviderError>
     case 'none':
       return ok(nothing);
     case 'build':
-      return builtThrough(work, { folder: found.value.folder, stories: [] });
+      return builtThrough(work, {
+        folder: found.value.folder,
+        stories: [],
+        lines: noLines,
+      });
     case 'stories':
-      return builtThrough(work, found.value);
+      return builtThrough(work, {
+        folder: found.value.folder,
+        stories: found.value.stories,
+        lines: noLines,
+      });
     case 'site': {
       const { root, entries } = found.value;
       const source = { kind: 'files', root, entries, single: false } as const;
@@ -303,5 +337,15 @@ async function collected(work: Work): Promise<Result<RunEvidence, ProviderError>
  * @returns The provider.
  */
 export function screenshots(programs: Programs, log: Log): EvidenceProvider {
-  return { collect: (request) => collected({ programs, log, request }) };
+  return {
+    collect: async (request) => {
+      const settings = Settings.safeParse(request.settings);
+      if (settings.success) return collected({ programs, log, request, settings: settings.data });
+      const [issue] = settings.error.issues;
+      const reason = `${issue?.path.map(String).join('.') ?? ''} ${issue?.message ?? ''}`.trim();
+      const found = problem(errors, 'error_screenshots_settings_invalid', { reason });
+      const call = { operation: 'settings', target: request.repository };
+      return err(notSentError('screenshots', found, call, undefined));
+    },
+  };
 }
