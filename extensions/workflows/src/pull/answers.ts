@@ -497,6 +497,7 @@ async function asked(
     brief,
     options: applyOptions,
     comment: said ?? (first ? applyComment : againComment),
+    consented: 'review-level',
   });
 }
 

@@ -49,6 +49,7 @@ import { goModCache, projectCaches, toolchainsOf, type Mirror, type Toolchain } 
 import {
   adminOf,
   askOf,
+  decideOf,
   commentOf,
   failure,
   filedOf,
@@ -233,6 +234,7 @@ export function cardPorts(context: CardContext): CardPorts {
     }),
     owe: oweOf(),
     ask: askOf(),
+    decide: decideOf(),
     notify: notifyOf(),
     unfinished: unfinishedOf(),
     ...closingOf(context.silences),

@@ -80,7 +80,12 @@ export async function cleared(
       ? advised(shown(holdQuestion(reason, vetting.question)), vetting.recommendation)
       : advised(shown(touched.length === 0 ? approvalQuestion : holdQuestion(reason)), 'ship');
   const options = optionsOf(HoldOption.options);
-  return ask(ports, context, next, { waitStep: 'hold', options, ...advice });
+  return ask(ports, context, next, {
+    waitStep: 'hold',
+    options,
+    ...advice,
+    consented: 'stage-approval',
+  });
 }
 
 /**

@@ -1,16 +1,33 @@
 import type { CardPorts } from '@edgar/extension-workflows';
 import { memberId, microUsd, ok, projectId } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
-import { createRun, feedSettings } from '@edgar/engine';
+import { createRun, feedSettings, type FeedSettings } from '@edgar/engine';
 import { z } from 'zod';
 
-/** What a run keeps of the feed that started it, as a move reads it: only a machine-written item's run names its source. */
-const MachineRun = z.looseObject({
+/** What a team item's run keeps of the feed that started it, as a move reads it: a machine-written item's run names its source, and a person's card names its author. */
+const TeamRun = z.looseObject({
   mode: z.literal('feeder_team'),
   feed: z.string().min(1),
   tracker: z.string().min(1),
-  source: z.string().min(1),
+  source: z.string().min(1).nullish(),
 });
+
+/** The author a person's card names in its run's settings. */
+const CardAuthor = z.looseObject({
+  intake: z.looseObject({ author: z.looseObject({ id: z.string().min(1) }) }),
+});
+
+/**
+ * Tells whether another project's feed takes the item as the team's: a team feed takes any team item, and for a person's card a feed that judges by author takes it unless it names team authors and none of them starts the author's id. A machine-written finding has no person behind it, so only a team feed takes it.
+ * @param read The other feed's settings.
+ * @param author The id of the person who wrote the card, none for a machine-written finding.
+ * @returns True when the feed takes it as the team's.
+ */
+function trusts(read: FeedSettings, author: string | undefined): boolean {
+  if (read.trust === 'team') return true;
+  if (author === undefined) return false;
+  return read.team_authors?.some((start) => author.startsWith(start)) ?? true;
+}
 
 /** A feed of another project a finding can be moved to. */
 interface Place {
@@ -20,7 +37,7 @@ interface Place {
 }
 
 /**
- * Reads a run and the other projects its finding can be moved to: those whose active, team-trusted feed reads the same mount into the same workflow and tracker, and that never ran the finding. A run whose item a person wrote, a batch and a retry have none.
+ * Reads a run and the other projects its team item can be moved to: those whose active feed reads the same mount into the same workflow and tracker, takes the item as the team's, and never ran it. A batch and a retry have none.
  * @param open The transaction.
  * @param run The run.
  * @returns The run, its settings and the places, none when the finding cannot be moved.
@@ -31,7 +48,7 @@ async function placesOf(open: DatabaseTransaction, run: string) {
     .selectAll()
     .where('id', '=', run)
     .executeTakeFirstOrThrow();
-  const settings = MachineRun.safeParse(parent.settings);
+  const settings = TeamRun.safeParse(parent.settings);
   const none = { parent, settings: undefined, key: '', places: [] };
   if (!settings.success || 'batch' in settings.data || parent.ticket === null) return none;
   const own = await open
@@ -64,10 +81,15 @@ async function placesOf(open: DatabaseTransaction, run: string) {
     )
     .orderBy('feeds.created_at')
     .execute();
+  const written = CardAuthor.safeParse(parent.settings);
+  const author =
+    (settings.data.source ?? undefined) === undefined && written.success
+      ? written.data.intake.author.id
+      : undefined;
   const places = rows.flatMap((row): Place[] => {
     const { data: read } = feedSettings.safeParse(row.settings);
     const same = read?.workflow === parent.workflow && read.tracker === settings.data.tracker;
-    if (!same || read.trust !== 'team') return [];
+    if (!same || !trusts(read, author)) return [];
     return [{ project: row.slug, projectId: row.project_id, feed: row.name }];
   });
   return { parent, settings: settings.data, key, places };

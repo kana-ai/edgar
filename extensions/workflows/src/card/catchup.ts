@@ -39,7 +39,15 @@ async function stuck(
   const link = pullLink(state.project.repository, state.pull);
   const asked = catchUpQuestion(link, state.project.defaultBranch, reason);
   const options = optionsOf(RetryOption.options);
-  const parked = await ask(ports, context, next, { waitStep: 'catch-up-park', ...asked, options });
+  const parked = await ask(ports, context, next, {
+    waitStep: 'catch-up-park',
+    ...asked,
+    options,
+    decision: {
+      optionId: 'stop',
+      because: `Bringing the pull request up to date with ${state.project.defaultBranch} failed ${failures} times (${reason}), so another try would fail the same way; the pull request stays open as it is.`,
+    },
+  });
   return new Jump('catch-up-park', parked);
 }
 

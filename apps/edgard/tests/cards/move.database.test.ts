@@ -31,7 +31,7 @@ const settings = {
  */
 async function projectWith(
   mount: string,
-  feed: Readonly<Record<string, string>> = { trust: 'team' },
+  feed: Readonly<Record<string, string | readonly string[]>> = { trust: 'team' },
   columns: { readonly status?: 'active' | 'paused' } = {},
 ) {
   const slug = `p-${crypto.randomUUID().slice(0, 8)}`;
@@ -168,8 +168,30 @@ describe('movable', () => {
     expect(await places(run)).toEqual([]);
   });
 
+  test("lists for a team member's card every project whose feed of the same mount trusts its author, so a card filed in the wrong project is moved, never asked about", async () => {
+    const { mount, run } = await found({ source: null });
+    await fresh.database
+      .updateTable('runs')
+      .set((row) => ({
+        settings: sql`${row.ref('settings')} || ${jsonb({ intake: { author: { id: 'person-42', email: 'p@example.com' }, assigned: true } })}`,
+      }))
+      .where('id', '=', run)
+      .execute();
+    const open = await projectWith(mount, {});
+    const named = await projectWith(mount, { team_authors: ['person-4'] });
+    await projectWith(mount, { team_authors: ['someone-else'] });
+    const team = await projectWith(mount);
+    expect([...(await places(run))].sort()).toEqual([open.slug, named.slug, team.slug].sort());
+  });
+
+  test('lists only team feeds for a machine finding, whose author no feed names', async () => {
+    const { mount, run } = await found();
+    await projectWith(mount, {});
+    const team = await projectWith(mount);
+    expect(await places(run)).toEqual([team.slug]);
+  });
+
   test.each([
-    ['a card a person wrote', { source: null }, undefined],
     ["an outside author's item", { mode: 'feeder_outside' }, undefined],
     ['a batch', { batch: 'dependencies' }, undefined],
     ['a run the finding did not start itself, such as a retry', {}, 'retry:1'],

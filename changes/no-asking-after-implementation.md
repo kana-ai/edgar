@@ -1,6 +1,6 @@
 ### Changed
 
-- EDGAR no longer asks a person what to do when the implementer's refusals run out, when no check ran, when the review loop stops short of clean, or when the verifier holds a change. A person merges every pull request anyway, so their review is the gate. The questions after a CI failure and after a failed catch-up with the base branch still ask, for now.
+- EDGAR no longer asks a person what to do when the implementer's refusals run out, when no check ran, when the review loop stops short of clean, or when the verifier holds a change. A person merges every pull request anyway, so their review is the gate.
 - When the verifier holds a change, the pull request opens as a draft and stays one. Near the top of its body it says "I chose to open this as a draft because" the verifier's reason, then what to check, and the card says the same in one line. The run waits for the merge as any other, so comments still revise it.
 - When no check ran on a change, neither the project's nor a CI's, the change goes on to review and its pull request stays a draft that says no check ran, in place of a question before review.
 - A review loop that stops short of clean gets one more round by itself. When it still stops short after that round, the run ends declined with `error_flow_declined`, and the card says what stopped it and the first finding left.

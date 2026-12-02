@@ -292,7 +292,32 @@ describe('cardRevise', () => {
     expect(state.replied.size).toBe(0);
   });
 
-  test('a question parks on a person through the question path, and the answer runs the reviser again with it', async () => {
+  test("a reviser's question is answered by Edgar, who tells it to decide, and nobody is asked", async () => {
+    const state = await revisable();
+    state.effects.revise = [
+      (next) => {
+        next.replies.revise = JSON.stringify({
+          ...JSON.parse(doneReply),
+          done: [],
+          noticed: [],
+          question: 'Should the constant live in the button or in the form?',
+        });
+      },
+      (next) => {
+        next.replies.revise = doneReply;
+      },
+    ];
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.waiting).toBeUndefined();
+    expect(state.asked).toEqual([]);
+    expect(state.notified.filter((entry) => entry.notice.kind === 'question')).toEqual([]);
+    expect(state.prompts[1]).toContain('Q: Should the constant live in the button or in the form?');
+    expect(state.prompts[1]).toContain('Nobody is asked: decide this yourself');
+    expect(state.log.filter((entry) => entry === 'forge:commit')).toHaveLength(1);
+  });
+
+  test('a reviser that keeps asking is told to decide twice, then replies with what it did, never asking a person', async () => {
     const state = await revisable();
     state.replies.revise = JSON.stringify({
       ...JSON.parse(doneReply),
@@ -300,34 +325,27 @@ describe('cardRevise', () => {
       noticed: [],
       question: 'Should the constant live in the button or in the form?',
     });
-    const parked = await drive(flow(state), state, comment);
-    expect(parked.waiting).toBe('question');
-    expect(state.asked).toEqual([
-      {
-        waitStep: 'question',
-        prompt:
-          'Should the constant live in the button or in the form? Answer wherever I asked this; I use the first answer.',
-        options: [],
-      },
-    ]);
-    expect(state.owed.map((write) => `${write.target} ${write.slot}`)).toEqual([
-      `octo/example#12 comment:question:${run}:question:1`,
-    ]);
-    expect(state.notified.map((entry) => entry.key)).toEqual(['question:question']);
-    const asked = state.notified[0]?.notice;
-    expect(asked?.kind === 'question' ? asked.context?.pulls : undefined).toEqual([pull]);
-    const again = await revisable();
-    again.replies.revise = state.replies.revise;
-    again.effects.revise = [
-      () => undefined,
-      (next) => {
-        next.replies.revise = doneReply;
-      },
-    ];
-    again.answers.push({ text: 'In the button.' });
-    const driven = await drive(flow(again), again, comment);
+    const driven = await drive(flow(state), state, comment);
     expect(driven.failure).toBeUndefined();
-    expect(again.prompts[1]).toContain('A: In the button.');
+    expect(driven.waiting).toBeUndefined();
+    expect(driven.reached).toContain('replied');
+    expect(state.log.filter((entry) => entry === 'agent:revise')).toHaveLength(3);
+    expect(state.asked).toEqual([]);
+    expect(state.log.filter((entry) => entry === 'forge:commit')).toHaveLength(0);
+  });
+
+  test("a run still waiting at the reviser's question from before takes a person's answer and runs the reviser again with it", async () => {
+    const seen = await revisable();
+    await drive(flow(seen), seen, comment);
+    const ready = seen.stored.get('revise');
+    if (typeof ready !== 'object' || ready === null) throw new Error('no stored revise state');
+    const again = await revisable();
+    again.replies.revise = doneReply;
+    again.answers.push({ text: 'In the button.' });
+    const waiting = { ...ready, pending: 'Should the constant live in the button or in the form?' };
+    const driven = await drive(flow(again), again, waiting, 'question');
+    expect(driven.failure).toBeUndefined();
+    expect(again.prompts[0]).toContain('A: In the button.');
     expect(again.log.filter((entry) => entry === 'forge:commit')).toHaveLength(1);
   });
 

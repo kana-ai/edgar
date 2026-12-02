@@ -26,14 +26,7 @@ import {
 import { z } from 'zod';
 import { errors } from '../error';
 import { pullTitle } from '../card/body';
-import { raise } from '../card/questions';
-import {
-  pullLink,
-  reviewDone,
-  reviseQuestion,
-  revisedText,
-  type RevisedOutcome,
-} from '../shared/messages';
+import { pullLink, reviewDone, revisedText, type RevisedOutcome } from '../shared/messages';
 import { Plan } from '../card/plan';
 import { card, voice } from '../shared/prompts';
 import { emptyChange, forgeOf, pushed, pushFound } from '../card/push';
@@ -53,6 +46,13 @@ import { carried, reread, type Reply } from '../shared/reply';
 import { fencedComment, replyTo, ThreadInput, type ThreadPorts } from './thread';
 import { runChecks } from '../verdicts/verify';
 import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';
+
+/** How many times one revision answers its reviser's own question before it replies with what it did; nobody is asked. */
+const ownAnswerLimit = 2;
+
+/** Edgar's answer to its reviser's question, so the reviser decides instead of asking the person. */
+const decideYourself =
+  'Nobody is asked: decide this yourself. Take the reading that best fits the comment, the code and the card, make that change, and say in your reply what you assumed.';
 
 /** The agent card.revise runs; it names an AGENT.md in the workspace. */
 export const reviseAgents = { revise: 'reviser' } as const satisfies Record<string, string>;
@@ -281,14 +281,12 @@ async function revised(
   if (read.value instanceof Jump) return ok(read.value);
   const { value: parsed, state } = read.value;
   const { question, ...said } = parsed;
-  if (question !== null) {
-    const count = state.talk.length + 1;
-    const pulls = [noticePull(state)];
-    const asked = { waitStep: 'question', ...reviseQuestion(question), options: [], count, pulls };
-    await raise(ports, context, state.card.item, asked);
-    return ok({ ...state, pending: question });
-  }
   const next = { ...state, said, verify: null, head: null };
+  if (question !== null) {
+    if (state.talk.length >= ownAnswerLimit) return ok(new Jump('replied', next));
+    const talk = [...state.talk, { question, answer: decideYourself }];
+    return ok(new Jump('revise', { ...state, talk, pending: null }));
+  }
   return ok(new Jump(said.done.length === 0 ? 'replied' : 'check', next));
 }
 

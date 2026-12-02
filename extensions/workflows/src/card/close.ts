@@ -7,13 +7,13 @@ import type { CardPorts } from '../shared/ports';
 import { AskOption, type Asking, type Halt, type Seen } from '../shared/state';
 import type { ProposedClose } from '../verdicts/triage';
 import { optionsOf, raise } from './questions';
-import { halted, moved } from './tracker';
+import { halted } from './tracker';
 
 /** The longest note a scanner is given. */
 const longestNote = 2000;
 
 /**
- * Asks a person whether to close the finding a card is in its scanner, when triage proposed it: only for a team run of that one finding, from a mount that can close findings; nothing is closed before they answer.
+ * Decides to close the finding a card is in its scanner, when triage proposed it with facts that checked out: only for a team run of that one finding, from a mount that can close findings; the wait takes the decision at once and the card hears why.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param seen The seen state.
@@ -36,13 +36,16 @@ export async function closeOffered(
     ...closeQuestion(reason, close.note),
     options: optionsOf(AskOption.options),
     count: 1,
+    decision: {
+      optionId: 'close',
+      because: `I checked the code: ${close.note}`,
+    },
   });
-  await moved(ports, context, seen, 'waiting');
   return { ...seen, question: reason, close };
 }
 
 /**
- * Owes closing the finding in its scanner as a person chose, with their own words as the note when they gave some, and ends the run as decided.
+ * Owes closing the finding in its scanner as decided, with a person's own words as the note when a person answered with some, and ends the run as decided.
  * @param ports The ports.
  * @param context The step's context, whose transaction the close joins.
  * @param seen The seen state.

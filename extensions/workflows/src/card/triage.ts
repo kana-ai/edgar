@@ -5,7 +5,6 @@ import { errors } from '../error';
 import {
   declinedNotice,
   declinedText,
-  personQuestion,
   pullLink,
   reviewAskedText,
   sentence,
@@ -14,7 +13,6 @@ import {
 import type { CardPorts } from '../shared/ports';
 import { closeOffered, closed } from './close';
 import { handedOver } from './move';
-import { optionsOf, raise } from './questions';
 import { forgeOf } from './push';
 import {
   Asking,
@@ -106,7 +104,7 @@ function unreadableFacts(count: number): string {
 }
 
 /**
- * Asks for the review a "review" decision names, and checks the facts a "nothing" decline rests on before the run ends on it: each commit it cites must be in the project's repository and on its default branch, read through the forge, and any other fact it cites cannot be checked here, so it is listed, as is a fact that could not be read. A decline that cites no fact, and every other decision, passes as it is. A temporary forge failure is returned, so the step is tried again; anything else that cannot be confirmed is listed.
+ * Asks for the review a "review" decision names, and checks the facts a "nothing" decline or a proposed close rests on before the run acts on it: each commit it cites must be in the project's repository and on its default branch, read through the forge, and any other fact it cites cannot be checked here, so it is listed, as is a fact that could not be read. A decline that cites no fact, and every other decision, passes as it is. A temporary forge failure is returned, so the step is tried again; anything else that cannot be confirmed is listed.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply Triage's reply.
@@ -123,7 +121,8 @@ export async function confirmed(
   const verdict = parseTriage(json.ok ? json.value : undefined);
   if (verdict.decision === 'review' && verdict.pull !== undefined)
     return requested(ports, context, reply.text, verdict.pull, signal);
-  if (verdict.decision !== 'nothing') return ok({ text: reply.text, unconfirmed: [] });
+  const closing = verdict.decision === 'person' && verdict.close !== undefined;
+  if (verdict.decision !== 'nothing' && !closing) return ok({ text: reply.text, unconfirmed: [] });
   const commits = verdict.facts.flatMap((fact) => (fact.kind === 'commit' ? [fact] : []));
   const unconfirmed = verdict.facts.flatMap((fact) =>
     fact.kind === 'commit' ? [] : [`${factName(fact)} cannot be checked at triage`],
@@ -225,11 +224,12 @@ async function declined(
 }
 
 /**
- * Follows triage's "person": a proposed close is asked when the mount can close it, an outside author's card ends declined, and any other team card waits on a person.
+ * Follows triage's "person": a proposed close is taken when the mount can close it and every fact triage cited checked out, since closing a finding on a reading nothing proved could hide a real one; any other card ends with what a person must do, since only a person can do it and asking whether to work on it adds nothing.
  * @param ports The ports.
- * @param context The step's context, whose transaction the question or comment joins.
+ * @param context The step's context, whose transaction the decision or comment joins.
  * @param seen The seen state.
  * @param verdict Triage's reason, the act it names and the close it proposes.
+ * @param proven Whether triage cited facts and every one checked out.
  * @returns The question the wait holds, or the jump that ends the run.
  */
 async function personHandled(
@@ -237,38 +237,12 @@ async function personHandled(
   context: LocalContext,
   seen: z.infer<typeof Seen>,
   verdict: Pick<TriageVerdict, 'reason' | 'ask' | 'close'>,
+  proven: boolean,
 ): Promise<z.infer<typeof Asking> | Jump<'ended', z.infer<typeof Halt>>> {
   const { reason, ask, close } = verdict;
-  const asking = await closeOffered(ports, context, seen, reason, close);
+  const asking = proven ? await closeOffered(ports, context, seen, reason, close) : undefined;
   if (asking !== undefined) return asking;
-  if (seen.input.trust !== 'team') return declined(ports, context, seen, 'person', reason, ask);
-  return personAsked(ports, context, seen, reason, ask);
-}
-
-/**
- * Waits on a person when triage says only a person can resolve a team card: the question names the one act and offers work or stop, so the run stays answerable instead of ending declined.
- * @param ports The ports.
- * @param context The step's context, whose transaction the question joins.
- * @param seen The seen state.
- * @param reason Triage's reason.
- * @param act What the person must do, when triage said it.
- * @returns The question the wait holds.
- */
-async function personAsked(
-  ports: CardPorts,
-  context: LocalContext,
-  seen: z.infer<typeof Seen>,
-  reason: string,
-  act: string | undefined,
-): Promise<z.infer<typeof Asking>> {
-  await raise(ports, context, seen.input.item, {
-    waitStep: 'ask',
-    ...personQuestion(reason, act),
-    options: optionsOf(['work', 'stop']),
-    count: 1,
-  });
-  await moved(ports, context, seen, 'waiting');
-  return { ...seen, question: reason };
+  return declined(ports, context, seen, 'person', reason, ask);
 }
 
 /**
@@ -381,8 +355,10 @@ export async function triaged(
         await worked(ports, context, { ...seen, reason: why, replan: null, facts: [...facts] }),
       );
     }
-    case 'person':
-      return ok(await personHandled(ports, context, seen, verdict));
+    case 'person': {
+      const proven = facts.length > 0 && reply.unconfirmed.length === 0;
+      return ok(await personHandled(ports, context, seen, verdict, proven));
+    }
     case 'nothing':
       return ok(await declined(ports, context, seen, acted, reason));
     case 'review':

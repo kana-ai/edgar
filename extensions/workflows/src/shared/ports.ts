@@ -54,6 +54,13 @@ export interface AskedQuestion {
   readonly recommendation?: string;
 }
 
+/** Edgar's own answer at a person wait: the wait, the option it takes, and how many questions that wait had with this one, so a replayed step decides once. */
+export interface DecidedAnswer {
+  readonly waitStep: string;
+  readonly optionId: string;
+  readonly count: number;
+}
+
 /** A person's decision to close a finding in its scanner: the note it keeps, and why. */
 export interface CloseDecision {
   readonly note: string;
@@ -100,6 +107,8 @@ export interface CardPorts {
   readonly owe: (context: LocalContext, write: OwedWrite, to?: 'source') => Promise<void>;
   /** Records the question the run's next person wait shows, in the step's own transaction. */
   readonly ask: (context: LocalContext, question: AskedQuestion) => Promise<void>;
+  /** Answers the run's next person wait with Edgar's own decision, in the step's own transaction, so the wait takes it the moment it starts and nobody is asked. */
+  readonly decide: (context: LocalContext, decided: DecidedAnswer) => Promise<void>;
   /** Tells whether the item the run came from is from a mount that can close findings in its scanner. */
   readonly closable: (context: LocalContext) => Promise<boolean>;
   /** Owes closing the item the run came from in its scanner, with a person's decision, in the step's own transaction and once per run, as the item was when the run started, so a scanner leaves open what it found since, which nobody judged; false when its mount cannot close findings, so nothing was owed. */

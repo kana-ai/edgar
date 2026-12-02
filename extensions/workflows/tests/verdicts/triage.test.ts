@@ -10,12 +10,12 @@ describe('parseTriage', () => {
     expect(parseTriage(answer)).toEqual({ ...answer, unreadable: 0, issues: [] });
   });
 
-  test('a malformed answer goes to a person, with the issue paths and never the values', () => {
+  test('a malformed answer is worked, so the planner decides and nobody is asked, with the issue paths and never the values', () => {
     const verdict = parseTriage({ decision: 'hidden-value', reason: '', facts: [] });
-    expect(verdict.decision).toBe('person');
+    expect(verdict.decision).toBe('work');
     expect(verdict.reason).toStartWith('The triage answer could not be read (');
     expect(verdict.reason).toEndWith(
-      '), so a person should decide whether Edgar works on the card.',
+      '), so Edgar plans the card and the plan decides whether it needs a change.',
     );
     expect(verdict.facts).toEqual([]);
     expect(verdict.issues.map((issue) => issue.path).toSorted()).toEqual(['decision', 'reason']);
@@ -46,14 +46,14 @@ describe('parseTriage', () => {
 
   test('an unknown key and a non-object answer are malformed too', () => {
     const extra = parseTriage({ decision: 'work', reason: 'r', facts: [], secret: 'hidden-key' });
-    expect(extra.decision).toBe('person');
+    expect(extra.decision).toBe('work');
     expect(extra.issues).toEqual([{ path: 'the top level', code: 'unrecognized_keys' }]);
     expect(JSON.stringify(extra)).not.toContain('hidden-key');
     const bare = parseTriage('work');
-    expect(bare.decision).toBe('person');
+    expect(bare.decision).toBe('work');
     expect(bare.issues).toEqual([{ path: 'the top level', code: 'invalid_type' }]);
     expect(bare.reason).toBe(
-      'The triage answer could not be read (the top level), so a person should decide whether Edgar works on the card.',
+      'The triage answer could not be read (the top level), so Edgar plans the card and the plan decides whether it needs a change.',
     );
   });
 
@@ -89,7 +89,7 @@ describe('parseTriage', () => {
     ['a pull request in a malformed repository', { pull: { repository: 'example', number: 7 } }],
   ])('a review with %s is malformed, so a person', (_name, extra) => {
     const verdict = parseTriage({ decision: 'review', reason: 'Review it.', facts: [], ...extra });
-    expect(verdict.decision).toBe('person');
+    expect(verdict.decision).toBe('work');
     expect(verdict.pull).toBeUndefined();
     expect(verdict.issues.some((issue) => issue.path.startsWith('pull'))).toBe(true);
   });
@@ -102,7 +102,7 @@ describe('parseTriage', () => {
         reason: 'It asks for a meeting.',
         facts: [],
       });
-      expect(verdict.decision).toBe('person');
+      expect(verdict.decision).toBe('work');
       expect(verdict.issues).toEqual([{ path: 'decision', code: 'invalid_value' }]);
     },
   );

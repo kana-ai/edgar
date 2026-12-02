@@ -39,6 +39,7 @@ import {
 } from 'kysely';
 import type {
   AskedQuestion,
+  DecidedAnswer,
   CloseDecision,
   CardPorts,
   FiledCard,
@@ -126,6 +127,7 @@ export interface World {
   readonly owed: OwedWrite[];
   readonly toSource: string[];
   readonly asked: AskedQuestion[];
+  readonly decided: DecidedAnswer[];
   closable: boolean;
   readonly silenced: CloseDecision[];
   readonly notified: { readonly key: string; readonly notice: QueuedNotice }[];
@@ -273,6 +275,7 @@ export function world(): World {
     owed: [],
     toSource: [],
     asked: [],
+    decided: [],
     notified: [],
     unfinished: [],
     log: [],
@@ -492,6 +495,10 @@ export function ports(state: World): CardPorts {
     },
     ask: async (_context, question) => {
       state.asked.push(question);
+    },
+    decide: async (_context, decided) => {
+      state.decided.push(decided);
+      state.answers.unshift({ answer: decided.optionId });
     },
     closable: async () => state.closable,
     close: async (_context, decision) => {

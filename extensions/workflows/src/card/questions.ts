@@ -2,6 +2,7 @@ import { operationId, type NoticePull } from '@edgar/core';
 import type { LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import {
+  decidedComment,
   questionComment,
   questionNotice,
   recommended,
@@ -25,15 +26,15 @@ export const answerLabels = {
   string
 >;
 
-/** The question a person wait shows: the wait, its text, the one sentence a chat channel shows, its answers, the answer Edgar recommends, which the text also says, and the comment it is posted as when the wait words its own. */
-interface Question {
+/** A question point of a wait: the wait, its text, the one sentence a chat channel shows, its answers, the answer Edgar recommends, which the text also says, the comment it is posted as when the wait words its own, and Edgar's decision, or the person's consent to be asked. */
+type Question = {
   readonly waitStep: z.infer<typeof Slotted>['asked'][number];
   readonly prompt: string;
   readonly brief: string;
   readonly options: readonly QuestionOption[];
   readonly recommendation?: keyof typeof answerLabels;
   readonly comment?: string;
-}
+} & (Decided | Consented);
 
 /**
  * Says Edgar's recommended answer in a question, and keeps it beside the question, so the web app marks it; the brief a chat channel shows stays as it was.
@@ -60,16 +61,26 @@ export function optionsOf(
   return answers.map((answer) => ({ optionId: answer, label: answerLabels[answer] }));
 }
 
+/** Why Edgar took an option itself, in one sentence a person reads on the card. */
+export interface Decided {
+  readonly decision: { readonly optionId: string; readonly because: string };
+}
+
+/** The only questions that still go to a person, each because a person chose to be asked: the review level a pull request's author picked in Settings, and an approval a project's own settings put before a stage. */
+export interface Consented {
+  readonly consented: 'review-level' | 'stage-approval';
+}
+
 /**
- * Asks a person before a wait: records the question the wait shows, owes it on the card it came from, on its feed's own mount, as a comment that lists its answers and says how a reply answers it, or as the wait's own comment when it words one, keyed on the run, the wait and the count so each question is posted once, and queues its Slack notice, all landing with the step's commit; the first question for a wait is posted, a repeat goes into its thread.
+ * Settles a question point: Edgar takes the option it decided and the wait reads it the moment it starts, the card hears what it chose and why, and nobody is asked; only a question a person chose to be asked, by their review level or a stage approval their project set, is recorded, posted on the card and sent as a notice. The comment and the decision are keyed on the run, the wait and the count, so each lands once.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
- * @param item The card the question goes on.
- * @param question The wait it is for, its text, its options, how many questions that wait asked with this one, the run's open pull requests the notice lists, and the wait's own comment, if it words one.
+ * @param item The card the question or the decision goes on.
+ * @param question The wait it is for, its text, its options, how many questions that wait had with this one, the run's open pull requests a notice lists, the wait's own comment, if it words one, and Edgar's decision, or the person's consent to be asked.
  * @returns Nothing.
  */
 export async function raise(
-  ports: Pick<CardPorts, 'ask' | 'owe' | 'notify' | 'now'>,
+  ports: Pick<CardPorts, 'ask' | 'decide' | 'owe' | 'notify' | 'now'>,
   context: LocalContext,
   item: NoticeItem,
   question: AskedQuestion & {
@@ -77,9 +88,16 @@ export async function raise(
     readonly count: number;
     readonly pulls?: readonly NoticePull[];
     readonly comment?: string;
-  },
+  } & (Decided | Consented),
 ): Promise<void> {
-  const { count, pulls, brief, comment, ...asked } = question;
+  if ('decision' in question) return decided(ports, context, item, question);
+  const { count, pulls, brief, comment } = question;
+  const asked: AskedQuestion = {
+    waitStep: question.waitStep,
+    prompt: question.prompt,
+    options: question.options,
+    ...(question.recommendation === undefined ? {} : { recommendation: question.recommendation }),
+  };
   await ports.ask(context, asked);
   await ports.owe(
     context,
@@ -98,6 +116,38 @@ export async function raise(
 }
 
 /**
+ * Takes Edgar's decision at a question point: the wait's answer is kept for the wait, and the card hears the option and why, once per wait and count; no question is recorded and no notice asks anyone.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the writes join.
+ * @param item The card the decision goes on.
+ * @param question The wait, its options, the count and the decision.
+ * @returns Nothing.
+ */
+async function decided(
+  ports: Pick<CardPorts, 'decide' | 'owe' | 'now'>,
+  context: LocalContext,
+  item: NoticeItem,
+  question: Pick<AskedQuestion, 'waitStep' | 'options'> & { readonly count: number } & Decided,
+): Promise<void> {
+  const { waitStep, options, count, decision } = question;
+  const label = options.find((option) => option.optionId === decision.optionId)?.label;
+  if (label === undefined)
+    throw new Error(`the decision ${decision.optionId} is not an option of ${waitStep}`);
+  await ports.decide(context, { waitStep, optionId: decision.optionId, count });
+  await ports.owe(
+    context,
+    {
+      operationId: operationId(`${context.runId}:decided:${waitStep}`, count),
+      target: item.upstreamId,
+      slot: `comment:decided:${context.runId}:${waitStep}:${count}`,
+      desired: decidedComment(label, decision.because),
+      queuedAt: ports.now(),
+    },
+    'source',
+  );
+}
+
+/**
  * Keeps the instruction a person gave with an answer, so every later round's prompt carries it.
  * @param state The state the run goes on with.
  * @param text The instruction, if the person gave one.
@@ -108,7 +158,7 @@ export function heard<S extends z.infer<typeof Slotted>>(state: S, text: string 
 }
 
 /**
- * Asks a person before one of card.to-pr's waits and counts the question in the state.
+ * Settles one of card.to-pr's question points, by Edgar's decision or, for a person who chose to be asked, by asking them, and counts it in the state; only a question asked moves the card to waiting.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param state The state the run parks with.
@@ -124,6 +174,6 @@ export async function ask<S extends z.infer<typeof Slotted>>(
   const asked = [...state.asked, question.waitStep];
   const count = asked.filter((step) => step === question.waitStep).length;
   await raise(ports, context, state.input.item, { ...question, count });
-  await moved(ports, context, state, 'waiting');
+  if ('consented' in question) await moved(ports, context, state, 'waiting');
   return { ...state, asked };
 }
