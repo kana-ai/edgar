@@ -1,12 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  alertAuthor,
-  findingAuthor,
-  incidentAuthor,
-  untrusted,
-  upstreamId,
-  type FeedItem,
-} from '@edgar/core';
+import { findingAuthor, incidentAuthor, untrusted, upstreamId, type FeedItem } from '@edgar/core';
 import {
   commentIntake,
   intake,
@@ -153,12 +146,6 @@ describe('incidents from a feeder the workspace marks as its own', () => {
   test('never lift a person who is not on the team', () => {
     const stranger = item({ id: 'u-2', email: 'stranger@example.com' });
     expect(trustOf(stranger, { ...rules, teamIncidents: true })).toBe('outside');
-  });
-
-  test('lift a Dependabot alert like an incident, only when the feeder entry trusts it', () => {
-    const alert = item({ id: `${alertAuthor}acme/api`, email: undefined });
-    expect(trustOf(alert, { ...rules, teamIncidents: true })).toBe('team');
-    expect(trustOf(alert, rules)).toBe('outside');
   });
 
   test('lift a scanner finding like an incident, only when the feeder entry trusts it', () => {

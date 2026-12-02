@@ -1,5 +1,4 @@
 import {
-  alertAuthor,
   findingAuthor,
   incidentAuthor,
   type FeedComment,
@@ -37,8 +36,8 @@ const numericId = /^[1-9][0-9]{0,15}$/;
 
 const acting: ReadonlySet<string> = new Set(['operator', 'admin']);
 
-/** The starts of the author ids only a machine writes: log incidents, security alerts and scanner findings. */
-const machineAuthors = [incidentAuthor, alertAuthor, findingAuthor] as const;
+/** The starts of the author ids only a machine writes: log incidents and scanner findings, security alerts among them. */
+const machineAuthors = [incidentAuthor, findingAuthor] as const;
 
 /**
  * Tells whether a machine wrote an item: a log incident, a security alert or a scanner finding, never a person's card.

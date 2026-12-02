@@ -1,7 +1,7 @@
 import {
-  alertAuthor,
   err,
   fence,
+  findingAuthor,
   feedPosition,
   ok,
   placeLabels,
@@ -104,7 +104,7 @@ function oneLine(text: string, most: number): string {
  * Maps one Dependabot alert to a feed item: its advisory text untrusted, the description fenced as data, its link built on github.com, a dismissed or fixed alert closed, and a svc: label with the repository's name, so a mount several projects share routes the alert to the project of that name or alias; every alert is a dependency to move, so one change may fix several, and its finding is its repository, advisory and manifest, which a newer alert for them shares.
  * @param repo The repository.
  * @param alert The alert.
- * @returns The feed item, written by `dependabot:<repo>`.
+ * @returns The feed item, written by `finding:dependabot:<repo>`.
  */
 function alertItem(repo: string, alert: Alert): FeedItem {
   const advisory = alert.security_advisory;
@@ -130,7 +130,7 @@ function alertItem(repo: string, alert: Alert): FeedItem {
   return {
     upstreamId: upstreamId.parse(`${repo}/dependabot/${alert.number}`),
     version: alert.updated_at,
-    author: { id: `${alertAuthor}${repo}`, email: undefined },
+    author: { id: `${findingAuthor}dependabot:${repo}`, email: undefined },
     title: untrusted(`Dependabot: ${oneLine(advisory.summary, 200)} (${named})`),
     body: untrusted(lines.join('\n')),
     labels: ['dependabot', severity, ...placeLabels([repo], { places: {} })],
