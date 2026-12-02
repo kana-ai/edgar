@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { WorkspaceFile } from '@edgar/configuration';
-import { ok, type Forge } from '@edgar/core';
+import { ok, runId, type Forge } from '@edgar/core';
 import {
   cardPorts,
   cardWorkflows,
@@ -46,6 +46,7 @@ const context: CardContext = {
 };
 
 const signal = new AbortController().signal;
+const run = runId.parse('01980000-0000-7000-8000-000000000001');
 
 /**
  * Builds a forge whose every call is a test bug, with the log read given.
@@ -136,6 +137,29 @@ describe('the card ports', () => {
     const ports = cardPorts(context);
     expect(ports.forges).toBe(context.forges);
     expect(ports.now()).toBeInstanceOf(Date);
+  });
+
+  test('says in its log why evidence is missing', () => {
+    const lines: unknown[] = [];
+    const ports = cardPorts({
+      ...context,
+      logger: {
+        log: (level, message, fields) => {
+          lines.push([level, message, fields]);
+        },
+      },
+    });
+    ports.missed({ runId: run, step: 'evidence' }, 'screens', {
+      code: 'error_evidence_late',
+      message: 'no answer',
+    });
+    expect(lines).toEqual([
+      [
+        'warn',
+        'evidence missing',
+        { run, mount: 'screens', code: 'error_evidence_late', reason: 'no answer' },
+      ],
+    ]);
   });
 
   test('scans for the values of secret variables only', () => {

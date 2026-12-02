@@ -153,6 +153,12 @@ export interface CardPorts {
     mount: string,
     files: RunEvidence['files'],
   ) => Promise<Result<Readonly<Record<string, string>>, Problem>>;
+  /** Hears why a provider's evidence is missing, since the pull request shows only the code. */
+  readonly missed: (
+    context: StepContext,
+    mount: string,
+    failure: Pick<Problem, 'code' | 'message'>,
+  ) => void;
   /** The address the server's public image route is reached at, with no trailing slash, or null when it is not set, so the body links no image. */
   readonly publicAddress: string | null;
   readonly now: () => Date;

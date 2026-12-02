@@ -196,6 +196,16 @@ export const errors = {
     description: 'The evidence from #{mount} does not match its contract: #{reason}',
     fix: 'Update the extension behind #{mount}; this is a bug in the extension.',
   },
+  error_evidence_threw: {
+    kind: 'internal',
+    description: 'The evidence provider #{mount} threw: #{reason}',
+    fix: 'Update the extension behind #{mount}; this is a bug in the extension.',
+  },
+  error_evidence_late: {
+    kind: 'unavailable',
+    description: 'The evidence provider #{mount} did not answer in its time.',
+    fix: 'Make the provider faster, or unmount #{mount}.',
+  },
   error_stage_required: {
     kind: 'invalid',
     description: 'Project #{project} turns off the #{stage} stage, which every run needs.',

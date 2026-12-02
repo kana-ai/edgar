@@ -248,6 +248,10 @@ export function cardPorts(context: CardContext): CardPorts {
     scan: scanOf(checkout, secretsOf(context.environment)),
     evidence: context.evidence,
     keep: keepOf(settings.runsRoot, recordOf(database)),
+    missed: (step, mount, failure) => {
+      const fields = { run: step.runId, mount, code: failure.code, reason: failure.message };
+      context.logger.log('warn', 'evidence missing', fields);
+    },
     publicAddress: context.publicAddress ?? null,
     now: () => new Date(),
     admin: adminOf(database, workspace.file.access),
