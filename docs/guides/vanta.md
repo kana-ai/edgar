@@ -22,7 +22,7 @@ The `vanta` extension turns failing Vanta tests into work items, and fills one s
 
 ### Routing to projects
 
-A test that fails on vulnerabilities becomes one item per project its assets are in, with the id `<test>:<project>` and the label `svc:<project>`. Each holds that project's resources, and those with no known asset. A project comes from the asset's name through `assets`, or else from its last path segment without a tag or digest. An item is archived when the test no longer fails in its project.
+A test that fails on vulnerabilities becomes one item per project its assets are in, with the id `<test>:<project>` and the label `svc:<project>`. Each holds that project's resources only. The resources with no known asset go once into one more item, with the id `<test>`, which routes by their names, so no advisory is worked by two projects. A project comes from the asset's name through `assets`, or else from its last path segment without a tag or digest. An item is archived when the test no longer fails in its project.
 
 Any other test stays one item, labelled `svc:<project>` for every failing resource read, mapped through `assets` or else by its last path segment without a tag, digest or number. It is also labelled `default:<project>` when `defaultProject` is set. So several projects can share one mount through [`[routing]`](../reference/configuration.md#routing). A test whose resources were not read gets only the `default:` label.
 
@@ -182,7 +182,7 @@ Nothing, unless `upstream` is true. Then it deactivates failing resources of a t
 - Each answer is cut at 8 MiB, and each call waits at most 15 seconds.
 - Vanta allows 50 calls a minute and sends no `Retry-After`. A rate limit backs off with the feed, and a `Retry-After`, when sent, holds every call until it passes.
 - A close reads every failing resource of the test first, at most 10 pages of 100. More than 1,000 failing resources is `error_vanta_test_too_large`, and nothing is written.
-- At most 500 vulnerabilities and 500 assets are read. A resource past that has no known asset, so it is listed in every project's item of its test, or routes by its own name when none of the test's resources has one.
+- At most 500 vulnerabilities and 500 assets are read. A resource past that has no known asset, so it is listed once, in an item of its own that routes by its own name, never copied into each project's item of its test.
 - If Vanta refuses those lists for good, a warning is logged and a test stays one item, routed by its resources' names. While it only fails for a moment, the poll tries again.
 - The feed remembers 80 open items. A project's item past that, or one started by hand that no poll raised, is not archived when its test passes, and a test past that raises nothing while it keeps failing.
 - A test that keeps failing raises and archives nothing while more than 100 resources fail it, while Vanta lists none, or, once it is split by project, while one of its resources has no known asset. A test listed in `internalPulls` is read again only when it flips.
