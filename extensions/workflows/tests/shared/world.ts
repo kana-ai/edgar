@@ -524,6 +524,10 @@ export function ports(state: World): CardPorts {
       return state.scan;
     },
     evidence: state.evidence,
+    sandbox: () => ({
+      run: () => Promise.reject(new Error('unused')),
+      [Symbol.asyncDispose]: async () => undefined,
+    }),
     keep: async (_context, mount, files) => {
       state.log.push(`keep:${mount}`);
       state.kept.push({ mount, names: files.map((entry) => entry.name) });

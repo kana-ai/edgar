@@ -79,6 +79,7 @@ const request: EvidenceRequest = {
   checkout: `/slots/${run}`,
   changedPaths: ['src/page.tsx'],
   variables: {},
+  sandbox: { run: () => Promise.reject(new Error('unused')) },
   signal: new AbortController().signal,
 };
 

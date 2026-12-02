@@ -1,14 +1,5 @@
 import type { CardPorts, CheckExit, ProjectCheck, SlotFacts } from '@edgar/extension-workflows';
-import {
-  err,
-  ok,
-  problem,
-  runId,
-  sessionId,
-  type Problem,
-  type Result,
-  type RunId,
-} from '@edgar/core';
+import { err, ok, problem, sessionId, type Problem, type Result, type RunId } from '@edgar/core';
 import {
   enforceable,
   redactor,
@@ -23,11 +14,12 @@ import {
   readWithin,
   writeWithin,
 } from '@edgar/runtime';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { errors } from '../error';
 import type { Logger } from '../process/logger';
 import type { HostEffects } from '../sessions/host';
 import { diffOf, recordChanges, type CheckoutContext } from './checkout';
+import { copyOf, targetOf } from './copies';
 import type { RunEnvironments, RunVariables } from './environments';
 import { placeScripts } from './scripts';
 
@@ -50,10 +42,10 @@ export interface ChecksContext {
 /** What a project command's unit runs with: the checks context without the checkout. */
 export type UnitContext = Omit<ChecksContext, 'checkout'>;
 
-/** One project command for a unit: its name and shell line, the checkout it runs on, its project, whether it is a setup step, which reads the checkout and writes the project's cache, where a check writes the checkout and reads the cache, and, for a check, how many seconds it may run, the repository folder it runs in and the variables of its run's slot environment. */
+/** One command for a unit: its name and shell line, or its arguments when no shell reads it, the checkout it runs on, its project, whether it is a setup step, which reads the checkout and writes the project's cache, where a check writes the checkout and reads the cache, and, for a check, how many seconds it may run, the repository folder it runs in and its variables, such as its run's slot environment. */
 export interface UnitCommand {
   readonly name: string;
-  readonly run: string;
+  readonly run: string | readonly string[];
   readonly folder: string;
   readonly project: string;
   readonly setup: boolean;
@@ -62,6 +54,8 @@ export interface UnitCommand {
   readonly variables?: RunVariables | undefined;
   /** The paths the run's change touched, which a check reads as EDGAR_CHANGED_PATHS; unknown for a setup step or a copy of the base. */
   readonly changed?: readonly string[] | undefined;
+  /** Set to none for a command that gets a loopback of its own and reaches nothing else. */
+  readonly network?: 'none' | undefined;
 }
 
 /** What one check's unit may use by default: an hour, like a CI job, within the session caps; a check's `timeout_seconds` replaces the hour. */
@@ -172,7 +166,8 @@ export async function runInUnit(
       access: command.setup ? 'read-only' : 'read-write',
       limits: { ...checkLimits, runtimeMaxSeconds: limitOf(command) },
       environment,
-      command: ['/bin/sh', '-c', shellLineOf(command)],
+      command: argvOf(command),
+      ...(command.network === undefined ? {} : { network: command.network }),
     },
     enforceable(await context.facts()),
   );
@@ -206,12 +201,14 @@ function limitOf(command: UnitCommand): number {
 }
 
 /**
- * The shell line of a command, run from its repository folder when it names one; the folder's characters are limited by the project file, so quoting it is enough.
+ * The arguments a command's unit runs: its own, or a shell with its line, from its repository folder when it names one; the folder's characters are limited by the project file, so quoting it is enough.
  * @param command The command.
- * @returns The shell line.
+ * @returns The arguments.
  */
-function shellLineOf(command: UnitCommand): string {
-  return command.cwd === undefined ? command.run : `cd '${command.cwd}' && ${command.run}`;
+function argvOf(command: UnitCommand): readonly string[] {
+  if (typeof command.run !== 'string') return command.run;
+  const line = command.cwd === undefined ? command.run : `cd '${command.cwd}' && ${command.run}`;
+  return ['/bin/sh', '-c', line];
 }
 
 /**
@@ -236,19 +233,6 @@ function exitOf(
     code === 0 ? '' : outputTail(output, context.secrets).replaceAll(command.folder, '.');
   const timedOut = code !== 0 && seconds >= limitOf(command);
   return ok({ exitCode: code, timedOut, ...(tail === '' ? {} : { output: tail }), seconds });
-}
-
-/**
- * Finds the repository and project of the run a slot belongs to, from the slot's folder name.
- * @param checkout The checkout context.
- * @param path The slot.
- * @returns The run, its repository and its project, or why the slot is not a run's.
- */
-async function targetOf(checkout: CheckoutContext, path: string) {
-  const run = runId.safeParse(basename(path));
-  if (!run.success) return err(problem(errors, 'error_checkout_path_refused', { path }));
-  const found = await checkout.repositoryOf(run.data);
-  return found.ok ? ok({ ...found.value, run: run.data }) : found;
 }
 
 /**
@@ -337,7 +321,6 @@ async function copyTests(
 
 /**
  * Builds the port that runs one test against the base commit's code with the change's test files kept: a copy of the base is made from the mirror as a slot of its own and readied like one, the tests are copied in, the test runs there in a session unit, and the copy is removed. A copy whose setup did not finish runs no test, since a test failing there would prove nothing about the fix.
- * A worker that dies mid-proof leaves the copy in the slots folder, where the slot sweep removes it once it is a day old.
  * @param context The checks context.
  * @returns The port.
  */
@@ -378,21 +361,16 @@ async function onCopy(
   const acquired = await variablesOf(context, found.value, slot.path, signal, 'acquire');
   if (!acquired.ok) return acquired;
   const { repository, project } = found.value;
-  const copyId = runId.parse(crypto.randomUUID());
-  const made = await context.checkout.slots.create(copyId, repository, slot.base);
+  const made = await copyOf(context.checkout, { repository, project, base: slot.base }, signal);
   if (!made.ok) return made;
-  const copy = made.value.path;
-  const ready = (await context.checkout.prepare?.(copy, project, signal)) ?? true;
-  const filled = ready
-    ? await fill(copy)
+  await using copy = made.value;
+  const filled = copy.ready
+    ? await fill(copy.path)
     : err(problem(errors, 'error_base_setup_failed', { project }));
-  const exit = filled.ok
-    ? await runInUnit(
-        context,
-        { ...command, folder: copy, project, setup: false, variables: acquired.value },
-        signal,
-      )
-    : filled;
-  await context.checkout.slots.remove(copyId);
-  return exit;
+  if (!filled.ok) return filled;
+  return await runInUnit(
+    context,
+    { ...command, folder: copy.path, project, setup: false, variables: acquired.value },
+    signal,
+  );
 }

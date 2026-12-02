@@ -350,6 +350,32 @@ export const errors = {
     description: 'Every agent user is busy, so check #{check} could not start.',
     fix: 'Wait for a session to end, or raise AGENT_POOL_SIZE on the host.',
   },
+  error_sandbox_program_invalid: {
+    kind: 'invalid',
+    description: 'A program for the sandbox does not match its contract: #{reason}',
+    fix: 'Update the extension that runs it; this is a bug in the extension.',
+  },
+  error_sandbox_program_unwritable: {
+    kind: 'unavailable',
+    description: 'The files of program #{program} could not be written: #{reason}',
+    fix: 'Check that the service user can write the slots folder and that the disk is not full.',
+  },
+  error_sandbox_setup_failed: {
+    kind: 'unavailable',
+    description:
+      'The copy of #{project} could not be set up, so program #{program} did not run on it.',
+    fix: 'Look for "project setup failed" in the worker log and fix that setup step in the project file.',
+  },
+  error_sandbox_output_refused: {
+    kind: 'rejected',
+    description: 'The files program #{program} left were refused: #{reason}',
+    fix: 'Update the extension that runs it: it may leave at most 60 plain files, each at most 5 MiB and 64 MiB together, readable by every user, and no link or folder.',
+  },
+  error_sandbox_closed: {
+    kind: 'rejected',
+    description: 'Program #{program} did not run, because the sandbox was closed.',
+    fix: 'Run every program before the provider answers or its time is over.',
+  },
   error_check_scripts_unreadable: {
     kind: 'unavailable',
     description: 'The scripts folder #{folder} could not be copied for the checks: #{reason}',

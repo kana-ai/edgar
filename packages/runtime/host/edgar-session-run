@@ -170,7 +170,8 @@ acl=()
 for ((n = 1; n <= pool_size; n++)); do
   if [[ $user_prefix$n != "$agent" ]]; then acl+=(-x "u:$user_prefix$n,d:u:$user_prefix$n"); fi
 done
-setfacl -R -P "${acl[@]}" -m "u:$agent:rwX,d:u:$agent:rwX" -- "$slot" || refuse "cannot grant the slot to $agent"
+# The service user keeps what the session writes readable to itself, in a folder other users cannot read too.
+setfacl -R -P "${acl[@]}" -m "u:$agent:rwX,d:u:$agent:rwX,u:$SUDO_UID:rwX,d:u:$SUDO_UID:rwX" -- "$slot" || refuse "cannot grant the slot to $agent"
 if [[ -n $cache ]]; then
   setfacl -R -P "${acl[@]}" -m "u:$agent:rwX,d:u:$agent:rwX" -- "$cache" || refuse "cannot grant the cache to $agent"
 fi

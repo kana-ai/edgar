@@ -1,4 +1,10 @@
-import { err, ok, type EvidenceProvider, type EvidenceRequest } from '@edgar/core';
+import {
+  err,
+  ok,
+  type EvidenceProvider,
+  type EvidenceRequest,
+  type SandboxProgram,
+} from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
 import { collectSeconds, evidenceSeconds } from '../../src/card/catalog';
 import { collected } from '../../src/card/collect';
@@ -27,6 +33,17 @@ const plain: EvidenceProvider = {
 
 const shown = { mount: 'plain', section: 'Checked by hand.', files: [] };
 
+const program: SandboxProgram = {
+  name: 'look',
+  copy: 'change',
+  network: 'none',
+  interpreter: ['node'],
+  main: 'look.mjs',
+  files: [{ name: 'look.mjs', contents: '' }],
+  arguments: [],
+  timeoutSeconds: 60,
+};
+
 /** A provider that ignores its signal and never answers. */
 const stuck: EvidenceProvider = { collect: () => new Promise(() => undefined) };
 
@@ -36,6 +53,7 @@ const stuck: EvidenceProvider = { collect: () => new Promise(() => undefined) };
  * @param seconds How long they may take together.
  * @param signal Stops the step.
  * @param missed Hears why each missing evidence is missing.
+ * @param opened Hears what each provider's sandbox is asked.
  * @returns What each provider gave.
  */
 async function evidenceOf(
@@ -43,6 +61,7 @@ async function evidenceOf(
   seconds: number = collectSeconds,
   signal: AbortSignal = new AbortController().signal,
   missed: string[] = [],
+  opened: string[] = [],
 ) {
   const state = world();
   const flow = cardToPr(ports(state));
@@ -54,6 +73,15 @@ async function evidenceOf(
     {
       evidence: new Map(Object.entries(providers)),
       keep: async () => ok({}),
+      sandbox: (slot, changedPaths, ended) => ({
+        run: async () => {
+          opened.push(`run ${slot.base.slice(0, 4)} ${changedPaths.join(' ')}`);
+          return ok({ exitCode: 0, timedOut: ended.aborted, output: '', files: [] });
+        },
+        [Symbol.asyncDispose]: async () => {
+          opened.push('closed');
+        },
+      }),
       missed: (_context, mount, failure) => {
         missed.push(`${mount} ${failure.code}`);
       },
@@ -177,6 +205,23 @@ describe('collected', () => {
       'wrong error_evidence_invalid',
       'stuck error_evidence_late',
     ]);
+  });
+
+  test("a provider runs programs on its run's change in a sandbox of its own, closed whatever becomes of it, before the next one is asked", async () => {
+    const opened: string[] = [];
+    const uses: EvidenceProvider = {
+      collect: async (request) => {
+        const answer = await request.sandbox.run(program, request.signal);
+        return answer.ok
+          ? ok({ section: `Ended ${answer.value.exitCode}.`, files: [] })
+          : err(answer.error);
+      },
+    };
+    const broken: EvidenceProvider = { collect: () => Promise.reject(new Error('broken')) };
+    const evidence = await evidenceOf({ uses, broken, stuck }, 0.2, undefined, undefined, opened);
+    expect(evidence?.[0]).toEqual({ mount: 'uses', section: 'Ended 0.', files: [] });
+    expect(opened[0]).toMatch(/^run [0-9a-f]{4} \S+/);
+    expect(opened.slice(1)).toEqual(['closed', 'closed', 'closed']);
   });
 
   test('the providers end before the step does, so the step always answers', () => {
