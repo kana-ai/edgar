@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { FactRef } from '@edgar/agents';
 import { Plan, type Json } from '../card/plan';
 import { reviewLimits } from '../verdicts/review';
+import { ProposedClose } from '../verdicts/triage';
 import { prose } from './messages';
 
 const json: z.ZodType<Json> = z.json();
@@ -227,8 +228,11 @@ export const Triaged = Seen.extend({
   decisions: z.array(Decision).exactOptional(),
 });
 
-/** After triage asked a person first: its reason, which ends with the question. */
-export const Asking = Seen.extend({ question: z.string() });
+/** After triage asked a person first: its reason or question, and, when it asks to close the scanner finding the card is, the note and why; a question stored before it could has none. */
+export const Asking = Seen.extend({
+  question: z.string(),
+  close: ProposedClose.exactOptional(),
+});
 
 /** After the planner asked a person to decide before it plans: its question in its own words, and the options it offers. */
 export const Deciding = Triaged.extend({
@@ -547,10 +551,10 @@ export const ApproveOption = z.enum(['go', 'stop']);
 export const ApproveAnswer = z.union([picked(ApproveOption), instructed(ApproveOption.enum.go)]);
 
 /** The options of a question triage asked. */
-export const AskOption = z.enum(['work', 'stop']);
+export const AskOption = z.enum(['close', 'work', 'stop']);
 
-/** What a person answers triage's question: work or stop with an optional instruction, or an instruction alone, which means work with it. */
-export const AskAnswer = z.union([picked(AskOption), instructed(AskOption.enum.work)]);
+/** What a person answers triage's question: close the finding in its scanner, work or stop, with their own words beside it; words alone are refused, so words that ask for a close never start work. */
+export const AskAnswer = picked(AskOption);
 
 /** What a person answers the planner's question: one of the options it offered, by id, with an optional instruction, or words alone. */
 export const DecideAnswer = z.union([

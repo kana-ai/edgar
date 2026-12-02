@@ -16,6 +16,7 @@ import { moved } from './tracker';
 export const answerLabels = {
   one_more_round: 'One more round',
   ship: 'Ship as it is',
+  close: 'Close it in the scanner',
   work: 'Work on it',
   go: 'Go on',
   stop: 'Stop',

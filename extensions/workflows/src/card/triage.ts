@@ -11,6 +11,7 @@ import {
   stoppedText,
 } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
+import { closeOffered, closed } from './close';
 import { forgeOf } from './push';
 import {
   Asking,
@@ -161,6 +162,10 @@ export function afterTriage(project: ProjectFacts): 'analyze' | 'plan' {
   return project.analyze ? 'analyze' : 'plan';
 }
 
+/** Why the run ends on a person when the finding's mount could close it when it was asked and no longer can. */
+const unclosedReason =
+  'A person chose to close this finding in its scanner, but its mount no longer lets Edgar close findings. A person must close it there';
+
 /**
  * Ends the run on a decline: the reason goes on the card, and for "person" also where questions go.
  * @param ports The ports.
@@ -211,11 +216,11 @@ async function handedToReview(
 }
 
 /**
- * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run, unless a commit it cites could not be confirmed on the default branch, when the card is worked instead; "person" also tells a person where questions go; "review" tells the card the review it asked for is on the pull request and ends the run done, or goes to a person when Edgar could not ask for it. No person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "person".
+ * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run, unless a commit it cites could not be confirmed on the default branch, when the card is worked instead; "person" also tells a person where questions go, or asks them whether to close the finding in its scanner when triage proposed that and its mount can; "review" tells the card the review it asked for is on the pull request and ends the run done, or goes to a person when Edgar could not ask for it. No person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "person".
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or question joins.
  * @param reply Triage's reply.
- * @returns The jump to the plan, the jump back to triage, or the jump that ends the run.
+ * @returns The question before the wait, the jump to the plan, the jump back to triage, or the jump that ends the run.
  */
 export async function triaged(
   ports: CardPorts,
@@ -223,10 +228,14 @@ export async function triaged(
   reply: z.infer<typeof Confirmed>,
 ): Promise<
   Result<
-    Jump<
-      'analyze' | 'plan' | 'ended' | 'triage',
-      z.infer<typeof Triaged> | z.infer<typeof Halt> | z.infer<typeof Handed> | z.infer<typeof Seen>
-    >,
+    | z.infer<typeof Asking>
+    | Jump<
+        'analyze' | 'plan' | 'ended' | 'triage',
+        | z.infer<typeof Triaged>
+        | z.infer<typeof Halt>
+        | z.infer<typeof Handed>
+        | z.infer<typeof Seen>
+      >,
     CallFailure
   >
 > {
@@ -236,7 +245,7 @@ export async function triaged(
   if (read.ok && read.value instanceof Jump) return ok(read.value);
   const { reask: _reask, ...seen } = stored.value;
   const json = replyJson(reply.text);
-  const { decision, reason, ask, facts } = parseTriage(json.ok ? json.value : undefined);
+  const { decision, reason, ask, facts, close } = parseTriage(json.ok ? json.value : undefined);
   const refuted = decision === 'nothing' && reply.unconfirmed.length > 0;
   const acted = refuted ? 'work' : decision;
   switch (acted) {
@@ -247,9 +256,12 @@ export async function triaged(
         : reason;
       return ok(new Jump(afterTriage(seen.project), { ...seen, reason: why, replan: null, facts }));
     }
+    case 'person': {
+      const asking = await closeOffered(ports, context, seen, reason, close);
+      return ok(asking ?? (await declined(ports, context, seen, acted, reason, ask)));
+    }
     case 'nothing':
-    case 'person':
-      return ok(await declined(ports, context, seen, acted, reason, ask));
+      return ok(await declined(ports, context, seen, acted, reason));
     case 'review':
       return ok(await handedToReview(ports, context, seen, reason, reply.review));
     default:
@@ -259,8 +271,7 @@ export async function triaged(
 }
 
 /**
- * Follows a person's answer to triage's question: work goes on to the plan with the question and the person's instruction in triage's reason; stop tells the card and ends the run.
- * shortcut: triage no longer asks, so only a run parked on this question before it stopped asking reaches it; delete it with the `ask` wait when card.to-pr's stages are renumbered (plan W3.2), since that changes the fingerprint anyway.
+ * Follows a person's answer to triage's question: close owes closing the finding in its scanner and ends the run, or declines the card when its mount no longer can; work goes on to the plan with the question and the person's instruction in triage's reason; stop tells the card and ends the run.
  * @param ports The ports.
  * @param context The step's context.
  * @param answer The person's answer.
@@ -278,7 +289,11 @@ export async function asked(
 > {
   const state = await carried(ports, context, 'ask', Asking);
   if (!state.ok) return state;
-  const { question, ...seen } = state.value;
+  const { question, close, ...seen } = state.value;
+  if (answer.answer === 'close' && close !== undefined) {
+    const ended = await closed(ports, context, seen, close, answer.text);
+    return ok(ended ?? (await declined(ports, context, seen, 'person', unclosedReason)));
+  }
   if (answer.answer === 'work') {
     await moved(ports, context, seen, 'working');
     const reason =

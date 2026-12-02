@@ -1,4 +1,4 @@
-import type { OwedWrite, UpstreamId } from '@edgar/core';
+import { silenceReason, type OwedWrite, type UpstreamId } from '@edgar/core';
 import { z } from 'zod';
 import { FactRef } from '@edgar/agents';
 import { PullWatch } from '@edgar/engine';
@@ -10,7 +10,13 @@ const CitedFact = z.union([FactRef, z.unknown().transform(() => undefined)]);
 /** The pull request a "review" decision names: its repository and number. */
 const ReviewedPull = PullWatch.pick({ repository: true, number: true });
 
-/** What triage decides about a card assigned to Edgar: "work" goes on to a plan, "nothing" ends the run with the reason on the card, "person" ends it and tells a person where questions go, and "review" asks for a review of the pull request it names and ends the run; "person" may say in `ask`, in one sentence, what the person must do; it never asks first, since an assigned card means go. Its reason is cut at a word past 1000 characters, since no step branches on it. */
+/** The close of a scanner finding triage proposes to a person: the note the scanner keeps, and why; never that a person accepts the risk, which is theirs to say. */
+export const ProposedClose = z.strictObject({
+  note: prose(160),
+  reason: silenceReason.exclude(['accepted']),
+});
+
+/** What triage decides about a card assigned to Edgar: "work" goes on to a plan, "nothing" ends the run with the reason on the card, "person" ends it and tells a person where questions go, and "review" asks for a review of the pull request it names and ends the run; "person" may say in `ask`, in one sentence, what the person must do, and in `close` how to close the finding the card is in its scanner, a close that cannot be read being left out, so it never sinks the decision; it never asks first, since an assigned card means go. Its reason is cut at a word past 1000 characters, since no step branches on it. */
 export const TriageAnswer = z
   .strictObject({
     decision: z.enum(['work', 'nothing', 'person', 'review']),
@@ -18,6 +24,7 @@ export const TriageAnswer = z
     facts: z.array(CitedFact).max(20),
     pull: ReviewedPull.optional(),
     ask: prose(1000).optional(),
+    close: z.union([ProposedClose, z.unknown().transform(() => undefined)]).optional(),
   })
   .refine((answer) => answer.decision !== 'review' || answer.pull !== undefined, {
     path: ['pull'],
@@ -39,6 +46,7 @@ export interface TriageVerdict {
   readonly facts: readonly FactRef[];
   readonly pull?: z.infer<typeof ReviewedPull>;
   readonly ask?: string;
+  readonly close?: z.infer<typeof ProposedClose>;
   readonly unreadable: number;
   readonly issues: readonly TriageIssue[];
 }
@@ -72,7 +80,7 @@ export function factName(fact: FactRef): string {
 export function parseTriage(value: unknown): TriageVerdict {
   const parsed = TriageAnswer.safeParse(value);
   if (parsed.success) {
-    const { decision, reason, facts: cited, pull, ask } = parsed.data;
+    const { decision, reason, facts: cited, pull, ask, close } = parsed.data;
     const facts = cited.flatMap((fact) => (fact === undefined ? [] : [fact]));
     const unreadable = cited.length - facts.length;
     return {
@@ -81,6 +89,7 @@ export function parseTriage(value: unknown): TriageVerdict {
       facts,
       ...(pull === undefined ? {} : { pull }),
       ...(ask === undefined ? {} : { ask }),
+      ...(close === undefined ? {} : { close }),
       unreadable,
       issues: [],
     };

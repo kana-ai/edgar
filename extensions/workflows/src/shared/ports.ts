@@ -10,6 +10,7 @@ import type {
   ReviewLevel,
   RunEvidence,
   Sandbox,
+  SilenceReason,
 } from '@edgar/core';
 import type { LocalContext, QueuedNotice, StepContext } from '@edgar/engine';
 import type { OpenIncident, WindowFinding } from '../investigate/evidence';
@@ -53,6 +54,12 @@ export interface AskedQuestion {
   readonly recommendation?: string;
 }
 
+/** A person's decision to close a finding in its scanner: the note it keeps, and why. */
+export interface CloseDecision {
+  readonly note: string;
+  readonly reason: SilenceReason;
+}
+
 /** The limits card.to-pr keeps, as the workspace's `[limits]` sets them: implement attempts after a refused verify, CI reruns of one failing check, minutes the CI stage waits on the forge, pull requests opened across the workspace in an hour and in a day, review rounds before the loop parks on a person, and the diff lines past which the pull request body calls the change large, off at 0. */
 export interface RunLimits {
   readonly maxAttempts: number;
@@ -93,6 +100,10 @@ export interface CardPorts {
   readonly owe: (context: LocalContext, write: OwedWrite, to?: 'source') => Promise<void>;
   /** Records the question the run's next person wait shows, in the step's own transaction. */
   readonly ask: (context: LocalContext, question: AskedQuestion) => Promise<void>;
+  /** Tells whether the item the run came from is from a mount that can close findings in its scanner. */
+  readonly closable: (context: LocalContext) => Promise<boolean>;
+  /** Owes closing the item the run came from in its scanner, with a person's decision, in the step's own transaction and once per run, as the item was when the run started, so a scanner leaves open what it found since, which nobody judged; false when its mount cannot close findings, so nothing was owed. */
+  readonly close: (context: LocalContext, decision: CloseDecision) => Promise<boolean>;
   /** Queues a notice for people, such as a Slack post, in the step's own transaction; a repeat of the same key in the run is kept once. */
   readonly notify: (context: LocalContext, notice: QueuedNotice, key: string) => Promise<void>;
   /** The forges by mount id. */

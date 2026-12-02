@@ -40,7 +40,7 @@ function subscriptionBody(body: string): string {
   });
 }
 
-/** The Anthropic beta flags plain calls need; any other flag, such as mcp-client, web-fetch, code-execution, files-api, advisor-tool or context-1m, is stripped. */
+/** The Anthropic beta flags plain calls need, `per-turn-control-2026-07-01` being the one Claude Code sends when a message carries its own effort; any other flag, such as mcp-client, web-fetch, code-execution, files-api, advisor-tool or context-1m, is stripped. */
 const anthropicBetas: ReadonlySet<string> = new Set([
   'claude-code-20250219',
   'interleaved-thinking-2025-05-14',
@@ -48,6 +48,7 @@ const anthropicBetas: ReadonlySet<string> = new Set([
   'thinking-token-count-2026-05-13',
   'advanced-tool-use-2025-11-20',
   'effort-2025-11-24',
+  'per-turn-control-2026-07-01',
   'thinking-display-updates-2026-08-18',
   'prompt-caching-2024-07-31',
   'token-efficient-tools-2025-02-19',

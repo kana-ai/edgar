@@ -43,7 +43,7 @@ import { keepOf, recordOf } from './evidence';
 import type { RunEnvironments } from './environments';
 import { sandboxOf } from './sandbox';
 import { prepareOf, setupOf } from './setup';
-import { silenceOf } from './silence';
+import { closingOf, silenceOf } from './silence';
 import { download } from './mise';
 import { goModCache, projectCaches, toolchainsOf, type Mirror, type Toolchain } from './toolchains';
 import {
@@ -232,6 +232,7 @@ export function cardPorts(context: CardContext): CardPorts {
     owe: oweOf(),
     ask: askOf(),
     notify: notifyOf(),
+    ...closingOf(context.silences),
     forges: context.forges,
     limits: limitsOf(workspace),
     others: othersOf(),
