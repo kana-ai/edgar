@@ -1,6 +1,7 @@
 import {
   err,
   callKey,
+  defaultReviewLevel,
   ok,
   runId,
   type BodyEdit,
@@ -17,6 +18,7 @@ import {
   type PullRequest,
   type Result,
   type ReviewDismissal,
+  type ReviewLevel,
   type ReviewRequest,
 } from '@edgar/core';
 import type { Tables } from '@edgar/database';
@@ -164,6 +166,7 @@ export interface World {
   readonly kept: { readonly mount: string; readonly names: readonly string[] }[];
   now: Date;
   readonly admins: Set<string>;
+  readonly levels: Map<string, ReviewLevel>;
 }
 
 /**
@@ -306,6 +309,7 @@ export function world(): World {
     kept: [],
     now: new Date('2026-01-02T03:04:05Z'),
     admins: new Set(),
+    levels: new Map(),
   };
 }
 
@@ -528,6 +532,7 @@ export function ports(state: World): CardPorts {
     publicAddress: state.publicAddress,
     now: () => state.now,
     admin: async (_context, account) => ok(state.admins.has(account)),
+    reviewLevel: async (_context, account) => ok(state.levels.get(account) ?? defaultReviewLevel),
   };
 }
 

@@ -8,12 +8,12 @@ import {
   type Forge,
   type Problem,
   type PullRequest,
+  type ReviewLevel,
 } from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { authorOnlyText, doneText, movedText, unlinkedText } from '../../src/pull/answers';
 import { Posted } from '../../src/pull/state';
-import type { ReviewLevel } from '../../src/pull/plan';
 import { pullReview } from '../../src/pull/workflow';
 import type { TreeFacts } from '../../src/shared/ports';
 import { bouncerFindingLimit, reviewerFindingLimit, upheldLimit } from '../../src/shared/state';
@@ -269,7 +269,8 @@ function flow(
   level: ReviewLevel = 'ask_everything',
 ): Workflow {
   const forges = new Map([['github', guarded(state, shape, protectedHeads, dropped)]]);
-  const built = pullReview({ ...ports(state), forges }, level);
+  state.levels.set(team.item.authorId, level);
+  const built = pullReview({ ...ports(state), forges });
   if (!built.ok) throw new Error(built.error.code);
   return built.value;
 }
@@ -452,6 +453,40 @@ describe('pullReview', () => {
       key: `review_done:${run}`,
       notice: { summary: `I applied F1 and F2 in ${made.slice(0, 7)}.` },
     });
+  });
+
+  test("reads the author's own level when it plans: Ask me about everything fixes nothing and asks about every finding", async () => {
+    const state = world();
+    reviewing(state, [onHunk, offHunk]);
+    state.effects.fix = [fixTo('tree-2')];
+    state.levels.set(team.item.authorId, 'ask_everything');
+    const forges = new Map([['github', guarded(state, same, [], every)]]);
+    const built = pullReview({ ...ports(state), forges });
+    if (!built.ok) throw new Error(built.error.code);
+    const driven = await drive(built.value, state, team);
+    expect(driven.waiting).toBe('apply');
+    expect(state.commits).toEqual([]);
+    expect(state.reviews).toHaveLength(1);
+    expect(Posted.parse(state.stored.get('apply')).review.asks).toEqual(['F1', 'F2']);
+  });
+
+  test("reads the author's own level when it plans: Review only pushes nothing and asks nothing", async () => {
+    const state = world();
+    reviewing(state, [onHunk, offHunk]);
+    state.effects.fix = [fixTo('tree-2')];
+    state.levels.set(team.item.authorId, 'review_only');
+    const forges = new Map([['github', guarded(state, same, [], every)]]);
+    const built = pullReview({ ...ports(state), forges });
+    if (!built.ok) throw new Error(built.error.code);
+    const driven = await drive(built.value, state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.waiting).toBeUndefined();
+    expect(state.commits).toEqual([]);
+    expect(state.asked).toEqual([]);
+    expect(commented(state)).toEqual([]);
+    expect(state.reviews).toHaveLength(1);
+    expect(state.reviews[0]?.body).toContain('`src/button.ts:40-42` Double submit on Enter.');
+    expect(state.reviews[0]?.body).not.toContain('Fixed in');
   });
 
   test('at the default level a finding on a protected path is never fixed or pushed, and only it is asked about', async () => {

@@ -7,6 +7,7 @@ import type {
   Problem,
   RepositoryName,
   Result,
+  ReviewLevel,
   RunEvidence,
 } from '@edgar/core';
 import type { LocalContext, QueuedNotice, StepContext } from '@edgar/engine';
@@ -157,6 +158,11 @@ export interface CardPorts {
   readonly now: () => Date;
   /** Tells whether a forge account belongs to a workspace Admin, whose answer approves changes on a pull request anyone wrote; an account no member links is no Admin's. */
   readonly admin: (context: StepContext, account: string) => Promise<Result<boolean, CallFailure>>;
+  /** Reads the review level of the member whose grant links a forge account; an account no member links, or a member who picked none, is at the default level. */
+  readonly reviewLevel: (
+    context: StepContext,
+    account: string,
+  ) => Promise<Result<ReviewLevel, CallFailure>>;
 }
 
 /** Every outside effect of window.investigate; edgard provides them, tests fake them. The investigator only reads: the logs are read here on the host, and filing is queued in a step's own transaction. */

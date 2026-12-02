@@ -24,6 +24,7 @@ import {
   parentOf,
   projectOf,
   reviewedOf,
+  reviewLevelOf,
   storedOf,
 } from '../../src/cards/records';
 import { askSubscriber } from '../../src/process/asks';
@@ -174,6 +175,39 @@ describe('the admin port', () => {
       { ok: true, value: true },
       { ok: true, value: false },
       { ok: true, value: false },
+    ]);
+  });
+});
+
+describe('the review level port', () => {
+  test("reads the level of the member the author's grant links, and the default for one who picked none or an unlinked author", async () => {
+    const access = AccessSection.parse({
+      grants: [
+        { email: 'picky@example.com', role: 'operator', github_id: 17 },
+        { email: 'quiet@example.com', role: 'operator', github_id: 18 },
+      ],
+    });
+    await fresh.database
+      .insertInto('members')
+      .values([
+        {
+          identity: 'picky',
+          email: 'picky@example.com',
+          display_name: 'Picky',
+          review_level: 'review_only',
+        },
+        { identity: 'quiet', email: 'quiet@example.com', display_name: 'Quiet' },
+      ])
+      .execute();
+    const level = reviewLevelOf(fresh.database, access);
+    const run = await runOf('levels');
+    const said = await Promise.all(
+      ['17', '18', '19'].map((account) => level({ runId: run, step: 'posted' }, account)),
+    );
+    expect(said).toEqual([
+      { ok: true, value: 'review_only' },
+      { ok: true, value: 'just_fix_it' },
+      { ok: true, value: 'just_fix_it' },
     ]);
   });
 });
