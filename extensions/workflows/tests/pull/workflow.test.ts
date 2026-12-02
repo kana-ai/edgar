@@ -659,7 +659,7 @@ describe('pullReview', () => {
         const unit = state.project.checks[0];
         if (unit === undefined) throw new Error('the world has no check');
         const named = (letter: string) => ({ ...unit, name: letter.repeat(90) });
-        state.project = { ...state.project, checks: [...'abcdefghijkl'].map(named) };
+        state.project = { ...state.project, checks: 'abcdefghijkl'.split('').map(named) };
         state.effects.fix = [brokenFix];
       },
     ],
