@@ -41,6 +41,7 @@ import { mergeOf, readOf, scanOf, slotOf, treeOf, type CheckoutContext } from '.
 import { baselineOf, checksOf, onBaseOf } from './checks';
 import { keepOf, recordOf } from './evidence';
 import type { RunEnvironments } from './environments';
+import { sandboxOf } from './sandbox';
 import { prepareOf, setupOf } from './setup';
 import { closingOf, silenceOf } from './silence';
 import { download } from './mise';
@@ -248,6 +249,7 @@ export function cardPorts(context: CardContext): CardPorts {
     read: readOf(),
     scan: scanOf(checkout, secretsOf(context.environment)),
     evidence: context.evidence,
+    sandbox: sandboxOf(checks),
     keep: keepOf(settings.runsRoot, recordOf(database)),
     missed: (step, mount, failure) => {
       const fields = { run: step.runId, mount, code: failure.code, reason: failure.message };

@@ -174,6 +174,13 @@ export {
   type EvidenceProvider,
   type EvidenceRequest,
 } from './sources/evidence';
+export {
+  fileBytes,
+  PlainFileName,
+  SandboxProgram,
+  type Sandbox,
+  type SandboxAnswer,
+} from './sources/sandbox';
 export type { Embedder, Embedding } from './sources/embedder';
 export type { EnvironmentLease, EnvironmentRequest, SlotEnvironment } from './sources/environment';
 export {
