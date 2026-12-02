@@ -4,6 +4,12 @@ import type { Compared, Outcome, Reason } from './compare';
 /** The most pages shown with pictures, two files each, and the most notes and characters of the section. */
 const limits = { pages: 10, notes: 20, characters: 8000 };
 
+/** What a page is called. */
+type Noun = 'page' | 'story';
+
+/** What several of them are called. */
+const plurals = { page: 'pages', story: 'stories' } as const satisfies Record<Noun, string>;
+
 /** What the heading of a shown page says. */
 const headings = new Map<Outcome, string>([
   ['changed', 'changed'],
@@ -117,41 +123,45 @@ function pictured(
  * Says how many pages look different.
  * @param different How many.
  * @param total How many were looked at.
+ * @param noun What one is called.
  * @returns The sentence.
  */
-function countOf(different: number, total: number): string {
+function countOf(different: number, total: number, noun: Noun): string {
   if (different > 0)
-    return `${different} of ${total} ${total === 1 ? 'page' : 'pages'} ${different === 1 ? 'looks' : 'look'} different.`;
+    return `${different} of ${total} ${total === 1 ? noun : plurals[noun]} ${different === 1 ? 'looks' : 'look'} different.`;
   return total === 1
-    ? 'The page looked at looks the same as before.'
-    : `None of the ${total} pages looked at looks different.`;
+    ? `The ${noun} looked at looks the same as before.`
+    : `None of the ${total} ${plurals[noun]} looked at looks different.`;
 }
 
 /**
  * Shows what a change did to the pages it reaches: the pages that look different, before and after, at most ten, and a note for each page a reader cannot see or should read with care.
  * @param pages The pages, compared.
  * @param full Whether pages were left out.
+ * @param noun What a page is called.
  * @returns The section and its pictures; nothing when no page was found.
  */
-export function shown(pages: readonly Compared[], full: boolean): RunEvidence {
+export function shown(pages: readonly Compared[], full: boolean, noun: Noun = 'page'): RunEvidence {
   if (pages.length === 0) return { section: '', files: [] };
-  const different = pages.filter((page) => headings.has(page.outcome));
-  const broken = pages.filter((page) => page.outcome === 'broken');
+  const named =
+    noun === 'page' ? pages : pages.map((page) => ({ ...page, path: page.path.slice(1) }));
+  const different = named.filter((page) => headings.has(page.outcome));
+  const broken = named.filter((page) => page.outcome === 'broken');
   const pictures = different.slice(0, limits.pages).map(pictured);
   const more = different.length - pictures.length;
-  const notes = pages.flatMap(notesOf);
+  const notes = named.flatMap(notesOf);
   const rest = notes.length - limits.notes;
   const ends = [
     ...notes.slice(0, limits.notes),
     ...(rest > 0 ? [`- ${rest} more notes are left out.`] : []),
-    ...(more > 0 ? [`- ${more} more pages look different and are not shown.`] : []),
-    ...(full ? ['- More pages than these exist; the rest were not looked at.'] : []),
+    ...(more > 0 ? [`- ${more} more ${plurals[noun]} look different and are not shown.`] : []),
+    ...(full ? [`- More ${plurals[noun]} than these exist; the rest were not looked at.`] : []),
   ];
   const total = pages.length;
   const section = [
     '### Screenshots',
     '',
-    countOf(different.length + broken.length, total),
+    countOf(different.length + broken.length, total, noun),
     ...pictures.flatMap((picture) => picture.lines),
     ...(ends.length === 0 ? [] : ['', ...ends]),
   ].join('\n');

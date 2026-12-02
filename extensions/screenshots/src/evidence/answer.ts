@@ -31,6 +31,11 @@ const FoundAnswer: z.ZodType<Found> = z.discriminatedUnion('kind', [
     entries: z.array(Inside).min(1).max(40),
   }),
   z.strictObject({ kind: z.literal('build'), folder: Inside }),
+  z.strictObject({
+    kind: z.literal('stories'),
+    folder: Inside,
+    stories: z.array(Inside).min(1).max(10),
+  }),
   z.strictObject({ kind: z.literal('none') }),
 ]);
 
@@ -44,6 +49,11 @@ const BuiltAnswer: z.ZodType<Built> = z.discriminatedUnion('kind', [
     root: Inside,
     entries: z.array(Inside).min(1).max(40),
     single: z.boolean(),
+  }),
+  z.strictObject({
+    kind: z.literal('stories'),
+    root: Inside,
+    stories: z.array(z.string().min(1).max(300)).max(40),
   }),
   z.strictObject({
     kind: z.literal('server'),

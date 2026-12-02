@@ -21,7 +21,7 @@ function why(failure: Failure, program: string): string {
     case 'build':
       return 'its build failed';
     case 'page':
-      return 'nothing in it makes or serves a page';
+      return 'nothing in it makes or serves a page that shows the change';
     case 'server':
       return 'its server ended or was not ready within a minute';
     default:

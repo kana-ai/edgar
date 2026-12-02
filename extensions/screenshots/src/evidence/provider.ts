@@ -52,11 +52,12 @@ interface Work {
   readonly request: EvidenceRequest;
 }
 
-/** Where the pages of both copies come from, and the paths of the pages whose own file changed. */
+/** Where the pages of both copies come from, and the paths of the pages that are shown first, and what a page is called. */
 interface Walk {
   readonly base: Source | Gone;
   readonly change: Source | Gone;
   readonly first: readonly string[];
+  readonly noun: 'page' | 'story';
 }
 
 /** A copy that has no such package. */
@@ -151,7 +152,8 @@ async function lookedAt(
   copy: SandboxProgram['copy'],
   source: Source | Gone,
 ): Promise<Result<Looked, ProviderError>> {
-  if (source.kind === 'gone') return ok(emptyLook);
+  if (source.kind === 'gone' || (source.kind === 'stories' && source.stories.length === 0))
+    return ok(emptyLook);
   const { browser } = work.programs;
   const answer = await ran(work, copy, { task: 'look', browser, source });
   return answer.ok ? readOf(copy, 'look', answer.value, lookOf) : answer;
@@ -184,25 +186,25 @@ async function walkedThrough(work: Work, walk: Walk): Promise<Result<RunEvidence
   if (!change.value.served) return ok(unready('change', walk.change));
   const once = compared(base.value, change.value, undefined, walk.first);
   const full = base.value.full || change.value.full;
-  if (!once.some((page) => page.outcome === 'unconfirmed')) return ok(shown(once, full));
+  if (!once.some((page) => page.outcome === 'unconfirmed')) return ok(shown(once, full, walk.noun));
   const again = await lookedAt(work, 'base', walk.base);
-  if (!again.ok) return ok(shown(once, full));
-  return ok(shown(compared(base.value, change.value, again.value, walk.first), full));
+  if (!again.ok) return ok(shown(once, full, walk.noun));
+  return ok(shown(compared(base.value, change.value, again.value, walk.first), full, walk.noun));
 }
 
 /**
  * Builds a package on both copies, over the package registries, and looks at what each made.
  * @param work The collection.
- * @param folder The package's folder.
+ * @param what The package's folder, and the story files to show, none for its pages.
  * @returns The evidence, which says why when a build failed.
  */
 async function builtThrough(
   work: Work,
-  folder: string,
+  { folder, stories }: { readonly folder: string; readonly stories: readonly string[] },
 ): Promise<Result<RunEvidence, ProviderError>> {
   const made: (Source | Gone)[] = [];
   for (const copy of ['base', 'change'] as const) {
-    const answer = await ran(work, copy, { task: 'build', folder });
+    const answer = await ran(work, copy, { task: 'build', folder, stories });
     if (!answer.ok) return answer;
     const read = readOf(copy, 'build', answer.value, builtOf);
     if (!read.ok) return read;
@@ -214,7 +216,9 @@ async function builtThrough(
   }
   const [base, change] = made;
   if (base === undefined || change === undefined) return ok(nothing);
-  return walkedThrough(work, { base, change, first: [] });
+  const told = [change, base].flatMap((made) => (made.kind === 'stories' ? made.stories : []));
+  const first = told.map((story) => addressOf(story));
+  return walkedThrough(work, { base, change, first, noun: stories.length > 0 ? 'story' : 'page' });
 }
 
 /**
@@ -277,11 +281,14 @@ async function collected(work: Work): Promise<Result<RunEvidence, ProviderError>
     case 'none':
       return ok(nothing);
     case 'build':
-      return builtThrough(work, found.value.folder);
+      return builtThrough(work, { folder: found.value.folder, stories: [] });
+    case 'stories':
+      return builtThrough(work, found.value);
     case 'site': {
       const { root, entries } = found.value;
       const source = { kind: 'files', root, entries, single: false } as const;
-      return walkedThrough(work, { base: source, change: source, first: changedIn(work, root) });
+      const first = changedIn(work, root);
+      return walkedThrough(work, { base: source, change: source, first, noun: 'page' });
     }
     default:
       found.value satisfies never;

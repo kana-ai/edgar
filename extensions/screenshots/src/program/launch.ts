@@ -94,7 +94,14 @@ async function freePort(): Promise<number> {
  */
 function variables(): NodeJS.ProcessEnv {
   const { EDGAR_OUTPUT: _, ...own } = process.env;
-  return { ...own, CI: '1', NO_COLOR: '1', BROWSER: 'none', DO_NOT_TRACK: '1' };
+  return {
+    ...own,
+    CI: '1',
+    NO_COLOR: '1',
+    BROWSER: 'none',
+    DO_NOT_TRACK: '1',
+    STORYBOOK_DISABLE_TELEMETRY: '1',
+  };
 }
 
 /**
