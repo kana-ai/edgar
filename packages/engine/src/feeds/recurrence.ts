@@ -20,7 +20,7 @@ import { z } from 'zod';
 import { owe } from '../delivery/owe';
 import { clean, clipBytes } from './text';
 import { DeployWatch, holds } from './deploys';
-import { familyRuns, nextNumber, type Family } from './family';
+import { familyRuns, nextNumber, stale, workedText, type Family } from './family';
 import { trackerCard } from './mirror';
 
 /** What intake asks about a new sighting of a card whose run succeeded with a fix: the releases and forges by mount, and the compare answers already known, shared with the deploy watch since whether one commit holds another never changes. */
@@ -44,9 +44,17 @@ interface FixedRun extends EarlierRun {
 /** The run a new sighting is judged by: the run that fixed the card, with the next recurrence's number, or the run that declined it, with what it said. */
 type Earlier =
   | { readonly kind: 'fixed'; readonly fixed: FixedRun; readonly n: number }
-  | { readonly kind: 'declined'; readonly declined: EarlierRun; readonly said: string };
+  | {
+      readonly kind: 'declined';
+      readonly declined: EarlierRun;
+      readonly said: string;
+      readonly runs: FamilyRun[];
+    };
 
-/** What a sighting of a card that ran before means: the card is told why no run starts, in the comment slot it is told in, with the reason in short, when the build seen lacks the fix or cannot be placed, or when Edgar declined the card before; or the build seen holds the fix, so the fix did not hold and recurrence `n` of the fixed run starts. */
+/** A run of a card's family as a decline is judged against: its text, when it ended, and whether a feed or a person started it. */
+type FamilyRun = Awaited<ReturnType<typeof familyRuns>>[number];
+
+/** What a sighting of a card that ran before means: the card is told why no run starts, in the comment slot it is told in, with the reason in short, when the build seen lacks the fix or cannot be placed, or when Edgar declined the card before; or the build seen holds the fix, so the fix did not hold and recurrence `n` of the fixed run starts; or a card Edgar declined came back with other facts, or with the same facts once its one recheck is due, so run `n` of the family starts. */
 export type Sighting =
   | {
       readonly kind: 'told';
@@ -55,7 +63,8 @@ export type Sighting =
       readonly text: string;
       readonly reason: string;
     }
-  | { readonly kind: 'recurred'; readonly fixed: FixedRun; readonly n: number };
+  | { readonly kind: 'recurred'; readonly fixed: FixedRun; readonly n: number }
+  | { readonly kind: 'again'; readonly n: number };
 
 /** The sighting fields a run carries, each kept only when it is well formed. */
 export interface Seen {
@@ -186,7 +195,6 @@ function familyOf(
 
 /**
  * Reads the run a new sighting is judged by, the newest run of its family: the run that declined the card, or the run that fixed it, when that run succeeded after waiting for its fix to deploy; the next recurrence's number comes with a fix, one past the highest the family used, so its trigger key stays unique.
- * shortcut: a decline holds for every later sighting until a person retries the declined run; give it an age limit if declined findings ever need work again on their own.
  * @param open The transaction.
  * @param family The card's trigger key, or the mount and fingerprint of its sightings.
  * @param project The project whose runs count, or undefined on a mount several projects share, where the project that ran the card keeps it.
@@ -203,7 +211,7 @@ async function earlierOf(
   const card = trackerCard(latest.settings, latest.ticket);
   const id = runId.parse(latest.id);
   if (latest.status === 'cancelled' && latest.code === 'error_flow_declined')
-    return { kind: 'declined', declined: { id, card }, said: latest.said ?? '' };
+    return { kind: 'declined', declined: { id, card }, said: latest.said ?? '', runs };
   if (latest.status !== 'succeeded') return undefined;
   const waits = await open
     .selectFrom('steps')
@@ -294,6 +302,19 @@ function toldText(verdict: Verdict, seen: Seen, fix: string): string {
   return verdict.kind === 'unplaced'
     ? `This was seen again${where}, but Edgar cannot tell whether that build holds the fix ${short}: ${verdict.reason}. No new run was started; please check it.`
     : `This was seen again${where} on a build that does not hold the fix ${short} yet, so no new run was started. It should stop once the fix is deployed there.`;
+}
+
+/**
+ * What a sighting of a card Edgar declined means: its fingerprint is its facts, so the decline holds until its one recheck is due (`stale`), when the next run of the family starts; never on the sighting's own text, which counts sightings and keeps the numbers a log line carries.
+ * @param earlier The run that declined the card, with the family's runs.
+ * @param seen The sighting's fields.
+ * @returns The sighting.
+ */
+function declinedOrAgain(earlier: Extract<Earlier, { kind: 'declined' }>, seen: Seen): Sighting {
+  const ended = earlier.runs[0]?.finished_at ?? null;
+  if (stale(ended, workedText(earlier.runs, undefined), new Date()))
+    return { kind: 'again', n: nextNumber(earlier.runs) };
+  return declinedAgain(earlier, seen);
 }
 
 /**
@@ -391,7 +412,7 @@ export async function sightingsOf(
     const earlier = found.value.get(familyOf(feed.extension, item, fields).lookup);
     if (earlier === undefined) continue;
     if (earlier.kind === 'declined') {
-      sightings.set(sightingKey(item), declinedAgain(earlier, fields));
+      sightings.set(sightingKey(item), declinedOrAgain(earlier, fields));
       continue;
     }
     const verdict = await judge(fields, earlier.fixed.watch, page);

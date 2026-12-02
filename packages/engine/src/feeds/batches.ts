@@ -1,6 +1,8 @@
 import { runId, type FeedItem, type RunId, type Trust } from '@edgar/core';
 import { jsonb, type DatabaseTransaction, type JsonValue } from '@edgar/database';
 import { sql } from 'kysely';
+import { runMoves } from '../machine/run';
+import { leftSince, stale } from './family';
 import type { FeedBatch, FeedSettings } from './sync';
 
 /** The batch a finding goes into: its kind and the feed's batch settings. */
@@ -33,29 +35,77 @@ export function batchingOf(
   return { ...settings.batch, kind: item.batch };
 }
 
+/** What a batched finding goes into: the run it joins, or a new batch, which is a later run of the finding when it was worked before. */
+export type Joined =
+  | { readonly kind: 'joined'; readonly run: RunId }
+  | { readonly kind: 'new'; readonly again: boolean };
+
+/** The parts of a finding's version that tell whether it came back: its id, its author and its cleaned text. */
+type Finding = Pick<FeedItem, 'upstreamId' | 'assignedToEdgar' | 'request' | 'author'> & {
+  readonly title: string;
+  readonly body: string;
+};
+
 /**
- * Finds the run a batched finding belongs to: the run an earlier version of it already went into, or else the project's batch of its kind that still waits, was never claimed and has room, which takes it as one more card; a run that was claimed and requeued already began its steps, so a new card would miss them.
+ * Tells whether the run an earlier version of a finding went into still takes this version: it has not ended, or it ended and the finding came back with the same text before its one recheck is due (`stale`) and was not closed since.
+ * @param open The page's transaction.
+ * @param place The feed that stored it and its id there.
+ * @param run The run the earlier version went into.
+ * @param item This version.
+ * @returns True when that run takes it.
+ */
+async function takes(
+  open: DatabaseTransaction,
+  place: BatchPlace,
+  run: string,
+  item: Finding,
+): Promise<boolean> {
+  const row = await open
+    .selectFrom('runs')
+    .select(['status', 'created_at', 'finished_at'])
+    .where('id', '=', run)
+    .executeTakeFirst();
+  if (row === undefined || runMoves[row.status].length > 0) return true;
+  const versions = await open
+    .selectFrom('feed_items')
+    .select(['run_id', 'title', 'body'])
+    .where('feed_id', '=', place.storedBy)
+    .where('upstream_id', '=', place.upstreamId)
+    .where('run_id', 'is not', null)
+    .execute();
+  const same = versions.filter((each) => each.title === item.title && each.body === item.body);
+  if (!versions.some((each) => each.run_id === run && same.includes(each))) return false;
+  if (await leftSince(open, place.storedBy, item, row.created_at)) return false;
+  const worked = new Set(same.map((each) => each.run_id)).size;
+  return !stale(row.finished_at, worked, new Date());
+}
+
+/**
+ * Finds the run a batched finding belongs to: the run an earlier version of it already went into, while that run takes it (`takes`); or else the project's batch of its kind that still waits, was never claimed and has room, which takes it as one more card, since a run that was claimed and requeued already began its steps; or else a new batch, which is a later run of the finding when an earlier version went into one.
  * shortcut: a batch whose run fails keeps all its cards; split them into runs of one card, worked alone for a day, once failed batches show up.
  * @param open The page's transaction.
  * @param place The feed that stored it and its id there, and the project and feed it runs in.
  * @param batching Its kind and the batch settings.
- * @param rider The finding as a run carries it.
- * @returns The run it went into, or undefined when a new batch should start.
+ * @param finding The finding's version, cleaned, and as a run carries it.
+ * @returns The run it went into, or a new batch, and whether it is a later run of the finding.
  */
 export async function joinBatch(
   open: DatabaseTransaction,
   place: BatchPlace,
   batching: Batching,
-  rider: JsonValue,
-): Promise<RunId | undefined> {
+  finding: { readonly item: Finding; readonly rider: JsonValue },
+): Promise<Joined> {
   const earlier = await open
     .selectFrom('feed_items')
     .select('run_id')
     .where('feed_id', '=', place.storedBy)
     .where('upstream_id', '=', place.upstreamId)
     .where('run_id', 'is not', null)
+    .orderBy('received_at', 'desc')
     .executeTakeFirst();
-  if (earlier?.run_id !== undefined && earlier.run_id !== null) return runId.parse(earlier.run_id);
+  const before = earlier?.run_id ?? null;
+  if (before !== null && (await takes(open, place, before, finding.item)))
+    return { kind: 'joined', run: runId.parse(before) };
   const waiting = await sql<{ readonly id: string }>`
     SELECT id FROM runs
     WHERE project_id = ${place.projectId} AND status = 'pending' AND ready_at > now()
@@ -66,9 +116,9 @@ export async function joinBatch(
     LIMIT 1
     FOR UPDATE`.execute(open);
   const found = waiting.rows[0];
-  if (found === undefined) return undefined;
-  await sql`UPDATE runs SET input = jsonb_set(input, '{riders}', coalesce(input->'riders', '[]'::jsonb) || ${jsonb([rider])}) WHERE id = ${found.id}`.execute(
+  if (found === undefined) return { kind: 'new', again: before !== null };
+  await sql`UPDATE runs SET input = jsonb_set(input, '{riders}', coalesce(input->'riders', '[]'::jsonb) || ${jsonb([finding.rider])}) WHERE id = ${found.id}`.execute(
     open,
   );
-  return runId.parse(found.id);
+  return { kind: 'joined', run: runId.parse(found.id) };
 }
