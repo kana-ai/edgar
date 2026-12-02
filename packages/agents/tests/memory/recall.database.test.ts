@@ -145,3 +145,97 @@ describe('recall', () => {
     });
   });
 });
+
+describe('the mix of words and meaning', () => {
+  const near = [1, 0];
+  const far = [0.6, 0.8];
+  /**
+   * Adds an accepted entry to a project of its own.
+   * @param project The project.
+   * @param title The entry's title.
+   * @param vector The entry's vector, none when it has not been embedded yet.
+   * @param revision The scope's revision.
+   */
+  async function add(
+    project: typeof scope,
+    title: string,
+    vector: readonly number[] | null,
+    revision: number,
+  ): Promise<void> {
+    const captured = await captureMemory(database, project, entry(title, title), revision, {
+      signal,
+    });
+    if (!captured.ok) throw new Error(`the capture failed: ${captured.error.code}`);
+    await database
+      .updateTable('memories')
+      .set({
+        status: 'active',
+        embedding: vector === null ? null : `[${vector.join(',')}]`,
+        embedding_model: vector === null ? null : 'fake-model',
+      })
+      .where('id', '=', captured.value.id)
+      .execute();
+  }
+
+  /**
+   * Creates a project.
+   * @param slug Its slug.
+   * @returns Its scope.
+   */
+  async function project(slug: string): Promise<typeof scope> {
+    const made = await database
+      .insertInto('projects')
+      .values({ slug, name: slug, path: `projects/${slug}`, config_digest: 'd' })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    return { projectId: projectId.parse(made.id), agentId: null };
+  }
+
+  /**
+   * Searches and returns the titles and scores.
+   * @param within The scope.
+   * @param text The search text.
+   * @returns Each entry's title and score, best first.
+   */
+  async function found(within: typeof scope, text: string): Promise<[string, number][]> {
+    const recalled = await recallMemories(database, within, text, {
+      embedded: ok({ model: 'fake-model', vector: near }),
+    });
+    if (!recalled.ok) throw new Error(`the recall failed: ${recalled.error.code}`);
+    return recalled.value.entries.map(({ title, score }) => [title, Number(score.toFixed(3))]);
+  }
+
+  test('leans on words for one word and on meaning for a sentence', async () => {
+    const within = await project('mix');
+    await add(within, 'gadget', far, 0);
+    await add(within, 'other', near, 1);
+    expect(await found(within, ' gadget ')).toEqual([
+      ['gadget', 0.8],
+      ['other', 0.5],
+    ]);
+    expect(await found(within, 'the gadget')).toEqual([
+      ['other', 0.75],
+      ['gadget', 0.7],
+    ]);
+  });
+
+  test('scores an entry not embedded yet on words alone, so a new memory is found at once', async () => {
+    const within = await project('fresh');
+    await add(within, 'gadget', null, 0);
+    await add(within, 'other', near, 1);
+    expect(await found(within, 'the gadget')).toEqual([
+      ['gadget', 1],
+      ['other', 0.75],
+    ]);
+  });
+
+  test('keeps to words when no entry is near in meaning', async () => {
+    const within = await project('opposite');
+    await add(within, 'gadget', [-1, 0], 0);
+    await add(within, 'other', [-0.6, 0.8], 1);
+    expect(await found(within, 'the gadget')).toEqual([
+      ['gadget', 1],
+      ['other', 0],
+    ]);
+  });
+});
