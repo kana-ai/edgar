@@ -2,8 +2,10 @@ import { WorkspaceFile } from '@edgar/configuration';
 import { defineExtension, err, memberId, ok, type Authentication } from '@edgar/core';
 import { describe, expect, it } from 'bun:test';
 import { z } from 'zod';
+import { createFindToken, createTokenAuthentication } from '../../src/handlers/tokens';
 import { authenticationsOf, endpointsOf, startApi } from '../../src/http/api';
 import { createLimiter } from '../../src/http/rate';
+import { unreachableDatabase } from '../handlers/seed';
 
 const logger = { log: () => undefined };
 const member = '0195f0a0-0000-7000-8000-000000000001';
@@ -148,6 +150,41 @@ describe('failed token sign-ins on /mcp', () => {
     return response.status;
   }
 
+  it('try only the token sign-in once an address is past its limit, never the extension sign-in', async () => {
+    let proxied = 0;
+    const counted: Authentication = async (headers) => {
+      proxied += 1;
+      return proxy(headers);
+    };
+    const endpoints = endpointsOf(
+      {
+        access: {
+          authentications: [counted],
+          members: async () => ok({ id: memberId.parse(member), roles }),
+          refused: () => undefined,
+        },
+        handlers: {},
+        limits: {
+          failures: createLimiter({ limit: 1000, windowMs: 60_000 }),
+          member: createLimiter({ limit: 1000, windowMs: 60_000 }),
+        },
+        log: logger,
+        maxBodyBytes: 4096,
+      },
+      token,
+    );
+    for (let attempt = 0; attempt < 60; attempt += 1)
+      await ping(endpoints, `Bearer junk${attempt}`);
+    const before = proxied;
+    const blocked = await ping(endpoints, 'Bearer junk-after');
+    const valid = await ping(endpoints, 'Bearer good');
+    expect({ blocked, valid, proxied: proxied - before }).toEqual({
+      blocked: 429,
+      valid: 200,
+      proxied: 0,
+    });
+  });
+
   it('block neither a valid token on /mcp nor the proxy sign-in on /v1, though every caller shares one address', async () => {
     const endpoints = endpointsOf(
       {
@@ -180,6 +217,62 @@ describe('failed token sign-ins on /mcp', () => {
       valid: 200,
       api: 200,
     });
+  });
+});
+
+describe('a token store that fails', () => {
+  it('answers 503 on /mcp, not the 401 of the sign-in before it, and logs why', async () => {
+    const database = unreachableDatabase();
+    const logged: string[] = [];
+    const log = {
+      log: (_level: string, message: string) => {
+        logged.push(message);
+      },
+    };
+    const endpoints = endpointsOf(
+      {
+        access: {
+          authentications: [
+            async () =>
+              err({
+                code: 'error_test_signature',
+                kind: 'unauthenticated',
+                message: 'bad',
+                fix: 'x',
+              }),
+          ],
+          members: async () => ok({ id: memberId.parse(member), roles }),
+          refused: () => undefined,
+        },
+        handlers: {},
+        limits: {
+          failures: createLimiter({ limit: 100, windowMs: 60_000 }),
+          member: createLimiter({ limit: 100, windowMs: 60_000 }),
+        },
+        log: logger,
+        maxBodyBytes: 4096,
+      },
+      createTokenAuthentication(createFindToken(database, log)),
+    );
+    try {
+      const response = await endpoints.mcp(
+        new Request('http://localhost/mcp', {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer edgar_pat_${'A'.repeat(43)}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+        }),
+        '127.0.0.1',
+      );
+      expect({ status: response.status, logged }).toEqual({
+        status: 503,
+        logged: ['token_find_failed'],
+      });
+    } finally {
+      await database.destroy();
+    }
   });
 });
 
@@ -240,12 +333,30 @@ describe('decisions over a token', () => {
       }),
       '127.0.0.1',
     );
+    const replied = z
+      .object({
+        result: z.object({
+          isError: z.boolean(),
+          content: z.tuple([z.object({ text: z.string() })]),
+        }),
+      })
+      .parse(await mcp.json());
     expect({
-      refused: (await mcp.text()).includes('not_permitted'),
+      isError: replied.result.isError,
+      body: z.json().parse(JSON.parse(replied.result.content[0].text)),
       byToken,
       byProxy: answered,
     }).toEqual({
-      refused: true,
+      isError: true,
+      body: {
+        ok: false,
+        error: {
+          code: 'not_permitted',
+          message:
+            'A personal access token cannot take question.answer: a decision must come from the person, signed in to EDGAR.',
+          fix: 'Answer or approve in the web console or in chat, signed in as yourself.',
+        },
+      },
       byToken: 0,
       byProxy: 1,
     });

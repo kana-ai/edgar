@@ -1,7 +1,7 @@
 import { localScope } from '@edgar/access';
 import { memberId } from '@edgar/core';
 import { freshDatabase } from '@edgar/database/harness';
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, setSystemTime, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { sql } from 'kysely';
 import {
@@ -23,6 +23,7 @@ const access = {
     { email: 'ada@example.com', role: 'operator' as const },
     { email: 'bo@example.com', role: 'viewer' as const },
     { email: 'cy@example.com', role: 'viewer' as const },
+    { email: 'di@example.com', role: 'viewer' as const },
   ],
 };
 const dependencies = { database, publicAddress: 'https://edgar.example.com' };
@@ -55,6 +56,7 @@ async function memberWith(email: string) {
 const ada = await contextOf('ada@example.com', access, await memberWith('ada@example.com'));
 const bo = await contextOf('bo@example.com', access, await memberWith('bo@example.com'));
 const cy = await contextOf('cy@example.com', access, await memberWith('cy@example.com'));
+const di = await contextOf('di@example.com', access, await memberWith('di@example.com'));
 const local = { scope: localScope(), signal: new AbortController().signal };
 
 /**
@@ -181,6 +183,34 @@ describe('access tokens', () => {
       renewed: (third?.getTime() ?? 0) > (aged?.getTime() ?? Infinity),
       warnings,
     }).toEqual({ first: true, kept: true, renewed: true, warnings: [] });
+  });
+
+  test('lists no revoked token, so revoked ones never push a live one out of the list', async () => {
+    await create({ name: 'live', access: 'read' }, di);
+    const gone = await create({ name: 'gone', access: 'read' }, di);
+    if (!gone.ok) throw new Error(gone.error.code);
+    await revoke({ tokenId: gone.value.tokenId }, di);
+    const listed = await list({}, di);
+    expect(listed.ok && listed.value.tokens.map((token) => token.name)).toEqual(['live']);
+  });
+
+  test('judges a minute by the database clock, not the server clock', async () => {
+    const made = await create({ name: 'skewed', access: 'read' }, ada);
+    if (!made.ok) throw new Error(made.error.code);
+    await database
+      .updateTable('access_tokens')
+      .set({ last_used_at: sql<Date>`now() - interval '90 seconds'` })
+      .where('id', '=', made.value.tokenId)
+      .execute();
+    const aged = await usedAt(made.value.tokenId);
+    setSystemTime(new Date(Date.now() - 120_000));
+    try {
+      await authenticate(bearer(made.value.token));
+    } finally {
+      setSystemTime();
+    }
+    const after = await usedAt(made.value.tokenId);
+    expect((after?.getTime() ?? 0) > (aged?.getTime() ?? Infinity)).toBe(true);
   });
 
   test('refuses the local socket, which has no tokens', async () => {

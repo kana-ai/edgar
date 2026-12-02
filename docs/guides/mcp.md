@@ -28,4 +28,4 @@ The address in the command comes from `EDGAR_PUBLIC_URL`. When it is not set, Se
 
 ## Revoke a token
 
-Open **Settings**, then **Connections**, choose **Revoke** next to the token, then **Revoke token**. EDGAR refuses it at once with `error_token_invalid`, and it leaves the list. A revoked token never works again; make a new one instead. Connections shows when each token was made and last used; EDGAR writes a use at most once a minute.
+Open **Settings**, then **Connections**, choose **Revoke** next to the token, then **Revoke token**. EDGAR refuses it at once as not authenticated (401), and it leaves the list. A revoked token never works again; make a new one instead. Connections shows when each token was made and last used; EDGAR writes a use at most once a minute.

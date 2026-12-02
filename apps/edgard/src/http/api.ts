@@ -223,7 +223,7 @@ export function endpointsOf(options: PipelineOptions, tokens: Authentication): E
       ...options,
       access: { ...options.access, authentications },
       limits: { ...options.limits, failures },
-      failuresLast: true,
+      blockedSignIn: tokens,
       version: '2',
     }),
   };

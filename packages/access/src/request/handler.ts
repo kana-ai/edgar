@@ -43,7 +43,7 @@ const generic = {
  * Proves who sent a request with each mounted authentication in turn.
  * @param authentications The mounted authentications, in configuration order.
  * @param headers The request headers.
- * @returns The first identity proved, else the first refusal.
+ * @returns The first identity proved, else the first refusal that is an outage, so a store that is down answers 503 rather than hiding behind an earlier sign-in's 401, else the first refusal.
  */
 async function identify(
   authentications: readonly Authentication[],
@@ -55,7 +55,10 @@ async function identify(
     if (result.ok) return result;
     refusals.push(result.error);
   }
-  return err(refusals[0] ?? problem(errors, 'error_access_unconfigured'));
+  const outage = refusals.find(
+    (refusal) => refusal.kind === 'unavailable' || refusal.kind === 'internal',
+  );
+  return err(outage ?? refusals[0] ?? problem(errors, 'error_access_unconfigured'));
 }
 
 /**

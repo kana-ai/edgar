@@ -21,7 +21,6 @@ import { memberOf } from './access';
 const tokenShape = /^edgar_pat_[A-Za-z0-9_-]{43}$/;
 
 /** How long a token's stored last use stands before a newer use is written, so a burst of calls writes once. */
-const usedEveryMs = 60_000;
 
 /** The most tokens a list shows, newest first. */
 const listed = 200;
@@ -101,9 +100,9 @@ async function markUsed(database: Database, id: string): Promise<Result<undefine
 }
 
 /**
- * Builds the token store over the database: a token that is not revoked, of a member not taken out, and its last use written at most once a minute; a failed write is logged and never refuses the request.
+ * Builds the token store over the database: a token that is not revoked, of a member not taken out, and its last use written at most once a minute by the database clock; a failed lookup is logged and answered, a failed write is logged and never refuses the request.
  * @param database The typed database.
- * @param log Where a failed write of the last use goes.
+ * @param log Where a failed lookup or write goes.
  * @returns The store.
  */
 export function createFindToken(database: Database, log: Logger): FindToken {
@@ -112,25 +111,20 @@ export function createFindToken(database: Database, log: Logger): FindToken {
       reader
         .selectFrom('access_tokens')
         .innerJoin('members', 'members.id', 'access_tokens.member_id')
-        .select([
-          'access_tokens.id',
-          'access_tokens.access',
-          'access_tokens.last_used_at',
-          'members.identity',
-          'members.email',
-        ])
+        .select(['access_tokens.id', 'access_tokens.access', 'members.identity', 'members.email'])
         .where('access_tokens.hash', '=', hash)
         .where('access_tokens.revoked_at', 'is', null)
         .where('members.archived_at', 'is', null)
         .executeTakeFirst(),
     );
-    if (!row.ok) return row;
-    if (row.value === undefined) return ok(undefined);
-    const { id, access, last_used_at: used, identity, email } = row.value;
-    if (used === null || Date.now() - used.getTime() >= usedEveryMs) {
-      const marked = await markUsed(database, id);
-      if (!marked.ok) log.log('warn', 'token_used_failed', { code: marked.error.code });
+    if (!row.ok) {
+      log.log('warn', 'token_find_failed', { code: row.error.code });
+      return row;
     }
+    if (row.value === undefined) return ok(undefined);
+    const { id, access, identity, email } = row.value;
+    const marked = await markUsed(database, id);
+    if (!marked.ok) log.log('warn', 'token_used_failed', { code: marked.error.code });
     return ok({ subject: identity, email, access });
   };
 }
@@ -168,7 +162,7 @@ export interface TokenDependencies {
 }
 
 /**
- * Builds the handler that lists the caller's own tokens, newest first, never a hash, with the address of `/mcp`.
+ * Builds the handler that lists the caller's own live tokens, newest first, never a hash, with the address of `/mcp`; a revoked token is left out, so revoked ones never push a live one past the limit.
  * @param dependencies The database and the public address.
  * @returns The handler.
  */
@@ -182,6 +176,7 @@ export function createTokensList(dependencies: TokenDependencies): Handler<'toke
         .selectFrom('access_tokens')
         .select(columns)
         .where('member_id', '=', owner.value)
+        .where('revoked_at', 'is', null)
         .orderBy('created_at', 'desc')
         .orderBy('id', 'desc')
         .limit(listed)
