@@ -107,7 +107,7 @@ describe('knobsOf', () => {
 });
 
 describe('knobs in a run', () => {
-  test('a growth knob the run kept parks the review loop sooner, and a file changed during the run does not move it', async () => {
+  test('a growth knob the run kept stops the review loop sooner, and a file changed during the run does not move it', async () => {
     const state = growing();
     state.project = { ...state.project, knobs: { growthRatio: 1.2, extraFiles: 2 } };
     state.effects.triage = [
@@ -116,14 +116,14 @@ describe('knobs in a run', () => {
       },
     ];
     const driven = await drive(flow(state), state, team);
-    expect(driven.waiting).toBe('park');
-    expect(driven.reached.filter((step) => step === 'review')).toHaveLength(2);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(driven.reached.filter((step) => step === 'review')).toHaveLength(3);
   });
 
   test("the workflow's own growth limit lets the same change run every review round", async () => {
     const state = growing();
     const driven = await drive(flow(state), state, team);
-    expect(driven.waiting).toBe('park');
-    expect(driven.reached.filter((step) => step === 'review')).toHaveLength(3);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(driven.reached.filter((step) => step === 'review')).toHaveLength(4);
   });
 });

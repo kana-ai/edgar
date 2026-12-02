@@ -16,7 +16,7 @@ import { halted, moved } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
 import { advised, ask, heard, optionsOf } from './questions';
 
-/** What the verifier must answer: a hold also names the question a person must answer and the answer it recommends, so a hold without them goes back to the verifier. */
+/** What the verifier must answer: a hold also names what a person reviewing the draft must check, as a question, and the answer it recommends, so a hold without them goes back to the verifier. */
 const VetReply = z.discriminatedUnion('verdict', [
   Vetting.extend({ verdict: z.literal('ship') }),
   Vetting.extend({
@@ -27,7 +27,7 @@ const VetReply = z.discriminatedUnion('verdict', [
 ]);
 
 /**
- * Reads the verifier's reply: ship goes on to the evidence and the branch with what no check proved; hold, a change to a protected path, or a project whose approvals ask a person before the branch or the pull request, owes one plain question with the answer Edgar recommends and parks on a person before any branch: a hold says the verifier's own question and recommendation, and the others recommend ship, since the verifier cleared the change.
+ * Reads the verifier's reply: ship and hold go on to the evidence and the branch with what no check proved, and a held change's pull request stays a draft that says why; a change to a protected path, or a project whose approvals ask a person before the branch or the pull request, owes one plain question with the answer Edgar recommends and parks on a person before any branch: a hold says the verifier's own question and recommendation, and the others recommend opening the pull request.
  * shortcut: `push_branch` and `open_pr` share this one wait before the branch, so nothing reaches the forge unapproved; split them once a project needs the branch pushed before a person approves the pull request.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
@@ -55,7 +55,7 @@ export async function vetted(
 }
 
 /**
- * Decides what a vetted change needs before the branch: it goes on to the evidence when the verifier ships it, it touches no protected path and the project asks no approval; otherwise it owes one plain question with the answer Edgar recommends and parks on a person.
+ * Decides what a vetted change needs before the branch: it goes on to the evidence when it touches no protected path and the project asks no approval, also when the verifier held it, since its pull request then stays a draft for the person who merges it; otherwise it owes one plain question with the answer Edgar recommends and parks on a person.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param next The vetted state.
@@ -69,8 +69,7 @@ export async function cleared(
   const { vetting } = next;
   const touched = touchedProtected(next);
   const approval = next.project.approvals.length > 0;
-  if (vetting.verdict === 'ship' && touched.length === 0 && !approval)
-    return new Jump('evidence', next);
+  if (touched.length === 0 && !approval) return new Jump('evidence', next);
   const reason =
     touched.length === 0
       ? vetting.riskReason
@@ -85,22 +84,31 @@ export async function cleared(
 }
 
 /**
- * Follows a person's answer to a held change: ship goes on to the evidence and the branch, stop tells the card and ends the run.
+ * Follows a person's answer to a change that waited before the branch: ship goes on to the evidence and the branch, stop tells the card and ends the run. No answer, which the deploy that adopted a run held before this release leaves, goes on the same way, as a hold now does with no question, unless the change touches a protected path or the project asks an approval: then the run waits again on the question it already asked.
+ * shortcut: the null answer is kept for runs waiting at the upgrade, remove once no unfinished run has one.
  * @param ports The ports.
  * @param context The step's context.
- * @param answer The person's answer.
- * @returns The state for the branch, the jump to the end, or the failure.
+ * @param answer The person's answer, or null.
+ * @returns The state for the branch, the jump back to the wait or to the end, or the failure.
  */
 export async function released(
   ports: CardPorts,
   context: LocalContext,
-  answer: z.infer<typeof HoldAnswer>,
-): Promise<Result<z.infer<typeof Vetted> | Jump<'ended', z.infer<typeof Halt>>, CallFailure>> {
+  answer: z.infer<typeof HoldAnswer> | null,
+): Promise<
+  Result<
+    z.infer<typeof Vetted> | Jump<'hold' | 'ended', z.infer<typeof Vetted> | z.infer<typeof Halt>>,
+    CallFailure
+  >
+> {
   const state = await carried(ports, context, 'hold', Vetted);
   if (!state.ok) return state;
-  if (answer.answer === 'ship') {
+  const guarded =
+    touchedProtected(state.value).length > 0 || state.value.project.approvals.length > 0;
+  if (answer === null && guarded) return ok(new Jump('hold', state.value));
+  if (answer?.answer !== 'stop') {
     await moved(ports, context, state.value, 'working');
-    return ok(heard(state.value, answer.text));
+    return ok(heard(state.value, answer?.text));
   }
   const found = problem(errors, 'error_flow_stopped', {
     step: 'the question about the unproven change',

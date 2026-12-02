@@ -10,7 +10,14 @@ import {
 import { z } from 'zod';
 import { cardAgents, cardAnswers, cardWorkflow, evidenceSeconds } from './catalog';
 import { collected } from './collect';
-import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';
+import {
+  agentStep,
+  carry,
+  checksSeconds,
+  closingWait,
+  idempotent,
+  personWait,
+} from '../shared/define';
 import { catchUpSteps, ciSteps, draftSteps, endSteps, mergeSteps, repairSteps } from './delivery';
 import { answered, checked, decided, fixed, unblocked } from './loop';
 import { asked, Confirmed, confirmed, triaged } from './triage';
@@ -172,7 +179,7 @@ function changeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * Implement with its proof on base and verify; a refusal goes back to the implementer until it repeats or the attempts run out, then parks on a person with no limit.
+ * Implement with its proof on base and verify; a refusal goes back to the implementer until it repeats or the attempts run out, which ends the run declined; the park after it is kept for runs waiting there at the upgrade.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -207,13 +214,13 @@ function implementSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       output: z.union([Reviewable, Slotted, Triaged, Halt]),
       run: (context, state) => checked(ports, context, state),
     }),
-    personWait('blocked', 4, Slotted, cardAnswers.blocked),
+    closingWait('blocked', 4, Slotted, cardAnswers.blocked),
     defineLocalStep({
       name: 'unblocked',
       stage: 4,
       kind: 'local',
       jumps: ['implement', 'ended'],
-      input: cardAnswers.blocked,
+      input: cardAnswers.blocked.nullable(),
       output: z.union([Slotted, Halt]),
       run: (context, answer) => unblocked(ports, context, answer),
     }),
@@ -376,16 +383,16 @@ function reviewSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 5,
       kind: 'local',
       show: true,
-      jumps: ['collect', 'park'],
+      jumps: ['collect', 'fix', 'verify', 'ended'],
       input: Reviewed,
-      output: Reviewed,
+      output: z.union([Reviewed, Proved, Halt]),
       run: (context, state) => decided(ports, context, state),
     }),
   ];
 }
 
 /**
- * The fixer, which jumps back to verify and so to the next review, and the park a stuck loop waits on with no limit.
+ * The fixer, which jumps back to verify and so to the next review, and the park a stuck loop waited on before this release, kept for runs waiting there at the upgrade.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -402,14 +409,14 @@ function fixSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       output: z.union([Proved, Reviewed, Halt]),
       run: (context, reply) => fixed(ports, context, reply),
     }),
-    personWait('park', 5, Reviewed, cardAnswers.park),
+    closingWait('park', 5, Reviewed, cardAnswers.park),
     defineLocalStep({
       name: 'answered',
       stage: 5,
       kind: 'local',
       show: true,
       jumps: ['fix', 'verify', 'ended'],
-      input: cardAnswers.park,
+      input: cardAnswers.park.nullable(),
       output: z.union([Reviewed, Proved, Halt]),
       run: (context, answer) => answered(ports, context, answer),
     }),
@@ -417,7 +424,7 @@ function fixSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The verifier, after the checks passed and the review loop ended: first the evidence the mounted providers collect, which the verifier and the person asked are told of; ship goes on to the branch, and hold parks on a person with no limit. The evidence step collects only for a run that was past the first when this release adopted it.
+ * The verifier, after the checks passed and the review loop ended: first the evidence the mounted providers collect, which the verifier and the person asked are told of; ship and hold go on to the branch, a hold's pull request staying a draft, and a protected path or an approval parks on a person with no limit. The evidence step collects only for a run that was past the first when this release adopted it.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -440,14 +447,14 @@ function vetSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       (context, reply) => vetted(ports, context, reply),
       ['evidence', 'vet'],
     ),
-    personWait('hold', 6, Vetted, cardAnswers.hold),
+    closingWait('hold', 6, Vetted, cardAnswers.hold),
     defineLocalStep({
       name: 'released',
       stage: 6,
       kind: 'local',
       show: true,
-      jumps: ['ended'],
-      input: cardAnswers.hold,
+      jumps: ['hold', 'ended'],
+      input: cardAnswers.hold.nullable(),
       output: z.union([Vetted, Halt]),
       run: (context, answer) => released(ports, context, answer),
     }),
@@ -463,7 +470,7 @@ function vetSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The card.to-pr workflow: from a card to a ready pull request a person merges, caught up with its base when it conflicts. Every outside effect comes through the ports; the forge, and so the push credentials, is called only from remote steps on the host, never from an agent. Each loop stops when stuck or when its limit (`max_attempts`, `review_passes`, `max_repairs`) is spent, and parks on a person. Every run ends at the last step, after the card was told how it ended.
+ * The card.to-pr workflow: from a card to a pull request a person merges, ready, or a draft that says why when the verifier held the change or no check ran on it, caught up with its base when it conflicts. Every outside effect comes through the ports; the forge, and so the push credentials, is called only from remote steps on the host, never from an agent. The implementer and review loops end declined when stuck or when their limit (`max_attempts`, `review_passes` and one more round) is spent; the CI repair parks on a person past `max_repairs`. Every run ends at the last step, after the card was told how it ended.
  * @param ports Every outside effect.
  * @returns The checked workflow, or the first problem with its definition.
  */

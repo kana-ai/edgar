@@ -3,18 +3,16 @@ import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
 import {
-  blockedQuestion,
+  blockedText,
   declinedText,
   fixRefusedText,
+  refusedText,
   stoppedText,
-  uncheckedQuestion,
 } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
-import { nextRound, parkQuestion, parkRecommendation, reviewLimits } from '../verdicts/review';
+import { nextRound, parkReason, reviewLimits } from '../verdicts/review';
 import {
-  ParkOption,
   Reviewed,
-  RetryOption,
   Slotted,
   type Triaged,
   type Reviewable,
@@ -27,7 +25,7 @@ import {
 import { triagedOf } from './implement';
 import { halted, moved } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
-import { advised, answerLabels, ask, heard, optionsOf } from './questions';
+import { heard } from './questions';
 
 /** What the fixer answers: what it changed, or why it will not fix a finding. */
 export const FixAnswer = z.union([
@@ -36,11 +34,11 @@ export const FixAnswer = z.union([
 ]);
 
 /**
- * Decides after verify: an empty change goes back to the planner once, then ends declined; a check whose program is missing tells the card and ends the run, and checks that fail on the base commit too fail the run as temporary, since no code change can fix either; a verified change goes to review's stage settings, unless no check ran at all, neither the project's nor a CI's, which parks on a person before any branch, as the CI stage would refuse it after; a refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows; both park on a person.
+ * Decides after verify: an empty change goes back to the planner once, then ends declined; a check whose program is missing tells the card and ends the run, and checks that fail on the base commit too fail the run as temporary, since no code change can fix either; a verified change goes to review's stage settings, also when no check ran at all, neither the project's nor a CI's, since its pull request then stays a draft that says so; a refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows, which ends the run declined with the refusal on the card and asks nobody.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The verified or refused state.
- * @returns A jump to review or implement, or the state the park waits with.
+ * @returns A jump to review, implement, the planner or the end.
  */
 export async function checked(
   ports: CardPorts,
@@ -48,25 +46,17 @@ export async function checked(
   state: z.infer<typeof Reviewable> | z.infer<typeof Refused>,
 ): Promise<
   Result<
-    | z.infer<typeof Slotted>
-    | Jump<
-        'stage-review' | 'implement' | 'plan' | 'ended',
-        | z.infer<typeof Reviewable>
-        | z.infer<typeof Slotted>
-        | z.infer<typeof Triaged>
-        | z.infer<typeof Halt>
-      >,
+    Jump<
+      'stage-review' | 'implement' | 'plan' | 'ended',
+      | z.infer<typeof Reviewable>
+      | z.infer<typeof Slotted>
+      | z.infer<typeof Triaged>
+      | z.infer<typeof Halt>
+    >,
     CallFailure
   >
 > {
-  if (!('refusal' in state)) {
-    if (state.verify.verdict === 'passed' || state.project.ci !== 'none')
-      return ok(new Jump('stage-review', state));
-    const { proof: _proof, test: _test, verify: _verify, diff: _diff, ...slotted } = state;
-    const options = optionsOf(RetryOption.options);
-    const advice = advised(uncheckedQuestion, 'stop');
-    return ok(await ask(ports, context, slotted, { waitStep: 'blocked', options, ...advice }));
-  }
+  if (!('refusal' in state)) return ok(new Jump('stage-review', state));
   const { refusal, outputs, verify: _verify, ...slotted } = state;
   if (refusal.code === 'error_change_empty') return ok(await emptied(ports, context, slotted));
   const unfixed = await unfixable(ports, context, slotted, refusal);
@@ -76,17 +66,27 @@ export async function checked(
   const repeated = last !== undefined && stalled(last, refusal);
   const spent = next.failures.length >= ports.limits.maxAttempts;
   if (!repeated && !spent) return ok(new Jump('implement', next));
-  const recommendation = repeated ? 'stop' : 'one_more_round';
-  const asked = blockedQuestion(
-    refusal.message,
-    outputs,
-    repeated ? undefined : next.failures.length,
-    answerLabels[recommendation],
-  );
-  const options = optionsOf(RetryOption.options);
-  return ok(
-    await ask(ports, context, next, { waitStep: 'blocked', ...asked, options, recommendation }),
-  );
+  const text = refusedText(refusal.message, outputs, repeated ? undefined : next.failures.length);
+  return ok(await refusedOut(ports, context, next, text));
+}
+
+/**
+ * Ends the run declined once the implementer's refusals ran out, with the refusal on the card, since another round would only repeat it.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the comment joins.
+ * @param state The state with the refusals.
+ * @param text The comment that tells the card.
+ * @returns The end of the run.
+ */
+async function refusedOut(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Slotted>,
+  text: string,
+): Promise<Jump<'ended', z.infer<typeof Halt>>> {
+  const reason = state.failures.at(-1)?.message ?? 'the implementer refused the change';
+  const found = problem(errors, 'error_flow_declined', { step: 'implement', reason });
+  return halted(ports, context, state, text, found);
 }
 
 /**
@@ -152,18 +152,25 @@ function stalled(
 }
 
 /**
- * Decides after a review round with nextRound: blocking findings go on to the fixer, clean jumps to the evidence, which the verifier's stage follows, and a stuck loop owes its question and parks on a person.
+ * Decides after a review round with nextRound: blocking findings go on to the fixer, clean jumps to the evidence, which the verifier's stage follows, and a loop that stops short of clean gets one more round by itself, once a run; the next such stop ends the run declined with the reason on the card, asking nobody, since a person merges every pull request anyway.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The reviewed state.
- * @returns The state for the fixer, or a jump to the evidence or the park.
+ * @returns The state for the fixer, a jump to the evidence, the extra round or the end.
  */
 export async function decided(
   ports: CardPorts,
   context: LocalContext,
   state: z.infer<typeof Reviewed>,
 ): Promise<
-  Result<z.infer<typeof Reviewed> | Jump<'collect' | 'park', z.infer<typeof Reviewed>>, CallFailure>
+  Result<
+    | z.infer<typeof Reviewed>
+    | Jump<
+        'collect' | 'fix' | 'verify' | 'ended',
+        z.infer<typeof Reviewed> | z.infer<typeof Proved> | z.infer<typeof Halt>
+      >,
+    CallFailure
+  >
 > {
   const { growthRatio, extraFiles } = state.project.knobs;
   const limits = {
@@ -175,12 +182,24 @@ export async function decided(
   const next = nextRound(state.rounds, limits, state.plan.paths);
   if (next.continue) return ok(state);
   if (next.stop.kind === 'clean') return ok(new Jump('collect', state));
-  const { question } = parkQuestion(next.stop, state.rounds.at(-1)?.upheld ?? []);
-  const advice = advised(question, parkRecommendation(next.stop, state.rounds));
-  const options = optionsOf(ParkOption.options);
-  return ok(
-    new Jump('park', await ask(ports, context, state, { waitStep: 'park', options, ...advice })),
-  );
+  if (state.extraRound !== true && !state.asked.includes('park'))
+    return ok(oneMoreRound({ ...state, extraRound: true }));
+  const reason = parkReason(next.stop, state.rounds.at(-1)?.upheld ?? []);
+  const found = problem(errors, 'error_flow_declined', { step: 'review', reason });
+  return ok(await halted(ports, context, state, blockedText(reason), found));
+}
+
+/**
+ * One more round of the review loop: back to the fixer, or to verify and a new review when the last review could not read the change.
+ * @param state The reviewed state.
+ * @returns The jump to the fixer or to verify.
+ */
+function oneMoreRound(
+  state: z.infer<typeof Reviewed>,
+): Jump<'fix' | 'verify', z.infer<typeof Reviewed> | z.infer<typeof Proved>> {
+  if ((state.rounds.at(-1)?.unreviewed ?? null) === null) return new Jump('fix', state);
+  const { verify: _verify, ...proved } = state;
+  return new Jump('verify', proved);
 }
 
 /**
@@ -218,16 +237,17 @@ export async function fixed(
 }
 
 /**
- * Follows a person's answer to a parked review loop: one more round goes back to the fixer, or to verify and a new review when the last review could not read the change; ship goes on to the branch, each with the person's instruction kept; stop tells the card and ends the run.
+ * Follows the answer to a review loop parked before this release: one more round, or no answer, which the deploy that adopted the run leaves, takes the one more round the loop now takes by itself, so the next stop short of clean ends the run declined; ship goes on to the branch, each with the person's instruction kept; stop tells the card and ends the run.
+ * shortcut: kept for runs waiting at the upgrade, remove once no unfinished run has one.
  * @param ports The ports.
  * @param context The step's context.
- * @param answer The person's answer.
- * @returns The state for the branch, a jump to the fixer or to the end, or the failure.
+ * @param answer The person's answer, or null.
+ * @returns The state for the branch, a jump to the fixer, to verify or to the end, or the failure.
  */
 export async function answered(
   ports: CardPorts,
   context: LocalContext,
-  answer: z.infer<typeof ParkAnswer>,
+  answer: z.infer<typeof ParkAnswer> | null,
 ): Promise<
   Result<
     | z.infer<typeof Reviewed>
@@ -240,17 +260,13 @@ export async function answered(
 > {
   const state = await carried(ports, context, 'park', Reviewed);
   if (!state.ok) return state;
-  const { answer: choice, text } = answer;
+  const choice = answer?.answer ?? 'one_more_round';
   if (choice !== 'stop') await moved(ports, context, state.value, 'working');
   switch (choice) {
-    case 'one_more_round': {
-      if ((state.value.rounds.at(-1)?.unreviewed ?? null) === null)
-        return ok(new Jump('fix', heard(state.value, text)));
-      const { verify: _verify, ...proved } = heard(state.value, text);
-      return ok(new Jump('verify', proved));
-    }
+    case 'one_more_round':
+      return ok(oneMoreRound({ ...heard(state.value, answer?.text), extraRound: true }));
     case 'ship':
-      return ok(heard(state.value, text));
+      return ok(heard(state.value, answer?.text));
     case 'stop': {
       const found = problem(errors, 'error_flow_stopped', {
         step: 'the question after the review',
@@ -264,24 +280,37 @@ export async function answered(
 }
 
 /**
- * Follows a person's answer to a parked implementer: one more round goes back to the implementer with the person's instruction kept, stop tells the card and ends the run.
+ * Follows the answer to an implementer parked before this release: no answer, which the deploy that adopted the run leaves, ends the run declined when its refusals ran out, as they now do with no question, and otherwise, as when no check ran, tries once more; one more round goes back to the implementer with the person's instruction kept, stop tells the card and ends the run.
+ * shortcut: kept for runs waiting at the upgrade, remove once no unfinished run has one.
  * @param ports The ports.
  * @param context The step's context.
- * @param answer The person's answer.
+ * @param answer The person's answer, or null.
  * @returns A jump to the implementer or to the end, or the failure.
  */
 export async function unblocked(
   ports: CardPorts,
   context: LocalContext,
-  answer: z.infer<typeof RetryAnswer>,
+  answer: z.infer<typeof RetryAnswer> | null,
 ): Promise<
   Result<Jump<'implement' | 'ended', z.infer<typeof Slotted> | z.infer<typeof Halt>>, CallFailure>
 > {
   const state = await carried(ports, context, 'blocked', Slotted);
   if (!state.ok) return state;
-  if (answer.answer === 'one_more_round') {
+  const { failures } = state.value;
+  const last = failures.at(-1);
+  const before = failures.at(-2);
+  const repeated = before !== undefined && last !== undefined && stalled(before, last);
+  if (
+    answer === null &&
+    last !== undefined &&
+    (repeated || failures.length >= ports.limits.maxAttempts)
+  ) {
+    const text = refusedText(last.message, [], repeated ? undefined : failures.length);
+    return ok(await refusedOut(ports, context, state.value, text));
+  }
+  if (answer?.answer !== 'stop') {
     await moved(ports, context, state.value, 'working');
-    return ok(new Jump('implement', heard(state.value, answer.text)));
+    return ok(new Jump('implement', heard(state.value, answer?.text)));
   }
   const found = problem(errors, 'error_flow_stopped', {
     step: 'the question after the same problem came back',

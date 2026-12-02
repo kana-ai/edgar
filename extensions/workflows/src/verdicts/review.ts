@@ -1,9 +1,8 @@
-import { answerWhere } from '@edgar/core';
 import type { z } from 'zod';
-import { briefOf, parkChoice, unreviewedQuestion, type Asking } from '../shared/messages';
+import { sentence } from '../shared/messages';
 import type { Finding as FindingSchema, RoundFacts as RoundSchema } from '../shared/state';
 
-/** The review loop's limits: scope fixed by design, growth as the project's `[workflows."card.to-pr"]` knobs set it, and the rounds before it parks on a person, which `review_passes` sets. */
+/** The review loop's limits: scope fixed by design, growth as the project's `[workflows."card.to-pr"]` knobs set it, and the rounds before it stops, which `review_passes` sets. */
 export type ReviewLimits = {
   readonly scope: 'plan_paths_plus_round1';
   readonly maxGrowthRatio: number;
@@ -53,51 +52,13 @@ export type LoopStop =
   | { readonly kind: 'growth'; readonly lines: number; readonly files: number }
   | { readonly kind: 'no_progress'; readonly fingerprint: string };
 
-/** A stop that parks the run until a person answers. */
+/** A stop short of clean: Edgar gives the fixer one more round by itself, and the next such stop ends the run declined. */
 export type ParkedStop = Exclude<LoopStop, { readonly kind: 'clean' }>;
 
 /** What the loop does next. */
 export type NextRound =
   | { readonly continue: true }
   | { readonly continue: false; readonly stop: LoopStop };
-
-/** What a person may answer to a parked review loop. */
-export type ParkOption = 'ship' | 'one_more_round' | 'stop';
-
-/**
- * The answer Edgar recommends to a parked review loop, never ship: one more round while the findings shrink or the review could not read the change, stop when the loop makes no progress, outgrows its plan or keeps as many findings as before.
- * @param stop Why the loop parked.
- * @param rounds The rounds so far, oldest first.
- * @returns The recommended answer.
- */
-export function parkRecommendation(
-  stop: ParkedStop,
-  rounds: readonly { readonly upheld: readonly unknown[] }[],
-): Exclude<ParkOption, 'ship'> {
-  switch (stop.kind) {
-    case 'unreviewed':
-      return 'one_more_round';
-    case 'passes': {
-      const [before, last] = rounds.slice(-2);
-      const shrinking =
-        before !== undefined && last !== undefined && last.upheld.length < before.upheld.length;
-      return shrinking ? 'one_more_round' : 'stop';
-    }
-    case 'scope':
-    case 'growth':
-    case 'no_progress':
-      return 'stop';
-    default:
-      stop satisfies never;
-      throw new Error('unreachable');
-  }
-}
-
-/** The question a parked review loop asks a person; it has no default answer. */
-export interface ParkQuestion {
-  readonly question: Asking;
-  readonly options: readonly { readonly id: ParkOption; readonly label: string }[];
-}
 
 const testFolders = new Set(['test', 'tests', '__tests__', 'spec', 'specs']);
 
@@ -170,7 +131,7 @@ function noProgress(history: readonly RoundFacts[]): LoopStop | undefined {
 
 /**
  * Decides the next review round from recorded facts only. Clean wins, then scope, growth and no
- * progress, then the round limit, so a loop with findings left after its last allowed round parks on a person. Takes the plan's paths beside the design's two arguments, since scope and growth
+ * progress, then the round limit, so a loop with findings left after its last allowed round stops. Takes the plan's paths beside the design's two arguments, since scope and growth
  * are measured against them.
  * @param history The rounds so far, numbered from 1 in order; anything else is a bug and throws.
  * @param limits The loop's limits.
@@ -229,7 +190,7 @@ function describeStop(stop: Exclude<ParkedStop, { readonly kind: 'unreviewed' }>
     case 'no_progress':
       return 'My last fix brought the code back to an earlier version';
     case 'passes':
-      return `I ran ${stop.rounds} review rounds, as many as this workspace allows before a person decides`;
+      return `I ran ${stop.rounds} review rounds, as many as this workspace allows`;
     default:
       stop satisfies never;
       throw new Error('unreachable');
@@ -247,23 +208,16 @@ function findingsLeft(count: number): string {
   return `${count} review findings are still open`;
 }
 
-/** The three answers a parked review loop accepts, in order. */
-const options: ParkQuestion['options'] = [
-  { id: 'one_more_round', label: 'One more round' },
-  { id: 'ship', label: 'Ship as it is' },
-  { id: 'stop', label: 'Stop' },
-];
-
 /**
- * Builds the question that parks the run after any stop other than clean; the run waits for a person,
- * with no default answer, and is never shipped or failed on its own.
+ * Says why the review loop stopped short of clean, for the card when the run ends declined: a review that could not read the change says why; any other stop says what stopped it, how many findings are left, and the first of them.
  * @param stop The stop.
  * @param left The findings still upheld.
- * @returns The question, one sentence on the stop and the findings left, then the choice and where to answer, and its three options.
+ * @returns The reason, one or two sentences.
  */
-export function parkQuestion(stop: ParkedStop, left: readonly Finding[]): ParkQuestion {
-  if (stop.kind === 'unreviewed') return { question: unreviewedQuestion(stop.reason), options };
-  const happened = `${describeStop(stop)}, and ${findingsLeft(left.length)}`;
-  const prompt = `${happened}. ${parkChoice} ${answerWhere}`;
-  return { question: { prompt, brief: briefOf(parkChoice, happened) }, options };
+export function parkReason(stop: ParkedStop, left: readonly Finding[]): string {
+  if (stop.kind === 'unreviewed')
+    return `I couldn't review my change, so nobody has checked it. ${sentence(stop.reason)}`;
+  const first = left[0];
+  const named = first === undefined ? '' : `: ${first.summary}`;
+  return sentence(`${describeStop(stop)}, and ${findingsLeft(left.length)}${named}`);
 }

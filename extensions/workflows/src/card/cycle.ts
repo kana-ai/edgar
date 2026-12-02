@@ -23,7 +23,14 @@ import { errors } from '../error';
 import { pullTitle, type CiState } from './body';
 import { decideCi, type CiInput } from '../verdicts/ci';
 import { deployWatchOf } from './deploy';
-import { ciStoppedText, closedText, openedText, pullLink, pullsReady } from '../shared/messages';
+import {
+  ciStoppedText,
+  closedText,
+  heldText,
+  openedText,
+  pullLink,
+  pullsReady,
+} from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { forgeOf, textOf } from './push';
 import { verified } from './checks';
@@ -456,7 +463,7 @@ async function described(
 }
 
 /**
- * Writes CI's outcome into the body, then marks the draft ready once CI decided so, and leaves a draft CI stopped as it is for the next step to report; a cycle that never decided ends the run.
+ * Writes CI's outcome into the body, then marks the draft ready once CI decided so, unless the verifier held the change, and leaves a draft CI stopped as it is for the next step to report; a cycle that never decided ends the run.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The drafted state after the CI cycles.
@@ -480,7 +487,7 @@ export async function readied(
   if (!forge.ok) return forge;
   const edited = await described(ports, context, forge.value, state, outcome, signal);
   if (!edited.ok) return edited;
-  if (stopped !== null) return ok(state);
+  if (stopped !== null || state.vetting.verdict === 'hold') return ok(state);
   const made = await forge.value.ready(state.project.repository, state.pull.number, signal);
   return made.ok ? ok(state) : made;
 }
@@ -511,7 +518,7 @@ function touchedNotices(state: DraftedState): readonly string[] {
 }
 
 /**
- * After the ready step: a pull request CI stopped tells the card why and ends the run; a ready one moves the card to review, queues the Slack notice and gives the merge wait its watch.
+ * After the ready step: a pull request CI stopped tells the card why and ends the run, unless no check ran on it, neither Edgar's nor a CI's; a ready one, and a draft no check ran on or the verifier held, which first tells the card in one line why it stays a draft, move the card to review, queue the Slack notice and give the merge wait its watch, so a person reviews and merges it and comments still revise it.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or notice joins.
  * @param state The drafted state after the ready step.
@@ -524,11 +531,21 @@ export async function watched(
 ): Promise<Result<z.infer<typeof PullWatch> | Jump<'ended', z.infer<typeof Halt>>, CallFailure>> {
   const link = pullLink(state.project.repository, state.pull);
   const { stopped } = state.ci;
-  if (stopped !== null) {
+  if (stopped !== null && stopped.reason !== 'unverified') {
     const checks = stopped.checks.join(', ') || 'none';
     const found = problem(errors, 'error_ci_stopped', { reason: stopped.reason, checks });
     return ok(await halted(ports, context, state, ciStoppedText(link, stopped), found));
   }
+  const { vetting } = state;
+  if (stopped !== null) await comment(ports, context, state, 'draft', ciStoppedText(link, stopped));
+  else if (vetting.verdict === 'hold')
+    await comment(
+      ports,
+      context,
+      state,
+      'draft',
+      heldText(link, vetting.riskReason, vetting.question),
+    );
   const { repository } = state.project;
   const pull = {
     repository,

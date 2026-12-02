@@ -172,6 +172,45 @@ describe('adoptRuns', () => {
     expect(claimed.ok && claimed.value.map((held) => held.fence.runId)).toEqual([run]);
   });
 
+  test('closes at once a person wait the new definition closes on adoption: the run is queued again with the step done and no answer, under the new fingerprint', async () => {
+    const asked = defineWaitStep({
+      name: 'merge',
+      stage: 0,
+      kind: 'wait',
+      on: 'person',
+      input: z.unknown(),
+      output: z.unknown(),
+      timeoutSeconds: null,
+      closesOnAdoption: true,
+    });
+    const current = flow([prepare, asked, pace]);
+    const run = await waitingRun(current);
+    await database()
+      .updateTable('runs')
+      .set({ waiting_on: 'person', wake_at: null })
+      .where('id', '=', run)
+      .execute();
+    const tally = await adoptRuns(database(), { release, workflows: [current] });
+    const after = await database()
+      .selectFrom('runs')
+      .select(['status', 'workflow_fingerprint', 'waiting_on', 'wait_signal'])
+      .where('id', '=', run)
+      .executeTakeFirstOrThrow();
+    const step = await database()
+      .selectFrom('steps')
+      .select(['status', 'output'])
+      .where('run_id', '=', run)
+      .executeTakeFirstOrThrow();
+    expect(tally).toEqual({ ok: true, value: { adopted: 1, failed: 0 } });
+    expect(after).toEqual({
+      status: 'pending',
+      workflow_fingerprint: current.fingerprint,
+      waiting_on: null,
+      wait_signal: null,
+    });
+    expect(step).toEqual({ status: 'succeeded', output: null });
+  });
+
   test('fails a waiting run and a parked run whose steps changed, with the plain reason', async () => {
     const current = flow([prepare, pace]);
     const waiting = await waitingRun(current);

@@ -65,6 +65,7 @@ const input: BodyInput = {
   publicAddress: null,
   reviewOff: false,
   decisions: [],
+  held: null,
 };
 
 const rendered = [

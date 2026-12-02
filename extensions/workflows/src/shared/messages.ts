@@ -69,12 +69,6 @@ export function ownBrief(question: string, fallback: string): string {
   return folded.length <= longestBrief && folded.endsWith('?') ? folded : fallback;
 }
 
-/** The choice a parked review loop offers, in the order of its answers. */
-export const parkChoice = 'Should I try one more round, ship it as it is, or stop?';
-
-/** The choice a parked implement or verify offers. */
-const retryChoice = 'Should I try one more round, or stop?';
-
 /** The choice a parked CI repair or catch-up offers. */
 const onceMoreChoice = 'Should I try once more, or stop?';
 
@@ -271,6 +265,17 @@ export function ciStoppedText(
 }
 
 /**
+ * The comment a card gets when the verifier held the change, so its pull request stays a draft for a person to review.
+ * @param link The pull request's link.
+ * @param riskReason The verifier's reason for the risk.
+ * @param question What the verifier said a person must judge, when it said.
+ * @returns The comment, one line.
+ */
+export function heldText(link: string, riskReason: string, question: string | undefined): string {
+  return `I opened my pull request ${link} as a draft ${heldBecause(riskReason, question)}`;
+}
+
+/**
  * The comment a card gets when the pull request limit kept its run waiting past its deadline.
  * @param counts The pull requests opened in the last hour and day.
  * @returns The comment.
@@ -378,8 +383,8 @@ export function planRejectedText(reason: string): string {
   return `I stopped because my plan turned out wrong twice. ${sentence(reason)}`;
 }
 
-/** The most characters a recorded question holds, as the questions table checks. */
-const longestQuestion = 2000;
+/** The most characters a comment on the card about failed checks holds, as a recorded question did. */
+const longestComment = 2000;
 
 /**
  * Keeps the last whole lines of a text that fit, or the end of its last line when even that one does not.
@@ -399,52 +404,59 @@ function lastLines(text: string, room: number): string {
 }
 
 /**
- * The question a parked implementer asks after the same refusal twice in a row, or after as many refusals as `max_attempts` allows, followed by the end of each failed check's output, as much as the question's limit holds.
+ * The comment a card gets when the implementer's refusals ran out, after the same refusal twice in a row or as many refusals as `max_attempts` allows, and the run ends declined, followed by the end of each failed check's output, as much as the comment's limit holds.
  * @param refusal The refusal's sentence, from the error catalog.
  * @param outputs The end of each failed check's output, when checks refused the change.
- * @param attempts The attempts spent when the limit parked it, or undefined for a repeat.
- * @param advice The label of the answer Edgar recommends, said just before where to answer.
- * @returns The question, then the logs, then where to answer, so the answer line is the last thing read, and its brief.
+ * @param attempts The attempts spent when the limit ended it, or undefined for a repeat.
+ * @returns The comment.
  */
-export function blockedQuestion(
+export function refusedText(
   refusal: string,
   outputs: readonly { readonly check: string; readonly tail: string }[] = [],
   attempts?: number,
-  advice?: string,
-): Asking {
+): string {
   const opening =
     attempts === undefined
-      ? 'My change failed the same way twice in a row.'
+      ? 'my change failed the same way twice in a row.'
       : `I tried ${attempts} times, the most this workspace allows, and my change still fails.`;
-  let text = `${opening} ${sentence(clip(refusal, 140))} ${retryChoice}`;
-  const answer = `\n\n${advice === undefined ? '' : `I recommend: ${advice}. `}${answerWhere}`;
+  let text = `I stopped without a pull request: ${opening} ${sentence(clip(refusal, 140))}`;
   for (const output of outputs) {
     const head = `\n\nThe last lines of ${output.check}:\n\`\`\`\n`;
-    const room = longestQuestion - text.length - answer.length - head.length - 4;
+    const room = longestComment - text.length - head.length - 4;
     if (room < 1) break;
     text += `${head}${lastLines(output.tail, room)}\n\`\`\``;
   }
-  return { prompt: `${text}${answer}`, brief: briefOf(retryChoice, opening) };
+  return text;
 }
 
 /**
- * The question a review that could not read the change parks the review loop with; one more round reviews it again.
- * @param reason What the reviewer said stopped it.
- * @returns The question, with where to answer, and its brief.
+ * The comment a card gets when the review loop still stopped short of clean after the one more round Edgar gave it by itself, and the run ends declined.
+ * @param reason Why the loop stopped, with the findings left.
+ * @returns The comment.
  */
-export function unreviewedQuestion(reason: string): Asking {
-  const opening = "I couldn't review my change, so nobody has checked it yet.";
-  return {
-    prompt: `${opening} ${sentence(clip(reason, 160))} Another round would review it again. ${parkChoice} ${answerWhere}`,
-    brief: briefOf(parkChoice, opening),
-  };
+export function blockedText(reason: string): string {
+  return `I stopped without a pull request after one more round. ${sentence(clip(reason, 600))}`;
 }
 
-/** The question a change parks on when no check ran on it: the project lists no checks and the repository has no CI. */
-export const uncheckedQuestion: Asking = {
-  prompt: `No check ran on my change. This project lists no checks and the repository has no CI, so nothing proves the change works, and I won't open a pull request without that. ${retryChoice} ${answerWhere}`,
-  brief: briefOf(retryChoice, 'No check ran on my change, so nothing proves it works'),
-};
+/**
+ * Says why the verifier's hold leaves a pull request a draft, and what a person reviewing it should check, to follow "as a draft".
+ * @param riskReason The verifier's reason for the risk.
+ * @param question What the verifier said a person must judge, when it said.
+ * @returns The words, from "because" on.
+ */
+export function heldBecause(riskReason: string, question: string | undefined): string {
+  const reason = plain(clip(riskReason, 300))
+    .trim()
+    .replace(/[.!?]+$/, '');
+  const lower = /^[A-Z][a-z]/.test(reason)
+    ? reason.charAt(0).toLowerCase() + reason.slice(1)
+    : reason;
+  const check =
+    question === undefined
+      ? ''
+      : ` What to check: ${sentence(plain(question)).replace(/[.!]$/, '?')}`;
+  return `because ${lower}.${check}`;
+}
 
 /**
  * The comment a card gets when the fixer could not fix what the review found, and the run ends without a pull request.

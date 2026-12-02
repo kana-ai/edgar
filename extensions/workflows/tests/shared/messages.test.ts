@@ -1,16 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 import { answerWhere, upstreamId, type NoticePull } from '@edgar/core';
 import {
-  blockedQuestion,
   briefOf,
   catchUpQuestion,
   declinedNotice,
   declinedText,
+  heldBecause,
   holdQuestion,
   openedText,
   ownBrief,
   plain,
   questionNotice,
+  refusedText,
   reviseQuestion,
   withEvidence,
 } from '../../src/shared/messages';
@@ -101,16 +102,28 @@ describe('questionNotice with an open pull request', () => {
   });
 });
 
-describe('blockedQuestion', () => {
-  test('asks, shows each log, and says where to answer last', () => {
-    const question = blockedQuestion('These checks did not pass: lint.', [
-      { check: 'lint', tail: 'src/a.ts: 1 problem' },
-    ]);
-    expect(question.brief).toBe(
-      'My change failed the same way twice in a row; should I try one more round, or stop?',
+describe('refusedText', () => {
+  test('says why the run stopped, then each log, and asks nothing', () => {
+    expect(
+      refusedText('These checks did not pass: lint.', [
+        { check: 'lint', tail: 'src/a.ts: 1 problem' },
+      ]),
+    ).toBe(
+      'I stopped without a pull request: my change failed the same way twice in a row. These checks did not pass: lint.\n\nThe last lines of lint:\n```\nsrc/a.ts: 1 problem\n```',
     );
-    expect(question.prompt).toBe(
-      `My change failed the same way twice in a row. These checks did not pass: lint. Should I try one more round, or stop?\n\nThe last lines of lint:\n\`\`\`\nsrc/a.ts: 1 problem\n\`\`\`\n\n${answerWhere}`,
+    expect(refusedText('The tests fail.', [], 3)).toBe(
+      'I stopped without a pull request: I tried 3 times, the most this workspace allows, and my change still fails. The tests fail.',
+    );
+  });
+});
+
+describe('heldBecause', () => {
+  test("says the verifier's reason after because, and its question as what to check", () => {
+    expect(heldBecause('No check drove the payment path.', 'Should a person test it first')).toBe(
+      'because no check drove the payment path. What to check: Should a person test it first?',
+    );
+    expect(heldBecause('API keys are read from a new place', undefined)).toBe(
+      'because API keys are read from a new place.',
     );
   });
 });

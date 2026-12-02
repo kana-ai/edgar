@@ -106,7 +106,7 @@ None. Each workflow reaches the outside only through the mounts it uses: the for
 
 ## Limits
 
-- The loops of `card.to-pr` stop at the `[limits]` it reads: `max_attempts` for verify, `review_passes` for review and `max_repairs` for CI. A loop that reaches its limit, or stops making progress, waits for a person.
+- The loops of `card.to-pr` stop at the `[limits]` it reads: `max_attempts` for verify, `review_passes` for review and `max_repairs` for CI. When the verify or review loop reaches its limit, or stops making progress, the run ends declined, the review loop after one more round; the CI loop waits for a person.
 - `pr.review` checks out only a team member's pull request. A review by comments only, with no checkout, is not yet built.
 - Workflows are TypeScript code. There is no workflow file format.
 

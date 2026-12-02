@@ -11,9 +11,10 @@ import { tellEnded } from '../delivery/endings';
 import type { RunPage } from '../delivery/notify';
 import { errors } from '../error';
 import type { StepKind, StepStatus } from '../machine/step';
+import { rearmed, unwaited } from './wake';
 import { waitSignal, type Workflow } from '../steps/define';
 import { unfinishedStep } from '../store/cancel';
-import { commit, failureJson } from '../store/guard';
+import { commit, failureJson, type Intent } from '../store/guard';
 
 /** What adopting needs: the release writing, the workflows it runs, and how a failed run's card links its page. */
 interface AdoptOptions<Workflows> {
@@ -70,6 +71,48 @@ export function adoptable(workflow: Workflow, run: RecordedRun): boolean {
 }
 
 /**
+ * Tells whether the step a run waits in is a person wait this definition closes when a deploy adopts the run.
+ * @param workflow The definition this release runs.
+ * @param steps The run's step rows.
+ * @returns True when adopting the run ends its wait with no answer.
+ */
+function closing(workflow: Workflow, steps: readonly RecordedStep[]): boolean {
+  const waiting = steps.find((row) => row.status === 'waiting');
+  const definition = workflow.steps.find((step) => step.name === waiting?.name);
+  return (
+    definition?.kind === 'wait' &&
+    definition.on === 'person' &&
+    definition.closesOnAdoption === true
+  );
+}
+
+/**
+ * The writes that adopt a run: its new fingerprint, and for a run waiting in a person wait the definition closes on adoption, the wait closed with no answer and the run queued again.
+ * @param open The run's transaction.
+ * @param id The run.
+ * @param workflow The definition this release runs.
+ * @param steps The run's step rows.
+ * @param status The run's status.
+ * @returns The run write, and the step write when the wait closes.
+ */
+async function adoption(
+  open: DatabaseTransaction,
+  id: RunId,
+  workflow: Workflow,
+  steps: readonly RecordedStep[],
+  status: 'pending' | 'waiting' | 'parked',
+): Promise<Pick<Intent<'pending' | 'waiting' | 'parked'>, 'run' | 'step'>> {
+  const set = { workflow_fingerprint: workflow.fingerprint };
+  const step =
+    status === 'waiting' && closing(workflow, steps) ? await unfinishedStep(open, id) : undefined;
+  if (step === undefined) return { run: { from: status, set } };
+  return {
+    run: { from: 'waiting', to: 'pending', set: { ...set, ...unwaited, ...rearmed } },
+    step: { id: step.id, from: 'waiting', to: 'succeeded' },
+  };
+}
+
+/**
  * Reads the step rows a run recorded, in run order.
  * @param open The run's transaction.
  * @param id The run.
@@ -89,7 +132,7 @@ async function recordedSteps(
 }
 
 /**
- * Adopts one stale run into the definition this release runs, or fails it with error_run_workflow_changed when its steps no longer fit; the run's row lock serializes passes, and the epoch guard fences every write.
+ * Adopts one stale run into the definition this release runs, or fails it with error_run_workflow_changed when its steps no longer fit; a run waiting in a person wait the definition closes on adoption goes back to the queue at once with that step done and no answer, under the new fingerprint, so only this release or a newer one takes it. The run's row lock serializes passes, and the epoch guard fences every write.
  * @param open The run's own transaction.
  * @param id The run.
  * @param options The release writing and the workflows it runs, by name.
@@ -119,8 +162,8 @@ async function adoptOne(
       runId: id,
       actor,
       release: options.release,
-      run: { from: status, set: { workflow_fingerprint: workflow.fingerprint } },
       event: { type: 'run_resumed', data: { adopted: fingerprints } },
+      ...(await adoption(open, id, workflow, steps, status)),
     });
     return adopted.ok ? ok('adopted') : adopted;
   }
