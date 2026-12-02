@@ -10,6 +10,7 @@ import {
 } from '@edgar/core';
 import { read, transaction, type Database, type DatabaseFailure } from '@edgar/database';
 import { followThread } from '../delivery/notify';
+import { stopKey } from '../delivery/turn';
 import { cancelRun } from '../store/cancel';
 import { ofCards } from './family';
 
@@ -86,7 +87,8 @@ async function endTaken(
         .forUpdate()
         .executeTakeFirst();
       if (waiting === undefined) continue;
-      await followThread(open, each.run, `${each.run}:ended`, { kind: 'taken', by: each.by });
+      const key = await stopKey(open, each.run, 'ended');
+      await followThread(open, each.run, key, { kind: 'taken', by: each.by });
       const cancelled = await cancelRun(open, each.run, by, release, takenReason);
       if (!cancelled.ok) throw new Error(`run ${each.run} of a taken card could not be cancelled`);
     }

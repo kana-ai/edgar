@@ -860,7 +860,7 @@ describe('executeStep', () => {
     if (who === 'archived')
       await database()
         .updateTable('members')
-        .set({ archived_at: new Date() })
+        .set({ archived_at: sql<Date>`now()` })
         .where('email', '=', member)
         .execute();
     const email = who === 'stranger' ? `${crypto.randomUUID()}@example.com` : member;

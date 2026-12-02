@@ -3,6 +3,7 @@ import type { RunInput } from '@edgar/extension-workflows';
 import { ok, runId, upstreamId, type RunId } from '@edgar/core';
 import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
+import { sql } from 'kysely';
 import type { LocalContext } from '@edgar/engine';
 import { movableOf, moveOf } from '../../src/cards/move';
 import { seedProject, seedRun } from '../handlers/seed';
@@ -151,7 +152,7 @@ describe('movable', () => {
     const gone = await projectWith(mount);
     await fresh.database
       .updateTable('projects')
-      .set({ archived_at: new Date() })
+      .set({ archived_at: sql<Date>`now()` })
       .where('id', '=', gone.id)
       .execute();
     expect(await places(run)).toEqual([to.slug]);

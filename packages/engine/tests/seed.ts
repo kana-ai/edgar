@@ -17,6 +17,7 @@ import { commit } from '../src/store/guard';
 import type { Fence } from '../src/store/leases';
 import { z } from 'zod';
 import { claimRuns, type ClaimedRun } from '../src/store/claim';
+import { returnRun } from '../src/store/returns';
 import { createRun } from '../src/store/runs';
 import { defineLocalStep, defineWorkflow, type Workflow } from '../src/steps/define';
 
@@ -199,7 +200,7 @@ export async function startRun(database: Database, fence: Fence): Promise<void> 
 export async function seedStep(
   database: Database,
   values: Omit<Insertable<StepsTable>, 'seq' | 'stage' | 'display' | 'max_attempts'> &
-    Partial<Pick<Insertable<StepsTable>, 'max_attempts'>>,
+    Partial<Pick<Insertable<StepsTable>, 'seq' | 'max_attempts'>>,
 ): Promise<StepId> {
   const row = await database
     .insertInto('steps')
@@ -317,6 +318,29 @@ export async function seedCardThread(database: Database, run: RunId): Promise<vo
     .execute();
 }
 
+/**
+ * Parks a run at a new open step and sends it back to its first stage, as a member does.
+ * @param database The test database.
+ * @param run The run.
+ * @returns Once sent back; the run is left in the state it had before.
+ */
+export async function sendBack(database: Database, run: RunId): Promise<void> {
+  const before = await database
+    .selectFrom('runs')
+    .select('status')
+    .where('id', '=', run)
+    .executeTakeFirstOrThrow();
+  const steps = await database.selectFrom('steps').select('id').where('run_id', '=', run).execute();
+  const seq = steps.length;
+  await seedStep(database, { run_id: run, name: `stage-${seq}`, kind: 'local', seq });
+  await placeRun(database, run, 'parked');
+  const returned = await transaction(database, (open) =>
+    returnRun(open, { runId: run, toStage: 0, by: 'member-1', release }),
+  );
+  if (!returned.ok) throw new Error('the return was refused', { cause: returned.error });
+  await placeRun(database, run, before.status);
+}
+
 /** What a run told about how it ended: the version of each comment owed in its ended slot, and each ended update queued for its thread. */
 export interface Told {
   readonly comments: readonly number[];
@@ -340,7 +364,8 @@ export async function toldOf(database: Database, run: RunId): Promise<Told> {
     .selectFrom('outbox')
     .select('payload')
     .where('run_id', '=', run)
-    .where('dedupe_key', '=', `${run}:ended`)
+    .where('dedupe_key', 'like', `${run}:ended%`)
+    .orderBy('id')
     .execute();
   return {
     comments: comments.map((row) => row.version),

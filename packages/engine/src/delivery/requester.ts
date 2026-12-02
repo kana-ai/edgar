@@ -3,6 +3,7 @@ import type { DatabaseTransaction } from '@edgar/database';
 import { z } from 'zod';
 import type { QueuedNotice } from './notify';
 import { enqueuePersonal } from './personal';
+import { stopKey } from './turn';
 
 /** The part of a run's input that names its card by its short key and its link. */
 const RunKey = z.object({
@@ -70,7 +71,7 @@ export async function tellRequester(
 }
 
 /**
- * Tells the person who started a run, once, that it finished, left its work unfinished, failed or was cancelled, naming its card by its key and title, and why when the caller knows; a cancel they made themselves tells them nothing.
+ * Tells the person who started a run, once and once more after each time it was sent back, that it finished, left its work unfinished, failed or was cancelled, naming its card by its key and title, and why when the caller knows; a cancel they made themselves tells them nothing.
  * @param open The transaction that ends the run, or that of the step that left its work unfinished.
  * @param run The run.
  * @param to How it ended.
@@ -99,7 +100,7 @@ export async function tellRequesterEnded(
   await tellRequester(open, run, {
     event,
     notice: { kind: 'ended', outcome, card, text: why?.text ?? text, link: 'Open run' },
-    dedupeKey: `${run}:requester-ended`,
+    dedupeKey: await stopKey(open, run, 'requester-ended'),
     by: why?.by,
   });
 }
