@@ -18,7 +18,7 @@ const usage = `Usage:
   edgar run demo [folder] [--hold <seconds>]       start a run of the built-in demo workflow
   edgar run card <projectId> <cardId> [--mount <id>]   start a run for one card, as its feeder would
   edgar events <run id> [folder]                   print a run's events in order
-  edgar guard --socket <path> [--shell <tool>]     answer a Claude Code PreToolUse hook from stdin
+  edgar guard --socket <path> [--shell <tool>] [--checkout <folder>]   answer a Claude Code hook from stdin
   edgar inspect tools                              print the tool schemas served on /mcp
   edgar runs list [--json] ...                     every API route as a command (EDGAR_SOCKET, or EDGAR_URL and EDGAR_TOKEN)
   edgar credentials add --provider anthropic --kind subscription < token   store your own model credential`;
@@ -32,6 +32,7 @@ interface Arguments {
   readonly hold: string;
   readonly socket: string | undefined;
   readonly shell: string;
+  readonly checkout: string | undefined;
 }
 
 /**
@@ -91,7 +92,12 @@ const commands = {
     parsed.socket === undefined
       ? usageError('edgar guard needs --socket.')
       : guard(
-          { socket: parsed.socket, shellTool: parsed.shell, hookInput: await Bun.stdin.text() },
+          {
+            socket: parsed.socket,
+            shellTool: parsed.shell,
+            hookInput: await Bun.stdin.text(),
+            checkout: parsed.checkout,
+          },
           terminal,
         ),
   help: () => {
@@ -166,6 +172,7 @@ async function main(argv: readonly string[]): Promise<number> {
           hold: { type: 'string', default: '0' },
           socket: { type: 'string' },
           shell: { type: 'string', default: 'shell' },
+          checkout: { type: 'string' },
         },
       }),
     describeThrown,
@@ -179,6 +186,7 @@ async function main(argv: readonly string[]): Promise<number> {
     hold: values.hold,
     socket: values.socket,
     shell: values.shell,
+    checkout: values.checkout,
   });
 }
 

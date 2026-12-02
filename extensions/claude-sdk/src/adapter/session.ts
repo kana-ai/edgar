@@ -97,6 +97,7 @@ export function sdkOptions(
     socket: spec.guardSocket,
     shellTool: shellToolOf(spec),
     timeoutMilliseconds: options.askTimeoutMilliseconds,
+    checkout: spec.slot,
   };
   return {
     model: spec.agent.model,

@@ -154,9 +154,29 @@ describe('the Claude Code session', () => {
             ],
           },
         ],
+        PermissionRequest: [
+          {
+            matcher: 'Edit|MultiEdit|Write',
+            hooks: [
+              {
+                type: 'command',
+                command:
+                  "'edgar' 'guard' '--socket' '/run/edgar/it'\\''s.sock' '--shell' 'shell' '--checkout' '/slot'",
+                timeout: 150,
+              },
+            ],
+          },
+        ],
       },
     });
     expect(argv.slice(-2)).toEqual(['--', 'Fix it.']);
+  });
+
+  test('answers no permission request for a session without a checkout', () => {
+    const argv = claudeCodeArgv(optionsFor([]), { ...specFor('/s.sock'), slot: null }, true, 'Go.');
+    const settings: unknown = JSON.parse(argv[argv.indexOf('--settings') + 1] ?? '{}');
+    expect(settings).toMatchObject({ hooks: { PreToolUse: [{ matcher: '*' }] } });
+    expect(settings).not.toHaveProperty('hooks.PermissionRequest');
   });
 
   test("appends the prefix to Claude Code's own system prompt and never replaces it", () => {
