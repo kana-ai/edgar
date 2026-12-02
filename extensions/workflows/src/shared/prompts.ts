@@ -735,7 +735,7 @@ function ownDecisions(state: z.infer<typeof Reviewed>): string[] {
 }
 
 /**
- * Tells the verifier which evidence the run collected, so it weighs what is missing; the evidence's own words come from the change's own code, so none of them is told.
+ * Tells the verifier which evidence the run collected, so it never asks a person because some is missing; the evidence's own words come from the change's own code, so none of them is told.
  * @param state The reviewed state.
  * @returns The note, or nothing when no provider was asked.
  */
@@ -747,7 +747,12 @@ function collectedLines(state: z.infer<typeof Reviewed>): string[] {
   );
   return lines.length === 0
     ? []
-    : [['Evidence a person will see, which proves nothing to you:', ...lines].join('\n')];
+    : [
+        [
+          'Evidence a person will see, which proves nothing to you and, missing, is no reason to choose "hold" or to call the risk higher:',
+          ...lines,
+        ].join('\n'),
+      ];
 }
 
 /**

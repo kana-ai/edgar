@@ -3832,7 +3832,7 @@ describe('evidence', () => {
       'Closes #12.\n\nThe evidence from `screens` could not be collected: `error_unexpected`.\n\n<details>',
     );
     expect(state.prompts.find((prompt) => prompt.startsWith('Read the change'))).toContain(
-      '- screens: could not be collected (error_unexpected)',
+      'Evidence a person will see, which proves nothing to you and, missing, is no reason to choose "hold" or to call the risk higher:\n- screens: could not be collected (error_unexpected)',
     );
     expect(state.kept).toEqual([]);
   });
