@@ -13,7 +13,7 @@ import {
 import { jsonb, transaction, type Database, type StepsTable } from '@edgar/database';
 import { sql, type Insertable, type RawBuilder } from 'kysely';
 import type { RunStatus } from '../src/machine/run';
-import { commit } from '../src/store/guard';
+import { append, commit } from '../src/store/guard';
 import type { Fence } from '../src/store/leases';
 import { z } from 'zod';
 import { claimRuns, type ClaimedRun } from '../src/store/claim';
@@ -317,6 +317,33 @@ export async function seedCardThread(database: Database, run: RunId): Promise<vo
     .execute();
 }
 
+/**
+ * Records that a member sent a run back to a stage, or, with none named, that a new version adopted it.
+ * @param database The test database.
+ * @param run The run.
+ * @param by The member, or undefined for an adoption.
+ * @returns Once recorded.
+ */
+export async function recordResume(
+  database: Database,
+  run: RunId,
+  by: string | undefined,
+): Promise<void> {
+  const recorded = await transaction(database, (open) =>
+    append(open, {
+      runId: run,
+      actor: { kind: 'member', id: by ?? 'adopter' },
+      release,
+      event: {
+        type: 'run_resumed',
+        data:
+          by === undefined ? { adopted: { from: 'a', to: 'b' } } : { by, stage: 1, step: 'plan' },
+      },
+    }),
+  );
+  if (!recorded.ok) throw new Error('the resume was refused', { cause: recorded.error });
+}
+
 /** What a run told about how it ended: the version of each comment owed in its ended slot, and each ended update queued for its thread. */
 export interface Told {
   readonly comments: readonly number[];
@@ -340,7 +367,8 @@ export async function toldOf(database: Database, run: RunId): Promise<Told> {
     .selectFrom('outbox')
     .select('payload')
     .where('run_id', '=', run)
-    .where('dedupe_key', '=', `${run}:ended`)
+    .where('dedupe_key', 'like', `${run}:ended%`)
+    .orderBy('id')
     .execute();
   return {
     comments: comments.map((row) => row.version),

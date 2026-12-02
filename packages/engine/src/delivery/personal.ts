@@ -12,6 +12,7 @@ import {
   type RunId,
 } from '@edgar/core';
 import { read, type Database, type DatabaseTransaction } from '@edgar/database';
+import { sql } from 'kysely';
 import { z } from 'zod';
 import { deliveryRetryPolicy } from '../budget/budget';
 import {
@@ -25,6 +26,7 @@ import {
 import { enqueue, type OutboxMessage, type OutboxSent } from './outbox';
 import { outward } from './owe';
 import { choicesOf, recipientOf } from './people';
+import { lastReturn } from './turn';
 
 /** A person's outbox subscriber: the member and the channel a notice reaches them on. */
 const personPattern = /^person:([^:]+):(chat|email)$/;
@@ -95,7 +97,7 @@ const Ending = z.discriminatedUnion('kind', [
 ]);
 
 /**
- * Says whether the first notifier already tells the person what their chat notice says, so it is not sent to them twice: the same question, or how their run ended in a notice of its own or in the conversation that holds its question.
+ * Says whether the first notifier already tells the person what their chat notice says, so it is not sent to them twice: the same question, or, since a person last sent their run back, how it ended in a notice of its own or in the conversation that holds its question.
  * @param database The typed database.
  * @param notifier The first notifier, if one is mounted.
  * @param message The claimed row of their chat notice.
@@ -115,7 +117,12 @@ async function toldByNotifier(
   const found = await read(database, (reader) =>
     reader
       .selectFrom('outbox')
-      .select(['dedupe_key', 'payload', 'thread'])
+      .select([
+        'dedupe_key',
+        'payload',
+        'thread',
+        sql<boolean>`created_at > ${lastReturn(runId)}`.as('current'),
+      ])
       .where('run_id', '=', runId)
       .where('subscriber', '=', notifierSubscriber)
       .where('status', '<>', 'dead')
@@ -134,7 +141,9 @@ async function toldByNotifier(
   return ok(
     rows.some((row) => {
       const ending = Ending.safeParse(row.payload);
-      return ending.success && (ending.data.kind !== 'question_update' || inConversation);
+      return (
+        row.current && ending.success && (ending.data.kind !== 'question_update' || inConversation)
+      );
     }),
   );
 }

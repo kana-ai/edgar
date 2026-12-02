@@ -6,6 +6,7 @@ import { enqueueHealth, enqueueNotice, followThread, postedQuestion, type RunPag
 import { owe } from './owe';
 import { cancelledOf } from './cancelled';
 import { tellRequesterEnded } from './requester';
+import { lastReturn, stopKey } from './turn';
 import { trackerCard } from '../feeds/mirror';
 
 /** How a run's thread hears it ended. */
@@ -247,7 +248,8 @@ function endedSlot(run: RunId): Slot {
 }
 
 /**
- * Owes the run's card one comment that says why it ended, unless that slot is already owed; a run with no card or no tracker owes nothing.
+ * Owes the run's card one comment that says why it ended, unless that slot is already owed since a person last sent the run back; a run with no card or no tracker owes nothing.
+ * shortcut: a comment is dated by its row's id, which a step's own words do not renew while the park's comment is unsent, so the engine's words replace them then; date each owing once trackers are down that long in practice.
  * @param open The transaction that ends the run.
  * @param run The run.
  * @param text What the comment says.
@@ -268,6 +270,7 @@ async function tellCard(open: DatabaseTransaction, run: RunId, text: string): Pr
     .where('extension', '=', write.extension)
     .where('target', '=', write.target)
     .where('slot', '=', write.slot)
+    .where(sql<Date>`uuid_extract_timestamp(id)`, '>', lastReturn(run))
     .executeTakeFirst();
   if (owed === undefined) await owe(open, { ...write, desired: text, runId: run });
 }
@@ -278,7 +281,7 @@ async function tellCard(open: DatabaseTransaction, run: RunId, text: string): Pr
  * @param run The run.
  * @param said The outcome the thread hears, the comment's text, the run link's name and the question a chat channel asks.
  * @param stopped Where the run stopped, which names its card by its short key.
- * @returns Once the notice is queued; a repeat of the same run's notice is kept once.
+ * @returns Once the notice is queued; a repeat is kept once until a person sends the run back.
  */
 async function tellPeople(
   open: DatabaseTransaction,
@@ -286,7 +289,7 @@ async function tellPeople(
   said: Said,
   stopped: Stopped,
 ): Promise<void> {
-  const dedupeKey = `${run}:ended`;
+  const dedupeKey = await stopKey(open, run, 'ended');
   const question = await postedQuestion(open, run);
   if (question !== undefined) {
     const update: QuestionUpdate = {
@@ -375,6 +378,7 @@ export async function tellEnded(
 export async function tellCancelled(open: DatabaseTransaction, run: RunId): Promise<void> {
   const why = await cancelledOf(open, run);
   if (why.card !== undefined) await tellCard(open, run, why.card);
-  await followThread(open, run, `${run}:ended`, { kind: 'ended', outcome: 'cancelled' });
+  const dedupeKey = await stopKey(open, run, 'ended');
+  await followThread(open, run, dedupeKey, { kind: 'ended', outcome: 'cancelled' });
   await tellRequesterEnded(open, run, 'cancelled', { text: why.told, by: why.by });
 }

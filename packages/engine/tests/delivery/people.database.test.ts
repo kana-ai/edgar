@@ -21,7 +21,8 @@ import { outwardRedactor } from '../../src/delivery/owe';
 import { deliverPersonal, enqueuePersonal, personOf } from '../../src/delivery/personal';
 import { errors } from '../../src/error';
 import { tellEnded } from '../../src/delivery/endings';
-import { release, seedProject, seedRun } from '../seed';
+import { tellRequesterEnded } from '../../src/delivery/requester';
+import { recordResume, release, seedProject, seedRun } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
 
@@ -306,6 +307,26 @@ describe('a notice of a run someone asked for', () => {
     await deliver(notifier);
     expect(posts.map(({ notice }) => notice.kind)).toEqual(['question', 'question_update']);
     expect(direct).toEqual([]);
+  });
+
+  test('how a run ended after it was sent back is told, though the conversation heard how it stopped before', async () => {
+    const { run, who } = await askedRun();
+    const { notifier, posts, direct } = chat();
+    await queue(run, who, question, 'q');
+    await deliver(notifier);
+    await transaction(database(), async (open) => {
+      await tellEnded(open, run, 'crashed');
+      return ok(undefined);
+    });
+    await deliver(notifier);
+    await recordResume(database(), run, 'member-1');
+    await transaction(database(), async (open) => {
+      await tellRequesterEnded(open, run, 'unfinished', { text: 'The branch moved.' });
+      return ok(undefined);
+    });
+    await deliver(notifier);
+    expect(posts.map(({ notice }) => notice.kind)).toEqual(['question', 'question_update']);
+    expect(direct).toMatchObject([{ notice: { kind: 'ended', text: 'The branch moved.' } }]);
   });
 
   test('a run whose question is in a channel thread still tells the person how it ended', async () => {

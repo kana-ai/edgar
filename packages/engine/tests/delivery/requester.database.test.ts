@@ -2,9 +2,10 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { memberId, ok, type MemberId, type RunId } from '@edgar/core';
 import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
+import { sql } from 'kysely';
 import { tellRequester, tellRequesterEnded } from '../../src/delivery/requester';
 import { cancelRun } from '../../src/store/cancel';
-import { release, seedProject, seedRun } from '../seed';
+import { recordResume, release, seedProject, seedRun } from '../seed';
 
 const fresh = await freshDatabase();
 
@@ -250,5 +251,20 @@ describe('notices for the person who started a run', () => {
       },
     ]);
     expect(await personalRows(own)).toEqual([]);
+  });
+
+  test('tells whoever asked how a run ended after it stopped once and was sent back, and the finished notice replaces no other', async () => {
+    const run = await runOf(await personNamed(`sent-back-${crypto.randomUUID()}`));
+    await end(run, 'failed');
+    await recordResume(fresh.database, run, 'member-1');
+    await end(run, 'succeeded');
+    await end(run, 'succeeded');
+    const told = await fresh.database
+      .selectFrom('outbox')
+      .select(sql<string>`payload->>'outcome'`.as('outcome'))
+      .where('run_id', '=', run)
+      .orderBy('id')
+      .execute();
+    expect(told.map((row) => row.outcome)).toEqual(['stopped', 'stopped', 'finished']);
   });
 });
