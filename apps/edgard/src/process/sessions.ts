@@ -19,6 +19,7 @@ import {
   type Forge,
   type ExtensionMount,
   type LogSource,
+  type MountedTool,
   type Problem,
   type Problems,
   type Result,
@@ -50,6 +51,7 @@ import { errors } from '../error';
 import { hostEffects, releaseSlot, type HostDependencies } from '../sessions/host';
 import type { RunEnvironments } from '../cards/environments';
 import { goModCache, projectCaches } from '../cards/toolchains';
+import { unofferedTools } from '../sessions/desk';
 import { judgedReviewer } from '../sessions/judge';
 import type { ProjectLog } from '../sessions/logs';
 import type { PortDependencies, RunAccess } from '../sessions/opening';
@@ -86,6 +88,7 @@ export interface SessionContext {
   readonly logger: Logger;
   readonly environments: RunEnvironments;
   readonly logs: ReadonlyMap<string, LogSource>;
+  readonly tools: readonly MountedTool[];
 }
 
 /** The part of a project that names its log sources: its name, its repositories and its `[[investigate]]` entries. */
@@ -408,33 +411,46 @@ export function workflowKnobProblems(workspace: {
 }
 
 /**
- * Loads the agents and the shared skills, then each project's own skills, which may not take a shared skill's name; a project whose `[stages]` turn off a stage every run needs, ask an approval no stage can wait for, or name an agent the registry did not load, and a knob no workflow takes, stop the start.
+ * Resolves the modes and loads the agents and the shared skills, then each project's own skills, which may not take a shared skill's name; a project whose `[stages]` turn off a stage every run needs, ask an approval no stage can wait for, or name an agent the registry did not load, a knob no workflow takes, and a tool an agent or a mode names that no mount offers, stop the start.
  * @param workspace The workspace.
- * @returns The registry and the skills by project, or every problem found.
+ * @param tools The tools the mounts offer.
+ * @returns The modes, the registry and the skills by project, or every problem found.
  */
 async function catalogsOf(
   workspace: Workspace,
+  tools: readonly MountedTool[],
 ): Promise<
   Result<
-    { readonly registry: Registry; readonly projectSkills: ReadonlyMap<string, SkillCatalog> },
+    {
+      readonly modes: ModeTable;
+      readonly registry: Registry;
+      readonly projectSkills: ReadonlyMap<string, SkillCatalog>;
+    },
     Problems
   >
 > {
+  const modes = resolveModes(workspace.file.modes);
+  if (!modes.ok) return err([modes.error]);
   const registry = await loadRegistry(workspace.root, { forced: workspace.file.agents.skills });
   if (!registry.ok) return registry;
   const agents = new Set(registry.value.agents.map((agent) => agent.frontmatter.name));
-  const stages = [
+  const found = [
     ...projectStageProblems(workspace.projects, agents),
     ...workflowKnobProblems(workspace),
+    ...unofferedTools(registry.value.agents, modes.value, tools),
   ];
-  if (stages.length > 0) return err(stages);
+  if (found.length > 0) return err(found);
   const projects = workspace.projects.map((project) => ({
     name: project.file.project.name,
     folder: project.folder,
   }));
   const projectSkills = await loadProjectSkills(projects, registry.value.skills);
   if (!projectSkills.ok) return projectSkills;
-  return ok({ registry: registry.value, projectSkills: projectSkills.value });
+  return ok({
+    modes: modes.value,
+    registry: registry.value,
+    projectSkills: projectSkills.value,
+  });
 }
 
 /**
@@ -448,9 +464,7 @@ export async function startSessions(
   context: SessionContext,
 ): Promise<Result<RunningSessions, Problems>> {
   const { workspace, database, mounts, logger } = context;
-  const modes = resolveModes(workspace.file.modes);
-  if (!modes.ok) return err([modes.error]);
-  const catalogs = await catalogsOf(workspace);
+  const catalogs = await catalogsOf(workspace, context.tools);
   if (!catalogs.ok) return catalogs;
   const send = (url: string, init: RequestInit) => fetch(url, init);
   const started = await modelProxyOf(settings, context, send);
@@ -479,8 +493,9 @@ export async function startSessions(
     workspace: { workspace: workspace.file.workspace.name },
     runsRoot: settings.runsRoot,
     logger,
-    modeOf: modeOf(database, modes.value),
+    modeOf: modeOf(database, catalogs.value.modes),
     logs: projectLogs(workspace.projects, context.logs),
+    tools: context.tools,
   });
   const providers = proxy.providers.map((provider) => provider.id).join(', ');
   logger.log('info', 'sessions ready', { providers });

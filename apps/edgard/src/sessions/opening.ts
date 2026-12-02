@@ -1,5 +1,12 @@
 import type { AgentDefinition, Registry, RunMode, SkillCatalog, ToolName } from '@edgar/agents';
-import type { ExtensionMount, Problem, ProviderError, Result, RunId } from '@edgar/core';
+import type {
+  ExtensionMount,
+  MountedTool,
+  Problem,
+  ProviderError,
+  Result,
+  RunId,
+} from '@edgar/core';
 import type { AgentRequest } from '@edgar/engine';
 import type {
   Asker,
@@ -58,6 +65,7 @@ export interface PortDependencies {
   readonly logger: Logger;
   readonly modeOf: (runId: RunId) => Promise<Result<RunAccess, Problem>>;
   readonly logs: (project: string) => readonly ProjectLog[];
+  readonly tools: readonly MountedTool[];
 }
 
 /** One session's reviewer of guard asks, and its dispose, which ends what it holds such as its own proxy token. */

@@ -258,7 +258,7 @@ Optional. The tools each run mode allows, by mode. A run's mode is picked by EDG
 
 A mode this table names takes the tools listed for it instead. Only these six names are accepted, since EDGAR starts runs in no other mode. A mode lists at most 16 tools, by the names an `AGENT.md` uses. `feeder_outside` may only read: it may list `fs.read`, `fs.search` and `memory.recall`, and nothing else, so an outside author's text never drives an edit, a shell or the project's logs. Narrowing a mode narrows every agent in its runs: a team run's reviewer loses `shell.readonly` when `feeder_team` no longer lists it.
 
-A worker with agent sessions checks this table when it starts, and does not start when it names another mode (`error_mode_unknown`), lists a tool that does not exist (`error_mode_tool_unknown`) or gives `feeder_outside` more than reading (`error_mode_outside_write`).
+A worker with agent sessions checks this table when it starts, and does not start when it names another mode (`error_mode_unknown`), lists a tool that does not exist (`error_mode_tool_unknown`) or gives `feeder_outside` more than reading (`error_mode_outside_write`). A mode may also list a tool a mounted extension offers, by its mount id, two underscores and its own name, such as `status-page__open_incidents`; `feeder_outside` may not, and the worker does not start when a mode or an agent names one that no mount offers (`error_session_tool_unmounted`).
 
 ## projects/<name>/edgar.toml
 

@@ -60,9 +60,18 @@ async function sessionsOf(
   const { workspace, environment, database } = input;
   const logger = context.logger;
   const { mounts, environments } = prepared;
-  const { logs, forges } = prepared.sources;
-  const sessions = { workspace, environment, database, mounts, forges, logger, environments, logs };
-  return startSessions(context.sessions, sessions);
+  const { logs, forges, tools } = prepared.sources;
+  return startSessions(context.sessions, {
+    workspace,
+    environment,
+    database,
+    mounts,
+    forges,
+    logger,
+    environments,
+    logs,
+    tools,
+  });
 }
 
 /**

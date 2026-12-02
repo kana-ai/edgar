@@ -630,6 +630,43 @@ describe('evidence', () => {
   });
 });
 
+describe('agent tools', () => {
+  const vendor = defineExtension({
+    name: 'vendor',
+    version: '1.0.0',
+    options: z.strictObject({}).default({}),
+    environment: z.object({ VENDOR_TOKEN: z.string().min(1) }),
+    tools: [
+      {
+        name: 'look',
+        description: 'Looks one thing up.',
+        reads: true,
+        input: z.strictObject({}),
+        run: () => Promise.resolve(ok('found')),
+      },
+    ],
+  });
+
+  test('builds the tools of every mount, each named after its mount', () => {
+    const sources = sourcesOf(
+      [vendor({}, { id: 'one' }), ...mounts, vendor({}, { id: 'two' })],
+      { ...context, environment: { ...context.environment, VENDOR_TOKEN: 'token' } },
+      [],
+    );
+    expect(sources.ok && sources.value.tools.map((tool) => tool.name)).toEqual([
+      'one__look',
+      'two__look',
+    ]);
+  });
+
+  test('refuses the tools of a mount that cannot be built', () => {
+    expect(sourcesOf([vendor()], context, [])).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_extension_setup_invalid' }],
+    });
+  });
+});
+
 describe('slot environments', () => {
   const stack = defineExtension({
     name: 'stack',

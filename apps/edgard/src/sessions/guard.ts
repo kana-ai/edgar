@@ -4,6 +4,7 @@ import {
   shellTools,
   type Asker,
   type DeclaredChecks,
+  type Desk,
   type Effect,
   type GuardOptions,
   type GuardServer,
@@ -258,7 +259,7 @@ export function askerOf(reviewer: Asker | undefined, logger: Logger, sessionId: 
 /**
  * Opens a session's guard on its socket, logging each decision with the session and its reason, and journaling each denial; the project's checks, run in the slot, need no judge.
  * @param listen Starts the guard.
- * @param session The socket, the policy, the asker, the logger, the session id, the project's checks and where denials are journaled.
+ * @param session The socket, the policy, the asker, the logger, the session id, the project's checks, where denials are journaled, and the desk that runs the session's mounted tools.
  * @returns The listening guard, or `error_session_guard_unavailable`.
  */
 export function openGuard(
@@ -271,6 +272,7 @@ export function openGuard(
     readonly sessionId: string;
     readonly checks: DeclaredChecks;
     readonly journal: (event: ToolDecided) => void;
+    readonly desk?: Desk | undefined;
   },
 ): Result<GuardServer, Problem> {
   const { socket, logger, sessionId } = session;
@@ -280,6 +282,7 @@ export function openGuard(
     ask: session.ask,
     askTimeoutMilliseconds,
     checks: session.checks,
+    ...(session.desk === undefined ? {} : { desk: session.desk }),
     record: (event, reason) => {
       if (event.decision === 'deny') session.journal({ ...event, reason });
       logger.log('info', 'tool decided', {

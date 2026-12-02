@@ -9,6 +9,7 @@ import {
   type RunMode,
 } from '@edgar/agents';
 import {
+  defineExtension,
   err,
   microUsd,
   ok,
@@ -121,6 +122,11 @@ const watcher = agent('watcher', [
   'runtime: claude-code',
   'model: opus',
   'tools: [fs.read, logs.read]',
+]);
+const looker = agent('looker', [
+  'runtime: claude-code',
+  'model: sonnet',
+  'tools: [fs.read, vendor__look]',
 ]);
 const critic = agent('critic', [
   'runtime: claude-code',
@@ -362,7 +368,7 @@ function portWith(
   });
   const sessions = createAgentPort({
     registry: {
-      agents: [coder, reader, thinker, triage, planner, builtIn, lonely, critic, watcher],
+      agents: [coder, reader, thinker, triage, planner, builtIn, lonely, critic, watcher, looker],
       skills: [
         {
           name: skillName.parse('review'),
@@ -449,6 +455,7 @@ function portWith(
     logger,
     modeOf: () => Promise.resolve(ok(accessOf('feeder_team'))),
     logs: () => [],
+    tools: [],
     ...overrides(trace),
   });
   return { sessions, trace, proxy };
@@ -1007,6 +1014,104 @@ describe('project logs', () => {
     if (!opened.ok) throw new Error(opened.error.code);
     await Array.fromAsync(opened.value.handle.turn(turn, signal));
     expect(trace.turns).toEqual(['Find the cause.']);
+  });
+});
+
+describe('tools a mount offers', () => {
+  const vendor = defineExtension({
+    name: 'vendor',
+    version: '1.0.0',
+    options: z.strictObject({}).default({}),
+    environment: z.object({}),
+    tools: ['look', 'other'].map((name) => ({
+      name,
+      description: 'Looks one thing up.',
+      reads: true as const,
+      input: z.strictObject({ q: z.string() }),
+      run: (input: { readonly q: string }) => Promise.resolve(ok(`${name}: ${input.q}`)),
+    })),
+  });
+  const mounted = vendor().tools?.({ environment: {}, fetch: () => Promise.reject(new Error()) });
+  const tools = mounted?.ok === true ? mounted.value : [];
+
+  const Call = z.object({
+    level: z.string(),
+    session: z.string(),
+    tool: z.string(),
+    outcome: z.string(),
+  });
+
+  /**
+   * Reads the calls a desk logged.
+   * @param trace The trace.
+   * @returns The calls, oldest first.
+   */
+  function callsOf(trace: Trace): readonly z.infer<typeof Call>[] {
+    return trace.lines
+      .filter((line) => line.includes('tool call ended'))
+      .map((line) => Call.parse(JSON.parse(line)));
+  }
+
+  /**
+   * Opens the looker's session in a mode.
+   * @param mode The run's mode.
+   * @param allowed The mounted tools the workspace gave the mode.
+   * @returns The trace, with the session's guard.
+   */
+  async function looked(mode: RunMode, allowed: RunAccess['allowed']): Promise<Trace> {
+    const access = accessOf(mode);
+    const { sessions, trace } = portWith(() => ({
+      tools,
+      modeOf: () => Promise.resolve(ok({ mode, allowed: [...access.allowed, ...allowed] })),
+    }));
+    await sessions.port.open(requestFor('looker'), signal);
+    return trace;
+  }
+
+  test('runs the ones the agent names and its mode allows on the host, and logs each call without its input', async () => {
+    const trace = await looked('feeder_team', ['vendor__look', 'vendor__other']);
+    const desk = trace.guards[0]?.desk;
+    const answered = await desk?.('vendor__look', { q: 'needle' }, signal);
+    expect(answered?.ok).toBe(true);
+    expect(answered?.text).toContain('look: needle');
+    expect(await desk?.('vendor__other', { q: 'needle' }, signal)).toMatchObject({ ok: false });
+    expect(callsOf(trace)).toEqual([
+      { level: 'info', session: sessionId, tool: 'vendor__look', outcome: 'answered' },
+      { level: 'info', session: sessionId, tool: 'vendor__other', outcome: 'refused' },
+    ]);
+    expect(trace.lines.join('')).not.toContain('needle');
+  });
+
+  test('refuses an input that holds a credential or the session token', async () => {
+    const trace = await looked('feeder_team', ['vendor__look']);
+    const token = /ANTHROPIC_API_KEY="(.+)"/.exec([...trace.files.values()].join('\n'))?.[1];
+    expect(token?.length).toBe(43);
+    for (const secret of ['sentinel-anthropic-credential', token ?? ''])
+      expect(await trace.guards[0]?.desk?.('vendor__look', { q: secret }, signal)).toMatchObject({
+        ok: false,
+      });
+  });
+
+  test('opens no desk for a session that holds none, as in a mode that lists none', async () => {
+    const trace = await looked('feeder_team', []);
+    expect(trace.guards[0]?.desk).toBeUndefined();
+  });
+
+  test("logs a tool's bug as an error with no credential in it", async () => {
+    const broken = tools.map((tool) => ({
+      ...tool,
+      run: () => Promise.reject(new Error('lost sentinel-anthropic-credential')),
+    }));
+    const { sessions, trace } = portWith(() => ({
+      tools: broken,
+      modeOf: () =>
+        Promise.resolve(ok({ mode: 'feeder_team', allowed: ['fs.read', 'vendor__look'] })),
+    }));
+    await sessions.port.open(requestFor('looker'), signal);
+    await trace.guards[0]?.desk?.('vendor__look', { q: 'x' }, signal);
+    expect(callsOf(trace)).toMatchObject([{ level: 'error', outcome: 'crashed' }]);
+    expect(trace.lines.join('')).toContain('[redacted]');
+    expect(trace.lines.join('')).not.toContain('sentinel-anthropic-credential');
   });
 });
 
