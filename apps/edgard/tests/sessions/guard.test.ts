@@ -1,7 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import { decide, judge, type GuardOptions } from '@edgar/runtime';
 import type { RuntimeEvent, ToolDecided } from '@edgar/runtime';
-import { accessOf, askerOf, journalDenials, openGuard, policyOf } from '../../src/sessions/guard';
+import {
+  accessOf,
+  askerOf,
+  journalDenials,
+  openGuard,
+  pinnedTools,
+  policyOf,
+} from '../../src/sessions/guard';
 
 const signal = new AbortController().signal;
 
@@ -31,6 +38,24 @@ const unattended: GuardOptions = {
   record: () => undefined,
   askTimeoutMilliseconds: 1_000,
 };
+
+describe('a tool a mount offers', () => {
+  test('is allowed when the session holds it, and only reads', () => {
+    expect(policyOf(['vendor__find_tag']).rules).toEqual([
+      { effect: 'allow', tool: 'vendor__find_tag' },
+    ]);
+    expect(accessOf(['fs.read', 'vendor__find_tag'])).toBe('read-only');
+    expect(pinnedTools(['shell', 'vendor__find_tag'])).toEqual(['vendor__find_tag']);
+  });
+
+  test('is denied when the session does not hold it', async () => {
+    const decided = await judge(
+      { ...unattended, policy: policyOf(['fs.read', 'vendor__find_tag']) },
+      { callId: 'c1', tool: 'vendor__other', input: {} },
+    );
+    expect(decided.decision).toBe('deny');
+  });
+});
 
 describe('policyOf', () => {
   test('allows the tools an agent names and denies every other', () => {

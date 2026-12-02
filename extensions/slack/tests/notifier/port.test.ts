@@ -207,7 +207,6 @@ describe('slackNotifier', () => {
 
   test.each([
     ['ended', { kind: 'ended', outcome: 'cancelled' }],
-    ['answered', { kind: 'answered', by: { name: 'Ada', email: undefined } }],
     ['taken', { kind: 'taken', by: { name: 'Ada', email: undefined } }],
   ] as const)(
     'closes the open ask of a thread once the thread says it was %s, and keeps the others',
@@ -230,6 +229,24 @@ describe('slackNotifier', () => {
       expect(memory.entries.get('asks')?.value).toEqual([asks[1]]);
     },
   );
+
+  test('keeps the open questions of a thread that says it was answered, since the wait may refuse the answer, and closes its approvals', async () => {
+    const question = { thread, kind: 'question', id: 'q-1', people: [], at: 0 };
+    const approval = { ...question, kind: 'approval', id: 'deploy-7:3' };
+    const memory = memoryState();
+    memory.entries.set('asks', { value: [question, approval], version: 1 });
+    const notifier = slackNotifier({
+      options: { questions: 'C0QUESTION1' },
+      environment: { SLACK_BOT_TOKEN: new Secret('xoxb-1') },
+      fetch: replay([answer(200, { ok: true })]).fetch,
+      state: memory.state,
+    });
+    const update = { kind: 'answered', by: { name: 'Ada', email: undefined } } as const;
+    const notice: Notice = { kind: 'question_update', thread, update };
+    const result = await notifier.post({ operationId: 'op-9', notice }, AbortSignal.any([]));
+    expect(result).toEqual({ ok: true, value: { thread } });
+    expect(memory.entries.get('asks')?.value).toEqual([question]);
+  });
 
   test('keeps the open ask of a thread when the question is asked again there', async () => {
     const asks = [{ thread, kind: 'question', id: 'q-1', people: [], at: 0 }];

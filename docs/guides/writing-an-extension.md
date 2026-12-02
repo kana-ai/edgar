@@ -107,4 +107,4 @@ A new extension in `extensions/` follows the house rules in [AGENTS.md](../../AG
 
 ## What is not built yet
 
-`edgard` checks `tools` and `skills` when it loads a mount, but does not call them yet. See [Extensions](../concepts/extensions.md#capability-slots).
+A tool only reads, which it states with `reads: true`. `edgard` checks `skills` when it loads a mount, but does not offer them to agents yet. See [Extensions](../concepts/extensions.md#capability-slots).

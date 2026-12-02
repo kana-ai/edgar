@@ -26,6 +26,7 @@ import {
   reviewedOf,
   reviewLevelOf,
   storedOf,
+  unfinishedOf,
 } from '../../src/cards/records';
 import { askSubscriber } from '../../src/process/asks';
 import { seedProject, seedRun, seedStep } from '../handlers/seed';
@@ -379,6 +380,39 @@ describe('the notify port', () => {
       .where('run_id', '=', run)
       .execute();
     expect(rows).toEqual([{ subscriber: 'notifier', dedupe_key: `${run}:question:blocked` }]);
+  });
+});
+
+describe('the unfinished port', () => {
+  test("tells whoever asked for the run why, in the step's transaction and once, and no channel", async () => {
+    const run = await runOf('unfinished');
+    const member = await fresh.database
+      .insertInto('members')
+      .values({ identity: 'asker', email: 'asker@example.com', display_name: 'asker' })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    await fresh.database
+      .updateTable('runs')
+      .set({ requested_by: member.id })
+      .where('id', '=', run)
+      .execute();
+    for (const _attempt of [1, 2])
+      await transaction(fresh.database, async (open) => {
+        const step = { runId: run, step: 'replied', transaction: open };
+        await unfinishedOf()(step, 'I pushed nothing.');
+        return ok(undefined);
+      });
+    const rows = await fresh.database
+      .selectFrom('outbox')
+      .select(['subscriber', 'payload'])
+      .where('run_id', '=', run)
+      .execute();
+    expect(rows).toMatchObject([
+      {
+        subscriber: `person:${member.id}:chat`,
+        payload: { kind: 'ended', outcome: 'stopped', text: 'I pushed nothing.' },
+      },
+    ]);
   });
 });
 

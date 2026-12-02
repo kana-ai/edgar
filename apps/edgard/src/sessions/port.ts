@@ -1,4 +1,4 @@
-import { effectiveTools, type AgentDefinition, type ToolName } from '@edgar/agents';
+import { effectiveTools, isOwnTool, type AgentDefinition, type ToolName } from '@edgar/agents';
 import { err, ok, problem, type ProviderError, type Result } from '@edgar/core';
 import { DEFAULT_STAGE_TIMEOUT_MINUTES } from '@edgar/configuration';
 import type { AgentPort, AgentRequest, OpenedSession } from '@edgar/engine';
@@ -83,10 +83,10 @@ async function open(
         request.agent,
       ),
     );
-  const tools = await toolsFor(dependencies, request, definition);
-  if (!tools.ok) return tools;
   const runtime = runtimeFor(dependencies, state.runtimes, definition);
   if (!runtime.ok) return runtime;
+  const tools = await toolsFor(dependencies, request, definition, runtime.value);
+  if (!tools.ok) return tools;
   const opening = runtime.value.capabilities.resume ? request : { ...request, resume: false };
   const slot = await slotFor(dependencies, opening);
   if (!slot.ok) return slot;
@@ -150,22 +150,33 @@ interface Access extends RunAccess {
 }
 
 /**
- * Picks the tools a session gets: the tools its agent names that its run's mode allows, so a run started from an outside author's text gets only the read tools its agent names, whatever the AGENT.md lists, and that text never drives an edit or a shell.
- * @param dependencies The run's mode lookup.
+ * Picks the tools a session gets: the tools its agent names that its run's mode allows, so a run started from an outside author's text gets only the read tools its agent names, whatever the AGENT.md lists, and that text never drives an edit or a shell. A runtime that cannot offer the tools of mounts gets none of them, so its agent is told of none, and the log names those left out.
+ * @param dependencies The run's mode lookup and the logger.
  * @param request The request.
  * @param definition The agent.
+ * @param runtime The session's runtime.
  * @returns The run's mode and the tools, or the failed lookup.
  */
 async function toolsFor(
   dependencies: PortDependencies,
   request: AgentRequest,
   definition: AgentDefinition,
+  runtime: Pick<Runtime, 'capabilities'>,
 ): Promise<Result<Access, ProviderError>> {
   const access = await dependencies.modeOf(request.runId);
   if (!access.ok) return err(refused(access.error, 'mode', request.runId));
   const { mode, allowed } = access.value;
-  const tools = definition.frontmatter.tools;
-  return ok({ mode, allowed, tools: effectiveTools(tools, allowed) });
+  const tools = effectiveTools(definition.frontmatter.tools, allowed);
+  const offers = runtime.capabilities.mountedTools === true;
+  const held = tools.filter((tool) => offers || isOwnTool(tool));
+  if (held.length < tools.length)
+    dependencies.logger.log('warn', 'tools left out: the runtime cannot offer them', {
+      run: request.runId,
+      step: request.step,
+      agent: request.agent,
+      tools: tools.filter((tool) => !held.includes(tool)),
+    });
+  return ok({ mode, allowed, tools: held });
 }
 
 /**

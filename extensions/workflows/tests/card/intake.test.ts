@@ -34,6 +34,26 @@ const asked = JSON.stringify({
   ],
 });
 
+/** A question whose recommended option Edgar can carry out with nothing more from a person. */
+const ownChoice = JSON.stringify({
+  ask: 'The newest npm cannot run the fixed tar. Which should I do? I recommend removing npm from the image.',
+  options: [
+    { id: 'remove-npm', label: 'Remove npm from the image', needs: 'nothing' },
+    { id: 'accept', label: 'Keep npm and accept the risk', needs: 'risk' },
+  ],
+  recommended: 'remove-npm',
+});
+
+/** A question that asks a person to type the version Edgar could look up itself. */
+const typed = JSON.stringify({
+  ask: 'Which release fixes both advisories? I recommend pinning the fixed release I name.',
+  options: [
+    { id: 'pin-named', label: 'Pin the fixed release I name', needs: 'input' },
+    { id: 'accept', label: 'Accept the risk until a fix ships', needs: 'risk' },
+  ],
+  recommended: 'pin-named',
+});
+
 /**
  * Builds card.to-pr over the world's ports, with any port replaced.
  * @param state The world.
@@ -121,6 +141,149 @@ describe('the planner asks a person', () => {
     ).toEqual(['Nothing to change, as a person decided. The alert is dismissed as not reachable.']);
   });
 
+  test("an outside author's card never reaches a person's question: the planner's question is its read-only answer and the run ends there", async () => {
+    const state = asking('');
+    const driven = await drive(flow(state), state, { ...team, trust: 'outside' });
+    expect(driven.failure).toBeUndefined();
+    expect(driven.waiting).toBeUndefined();
+    expect(driven.cancelled?.code).toBe('error_flow_read_only');
+    expect(state.asked).toEqual([]);
+    expect(state.notified).toEqual([]);
+    expect(state.owed.map((write) => [write.slot, write.desired])).toEqual([
+      ['reaction:seen', 'eyes'],
+      [
+        `comment:answer:${run}`,
+        'The fixed tar is a rewrite that the build tools cannot use yet. Which should I do? I recommend waiting for a fixed tar 7.',
+      ],
+    ]);
+  });
+
+  test('the recommended option that needs nothing from a person is taken without asking anyone, and the planner plans with it', async () => {
+    const state = asking(world().replies.plan ?? '');
+    state.effects.plan = [
+      (next) => {
+        next.replies.plan = ownChoice;
+      },
+      (next) => {
+        next.replies.plan = world().replies.plan ?? '';
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.waiting).toBeUndefined();
+    expect(driven.reached).toContain('verify');
+    expect(state.asked).toEqual([]);
+    expect(state.notified.filter((entry) => entry.notice.kind === 'question')).toEqual([]);
+    const replanned = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1];
+    expect(replanned).toContain(
+      'Question: The newest npm cannot run the fixed tar. Which should I do? I recommend removing npm from the image.\nDecision: Remove npm from the image (Edgar took its own recommendation; no person was asked)',
+    );
+    expect(state.drafts[0]?.body).toContain(
+      "Remove npm from the image (Edgar's own recommendation; nobody was asked)",
+    );
+  });
+
+  test('a recommended option that needs a person, such as accepting a risk, is still asked', async () => {
+    const state = asking('');
+    state.effects.plan = [
+      (next) => {
+        next.replies.plan = JSON.stringify({ ...JSON.parse(ownChoice), recommended: 'accept' });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('plan-ask');
+    expect(state.asked.map((question) => question.waitStep)).toEqual(['plan-ask']);
+  });
+
+  test('an option that asks a person to type a value goes back to the planner once to look it up, and a second one is asked as it stands, never a stop', async () => {
+    const state = asking('');
+    state.effects.plan = [
+      (next) => {
+        next.replies.plan = typed;
+      },
+      (next) => {
+        next.replies.plan = typed;
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.waiting).toBe('plan-ask');
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
+    const again = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1];
+    expect(again).toContain(
+      'Your last question offered an option that needs a person to type a value',
+    );
+    expect(state.asked.map((question) => question.waitStep)).toEqual(['plan-ask']);
+  });
+
+  test('Edgar takes its own recommendation at most twice in a run; a third question goes to a person', async () => {
+    const state = asking('');
+    state.effects.plan = [
+      (next) => {
+        next.replies.plan = ownChoice;
+      },
+    ];
+    state.replies.plan = ownChoice;
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('plan-ask');
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(3);
+    expect(state.asked.map((question) => question.waitStep)).toEqual(['plan-ask']);
+  });
+
+  test("a decline after Edgar's own decision ends declined, never as a person's decision", async () => {
+    const state = asking('');
+    state.effects.plan = [
+      (next) => {
+        next.replies.plan = ownChoice;
+      },
+      (next) => {
+        next.replies.plan = JSON.stringify({ decline: 'Nothing in this image runs npm' });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+  });
+
+  test('an option that needs a typed value, picked with no words, tells the planner no value came, so it does not ask for it again', async () => {
+    const state = asking(world().replies.plan ?? '');
+    state.effects.plan = [
+      (next) => {
+        next.replies.plan = typed;
+      },
+      (next) => {
+        next.replies.plan = typed;
+      },
+      (next) => {
+        next.replies.plan = world().replies.plan ?? '';
+      },
+    ];
+    state.answers.push({ answer: 'pin-named' });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached).toContain('verify');
+    const last = state.prompts.filter((prompt) => prompt.includes('Plan the change.')).at(-1);
+    expect(last).toContain(
+      'Decision: Pin the fixed release I name\n\nThe person picked this option but gave no value. Do not ask for it again: look it up, or plan without it.',
+    );
+  });
+
+  test('after two questions a person answered, a third goes back to the planner once to decide, and only a fourth reaches a person', async () => {
+    const state = world();
+    state.replies.plan = asked;
+    state.answers.push({ answer: 'wait-for-a-fix' }, { answer: 'wait-for-a-fix' });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.waiting).toBe('plan-ask');
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(4);
+    expect(state.asked.map((question) => question.waitStep)).toEqual([
+      'plan-ask',
+      'plan-ask',
+      'plan-ask',
+    ]);
+    const third = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[3];
+    expect(third).toContain('A person already answered 2 of your questions in this run');
+  });
+
   test('with a feed that takes no comments, the question is still recorded for the run page and the chat notice', async () => {
     const state = asking('');
     const driven = await drive(flow(state, { owe: async () => undefined }), state, team);
@@ -152,5 +315,11 @@ describe('the planner asks a person', () => {
     expect(
       Deciding.safeParse({ ...stored, question: { text: 'Which?', options: [] } }).success,
     ).toBe(true);
+    const own = { question: 'Which?', answer: 'Remove npm', by: 'edgar' };
+    expect(
+      Triaged.safeParse({ ...stored, decisions: [own], typedValueRefused: true }).success,
+    ).toBe(true);
+    expect(reply.safeParse(JSON.parse(ownChoice)).success).toBe(true);
+    expect(reply.safeParse({ ...JSON.parse(ownChoice), recommended: 'other' }).success).toBe(false);
   });
 });

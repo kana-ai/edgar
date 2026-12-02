@@ -10,7 +10,7 @@ import {
 } from '@edgar/core';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { startGuard } from '../../src/admission/guard';
+import { startGuard } from '../../src/admission/server';
 import { errors } from '../../src/error';
 import type { RuntimeAdapter, RuntimeHost } from '../../src/port/adapter';
 import type {
@@ -37,6 +37,7 @@ export const fakeHost: RuntimeHost = {
       }),
     ),
   guardCommand: (socket) => ['edgar', 'guard', '--socket', socket],
+  toolsCommand: (socket) => ['edgar', 'tools', '--socket', socket],
   binaryVersion: () => Promise.resolve(ok('0.0.0')),
   proxyBaseUrl: (provider) => `http://127.0.0.1:7001${provider.base}`,
 };
