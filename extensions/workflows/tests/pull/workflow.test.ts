@@ -519,14 +519,14 @@ function commented(state: World): readonly string[] {
 }
 
 /**
- * Expects that a stopped review told whoever asked for it why, once, and announced no review as done.
+ * Expects that a stopped review told whoever asked for it why, once, and told no channel anything.
  * @param state The world.
  * @param why What the reason holds.
  */
 function expectStopped(state: World, why: string): void {
   expect(state.unfinished).toHaveLength(1);
   expect(state.unfinished[0]).toContain(why);
-  expect(state.notified.map((each) => each.notice.kind)).not.toContain('review_done');
+  expect(state.notified).toEqual([]);
 }
 
 describe('pullReview', () => {
@@ -641,11 +641,41 @@ describe('pullReview', () => {
     expect(state.commits).toEqual([]);
     expect(state.reviews).toHaveLength(1);
     expect(state.reviews[0]?.body).toContain('I did not fix F1: The edit was refused.');
-    expectStopped(
-      state,
-      'I did not fix F1: The edit was refused. I pushed nothing. F1 is still open.',
-    );
+    const why = 'I did not fix F1: The edit was refused. I pushed nothing. F1 is still open.';
+    expectStopped(state, why);
+    expect(state.unfinished).toEqual([why]);
   });
+
+  test.each([
+    [
+      'a refusal',
+      (state: World) => {
+        state.replies.fix = JSON.stringify({ refusal: '*'.repeat(1000) });
+      },
+    ],
+    [
+      'the names of the checks that failed after the fix',
+      (state: World) => {
+        const unit = state.project.checks[0];
+        if (unit === undefined) throw new Error('the world has no check');
+        const named = (letter: string) => ({ ...unit, name: letter.repeat(90) });
+        state.project = { ...state.project, checks: [...'abcdefghijkl'].map(named) };
+        state.effects.fix = [brokenFix];
+      },
+    ],
+  ] as const)(
+    'at the default level %s too long to keep still posts the review, cut',
+    async (_name, set) => {
+      const state = world();
+      reviewing(state, [onHunk]);
+      set(state);
+      const driven = await drive(fixing(state), state, team);
+      expect(driven.failure).toBeUndefined();
+      expect(state.reviews).toHaveLength(1);
+      expect(state.commits).toEqual([]);
+      expectStopped(state, 'F1 is still open.');
+    },
+  );
 
   test('an unanswered question closes after 24 hours, and the review ends with what it asked still open', async () => {
     const state = world();

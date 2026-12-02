@@ -71,9 +71,9 @@ export async function tellRequester(
 
 /**
  * Tells the person who started a run, once, that it finished, left its work unfinished, failed or was cancelled, naming its card by its key and title, and why when the caller knows; a cancel they made themselves tells them nothing.
- * @param open The transaction that ends the run.
+ * @param open The transaction that ends the run, or that of the step that left its work unfinished.
  * @param run The run.
- * @param to The state it ended in.
+ * @param to How it ended.
  * @param why What they hear in place of the plain ending, such as the cause a failed run stopped on, and the member who cancelled it.
  * @returns Once the notice is queued or skipped.
  */

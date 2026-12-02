@@ -592,7 +592,7 @@ export async function passed(
   const { review } = posted.value;
   if (review.id !== undefined)
     return refusedChecks(ports, context, state, unreadText(posted.value));
-  const stopped = unpushedText(state, review.chosen ?? []);
+  const stopped = unpushedText(state, review.chosen ?? []).slice(0, 1000);
   return ok(new Jump('threaded', { ...posted.value, review: { ...review, stopped } }));
 }
 
@@ -695,7 +695,8 @@ export async function applied(
   if (read.value instanceof Jump) return ok(read.value);
   const { value: said, state } = read.value;
   if ('refusal' in said && state.review.id === undefined) {
-    const stopped = `I did not fix ${listed(state.review.chosen ?? [])}: ${plain(said.refusal)} I pushed nothing.`;
+    const refused = `I did not fix ${listed(state.review.chosen ?? [])}: ${plain(said.refusal)} I pushed nothing.`;
+    const stopped = refused.slice(0, 1000);
     return ok(new Jump('threaded', { ...state, review: { ...state.review, stopped } }));
   }
   if ('refusal' in said) {
