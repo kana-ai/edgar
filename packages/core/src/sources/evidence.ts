@@ -36,7 +36,7 @@ export const EvidenceImageName = z
   .regex(/^[0-9a-f]{32}\.(?:png|jpg|webp)$/, 'use a public image name');
 
 /**
- * What a provider is asked about: the run, the repository and its checkout after the checks passed, the paths the change touched, the run's variables, a sandbox for its own programs, and the signal that stops the work.
+ * What a provider is asked about: the run, the repository and its checkout after the checks passed, the paths the change touched, the run's variables, what its project sets for the mount under `[extensions.<mount>]` (checked against the extension's `project` schema when the worker starts, and parsed by the provider again), a sandbox for its own programs, and the signal that stops the work.
  * shortcut: `variables` is empty until a slot can carry its own environment; fill it from the slot once that exists.
  */
 export interface EvidenceRequest {
@@ -45,6 +45,7 @@ export interface EvidenceRequest {
   readonly checkout: string;
   readonly changedPaths: readonly string[];
   readonly variables: Readonly<Record<string, string>>;
+  readonly settings: Readonly<Record<string, unknown>>;
   readonly sandbox: Sandbox;
   readonly signal: AbortSignal;
 }

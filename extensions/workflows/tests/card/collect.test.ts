@@ -112,6 +112,36 @@ describe('collected', () => {
     expect(answer.ok ? answer.value.evidence : undefined).toEqual([shown]);
   });
 
+  test('each provider gets what the project sets for its mount, and nothing of another', async () => {
+    const state = world();
+    const flow = cardToPr(ports(state));
+    if (!flow.ok) throw new Error(flow.error.code);
+    await drive(flow.value, state, team);
+    const vetted = Vetted.parse(state.stored.get('evidence'));
+    const extensions = { one: { folder: 'app' } };
+    const heard: unknown[] = [];
+    const provider: EvidenceProvider = {
+      collect: async (request) => {
+        heard.push(request.settings);
+        return ok({ section: '', files: [] });
+      },
+    };
+    for (const project of [{ ...vetted.project, extensions }, vetted.project])
+      await collected(
+        {
+          ...ports(state),
+          evidence: new Map([
+            ['one', provider],
+            ['two', provider],
+          ]),
+        },
+        { runId: run, step: 'evidence' },
+        { ...vetted, project },
+        new AbortController().signal,
+      );
+    expect(heard).toEqual([{ folder: 'app' }, {}, {}, {}]);
+  });
+
   test('a provider that throws, at once or later, leaves its code, and the next one still shows', async () => {
     const evidence = await evidenceOf({
       now: {

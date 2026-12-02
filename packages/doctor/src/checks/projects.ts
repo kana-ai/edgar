@@ -1,5 +1,10 @@
-import { forgeProblems, type Project, type Workspace } from '@edgar/configuration';
-import { problem } from '@edgar/core';
+import {
+  forgeProblems,
+  settingsProblems,
+  type Project,
+  type Workspace,
+} from '@edgar/configuration';
+import { problem, type ExtensionMount } from '@edgar/core';
 import { errors } from '../error';
 import { failures, pass, warning, type Check } from '../report/check';
 
@@ -58,5 +63,20 @@ export function checkForges(
 ): readonly Check[] {
   if (workspace === undefined || forges === undefined) return [];
   const problems = forgeProblems(workspace.projects, forges);
+  return problems.length === 0 ? [] : failures('projects', problems);
+}
+
+/**
+ * Checks what each project sets for the mounted extensions under `[extensions.<mount>]`.
+ * @param workspace The workspace, when it loaded.
+ * @param mounts The mounted extensions, when the configuration loaded.
+ * @returns One failure per table no mount takes and per setting that is not right, or no line.
+ */
+export function checkSettings(
+  workspace: Workspace | undefined,
+  mounts: readonly ExtensionMount[] | undefined,
+): readonly Check[] {
+  if (workspace === undefined || mounts === undefined) return [];
+  const problems = settingsProblems(workspace.projects, mounts);
   return problems.length === 0 ? [] : failures('projects', problems);
 }

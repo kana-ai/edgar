@@ -88,7 +88,7 @@ export const StageSettings = z.strictObject({
 /** One stage's settings as a run keeps them. */
 export type StageSettings = z.infer<typeof StageSettings>;
 
-/** What the workflow needs to know about the run's project: its forge, repository, checks, CI, whether its commits are signed off, the labels its pull requests get, the path globs a change to which waits for a person, the lines its announcements carry when a change touches some paths, the labels that mark a card a bug, the gates a person clears before the branch, whether its repository is private, so its pull requests may link the card, non-secret configuration, the workspace's other projects with their repositories, which a change may also need, where its releases are read when it waits for a merged fix to run, its stage settings and its `[workflows."card.to-pr"]` knobs, which the first step keeps for the whole run; a state stored before sign-off, labels, protected paths, notices, privacy, stage settings or knobs existed reads as not signed off, unlabeled, protecting nothing, with no notices, public, running every stage as the workflow does and with the workflow's own knobs. */
+/** What the workflow needs to know about the run's project: its forge, repository, checks, CI, whether its commits are signed off, the labels its pull requests get, the path globs a change to which waits for a person, the lines its announcements carry when a change touches some paths, the labels that mark a card a bug, the gates a person clears before the branch, whether its repository is private, so its pull requests may link the card, non-secret configuration, the workspace's other projects with their repositories, which a change may also need, where its releases are read when it waits for a merged fix to run, what it sets for each mounted extension, its stage settings and its `[workflows."card.to-pr"]` knobs, which the first step keeps for the whole run; a state stored before sign-off, labels, protected paths, notices, privacy, stage settings or knobs existed reads as not signed off, unlabeled, protecting nothing, with no notices, public, running every stage as the workflow does and with the workflow's own knobs. */
 export const ProjectFacts = z.strictObject({
   mount: z.string().min(1),
   repository: PullWatch.shape.repository,
@@ -136,6 +136,7 @@ export const ProjectFacts = z.strictObject({
       waitDays: z.int().min(1),
     })
     .optional(),
+  extensions: z.record(z.string(), z.record(z.string(), json)).exactOptional(),
   stages: z.record(z.string().min(1).max(40), StageSettings).default({}),
   knobs: z
     .strictObject({ growthRatio: z.number().min(1).max(10), extraFiles: z.int().min(0).max(50) })

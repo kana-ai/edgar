@@ -408,6 +408,7 @@ describe('a stack that cannot be given', () => {
       checkout: `/srv/slots/${run}`,
       changedPaths: [],
       variables: {},
+      settings: {},
       sandbox: { run: () => Promise.reject(new Error('unused')) },
       signal,
     };

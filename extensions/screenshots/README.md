@@ -1,6 +1,6 @@
 # @edgar/extension-screenshots
 
-Puts pictures of the pages a change reaches on its pull request, before and after. It finds the pages by itself, and needs no settings per project.
+Puts pictures of the pages a change reaches on its pull request, before and after. It finds the pages by itself. A project can turn them off, or say how its pages are made and served.
 
 ```ts
 import { screenshots } from '@edgar/extension-screenshots';

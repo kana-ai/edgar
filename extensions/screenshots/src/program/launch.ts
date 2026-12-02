@@ -7,6 +7,9 @@ import { stripVTControlCharacters } from 'node:util';
 /** The most characters of what a server says that are read for its address. */
 const heardLimit = 20_000;
 
+/** The shell the lines of a project run in, named whole so that nothing a project leaves is run in its place. */
+export const shell = '/bin/sh';
+
 /** How long to wait for a server, and between two tries, in milliseconds. */
 interface Patience {
   readonly ready: number;
@@ -133,8 +136,8 @@ export function commanded(
 
 /**
  * Starts a project's own server, and keeps the end of what it says in this program's own output.
- * @param program The program that runs the script.
- * @param script The script.
+ * @param program The program that runs the script, or `sh` for a line of the shell.
+ * @param script The script, or the line.
  * @param folder The folder it runs in.
  * @param patience How long to wait.
  * @returns Its address, or undefined when it ended or was not ready in time.
@@ -146,7 +149,8 @@ export async function launched(
   patience: Patience,
 ): Promise<string | undefined> {
   const port = await freePort();
-  const child = spawn(program, ['run', script], {
+  const [command, first] = program === 'sh' ? [shell, '-c'] : [program, 'run'];
+  const child = spawn(command, [first, script], {
     cwd: folder,
     env: { ...variables(), PORT: String(port), HOST: '127.0.0.1' },
     stdio: ['ignore', 'pipe', 'inherit'],

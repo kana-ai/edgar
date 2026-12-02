@@ -631,6 +631,18 @@ Each `[[stack.screenshots]]` entry, at most 10, takes a screenshot of one page o
 
 Not yet built: a repair of a running stack, a check that a slot's ports are free before `up`, and screenshots at other window sizes or of a page after a click.
 
+### [extensions.\<mount\>]
+
+Optional. What this project sets for the extension mounted under that id, as one flat table. Each extension says in its guide which keys it takes; one that says nothing takes none.
+
+```toml
+[extensions.screenshots]
+serve = "npm run preview"
+pages = ["/settings"]
+```
+
+A key holds at most 64 lowercase letters, digits and `_`, and starts with a letter. A value is a text, a number, a boolean or a list of texts. `edgard` does not start, and `edgar doctor` fails, when no extension with that id takes settings of a project (`error_project_extension_unknown`), or when it does not take the key or the value (`error_unknown_key`, `error_invalid_value`). A run keeps what its project set when it started. Today the [screenshots](../guides/screenshots.md#settings-of-a-project) extension takes settings.
+
 ## edgar.config.ts
 
 ```ts

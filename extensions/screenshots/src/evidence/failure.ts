@@ -18,6 +18,8 @@ function why(failure: Failure, program: string): string {
       return 'its packages come from a private registry';
     case 'install':
       return 'its packages could not be installed';
+    case 'prepare':
+      return 'the line that `prepare` sets for it failed';
     case 'build':
       return 'its build failed';
     case 'page':

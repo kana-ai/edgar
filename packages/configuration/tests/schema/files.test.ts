@@ -1287,3 +1287,39 @@ describe('title in [workspace]', () => {
     ]).toEqual(['Acme Robotics', undefined, undefined, undefined]);
   });
 });
+
+describe('the settings of extensions in a project file', () => {
+  /**
+   * Parses a project file with one table of settings.
+   * @param table The table's name.
+   * @param line Its one line.
+   * @returns What the file says.
+   */
+  function settingsOf(table: string, line: string) {
+    const text = `${project}[extensions.${table}]\n${line}\n`;
+    return parseTomlFile('projects/qa/edgar.toml', text, ProjectFile);
+  }
+
+  test('are kept by mount, and are none when left out', () => {
+    expect(settingsOf('shots-2', 'pages = ["/a"]')).toMatchObject({
+      ok: true,
+      value: { extensions: { 'shots-2': { pages: ['/a'] } } },
+    });
+    expect(parseTomlFile('projects/qa/edgar.toml', project, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { extensions: {} },
+    });
+  });
+
+  test('are refused under a name that is no mount id, with a key that is no setting, or with a table inside', () => {
+    for (const [table, line] of [
+      ['Shots', 'a = 1'],
+      ['shots', 'Some-Key = 1'],
+      ['shots', 'a = { b = 1 }'],
+    ] as const)
+      expect(settingsOf(table, line)).toMatchObject({
+        ok: false,
+        error: [{ code: 'error_invalid_value' }],
+      });
+  });
+});

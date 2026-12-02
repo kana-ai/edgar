@@ -1,6 +1,7 @@
 import { defineExtension } from '@edgar/core';
 import { z } from 'zod';
 import { screenshots as provider } from './evidence/provider';
+import { Settings } from './evidence/settings';
 
 /** The path of a program on the host, named whole so that nothing a project leaves is run in its place. */
 const program = z
@@ -20,5 +21,6 @@ export const screenshots = defineExtension({
     })
     .prefault({}),
   environment: z.object({}),
+  project: Settings,
   evidence: ({ options, log }) => provider(options, log),
 });

@@ -286,6 +286,7 @@ export function defineExtension<
     version,
     options: definition.options,
     environment: definition.environment,
+    ...(definition.project === undefined ? {} : { project: definition.project }),
   };
   const frozen: ExtensionDefinition<Name> = Object.freeze(
     allowed === undefined ? fields : { ...fields, hosts: allowed },
