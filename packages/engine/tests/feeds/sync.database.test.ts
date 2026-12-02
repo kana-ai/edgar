@@ -115,6 +115,10 @@ describe('syncFeeds', () => {
     expect((await feedsOf(project)).map((feed) => feed.settings)).toEqual([
       { workflow: 'test.flow', tracker: 'none', trust: 'team' },
     ]);
+    await sync([{ projectId: project, feeders: [entry({ trust: 'anyone' })] }]);
+    expect((await feedsOf(project)).map((feed) => feed.settings)).toEqual([
+      { workflow: 'test.flow', tracker: 'none', trust: 'anyone' },
+    ]);
     const tally = await sync([{ projectId: project, feeders: [entry({ trust: 'authors' })] }]);
     expect(tally).toEqual({ created: 0, updated: 1, archived: 0 });
     expect((await feedsOf(project)).map((feed) => feed.settings)).toEqual([

@@ -50,6 +50,11 @@ describe('feeders in a project file', () => {
       ok: true,
       value: { feeders: [{ trust: 'team' }] },
     });
+    const users = `${project}[[feeders]]\nmount = "reports"\nworkflow = "card.to-pr"\ntrust = "anyone"\n`;
+    expect(parseTomlFile('projects/qa/edgar.toml', users, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { feeders: [{ trust: 'anyone' }] },
+    });
   });
 
   test('refuse any other trust', () => {

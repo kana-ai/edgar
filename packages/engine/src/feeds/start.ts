@@ -120,7 +120,7 @@ export function rulesOf(
     ...options.access,
     project: feed.slug,
     kind: feed.kind,
-    teamIncidents: feed.settings.trust === 'team',
+    trust: feed.settings.trust,
   };
 }
 

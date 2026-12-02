@@ -148,9 +148,10 @@ export type Assignee =
   | { readonly kind: 'person'; readonly person: NoticePerson }
   | { readonly kind: 'nobody' };
 
-/** Reads new and changed items from one source, one page per call; `machine` is true when a machine writes every item it reads, such as a log incident or a security alert, so a feeder entry may set trust = "team"; `silence`, on a mount that opts in, closes one of its findings in the scanner itself, with the person's words, and does nothing when it is already closed; `assignees`, on a tracker that can tell, reads who each card is assigned to now, leaving out a card it cannot find, so a card a person took from Edgar ends its waiting run; `item` reads one card by its id or its link, as a person names it, undefined when the source has no such card, so an Admin can start a run for that card without waiting for the next poll. */
+/** Reads new and changed items from one source, one page per call; `machine` is true when a machine writes every item it reads, such as a log incident or a security alert, so a feeder entry may set trust = "team"; `signedIn` is true when every item it reads was written by a signed-in user of the workspace's own product or by that product, so a feeder entry may set trust = "anyone"; `silence`, on a mount that opts in, closes one of its findings in the scanner itself, with the person's words, and does nothing when it is already closed; `assignees`, on a tracker that can tell, reads who each card is assigned to now, leaving out a card it cannot find, so a card a person took from Edgar ends its waiting run; `item` reads one card by its id or its link, as a person names it, undefined when the source has no such card, so an Admin can start a run for that card without waiting for the next poll. */
 export interface Feeder {
   readonly machine?: boolean;
+  readonly signedIn?: boolean;
   readonly poll: (
     position: FeedPosition | null,
     signal: AbortSignal,

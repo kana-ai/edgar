@@ -371,8 +371,8 @@ const feeder = z
     tracker: MountId.default('none'),
     trust: z
       .enum(
-        ['authors', 'team'],
-        'use authors, or team for a log feeder whose incidents come from your own services',
+        ['authors', 'team', 'anyone'],
+        'use authors, team for a feeder whose items a machine writes about your own services, or anyone for a feeder only signed-in users of your own product write to',
       )
       .default('authors'),
     mentions: z

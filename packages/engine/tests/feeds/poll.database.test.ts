@@ -272,6 +272,26 @@ describe('pollFeed', () => {
     );
   });
 
+  test('starts a team run for a person outside the team when the feeder trusts anyone, with no machine source', async () => {
+    const project = await oneFeed({ trust: 'anyone' });
+    const report = card('c-1', { author: { id: 'user:17', email: undefined } });
+    const source = feeder([ok(page([report], 'p-1'))]);
+    await pollFeed(database(), options(source.feeder));
+    const stored = await storedFor(project);
+    expect(stored.runs.map((run) => [run.settings, run.input])).toMatchObject([
+      [
+        {
+          mode: 'feeder_team',
+          feed: 'cards',
+          tracker: 'none',
+          intake: { author: { id: 'user:17' } },
+        },
+        { trust: 'team' },
+      ],
+    ]);
+    expect(stored.runs[0]?.settings).not.toHaveProperty('source');
+  });
+
   test("names a machine-written finding's source by its feeder's label, when it sets one, instead of the mount", async () => {
     const project = await oneFeed({ trust: 'team', label: 'prod-error' });
     const finding = card('f-1', {
