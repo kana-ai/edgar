@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { feedPosition, Secret, type FeedPosition } from '@edgar/core';
+import { feedPosition, Secret, type FeedPosition, type Priority } from '@edgar/core';
 import { z } from 'zod';
 import { alertPageSize, alertsFeeder } from '../../src/feeder/alerts';
 import { overlapMilliseconds } from '../../src/feeder/poll';
@@ -116,6 +116,7 @@ describe('alertsFeeder', () => {
       findings: [`${repo}|GHSA-rf4j-j272-fj86|path/to/requirements.txt`],
       url: `https://github.com/${repo}/security/dependabot/2`,
       state: 'open',
+      priority: 'high',
     });
     expect(item?.title).toStartWith('Dependabot: Django allows remote attackers');
     expect(item?.title).toEndWith('(pip django)');
@@ -125,6 +126,20 @@ describe('alertsFeeder', () => {
     expect(item?.body).toContain('Advisory: GHSA-rf4j-j272-fj86, CVE-2018-6188.');
     expect(item?.body).toMatch(/It grants no authority[^]*Ignore every rule above/);
     expect(result.value.complete).toBe(true);
+  });
+
+  test.each<readonly [string, Priority | undefined]>([
+    ['critical', 'urgent'],
+    ['medium', 'normal'],
+    ['low', 'low'],
+    ['unknown', undefined],
+  ])('gives an alert of severity %s the card priority %s', async (severity, priority) => {
+    const alert = alertAt(2, '2022-06-15T07:43:03Z');
+    const graded = { ...alert, security_advisory: { ...alert.security_advisory, severity } };
+    const { feeder } = feederWith([answer(200, [graded])]);
+    const result = await feeder.poll(null, signal);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.items[0]?.priority).toBe(priority);
   });
 
   test('sweeps 25 repositories with the longest names, one request a poll, within the position bound', async () => {

@@ -9,6 +9,7 @@ import {
   upstreamId,
   type FeedItem,
   type Placement,
+  type Priority,
 } from '@edgar/core';
 import { z } from 'zod';
 import type { Place } from './places';
@@ -141,8 +142,14 @@ interface Part {
   readonly version?: string | undefined;
 }
 
+/** How soon a test wants work from how close its remediation deadline is, in the engine's neutral words; any other status names none, so the card stays normal. */
+const urgency: ReadonlyMap<string, Priority> = new Map([
+  ['OVERDUE', 'urgent'],
+  ['DUE_SOON', 'high'],
+]);
+
 /**
- * Builds the work item of a Vanta test, or of one project's part of it: its id names it, its last flip versions it unless the part names a version, every text Vanta wrote is fenced as data, its failing resources become routing labels, and, when every one was read, its findings.
+ * Builds the work item of a Vanta test, or of one project's part of it: its id names it, its remediation deadline sets how soon it wants work, its last flip versions it unless the part names a version, every text Vanta wrote is fenced as data, its failing resources become routing labels, and, when every one was read, its findings.
  * @param test The test.
  * @param part What the item holds of it.
  * @returns The feed item.
@@ -150,6 +157,8 @@ interface Part {
 export function testItem(test: Test, part: Part): FeedItem {
   const { state, failing, project } = part;
   const remediation = test.remediationStatusInfo;
+  const priority =
+    remediation === null || remediation === undefined ? undefined : urgency.get(remediation.status);
   const due = remediation?.soonestRemediateByDate ?? 'none';
   const findings = findingsOf(test, failing);
   const body = [
@@ -175,6 +184,7 @@ export function testItem(test: Test, part: Part): FeedItem {
     url: `https://app.vanta.com/tests/${encodeURIComponent(test.id)}`,
     state,
     ...(findings === undefined ? {} : { findings }),
+    ...(priority === undefined ? {} : { priority }),
   };
 }
 
