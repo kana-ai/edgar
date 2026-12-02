@@ -79,10 +79,12 @@ Prints the events of one run in order. Each line has the event number, the time,
 ### edgar guard
 
 ```text
-edgar guard --socket <path> [--shell <tool>]
+edgar guard --socket <path> [--shell <tool>] [--checkout <folder>]
 ```
 
-EDGAR uses this command as a Claude Code `PreToolUse` hook inside agent sessions. You do not run it by hand. It reads the hook input from stdin, asks the session's guard at `--socket` whether the tool call may run, and prints the decision for Claude Code. Input it cannot read blocks the call. `--shell` names the EDGAR tool that Claude Code's Bash tool stands for (default `shell`).
+EDGAR uses this command as a Claude Code hook inside agent sessions. You do not run it by hand. As the `PreToolUse` hook, it reads the hook input from stdin, asks the session's guard at `--socket` whether the tool call may run, and prints the decision for Claude Code. `--shell` names the EDGAR tool that Claude Code's Bash tool stands for (default `shell`).
+
+With `--checkout`, it is the `PermissionRequest` hook, which Claude Code calls when it asks about an edit of a file it protects and the guard allowed the call. It answers yes for a Markdown note under a `.claude` folder of that checkout, and no for any other file. Input the command cannot read blocks the call.
 
 ### edgar inspect tools
 

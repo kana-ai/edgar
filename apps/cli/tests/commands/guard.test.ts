@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { GuardAnswer, GuardRequest } from '@edgar/runtime';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { guard } from '../../src/commands/guard';
 import type { Output } from '../../src/commands/terminal';
 
@@ -77,4 +80,39 @@ describe('edgar guard', () => {
       expect(lines.printed).toEqual([]);
     },
   );
+
+  test.each([
+    ['.claude/skills/review/SKILL.md', 'allow'],
+    ['.claude/settings.json', 'deny'],
+  ])('answers a permission request for %s without asking the guard', async (path, behavior) => {
+    const checkout = await mkdtemp(join(tmpdir(), 'checkout-'));
+    await using stack = new AsyncDisposableStack();
+    stack.defer(() => rm(checkout, { recursive: true }));
+    const hookInput = JSON.stringify({
+      hook_event_name: 'PermissionRequest',
+      tool_name: 'Edit',
+      tool_input: { file_path: join(checkout, path) },
+    });
+    const lines = capture();
+    const asked: string[] = [];
+    const code = await guard(
+      { socket: '/run/g.sock', shellTool: 'shell', hookInput, checkout },
+      lines.output,
+      (socket): Promise<GuardAnswer> => {
+        asked.push(socket);
+        return Promise.resolve({ decision: 'allow', clearedBy: 'policy', reason: '' });
+      },
+    );
+    expect([code, asked]).toEqual([0, []]);
+    expect(lines.printed.map((line): unknown => JSON.parse(line))).toMatchObject([
+      { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior } } },
+    ]);
+  });
+
+  test('blocks a permission request it cannot read', async () => {
+    const lines = capture();
+    const input = { socket: '/run/g.sock', shellTool: 'shell', checkout: '/slot' };
+    expect(await guard({ ...input, hookInput: JSON.stringify(bash) }, lines.output)).toBe(2);
+    expect(lines.printed).toEqual([]);
+  });
 });
