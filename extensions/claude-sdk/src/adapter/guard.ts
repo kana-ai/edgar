@@ -1,5 +1,6 @@
 import type { CanUseTool, HookCallback } from '@anthropic-ai/claude-agent-sdk';
-import { askGuard, guardToolOf, type GuardAnswer } from '@edgar/runtime';
+import { guardToolOf } from '@edgar/extension-claude-code';
+import { askGuard, type GuardAnswer } from '@edgar/runtime';
 
 /** Where the SDK's callbacks send each tool call. */
 export interface GuardTarget {

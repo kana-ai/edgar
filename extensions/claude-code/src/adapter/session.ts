@@ -3,7 +3,6 @@ import { anthropic } from '@edgar/extension-anthropic';
 import {
   binaryMissing,
   checkVersion,
-  claudeToolsFor,
   defineRuntime,
   guardReachable,
   guardUnreachable,
@@ -16,6 +15,7 @@ import {
   type SessionSpec,
   type TurnInput,
 } from '@edgar/runtime';
+import { claudeToolsFor } from '../admission/tools';
 import { readClaudeLine } from './events';
 import { claudeCodeFailure, minimumVersion } from './mapping';
 
