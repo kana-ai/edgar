@@ -65,6 +65,8 @@ describe('markedIncident', () => {
     expect(markedIncident(`Seen again.\n\n${incidentMarker('0123456789abcdef')}`)).toBe(
       '0123456789abcdef',
     );
+    const quoted = `${incidentMarker('f'.repeat(16))}\n\n${incidentMarker('0123456789abcdef')}`;
+    expect(markedIncident(quoted)).toBe('0123456789abcdef');
     expect(markedIncident('<!-- edgar:incident=not-hex -->')).toBeUndefined();
     expect(markedIncident('No marker.')).toBeUndefined();
   });

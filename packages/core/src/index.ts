@@ -114,7 +114,7 @@ export {
   type ChatAsk,
   type ChatOption,
 } from './sources/chat';
-export { fence, untrusted, type Fenced, type UntrustedText } from './sources/fence';
+export { codeBlock, fence, untrusted, type Fenced, type UntrustedText } from './sources/fence';
 export {
   bareName,
   defaultLabel,

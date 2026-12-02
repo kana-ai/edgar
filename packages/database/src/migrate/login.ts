@@ -9,6 +9,9 @@ const applicationRole = 'edgar_application';
 
 const applicationVariable = 'EDGAR_APPLICATION_DATABASE_URL';
 
+/** The advisory lock one change of the application role holds at a time. */
+const loginLock = sql`hashtext('edgar.database.login')`;
+
 const safePassword = /^[A-Za-z0-9_-]{16,}$/;
 
 /**
@@ -30,7 +33,7 @@ function applicationPassword(applicationUrl: Secret): Result<string, Problem> {
 }
 
 /**
- * Gives edgar_application a login with the password of the application URL, sending only its SCRAM verifier, so a failed statement in the server log never shows the password; running it again sets the same password with a new salt.
+ * Gives edgar_application a login with the password of the application URL, sending only its SCRAM verifier, so a failed statement in the server log never shows the password; running it again sets the same password with a new salt. Processes that start together take turns, since Postgres fails two changes of one role at once.
  * @param owner A connection signed in as the schema owner.
  * @param applicationUrl The application database URL.
  * @returns Nothing, or why the URL is refused or the database failed.
@@ -50,10 +53,17 @@ export async function provisionApplicationLogin(
     return err(problem(errors, 'error_database_application_is_owner'));
   }
   const verifier = await scramVerifier(password.value, crypto.getRandomValues(new Uint8Array(16)));
+  const alter = sql`ALTER ROLE ${sql.id(applicationRole)} LOGIN PASSWORD ${sql.lit(verifier)}`;
   const altered = await fromPromise(
     () =>
-      sql`ALTER ROLE ${sql.id(applicationRole)} LOGIN PASSWORD ${sql.lit(verifier)}`.execute(owner),
+      owner.connection().execute(async (session) => {
+        await sql`SELECT pg_advisory_lock(${loginLock})`.execute(session);
+        const done = await fromPromise(() => alter.execute(session), classify('statement'));
+        await sql`SELECT pg_advisory_unlock(${loginLock})`.execute(session);
+        return done;
+      }),
     classify('statement'),
   );
-  return altered.ok ? ok(undefined) : altered;
+  if (!altered.ok) return altered;
+  return altered.value.ok ? ok(undefined) : altered.value;
 }

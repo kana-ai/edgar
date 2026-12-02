@@ -17,7 +17,7 @@ A run that a feed of this mount started never counts, nor its retries, nor the r
 
 ## Before you start
 
-You need a project that holds EDGAR's own repository, so its incidents have code to fix. The extension needs no account and no token.
+You need a project that holds EDGAR's own repository, so its incidents have code to fix, unless you [only open tickets](#only-open-tickets). The extension needs no account and no token.
 
 ## Set it up
 
@@ -54,6 +54,20 @@ trust = "team"
 ```
 
 The feeder is machine-written, so `trust = "team"` is accepted. A person still merges every pull request. See [Configuration](../reference/configuration.md#feeders).
+
+### Only open tickets
+
+To have EDGAR open a ticket for each of its own bugs and leave it to a person, set no feeder. Add an `[[investigate]]` entry with `agent = false` to any project whose first repository is private:
+
+```toml
+[[investigate]]
+source = "edgar-self"
+tracker = "linear"
+every_minutes = 360
+agent = false
+```
+
+Each kind of bug gets one card with the `incident` label, assigned to nobody. A bug seen again while its card is open becomes a comment on it. No run works on the card and no agent reads it. See [`[[investigate]]`](../reference/configuration.md#investigate).
 
 ## Options
 

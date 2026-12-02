@@ -196,7 +196,7 @@ export interface CardPorts {
   ) => Promise<Result<ReviewLevel, CallFailure>>;
 }
 
-/** Every outside effect of window.investigate; edgard provides them, tests fake them. The investigator only reads: the logs are read here on the host, and filing is queued in a step's own transaction. */
+/** Every outside effect of window.investigate and window.file; edgard provides them, tests fake them. The investigator only reads: the logs are read here on the host, and filing is queued in a step's own transaction. */
 export interface WindowPorts {
   /** Reads the input an earlier step of this run was stored with. */
   readonly stored: CardPorts['stored'];

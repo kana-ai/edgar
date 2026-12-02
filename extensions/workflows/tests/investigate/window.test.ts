@@ -5,13 +5,14 @@ import {
   ok,
   untrusted,
   type CallFailure,
+  type LogEntry,
   type LogSource,
   type Result,
 } from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
 import type { OpenIncident, WindowFinding } from '../../src/investigate/evidence';
 import type { WindowPorts } from '../../src/shared/ports';
-import { windowAgents, windowInvestigate } from '../../src/investigate/window';
+import { windowAgents, windowFile, windowInvestigate } from '../../src/investigate/window';
 import { drive, world, type World } from '../shared/world';
 
 const input = {
@@ -21,19 +22,20 @@ const input = {
   until: '2026-11-28T05:30:00.000Z',
 };
 
+/** The one line the source holds. */
+const line: LogEntry = {
+  source: 'docker',
+  service: 'api',
+  timestamp: '2026-11-28T05:01:00.000Z',
+  severity: 'error',
+  text: untrusted('timeout talking to db after 30s'),
+  labels: {},
+};
+
 const source: LogSource = {
   read: async () =>
     ok({
-      entries: [
-        {
-          source: 'docker',
-          service: 'api',
-          timestamp: '2026-11-28T05:01:00.000Z',
-          severity: 'error',
-          text: untrusted('timeout talking to db after 30s'),
-          labels: {},
-        },
-      ],
+      entries: [line],
       cursor: null,
       gaps: [],
       bytes: 100,
@@ -58,6 +60,7 @@ function flow(
   state: World,
   open: readonly OpenIncident[] = [],
   filing: Result<undefined, CallFailure> = ok(undefined),
+  build = windowInvestigate,
 ): { workflow: Workflow; seen: Seen } {
   const seen: Seen = { filed: [], asked: [] };
   const ports: WindowPorts = {
@@ -72,7 +75,7 @@ function flow(
       return filing;
     },
   };
-  const built = windowInvestigate(ports);
+  const built = build(ports);
   if (!built.ok) throw new Error(built.error.message);
   return { workflow: built.value, seen };
 }
@@ -172,5 +175,41 @@ describe('windowInvestigate', () => {
 
   test('names the investigator', () => {
     expect(windowAgents).toEqual({ investigate: 'investigator' });
+  });
+});
+
+describe('windowFile', () => {
+  test('files each kind of error with no agent, which no session opens for', async () => {
+    const state = world();
+    const { workflow, seen } = flow(state, [], ok(undefined), windowFile);
+    const driven = await drive(workflow, state, input);
+    expect(driven).toEqual({
+      reached: ['evidence', 'filed'],
+      failure: undefined,
+      waiting: undefined,
+    });
+    expect(state.prompts).toEqual([]);
+    expect(seen.filed).toMatchObject([
+      {
+        tracker: 'linear',
+        finding: {
+          status: 'new',
+          incident: null,
+          title: 'api: timeout talking to db after 30s',
+          severity: 'error',
+          seen: 1,
+        },
+      },
+    ]);
+  });
+
+  test('files a kind whose incident is open as that incident seen again', async () => {
+    const open = [{ fingerprint: fingerprint(line), title: 'Timeouts', target: 'card-7' }];
+    const state = world();
+    const { workflow, seen } = flow(state, open, ok(undefined), windowFile);
+    await drive(workflow, state, input);
+    expect(seen.filed.map((entry) => [entry.finding.status, entry.finding.incident])).toEqual([
+      ['seen_again', 'card-7'],
+    ]);
   });
 });
