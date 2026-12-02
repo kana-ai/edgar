@@ -4,8 +4,8 @@ import { z } from 'zod';
 import type { GithubReader } from '../../src/client/github';
 import type { Answer } from '../../src/client/rest';
 import type { Session } from '../../src/client/token';
+import { entityLimit } from '../../src/feeder/items';
 import {
-  entityLimit,
   overlapMilliseconds,
   pageSize,
   vantaFeeder,
@@ -87,11 +87,19 @@ function isFailure(value: unknown): value is ProviderError {
   return typeof value === 'object' && value !== null && 'provider' in value;
 }
 
+/** The path of Vanta's list of vulnerabilities, and that of its assets. */
+const vulnerabilities = '/v1/vulnerabilities';
+const assets = '/v1/vulnerable-assets';
+
+/** A Vanta account with no vulnerabilities. */
+const nowhere = { [vulnerabilities]: page([]), [assets]: page([]) };
+
 /**
  * Polls once with the given answers.
  * @param answers The bodies or failures, in order.
  * @param position The saved position.
  * @param mount The mount's routing and internal repositories, if any.
+ * @param places What the lists of vulnerabilities and assets answer, by path; empty pages when left out.
  * @returns The result and the paths and queries sent.
  */
 async function poll(
@@ -101,6 +109,7 @@ async function poll(
     VantaFeedContext,
     'placement' | 'internalRepositories' | 'internalPulls' | 'github' | 'upstream' | 'log'
   > = {},
+  places: Readonly<Record<string, unknown>> = nowhere,
 ) {
   const queries: string[] = [];
   const posts: { path: string; body: unknown }[] = [];
@@ -108,7 +117,7 @@ async function poll(
   const reader: Session = {
     get: async (_call, path, query) => {
       queries.push(`${path}?${query.toString()}`);
-      const next = queue.shift();
+      const next = path in places ? places[path] : queue.shift();
       if (isFailure(next)) return err(next);
       const answer: Answer = { json: next, headers: new Headers(), bytes: 0 };
       return ok(answer);
@@ -198,7 +207,7 @@ describe('vantaFeeder', () => {
       cursor: null,
     });
     expect(queries[1]).toBe(
-      '/v1/tests/aws-account-access-removed-on-termination/entities?entityStatus=FAILING&pageSize=20',
+      '/v1/tests/aws-account-access-removed-on-termination/entities?entityStatus=FAILING&pageSize=100',
     );
     if (!result.ok) throw new Error(result.error.code);
     const body = result.value.items[0]?.body ?? '';
@@ -306,7 +315,7 @@ describe('vantaFeeder', () => {
     );
     const answers = [page(failing), ...Array.from({ length: entityLimit }, () => entities)];
     const { result, queries } = await poll(answers, { since, started: null, cursor: null });
-    expect(queries).toHaveLength(entityLimit + 1);
+    expect(queries.filter((query) => query.includes('/entities?'))).toHaveLength(entityLimit);
     if (!result.ok) throw new Error(result.error.code);
     expect(result.value.items).toHaveLength(entityLimit + 2);
     expect(result.value.items.at(-1)?.body).toContain('Not read in this poll');

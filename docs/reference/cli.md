@@ -735,7 +735,7 @@ edgar run card <project> <card> [--mount <mount>]
 
 Role: admin.
 
-Starts a run for one card now, without waiting for the next poll. `<card>` is the card's id, key (such as `ENG-412` or `acme/web#12`) or link. The project's feeder for that mount reads the card and starts its run as a poll would, so a later poll starts no second run, and a card that has a run already answers with that run's id. `--mount` is needed when the project has feeders on several mounts. The answer waits a few seconds for a worker; when none has read the card yet, it names the request, and the run starts on the worker's next pass. A missing, closed or paused card is refused with its code. The linear and github feeders can read one card; others cannot yet. API: `POST /v1/projects/<project>/cards/<card>/runs`.
+Starts a run for one card now, without waiting for the next poll. `<card>` is the card's id, key (such as `ENG-412` or `acme/web#12`) or link. The project's feeder for that mount reads the card and starts its run as a poll would, so a later poll starts no second run, and a card that has a run already answers with that run's id. `--mount` is needed when the project has feeders on several mounts. The answer waits a few seconds for a worker; when none has read the card yet, it names the request, and the run starts on the worker's next pass. A missing, closed or paused card is refused with its code. The linear, github and vanta feeders can read one card; others cannot yet. A vanta card is a failing test's id or link, with `:<project>` after it when the test fails in several projects. API: `POST /v1/projects/<project>/cards/<card>/runs`.
 
 ### credentials
 
