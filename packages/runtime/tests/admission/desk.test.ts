@@ -18,6 +18,7 @@ function deskOf(tool: MountedTool, changed: Partial<DeskLimits> = {}) {
   const desk = openDesk({
     tools: [tool],
     redact: redactor([secret]),
+    admits: () => true,
     record: (call) => {
       calls.push(call);
     },
@@ -29,9 +30,20 @@ function deskOf(tool: MountedTool, changed: Partial<DeskLimits> = {}) {
 const signal = new AbortController().signal;
 
 describe('the desk', () => {
+  test('lists each tool it holds with the schema of its input', () => {
+    const { desk } = deskOf(toolOf(async () => ok('never')));
+    expect(desk.tools).toMatchObject([
+      {
+        name: 'vendor__look',
+        description: 'Looks one thing up.',
+        inputSchema: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] },
+      },
+    ]);
+  });
+
   test('runs a tool it holds and fences its answer', async () => {
     const { desk, calls } = deskOf(toolOf(async (q) => ok({ found: q })));
-    const answer = await desk('vendor__look', { q: 'alpha' }, signal);
+    const answer = await desk.run('vendor__look', { q: 'alpha' }, signal);
     expect(answer.ok).toBe(true);
     expect(answer.text).toMatch(/^<<<data-[0-9a-f]{32}\nData from vendor__look\./);
     expect(answer.text).toContain('{"found":"alpha"}');
@@ -41,7 +53,7 @@ describe('the desk', () => {
 
   test('refuses a tool it does not hold', async () => {
     const { desk, calls } = deskOf(toolOf(async () => ok('never')));
-    expect(await desk('vendor__write', {}, signal)).toMatchObject({ ok: false });
+    expect(await desk.run('vendor__write', {}, signal)).toMatchObject({ ok: false });
     expect(calls).toMatchObject([{ tool: 'vendor__write', outcome: 'refused' }]);
   });
 
@@ -53,7 +65,9 @@ describe('the desk', () => {
         return ok('ran');
       }),
     );
-    expect(await desk('vendor__look', { q: 'a', extra: 1 }, signal)).toMatchObject({ ok: false });
+    expect(await desk.run('vendor__look', { q: 'a', extra: 1 }, signal)).toMatchObject({
+      ok: false,
+    });
     expect(ran).toBe(false);
   });
 
@@ -69,7 +83,7 @@ describe('the desk', () => {
         return ok('ran');
       }),
     );
-    const answer = await desk('vendor__look', input, signal);
+    const answer = await desk.run('vendor__look', input, signal);
     expect(answer.ok).toBe(false);
     expect(answer.text).not.toContain(secret);
     expect(ran).toBe(false);
@@ -81,7 +95,7 @@ describe('the desk', () => {
       toolOf(async () => ok(`${secret} ${'x'.repeat(5_000)}`)),
       { bytes: 1_000 },
     );
-    const { text } = await desk('vendor__look', { q: 'a' }, signal);
+    const { text } = await desk.run('vendor__look', { q: 'a' }, signal);
     expect(text).not.toContain(secret);
     expect(text).toContain('[redacted]');
     expect(text).toContain('[clipped');
@@ -93,7 +107,7 @@ describe('the desk', () => {
       err(problem(errors, 'error_runtime_overloaded', { runtime: secret })),
     );
     const { desk, calls } = deskOf(failing);
-    const answer = await desk('vendor__look', { q: 'a' }, signal);
+    const answer = await desk.run('vendor__look', { q: 'a' }, signal);
     expect(answer.ok).toBe(false);
     expect(answer.text).toStartWith('<<<data-');
     expect(answer.text).toContain('[redacted]');
@@ -108,8 +122,8 @@ describe('the desk', () => {
         return ok('fine');
       }),
     );
-    expect(await desk('vendor__look', { q: 'bug' }, signal)).toMatchObject({ ok: false });
-    expect(await desk('vendor__look', { q: 'a' }, signal)).toMatchObject({ ok: true });
+    expect(await desk.run('vendor__look', { q: 'bug' }, signal)).toMatchObject({ ok: false });
+    expect(await desk.run('vendor__look', { q: 'a' }, signal)).toMatchObject({ ok: true });
     expect(calls).toMatchObject([
       { outcome: 'crashed', reason: 'broken' },
       { outcome: 'answered' },
@@ -118,7 +132,7 @@ describe('the desk', () => {
 
   test('answers an error for a value that is not JSON', async () => {
     const { desk, calls } = deskOf(toolOf(async () => ok(1n)));
-    expect(await desk('vendor__look', { q: 'a' }, signal)).toMatchObject({ ok: false });
+    expect(await desk.run('vendor__look', { q: 'a' }, signal)).toMatchObject({ ok: false });
     expect(calls).toMatchObject([{ outcome: 'crashed' }]);
   });
 
@@ -131,7 +145,7 @@ describe('the desk', () => {
       }),
       { milliseconds: 20 },
     );
-    expect(await desk('vendor__look', { q: 'a' }, signal)).toMatchObject({ ok: false });
+    expect(await desk.run('vendor__look', { q: 'a' }, signal)).toMatchObject({ ok: false });
     expect(seen?.aborted).toBe(true);
     expect(calls).toMatchObject([{ outcome: 'timed_out' }]);
   });
@@ -142,7 +156,7 @@ describe('the desk', () => {
       { calls: 2 },
     );
     const answers = await Promise.all(
-      ['a', 'b', 'c'].map(async (q) => desk('vendor__look', { q }, signal)),
+      ['a', 'b', 'c'].map(async (q) => desk.run('vendor__look', { q }, signal)),
     );
     expect(answers.map((answer) => answer.ok)).toEqual([true, true, false]);
     expect(calls.map((call) => call.outcome).toSorted()).toEqual([

@@ -8,7 +8,7 @@ import {
   vendorExcerpt,
 } from '@edgar/runtime';
 import { z } from 'zod';
-import { claudeReadOnly, guardToolOf } from '../admission/tools';
+import { guardToolOf, readsOnly } from '../admission/tools';
 import { claudeCodeFailure } from './mapping';
 
 const block = z.union([
@@ -62,7 +62,7 @@ function blockEvents(value: unknown, shellTool: string): readonly RuntimeEvent[]
         callId: data.id,
         tool: guardToolOf(data.name, shellTool),
         inputSha256: inputSha256(data.input),
-        idempotent: claudeReadOnly.has(data.name),
+        idempotent: readsOnly(data.name),
         ...(summary === undefined ? {} : { summary }),
       },
     ];

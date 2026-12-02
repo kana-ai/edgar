@@ -12,6 +12,7 @@ import {
   redactor,
   watchTurn,
   type PermissionPolicy,
+  type Redact,
   modelOf,
   type Runtime,
   type SessionHandle,
@@ -21,6 +22,7 @@ import {
 } from '@edgar/runtime';
 import { join } from 'node:path';
 import { errors } from '../error';
+import { deskOf } from './desk';
 import { startWithFallback } from './fallback';
 import { withGuidance, withSection } from './guidance';
 import { askerOf, journalDenials, openGuard, policyOf } from './guard';
@@ -74,26 +76,30 @@ interface OpenGuard {
  * @param dependencies The session root, the guard starter, the reviewer and the logger.
  * @param prepared The request, the slot and the project's checks.
  * @param policy The session's permission policy.
+ * @param tokens The session's proxy tokens, added to as its runtime starts; each is also the key its desk admits.
  * @returns The open guard, or `error_session_guard_unavailable`.
  */
 async function guardFor(
   dependencies: PortDependencies,
   prepared: Prepared,
   policy: PermissionPolicy,
+  tokens: readonly string[],
 ): Promise<Result<OpenGuard, ProviderError>> {
-  const { logger } = dependencies;
+  const { logger, proxy, secrets, tools: offered } = dependencies;
   const sessionId = prepared.request.sessionId;
   const reviewer = dependencies.reviewer?.(prepared.request);
   const ask = askerOf(reviewer?.ask, logger, sessionId);
   const name = `${sessionId}.${crypto.randomUUID().slice(0, 8)}.sock`;
   const socket = join(dependencies.guardRoot, name);
   const denials: ToolDecided[] = [];
+  const redact: Redact = (value) => redactor([...secrets, ...proxy.secrets(), ...tokens])(value);
   const guard = openGuard(dependencies.listen, {
     socket,
     policy,
     ask,
     logger,
     sessionId,
+    desk: deskOf({ offered, held: prepared.tools, tokens, redact, logger, sessionId }),
     checks: { folder: prepared.slot, commands: prepared.checks },
     journal: (event) => {
       denials.push(event);
@@ -209,11 +215,12 @@ export async function startSession(
   const { request, definition, runtime } = prepared;
   const { proxy } = dependencies;
   const policy = policyOf(prepared.tools, { root: prepared.slot, globs: prepared.protected });
-  const guard = await guardFor(dependencies, prepared, policy);
+  const tokens: string[] = [];
+  const guard = await guardFor(dependencies, prepared, policy, tokens);
   if (!guard.ok) return guard;
   const { socket, stop: stopGuard, denials } = guard.value;
   const spec = specOf(dependencies, prepared, { socket, policy });
-  const launches: Launches = { request, runtime, spec, tokens: [] };
+  const launches: Launches = { request, runtime, spec, tokens };
   const started = await startWithFallback({
     ...modelsOf(proxy.providers, request, definition),
     launch: (model) => launch(proxy, launches, model, signal),
@@ -224,7 +231,7 @@ export async function startSession(
   }
   const close = async (): Promise<void> => {
     await stopGuard();
-    for (const token of launches.tokens) proxy.revoke(token);
+    for (const token of tokens) proxy.revoke(token);
   };
   const { handle, answered } = started.value;
   const guided = withGuidance(
@@ -240,7 +247,7 @@ export async function startSession(
     definitionSha256: definition.definitionSha256,
     handle: closing(guided, close, state.live, denials, watchOf(dependencies, prepared)),
     runFolder: join(dependencies.runsRoot, request.runId),
-    redact: (value) => redactor([...proxy.secrets(), ...launches.tokens])(value),
+    redact: (value) => redactor([...proxy.secrets(), ...tokens])(value),
     answered,
   });
 }

@@ -279,7 +279,7 @@ const ModesSection = z.record(
       /^[a-z][a-z0-9_]{0,39}$/,
       'use a built-in mode name: interactive, feeder_team, feeder_outside, reviewer, bouncer or investigate',
     ),
-  z.array(z.string().min(1).max(40), 'list the tools of a mode, such as ["fs.read"]').max(16),
+  z.array(z.string().min(1).max(113), 'list the tools of a mode, such as ["fs.read"]').max(64),
 );
 
 /** The root `edgar.toml` of a workspace. Unknown keys are refused; `[workflows."<name>"]` sets a workflow's knobs for every project, and `[modes]` the tools each run mode allows. */

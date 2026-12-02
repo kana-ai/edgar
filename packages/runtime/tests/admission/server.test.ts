@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { ok, type MountedTool, type Problem, type Result } from '@edgar/core';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { callTool } from '../../src/admission/client';
+import { callTool, listTools } from '../../src/admission/client';
 import { deskLimits, openDesk, type DeskCall } from '../../src/admission/desk';
 import type { GuardOptions } from '../../src/admission/guard';
 import { ToolAnswer } from '../../src/admission/protocol';
@@ -45,6 +45,7 @@ function served(
           desk: openDesk({
             tools: [tool],
             redact: redactor([]),
+            admits: (key) => key === 'the-key',
             record,
             limits: { ...deskLimits, bytes },
           }),
@@ -56,7 +57,7 @@ function served(
   return { socket: options.socket, guard: started.value, calls, decided };
 }
 
-const request = { callId: 'c1', tool: 'vendor__look', input: { q: 'alpha' } };
+const request = { key: 'the-key', callId: 'c1', tool: 'vendor__look', input: { q: 'alpha' } };
 
 describe('a tool call on the guard socket', () => {
   test('answers what the desk answers', async () => {
@@ -155,4 +156,50 @@ describe('a tool call on the guard socket', () => {
       expect(calls).toEqual([]);
     },
   );
+});
+
+describe('the tool list', () => {
+  test('names the tools the session holds', async () => {
+    const { socket } = served(toolOf(async () => ok('never')));
+    const listed = await listTools(socket, 'the-key', 1_000);
+    expect(listed.ok && listed.value.map((tool) => tool.name)).toEqual(['vendor__look']);
+  });
+
+  test('is empty for a session that holds none', async () => {
+    const { socket } = served(undefined);
+    expect(await listTools(socket, 'the-key', 1_000)).toEqual({ ok: true, value: [] });
+  });
+
+  test('says why none came', async () => {
+    const { socket, guard } = served(undefined);
+    await guard[Symbol.asyncDispose]();
+    expect(await listTools(socket, 'the-key', 1_000)).toMatchObject({ ok: false });
+  });
+
+  test('is empty for a caller without the key of the session', async () => {
+    const { socket } = served(toolOf(async () => ok('never')));
+    expect(await listTools(socket, 'another-key', 1_000)).toEqual({ ok: true, value: [] });
+  });
+});
+
+test('a tool call under the longest name a mounted tool may have is answered', async () => {
+  const tool = `${'m'.repeat(63)}__${'t'.repeat(48)}`;
+  const { socket } = served({ ...toolOf(async () => ok('found')), name: tool }, { allowed: tool });
+  expect(await callTool(socket, { ...request, tool }, 1_000)).toMatchObject({ ok: true });
+});
+
+describe('a caller without the key of the session', () => {
+  test('has no call judged, counted or run', async () => {
+    let ran = false;
+    const { socket, calls, decided } = served(
+      toolOf(async () => {
+        ran = true;
+        return ok('found');
+      }),
+    );
+    expect(await callTool(socket, { ...request, key: 'another-key' }, 1_000)).toMatchObject({
+      ok: false,
+    });
+    expect({ ran, calls, decided }).toEqual({ ran: false, calls: [], decided: [] });
+  });
 });

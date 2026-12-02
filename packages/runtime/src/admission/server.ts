@@ -1,15 +1,18 @@
 import { describeThrown, fromThrowing, type Result } from '@edgar/core';
 import type { Socket, SocketHandler } from 'bun';
+import type { Desk } from './desk';
 import { judge, type GuardOptions } from './guard';
 import {
   GuardRequest,
   ToolCallRequest,
+  ToolListRequest,
   decodeLine,
   denied,
   encodeLine,
   requestLimit,
   type GuardAnswer,
   type ToolAnswer,
+  type HostCall,
 } from './protocol';
 
 /** A listening guard; disposing it stops listening. */
@@ -44,7 +47,17 @@ async function answerLine(options: GuardOptions, decided: Decided, line: string)
 }
 
 /**
- * Runs a call for a session, once its policy allows the call; the session's own hook is never trusted to have asked.
+ * Finds the desk a caller may use: the session's, for a caller with the session's key, since a socket's path is no secret.
+ * @param options The guard's options.
+ * @param key The caller's key.
+ * @returns The desk, or undefined for a caller without the key or a session that holds no tool.
+ */
+function deskFor(options: GuardOptions, key: string): Desk | undefined {
+  return options.desk?.admits(key) === true ? options.desk : undefined;
+}
+
+/**
+ * Runs a call for a session, once its policy allows the call; the session's own hook is never trusted to have asked, and a caller without the session's key has nothing judged.
  * @param options The guard's options.
  * @param request The call.
  * @param signal Cancels the call.
@@ -52,13 +65,14 @@ async function answerLine(options: GuardOptions, decided: Decided, line: string)
  */
 async function runCall(
   options: GuardOptions,
-  { callId, tool, input }: GuardRequest,
+  { key, callId, tool, input }: HostCall,
   signal: AbortSignal,
 ): Promise<ToolAnswer> {
+  const desk = deskFor(options, key);
+  if (desk === undefined) return { ok: false, text: 'This session holds no such tool.' };
   const { decision, reason } = await judge(options, { callId, tool, input });
   if (decision === 'deny') return { ok: false, text: `denied: ${reason}` };
-  if (options.desk === undefined) return { ok: false, text: 'This session holds no such tool.' };
-  return options.desk(tool, input, signal);
+  return desk.run(tool, input, signal);
 }
 
 /** One open connection: what it sent so far, what it is still owed, and the abort of the call it waits for. */
@@ -82,7 +96,7 @@ function flush(socket: Socket<Connection>): void {
 }
 
 /**
- * Answers one line: a call to run, or else a call to judge.
+ * Answers one line: the session's tools, a call to run, or else a call to judge.
  * @param options The guard's options.
  * @param decided The decisions so far.
  * @param line The line.
@@ -95,6 +109,8 @@ async function replyTo(
   line: string,
   signal: AbortSignal,
 ): Promise<string> {
+  const list = decodeLine(ToolListRequest, line);
+  if (list.ok) return encodeLine({ tools: [...(deskFor(options, list.value.key)?.tools ?? [])] });
   const call = decodeLine(ToolCallRequest, line);
   return call.ok
     ? encodeLine(await runCall(options, call.value, signal))

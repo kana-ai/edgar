@@ -1,4 +1,4 @@
-import type { z } from 'zod';
+import { z } from 'zod';
 import { errors } from '../error';
 import { problem, type Problem } from '../result/problem';
 import { err, ok, type Result } from '../result/value';
@@ -107,11 +107,12 @@ export interface ExtensionRoute<Context = unknown> {
   ): Promise<Result<unknown, Problem>>;
 }
 
-/** A tool bound to its mount: namespaced, and parsing its input before it runs. */
+/** A tool bound to its mount: namespaced, with the JSON schema of its input, and parsing its input before it runs. */
 export interface MountedTool {
   readonly name: string;
   readonly description: string;
   readonly input: z.ZodObject;
+  readonly inputSchema: Readonly<Record<string, unknown>>;
   readonly run: (input: unknown, call: ToolCallContext) => Promise<Result<unknown, Problem>>;
 }
 
@@ -153,6 +154,7 @@ export function mountTool<Context>(
     name,
     description: tool.description,
     input: tool.input,
+    inputSchema: z.toJSONSchema(tool.input, { io: 'input', unrepresentable: 'any' }),
     run: async (input: unknown, call: ToolCallContext) => {
       const parsed = tool.input.safeParse(input);
       if (!parsed.success) {

@@ -252,6 +252,11 @@ export const errors = {
       'Agent #{agent} names the skills #{skills}, which the workspace does not hold, so its session does not start.',
     fix: 'Add skills/<name>/SKILL.md for each one, or drop them from the AGENT.md of #{agent}, then restart the worker.',
   },
+  error_session_tool_unmounted: {
+    kind: 'not_found',
+    description: 'In this workspace, #{where} names the tools #{tools}, which no mount offers.',
+    fix: 'Mount the extension that offers each one in edgar.config.ts, or drop the names.',
+  },
   error_session_guard_unavailable: {
     kind: 'unavailable',
     description: 'The guard socket #{socket} could not be opened: #{reason}',
