@@ -5,7 +5,7 @@ import { errors } from '../error';
 import type { CredentialKind } from '../proxy/credentials';
 import type { Vendor } from '../port/provider';
 import { seal, unseal } from './cipher';
-import { loginText, parseLogin, type ChatgptLogin } from './login';
+import type { Login, ProviderLogins } from '../port/provider';
 import type { Checked } from './probe';
 import type { Mark } from './rotation';
 
@@ -66,15 +66,18 @@ async function viewsOf(
 }
 
 /**
- * Reads the value a credential is sealed with: a ChatGPT login is read from its auth.json and kept with only the fields EDGAR uses, so an API key in the file is never stored; any other credential is kept as given.
+ * Reads the value a credential is sealed with: a subscription of a provider whose subscriptions are logins is read and kept as the provider stores it, with only the fields EDGAR uses, so an API key in the file is never stored; any other credential is kept as given.
  * @param credential The credential.
- * @returns The value to seal, or `error_credential_login_invalid`.
+ * @param read Reads a login of the credential's provider, when its subscriptions are logins.
+ * @returns The value to seal, or why the login cannot be read.
  */
-function sealedValue(credential: NewCredential): Result<string, Problem> {
-  if (credential.provider !== 'openai' || credential.kind !== 'subscription')
-    return ok(credential.value);
-  const login = parseLogin(credential.value);
-  return login.ok ? ok(loginText(login.value)) : login;
+function sealedValue(
+  credential: NewCredential,
+  read: ProviderLogins['read'] | undefined,
+): Result<string, Problem> {
+  if (credential.kind !== 'subscription' || read === undefined) return ok(credential.value);
+  const login = read(credential.value);
+  return login.ok ? ok(login.value.text) : login;
 }
 
 /**
@@ -99,14 +102,16 @@ function hintOf(credential: Pick<NewCredential, 'kind' | 'value'>): string | nul
  * @param database The typed database.
  * @param key The sealing key.
  * @param credential The credential and its check.
- * @returns Its view, `error_credential_login_invalid`, or the database failure.
+ * @param read Reads a login of the credential's provider, when its subscriptions are logins.
+ * @returns Its view, why its login cannot be read, or the database failure.
  */
 export async function storeCredential(
   database: Database,
   key: KeyObject,
   credential: NewCredential,
+  read?: ProviderLogins['read'],
 ): Promise<Result<CredentialView, Problem>> {
-  const value = sealedValue(credential);
+  const value = sealedValue(credential, read);
   if (!value.ok) return value;
   const limited = credential.checked.state === 'limited' ? credential.checked.until : null;
   return transaction(database, async (open) => {
@@ -253,36 +258,46 @@ export async function markCredential(
   });
 }
 
+/** How a stored login is read and renewed: the provider's reader, and its renewal bound to the upstream, which makes no database call. */
+export interface LoginRenewal {
+  readonly read: ProviderLogins['read'];
+  readonly renew: (login: Login) => Promise<Result<Login, Problem>>;
+}
+
 /**
- * Opens a sealed ChatGPT login.
+ * Opens a sealed login.
  * @param key The sealing key.
  * @param id The credential.
  * @param row Its sealed value, if it is stored and not retired.
- * @returns The login, `error_credential_not_found`, `error_credential_unreadable` or `error_credential_login_invalid`.
+ * @param readLogin Reads the provider's login.
+ * @returns The login, `error_credential_not_found`, `error_credential_unreadable` or why the login cannot be read.
  */
 function openLogin(
   key: KeyObject,
   id: string,
   row: { readonly sealed: Uint8Array } | undefined,
-): Result<ChatgptLogin, Problem> {
+  readLogin: ProviderLogins['read'],
+): Result<Login, Problem> {
   if (row === undefined)
     return err(problem(errors, 'error_credential_not_found', { credential: id }));
   const value = unseal(key, row.sealed, id);
-  return value.ok ? parseLogin(value.value) : value;
+  return value.ok ? readLogin(value.value) : value;
 }
 
 /**
- * Reads a stored ChatGPT login that is not retired.
+ * Reads a stored login that is not retired.
  * @param database The typed database.
  * @param key The sealing key.
  * @param id The credential.
+ * @param readLogin Reads the provider's login.
  * @returns The login, or why it cannot be read.
  */
-async function readLogin(
+async function storedLogin(
   database: Database,
   key: KeyObject,
   id: string,
-): Promise<Result<ChatgptLogin, Problem>> {
+  readLogin: ProviderLogins['read'],
+): Promise<Result<Login, Problem>> {
   const row = await read(database, (reader) =>
     reader
       .selectFrom('credentials')
@@ -291,30 +306,30 @@ async function readLogin(
       .where('state', '<>', 'retired')
       .executeTakeFirst(),
   );
-  return row.ok ? openLogin(key, id, row.value) : row;
+  return row.ok ? openLogin(key, id, row.value, readLogin) : row;
 }
 
 /**
- * Renews a stored ChatGPT login and saves the rotated tokens in the same transaction that marks it active. A login that another request renewed since the caller read it is used as stored; a renewal refused because another worker renewed it meanwhile gives that worker's login; when two renew at once, the one saved first wins.
+ * Renews a stored login and saves it in the same transaction that marks it active. A login that another request renewed since the caller read it is used as stored; a renewal refused because another worker renewed it meanwhile gives that worker's login; when two renew at once, the one saved first wins.
  * @param database The typed database.
  * @param key The sealing key.
  * @param stored The credential and its login as the caller read it.
- * @param renew Renews a login at the provider; it makes no database call.
+ * @param renewal Reads the provider's login and renews it.
  * @returns The login to use, or why it could not be renewed.
  */
 export async function renewStoredLogin(
   database: Database,
   key: KeyObject,
-  stored: { readonly id: string; readonly login: ChatgptLogin },
-  renew: (login: ChatgptLogin) => Promise<Result<ChatgptLogin, Problem>>,
-): Promise<Result<ChatgptLogin, Problem>> {
+  stored: { readonly id: string; readonly login: Login },
+  renewal: LoginRenewal,
+): Promise<Result<Login, Problem>> {
   const { id } = stored;
-  const before = await readLogin(database, key, id);
+  const before = await storedLogin(database, key, id, renewal.read);
   if (!before.ok || before.value.accessToken !== stored.login.accessToken) return before;
-  const renewed = await renew(before.value);
+  const renewed = await renewal.renew(before.value);
   if (!renewed.ok) {
-    const after = await readLogin(database, key, id);
-    return after.ok && after.value.refreshToken !== before.value.refreshToken ? after : renewed;
+    const after = await storedLogin(database, key, id, renewal.read);
+    return after.ok && after.value.renewal !== before.value.renewal ? after : renewed;
   }
   return transaction(database, async (open) => {
     const row = await open
@@ -324,12 +339,12 @@ export async function renewStoredLogin(
       .where('state', '<>', 'retired')
       .forUpdate()
       .executeTakeFirst();
-    const latest = openLogin(key, id, row);
-    if (!latest.ok || latest.value.refreshToken !== before.value.refreshToken) return latest;
+    const latest = openLogin(key, id, row, renewal.read);
+    if (!latest.ok || latest.value.renewal !== before.value.renewal) return latest;
     await open
       .updateTable('credentials')
       .set({
-        sealed: seal(key, loginText(renewed.value)),
+        sealed: seal(key, renewed.value.text),
         state: 'active',
         limited_until: null,
         updated_at: new Date(),

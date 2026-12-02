@@ -8,8 +8,6 @@ import {
   listCredentials,
   markCredential,
   ownCredential,
-  parseLogin,
-  renewLogin,
   renewStoredLogin,
   retireCredential,
   errors as runtimeErrors,
@@ -30,7 +28,7 @@ export interface CredentialsDependencies {
   readonly database: Database;
   readonly secretKey: string | undefined;
   readonly upstream: (url: string, init: RequestInit) => Promise<Response>;
-  readonly providers: readonly Pick<ModelProvider, 'id' | 'probe' | 'limits'>[];
+  readonly providers: readonly Pick<ModelProvider, 'id' | 'probe' | 'limits' | 'logins'>[];
 }
 
 /**
@@ -98,7 +96,7 @@ export function createCredentialsList(
 }
 
 /**
- * Builds the handler that stores one of the caller's credentials after one tiny model call proves it works, or, for a ChatGPT login, after its auth.json is read; the value is never returned.
+ * Builds the handler that stores one of the caller's credentials after one tiny model call proves it works, or, for a provider whose subscriptions are logins, after the login is read; the value is never returned.
  * @param dependencies The database, the sealing key and the upstream.
  * @returns The handler.
  */
@@ -113,14 +111,14 @@ export function createCredentialsAdd(
     const { provider, kind, value } = input;
     const checked = await checkWith(dependencies, provider, { kind, value });
     if (!checked.ok) return checked;
-    const stored = await storeCredential(dependencies.database, key.value, {
-      member: member.value,
-      provider,
-      kind,
-      value,
-      checked: checked.value,
-      at: new Date(),
-    });
+    const mounted = dependencies.providers.find((entry) => entry.id === provider);
+    const fields = { member: member.value, provider, kind, value };
+    const stored = await storeCredential(
+      dependencies.database,
+      key.value,
+      { ...fields, checked: checked.value, at: new Date() },
+      mounted?.logins?.read,
+    );
     return stored.ok ? ok(shown(stored.value)) : stored;
   };
 }
@@ -142,7 +140,7 @@ export function createCredentialsRemove(
 }
 
 /**
- * Checks a stored credential: a ChatGPT login is renewed, which proves its refresh token and saves the rotated tokens; any other credential gets one tiny model call.
+ * Checks a stored credential: a login is renewed, which proves the token its renewal spends and saves the renewed login; any other credential gets one tiny model call.
  * @param dependencies The database and the upstream.
  * @param key The sealing key.
  * @param own The credential's id, view and value.
@@ -154,15 +152,19 @@ async function checkStored(
   own: { readonly id: string; readonly view: CredentialView; readonly value: string },
 ): Promise<Result<Checked, Problem>> {
   const { provider, kind } = own.view;
-  if (provider !== 'openai' || kind !== 'subscription')
+  const logins = dependencies.providers.find((entry) => entry.id === provider)?.logins;
+  if (kind !== 'subscription' || logins === undefined)
     return checkWith(dependencies, provider, { kind, value: own.value });
-  const login = parseLogin(own.value);
+  const login = logins.read(own.value);
   if (!login.ok) return login;
   const renewed = await renewStoredLogin(
     dependencies.database,
     key,
     { id: own.id, login: login.value },
-    (current) => renewLogin(dependencies.upstream, current, Date.now()),
+    {
+      read: logins.read,
+      renew: (current) => logins.renew(dependencies.upstream, current, Date.now()),
+    },
   );
   return renewed.ok ? ok({ state: 'active' }) : renewed;
 }
