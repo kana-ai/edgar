@@ -30,7 +30,7 @@ export interface CredentialsDependencies {
   readonly database: Database;
   readonly secretKey: string | undefined;
   readonly upstream: (url: string, init: RequestInit) => Promise<Response>;
-  readonly providers: readonly Pick<ModelProvider, 'id' | 'probe'>[];
+  readonly providers: readonly Pick<ModelProvider, 'id' | 'probe' | 'limits'>[];
 }
 
 /**

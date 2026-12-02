@@ -45,7 +45,13 @@ export interface ProviderVariables {
   readonly subscriptions: readonly string[];
 }
 
-/** A model provider the proxy reaches for the runtimes that use it: its id, its upstream host, the proxy path its calls arrive under, the base path its clients are given, its variables, how its answers report usage, the calls it allows, how it signs a request, and the smallest call that tests a credential, or none when the credential is checked by reading it. */
+/** How a provider limits its credentials: whether a limit holds per model, so a credential limited on one model still serves the others, and when a limited credential may be tried again, read from the provider's own reset headers, in milliseconds from now, or none when they name no time. */
+export interface ProviderLimits {
+  readonly perModel: boolean;
+  readonly reset: (headers: Headers, now: number) => number | undefined;
+}
+
+/** A model provider the proxy reaches for the runtimes that use it: its id, its upstream host, the proxy path its calls arrive under, the base path its clients are given, its variables, how its answers report usage, the calls it allows, how it signs a request, the smallest call that tests a credential, or none when the credential is checked by reading it, and how it limits credentials. */
 export interface ModelProvider {
   readonly id: Vendor;
   readonly host: string;
@@ -56,6 +62,7 @@ export interface ModelProvider {
   readonly calls: ReadonlyMap<string, ProviderCall>;
   readonly outgoing: (request: ProviderRequest, credential: ProviderCredential) => Outgoing;
   readonly probe: (credential: ProviderCredential) => Result<Outgoing | undefined, Problem>;
+  readonly limits: ProviderLimits;
 }
 
 /**
@@ -67,6 +74,7 @@ export function defineProvider(provider: ModelProvider): ModelProvider {
   return Object.freeze({
     ...provider,
     calls: new Map(provider.calls),
+    limits: Object.freeze({ ...provider.limits }),
     variables: Object.freeze({
       ...provider.variables,
       subscriptions: Object.freeze([...provider.variables.subscriptions]),

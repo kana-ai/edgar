@@ -18,7 +18,7 @@ export type Checked =
  */
 export async function checkCredential(
   upstream: (url: string, init: RequestInit) => Promise<Response>,
-  provider: Pick<ModelProvider, 'id' | 'probe'>,
+  provider: Pick<ModelProvider, 'id' | 'probe' | 'limits'>,
   credential: ProviderCredential,
   now: number,
 ): Promise<Result<Checked, Problem>> {
@@ -44,7 +44,8 @@ export async function checkCredential(
     (thrown) => thrown,
   );
   if (status >= 200 && status < 300) return ok({ state: 'active' });
-  if (status === 429) return ok({ state: 'limited', until: limitedUntil(headers, now) });
+  if (status === 429)
+    return ok({ state: 'limited', until: limitedUntil(headers, now, provider.limits.reset) });
   const facts = { provider: provider.id, status };
   return err(
     status === 401 || status === 403

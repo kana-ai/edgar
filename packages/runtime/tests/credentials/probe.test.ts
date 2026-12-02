@@ -28,9 +28,13 @@ function upstream(status: number, headers: Record<string, string> = {}) {
   };
 }
 
-/** A provider whose probe posts the credential as a bearer, reads a value starting with `login:` without a call, and cannot read one starting with `bad:`. */
-const provider: Pick<ModelProvider, 'id' | 'probe'> = {
+/** A provider that names its reset in milliseconds in `x-test-reset`, and whose probe posts the credential as a bearer, reads a value starting with `login:` without a call, and cannot read one starting with `bad:`. */
+const provider: Pick<ModelProvider, 'id' | 'probe' | 'limits'> = {
   id: 'anthropic',
+  limits: {
+    perModel: false,
+    reset: (headers) => Number(headers.get('x-test-reset') ?? Number.NaN),
+  },
   probe: (credential) => {
     if (credential.value.startsWith('bad:'))
       return err(problem(errors, 'error_credential_login_invalid', { reason: 'not a login' }));
@@ -85,6 +89,14 @@ describe('checkCredential', () => {
     expect(await checkCredential(answers.send, provider, credential, now)).toEqual({
       ok: true,
       value: { state: 'limited', until: new Date(now + 120_000) },
+    });
+  });
+
+  test("reads the provider's own reset when the answer has no retry-after", async () => {
+    const answers = upstream(429, { 'x-test-reset': '45000' });
+    expect(await checkCredential(answers.send, provider, credential, now)).toEqual({
+      ok: true,
+      value: { state: 'limited', until: new Date(now + 45_000) },
     });
   });
 

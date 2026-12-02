@@ -3,7 +3,7 @@ import { ok, type Problem, type Result } from '@edgar/core';
 import { read, type Database } from '@edgar/database';
 import { sql } from 'kysely';
 import type { CredentialStore } from '../proxy/credentials';
-import type { Vendor } from '../port/provider';
+import type { ModelProvider, Vendor } from '../port/provider';
 import { unseal } from './cipher';
 import { loginSecrets, parseLogin, renewLogin } from './login';
 import { markCredential, renewStoredLogin, type MarkTold } from './records';
@@ -21,7 +21,7 @@ export interface SessionSource {
   readonly key: KeyObject;
   readonly runId: string;
   readonly sessionId: string;
-  readonly providerOf: (host: string) => Vendor | undefined;
+  readonly providerOf: (host: string) => Pick<ModelProvider, 'id' | 'limits'> | undefined;
   readonly workspace: (host: string) => readonly WorkspaceCredential[];
   readonly upstream: (url: string, init: RequestInit) => Promise<Response>;
   readonly renewals: Renewals;
@@ -112,10 +112,10 @@ export function memberCredentials(source: SessionSource): CredentialStore {
   return rotatingStore({
     candidates: (host) => {
       const provider = source.providerOf(host);
-      return provider === undefined ? Promise.resolve(ok([])) : candidatesOf(source, provider);
+      return provider === undefined ? Promise.resolve(ok([])) : candidatesOf(source, provider.id);
     },
     workspace: source.workspace,
-    perModel: (host) => source.providerOf(host) === 'openai',
+    limitsOf: (host) => source.providerOf(host)?.limits,
     mark: (id, mark) => markCredential(source.database, id, mark, { told: source.told }),
     renew: (id, login) =>
       renewStoredLogin(source.database, source.key, { id, login }, (current) =>
