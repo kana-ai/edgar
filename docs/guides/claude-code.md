@@ -8,7 +8,7 @@ The `claude-code` extension gives EDGAR agent sessions with the Claude Code comm
 - Each turn runs one `claude` process inside the session's sandboxed unit, resumed by session id.
 - Every tool call goes through EDGAR's guard, through a `PreToolUse` hook that runs `edgar guard`. A hook that fails or times out blocks the call.
 - Claude Code asks before it edits a file it protects, and a session has nobody to ask. A `PermissionRequest` hook answers: yes for a Markdown note under a `.claude` folder of the checkout, no for settings, hooks and every other file it asks about. See [the guard](../concepts/sessions-and-sandbox.md#the-guard).
-- Only the session's own tools exist, and none is pre-allowed. User settings and MCP servers are off.
+- Only the session's own tools exist, and none is pre-allowed. User settings and MCP servers are off, but for the host's own, which serves the [tools of extensions](../concepts/sessions-and-sandbox.md#tools-of-extensions) the session holds.
 - When the `AGENT.md` sets `effort`, EDGAR passes it as `--effort`.
 - EDGAR adds the agent's instructions to Claude Code's own system prompt with `--append-system-prompt`, so Claude Code keeps its default prompt.
 - It loads no settings, hooks or `CLAUDE.md` from the repository. The repository's `CLAUDE.md` and `AGENTS.md` reach the session's first message instead, fenced. See [Sessions and sandbox](../concepts/sessions-and-sandbox.md#what-a-session-sees).

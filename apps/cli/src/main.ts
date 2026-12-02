@@ -2,6 +2,7 @@
 import { describeThrown, fromThrowing } from '@edgar/core';
 import { demoHoldLimitSeconds } from '@edgar/engine';
 import { createClient, refused, type Client } from '@edgar/contracts';
+import { sessionTokenVariable } from '@edgar/runtime';
 import { parseArgs } from 'node:util';
 import { doctor } from './commands/doctor';
 import { events } from './commands/events';
@@ -11,6 +12,7 @@ import { inspectTools } from './commands/inspect';
 import { matchCommand, runCommand, type CommandMatch } from './commands/routes';
 import { runDemo } from './commands/run';
 import { exitCodes, terminal } from './commands/terminal';
+import { tools } from './commands/tools';
 
 const usage = `Usage:
   edgar init <folder> [--preset starter|<file.toml>] [--force]   create a workspace
@@ -19,11 +21,12 @@ const usage = `Usage:
   edgar run card <projectId> <cardId> [--mount <id>]   start a run for one card, as its feeder would
   edgar events <run id> [folder]                   print a run's events in order
   edgar guard --socket <path> [--shell <tool>] [--checkout <folder>]   answer a Claude Code hook from stdin
+  edgar tools --socket <path>                      serve a session's tools over stdin and stdout, for its agent program
   edgar inspect tools                              print the tool schemas served on /mcp
   edgar runs list [--json] ...                     every API route as a command (EDGAR_SOCKET, or EDGAR_URL and EDGAR_TOKEN)
   edgar credentials add --provider anthropic --kind subscription < token   store your own model credential`;
 
-type Command = 'init' | 'doctor' | 'run' | 'events' | 'guard' | 'help';
+type Command = 'init' | 'doctor' | 'run' | 'events' | 'guard' | 'tools' | 'help';
 
 interface Arguments {
   readonly positionals: readonly string[];
@@ -51,6 +54,7 @@ function parseCommand(name: string | undefined): Command | undefined {
     case 'run':
     case 'events':
     case 'guard':
+    case 'tools':
       return name;
     default:
       return undefined;
@@ -97,6 +101,17 @@ const commands = {
             shellTool: parsed.shell,
             hookInput: await Bun.stdin.text(),
             checkout: parsed.checkout,
+          },
+          terminal,
+        ),
+  tools: (parsed) =>
+    parsed.socket === undefined
+      ? usageError('edgar tools needs --socket.')
+      : tools(
+          {
+            socket: parsed.socket,
+            key: process.env[sessionTokenVariable] ?? '',
+            lines: console,
           },
           terminal,
         ),
