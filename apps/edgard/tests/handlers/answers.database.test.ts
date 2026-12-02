@@ -91,6 +91,52 @@ async function cardAsking(waitStep: string, options: readonly string[]) {
 }
 
 /**
+ * Seeds a card.to-pr run that asked once at a wait, was answered, and now waits on a person again, with the question its current wait asked.
+ * @param earlier The wait the first question asked at.
+ * @param current The wait the run waits at now: the same name for a question asked again, another for a new question.
+ * @param options The options the current question offers.
+ * @returns The run, the earlier question and the current one.
+ */
+async function askedAgain(earlier: string, current: string, options: readonly string[]) {
+  const { run, question } = await cardAsking(current, options);
+  await database
+    .updateTable('steps')
+    .set({ iteration: 1, seq: 1 })
+    .where('id', '=', question)
+    .execute();
+  const older = await seedStep(database, run, {
+    name: earlier,
+    seq: 0,
+    stage: 4,
+    kind: 'wait',
+    status: 'succeeded',
+    started_at: new Date(),
+    finished_at: new Date(),
+  });
+  return { run, older, question };
+}
+
+/**
+ * Reads a run's status and the dedupe keys of its kept signals.
+ * @param run The run.
+ * @returns The status and the keys, oldest first.
+ */
+async function woken(run: string) {
+  const row = await database
+    .selectFrom('runs')
+    .select('status')
+    .where('id', '=', run)
+    .executeTakeFirstOrThrow();
+  const keys = await database
+    .selectFrom('signals')
+    .select('dedupe_key')
+    .where('run_id', '=', run)
+    .orderBy('created_at')
+    .execute();
+  return { status: row.status, keys: keys.map((key) => key.dedupe_key) };
+}
+
+/**
  * Reads the payloads of a run's kept signals.
  * @param run The run.
  * @returns The payloads, oldest first.
@@ -319,11 +365,66 @@ describe('questionsAnswer', () => {
       await answer(text(hidden.question), operator),
     ];
     expect([passed, ...refused].map((result) => (result.ok ? 'ok' : result.error.code))).toEqual([
-      'error_question_closed',
+      'error_question_superseded',
       'error_question_closed',
       'error_access_denied',
       'error_question_not_found',
       'error_question_not_found',
     ]);
+  });
+
+  test("keeps an earlier question's answer on the question the run asks again at the same wait, and wakes the run", async () => {
+    const { run, older, question } = await askedAgain('blocked', 'blocked', [
+      'one_more_round',
+      'stop',
+    ]);
+    const done = await answer(
+      routes.questionsAnswer.input.parse({ questionId: older, optionId: 'one_more_round' }),
+      operator,
+    );
+    expect(done.ok ? 'ok' : done.error.code).toBe('ok');
+    expect(await woken(run)).toEqual({ status: 'pending', keys: [`question:${question}`] });
+    expect(await payloads(run)).toEqual([{ answer: 'one_more_round' }]);
+  });
+
+  test('keeps one answer when the same earlier button is pressed twice', async () => {
+    const { run, older, question } = await askedAgain('blocked', 'blocked', [
+      'one_more_round',
+      'stop',
+    ]);
+    const press = () =>
+      answer(routes.questionsAnswer.input.parse({ questionId: older, optionId: 'stop' }), operator);
+    const codes = [await press(), await press()].map((result) =>
+      result.ok ? 'ok' : result.error.code,
+    );
+    expect(codes).toEqual(['ok', 'error_question_closed']);
+    expect(await woken(run)).toEqual({ status: 'pending', keys: [`question:${question}`] });
+  });
+
+  test("refuses an earlier question's option that the question asked again does not offer", async () => {
+    const { run, older } = await askedAgain('blocked', 'blocked', ['one_more_round', 'stop']);
+    const refused = await answer(
+      routes.questionsAnswer.input.parse({ questionId: older, optionId: 'ship' }),
+      operator,
+    );
+    expect(refused.ok ? 'ok' : refused.error.code).toBe('error_answer_option_unknown');
+    expect(await woken(run)).toEqual({ status: 'waiting', keys: [] });
+  });
+
+  test('refuses an earlier question while the run waits on a different one, or once it ended', async () => {
+    const other = await askedAgain('blocked', 'park', ['one_more_round', 'ship', 'stop']);
+    const ended = await askedAgain('blocked', 'blocked', ['one_more_round', 'stop']);
+    await database
+      .updateTable('runs')
+      .set({ status: 'cancelled', waiting_on: null, wait_signal: null, finished_at: new Date() })
+      .where('id', '=', ended.run)
+      .execute();
+    const press = (questionId: string) =>
+      answer(routes.questionsAnswer.input.parse({ questionId, optionId: 'stop' }), operator);
+    const codes = [await press(other.older), await press(ended.older)].map((result) =>
+      result.ok ? 'ok' : result.error.code,
+    );
+    expect(codes).toEqual(['error_question_superseded', 'error_question_closed']);
+    expect([(await woken(other.run)).keys, (await woken(ended.run)).keys]).toEqual([[], []]);
   });
 });
