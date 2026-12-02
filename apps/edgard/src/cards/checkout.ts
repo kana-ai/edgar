@@ -267,21 +267,23 @@ async function mergedIn(
 }
 
 /**
- * Builds the port that puts the run's checkout at the pull request's head and merges the base commit into it, never a rebase, from the run's mirror fetched fresh; the merged change is recorded against the base, so the agent, the checks and the forge's merge commit read it against the commit it merges.
+ * Builds the port that puts the run's checkout at the pull request's head and merges the base commit into it, never a rebase, from the run's mirror fetched fresh, and readies it only then, so it has what the merged tree needs; the merged change is recorded against the base, so the agent, the checks and the forge's merge commit read it against the commit it merges.
  * shortcut: the abort signal is not passed to git, which reads local folders only.
  * @param context The slot service, git, the run's repository and the runs folder.
  * @returns The port.
  */
 export function mergeOf(context: CheckoutContext): CardPorts['merge'] {
+  const { prepare, ...unready } = context;
   return async (step, repository, commits, signal) => {
     const found = await context.repositoryOf(step.runId);
     if (!found.ok) return err(failure(found.error));
     const fetched = await context.slots.fetchMirror(found.value.repository);
     if (!fetched.ok) return err(gitFailure(fetched.error));
-    const path = await slotOf(context)(step, repository, commits.head, signal);
+    const path = await slotOf(unready)(step, repository, commits.head, signal);
     if (!path.ok) return path;
     const merged = await mergedIn(context.git, path.value, commits);
     if (!merged.ok) return err(gitFailure(merged.error));
+    await prepare?.(path.value, found.value.project, signal, step.runId);
     const recorded = await recordChanges(context, { path: path.value, base: commits.base });
     if (!recorded.ok) return err(failure(recorded.error));
     return ok({ path: path.value, conflicts: merged.value });
