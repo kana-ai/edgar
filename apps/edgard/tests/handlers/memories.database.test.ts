@@ -1,7 +1,6 @@
 import { localScope } from '@edgar/access';
-import { openAiEmbedder, type Embedder } from '@edgar/agents';
 import { routes } from '@edgar/contracts';
-import { ok } from '@edgar/core';
+import { err, ok, type Embedder } from '@edgar/core';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
 import {
@@ -38,9 +37,25 @@ const reader = await contextOf('reader@example.com', access);
 const admin = await contextOf('admin@example.com', access);
 const local = { scope: localScope(), signal: new AbortController().signal };
 const release = 'test-release';
-const down: Embedder = openAiEmbedder('sk-test', () =>
-  Promise.resolve(Response.json({ error: { type: 'server_error', code: null } }, { status: 503 })),
-);
+const down: Embedder = {
+  model: 'fake-model',
+  embed: () =>
+    Promise.resolve(
+      err({
+        code: 'error_embedding_unavailable',
+        kind: 'unavailable',
+        message: 'The embedding provider could not be reached.',
+        fix: 'Try again later.',
+        retry: 'temporary',
+        progress: 'refused',
+        provider: 'fake',
+        operation: 'embed',
+        target: 'fake-model',
+        vendorCode: undefined,
+        cause: undefined,
+      }),
+    ),
+};
 const search = createMemoriesSearch({ database, release });
 const capture = createMemoriesCapture({ database, release });
 const accept = createMemoriesAccept({ database });

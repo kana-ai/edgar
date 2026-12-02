@@ -2,6 +2,8 @@ import {
   err,
   ok,
   problem,
+  type Embedder,
+  type Embedding,
   type Problem,
   type ProjectId,
   type ProviderError,
@@ -19,7 +21,7 @@ import {
 import { sql } from 'kysely';
 import { memoryId, type AgentId, type MemoryId } from '../definitions/names';
 import { errors } from '../error';
-import { vectorText, type Embedder, type Embedding } from './embedder';
+import { vectorText } from './vector';
 
 /** Where a memory lives: a project's shared scope, or one agent's own scope in it. */
 export interface MemoryScope {
