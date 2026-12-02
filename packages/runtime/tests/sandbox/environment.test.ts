@@ -28,6 +28,7 @@ describe('sessionEnvironment', () => {
       LANG: 'C.UTF-8',
       TZ: 'UTC',
       EDGAR_AUTOMATED: '1',
+      EDGAR_SESSION_TOKEN: 'session-token',
       MODEL_BASE_URL: 'http://127.0.0.1:7001/model',
       MODEL_API_KEY: 'session-token',
       GIT_CONFIG_COUNT: '1',

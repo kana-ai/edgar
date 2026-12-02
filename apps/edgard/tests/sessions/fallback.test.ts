@@ -31,6 +31,7 @@ function failure(
     | 'error_runtime_rate_limited'
     | 'error_runtime_unauthenticated'
     | 'error_runtime_context_too_long'
+    | 'error_runtime_refused'
   >,
 ): ProviderError {
   return runtimeFailure(code, {
@@ -124,6 +125,18 @@ describe('startWithFallback', () => {
     expect(seen).toEqual({ launched: [main, spare], disposed: [main] });
     await started.value.handle[Symbol.asyncDispose]();
     expect(seen.disposed).toEqual([main, spare]);
+  });
+
+  test('plays the turn again on the fallback model when the main model refuses the task', async () => {
+    const { launch, seen } = launcher({
+      [main]: [[failed(failure('error_runtime_refused'))]],
+      [spare]: [answer],
+    });
+    const started = await startWithFallback({ main, fallback: spare, launch });
+    if (!started.ok) throw new Error(started.error.code);
+    expect(await play(started.value.handle)).toEqual(answer);
+    expect(started.value.answered()).toEqual({ model: spare, fallback: true });
+    expect(seen.launched).toEqual([main, spare]);
   });
 
   test('falls back when the sign-in of the main model is refused at start', async () => {

@@ -10,6 +10,17 @@ const tool = await fixture('tool.captured.jsonl');
 const auth = await fixture('auth.captured.jsonl');
 
 describe('Claude Code stream-json events', () => {
+  test.each([
+    ['mcp__edgar__vendor__look', 'vendor__look', true],
+    ['mcp__other__vendor__look', 'claude:mcp__other__vendor__look', false],
+    ['Grep', 'fs.search', true],
+    ['Edit', 'fs.edit', false],
+  ])('reads a call of %s as %s, idempotent: %p', (name, tool, idempotent) => {
+    const use = { type: 'tool_use', id: 'toolu_01', name, input: {} };
+    const line = JSON.stringify({ type: 'assistant', message: { content: [use] } });
+    expect(readClaudeLine(line, 'shell').events).toMatchObject([{ tool, idempotent }]);
+  });
+
   test('maps a captured tool turn to the requested call, its result and the text, then completed', () => {
     const read = tool.map((line) => readClaudeLine(line, 'shell'));
     expect(

@@ -84,6 +84,9 @@ export interface HostDependencies {
   readonly variables: (run: RunId) => RunVariables;
 }
 
+/** What starts EDGAR's own program in a session from the root folder, as a helper of the host and not of the checkout. */
+const outsideCheckout = ['/usr/bin/env', '-C', '/'];
+
 /** What a host needs of the runtime it serves. */
 type HostedRuntime = Pick<RuntimeAdapter, 'name' | 'environment'>;
 
@@ -177,7 +180,7 @@ function pipeOf(
 }
 
 /**
- * Builds what edgard gives one runtime: session processes and pipes in their units, the guard hook through the edgar CLI, version probes, and the proxy's base URLs, which hold no token.
+ * Builds what edgard gives one runtime: session processes and pipes in their units, the guard hook and the tool server through the edgar CLI, version probes, and the proxy's base URLs, which hold no token.
  * @param dependencies The proxy, host facts, session root, limits, CLI and effects.
  * @param runtime The runtime, named in its failures, whose fixed variables its sessions get.
  * @returns The host.
@@ -186,6 +189,7 @@ export function runtimeHost(dependencies: HostDependencies, runtime: HostedRunti
   const properties = enforceable(dependencies.facts);
   const { effects } = dependencies;
   const commandEnvironment = { PATH: dependencies.searchPath };
+  const cli = [...outsideCheckout, ...dependencies.cli];
   return {
     processes: (spec) =>
       unitProcesses({
@@ -196,7 +200,8 @@ export function runtimeHost(dependencies: HostDependencies, runtime: HostedRunti
         run: effects.run,
       }),
     spawn: (spec, command) => pipeOf(dependencies, runtime, properties, spec, command),
-    guardCommand: (socket) => [...dependencies.cli, 'guard', '--socket', socket],
+    guardCommand: (socket) => [...cli, 'guard', '--socket', socket],
+    toolsCommand: (socket) => [...cli, 'tools', '--socket', socket],
     binaryVersion: async (binary) => {
       const read = await effects.read([binary, '--version'], commandEnvironment);
       return read.ok

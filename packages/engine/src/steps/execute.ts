@@ -22,7 +22,7 @@ import { enqueueAsk } from '../delivery/notify';
 import { errors } from '../error';
 import { recover } from '../machine/recover';
 import { commit, type FailureFacts } from '../store/guard';
-import { consumeSignal, refuseSignal } from '../store/signals';
+import { consumeSignal, refuseSignal, tellAnswered, type ConsumedSignal } from '../store/signals';
 import {
   deriveCallKey,
   isCancel,
@@ -281,7 +281,7 @@ async function readableSignal(
     readonly name: string;
     readonly output: WaitStep<unknown, unknown>['output'];
   },
-): Promise<{ readonly signalId: string; readonly payload: JsonValue } | undefined> {
+): Promise<ConsumedSignal | undefined> {
   const { row, name, output } = wait;
   for (;;) {
     const signal = await consumeSignal(open, {
@@ -295,7 +295,7 @@ async function readableSignal(
 }
 
 /**
- * Locks the run, as a sender does, then finishes the wait step with the earliest kept signal of its name it can read.
+ * Locks the run, as a sender does, then finishes the wait step with the earliest kept signal of its name it can read, and tells the question's thread who answered.
  * @param open The holder's transaction.
  * @param execution The execution.
  * @param definition The wait step.
@@ -323,7 +323,9 @@ async function consumeKept(
     step: { id: row.id, from: row.status, to: 'succeeded', set: { output: jsonb(signal.payload) } },
     event: { type: 'signal_consumed', data: { signal: signal.signalId } },
   });
-  return consumed.ok ? ok<StepOutcome>({ step: 'succeeded', run: 'running' }) : consumed;
+  if (!consumed.ok) return consumed;
+  await tellAnswered(open, execution.fence.runId, signal);
+  return ok<StepOutcome>({ step: 'succeeded', run: 'running' });
 }
 
 /**

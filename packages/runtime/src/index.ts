@@ -1,15 +1,22 @@
-export { askGuard, guardReachable } from './admission/client';
+export { askGuard, callTool, guardReachable, listTools } from './admission/client';
+export {
+  deskLimits,
+  openDesk,
+  type Desk,
+  type DeskCall,
+  type DeskLimits,
+  type DeskOptions,
+} from './admission/desk';
 export {
   callsOf,
   judge,
   shellTools,
-  startGuard,
   type Asker,
   type DeclaredCheck,
   type DeclaredChecks,
   type GuardOptions,
-  type GuardServer,
 } from './admission/guard';
+export { startGuard, type GuardServer } from './admission/server';
 export { lexShell, type ShellCommand } from './admission/lexer';
 export {
   decide,
@@ -21,7 +28,14 @@ export {
   type PermissionPolicy,
   type Rule,
 } from './admission/policy';
-export { GuardAnswer, GuardRequest, denied } from './admission/protocol';
+export {
+  GuardAnswer,
+  GuardRequest,
+  denied,
+  type HostCall,
+  type ListedTool,
+  type ToolAnswer,
+} from './admission/protocol';
 export {
   reviewerAsker,
   reviewerPrompt,
@@ -213,6 +227,7 @@ export {
   toolchainFolder,
   scriptsFolder,
   sessionPath,
+  sessionTokenVariable,
   type EnvironmentInput,
 } from './sandbox/environment';
 export {
