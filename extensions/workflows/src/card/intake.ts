@@ -9,7 +9,8 @@ import {
 import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
-import { declinedText, plain, settledText } from '../shared/messages';
+import { declinedText, plain, sentence, settledText } from '../shared/messages';
+import { moveNamed, movedTo, namedPlace } from './move';
 import { freeze, type PlanAsk } from './plan';
 import { partPlanned, planReply, startParts } from './parts';
 import type { CardPorts } from '../shared/ports';
@@ -18,6 +19,7 @@ import {
   Deciding,
   type DecideAnswer,
   type Halt,
+  type Moved,
   Planned,
   Seen,
   Triaged,
@@ -82,6 +84,51 @@ async function declined(
   return halted(ports, context, state, settledText(reason), found);
 }
 
+/**
+ * The state with the projects its card can go to as the workspace has them now, so a state stored before they were read, or before a person's card could go anywhere, still moves; a card Edgar moved here goes nowhere.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the read joins.
+ * @param state The state.
+ * @returns The state with the projects.
+ */
+async function placed<S extends z.infer<typeof Seen>>(
+  ports: CardPorts,
+  context: LocalContext,
+  state: S,
+): Promise<S> {
+  if (state.input.moved !== undefined) return { ...state, movable: [] };
+  return { ...state, movable: [...(await ports.movable(context))] };
+}
+
+/** Where a move the planner found leads: the jump that ends the run, moved or with why, or the jump back to the planner. */
+type Relocated =
+  | Jump<'ended', z.infer<typeof Moved> | z.infer<typeof Halt>>
+  | Jump<'plan', z.infer<typeof Triaged>>;
+
+/**
+ * Moves the card to the project the planner found its work belongs in, with triage's handover: the other project's run starts, the card hears where it went, and this run ends done. When it cannot go there, the planner is sent back once with where it can go, and a second time the run ends with why.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the move joins.
+ * @param state The triaged state, with the projects the card can go to now.
+ * @param project The project named.
+ * @param reason Why the work belongs there, which the card is told.
+ * @returns The jump that ends the run, the jump back to the planner, or the failure.
+ */
+async function relocated(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Triaged>,
+  project: string,
+  reason: string,
+): Promise<Result<Relocated, CallFailure>> {
+  const over = await movedTo(ports, context, state, reason, project);
+  if (!over.ok) return over;
+  if (over.value instanceof Jump) return ok(over.value);
+  if (state.moveRefused === undefined)
+    return ok(new Jump('plan', { ...state, moveRefused: over.value }));
+  return ok(await declined(ports, context, state, `${sentence(reason)} ${over.value}`));
+}
+
 /** The most times one run takes an option of its planner's questions itself before the planner must plan without asking. */
 const ownDecisionLimit = 3;
 
@@ -96,31 +143,36 @@ function wisest(asked: PlanAsk): PlanAsk['options'][number] | undefined {
 }
 
 /**
- * Settles a team card's planner question without asking anyone: an option that needs a person to type a value goes back to the planner once to look it up or plan without it; the wisest option Edgar can carry out itself is taken and kept as its own decision, up to `ownDecisionLimit` times a run; past that, or when every option needs a person, the planner plans once more without asking, and a question after that ends the run with what only a person can do.
+ * Settles a team card's planner question without asking anyone: an option that moves the card to a project it can go to is taken as a move; an option that needs a person to type a value goes back to the planner once to look it up or plan without it; the wisest option Edgar can carry out itself is taken and kept as its own decision, up to `ownDecisionLimit` times a run; past that, or when every option needs a person, the planner plans once more without asking, and a question after that ends the run with what only a person can do.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
- * @param state The triaged state.
+ * @param state The triaged state, with the projects the card can go to now.
  * @param asked The planner's question, options and recommendation.
- * @returns The jump back to the planner, or the jump that ends the run.
+ * @returns The jump back to the planner, the jump that ends the run, or the failure.
  */
 async function considered(
   ports: CardPorts,
   context: LocalContext,
   state: z.infer<typeof Triaged>,
   asked: PlanAsk,
-): Promise<Jump<'plan', z.infer<typeof Triaged>> | Jump<'ended', z.infer<typeof Halt>>> {
+): Promise<Result<Relocated, CallFailure>> {
+  for (const option of asked.options) {
+    const project = moveNamed(`${option.id} ${option.label}`, state.movable);
+    if (project !== undefined)
+      return relocated(ports, context, state, project, plain(option.label));
+  }
   const typed = asked.options.some((option) => option.needs === 'input');
   if (typed && state.typedValueRefused === undefined)
-    return new Jump('plan', { ...state, typedValueRefused: true as const });
+    return ok(new Jump('plan', { ...state, typedValueRefused: true as const }));
   const decisions = state.decisions ?? [];
   const pick = wisest(asked);
   if (pick !== undefined && decisions.length < ownDecisionLimit) {
     const decision = { question: asked.ask, answer: pick.label, by: 'edgar' } as const;
-    return new Jump('plan', { ...state, decisions: [...decisions, decision] });
+    return ok(new Jump('plan', { ...state, decisions: [...decisions, decision] }));
   }
   if (state.askLimitReached === undefined)
-    return new Jump('plan', { ...state, askLimitReached: true as const });
-  return declined(ports, context, state, handOff(asked));
+    return ok(new Jump('plan', { ...state, askLimitReached: true as const }));
+  return ok(await declined(ports, context, state, handOff(asked)));
 }
 
 /**
@@ -161,7 +213,7 @@ async function answeredReadOnly(
 }
 
 /**
- * Saves the plan and freezes the input and non-secret configuration; an outside author's card gets the plan, or the planner's question, as a read-only answer and the run ends declined there, before any person is asked; a planner's question on a team card is settled as a senior engineer would, by Edgar's own recommendation when it needs nothing from a person, and waits for a person's decision otherwise; a planner that declines tells the card why and ends the run, and a reply that does not match goes back to the planner once.
+ * Saves the plan and freezes the input and non-secret configuration; an outside author's card gets the plan, or the planner's question, as a read-only answer and the run ends declined there, before any person is asked; a planner's question on a team card is settled as a senior engineer would, by Edgar's own recommendation when it needs nothing from a person, and waits for a person's decision otherwise; a planner that finds the work belongs to another project of the workspace, by a move or by a decline that names exactly one project the card can go to, has the card moved there; a planner that declines otherwise tells the card why and ends the run, and a reply that does not match goes back to the planner once.
  * @param ports The ports.
  * @param context The step's context, whose transaction the answer joins.
  * @param reply The planner's reply.
@@ -176,7 +228,10 @@ export async function planned(
     | z.infer<typeof Planned>
     | Jump<
         'plan' | 'ended',
-        z.infer<typeof Planned> | z.infer<typeof Triaged> | z.infer<typeof Halt>
+        | z.infer<typeof Planned>
+        | z.infer<typeof Triaged>
+        | z.infer<typeof Halt>
+        | z.infer<typeof Moved>
       >,
     CallFailure
   >
@@ -191,9 +246,18 @@ export async function planned(
   const target = state.input.item.upstreamId;
   if ('ask' in plan) {
     if (outside) return ok(await answeredReadOnly(ports, context, target, plain(plan.ask)));
-    return ok(await considered(ports, context, state, plan));
+    return considered(ports, context, await placed(ports, context, state), plan);
   }
-  if ('decline' in plan) return ok(await declined(ports, context, state, plan.decline));
+  if ('move' in plan) {
+    const { project, reason } = plan.move;
+    return relocated(ports, context, await placed(ports, context, state), project, reason);
+  }
+  if ('decline' in plan) {
+    const moving = await placed(ports, context, state);
+    const project = namedPlace(plan.decline, moving.movable);
+    if (project !== undefined) return relocated(ports, context, moving, project, plan.decline);
+    return ok(await declined(ports, context, state, plan.decline));
+  }
   if (outside) return ok(await answeredReadOnly(ports, context, target, plan.summary));
   const frozen = freeze(state.input, state.project.configuration);
   const planned = { ...state, plan, frozen };
@@ -206,23 +270,28 @@ const noValue =
   'The person picked this option but gave no value. Do not ask for it again: look it up, or plan without it.';
 
 /**
- * Reads a person's answer to the planner's question: the option's label and their words become a decision the planner plans again with, noting when an option that needed a typed value came with none; an id the question did not offer stands as it is.
+ * Reads a person's answer to the planner's question: an option that moves the card to a project it can go to moves it there; otherwise the option's label and their words become a decision the planner plans again with, noting when an option that needed a typed value came with none; an id the question did not offer stands as it is.
  * @param ports The ports.
  * @param context The step's context, whose transaction the card's move joins.
  * @param answer The person's answer.
- * @returns The jump back to the planner, or the failure.
+ * @returns The jump back to the planner, the jump that ends the run, or the failure.
  */
 export async function consulted(
   ports: CardPorts,
   context: LocalContext,
   answer: z.infer<typeof DecideAnswer>,
-): Promise<Result<Jump<'plan', z.infer<typeof Triaged>>, CallFailure>> {
+): Promise<Result<Relocated, CallFailure>> {
   const stored = await carried(ports, context, 'plan-ask', Deciding);
   if (!stored.ok) return stored;
   const { question, decisions = [], ...state } = stored.value;
   const id = 'answer' in answer ? answer.answer : undefined;
   const option = question.options.find((entry) => entry.optionId === id);
   const label = option?.label ?? id;
+  if (label !== undefined) {
+    const moving = await placed(ports, context, { ...state, decisions });
+    const project = moveNamed(`${id ?? ''} ${label}`, moving.movable);
+    if (project !== undefined) return relocated(ports, context, moving, project, plain(label));
+  }
   const missing = option?.needs === 'input' && answer.text === undefined ? [noValue] : [];
   const said = [label, answer.text, ...missing].filter((part) => part !== undefined).join('\n\n');
   await moved(ports, context, state, 'working');

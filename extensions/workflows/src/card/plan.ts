@@ -44,6 +44,11 @@ export type Plan = z.infer<typeof Plan>;
 /** What a planner answers instead of a plan when the card should get no code change: the reason people read. */
 export const PlanDecline = z.strictObject({ decline: prose(1000) });
 
+/** What a planner answers instead of a plan when the card's work belongs to another project of the workspace: the project's name and the reason the card is told. */
+export const PlanMove = z.strictObject({
+  move: z.strictObject({ project: z.string().min(1).max(100), reason: prose(1000) }),
+});
+
 /** What carrying out an option needs beyond Edgar's own work: `nothing`, a value a person types (`input`), or an authority only a person holds. */
 export const OptionNeeds = z.enum([
   'nothing',

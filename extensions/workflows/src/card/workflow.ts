@@ -108,7 +108,7 @@ function triageSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The wait for a person's decision the planner asked for, and the reading of it, which goes back to the planner.
+ * The wait for a person's decision the planner asked for, and the reading of it, which goes back to the planner, or moves the card to another project and ends the run.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -120,9 +120,9 @@ function decisionSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 1,
       kind: 'local',
       show: true,
-      jumps: ['plan'],
+      jumps: ['plan', 'ended'],
       input: cardAnswers['plan-ask'],
-      output: Triaged,
+      output: z.union([Triaged, Moved, Halt]),
       run: (context, answer) => consulted(ports, context, answer),
     }),
   ];
@@ -163,7 +163,7 @@ function changeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
     carry(
       'planned',
       1,
-      z.union([Planned, Halt, Triaged, Deciding]),
+      z.union([Planned, Halt, Triaged, Deciding, Moved]),
       (context, reply) => planned(ports, context, reply),
       ['ended', 'plan', 'plan-ask'],
     ),
