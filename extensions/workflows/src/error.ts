@@ -71,6 +71,11 @@ export const errors = {
       'The checks fail without my change too, so their environment is broken, not the change: #{checks} failed on the base commit with #{lines}.',
     fix: 'Fix the environment the checks run in, such as a service or a tool they need, then retry the run from its page.',
   },
+  error_change_empty: {
+    kind: 'rejected',
+    description: 'The implementer made no change to the code.',
+    fix: 'Plan a change the code can take, or decline with the reason no change is possible.',
+  },
   error_work_unfinished: {
     kind: 'invalid',
     description: 'The implementer left part of the plan undone: #{items}.',

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { errors } from '../error';
 import {
   blockedQuestion,
+  declinedText,
   refusedQuestion,
   stoppedText,
   uncheckedQuestion,
@@ -15,6 +16,7 @@ import {
   Reviewed,
   RetryOption,
   Slotted,
+  type Triaged,
   type Reviewable,
   type Halt,
   type ParkAnswer,
@@ -22,6 +24,7 @@ import {
   type Proved,
   type Refused,
 } from '../shared/state';
+import { triagedOf } from './implement';
 import { halted, moved } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
 import { advised, answerLabels, ask, heard, optionsOf } from './questions';
@@ -33,7 +36,7 @@ export const FixAnswer = z.union([
 ]);
 
 /**
- * Decides after verify: a check whose program is missing tells the card and ends the run, and checks that fail on the base commit too fail the run as temporary, since no code change can fix either; a verified change goes to review's stage settings, unless no check ran at all, neither the project's nor a CI's, which parks on a person before any branch, as the CI stage would refuse it after; a refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows; both park on a person.
+ * Decides after verify: an empty change goes back to the planner once, then ends declined; a check whose program is missing tells the card and ends the run, and checks that fail on the base commit too fail the run as temporary, since no code change can fix either; a verified change goes to review's stage settings, unless no check ran at all, neither the project's nor a CI's, which parks on a person before any branch, as the CI stage would refuse it after; a refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows; both park on a person.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The verified or refused state.
@@ -47,8 +50,11 @@ export async function checked(
   Result<
     | z.infer<typeof Slotted>
     | Jump<
-        'stage-review' | 'implement' | 'ended',
-        z.infer<typeof Reviewable> | z.infer<typeof Slotted> | z.infer<typeof Halt>
+        'stage-review' | 'implement' | 'plan' | 'ended',
+        | z.infer<typeof Reviewable>
+        | z.infer<typeof Slotted>
+        | z.infer<typeof Triaged>
+        | z.infer<typeof Halt>
       >,
     CallFailure
   >
@@ -62,6 +68,7 @@ export async function checked(
     return ok(await ask(ports, context, slotted, { waitStep: 'blocked', options, ...advice }));
   }
   const { refusal, outputs, verify: _verify, ...slotted } = state;
+  if (refusal.code === 'error_change_empty') return ok(await emptied(ports, context, slotted));
   const unfixed = await unfixable(ports, context, slotted, refusal);
   if (unfixed !== undefined) return unfixed;
   const last = slotted.failures.at(-1);
@@ -80,6 +87,28 @@ export async function checked(
   return ok(
     await ask(ports, context, next, { waitStep: 'blocked', ...asked, options, recommendation }),
   );
+}
+
+/**
+ * Follows an implementer that changed nothing: the plan goes back to the planner once with the implementer's notes as the reason, as a plan found wrong does; a second empty change ends the run declined with those notes, since the code takes no change.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the comment joins.
+ * @param state The state without the refusal.
+ * @returns The jump back to the planner, or the end of the run.
+ */
+async function emptied(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Slotted>,
+): Promise<Jump<'plan', z.infer<typeof Triaged>> | Jump<'ended', z.infer<typeof Halt>>> {
+  const reason = state.work.notes ?? errors.error_change_empty.description;
+  if (state.replan === null) {
+    const { plan, slot, asked, instructions } = state;
+    const replan = { reason, previous: plan.summary, slot, asked, instructions };
+    return new Jump('plan', { ...triagedOf(state), replan });
+  }
+  const found = problem(errors, 'error_flow_declined', { step: 'implement', reason });
+  return halted(ports, context, state, declinedText('plan', reason), found);
 }
 
 /**
