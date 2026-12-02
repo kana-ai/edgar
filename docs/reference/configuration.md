@@ -498,15 +498,18 @@ tracker = "cards"
 every_minutes = 15
 ```
 
-| Key             | Value                   | What it does                                                             |
-| --------------- | ----------------------- | ------------------------------------------------------------------------ |
-| `source`        | mount id                | The mount whose logs slot is read. Each entry needs its own source.      |
-| `tracker`       | mount id                | The tracker the findings go to.                                          |
-| `every_minutes` | whole number, 5 to 1440 | How long each window is. Every worker lines the windows up the same way. |
+| Key             | Value                   | What it does                                                                                                                                                                                                             |
+| --------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `source`        | mount id                | The mount whose logs slot is read. Each entry needs its own source.                                                                                                                                                      |
+| `tracker`       | mount id                | The tracker the findings go to.                                                                                                                                                                                          |
+| `every_minutes` | whole number, 5 to 1440 | How long each window is. Every worker lines the windows up the same way.                                                                                                                                                 |
+| `agent`         | `true` or `false`       | `true`, the default, has the `investigator` agent read the lines. `false` files each kind of error as it is, with no agent. It needs `private = true` on the project's first repository, since the cards show log lines. |
 
-A worker with agent sessions checks the entries every minute and starts one `window.investigate` run for each window that ended, once, whatever the number of workers. A window missed while no worker ran is skipped.
+A worker with agent sessions checks the entries every minute and starts one `window.investigate` run for each window that ended at least two minutes ago, once, whatever the number of workers. An entry with `agent = false` starts `window.file` instead. A window missed while no worker ran is skipped.
 
 Before it asks the agent, a run reads the open cards on the tracker that wear the `incident` label. A finding of an incident that is still open becomes a comment on that card. Any other finding becomes a new card, which wears the `incident` label and names the incident in a hidden marker, so the next window finds it. A card is filed once and assigned to nobody: a retry finds the card the first try filed. The log lines a finding rests on go on its card or comment only when the project's first repository sets `private = true`; otherwise the card shows the finding, how often it was seen and the window, and never a log line. On Linear the card goes to the mount's first team.
+
+With `agent = false`, each kind of line that is an error or worse becomes a card of its own, titled with its service and first line, or a comment on its open card. A window files the 10 most seen kinds and names the rest as a gap. Nobody is assigned and no other run starts, so a person picks the card up. The team's agents never see the source of such an entry.
 
 The tracker must be able to file cards and list them by label, as the `linear` tracker can. An entry whose tracker cannot never starts a run: a worker says so once at start, with an `investigate entries not filed` warning that names the entry.
 

@@ -179,12 +179,12 @@ export function incidentMarker(fingerprint: string): string {
 }
 
 /**
- * Reads the incident a card's body names by its marker.
+ * Reads the incident a card's body names by its marker: the last one, which Edgar writes after everything else, since a quoted log line can hold another.
  * @param body The card's body.
  * @returns The fingerprint, or undefined when the body carries no marker.
  */
 export function markedIncident(body: string): string | undefined {
-  return /<!-- edgar:incident=([0-9a-f]{16}) -->/.exec(body)?.[1];
+  return [...body.matchAll(/<!-- edgar:incident=([0-9a-f]{16}) -->/g)].at(-1)?.[1];
 }
 
 /**

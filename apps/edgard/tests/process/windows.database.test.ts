@@ -1,4 +1,4 @@
-import { windowInvestigate, type WindowFinding } from '@edgar/extension-workflows';
+import { windowFile, windowInvestigate, type WindowFinding } from '@edgar/extension-workflows';
 import { ProjectFile, type Project } from '@edgar/configuration';
 import {
   incidentMarker,
@@ -66,13 +66,14 @@ async function seedProject(slug: string): Promise<ProjectId> {
  * @param name The project's name.
  * @param tracker The tracker its findings go to.
  * @param hidden Whether its repository is private.
+ * @param agent Whether an agent reads each window.
  * @returns The loaded project.
  */
-function investigating(name: string, tracker = 'cards', hidden = false): Project {
+function investigating(name: string, tracker = 'cards', hidden = false, agent = true): Project {
   const file = ProjectFile.parse({
     project: { name },
     repositories: [{ url: `https://example.com/${name}`, private: hidden }],
-    investigate: [{ source: 'logs', tracker, every_minutes: 15 }],
+    investigate: [{ source: 'logs', tracker, every_minutes: 15, agent }],
   });
   return { folder: `/w/projects/${name}`, file };
 }
@@ -124,17 +125,15 @@ const talking: Tracker = {
 };
 
 /**
- * Builds window.investigate on ports over the given trackers.
+ * Builds both window workflows on ports over the given trackers.
  * @param trackers The trackers by mount id.
- * @returns The workflow's name and fingerprint.
+ * @returns Each workflow.
  */
-function workflow(trackers: ReadonlyMap<string, Tracker>): {
-  readonly name: string;
-  readonly fingerprint: string;
-} {
-  const built = windowInvestigate(windowPorts(current().database, new Map(), trackers, []));
-  if (!built.ok) throw new Error('window.investigate did not build');
-  return built.value;
+function workflows(trackers: ReadonlyMap<string, Tracker>) {
+  const ports = windowPorts(current().database, new Map(), trackers, []);
+  const [investigate, file] = [windowInvestigate(ports), windowFile(ports)];
+  if (!investigate.ok || !file.ok) throw new Error('a window workflow did not build');
+  return { investigate: investigate.value, file: file.value };
 }
 
 /**
@@ -158,7 +157,7 @@ function finding(status: WindowFinding['status'], incident: string | null = null
         ref: `logs:2026-11-28T05:01:00.000Z:abcdef01`,
         first: '2026-11-28T05:01:00.000Z',
         last: '2026-11-28T05:09:00.000Z',
-        sample: 'timeout talking to db after 30s',
+        sample: 'timeout talking to db after 30s\n```',
       },
     ],
   };
@@ -170,7 +169,7 @@ describe('startProjectWindows', () => {
     const projects = [investigating('watched'), investigating('unseeded')];
     const trackers = new Map([['cards', filingTracker().tracker]]);
     const pass = {
-      workflow: workflow(trackers),
+      ...workflows(trackers),
       release: 'test-release',
       budget: microUsd.parse(12_500_000),
       filing: filingTrackers(trackers),
@@ -179,7 +178,7 @@ describe('startProjectWindows', () => {
     const at = (time: string) => ({ ...pass, now: new Date(time) });
     const first = await startProjectWindows(database, projects, at('2026-11-28T05:07:00.000Z'));
     const repeat = await startProjectWindows(database, projects, at('2026-11-28T05:14:59.000Z'));
-    const next = await startProjectWindows(database, projects, at('2026-11-28T05:16:00.000Z'));
+    const next = await startProjectWindows(database, projects, at('2026-11-28T05:17:00.000Z'));
     expect([first, repeat, next]).toEqual([
       { ok: true, value: { checked: 1 } },
       { ok: true, value: { checked: 0 } },
@@ -217,6 +216,34 @@ describe('startProjectWindows', () => {
     ]);
   });
 
+  test('starts window.file for an entry no agent reads', async () => {
+    const id = await seedProject('unread');
+    const trackers = new Map([['cards', filingTracker().tracker]]);
+    const started = await startProjectWindows(
+      current().database,
+      [investigating('unread', 'cards', true, false)],
+      {
+        ...workflows(trackers),
+        release: 'test-release',
+        budget: microUsd.parse(12_500_000),
+        filing: filingTrackers(trackers),
+        now: new Date('2026-11-28T05:07:00.000Z'),
+      },
+    );
+    expect(started).toEqual(ok({ checked: 1 }));
+    const run = await current()
+      .database.selectFrom('runs')
+      .select(['workflow', 'trigger_key', 'ticket', 'requested_by'])
+      .where('project_id', '=', id)
+      .executeTakeFirst();
+    expect(run).toEqual({
+      workflow: 'window.file',
+      trigger_key: 'investigate:logs:2026-11-28T05:00:00.000Z',
+      ticket: null,
+      requested_by: null,
+    });
+  });
+
   test('starts no run for a window whose tracker cannot file or list cards, and names that entry', async () => {
     const id = await seedProject('talking');
     const projects = [investigating('talking', 'notes')];
@@ -228,7 +255,7 @@ describe('startProjectWindows', () => {
     expect([...filing]).toEqual(['cards']);
     expect(unfiledWindows(projects, filing)).toEqual(['talking/investigate: logs on notes']);
     const pass = {
-      workflow: workflow(trackers),
+      ...workflows(trackers),
       release: 'test-release',
       budget: microUsd.parse(Number.MAX_SAFE_INTEGER),
       filing,
@@ -255,7 +282,7 @@ async function windowRunOf(slug: string): Promise<RunId> {
   const id = await seedProject(slug);
   const trackers = new Map([['cards', filingTracker().tracker]]);
   const pass = {
-    workflow: workflow(trackers),
+    ...workflows(trackers),
     release: 'test-release',
     budget: microUsd.parse(Number.MAX_SAFE_INTEGER),
     filing: filingTrackers(trackers),
@@ -370,6 +397,7 @@ describe('windowPorts', () => {
       );
       expect(text.includes('timeout talking to db after 30s')).toBe(hidden);
       expect(text.includes('Log lines:')).toBe(hidden);
+      expect(text.includes('\n````\n2026-11-28T05:01:00.000Z to')).toBe(hidden);
     }
     expect(body).toContain(incidentMarker(print));
   });
