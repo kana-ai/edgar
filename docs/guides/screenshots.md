@@ -27,7 +27,19 @@ Both copies are built in the sandbox, where only the package registries are reac
 3. When the build makes no page, the first of the scripts `start`, `preview` and `dev` serves the pages, with no network. It is told its port in `PORT`, or says its own address.
 4. A package that makes no page, such as a library of a workspace, is tried again from the package around it.
 
+Yarn 2 and later do not run the `prepare` script of the top package when they install, as the others do, so it is run after them.
+
 A site of one page answers every address without an ending, as such a site is served. The same steps work for any framework, because they use only the project's own scripts and what they leave.
+
+### Stories
+
+A package with a `build-storybook` script tells stories. When the change reaches one, its stories are shown and no page is:
+
+1. The imports of the copy's files are read, as they are written, to find the story files that import a changed file, directly or through others. A change to a file that `.storybook` imports reaches every story of that package.
+2. The ten nearest story files are taken, the one named as the changed file first.
+3. Each copy builds its stories with `build-storybook`, and up to 40 stories of those files are looked at, each alone. Storybook 7 or later is needed.
+
+A story of a package without that script, such as a library beside a separate story package, belongs to the only package that has it.
 
 ### How it compares
 
@@ -92,7 +104,8 @@ Nothing itself. EDGAR puts the section on the pull request and keeps the picture
 - A build may take four minutes, and a server one minute to be ready.
 - A build that reads a service, a database or a private registry fails, and the section says which step did. The project's own [setup steps](../reference/configuration.md) run first, and can install what the build needs.
 - It shares the time all evidence providers have: 20 minutes together. A look that was stopped counts what it left out as not looked at, never as new or gone.
-- Not yet built: Storybook, pages behind a sign-in, other window sizes, dark colours, and pages after a click.
+- A change that reaches a story shows stories only. An import through a name that a bundler or `tsconfig.json` maps to another path is followed only when the paths end the same; a change of a configuration file, such as Tailwind's, reaches no story.
+- Not yet built: pages behind a sign-in, other window sizes, dark colours, and pages after a click.
 
 ## Errors
 

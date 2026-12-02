@@ -2,13 +2,15 @@ import { readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { started } from './browser.ts';
 import { built } from './build.ts';
-import { buildersOf, fileLimit, isFields, listed } from './files.ts';
+import { isFields } from './files.ts';
+import { sought } from './find.ts';
 import { commanded, launched } from './launch.ts';
 import { glanced, missedPage } from './page.ts';
 import { served } from './server.ts';
 import type { Built, Look, Plan, Source } from './shapes.ts';
-import { pageLimit, siteOf } from './site.ts';
-import { walked } from './walk.ts';
+import { pageLimit } from './site.ts';
+import { storyAt } from './stories.ts';
+import { walked, type Glance } from './walk.ts';
 
 /** How long to wait for a page, in milliseconds. */
 const waits = { quiet: 500, settle: 10_000, page: 30_000 };
@@ -38,9 +40,11 @@ function areTexts(value: unknown): value is readonly string[] {
  */
 function sourceOf(value: unknown): Source | undefined {
   if (!isFields(value)) return undefined;
-  const { kind, root, entries, single, folder, program, script } = value;
+  const { kind, root, entries, single, stories, folder, program, script } = value;
   if (kind === 'files' && typeof root === 'string' && areTexts(entries))
     return { kind, root, entries, single: single === true };
+  if (kind === 'stories' && typeof root === 'string' && areTexts(stories))
+    return { kind, root, stories };
   if (kind !== 'server' || typeof folder !== 'string' || typeof program !== 'string')
     return undefined;
   return typeof script === 'string' ? { kind, folder, program, script } : undefined;
@@ -54,9 +58,10 @@ function sourceOf(value: unknown): Source | undefined {
 function planOf(text: string): Plan | undefined {
   const value: unknown = JSON.parse(text);
   if (!isFields(value)) return undefined;
-  const { task, changed, folder, browser } = value;
+  const { task, changed, folder, stories, browser } = value;
   if (task === 'find' && areTexts(changed)) return { task, changed };
-  if (task === 'build' && typeof folder === 'string') return { task, folder };
+  if (task === 'build' && typeof folder === 'string' && areTexts(stories))
+    return { task, folder, stories };
   const source = sourceOf(value['source']);
   if (task !== 'look' || typeof browser !== 'string') return undefined;
   return source === undefined ? undefined : { task, browser, source };
@@ -79,11 +84,30 @@ async function leave(name: string, value: unknown): Promise<void> {
  * @returns Their address, `gone` when the copy has no such folder, or undefined when the project's own server was not ready.
  */
 async function addressed(source: Source): Promise<string | undefined> {
-  const folder = source.kind === 'files' ? source.root : source.folder;
+  const folder = source.kind === 'server' ? source.folder : source.root;
   const facts = await stat(folder).catch(() => undefined);
   if (facts?.isDirectory() !== true) return 'gone';
   if (source.kind === 'server') return launched(source.program, source.script, folder, patience);
-  return (await served(folder, source.single)).address;
+  return (await served(folder, source.kind === 'files' && source.single)).address;
+}
+
+/**
+ * Names where a look starts.
+ * @param source Where the pages come from.
+ * @returns The files or the stories to start from.
+ */
+function startsOf(source: Source): readonly string[] {
+  switch (source.kind) {
+    case 'files':
+      return source.entries;
+    case 'stories':
+      return source.stories;
+    case 'server':
+      return ['index.html'];
+    default:
+      source satisfies never;
+      throw new Error('unreachable');
+  }
 }
 
 /**
@@ -109,18 +133,20 @@ async function looked(plan: Extract<Plan, { task: 'look' }>): Promise<string | u
   const hear = (reason: string): void => {
     trouble ??= reason;
   };
+  const { source } = plan;
   const look = await walked(
-    async (path) => {
+    async (path): Promise<Glance> => {
       const opened = await browser.open();
       if (!opened.ok) {
         hear(opened.reason);
         return missedPage('failed');
       }
-      const seen = await glanced(opened.page, address, path, waits, hear);
+      const shown = source.kind === 'stories' ? storyAt(path) : path;
+      const seen = await glanced(opened.page, address, shown, waits, hear);
       await opened.close();
-      return seen;
+      return source.kind === 'stories' ? { ...seen, links: [] } : seen;
     },
-    plan.source.kind === 'files' ? plan.source.entries : ['index.html'],
+    startsOf(source),
     keep,
     limits,
   );
@@ -132,13 +158,12 @@ async function looked(plan: Extract<Plan, { task: 'look' }>): Promise<string | u
 const plan = planOf(await readFile(join(import.meta.dirname, 'plan.json'), 'utf8'));
 if (plan === undefined) throw new Error('the plan is none');
 if (plan.task === 'find') {
-  const files = await listed('.', fileLimit);
-  await leave('found.json', siteOf(files, plan.changed, await buildersOf('.', files)));
+  await leave('found.json', await sought('.', plan.changed));
   process.exit(0);
 }
 if (plan.task === 'build') {
   const say = (value: Built): Promise<void> => leave('built.json', value);
-  const made = await built('.', plan.folder, commanded, say);
+  const made = await built('.', plan, commanded, say);
   await say(made);
   process.exit(made.kind === 'failed' ? 1 : 0);
 }

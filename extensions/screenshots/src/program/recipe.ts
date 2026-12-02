@@ -73,16 +73,47 @@ export function outputOf(
     const near = foldersOf(file).findLast((top) => after.has(inside(top, 'index.html')));
     return near === undefined ? [] : [near];
   });
-  const [root] = (made.length > 0 ? made : over).toSorted(
+  const root = nearest(made.length > 0 ? made : over, folder);
+  if (root === undefined) return undefined;
+  const pages = pagesOf([...after.keys()], root);
+  const own = pages.filter((page) => page !== '404.html');
+  return { root, entries: pages, single: own.length === 1 };
+}
+
+/**
+ * Finds the folder a build of stories made: the topmost one it wrote an index and a frame in, inside the package before outside it.
+ * @param before The files before the build, each with a mark that changes when it is written.
+ * @param after The files after it.
+ * @param folder The package's folder.
+ * @returns The folder, or undefined when the build made none.
+ */
+export function bookOf(
+  before: ReadonlyMap<string, string>,
+  after: ReadonlyMap<string, string>,
+  folder: string,
+): string | undefined {
+  const fresh = (file: string): boolean => after.has(file) && before.get(file) !== after.get(file);
+  const books = [...after.keys()]
+    .filter((file) => /(?:^|\/)iframe\.html$/.test(file) && fresh(file))
+    .map((file) => foldersOf(file).at(-1) ?? '.')
+    .filter((top) => fresh(inside(top, 'index.json')));
+  return nearest(books, folder);
+}
+
+/**
+ * Picks the topmost of some folders, inside the package before outside it.
+ * @param folders The folders.
+ * @param folder The package's folder.
+ * @returns The folder, or undefined when there is none.
+ */
+function nearest(folders: readonly string[], folder: string): string | undefined {
+  const [first] = folders.toSorted(
     (left, right) =>
       rank(folder, left) - rank(folder, right) ||
       depth(left) - depth(right) ||
       (left < right ? -1 : 1),
   );
-  if (root === undefined) return undefined;
-  const pages = pagesOf([...after.keys()], root);
-  const own = pages.filter((page) => page !== '404.html');
-  return { root, entries: pages, single: own.length === 1 };
+  return first;
 }
 
 /**

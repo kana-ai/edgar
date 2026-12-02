@@ -183,7 +183,7 @@ async function pictureOf(page: Page): Promise<Answer> {
  */
 function reasonOf(path: string, status: number, facts: Fields, text: string): Withheld | null {
   if (status !== 200) return 'status';
-  if (facts['asks'] === true && facts['path'] !== path) return 'login';
+  if (facts['asks'] === true && facts['path'] !== path.split('?')[0]) return 'login';
   if (facts['blank'] === true) return 'blank';
   if (Buffer.byteLength(text) > limits.text) return 'large';
   return unfilled.test(text) ? 'template' : null;
