@@ -74,7 +74,7 @@ const triagedFields = z.object(Triaged.shape);
  * @param state A state past triage, which holds every field of the triaged state, so a failure to read it back is a bug.
  * @returns The triaged state.
  */
-export function triagedOf(state: z.infer<typeof Triaged>): z.infer<typeof Triaged> {
+function triagedOf(state: z.infer<typeof Triaged>): z.infer<typeof Triaged> {
   return triagedFields.parse(state);
 }
 
