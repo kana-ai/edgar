@@ -1,17 +1,2 @@
-# Every change needs a maintainer's review before it merges.
-* @oussamakana @symbill
-
-# Paths that run code with the repository's rights, or that decide what gets installed or built.
-# They are listed on their own so they keep an explicit owner if the rule above ever widens.
-/.github/ @oussamakana
-/package.json @oussamakana
-/bun.lock @oussamakana
-/bunfig.toml @oussamakana
-/osv-scanner.toml @oussamakana
-/tools/release/ @oussamakana
-/packages/runtime/host/ @oussamakana
-
-# Instructions that coding agents follow.
-/AGENTS.md @oussamakana
-/REVIEW.md @oussamakana
-/skills/ @oussamakana
+# Every change needs one approval from a member of the Kana team before it merges; any one of them is enough.
+* @oussamakana @symbill @CharlesSymmetri @baptiste-des @mikekana @jeffeDurand
