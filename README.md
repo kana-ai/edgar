@@ -202,16 +202,17 @@ When a maintainer pushes a version tag, [CI](docs/operating/releasing.md) builds
 
 EDGAR stands on the work of these projects and companies. Thank you.
 
-| Technology                                   | What EDGAR uses it for                                | Made by                                      |
-| -------------------------------------------- | ----------------------------------------------------- | -------------------------------------------- |
-| [Bun](https://bun.sh)                        | Runs every part of EDGAR, and installs and tests it.  | [@oven-sh](https://github.com/oven-sh)       |
-| [TypeScript](https://www.typescriptlang.org) | The language of EDGAR and of every extension.         | [@microsoft](https://github.com/microsoft)   |
-| [PostgreSQL](https://www.postgresql.org)     | Stores every run, step and setting.                   | [@postgres](https://github.com/postgres)     |
-| [ParadeDB](https://www.paradedb.com)         | The database image: Postgres with search and vectors. | [@paradedb](https://github.com/paradedb)     |
-| [Turborepo](https://turborepo.com)           | Runs the checks and tests of every package.           | [@vercel](https://github.com/vercel)         |
-| [Next.js](https://nextjs.org)                | The web console.                                      | [@vercel](https://github.com/vercel)         |
-| [Anthropic](https://www.anthropic.com)       | Models for agent sessions.                            | [@anthropics](https://github.com/anthropics) |
-| [OpenAI](https://openai.com)                 | Models for agent sessions.                            | [@openai](https://github.com/openai)         |
+| Technology                                   | What EDGAR uses it for                                | Made by                                        |
+| -------------------------------------------- | ----------------------------------------------------- | ---------------------------------------------- |
+| [Bun](https://bun.sh)                        | Runs every part of EDGAR, and installs and tests it.  | [@oven-sh](https://github.com/oven-sh)         |
+| [TypeScript](https://www.typescriptlang.org) | The language of EDGAR and of every extension.         | [@microsoft](https://github.com/microsoft)     |
+| [PostgreSQL](https://www.postgresql.org)     | Stores every run, step and setting.                   | [@postgres](https://github.com/postgres)       |
+| [ParadeDB](https://www.paradedb.com)         | The database image: Postgres with search and vectors. | [@paradedb](https://github.com/paradedb)       |
+| [Turborepo](https://turborepo.com)           | Runs the checks and tests of every package.           | [@vercel](https://github.com/vercel)           |
+| [Next.js](https://nextjs.org)                | The web console.                                      | [@vercel](https://github.com/vercel)           |
+| [Tree-sitter](https://tree-sitter.github.io) | Parses code for `edgar code`.                         | [@tree-sitter](https://github.com/tree-sitter) |
+| [Anthropic](https://www.anthropic.com)       | Models for agent sessions.                            | [@anthropics](https://github.com/anthropics)   |
+| [OpenAI](https://openai.com)                 | Models for agent sessions.                            | [@openai](https://github.com/openai)           |
 
 EDGAR also connects to these services through its extensions:
 

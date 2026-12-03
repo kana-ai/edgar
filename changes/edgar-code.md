@@ -1,0 +1,3 @@
+### Added
+
+- `edgar code` reads code for an agent in one call instead of many. `edgar code outline <file>` lists every function, method, class, interface, type and exported value with its line range, nested as written. `edgar code symbol <file> <name>` prints one symbol whole, by a plain name or one like `Cart.total`. `edgar code lines <file> <a-b> ...` prints several line ranges of any text file at once. Outlines cover JavaScript, TypeScript, TSX, Go, Python and Rust. The command reads only files under `--root` (the current folder by default), with links resolved, and refuses a file over 5 MB.
