@@ -1,4 +1,4 @@
-# Every change needs one approval from one of these maintainers before it merges; any one of them is enough.
+# Every change needs a maintainer's review before it merges.
 * @oussamakana @symbill @baptiste-des
 
 # Paths that run code with the repository's rights, or that decide what gets installed or built.
