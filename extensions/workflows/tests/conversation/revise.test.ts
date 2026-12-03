@@ -126,6 +126,21 @@ describe('cardRevise', () => {
     });
   });
 
+  test('a change described past its limit is cut at a word, and the reviser is not asked again', async () => {
+    const state = await revisable();
+    state.replies.revise = JSON.stringify({
+      done: [{ comment: 'c-1', change: 'Moved the delay '.repeat(80) }],
+      answered: [],
+      refused: [],
+      noticed: [],
+      question: null,
+    });
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:revise')).toHaveLength(1);
+    expect(state.replied.get('reply:c-1')?.text).toContain('- Moved the delay Moved');
+  });
+
   test('announces the review done once the change is pushed, and not when nothing was pushed', async () => {
     const state = await revisable();
     const driven = await drive(flow(state), state, comment);
@@ -223,10 +238,6 @@ describe('cardRevise', () => {
     [
       'the old no-change prefix shape without answered or noticed',
       JSON.stringify({ done: [], refused: [], question: null }),
-    ],
-    [
-      'a question longer than 240 characters',
-      JSON.stringify({ ...JSON.parse(doneReply), question: `${'a'.repeat(240)}?` }),
     ],
   ])('a reviser reply with %s stops the run before any push', async (_name, reply) => {
     const state = await revisable();

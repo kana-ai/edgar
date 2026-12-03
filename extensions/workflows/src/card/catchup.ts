@@ -2,7 +2,7 @@ import { ok, problem, type CallFailure, type Result } from '@edgar/core';
 import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
-import { catchUpQuestion, catchUpStoppedText, pullLink } from '../shared/messages';
+import { catchUpQuestion, catchUpStoppedText, prose, pullLink } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { Drafted, RetryOption, type Halt, type RetryAnswer } from '../shared/state';
 import { halted } from './tracker';
@@ -11,8 +11,8 @@ import { ask, heard, optionsOf } from './questions';
 
 /** What the merger answers: how it resolved the conflicts, or why a person must. */
 const MergeAnswer = z.union([
-  z.strictObject({ resolved: z.string().min(1).max(2000) }),
-  z.strictObject({ refusal: z.string().min(1).max(1000) }),
+  z.strictObject({ resolved: prose(2000) }),
+  z.strictObject({ refusal: prose(1000) }),
 ]);
 
 /** How many catch-ups of a run may fail before each next failure parks on a person. */

@@ -2,7 +2,14 @@ import { err, ok, problem, type CallFailure, type Problem, type Result } from '@
 import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
-import { blockedText, declinedText, refusedText, sentence, stoppedText } from '../shared/messages';
+import {
+  blockedText,
+  declinedText,
+  prose,
+  refusedText,
+  sentence,
+  stoppedText,
+} from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { nextRound, parkReason, reviewLimits } from '../verdicts/review';
 import {
@@ -25,7 +32,7 @@ import { heard } from './questions';
 /** What the fixer answers: what it changed, or why it will not fix a finding. */
 export const FixAnswer = z.union([
   z.strictObject({ changed: z.string() }),
-  z.strictObject({ refusal: z.string().min(1).max(1000) }),
+  z.strictObject({ refusal: prose(1000) }),
 ]);
 
 /**

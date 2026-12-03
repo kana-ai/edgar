@@ -218,17 +218,17 @@ const Replan = z.strictObject({
 
 /** What the analyst found before the plan: why the problem happens, where in the code, and what shows it. */
 export const Analysis = z.strictObject({
-  cause: z.string().min(1).max(2000),
+  cause: prose(2000),
   locations: z
     .array(
       z.strictObject({
         path: z.string().min(1).max(500),
         line: z.int().min(1),
-        why: z.string().min(1).max(500),
+        why: prose(500),
       }),
     )
     .max(20),
-  evidence: z.string().min(1).max(2000),
+  evidence: prose(2000),
 });
 /** What the analyst found before the plan. */
 export type Analysis = z.infer<typeof Analysis>;
@@ -289,7 +289,7 @@ export const Finding = z.strictObject({
   path: z.string().min(1).max(500),
   line: FindingLines.exactOptional(),
   severity: z.enum(['blocker', 'major', 'suggestion']).exactOptional(),
-  summary: z.string().min(1).max(1000),
+  summary: prose(1000),
   why: prose(1000).exactOptional(),
   suggestion: z.string().max(20_000).exactOptional(),
 });
@@ -297,7 +297,7 @@ export const Finding = z.strictObject({
 /** The bouncer's risk of the change as it will ship once the upheld findings are fixed, with its reason. */
 export const BouncerRisk = z.strictObject({
   level: z.enum(['low', 'medium', 'high']),
-  reason: z.string().min(1).max(1000),
+  reason: prose(1000),
 });
 
 /** The recorded facts of one review round: the whole diff against the base after it, the tree's fingerprint, the findings upheld and dropped, why the reviewer could not read the change, if it could not, and the bouncer's risk, which a round stored before it lacks. */
@@ -456,14 +456,12 @@ export const HoldOption = z.enum(['ship', 'stop']);
 
 /** What the verifier answers: what no check proved, the risk with its reason, whether the change may go to a ready pull request or must stay a draft, what the diff does in its words, and for a hold what a person reviewing the draft must check, as a question, with the answer it recommends; a reply from before those last fields has none. */
 export const Vetting = z.strictObject({
-  untested: z
-    .array(z.strictObject({ what: z.string().min(1).max(300), why: z.string().min(1).max(1000) }))
-    .max(50),
+  untested: z.array(z.strictObject({ what: prose(300), why: prose(1000) })).max(50),
   risk: z.enum(['low', 'medium', 'high']),
-  riskReason: z.string().min(1).max(1000),
+  riskReason: prose(1000),
   verdict: z.enum(['ship', 'hold']),
-  changed: z.string().trim().min(1).max(2000).optional(),
-  question: z.string().trim().min(1).max(300).optional(),
+  changed: z.string().trim().pipe(prose(2000)).optional(),
+  question: z.string().trim().pipe(prose(300)).optional(),
   recommendation: HoldOption.optional(),
 });
 

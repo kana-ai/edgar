@@ -2,7 +2,7 @@ import { Jump } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import type { Reask } from '../../src/shared/state';
-import { reread } from '../../src/shared/reply';
+import { replyJson, reread } from '../../src/shared/reply';
 
 const Shape = z.strictObject({ title: z.string().max(5), tags: z.array(z.string()).max(1) });
 
@@ -63,11 +63,33 @@ describe('reread', () => {
     });
   });
 
-  test('a fence with prose around it is still not JSON', () => {
-    const text = 'Here it is:\n```json\n{"title":"ok","tags":[]}\n```';
+  test.each([
+    ['prose before an object', 'I made the plan.\n{"title":"ok","tags":[]}'],
+    ['an object with a stray fence after it', '{"title":"ok","tags":[]}\n```'],
+    ['prose before a fenced block', 'Here it is:\n```json\n{"title":"ok","tags":[]}\n```\nDone.'],
+    ['an earlier brace inside the prose', 'I kept {braces} in the text.\n{"title":"ok","tags":[]}'],
+    ['an example object before the last one', 'Like {"title":"no"}, so:\n{"title":"ok","tags":[]}'],
+  ])('reads %s as its JSON', (_shape, text) => {
+    expect(reread('plan', { text }, Shape, state)).toEqual({
+      ok: true,
+      value: { value: { title: 'ok', tags: [] }, state: { input: 'card' } },
+    });
+  });
+
+  test('reads the outer object when a reply holds two', () => {
+    const text = 'First {"a":1} then {"b":{"c":2}}';
+    expect(replyJson(text)).toEqual({ ok: true, value: { b: { c: 2 } } });
+  });
+
+  test('the schema still decides on a value found inside prose', () => {
+    const text = 'Here:\n{"title":"too long","tags":[]}';
     const read = reread('plan', { text }, Shape, state);
     const jump = read.ok && read.value instanceof Jump ? read.value : undefined;
-    expect(jump?.output.reask?.problems).toEqual(['the top level: not JSON']);
+    expect(jump?.output.reask?.problems).toEqual(['title: at most 5 characters; yours had 8']);
+  });
+
+  test('gives up on prose with braces but no object', () => {
+    expect(replyJson('{ not json } and { neither }')).toEqual({ ok: false, error: 'not JSON' });
   });
 
   test('keeps the reply only up to its limit', () => {
