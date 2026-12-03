@@ -68,21 +68,52 @@ function reasonOf(issue: z.core.$ZodIssue): string {
   return `${bound} ${unit}${had}`;
 }
 
-/** A reply wrapped whole in one code fence, with an optional json tag. */
-const fencedReply = /^```(?:json)?[ \t]*\n([\s\S]*?)\n?```$/i;
+/** A code fence with an optional json tag, anywhere in a reply. */
+const fencedBlock = /```(?:json)?[ \t]*\n([\s\S]*?)\n?```/gi;
+
+/** How many opening braces the search for an object inside prose tries before it gives up. */
+const objectTries = 200;
 
 /**
- * Parses an agent's reply as JSON, reading inside one code fence when the fence wraps the whole reply, as models often send it.
+ * Parses text as JSON.
+ * @param text The text.
+ * @returns The parsed value, or not JSON.
+ */
+function parsed(text: string): Result<unknown, string> {
+  return fromThrowing(
+    (): unknown => JSON.parse(text),
+    () => 'not JSON',
+  );
+}
+
+/**
+ * Finds the outermost JSON object that ends at the text's last closing brace, trying each opening brace from the start, so prose before the object, with braces of its own, is skipped.
+ * @param text The text.
+ * @returns The first object that parses, or not JSON.
+ */
+function outermostObject(text: string): Result<unknown, string> {
+  const end = text.lastIndexOf('}');
+  let start = text.indexOf('{');
+  for (let tries = 0; start !== -1 && start < end && tries < objectTries; tries += 1) {
+    const value = parsed(text.slice(start, end + 1));
+    if (value.ok) return value;
+    start = text.indexOf('{', start + 1);
+  }
+  return err('not JSON');
+}
+
+/**
+ * Parses an agent's reply as JSON, as models send it: the whole reply, else the last code fence in it, else the outermost object that ends at its last closing brace, so prose around the JSON or a stray fence after it never costs a re-ask; the step's schema still decides whether the value is right.
  * @param text The reply.
  * @returns The parsed value, or not JSON.
  */
 export function replyJson(text: string): Result<unknown, string> {
   const trimmed = text.trim();
-  const inner = fencedReply.exec(trimmed)?.[1] ?? trimmed;
-  return fromThrowing(
-    (): unknown => JSON.parse(inner),
-    () => 'not JSON',
-  );
+  const whole = parsed(trimmed);
+  if (whole.ok) return whole;
+  const fenced = [...trimmed.matchAll(fencedBlock)].at(-1)?.[1];
+  const inFence = fenced === undefined ? whole : parsed(fenced);
+  return inFence.ok ? inFence : outermostObject(trimmed);
 }
 
 /**

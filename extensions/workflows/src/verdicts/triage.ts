@@ -16,12 +16,12 @@ export const ProposedClose = z.strictObject({
   reason: silenceReason.exclude(['accepted']),
 });
 
-/** What triage decides about a card assigned to Edgar: "work" goes on to a plan, "nothing" ends the run with the reason on the card, "person" ends it and tells a person where questions go, "review" asks for a review of the pull request it names and ends the run, and "move" hands a finding to the project it names; "person" may say in `ask`, in one sentence, what the person must do, and in `close` how to close the finding the card is in its scanner, a close that cannot be read being left out, so it never sinks the decision; it never asks first, since an assigned card means go. Its reason is cut at a word past 1000 characters, since no step branches on it. */
+/** What triage decides about a card assigned to Edgar: "work" goes on to a plan, "nothing" ends the run with the reason on the card, "person" ends it and tells a person where questions go, "review" asks for a review of the pull request it names and ends the run, and "move" hands a finding to the project it names; "person" may say in `ask`, in one sentence, what the person must do, and in `close` how to close the finding the card is in its scanner, a close that cannot be read being left out, so it never sinks the decision; it never asks first, since an assigned card means go. Its reason is cut at a word past 1000 characters, since no step branches on it, and an answer that leaves its facts out cites none. */
 export const TriageAnswer = z
   .strictObject({
     decision: z.enum(['work', 'nothing', 'person', 'review', 'move']),
     reason: prose(1000),
-    facts: z.array(CitedFact).max(20),
+    facts: z.array(CitedFact).max(20).default([]),
     pull: ReviewedPull.optional(),
     project: z.string().max(100).optional(),
     ask: prose(1000).optional(),

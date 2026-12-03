@@ -21,6 +21,7 @@ import { z } from 'zod';
 import { errors } from '../error';
 import { reask, stop, type Stop } from '../shared/state';
 import { reread, type Reply } from '../shared/reply';
+import { prose } from '../shared/messages';
 
 const groupLimit = 100;
 const openLimit = 100;
@@ -82,14 +83,14 @@ export type Evidence = z.infer<typeof Evidence>;
 
 /** The investigator's reply: a summary of the window, one finding per root cause with the fingerprint of one of the lines it cites, and what it could not see. */
 export const WindowReport = z.strictObject({
-  summary: z.string().min(1).max(2000),
+  summary: prose(2000),
   findings: z
     .array(
       z.strictObject({
         fingerprint: EvidenceLine.shape.fingerprint,
-        title: z.string().min(1).max(200),
-        description: z.string().min(1).max(4000),
-        service: z.string().min(1).max(200),
+        title: prose(200),
+        description: prose(4000),
+        service: prose(200),
         severity: z.enum(['error', 'warning']),
         evidence: z.array(EvidenceRef).min(1).max(20),
         seen: z.int().min(0),

@@ -13,12 +13,13 @@ import {
 } from '../shared/state';
 import { changedLines, smallChangeLines } from '../verdicts/review';
 import { current } from './guards';
+import { prose } from '../shared/messages';
 import { carried, Reply, reread } from '../shared/reply';
 
 /** What the reviewer answers: its findings, or what kept it from reading the change. */
 const ReviewAnswer = z.union([
   Findings.pick({ findings: true }),
-  z.strictObject({ unreviewed: z.string().min(1).max(1000) }),
+  z.strictObject({ unreviewed: prose(1000) }),
 ]);
 
 /**

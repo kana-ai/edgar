@@ -10,6 +10,17 @@ describe('parseTriage', () => {
     expect(parseTriage(answer)).toEqual({ ...answer, unreadable: 0, issues: [] });
   });
 
+  test('an answer without facts cites none, and its decision stands', () => {
+    const verdict = parseTriage({ decision: 'nothing', reason: 'Already fixed.' });
+    expect(verdict).toEqual({
+      decision: 'nothing',
+      reason: 'Already fixed.',
+      facts: [],
+      unreadable: 0,
+      issues: [],
+    });
+  });
+
   test('a malformed answer is worked, so the planner decides and nobody is asked, with the issue paths and never the values', () => {
     const verdict = parseTriage({ decision: 'hidden-value', reason: '', facts: [] });
     expect(verdict.decision).toBe('work');

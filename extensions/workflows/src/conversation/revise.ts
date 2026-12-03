@@ -26,7 +26,7 @@ import {
 import { z } from 'zod';
 import { errors } from '../error';
 import { pullTitle } from '../card/body';
-import { pullLink, reviewDone, revisedText, type RevisedOutcome } from '../shared/messages';
+import { prose, pullLink, reviewDone, revisedText, type RevisedOutcome } from '../shared/messages';
 import { Plan } from '../card/plan';
 import { card, voice } from '../shared/prompts';
 import { emptyChange, forgeOf, pushed, pushFound } from '../card/push';
@@ -108,19 +108,11 @@ const commentRef = z.string().min(1).max(290);
 
 /** What the reviser replies: what it changed, answered, refused and noticed, and one question or null. */
 const ReviserReply = z.strictObject({
-  done: z
-    .array(z.strictObject({ comment: commentRef, change: z.string().min(1).max(1000) }))
-    .max(50),
-  answered: z
-    .array(z.strictObject({ comment: commentRef, answer: z.string().min(1).max(1000) }))
-    .max(50),
-  refused: z
-    .array(z.strictObject({ comment: commentRef, reason: z.string().min(1).max(1000) }))
-    .max(50),
-  noticed: z
-    .array(z.strictObject({ what: z.string().min(1).max(300), where: z.string().min(1).max(300) }))
-    .max(50),
-  question: z.string().min(1).max(240).nullable(),
+  done: z.array(z.strictObject({ comment: commentRef, change: prose(1000) })).max(50),
+  answered: z.array(z.strictObject({ comment: commentRef, answer: prose(1000) })).max(50),
+  refused: z.array(z.strictObject({ comment: commentRef, reason: prose(1000) })).max(50),
+  noticed: z.array(z.strictObject({ what: prose(300), where: prose(300) })).max(50),
+  question: prose(240).nullable(),
 });
 
 /** After the reviser answered without a question; the checks and the push fill in as they run. */

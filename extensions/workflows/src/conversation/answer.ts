@@ -21,7 +21,7 @@ import {
 } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
-import { answerText, cutAtWord } from '../shared/messages';
+import { answerText, cutAtWord, prose } from '../shared/messages';
 import { voice } from '../shared/prompts';
 import { forgeOf } from '../card/push';
 import { Posted } from '../pull/state';
@@ -96,7 +96,7 @@ const AnswerReply = z.strictObject({
   sources: z.array(z.string().min(1).max(500)).max(50),
   sure: z.boolean(),
   close: z
-    .strictObject({ note: z.string().trim().min(1).max(2000), reason: silenceReason })
+    .strictObject({ note: z.string().trim().pipe(prose(2000)), reason: silenceReason })
     .optional(),
   work: z.boolean().optional(),
 });

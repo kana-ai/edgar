@@ -1861,6 +1861,44 @@ describe('the bouncer', () => {
   });
 });
 
+describe('long texts', () => {
+  test('a reason, summary or note past its limit is cut at a word, and the run goes on without asking again', async () => {
+    const state = world();
+    const long = (limit: number) => 'word '.repeat(limit / 4);
+    state.project = { ...state.project, analyze: true };
+    state.replies.analyze = JSON.stringify({
+      cause: long(2000),
+      locations: [{ path: 'src/button.ts', line: 12, why: long(500) }],
+      evidence: long(2000),
+    });
+    state.replies.implement = JSON.stringify({
+      test: { name: 'button', run: 'bun test tests/button.test.ts' },
+      notes: long(2000),
+    });
+    state.replies.review = JSON.stringify({
+      findings: [{ id: 'f1', path: 'src/button.ts', summary: long(1000) }],
+    });
+    state.replies.bounce = JSON.stringify({
+      upheld: [],
+      dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
+      risk: 'low',
+      riskReason: long(1000),
+    });
+    state.replies.vet = JSON.stringify({
+      untested: [{ what: long(300), why: long(1000) }],
+      risk: 'low',
+      riskReason: long(1000),
+      verdict: 'ship',
+      changed: long(2000),
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.prompts.filter((prompt) => prompt.includes('did not match'))).toEqual([]);
+    for (const step of ['analyze', 'implement', 'review', 'bounce', 'vet'])
+      expect(driven.reached.filter((reached) => reached === step)).toHaveLength(1);
+  });
+});
+
 describe('implementer accounting', () => {
   const unfinished = JSON.stringify({
     test: { name: 'button', run: 'bun test tests/button.test.ts' },
