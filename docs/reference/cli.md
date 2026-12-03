@@ -102,6 +102,24 @@ edgar inspect tools
 
 Prints, as JSON, the tool schemas that `edgard` serves on `/mcp`.
 
+### edgar code
+
+```text
+edgar code outline <file> [--root <folder>]
+edgar code symbol <file> <name> [--root <folder>]
+edgar code lines <file> <a-b> [<a-b> ...] [--root <folder>]
+```
+
+Reads code without opening a file slice by slice. Agent sessions can call it through their shell, whatever their runtime.
+
+- `outline` prints the file's line count, then one line per function, method, class, interface, type, enum, namespace, const arrow function, object of functions and exported value: `<start>-<end>  <kind>  <name>`, indented by nesting. A nested name is dotted, such as `Cart.total`. A Go method is named by its receiver, such as `Server.Start`, and a Rust `impl` block by its type.
+- `symbol` prints the named symbol whole, with line numbers. The name is plain (`total`) or dotted (`Cart.total`), and matches the end of a dotted name. When several symbols match, it prints each one.
+- `lines` prints each range with line numbers, in one call. A single number is one line, and an end past the last line stops there. It reads any text file.
+
+`outline` and `symbol` read `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts`, `.tsx`, `.go`, `.py` and `.rs` files, parsed with tree-sitter. For any other file they say the language is not supported and point to `lines`. A file with a syntax error is still outlined as far as it can be read.
+
+It reads files only under `--root` (the current folder by default). A relative file is read from `--root`, and paths are printed relative to it. Each file is resolved with its links first, so a path or a link that leads outside `--root` is refused, as is a file over 5 MB. It is meant to run from the folder EDGAR is installed in, with `--root` set to the checkout, so that a checkout's own Bun settings and `.env` are never loaded. A refusal is one line on stderr with exit code 1. The parser loads only for `edgar code outline` and `edgar code symbol`.
+
 ### Preset files
 
 A preset file is a TOML file for `edgar init --preset`:
