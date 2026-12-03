@@ -225,6 +225,39 @@ export function findingLine(finding: Finding): string {
   return `${finding.id} ${finding.path}${span}${weight}: ${finding.summary}`;
 }
 
+/** How a reviewer places a finding and says why, which both reviews ask for. */
+const placing =
+  'Give "line" when a finding is about lines the diff shows: the first and last line, 1-based, of the file as the change leaves it. Leave it out for a finding about the whole file. "why" says in plain words what goes wrong and when.';
+
+/**
+ * Lists a finding for a prompt with why it matters and how the bouncer reproduced it, when they are known.
+ * @param finding The finding.
+ * @returns Its lines.
+ */
+function explained(finding: Finding): string[] {
+  return [
+    `- ${findingLine(finding)}`,
+    ...(finding.why === undefined ? [] : [`  Why: ${finding.why}`]),
+    ...(finding.evidence === undefined ? [] : [`  Reproduced: ${finding.evidence}`]),
+  ];
+}
+
+/**
+ * Fences what the fixer said it changed in each earlier round, so a later round knows what changed before it.
+ * @param rounds The review rounds so far.
+ * @returns The note and the fenced list, or nothing before the first fix.
+ */
+function earlierChanges(rounds: readonly RoundFacts[]): string[] {
+  const lines = rounds.flatMap((round) =>
+    round.changed === undefined ? [] : [`- Round ${round.round}: ${round.changed}`],
+  );
+  if (lines.length === 0) return [];
+  return [
+    'What the fixer said it changed in earlier rounds:',
+    fence(untrusted(lines.join('\n')), 'earlier fixes'),
+  ];
+}
+
 /**
  * Fences the earlier review rounds with the bouncer's drop reasons, so a dropped finding is not raised again without new evidence.
  * @param rounds The review rounds so far.
@@ -483,9 +516,11 @@ export function reviewPrompt(state: z.infer<typeof Reviewable>): string {
     ...(cut ? ['The diff is cut at a line; read the rest in the checkout.'] : []),
     fence(untrusted(text || 'The diff is empty.'), 'the diff', { maxBytes: diffLimit * 3 }),
     ...history(state.rounds),
+    ...earlierChanges(state.rounds),
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
-    'Reply with one JSON object: {"findings": [{"id": string, "path": string, "summary": string}]}. If you could not read the change, reply {"unreviewed": string} saying what stopped you instead; never report that as a finding.',
+    placing,
+    'Reply with one JSON object: {"findings": [{"id": string, "path": string, "line"?: {"start": number, "end": number}, "summary": string, "why": string}]}. If you could not read the change, reply {"unreviewed": string} saying what stopped you instead; never report that as a finding.',
     card(state),
   ].join('\n\n');
 }
@@ -547,7 +582,7 @@ export function pullReviewPrompt(state: z.infer<typeof Reviewable>): string {
   return [
     'Review this pull request a person opened. Its diff against the base branch is below, and the checkout holds the rest, with the base branch merged in. Do not edit anything.',
     'List every real problem in the change: "blocker" for one that must be fixed before a merge, such as a bug, a security hole or lost data, and "major" for one that should be fixed. List also each improvement worth making, as "suggestion". Leave out matters of taste.',
-    'Give "line" when a finding is about lines the diff shows: the first and last line, 1-based, of the file as the change leaves it. Leave it out for a finding about the whole file. "why" says in plain words what goes wrong and when.',
+    placing,
     'The author applies a "suggestion" with one click, so give one for every finding whose fix can be written in its own lines: widen "line" to every line the fix replaces, and give the whole new text of those lines, with their indentation and no diff markers; an empty string deletes them. Leave it out only when the fix needs another file or lines the range cannot cover.',
     ...(cut ? ['The diff is cut at a line; read the rest in the checkout.'] : []),
     fence(untrusted(text || 'The diff is empty.'), 'the diff', { maxBytes: diffLimit * 3 }),
@@ -645,17 +680,15 @@ export function applyPrompt(state: Posted): string {
  * @returns The prompt.
  */
 export function bouncePrompt(state: z.infer<typeof Findings>): string {
-  const findings = state.findings.flatMap((finding) => [
-    `- ${findingLine(finding)}`,
-    ...(finding.why === undefined ? [] : [`  Why: ${finding.why}`]),
-  ]);
+  const findings = state.findings.flatMap(explained);
   return [
     'Reproduce each finding in a throwaway copy before you uphold it. Do not edit the checkout.',
     planned(state),
     fence(untrusted(findings.join('\n') || 'No findings.'), 'the reviewer'),
     ...history(state.rounds),
+    ...earlierChanges(state.rounds),
     'Rate the risk of the change as it will ship once the upheld findings are fixed: how likely merging it gives the people who own the code something they do not want, or breaks something. Say why in riskReason, in one sentence.',
-    'Reply with one JSON object: {"upheld": [ids], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, "summary": string}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding above in upheld or dropped. Put in "own" each blocking problem you found yourself and reproduced, or leave it [].',
+    'Reply with one JSON object: {"upheld": [{"id": string, "evidence": string}], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, "summary": string, "evidence": string}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding above in upheld or dropped. "evidence" says how you reproduced it and what you saw, so the fixer starts from it. Put in "own" each blocking problem you found yourself and reproduced, or leave it [].',
     card(state),
   ].join('\n\n');
 }
@@ -666,13 +699,12 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
  * @returns The prompt.
  */
 export function fixPrompt(state: z.infer<typeof Reviewed>): string {
-  const findings = (state.rounds.at(-1)?.upheld ?? []).map(
-    (finding) => `- ${findingLine(finding)}`,
-  );
+  const findings = (state.rounds.at(-1)?.upheld ?? []).flatMap(explained);
   return [
     'Fix each upheld review finding in the checkout. Change only what the findings need; when a finding needs a file outside the plan, change it too, and Edgar adds it to the plan.',
     planned(state),
     fence(untrusted(findings.join('\n')), 'the reviewer'),
+    ...earlierChanges(state.rounds),
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
     voice,

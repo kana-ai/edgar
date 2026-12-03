@@ -76,8 +76,23 @@ function keptRisk(
   return rounds.at(-1)?.risk;
 }
 
+/** A finding the bouncer upheld: its id alone, or its id with how the bouncer reproduced it. */
+const Upheld = z.union([
+  z.string(),
+  z.strictObject({ id: z.string(), evidence: Finding.shape.evidence }),
+]);
+
+/**
+ * Names the id of a finding the bouncer upheld, in either shape.
+ * @param upheld The upheld entry.
+ * @returns Its id.
+ */
+function upheldId(upheld: z.infer<typeof Upheld>): string {
+  return typeof upheld === 'string' ? upheld : upheld.id;
+}
+
 const Verdicts = z.strictObject({
-  upheld: z.array(z.string()),
+  upheld: z.array(Upheld),
   dropped: z.array(z.strictObject({ id: z.string(), reason: z.string().min(1) })),
   own: z.array(Finding).max(bouncerFindingLimit).default([]),
   risk: BouncerRisk.shape.level,
@@ -91,7 +106,10 @@ const Verdicts = z.strictObject({
  */
 function verdictsFor(ids: readonly string[]) {
   return Verdicts.superRefine((value, check) => {
-    const named = new Set([...value.upheld, ...value.dropped.map((entry) => entry.id)]);
+    const named = new Set([
+      ...value.upheld.map(upheldId),
+      ...value.dropped.map((entry) => entry.id),
+    ]);
     for (const id of ids)
       if (!named.has(id))
         check.addIssue({
@@ -123,14 +141,26 @@ export async function bounced(
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: verdicts, state } = read.value;
-  const kept = new Set(verdicts.upheld);
+  const kept = new Set(verdicts.upheld.map(upheldId));
+  const evidence = new Map(
+    verdicts.upheld.flatMap((entry) =>
+      typeof entry === 'string' || entry.evidence === undefined ? [] : [[entry.id, entry.evidence]],
+    ),
+  );
   const reasons = new Map(verdicts.dropped.map((entry) => [entry.id, entry.reason]));
   const findings = state.findings;
   const taken = new Set(ids);
   const own = verdicts.own.map((finding) =>
     taken.has(finding.id) ? { ...finding, id: `bouncer-${finding.id}` } : finding,
   );
-  const upheld = [...findings.filter((finding) => kept.has(finding.id)), ...own];
+  const upheld = [
+    ...findings.flatMap((finding) => {
+      if (!kept.has(finding.id)) return [];
+      const reproduced = evidence.get(finding.id);
+      return [reproduced === undefined ? finding : { ...finding, evidence: reproduced }];
+    }),
+    ...own,
+  ];
   const dropped = findings
     .filter((finding) => !kept.has(finding.id))
     .map((finding) => ({
