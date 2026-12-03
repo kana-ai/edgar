@@ -28,6 +28,7 @@
     "@edgar/extensions": "workspace:*",
     "@edgar/generator": "workspace:*",
     "@edgar/runtime": "workspace:*",
+    "@vscode/tree-sitter-wasm": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

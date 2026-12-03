@@ -23,6 +23,7 @@ const usage = `Usage:
   edgar guard --socket <path> [--shell <tool>] [--checkout <folder>]   answer a Claude Code hook from stdin
   edgar tools --socket <path>                      serve a session's tools over stdin and stdout, for its agent program
   edgar inspect tools                              print the tool schemas served on /mcp
+  edgar code outline|symbol|lines <file> ... [--root <folder>]   read code: an outline, one symbol, or line ranges
   edgar runs list [--json] ...                     every API route as a command (EDGAR_SOCKET, or EDGAR_URL and EDGAR_TOKEN)
   edgar credentials add --provider anthropic --kind subscription < token   store your own model credential`;
 
@@ -173,6 +174,8 @@ async function main(argv: readonly string[]): Promise<number> {
   const command = name === 'run' && rest[0] === 'card' ? undefined : parseCommand(name);
   if (command === undefined) {
     if (name === 'inspect' && rest[0] === 'tools') return inspectTools(terminal);
+    if (name === 'code')
+      return (await import('./commands/code')).code(rest, process.cwd(), terminal);
     const match = matchCommand(argv);
     return match === undefined ? usageError(`Unknown command "${name ?? ''}".`) : remote(match);
   }
