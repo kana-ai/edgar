@@ -1,2 +1,17 @@
-# Every change needs one approval from one of these maintainers before it merges; any one of them is enough.
+# Every change needs a maintainer's review before it merges.
 * @oussamakana @symbill @baptiste-des
+
+# Paths that run code with the repository's rights, or that decide what gets installed or built.
+# They are listed on their own so they keep an explicit owner if the rule above ever widens.
+/.github/ @oussamakana @symbill @baptiste-des
+/package.json @oussamakana @symbill @baptiste-des
+/bun.lock @oussamakana @symbill @baptiste-des
+/bunfig.toml @oussamakana @symbill @baptiste-des
+/osv-scanner.toml @oussamakana @symbill @baptiste-des
+/tools/release/ @oussamakana @symbill @baptiste-des
+/packages/runtime/host/ @oussamakana @symbill @baptiste-des
+
+# Instructions that coding agents follow.
+/AGENTS.md @oussamakana @symbill @baptiste-des
+/REVIEW.md @oussamakana @symbill @baptiste-des
+/skills/ @oussamakana @symbill @baptiste-des
