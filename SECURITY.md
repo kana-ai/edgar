@@ -36,7 +36,7 @@ gh attestation verify edgar-0.1.0-linux-x64.tgz --repo kana-ai/edgar \
 
 ## How the repository is protected
 
-- Every change reaches `main` through a pull request that the code owner approves, after the `checks` job passes. Approvals are dismissed when new commits are pushed. Nobody can force-push to `main` or delete it.
+- Every change reaches `main` through a pull request that one maintainer (a code owner) approves, after the `checks` job passes. Approvals are dismissed when new commits are pushed. Nobody can force-push to `main` or delete it.
 - Only maintainers can create, move or delete a release tag.
 - CI actions and images are pinned to a full commit SHA or an image digest. Workflows get a read-only token by default. Only the job that publishes a release can write to the repository, and it waits for a maintainer's approval.
 - CI lints and audits the workflows (actionlint and zizmor) and scans `bun.lock` for known vulnerabilities (OSV-Scanner) on every pull request. A release waits for both.
