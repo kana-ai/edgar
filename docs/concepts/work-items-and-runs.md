@@ -120,14 +120,19 @@ A retry decides again, from the run's item, by the grants as they stand at the r
 
 An Admin can replay a past `card.to-pr` run of a card with `edgar runs replay <runId> --expected-version <n>`, or `POST /v1/runs/:runId/replays`. A replay runs the card again on the current code, to measure what a change to EDGAR does to cost and quality. Each replay is a new run of the same card:
 
-- It starts from the card as its first run read it, with a fresh budget, at the base commit the replayed run's checkout was made at, so it reads the same tree. A run that never made a checkout is replayed on the default branch as it is now.
-- It writes nothing outward: no comment, status, label or close on the card, no message in chat or by email, and no question to a person. It still reads the forge and the card.
-- It ends after the verifier, before any branch, with the change, the review's findings and the verdict kept in its state. It ends `succeeded`.
+- It starts from the card as its first run read it, with a fresh budget, at the base commit the replayed run's checkout was made at, so every session, triage and planning included, reads the same tree. A run that never made a checkout cannot be replayed (`error_run_unpinned`).
+- It keeps the replayed run's settings, such as its feed and trust, and works under the current workspace's knobs, stages and limits.
+- It writes nothing outward: no comment, status, label or close on the card, no message in chat or by email, no review request on the forge, and no question to a person. It still reads the forge and the card.
+- It ends before any branch, with the change, the review's findings and the verdict kept in its state. It ends `succeeded`. With the verifier off (`[stages.vet] enabled = false`), it ends at the same point, with a `ship` verdict.
+- When triage decides the card only asks for a review of a pull request, the replay asks the forge for none and ends as a review the forge could not take: `cancelled`, declined.
+- Triage checks a commit a decline cites against the replay's base, not the default branch now.
 - A question ends it `cancelled` with `error_replay_asked`, and the question stays on its page. An answer EDGAR gives itself does not stop it.
-- It is not one of the card's runs: it never holds, starts, ends or is ended by the card's real runs, a comment on the card does not reach it, and its failure is not reported as one of EDGAR's own faults.
+- It is not one of the card's runs: it never holds, starts, ends or is ended by the card's real runs, a real run's triage never sees it, a comment on the card does not reach it, it never moves the card to another project (`error_replay_not_movable`), and its failure is not reported as one of EDGAR's own faults. The daily summary and each person's digest leave it out. Its own triage sees the other cards that were open when the replayed run started.
 - Spend caps and claim holds apply as to any run. While new work is paused, it starts only when the pause allows its card, as `edgar pause allow` does for the card's real runs.
 
-A retry of a replay is a replay too.
+A retry of a replay is a replay too, and only an Admin starts one. A replay of a replay names the first run it replays.
+
+A client's repeat of the same request starts a second replay: replays are not deduplicated.
 
 ## Release notes
 
