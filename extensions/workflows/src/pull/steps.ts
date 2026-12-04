@@ -19,7 +19,14 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { errors } from '../error';
 import { freeze, type Plan } from '../card/plan';
-import { emptyChange, forgeOf, pushed, pushFound, type PushTarget } from '../card/push';
+import {
+  emptyChange,
+  forgeOf,
+  pushed,
+  pushFound,
+  type Pushed,
+  type PushTarget,
+} from '../card/push';
 import { bounded, verified } from '../card/checks';
 import { comment, halted } from '../card/tracker';
 import { FixAnswer } from '../card/loop';
@@ -439,6 +446,7 @@ async function opened(
     branch: pull.head,
     head: pull.headSha,
     written: written.value,
+    changed: [...tree.value.changed],
   };
   return ok(openedState(input, project, slot, tree.value.changed, reviewed, read.context));
 }
@@ -610,7 +618,13 @@ async function refixed(
 ): Promise<Result<Jump<'ended' | 'fix' | 'threaded', z.infer<typeof Halt> | Posted>, CallFailure>> {
   const stored = await carried(ports, context, 'catch-up', Posted);
   if (!stored.ok) return stored;
-  const { moved: _moved, tree: _tree, pushed: _pushed, ...review } = stored.value.review;
+  const {
+    moved: _moved,
+    tree: _tree,
+    pushed: _pushed,
+    held: _held,
+    ...review
+  } = stored.value.review;
   if ('refusal' in state) {
     if (review.id !== undefined)
       return refusedChecks(ports, context, state, unreadText(stored.value));
@@ -710,7 +724,7 @@ export async function applied(
 }
 
 /**
- * Names where the fixes go: the pull request's own branch, never the default branch, onto the newest commit Edgar pushed to it, else the newest head the run checked out, as a merge commit with the base when that commit does not hold it yet; the protected paths the pull request itself changes go through only while the fixer left them as the checkout held them, since a person wrote them.
+ * Names where the fixes go: the pull request's own branch, never the default branch, onto the newest commit Edgar pushed to it, else the newest head the run checked out, as a merge commit with the base when that commit does not hold it yet, with the paths that commit changes against the base, so a file the fixer put back or removed goes too; the protected paths the pull request itself changes go through only while the fixer left them as the checkout held them, since a person wrote them.
  * @param ports The ports.
  * @param state The posted state.
  * @param signal Stops the reads.
@@ -743,7 +757,8 @@ async function pushTarget(
     (path) => now.value[path] === pull.written[path],
   );
   const merge = holds.value ? {} : { merge: state.slot.base };
-  return ok({ ...state, branch: pull.branch, onto, cleared, ...merge });
+  const held = state.review.held ?? pull.changed;
+  return ok({ ...state, branch: pull.branch, onto, cleared, ...merge, held });
 }
 
 /**
@@ -756,23 +771,23 @@ function runTrailer(runId: string): string {
 }
 
 /**
- * Keeps what a fix round applied: each chosen finding with the commit Edgar pushed, none when nothing changed, and the tree's fingerprint now, which the next round's push compares with.
+ * Keeps what a fix round applied: each chosen finding with the commit Edgar pushed, none when nothing changed, the paths the branch changes after that push, which the next round's push sends too, and the tree's fingerprint now, which the next round's push compares with.
  * @param state The posted state.
- * @param commit The commit pushed, absent when nothing changed.
+ * @param push The commit pushed and the paths the branch changes now, absent when nothing changed.
  * @param fingerprint The tree's fingerprint now.
  * @returns The state with the round kept.
  */
 function landed(
   state: Posted,
-  commit: string | undefined,
+  push: Pushed | undefined,
   fingerprint: TreeFacts['fingerprint'],
 ): Posted {
   const { tree: _tree, ...review } = state.review;
-  const at = commit === undefined ? {} : { commit };
+  const at = push === undefined ? {} : { commit: push.head };
   const chosen = (review.chosen ?? []).map((id) => ({ id, ...at }));
   const done = [...(review.done ?? []), ...chosen];
   const tree = fingerprint.kind === 'computed' ? { tree: fingerprint.value } : {};
-  const pushed = commit === undefined ? {} : { pushed: commit };
+  const pushed = push === undefined ? {} : { pushed: push.head, held: [...push.held] };
   return { ...state, review: { ...review, ...pushed, ...tree, done } };
 }
 
@@ -841,7 +856,8 @@ export async function fixesFound(
     commit.value.message.split('\n').includes(runTrailer(context.runId));
   if (!ours) return moved;
   const tree = await ports.tree(state.value.slot, signal);
-  return tree.ok ? ok(landed(state.value, at, tree.value.fingerprint)) : tree;
+  if (!tree.ok) return tree;
+  return ok(landed(state.value, { head: at, held: tree.value.changed }, tree.value.fingerprint));
 }
 
 /**

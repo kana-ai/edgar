@@ -540,6 +540,10 @@ describe('pullReview', () => {
     expect(state.asked).toEqual([]);
     expect(commented(state)).toEqual([]);
     expect(subjects(state)).toEqual(['Apply the review suggestions F1 F2']);
+    expect(Posted.parse(state.stored.get('replied')).review).toMatchObject({
+      pushed: made,
+      held: ['src/button.ts', 'tests/button.test.ts'],
+    });
     expect(state.log.indexOf('forge:review')).toBeGreaterThan(state.log.indexOf('forge:commit'));
     expect(state.reviews).toHaveLength(1);
     const [review] = state.reviews;
@@ -554,6 +558,24 @@ describe('pullReview', () => {
       notice: { summary: `I applied F1 and F2 in ${made.slice(0, 7)}.` },
     });
     expect(state.unfinished).toEqual([]);
+  });
+
+  test('a fix that puts a file the pull request changed back as the base has it pushes that file too', async () => {
+    const state = world();
+    reviewing(state, [onHunk]);
+    state.onMain.add(base);
+    state.effects.fix = [
+      (fixing) => {
+        fixTo('tree-2')(fixing);
+        fixing.tree = { ...fixing.tree, recorded: ['src/button.ts'], changed: ['src/button.ts'] };
+      },
+    ];
+    const driven = await drive(fixing(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(
+      state.commits.map((commit) => [commit.merge, commit.files.map((file) => file.path)]),
+    ).toEqual([[undefined, ['src/button.ts', 'tests/button.test.ts']]]);
+    expect(Posted.parse(state.stored.get('replied')).review.held).toEqual(['src/button.ts']);
   });
 
   test("reads the author's own level when it plans: Ask me about everything fixes nothing and asks about every finding", async () => {
@@ -1671,13 +1693,13 @@ describe('pullReview', () => {
   });
 
   test.each([
-    ['the commit the run pushed', made, 'found'],
-    ['the head the run caught up with', newer, 'absent'],
-    ['the head the run first checked out', head, 'moved'],
-    ['a commit the author pushed since', newest, 'moved'],
+    ['the commit the run pushed', made, 'found', ['src/button.ts', 'tests/button.test.ts']],
+    ['the head the run caught up with', newer, 'absent', undefined],
+    ['the head the run first checked out', head, 'moved', undefined],
+    ['a commit the author pushed since', newest, 'moved', undefined],
   ])(
     'after a catch-up, a lost push answer with the branch at %s is read right',
-    async (_name, at, expected) => {
+    async (_name, at, expected, held) => {
       const state = world();
       reviewing(state, [onHunk]);
       state.answers.push(byAuthor('apply_all'));
@@ -1698,6 +1720,7 @@ describe('pullReview', () => {
       const review = Posted.safeParse(found.value).data?.review;
       const read = review?.moved === true ? 'moved' : 'found';
       expect(found.value === 'absent' ? 'absent' : read).toBe(expected);
+      expect(review?.held).toEqual(held);
     },
   );
 

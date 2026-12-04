@@ -476,8 +476,11 @@ export const Vetted = Reviewed.extend({ vetting: Vetting });
 /** After the run's branch was created at the base commit. */
 export const Branched = Vetted.extend({ branch: z.string().min(1) });
 
-/** After the recorded paths were committed on the branch. */
-export const Committed = Branched.extend({ head: commitId });
+/** After the recorded paths were committed on the branch: its head, and the paths it changes against the checkout's commit, which a later push sends too, none for a state stored before they were kept. */
+export const Committed = Branched.extend({
+  head: commitId,
+  held: z.array(z.string().min(1)).default([]),
+});
 
 const CheckRun = z.strictObject({ id: z.string(), name: z.string(), verdict: checkVerdict });
 
