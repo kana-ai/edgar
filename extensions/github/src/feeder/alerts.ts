@@ -111,18 +111,18 @@ const priorities: ReadonlyMap<string, Priority> = new Map([
 ]);
 
 /**
- * Names what one change fixes for an alert: its repository and package.
+ * Names what one change fixes for an alert: its repository and its package's ecosystem and name.
  * @param repo The repository.
- * @param name The package's name.
- * @returns The item's fix targets, none when the name is blank.
+ * @param dependency The alert's package.
+ * @returns The item's fix targets, none when the ecosystem or the name is blank.
  */
-function targetOf(repo: string, name: string): Pick<FeedItem, 'targets'> {
-  const target = fixTarget(repo, name);
+function targetOf(repo: string, dependency: Alert['dependency']): Pick<FeedItem, 'targets'> {
+  const target = fixTarget(repo, dependency.package.ecosystem, dependency.package.name);
   return target === undefined ? {} : { targets: [target] };
 }
 
 /**
- * Maps one Dependabot alert to a feed item: its advisory text untrusted, the description fenced as data, its link built on github.com, a dismissed or fixed alert closed, and a svc: label with the repository's name, so a mount several projects share routes the alert to the project of that name or alias; every alert is a dependency to move, so one change may fix several, its fix target is its repository and package, and its finding is its repository, advisory and manifest, which a newer alert for them shares.
+ * Maps one Dependabot alert to a feed item: its advisory text untrusted, the description fenced as data, its link built on github.com, a dismissed or fixed alert closed, and a svc: label with the repository's name, so a mount several projects share routes the alert to the project of that name or alias; every alert is a dependency to move, so one change may fix several, its fix target is its repository and its package's ecosystem and name, and its finding is its repository, advisory and manifest, which a newer alert for them shares.
  * @param repo The repository.
  * @param alert The alert.
  * @returns The feed item, written by `finding:dependabot:<repo>`.
@@ -158,7 +158,7 @@ function alertItem(repo: string, alert: Alert): FeedItem {
     labels: ['dependabot', severity, ...placeLabels([repo], { places: {} })],
     batch: 'dependencies',
     findings: [`${repo}|${advisory.ghsa_id}|${alert.dependency.manifest_path}`],
-    ...targetOf(repo, alert.dependency.package.name),
+    ...targetOf(repo, alert.dependency),
     url,
     state: alert.state === 'open' ? 'open' : 'closed',
     ...(priority === undefined ? {} : { priority }),

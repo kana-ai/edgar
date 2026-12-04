@@ -68,15 +68,20 @@ describe('placedProject', () => {
 
 describe('fixTarget', () => {
   test('names a package in a repository or an image the same way, lower case, without owner, registry, tag or digest', () => {
-    expect(fixTarget('Acme/Web', 'OpenSSL')).toBe('web|openssl');
-    expect(fixTarget('registry.example.com/images/web:2', 'openssl')).toBe('web|openssl');
-    expect(fixTarget('registry.example.com/images/web@sha256:abc1', ' openssl ')).toBe(
-      'web|openssl',
+    expect(fixTarget('Acme/Web', 'NPM', 'Tar')).toBe('web|npm|tar');
+    expect(fixTarget('registry.example.com/images/web:2', 'npm', 'tar')).toBe('web|npm|tar');
+    expect(fixTarget('registry.example.com/images/web@sha256:abc1', 'npm', ' tar ')).toBe(
+      'web|npm|tar',
     );
   });
 
-  test('names nothing for a blank place or package', () => {
-    expect(fixTarget(' ', 'openssl')).toBeUndefined();
-    expect(fixTarget('acme/web', '  ')).toBeUndefined();
+  test('keeps the same package name of two ecosystems apart', () => {
+    expect(fixTarget('acme/api', 'npm', 'tar')).not.toBe(fixTarget('acme/api', 'deb', 'tar'));
+  });
+
+  test('names nothing when the place, the ecosystem or the package is blank', () => {
+    expect(fixTarget(' ', 'npm', 'tar')).toBeUndefined();
+    expect(fixTarget('acme/web', ' ', 'tar')).toBeUndefined();
+    expect(fixTarget('acme/web', 'npm', '  ')).toBeUndefined();
   });
 });

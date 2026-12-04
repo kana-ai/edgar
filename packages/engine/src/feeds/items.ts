@@ -87,13 +87,26 @@ function contextOf(raw: FeedItem): Pick<StoredItem, 'comments' | 'links'> {
 }
 
 /**
- * Cleans and bounds the stable keys a feeder gave an item, its findings or its fix targets, each once.
- * @param given The keys as the feeder gave them, if it did.
+ * Cleans and bounds the stable keys of the findings a feeder gave an item, each once.
+ * @param raw The item as the feeder read it.
  * @returns The keys, none when the feeder gave none.
  */
-function keysOf(given: readonly string[] | undefined): readonly string[] {
-  const keys = (given ?? []).map((key) => clipBytes(clean(key), findingBytes));
+function findingsOf(raw: FeedItem): readonly string[] {
+  const keys = (raw.findings ?? []).map((key) => clipBytes(clean(key), findingBytes));
   return [...new Set(keys)].filter((key) => key !== '').slice(0, findingLimit);
+}
+
+/**
+ * Cleans the fix targets a feeder gave an item, each once, all or none: a blank or too long target, or more than the bound, leaves the item none, since a run that fixes only some of them must not take it.
+ * @param raw The item as the feeder read it.
+ * @returns The targets, none when the feeder gave none or any one does not fit.
+ */
+function targetsOf(raw: FeedItem): readonly string[] {
+  const targets = [...new Set((raw.targets ?? []).map(clean))];
+  const fits = targets.every(
+    (target) => target.trim() !== '' && clipBytes(target, findingBytes) === target,
+  );
+  return fits && targets.length <= findingLimit ? targets : [];
 }
 
 /**
@@ -177,8 +190,8 @@ export function cleanedOf(raw: FeedItem): StoredItem {
     title: clipBytes(clean(raw.title), titleBytes),
     body: clipBytes(clean(raw.body), bodyBytes),
     labels: raw.labels.map(clean),
-    findings: keysOf(raw.findings),
-    targets: keysOf(raw.targets),
+    findings: findingsOf(raw),
+    targets: targetsOf(raw),
     ...requestOf(request),
     ...contextOf(raw),
   };

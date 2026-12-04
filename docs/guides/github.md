@@ -28,7 +28,7 @@ Mount the extension a second time with `feed: 'dependabot'`, and point a feeder 
 - A dismissed or fixed alert closes its item. Only alerts that change after the feeder starts start runs.
 - Each alert carries the label `svc:<repository name>`. When several projects read the mount, the alert goes to the project with that name or alias. See [`[routing]`](../reference/configuration.md#routing).
 - An alert's author is `finding:dependabot:<owner/name>`. No person wrote it, so by default it starts a read-only run. Set `trust = "team"` on the feeder to let alerts start team runs that may open a pull request. A person still merges.
-- Every alert is a dependency to move. With `batch` on a team feeder, the alerts of one sweep for a project share one run and one pull request. Each alert also names its repository and package as a fix target, so an alert whose package another scanner or another severity already has a run for goes to that run, with or without `batch`. See `batch` and fix targets in [`[[feeders]]`](../reference/configuration.md#feeders).
+- Every alert is a dependency to move. With `batch` on a team feeder, the alerts of one sweep for a project share one run and one pull request. Each alert also names its repository, ecosystem and package as a fix target, such as `hello-world|pip|django`, so triage can tell an alert another run already fixes. See `batch` and fix targets in [`[[feeders]]`](../reference/configuration.md#feeders).
 
 ### Close an alert on a person's word
 

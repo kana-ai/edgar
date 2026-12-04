@@ -1270,95 +1270,122 @@ describe('pollFeed on findings that name what one change fixes', () => {
   const author = { id: 'finding:scanner', email: undefined };
   const finding = (id: string, overrides: Partial<FeedItem> = {}): FeedItem =>
     card(id, { author, ...overrides });
-  const high = (id: string, targets: readonly string[]) =>
-    finding(id, { title: untrusted('High: openssl'), labels: ['high'], targets });
-  const medium = (id: string, targets: readonly string[]) =>
-    finding(id, { title: untrusted('Medium: openssl'), labels: ['medium'], targets });
+  const kind = (id: string, batch: string, targets: readonly string[]) =>
+    finding(id, { batch, targets });
+  const batch = { max: 3, wait_minutes: 15 };
 
-  test('starts one run for two findings of one package at two severities from two feeds in one poll', async () => {
-    const { project, tick } = await twoScanners();
-    await pollEach(
-      project,
-      tick({ cards: [high('h-1', ['web|openssl'])], scan: [medium('m-1', ['web|openssl'])] }),
-    );
-    const stored = await storedFor(project);
-    expect(stored.runs).toHaveLength(1);
-    expect(stored.runs[0]?.input).toMatchObject({ item: { targets: ['web|openssl'] } });
-    const run = stored.runs[0]?.id ?? null;
-    expect(stored.items.map((item) => [item.upstream_id, item.run_id])).toEqual([
-      ['h-1', run],
-      ['m-1', run],
+  test('carries a finding on the waiting batch of its feed that fixes its package, whatever its kind, before the older batch of its kind', async () => {
+    const project = await oneFeed({ trust: 'team', batch });
+    const items = [
+      kind('d-1', 'dependencies', ['api|npm|lodash']),
+      kind('d-2', 'containers', ['api|npm|tar']),
+      kind('d-3', 'dependencies', ['api|npm|tar']),
+    ];
+    await pollFeed(database(), options(feeder([ok(page(items, 'p-1'))]).feeder));
+    expect((await batchesOf(project)).map((run) => [run.key, run.riders])).toEqual([
+      ['cards:d-1', []],
+      ['cards:d-2', ['d-3']],
     ]);
-  });
-
-  test('starts one run for two findings of one package at two severities on one feed in one page', async () => {
-    const project = await oneFeed({ trust: 'team' });
-    const items = [high('h-1', ['web|openssl']), medium('m-1', ['web|openssl'])];
-    const tally = await pollFeed(database(), options(feeder([ok(page(items, 'p-1'))]).feeder));
-    expect(tally).toMatchObject(ok({ stored: 2, started: 1 }));
     const stored = await storedFor(project);
-    expect(new Set(stored.items.map((item) => item.run_id))).toEqual(
-      new Set([stored.runs[0]?.id ?? null]),
-    );
+    expect(stored.runs.find((run) => run.trigger_key === 'cards:d-1')?.input).toMatchObject({
+      item: { targets: ['api|npm|lodash'] },
+    });
   });
 
-  test('links a finding that comes later to the pending run that fixes its package, and to the running one', async () => {
-    const project = await oneFeed({ trust: 'team' });
+  test.each([
+    ['nobody may stop', sql`cancel_requested_at = now()`],
+    ['no worker took', sql`epoch = 1`],
+    ['still waits', sql`ready_at = now() - interval '1 second'`],
+  ])('carries a finding only on a batch that %s', async (_case, change) => {
+    const project = await oneFeed({ trust: 'team', batch });
     const source = feeder([
-      ok(page([high('h-1', ['web|openssl'])], 'p-1')),
-      ok(page([medium('m-1', ['web|openssl'])], 'p-2')),
-      ok(page([medium('m-2', ['web|openssl'])], 'p-3')),
+      ok(page([kind('d-1', 'dependencies', ['api|npm|tar'])], 'p-1')),
+      ok(page([kind('d-2', 'containers', ['api|npm|tar'])], 'p-2')),
     ]);
     await pollFeed(database(), options(source.feeder));
+    await sql`UPDATE runs SET ${change} WHERE project_id = ${project}`.execute(database());
     await due(project);
-    const later = await pollFeed(database(), options(source.feeder));
-    const [first] = (await storedFor(project)).runs;
-    if (first === undefined) throw new Error('the first finding started no run');
-    await placeRun(database(), runId.parse(first.id), 'running');
-    await due(project);
-    const running = await pollFeed(database(), options(source.feeder));
-    const stored = await storedFor(project);
-    expect([later, running]).toMatchObject([ok({ started: 0 }), ok({ started: 0 })]);
-    expect(stored.runs.map((run) => run.id)).toEqual([first.id]);
-    expect(stored.items.map((item) => [item.upstream_id, item.run_id])).toEqual([
-      ['h-1', first.id],
-      ['m-1', first.id],
-      ['m-2', first.id],
+    await pollFeed(database(), options(source.feeder));
+    expect((await batchesOf(project)).map((run) => [run.key, run.riders])).toEqual([
+      ['cards:d-1', []],
+      ['cards:d-2', []],
     ]);
   });
 
-  test('carries a finding of the package on the waiting batch of its own feed, whatever its kind', async () => {
-    const { project, tick } = await twoScanners({ max: 3, wait_minutes: 15 });
-    const lead = finding('d-1', { batch: 'dependencies', targets: ['web|openssl'] });
-    const other = finding('d-2', { batch: 'containers', targets: ['web|openssl'] });
-    await pollEach(project, tick({ cards: [lead, other], scan: [] }));
+  test.each(['running', 'succeeded'] as const)(
+    'carries no finding on a batch that is %s',
+    async (status) => {
+      const project = await oneFeed({ trust: 'team', batch });
+      const source = feeder([
+        ok(page([kind('d-1', 'dependencies', ['api|npm|tar'])], 'p-1')),
+        ok(page([kind('d-2', 'containers', ['api|npm|tar'])], 'p-2')),
+      ]);
+      await pollFeed(database(), options(source.feeder));
+      const [lead] = await batchesOf(project);
+      if (lead === undefined) throw new Error('d-1 started no batch');
+      await placeRun(database(), runId.parse(lead.id), status);
+      await due(project);
+      await pollFeed(database(), options(source.feeder));
+      expect((await batchesOf(project)).map((run) => [run.key, run.riders])).toEqual([
+        ['cards:d-1', []],
+        ['cards:d-2', []],
+      ]);
+    },
+  );
+
+  test('carries no finding on a full batch that fixes its package', async () => {
+    const project = await oneFeed({ trust: 'team', batch: { max: 2, wait_minutes: 15 } });
+    const items = [
+      kind('d-1', 'a', ['api|npm|tar']),
+      kind('d-2', 'a', ['api|npm|zlib']),
+      kind('d-3', 'b', ['api|npm|tar']),
+    ];
+    await pollFeed(database(), options(feeder([ok(page(items, 'p-1'))]).feeder));
     expect((await batchesOf(project)).map((run) => [run.key, run.riders])).toEqual([
       ['cards:d-1', ['d-2']],
+      ['cards:d-3', []],
     ]);
   });
 
-  test('starts a run for each package, and for a finding with a package the run does not fix', async () => {
-    const { project, tick } = await twoScanners();
-    await pollEach(
-      project,
-      tick({
-        cards: [high('h-1', ['web|openssl']), high('h-2', ['web|zlib'])],
-        scan: [medium('m-1', ['web|openssl', 'web|curl'])],
-      }),
-    );
-    expect(await keysOf(project)).toEqual(['cards:h-1', 'cards:h-2', 'scan:m-1']);
+  test('carries no finding of another trust, another ecosystem, or with a package the batch does not fix', async () => {
+    const project = await oneFeed({ trust: 'team', batch });
+    const outside = { id: 'stranger', email: 'x@example.com' };
+    const items = [
+      kind('d-1', 'dependencies', ['api|npm|tar']),
+      kind('d-2', 'containers', ['api|deb|tar']),
+      kind('d-3', 'containers', ['api|npm|tar', 'api|npm|qs']),
+      card('d-4', { batch: 'containers', targets: ['api|npm|tar'], author: outside }),
+    ];
+    await pollFeed(database(), options(feeder([ok(page(items, 'p-1'))]).feeder));
+    expect((await batchesOf(project)).map((run) => [run.key, run.riders])).toEqual([
+      ['cards:d-1', []],
+      ['cards:d-2', ['d-3']],
+      ['cards:d-4', []],
+    ]);
   });
 
-  test('starts a run for each finding that names no fix target, as before', async () => {
+  test('starts a run for each finding of one package on a feed that does not batch, and from another feed', async () => {
     const { project, tick } = await twoScanners();
+    const high = kind('h-1', 'dependencies', ['api|npm|tar']);
+    const medium = kind('m-1', 'dependencies', ['api|npm|tar']);
     await pollEach(
       project,
-      tick({
-        cards: [high('h-1', [])],
-        scan: [finding('m-1', { title: untrusted('High: openssl') })],
-      }),
+      tick({ cards: [high, medium], scan: [kind('s-1', 'dependencies', ['api|npm|tar'])] }),
     );
-    expect(await keysOf(project)).toEqual(['cards:h-1', 'scan:m-1']);
+    expect(await keysOf(project)).toEqual(['cards:h-1', 'cards:m-1', 'scan:s-1']);
+  });
+
+  test('keeps no fix target of a finding that names more than a run can carry, or a blank one', async () => {
+    const project = await oneFeed({ trust: 'team' });
+    const many = Array.from({ length: 101 }, (_, index) => `api|npm|p${index}`);
+    const items = [
+      finding('f-1', { targets: many }),
+      finding('f-2', { targets: ['api|npm|tar', ' '] }),
+    ];
+    await pollFeed(database(), options(feeder([ok(page(items, 'p-1'))]).feeder));
+    const stored = await storedFor(project);
+    expect(stored.runs).toHaveLength(2);
+    for (const run of stored.runs) expect(run.input).not.toHaveProperty('item.targets');
   });
 });
 

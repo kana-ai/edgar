@@ -150,18 +150,55 @@ function whereOf(issue: Issue, place: string | undefined): string {
 /** Aikido's issue types that are a dependency to move, so one change may fix several of them; its code, secret and cloud findings are each worked alone. */
 const dependencyTypes = new Set(['open_source', 'docker_container']);
 
+/** The ecosystem of an open_source issue by the manifest or lock file it names, in Dependabot's words, so the same package two scanners found matches. */
+const manifests: ReadonlyMap<string, string> = new Map([
+  ['package.json', 'npm'],
+  ['package-lock.json', 'npm'],
+  ['npm-shrinkwrap.json', 'npm'],
+  ['yarn.lock', 'npm'],
+  ['pnpm-lock.yaml', 'npm'],
+  ['requirements.txt', 'pip'],
+  ['pipfile.lock', 'pip'],
+  ['poetry.lock', 'pip'],
+  ['uv.lock', 'pip'],
+  ['go.mod', 'go'],
+  ['go.sum', 'go'],
+  ['gemfile.lock', 'rubygems'],
+  ['composer.lock', 'composer'],
+  ['cargo.lock', 'rust'],
+  ['pom.xml', 'maven'],
+]);
+
 /**
- * Names what one change fixes for the dependency issues listed: each one's package, in the place the item names it by, else its repository or image.
+ * Names the fix target of one issue: an open_source issue's package, in its ecosystem by the file it names, in the place the item names it by, else its repository; none for any other issue, or one whose place, file or package is unknown.
+ * @param entry The issue and the place to name it by.
+ * @returns The fix target, or undefined.
+ */
+function targetOf({ issue, place }: Listed): string | undefined {
+  const file = issue.affected_file?.split('/').pop()?.toLowerCase() ?? '';
+  const ecosystem = manifests.get(file);
+  const where = place ?? issue.code_repo_name;
+  if (
+    issue.type !== 'open_source' ||
+    ecosystem === undefined ||
+    where === null ||
+    where === undefined
+  )
+    return undefined;
+  return fixTarget(where, ecosystem, issue.affected_package ?? '');
+}
+
+/**
+ * Names what one change fixes for the issues listed: the target of each, all or none, since a run that fixes some of them must not take the item; a container finding names none, as the export does not say which system its package is from.
  * @param listed The issues, each with the place to name it by.
- * @returns The item's fix targets, none when no dependency issue names a package and a place.
+ * @returns The item's fix targets, none when any issue has none.
  */
 function targetsOf(listed: readonly Listed[]): Pick<FeedItem, 'targets'> {
-  const targets = listed.flatMap(({ issue, place }) => {
-    const where = place ?? issue.code_repo_name ?? issue.container_repo_name;
-    if (!dependencyTypes.has(issue.type) || where === null || where === undefined) return [];
-    return fixTarget(where, issue.affected_package ?? '') ?? [];
-  });
-  return targets.length === 0 ? {} : { targets: [...new Set(targets)] };
+  const targets = listed.map(targetOf);
+  const named = targets.flatMap((target) => target ?? []);
+  return named.length === 0 || named.length < targets.length
+    ? {}
+    : { targets: [...new Set(named)] };
 }
 
 /** An issue with the place an item names it by, if any. */

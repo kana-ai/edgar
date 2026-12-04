@@ -277,16 +277,6 @@ describe('a test that fails on vulnerabilities', () => {
     ]);
   });
 
-  test('names each vulnerable package in its asset as a fix target, and none for a resource with no place', async () => {
-    const entities = [...images.entities, entity('v-4', 'curl:8/CVE-2026-3')];
-    const { items } = await poll({ tests: [vantaTest()], ...images, entities });
-    expect(items.map((item) => item.targets)).toEqual([
-      ['payments|openssl'],
-      ['web|openssl', 'web|zlib'],
-      undefined,
-    ]);
-  });
-
   test("lists a resource with no place once, in an item of its own that routes by its name, never in a project's item", async () => {
     const entities = [...images.entities, entity('v-4', 'curl:8/CVE-2026-3')];
     const { items } = await poll({ tests: [vantaTest()], ...images, entities });
