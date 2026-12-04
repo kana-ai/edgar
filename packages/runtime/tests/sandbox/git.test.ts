@@ -90,6 +90,10 @@ describe('the git port', () => {
     ]);
   });
 
+  test('runs every git call with replacement objects off, so a checkout cannot swap a commit or a file', () => {
+    expect(gitEnvironment).toMatchObject({ GIT_NO_REPLACE_OBJECTS: '1' });
+  });
+
   test('keeps the helper text fixed: it prints the username and token from its environment and answers only get', () => {
     expect(credentialHelper).toBe(
       '!f() { test "$1" = get || exit 0; printf \'username=%s\\npassword=%s\\n\' "$EDGAR_GIT_USERNAME" "$EDGAR_GIT_TOKEN"; }; f',

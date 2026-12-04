@@ -250,7 +250,6 @@ export {
 } from './sandbox/unit';
 export {
   cloneConfig,
-  savedRef,
   slots,
   type GitPort,
   type Repository,

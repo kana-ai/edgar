@@ -1360,6 +1360,30 @@ describe('the checkout of a retry', () => {
     expect(trace.specs[0]?.slot).toBe(`/srv/slots/${retried}`);
   });
 
+  test('puts the checkout of the run it retried back at the commit the retry starts from, before the session opens', async () => {
+    const retried = runIdSchema.parse('0190f5e2-7c1a-7000-8000-0000000000ff');
+    const resumeAt = 'f'.repeat(40);
+    const runsRoot = mkdtempSync(join(tmpdir(), 'edgar-port-runs-'));
+    const { sessions, trace } = portWith(() => ({
+      runsRoot,
+      repositoryOf: () =>
+        Promise.resolve(
+          ok({
+            repository: { name: 'example', url: 'https://example.com/octo/example.git' },
+            project: 'example',
+            checks: [],
+            stages: {},
+            checkout: retried,
+            resumeAt,
+          }),
+        ),
+    }));
+    await sessions.port.open(requestFor('coder'), signal);
+    rmSync(runsRoot, { recursive: true, force: true });
+    expect(trace.git.some((line) => line.endsWith(`reset --quiet --hard ${resumeAt}`))).toBe(true);
+    expect(trace.specs[0]?.slot).toBe(`/srv/slots/${retried}`);
+  });
+
   test('refuses a session of a retry whose checkout of the run it retried is gone, starting nothing', async () => {
     const retried = runIdSchema.parse('0190f5e2-7c1a-7000-8000-0000000000ff');
     const lost = problem(runtimeErrors, 'error_slot_lost', { run: retried, path: '/x' });

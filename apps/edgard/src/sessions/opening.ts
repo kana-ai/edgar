@@ -50,6 +50,8 @@ export interface PortDependencies {
         readonly protected?: readonly string[];
         /** The run whose checkout a retry from a stage past the checkout works in; none for the run's own. */
         readonly checkout?: RunId;
+        /** The commit a retry's checkout starts from, set with `checkout`. */
+        readonly resumeAt?: string;
       },
       Problem
     >

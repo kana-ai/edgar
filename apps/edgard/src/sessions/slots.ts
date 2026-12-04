@@ -12,6 +12,7 @@ import {
 import type { AgentRequest } from '@edgar/engine';
 import type { DeclaredCheck, Repository } from '@edgar/runtime';
 import { createHash } from 'node:crypto';
+import { adoptedCheckout } from '../cards/history';
 import { errors } from '../error';
 import { refused, type PortDependencies, type Stages } from './opening';
 
@@ -81,23 +82,30 @@ async function pinnedSlot(
 }
 
 /**
- * Makes the run's slot, or for a retry from a stage past the checkout the slot of the run it retried, which must still be there, since a fresh one would hold none of the work.
+ * Makes the run's slot, or for a retry from a stage past the checkout the slot of the run it retried, which must still be there, since a fresh one would hold none of the work, taken over at the commit the retry starts from.
  * @param dependencies The slots.
- * @param owner The run, and the run whose checkout a retry works in.
+ * @param owner The run, the run whose checkout a retry works in, and the commit it starts from.
  * @param repository The repository.
  * @param base The base commit.
  * @returns The slot, `error_retry_checkout_gone`, or the slot service's failure.
  */
 async function runSlot(
   dependencies: PortDependencies,
-  owner: { readonly run: RunId; readonly checkout: RunId | undefined },
+  owner: {
+    readonly run: RunId;
+    readonly checkout: RunId | undefined;
+    readonly resumeAt: string | undefined;
+  },
   repository: Repository,
   base: string | undefined,
 ): Promise<Result<{ readonly path: string }, Problem>> {
   const { run, checkout } = owner;
   if (checkout !== undefined && !(await dependencies.slots.check(checkout)).ok)
     return err(problem(errors, 'error_retry_checkout_gone', { run, checkout }));
-  return dependencies.slots.create(checkout ?? run, repository, base);
+  const slot = await dependencies.slots.create(checkout ?? run, repository, base);
+  if (!slot.ok || owner.resumeAt === undefined) return slot;
+  const adopted = await adoptedCheckout(dependencies, slot.value.path, run, owner.resumeAt);
+  return adopted.ok ? slot : adopted;
 }
 
 /**
@@ -134,6 +142,7 @@ export async function slotFor(
     seenCommit,
     protected: globs = [],
     checkout,
+    resumeAt,
   } = target.value;
   const analysis = analysisAgents.has(request.agent) || analysisSteps.has(request.step);
   if (seenCommit !== undefined && analysis) {
@@ -152,7 +161,7 @@ export async function slotFor(
       code: pinned.error.code,
     });
   }
-  const slot = await runSlot(dependencies, { run: runId, checkout }, repository, base);
+  const slot = await runSlot(dependencies, { run: runId, checkout, resumeAt }, repository, base);
   return slot.ok
     ? ok({ path: slot.value.path, project, pinned: undefined, protected: globs, checks, stages })
     : err(refused(slot.error, 'slot', repository.name));

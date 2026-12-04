@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path';
 import { errors } from '../error';
 import { cloneConfig, type GitPort } from './slots';
 
-/** The only environment git runs with: no system or global config, no prompts, no pager. */
+/** The only environment git runs with: no system or global config, no prompts, no pager, and no replacement objects, so a `refs/replace` ref in a checkout never stands in for a commit or a file. */
 export const gitEnvironment: Readonly<Record<string, string>> = {
   PATH: '/usr/local/bin:/usr/bin:/bin',
   HOME: '/nonexistent',
@@ -24,6 +24,7 @@ export const gitEnvironment: Readonly<Record<string, string>> = {
   GIT_TERMINAL_PROMPT: '0',
   GIT_PAGER: 'cat',
   GIT_ASKPASS: '/bin/false',
+  GIT_NO_REPLACE_OBJECTS: '1',
 };
 
 /**

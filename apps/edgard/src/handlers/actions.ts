@@ -274,7 +274,7 @@ async function retryStart(
 const retryDepth = 20;
 
 /**
- * Finds a run of the run's retry chain that has not ended, other than the one this same retry made: a retry from a later stage works in the checkout of the chain's first run, so two at once would share it.
+ * Finds a run of the run's retry chain that has not ended, other than the one this same retry made: a retry from a later stage works in the checkout of the chain's first run, so two at once would share it. The first run's row is locked first, so two retries of one chain decide one after the other.
  * @param open The transaction.
  * @param run The run retried.
  * @param triggerKey The retry's own key, whose run a repeat of the retry finds.
@@ -285,14 +285,20 @@ async function busyRetry(
   run: RunRecord,
   triggerKey: string,
 ): Promise<string | undefined> {
-  const found = await sql<{ readonly id: string }>`
+  const root = await sql<{ readonly id: string }>`
     WITH RECURSIVE up (id, retry_of, depth) AS (
       SELECT id, retry_of, 0 FROM runs WHERE id = ${run.id}
       UNION ALL
       SELECT runs.id, runs.retry_of, up.depth + 1 FROM runs JOIN up ON runs.id = up.retry_of
       WHERE up.depth < ${retryDepth}
-    ), down (id, depth) AS (
-      (SELECT id, 0 FROM up ORDER BY depth DESC LIMIT 1)
+    )
+    SELECT runs.id::text AS id FROM runs
+    WHERE runs.id = (SELECT id FROM up ORDER BY depth DESC LIMIT 1)
+    FOR UPDATE OF runs`.execute(open);
+  const first = root.rows[0]?.id ?? run.id;
+  const found = await sql<{ readonly id: string }>`
+    WITH RECURSIVE down (id, depth) AS (
+      SELECT ${first}::uuid, 0
       UNION ALL
       SELECT runs.id, down.depth + 1 FROM runs JOIN down ON runs.retry_of = down.id
       WHERE down.depth < ${retryDepth}

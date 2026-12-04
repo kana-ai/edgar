@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { err, ok, problem, runId, type Problem, type Result } from '@edgar/core';
 import { errors } from '../../src/error';
-import { cloneConfig, savedRef, slots, type GitPort } from '../../src/sandbox/slots';
+import { cloneConfig, slots, type GitPort } from '../../src/sandbox/slots';
 
 const run = runId.parse('0190f5e2-7c1a-7000-8000-000000000001');
 const repository = { name: 'web', url: 'https://example.com/web.git' };
@@ -10,7 +10,7 @@ const folders = { slots: '/srv/slots', mirrors: '/srv/mirrors' };
 /**
  * Builds a fake git that keeps paths in a set and records each command.
  * @param failing Commands whose first argument after any -C path fails.
- * @param answer What a command prints in place of the default, or undefined for the default; the saved ref is read only when it answers for it.
+ * @param answer What a command prints in place of the default, or undefined for the default.
  * @returns The port, its paths and its log.
  */
 function fakeGit(
@@ -38,13 +38,12 @@ function fakeGit(
       await Promise.resolve();
       remote.active -= reaches;
       const target = args.at(-1) ?? '';
-      const answered = answer(args);
-      const fails = failing.includes(verb) || (target === savedRef && answered === undefined);
+      const fails = failing.includes(verb);
       paths.add(fails || verb !== 'clone' ? '' : target);
       const result: Result<string, Problem> = fails
         ? err(problem(errors, 'error_git_failed', { operation: verb, target }))
         : ok(
-            answered ??
+            answer(args) ??
               (verb !== 'rev-parse'
                 ? ''
                 : args.includes('--verify')
@@ -222,15 +221,6 @@ describe('slots', () => {
     await service.create(run, repository);
     expect(await service.create(run, repository, 'a'.repeat(40))).toMatchObject({ ok: true });
     expect(fake.log.some((args) => args[2] === 'checkout')).toBe(false);
-  });
-
-  test("leaves a clean reused slot that keeps the run's own commits on its saved ref where it is, so they are not lost", async () => {
-    const saved = `${'d'.repeat(40)}\n`;
-    const fake = fakeGit([], (args) => (args.at(-1) === savedRef ? saved : undefined));
-    const service = slots(folders, fake.git);
-    await service.create(run, repository);
-    expect(await service.create(run, repository, 'a'.repeat(40))).toMatchObject({ ok: true });
-    expect(fake.log.some((args) => args[2] === 'checkout' || args[2] === 'fetch')).toBe(false);
   });
 
   test('fails a reused slot that cannot reach the base, without removing it', async () => {

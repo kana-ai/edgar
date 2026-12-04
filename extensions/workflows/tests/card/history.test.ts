@@ -214,22 +214,22 @@ describe('the commits of the review rounds', () => {
     ]);
   });
 
-  test('a history something rewrote stops the run at the round with its code, and nothing is pushed', async () => {
+  test('a save that fails stops the run at the round with its code, and nothing is pushed', async () => {
     const state = world();
     state.save = {
       ok: false,
       error: {
-        code: 'error_history_rewritten',
-        kind: 'conflict',
-        message: 'The checkout no longer holds the commit the last review round saved.',
-        fix: 'Retry the run from its start.',
+        code: 'error_history_store_failed',
+        kind: 'unavailable',
+        message: 'The store of the saved review rounds cannot be set up.',
+        fix: 'Check that the runs folder is writable to the worker, then retry the run.',
         retry: 'permanent',
         progress: 'not_sent',
       },
     };
     const driven = await drive(flow(state), state, team);
     expect(driven.reached.at(-1)).toBe('round');
-    expect(driven.failure?.code).toBe('error_history_rewritten');
+    expect(driven.failure?.code).toBe('error_history_store_failed');
     expect(state.log).not.toContain('forge:branch');
   });
 

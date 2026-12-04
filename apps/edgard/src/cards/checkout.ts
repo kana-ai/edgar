@@ -7,26 +7,19 @@ import {
   ok,
   problem,
   type CallFailure,
-  type CommitFile,
-  type CommitRequest,
   type Problem,
   type Result,
   type RunId,
 } from '@edgar/core';
-import {
-  readWithin,
-  savedRef,
-  scanDiff,
-  type GitPort,
-  type Repository,
-  type Slots,
-} from '@edgar/runtime';
+import { readWithin, scanDiff, type GitPort, type Repository, type Slots } from '@edgar/runtime';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
 import { errors } from '../error';
+import { adoptedCheckout } from './history';
 import { failure } from './records';
+import type { Logger } from '../process/logger';
 import type { Prepare } from './setup';
 
 /** What a run's checkout is made and read with: the slot service, git, the run's repository and project, and the runs folder. */
@@ -41,11 +34,15 @@ export interface CheckoutContext {
         readonly project: string;
         /** The run whose checkout a retry from a stage past the checkout works in; none for the run's own. */
         readonly checkout?: RunId;
+        /** The commit a retry's checkout starts from, set with `checkout`. */
+        readonly resumeAt?: string;
       },
       Problem
     >
   >;
   readonly runsRoot: string;
+  /** Where a round's history falls back to one commit is told. */
+  readonly logger?: Pick<Logger, 'log'>;
   /** Readies a new slot of a project before any session runs in it: its toolchains, then its setup steps; it resolves whether the setup finished, which only the base proof acts on, since a run's own checkout goes on and its checks say what is missing. */
   readonly prepare?: Prepare;
 }
@@ -244,6 +241,12 @@ export function slotOf(context: CheckoutContext): CardPorts['slot'] {
       );
     const made = await context.slots.create(checkout ?? step.runId, found.value.repository, base);
     if (!made.ok) return err(gitFailure(made.error));
+    const { resumeAt } = found.value;
+    const adopted =
+      resumeAt === undefined
+        ? ok(undefined)
+        : await adoptedCheckout(context, made.value.path, step.runId, resumeAt);
+    if (!adopted.ok) return err(gitFailure(adopted.error));
     await context.prepare?.(made.value.path, project, signal, step.runId);
     return ok(made.value.path);
   };
@@ -442,188 +445,5 @@ export function scanOf(context: CheckoutContext, secrets: readonly string[]): Ca
       (finding) => finding.file + ':' + String(finding.line) + ' (' + finding.rule + ')',
     );
     return err({ reason: 'secrets in ' + found.join(', ') });
-  };
-}
-
-/** How a local commit is made: Edgar's identity, no signing and no hooks, since the forge makes the commits a branch gets. */
-const saveSettings = [
-  ...mergeIdentity,
-  '-c',
-  'commit.gpgsign=false',
-  '-c',
-  'core.hooksPath=/dev/null',
-];
-
-/**
- * Reads where a checkout's HEAD stands against the commit the last round saved: on it, on a commit the saved ref names whose only parent it is, which a save left when it stopped before its round was stored, or anywhere else, which means something else committed or rewrote the history.
- * @param git The git port.
- * @param at The checkout's arguments.
- * @param after The commit the last round saved.
- * @returns HEAD and whether a save left it, `error_history_rewritten`, or git's failure.
- */
-async function headOf(
-  git: GitPort,
-  at: readonly string[],
-  after: string,
-): Promise<Result<{ readonly head: string; readonly left: boolean }, Problem>> {
-  const head = await git.run([...at, 'rev-parse', 'HEAD']);
-  if (!head.ok) return head;
-  const found = head.value.trim();
-  if (found === after) return ok({ head: found, left: false });
-  const parents = await git.run([...at, 'rev-list', '--parents', '--max-count=1', found]);
-  if (!parents.ok) return parents;
-  const kept = await git.run([...at, 'rev-parse', '--verify', '--quiet', savedRef]);
-  const left =
-    parents.value.trim() === `${found} ${after}` && kept.ok && kept.value.trim() === found;
-  return left
-    ? ok({ head: found, left: true })
-    : err(problem(errors, 'error_history_rewritten', { expected: after, found }));
-}
-
-/**
- * Saves the given paths of a checkout as one local commit on the commit the last round saved, and keeps it on the saved ref; the index is put back at HEAD first, since the diff marks every new file and deletion in it, so only the given paths are saved. A commit a save left before its round was stored is replaced, under the same parent, so a pass is never saved twice.
- * @param git The git port.
- * @param path The checkout.
- * @param commit The message, the commit the last round saved, and the paths to save.
- * @returns The new HEAD, HEAD itself when nothing changed, `error_history_rewritten`, or git's failure.
- */
-async function savedNow(
-  git: GitPort,
-  path: string,
-  commit: { readonly message: string; readonly after: string; readonly paths: readonly string[] },
-): Promise<Result<string, Problem>> {
-  const at = ['-C', path, '--literal-pathspecs'];
-  const found = await headOf(git, at, commit.after);
-  if (!found.ok) return found;
-  const reset = await git.run([...at, 'reset', '--quiet']);
-  if (!reset.ok) return reset;
-  if (commit.paths.length > 0) {
-    const added = await git.run([...at, 'add', '--all', '--', ...commit.paths]);
-    if (!added.ok) return added;
-  }
-  const staged = await git.run([...at, 'diff', '--cached', '--name-only', '-z', 'HEAD']);
-  if (!staged.ok) return staged;
-  if (staged.value === '') return ok(found.value.head);
-  const amend = found.value.left ? ['--amend'] : [];
-  const message = ['commit', '--quiet', '--no-verify', ...amend, '-m', commit.message];
-  const made = await git.run([...at, ...saveSettings, ...message]);
-  if (!made.ok) return made;
-  const now = await git.run([...at, 'rev-parse', 'HEAD']);
-  if (!now.ok) return now;
-  const kept = await git.run([...at, 'update-ref', savedRef, now.value.trim()]);
-  return kept.ok ? ok(now.value.trim()) : kept;
-}
-
-/**
- * Builds the port that saves the given paths of the slot as a local commit on its HEAD; git's own failure is worth another attempt, a rewritten history is not.
- * shortcut: the abort signal is not passed to git, which writes a local checkout only.
- * @param context Git.
- * @returns The port.
- */
-export function saveOf(context: CheckoutContext): CardPorts['save'] {
-  return async (slot, commit) => {
-    const saved = await savedNow(context.git, slot.path, commit);
-    return saved.ok ? saved : err(gitFailure(saved.error));
-  };
-}
-
-/** One tree entry as `git ls-tree -z` prints it: a regular file's mode and its blob. */
-const blobEntry = /^(100644|100755) blob ([0-9a-f]{40})\t/;
-
-/**
- * Reads one file of a commit exactly as git holds it, executable when git marks it so: a deletion is null; a file whose bytes the text git prints does not give back, checked against the blob's own id, or a link or a submodule, is undefined.
- * @param git The git port.
- * @param at The checkout's arguments.
- * @param commit The commit.
- * @param path The file's path.
- * @returns The file, undefined when it cannot be sent exactly, or git's failure.
- */
-async function exactFile(
-  git: GitPort,
-  at: readonly string[],
-  commit: string,
-  path: string,
-): Promise<Result<CommitFile | undefined, Problem>> {
-  if (path.includes('\uFFFD')) return ok(undefined);
-  const entry = await git.run([...at, 'ls-tree', '-z', commit, '--', path]);
-  if (!entry.ok) return entry;
-  if (entry.value === '') return ok({ path, contents: null });
-  const blob = blobEntry.exec(entry.value)?.[2];
-  if (blob === undefined) return ok(undefined);
-  const text = await git.run([...at, 'cat-file', 'blob', blob]);
-  if (!text.ok) return text;
-  const contents = new TextEncoder().encode(text.value);
-  const header = `blob ${contents.byteLength}\0`;
-  const id = createHash('sha1').update(header).update(contents).digest('hex');
-  const executable = blobEntry.exec(entry.value)?.[1] === '100755' ? { executable: true } : {};
-  return ok(id === blob ? { path, contents, ...executable } : undefined);
-}
-
-/**
- * Reads one local commit: its message and each file it changed against its parent, as git holds it.
- * @param git The git port.
- * @param at The checkout's arguments.
- * @param commit The commit.
- * @returns The commit, undefined when a file cannot be sent exactly, or git's failure.
- */
-async function commitAt(
-  git: GitPort,
-  at: readonly string[],
-  commit: string,
-): Promise<Result<Pick<CommitRequest, 'message' | 'files'> | undefined, Problem>> {
-  const message = await git.run([...at, 'log', '-1', '--format=%B', commit]);
-  if (!message.ok) return message;
-  const listing = ['diff-tree', '--no-commit-id', '--name-only', '--no-renames', '-r', '-z'];
-  const paths = await git.run([...at, ...listing, commit]);
-  if (!paths.ok) return paths;
-  const files: CommitFile[] = [];
-  for (const path of paths.value.split('\0').filter((entry) => entry !== '')) {
-    const file = await exactFile(git, at, commit, path);
-    if (!file.ok || file.value === undefined) return file.ok ? ok(undefined) : file;
-    files.push(file.value);
-  }
-  return ok({ message: message.value.trimEnd(), files });
-}
-
-/**
- * Reads the local commits from a checkout's base to a head, oldest first; none when HEAD moved off the head, the tree holds changes beyond it, or a file cannot be sent exactly.
- * @param git The git port.
- * @param slot The checkout.
- * @param head The commit the last round saved.
- * @returns The commits, or git's failure.
- */
-async function savedCommits(
-  git: GitPort,
-  slot: SlotFacts,
-  head: string,
-): Promise<Result<readonly Pick<CommitRequest, 'message' | 'files'>[], Problem>> {
-  const at = ['-C', slot.path, '--literal-pathspecs'];
-  const now = await git.run([...at, 'rev-parse', 'HEAD']);
-  if (!now.ok) return now;
-  const status = await git.run([...at, 'status', '--porcelain']);
-  if (!status.ok) return status;
-  if (now.value.trim() !== head || status.value.trim() !== '') return ok([]);
-  const range = ['rev-list', '--reverse', '--first-parent', `${slot.base}..${head}`];
-  const listed = await git.run([...at, ...range]);
-  if (!listed.ok) return listed;
-  const commits: Pick<CommitRequest, 'message' | 'files'>[] = [];
-  for (const commit of listed.value.split('\n').filter((line) => line !== '')) {
-    const read = await commitAt(git, at, commit);
-    if (!read.ok || read.value === undefined) return read.ok ? ok([]) : read;
-    commits.push(read.value);
-  }
-  return ok(commits);
-}
-
-/**
- * Builds the port that reads the commits the review rounds saved in the slot, for the push to lay on the branch.
- * shortcut: the text git prints is checked against each blob's id, so a binary or non-UTF-8 file sends the change as one commit; read blobs as bytes if that ever matters.
- * @param context Git.
- * @returns The port.
- */
-export function historyOf(context: CheckoutContext): CardPorts['history'] {
-  return async (slot, head) => {
-    const read = await savedCommits(context.git, slot, head);
-    return read.ok ? read : err(gitFailure(read.error));
   };
 }

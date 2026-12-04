@@ -38,9 +38,6 @@ export interface SlotFolders {
   readonly mirrors: string;
 }
 
-/** The ref a slot keeps the run's own local commits on, so a later attempt finds them and a reused slot is never moved off them. */
-export const savedRef = 'refs/edgar/saved';
-
 /** The config every slot is cloned with: no hooks, no fsmonitor, no pager, no attribute filters from outside the repository. */
 export const cloneConfig: readonly string[] = [
   'core.hooksPath=/dev/null',
@@ -135,8 +132,8 @@ async function checkout(
 }
 
 /**
- * Moves a reused slot to the base it is asked for when it sits at another commit, as when the default branch moved after an analysis session made the slot; a slot whose tree holds changes, or that keeps the run's own commits on its saved ref, stays where it is, since moving it would lose them.
- * shortcut: a reused slot with changes or commits keeps its commit; a caller that needs it at the base resets it, as the merge port does.
+ * Moves a reused slot to the base it is asked for when it sits at another commit, as when the default branch moved after an analysis session made the slot; a slot whose tree holds changes stays where it is, since moving it would lose them.
+ * shortcut: a reused slot with changes keeps its commit; a caller that needs it at the base resets it, as the merge port does.
  * @param git The git port.
  * @param slot The reused slot.
  * @param base The full commit id or branch name asked for.
@@ -156,8 +153,6 @@ async function atBase(
   const status = await git.run([...at, 'status', '--porcelain']);
   if (!status.ok) return status;
   if (status.value.trim() !== '') return ok(slot);
-  const saved = await git.run([...at, 'rev-parse', '--verify', '--quiet', savedRef]);
-  if (saved.ok) return ok(slot);
   const fetched = await mirror();
   if (!fetched.ok) return fetched;
   const commit = await commitOf(git, fetched.value, base);

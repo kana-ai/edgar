@@ -170,13 +170,13 @@ export interface CardPorts {
   readonly tree: (slot: SlotFacts, signal: AbortSignal) => Promise<Result<TreeFacts, CallFailure>>;
   /** Reads one file of the slot, or null when the change deletes it. */
   readonly read: (slot: SlotFacts, path: string) => Promise<Result<Uint8Array | null, CallFailure>>;
-  /** Saves the given paths of the slot's tree as one local commit on its HEAD, which nothing pushes until the branch step, and keeps it on the slot's kept ref so a later attempt finds it; HEAD itself when nothing changed since. HEAD must be `after`, the commit the last round saved, or a commit on it the kept ref names, which a save that stopped before its round was stored left and this save then replaces; any other HEAD is `error_history_rewritten`, since something else committed or rewrote the history. */
+  /** Saves the given paths of the slot's tree as one commit on `after`, the commit the last round saved, in the slot's store, which only Edgar writes and nothing pushes until the branch step; `after` itself when nothing changed since, and the commit an earlier attempt of the same save made when it stopped before its round was stored. */
   readonly save: (
     slot: SlotFacts,
     commit: { readonly message: string; readonly after: string; readonly paths: readonly string[] },
     signal: AbortSignal,
   ) => Promise<Result<string, CallFailure>>;
-  /** Reads the local commits from the slot's base to `head`, oldest first, each with its message and the files it changed as it holds them, a deleted one as null; none when the slot moved past `head`, its tree holds changes beyond it, or a file cannot be sent exactly as git holds it, so the push sends the change as one commit. */
+  /** Reads the saved commits from the slot's base to `head` from the slot's store, oldest first, each with its message and the files it changed as it holds them, a deleted one as null; none when the slot's files differ from `head`, or a file cannot be sent exactly as git holds it, so the push sends the change as one commit. */
   readonly history: (
     slot: SlotFacts,
     head: string,

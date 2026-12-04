@@ -148,23 +148,33 @@ export function repositoryNameOf(url: string): string {
 /** The part of a run's input that names the commit its item was seen on. */
 const SeenInput = z.object({ item: z.object({ seenCommit: z.string().regex(/^[0-9a-f]{40}$/) }) });
 
-/** The part of a retry's input that names the checkout of the run it retried, as a retry from a stage past the checkout carries it. */
-const SlotInput = z.object({ slot: z.object({ path: z.string().min(1) }) });
+/** The part of a retry's input that names the checkout of the run it retried, as a retry from a stage past the checkout carries it, with the commit it was made at and the commit its last review round saved. */
+const SlotInput = z.object({
+  slot: z.object({
+    path: z.string().min(1),
+    base: z.string().regex(/^[0-9a-f]{40}$/),
+    saved: z
+      .string()
+      .regex(/^[0-9a-f]{40}$/)
+      .optional(),
+  }),
+});
 
 /**
- * Names the run whose checkout a retry works in: the run its input's checkout folder is named by, so the retry goes on from the work and the commits there; none for a run that is no retry, or whose input names no checkout.
+ * Names the checkout a retry works in: the run its input's checkout folder is named by, so the retry goes on from the work and the commits there, and the commit the retry starts from, the one its stage saved last or else the base; none for a run that is no retry, or whose input names no checkout.
  * @param row The run's input and the run it retried.
  * @param run The run.
- * @returns The run the checkout belongs to, or undefined for the run's own.
+ * @returns The run the checkout belongs to and the commit to start from, or undefined for the run's own.
  */
 function checkoutRun(
   row: { readonly input: unknown; readonly retry_of: string | null } | undefined,
   run: RunId,
-): RunId | undefined {
+): { readonly checkout: RunId; readonly resumeAt: string } | undefined {
   if (row === undefined || row.retry_of === null) return undefined;
-  const path = SlotInput.safeParse(row.input).data?.slot.path;
-  const owner = path === undefined ? undefined : runIdSchema.safeParse(basename(path)).data;
-  return owner === run ? undefined : owner;
+  const slot = SlotInput.safeParse(row.input).data?.slot;
+  const owner = slot === undefined ? undefined : runIdSchema.safeParse(basename(slot.path)).data;
+  if (slot === undefined || owner === undefined || owner === run) return undefined;
+  return { checkout: owner, resumeAt: slot.saved ?? slot.base };
 }
 
 /**
@@ -205,7 +215,7 @@ export function repositoryOf(
       ...(globs.length === 0 ? {} : { protected: globs }),
       ...(first.branch === undefined ? {} : { base: first.branch }),
       ...(seen === undefined ? {} : { seenCommit: seen }),
-      ...(owner === undefined ? {} : { checkout: owner }),
+      ...owner,
     });
   };
 }

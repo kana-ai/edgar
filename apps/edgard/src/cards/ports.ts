@@ -37,16 +37,8 @@ import { errors } from '../error';
 import type { Logger } from '../process/logger';
 import { repositoryNameOf, repositoryOf } from '../process/sessions';
 import { hostEffects, releaseSlot } from '../sessions/host';
-import {
-  historyOf,
-  mergeOf,
-  readOf,
-  saveOf,
-  scanOf,
-  slotOf,
-  treeOf,
-  type CheckoutContext,
-} from './checkout';
+import { mergeOf, readOf, scanOf, slotOf, treeOf, type CheckoutContext } from './checkout';
+import { historyOf, saveOf } from './history';
 import { baselineOf, checksOf, onBaseOf } from './checks';
 import { keepOf, recordOf } from './evidence';
 import type { RunEnvironments } from './environments';
@@ -215,6 +207,7 @@ function checkoutOf(context: CardContext, units: ReturnType<typeof unitsOf>): Ch
     git,
     repositoryOf: repositoryOf(database, workspace.projects),
     runsRoot: settings.runsRoot,
+    logger: context.logger,
     prepare: prepareOf(
       toolPrepareOf(context, slotService),
       setupOf(units, workspace.projects),

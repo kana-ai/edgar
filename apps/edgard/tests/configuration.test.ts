@@ -159,6 +159,26 @@ describe('parseConfiguration', () => {
     expect(without.ok && without.value.sessions?.toolchains).toBe(undefined);
   });
 
+  test.each([
+    ['inside the slots folder', '/srv/e/slots/runs'],
+    ['inside the toolchain cache', '/srv/e/cache/runs'],
+    ['around the session folder', '/srv/e'],
+  ])('refuses a runs folder %s, since the saved review rounds live there', (_name, runs) => {
+    const folders = {
+      EDGAR_SESSION_ROOT: '/srv/e/sessions',
+      EDGAR_SLOTS_ROOT: '/srv/e/slots',
+      EDGAR_MIRRORS_ROOT: '/srv/e/mirrors',
+      EDGAR_RUNS_ROOT: runs,
+      EDGAR_GUARD_ROOT: '/srv/e/guard',
+      EDGAR_CLI: '/srv/e/bun',
+      EDGAR_CACHE_ROOT: '/srv/e/cache',
+    };
+    expect(parseConfiguration(folders)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_configuration_invalid' }],
+    });
+  });
+
   test('defaults the guard command to the edgar binary beside a compiled edgard', () => {
     const { EDGAR_CLI: _cli, ...folders } = {
       EDGAR_SESSION_ROOT: '/srv/e/sessions',

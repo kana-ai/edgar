@@ -9,7 +9,7 @@ import {
   type Result,
   type RunId,
 } from '@edgar/core';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { errors } from './error';
 
@@ -164,6 +164,12 @@ function sessionsOf(
         }),
       ),
     );
+  const shared = sandboxedRoot(EDGAR_RUNS_ROOT, [
+    EDGAR_SLOTS_ROOT,
+    EDGAR_SESSION_ROOT,
+    data.EDGAR_CACHE_ROOT,
+  ]);
+  if (!shared.ok) return shared;
   return ok({
     sessionRoot: EDGAR_SESSION_ROOT,
     slotsRoot: EDGAR_SLOTS_ROOT,
@@ -178,6 +184,30 @@ function sessionsOf(
       ? {}
       : { toolchains: { cacheRoot: data.EDGAR_CACHE_ROOT } }),
   });
+}
+
+/**
+ * Refuses a runs folder that holds a folder sessions write to or lies inside one, since the saved review rounds live in it.
+ * @param runs The runs folder.
+ * @param roots The folders sessions write to, each when set.
+ * @returns Nothing, or the refusal.
+ */
+function sandboxedRoot(
+  runs: string,
+  roots: readonly (string | undefined)[],
+): Result<undefined, Problems> {
+  const inside = (folder: string, other: string): boolean => {
+    const away = relative(other, folder);
+    return away === '' || (!away.startsWith('..') && !isAbsolute(away));
+  };
+  const shared = roots.find(
+    (root) => root !== undefined && (inside(runs, root) || inside(root, runs)),
+  );
+  if (shared === undefined) return ok(undefined);
+  const reason = `it must lie outside ${shared}, which sessions write to, since the saved review rounds live in it`;
+  return err([
+    problem(errors, 'error_configuration_invalid', { variable: 'EDGAR_RUNS_ROOT', reason }),
+  ]);
 }
 
 /**

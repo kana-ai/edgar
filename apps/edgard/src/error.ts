@@ -341,11 +341,10 @@ export const errors = {
       'The copy of #{project} at the base commit could not be set up, so the new test did not run on it.',
     fix: 'Look for "project setup failed" in the worker log and fix that setup step in the project file.',
   },
-  error_history_rewritten: {
-    kind: 'conflict',
-    description:
-      'The checkout is at #{found}, not at the commit #{expected} the last review round saved.',
-    fix: 'Something committed in the checkout or rewrote its history, which no agent may do; retry the run from its start.',
+  error_history_store_failed: {
+    kind: 'unavailable',
+    description: 'The store of the saved review rounds at #{store} cannot be set up: #{reason}',
+    fix: 'Check that the runs folder is writable to the worker, then retry the run.',
   },
   error_retry_checkout_gone: {
     kind: 'conflict',

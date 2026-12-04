@@ -327,6 +327,69 @@ describe('runsRetry', () => {
     expect((await retry(later, operator)).ok).toBe(true);
   });
 
+  test('decides two retries of one retry chain one after the other, so only one starts', async () => {
+    const run = await parkedRun();
+    await database
+      .updateTable('runs')
+      .set({ status: 'cancelled', park_reason: null, finished_at: new Date() })
+      .where('id', '=', run)
+      .execute();
+    const again = await seedRun(database, alpha, {
+      status: 'cancelled',
+      input: { plan: 'kept' },
+      retry_of: run,
+      retry_from_stage: 1,
+      ...finished,
+    });
+    const both = await Promise.all(
+      [run, again].map((each) =>
+        retry(
+          routes.runsRetry.input.parse({ runId: each, expectedVersion: 0, fromStage: 2 }),
+          operator,
+        ),
+      ),
+    );
+    expect(both.map((each) => (each.ok ? 'started' : each.error.code)).toSorted()).toEqual([
+      'error_run_retry_busy',
+      'started',
+    ]);
+  });
+
+  test('reaches a retry from the checks of a card run, and not from its review, which the checks always jump to', async () => {
+    const run = await seedRun(database, alpha, { status: 'cancelled', ...finished });
+    const done = { status: 'succeeded', ...finished } as const;
+    await seedStep(database, run, { name: 'implement', seq: 0, stage: 3, ...done });
+    await seedStep(database, run, { name: 'verify', seq: 1, stage: 4, ...done });
+    await seedStep(database, run, { name: 'checked', seq: 2, stage: 4, kind: 'local', ...done });
+    await seedStep(database, run, { name: 'stage-review', seq: 3, stage: 5, ...done });
+    await seedStep(database, run, { name: 'round', seq: 4, stage: 5, ...done });
+    await seedStep(database, run, { name: 'verify', seq: 5, stage: 4, iteration: 1, ...done });
+    await database
+      .updateTable('steps')
+      .set({ jump_to: 'stage-review' })
+      .where('run_id', '=', run)
+      .where('seq', '=', 2)
+      .execute();
+    await database
+      .updateTable('steps')
+      .set({ input: JSON.stringify({ round: 'latest' }) })
+      .where('run_id', '=', run)
+      .where('seq', '=', 5)
+      .execute();
+    const from = (stage: number) =>
+      retry(
+        routes.runsRetry.input.parse({ runId: run, expectedVersion: 0, fromStage: stage }),
+        operator,
+      );
+    const review = await from(6);
+    const checks = await from(5);
+    expect(review.ok ? 'started' : review.error.code).toBe('error_run_stage_unreached');
+    expect(await runOf(checks.ok ? checks.value.runId : '')).toMatchObject({
+      retry_from_stage: 4,
+      input: { round: 'latest' },
+    });
+  });
+
   test('gives a retry the window its run kept, not one stretched by waits that moved its deadline', async () => {
     const hour = 3_600_000;
     const seeded = async (createdHoursAgo: number, kept: number | null) => {
