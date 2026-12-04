@@ -101,7 +101,7 @@ function otherCards(state: Pick<z.infer<typeof Seen>, 'input' | 'others'>, ask: 
     ...(own === undefined
       ? []
       : [
-          `This card fixes ${own.join(', ')}. It duplicates another card's run only when that run fixes every one of them; when any is left, work on it.`,
+          `This card fixes ${own.join(', ')}. It duplicates another card's run only when that run fixes every one of them, each to a version that also ends this card's findings; when any is left, or this card needs a later version than that run moves to, work on it.`,
         ]),
     fence(untrusted(lines.join('\n')), 'the other open cards', { maxBytes: 32_768 }),
   ];
@@ -350,7 +350,7 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     ...discussion(state),
     ...otherCards(
       state,
-      'When this card asks for the same change as one of them, its run already fixes every package this card fixes, or the pull request Edgar opened for one of them already makes it, decide "nothing" and name that card and its link in the reason.',
+      'When this card asks for the same change as one of them, its run already fixes every package this card fixes to a version that also ends this card's findings, or the pull request Edgar opened for one of them already makes it, decide "nothing" and name that card and its link in the reason.',
     ),
   ].join('\n\n');
 }

@@ -3753,10 +3753,12 @@ describe('card context', () => {
         '- Vulnerable tar, high (https://example.com/octo/example/issues/9); fixes: api|npm|tar; plans to change: package-lock.json\n',
       );
       expect(prompt).toContain(
-        "This card fixes api|npm|tar, api|npm|lodash. It duplicates another card's run only when that run fixes every one of them",
+        "This card fixes api|npm|tar, api|npm|lodash. It duplicates another card's run only when that run fixes every one of them, each to a version that also ends this card's findings",
       );
     }
-    expect(triage).toContain('its run already fixes every package this card fixes');
+    expect(triage).toContain(
+      "its run already fixes every package this card fixes to a version that also ends this card's findings",
+    );
   });
 
   test('reads another open card stored before pull requests were listed as one with none', () => {
