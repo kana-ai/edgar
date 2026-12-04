@@ -37,7 +37,13 @@ import { feederHandlers } from './feeder';
 import { createCardsRun, createFeedsPause, createFeedsResume } from './feeds';
 import { createClaims, createClaimsHold, createClaimsRelease } from './claims';
 import { auditKeeper, createAudit, type AuditKeeping } from './audit';
-import { createPause, createPauseEnd, createPauseStart } from './pause';
+import {
+  createPause,
+  createPauseAllow,
+  createPauseDisallow,
+  createPauseEnd,
+  createPauseStart,
+} from './pause';
 import { createEvents } from './events';
 import { createExtensions, type ExtensionsDependencies } from './extensions';
 import type { RunFiles } from './folder';
@@ -240,6 +246,8 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     pause: createPause(dependencies),
     pauseStart: createPauseStart(dependencies),
     pauseEnd: createPauseEnd(dependencies),
+    pauseAllow: createPauseAllow(dependencies),
+    pauseDisallow: createPauseDisallow(dependencies),
     audit: createAudit(dependencies),
     claims: createClaims(dependencies),
     claimsHold: createClaimsHold(dependencies),

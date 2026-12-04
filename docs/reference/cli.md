@@ -663,7 +663,7 @@ edgar pause show
 
 Role: viewer.
 
-Shows whether new work is paused, by whom and why, how many new runs wait, and the last pauses.
+Shows whether new work is paused, by whom and why, the one card the pause lets start, how many new runs wait (the allowed card's included), and the last pauses.
 
 #### edgar pause
 
@@ -674,6 +674,26 @@ edgar pause --reason <text>
 Role: admin.
 
 Pauses new work: runs that never started wait, runs under way carry on, nothing is dropped. A deploy during a pause does not start work either: a run waiting on a person at a question the new version no longer asks keeps waiting until you resume.
+
+#### edgar pause allow
+
+```text
+edgar pause allow --run-id <id>
+```
+
+Role: admin.
+
+Lets the open pause start one card, while every other card stays paused: the card of the run you name, in that run's project. Its runs that never started are claimed, its first run, its retries and the runs it starts again; spend caps and a claim hold still apply. A run of that card waiting at a question a new version no longer asks is carried over at once, as without a pause. Allowing another card replaces it. Use it to prove a fix on one card at a time, then retry that card's run from its page. Refused with `error_work_not_paused` when nothing is paused, `error_run_not_found` for a run that does not exist, and `error_run_without_card` for a run that did not come from a card.
+
+#### edgar pause disallow
+
+```text
+edgar pause disallow
+```
+
+Role: admin.
+
+Takes back the card the open pause let start, so the pause holds every card again. Resuming new work ends the allowance too.
 
 ### resume
 
