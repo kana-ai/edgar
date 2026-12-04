@@ -541,7 +541,7 @@ export function othersOf(): CardPorts['others'] {
             WHERE s.run_id = r.id AND jsonb_typeof(s.output->'plan'->'paths') = 'array'
             ORDER BY s.seq DESC, s.iteration DESC LIMIT 1) AS paths
         FROM runs r JOIN runs own ON own.id = ${context.runId}
-          LEFT JOIN runs origin ON origin.id::text = own.settings->>'replay'
+          LEFT JOIN runs origin ON origin.id = (own.settings->>'replay')::uuid
         WHERE r.project_id = own.project_id AND r.workflow = ${cardWorkflow}
           AND r.ticket IS NOT NULL AND r.ticket IS DISTINCT FROM own.ticket
           AND r.status NOT IN ('succeeded', 'failed', 'cancelled') AND ${notReplay('r')}

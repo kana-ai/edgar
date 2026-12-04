@@ -1131,6 +1131,24 @@ describe('the others port', () => {
       ok([{ title: 'Card r-before', url: 'https://tracker.example.com/r-before' }]),
     );
   });
+
+  test('shows a replay whose original is gone the cards open before the replay started', async () => {
+    const project = await seedProject(fresh.database, 'others-orphan');
+    await carded(project, 'o-before', { minutes: 40 });
+    const replay = await carded(project, 'o-own', { minutes: 20 });
+    await carded(project, 'o-after', { minutes: 10 });
+    await fresh.database
+      .updateTable('runs')
+      .set({ settings: jsonb({ replay: crypto.randomUUID() }) })
+      .where('id', '=', replay)
+      .execute();
+    const listed = await transaction(fresh.database, async (open) =>
+      ok(await othersOf()({ runId: replay, step: 'seen', transaction: open })),
+    );
+    expect(listed).toEqual(
+      ok([{ title: 'Card o-before', url: 'https://tracker.example.com/o-before' }]),
+    );
+  });
 });
 
 describe('the pace port', () => {
