@@ -278,6 +278,6 @@ describe('Reviewed', () => {
     };
     expect(RoundFacts.parse(round)).toEqual({ ...round, unreviewed: null });
     const long = RoundFacts.parse({ ...round, changed: 'word '.repeat(500) }).changed ?? '';
-    expect([long.length <= 2000, long.endsWith('word')]).toEqual([true, true]);
+    expect(long).toBe('word '.repeat(400).trim());
   });
 });

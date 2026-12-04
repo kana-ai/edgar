@@ -230,6 +230,16 @@ const placing =
   'Give "line" when a finding is about lines the diff shows: the first and last line, 1-based, of the file as the change leaves it. Leave it out for a finding about the whole file. "why" says in plain words what goes wrong and when.';
 
 /**
+ * Fences text whose length the stored limits already bound, at its own size, so no finding or round is cut from the prompt.
+ * @param text The untrusted text.
+ * @param source Where it came from.
+ * @returns The fenced text.
+ */
+function whole(text: string, source: string): string {
+  return fence(untrusted(text), source, { maxBytes: Math.max(1, Buffer.byteLength(text, 'utf8')) });
+}
+
+/**
  * Lists a finding for a prompt with why it matters and how the bouncer reproduced it, when they are known.
  * @param finding The finding.
  * @returns Its lines.
@@ -254,7 +264,7 @@ function earlierChanges(rounds: readonly RoundFacts[]): string[] {
   if (lines.length === 0) return [];
   return [
     'What the fixer said it changed in earlier rounds:',
-    fence(untrusted(lines.join('\n')), 'earlier fixes'),
+    whole(lines.join('\n'), 'earlier fixes'),
   ];
 }
 
@@ -703,7 +713,7 @@ export function fixPrompt(state: z.infer<typeof Reviewed>): string {
   return [
     'Fix each upheld review finding in the checkout. Change only what the findings need; when a finding needs a file outside the plan, change it too, and Edgar adds it to the plan.',
     planned(state),
-    fence(untrusted(findings.join('\n')), 'the reviewer'),
+    whole(findings.join('\n'), 'the reviewer'),
     ...earlierChanges(state.rounds),
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),

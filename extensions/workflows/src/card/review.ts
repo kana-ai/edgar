@@ -23,6 +23,18 @@ const ReviewAnswer = z.union([
 ]);
 
 /**
+ * Drops what a reviewer says it reproduced: only the bouncer reproduces a finding, and the bounce and fix prompts show its evidence as reproduced.
+ * @param finding A reviewer's finding.
+ * @returns The finding without evidence.
+ */
+function unproven({
+  evidence: _evidence,
+  ...finding
+}: z.infer<typeof Finding>): z.infer<typeof Finding> {
+  return finding;
+}
+
+/**
  * Reads the reviewer's findings; a reviewer that could not read the change skips the bouncer, so its word is recorded as a round with no review and never dropped, and a second review of a small change that finds nothing skips it too, keeping the first round's risk, since the bouncer would only rate the change again.
  * @param ports The ports.
  * @param context The step's context.
@@ -51,8 +63,9 @@ export async function reviewed(
   const { value: listed, state } = read.value;
   const { diff, ...verified } = state;
   if ('findings' in listed) {
-    const risk = keptRisk(verified.rounds, diff, listed.findings.length);
-    if (risk === undefined) return ok({ ...verified, findings: listed.findings });
+    const findings = listed.findings.map(unproven);
+    const risk = keptRisk(verified.rounds, diff, findings.length);
+    if (risk === undefined) return ok({ ...verified, findings });
     const clean = { findings: [], upheld: [], dropped: [], unreviewed: null, risk };
     return ok(new Jump('round', { ...verified, ...clean }));
   }
