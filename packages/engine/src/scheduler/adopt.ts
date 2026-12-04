@@ -98,6 +98,29 @@ function closing(workflow: Workflow, steps: readonly StoredStep[]): StepId | und
 }
 
 /**
+ * Tells whether a pause holds a run back from adoption: adopting it would close its wait and queue it again under a new epoch, which the pause does not hold back, so while new work is paused it keeps its old fingerprint and the first pass after the pause ends adopts it.
+ * @param open The run's transaction.
+ * @param workflow The definition this release runs.
+ * @param steps The run's step rows.
+ * @param status The run's status.
+ * @returns True when the run is left as it is for now.
+ */
+async function heldByPause(
+  open: DatabaseTransaction,
+  workflow: Workflow,
+  steps: readonly StoredStep[],
+  status: 'pending' | 'waiting' | 'parked',
+): Promise<boolean> {
+  if (status !== 'waiting' || closing(workflow, steps) === undefined) return false;
+  const paused = await open
+    .selectFrom('pauses')
+    .select('id')
+    .where('resumed_at', 'is', null)
+    .executeTakeFirst();
+  return paused !== undefined;
+}
+
+/**
  * Tells whether an answer to the run's wait is already kept, so the wait must take it rather than close with none.
  * @param open The run's transaction.
  * @param id The run.
@@ -170,7 +193,7 @@ async function recordedSteps(open: DatabaseTransaction, id: RunId): Promise<read
 }
 
 /**
- * Adopts one stale run into the definition this release runs, or fails it with error_run_workflow_changed when its steps no longer fit; a run waiting in a person wait the definition closes on adoption goes back to the queue at once with that step done and no answer, under the new fingerprint, so only this release or a newer one takes it. The run's row lock serializes passes, and the epoch guard fences every write.
+ * Adopts one stale run into the definition this release runs, or fails it with error_run_workflow_changed when its steps no longer fit; a run waiting in a person wait the definition closes on adoption goes back to the queue at once with that step done and no answer, under the new fingerprint, so only this release or a newer one takes it. While new work is paused, such a run is left as it is until the pause ends, since queuing it again would start work the pause holds back. The run's row lock serializes passes, and the epoch guard fences every write.
  * @param open The run's own transaction.
  * @param id The run.
  * @param options The release writing and the workflows it runs, by name.
@@ -193,6 +216,7 @@ async function adoptOne(
   if (status !== 'pending' && status !== 'waiting' && status !== 'parked') return ok('skipped');
   if (workflow.fingerprint === run.workflow_fingerprint) return ok('skipped');
   const steps = await recordedSteps(open, id);
+  if (await heldByPause(open, workflow, steps, status)) return ok('skipped');
   const actor = { kind: 'engine', id: 'adopter', epoch: epoch.parse(run.epoch) } as const;
   const fingerprints = { from: run.workflow_fingerprint, to: workflow.fingerprint };
   if (adoptable(workflow, { steps, waitingOn: run.waiting_on, waitSignal: run.wait_signal })) {
