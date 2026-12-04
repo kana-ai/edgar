@@ -350,7 +350,7 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     ...discussion(state),
     ...otherCards(
       state,
-      'When this card asks for the same change as one of them, its run already fixes every package this card fixes to a version that also ends this card's findings, or the pull request Edgar opened for one of them already makes it, decide "nothing" and name that card and its link in the reason.',
+      'When this card asks for the same change as one of them, its run already fixes every package this card fixes to a version that also ends the findings of this card, or the pull request Edgar opened for one of them already makes it, decide "nothing" and name that card and its link in the reason.',
     ),
   ].join('\n\n');
 }

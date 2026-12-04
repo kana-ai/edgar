@@ -3757,7 +3757,7 @@ describe('card context', () => {
       );
     }
     expect(triage).toContain(
-      "its run already fixes every package this card fixes to a version that also ends this card's findings",
+      'its run already fixes every package this card fixes to a version that also ends the findings of this card',
     );
   });
 
