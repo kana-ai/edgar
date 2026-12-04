@@ -9,6 +9,7 @@ import {
   type Result,
   type Secret,
 } from '@edgar/core';
+import type { QuotaMeter } from './quota';
 import { z } from 'zod';
 import { errors } from '../error';
 import {
@@ -43,6 +44,8 @@ export interface GithubCredential {
   readonly login?: () => Promise<Result<string, ProviderError>>;
   /** What the App's installation was granted on each permission, such as `actions: 'read'`, as its token answer lists; absent for a token, whose grants GitHub does not list. */
   readonly grants?: () => Promise<Result<Readonly<Record<string, string>>, ProviderError>>;
+  /** Counts each answered call against the quota of the installation or token, absent when nothing counts. */
+  readonly meter?: QuotaMeter;
 }
 
 /** One REST call: the method, the path with its query, an optional JSON body and the ETag of a cached answer. */
@@ -163,7 +166,7 @@ export async function rest(
 }
 
 /**
- * Sends one REST call to GitHub, once, with a timeout.
+ * Sends one REST call to GitHub, once, with a timeout, counting the answer against the credential's quota.
  * @param request The call.
  * @param token The token to send.
  * @param signal Cancels the call.
@@ -192,6 +195,7 @@ async function sendOnce(
   );
   if (!sent.ok) return err(unanswered(call, sent.error));
   const { status, headers } = sent.value;
+  request.token.meter?.(request.operation, headers);
   const etag = headers.get('etag');
   const link = headers.get('link');
   if (status === 304) return ok({ status, body: undefined, etag, link });

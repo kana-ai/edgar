@@ -370,4 +370,45 @@ describe('credentialOf', () => {
     });
     expect([valueOf(await fixed.current()), fixed.renew]).toEqual(['ghp_token', undefined]);
   });
+  test("counts the mount's calls on its quota, and not the App's own token calls", async () => {
+    const low = {
+      'x-ratelimit-limit': '5000',
+      'x-ratelimit-remaining': '10',
+      'x-ratelimit-reset': '1796418000',
+    };
+    const token = issued('ghs_app', 60);
+    const fake = replay([
+      new Response(token.body, { status: 201, headers: low }),
+      Response.json([], { headers: low }),
+    ]);
+    const warned: string[] = [];
+    const credential = credentialOf({
+      environment: {
+        GITHUB_APP_ID: '123456',
+        GITHUB_APP_INSTALLATION_ID: '42',
+        GITHUB_APP_PRIVATE_KEY: new Secret(pair.privateKey),
+      },
+      fetch: fake.fetch,
+      mountId: 'github-issues',
+      log: {
+        info: () => undefined,
+        warn: (message, fields) => {
+          warned.push(`${message}: ${String(fields?.mount)} ${String(fields?.calls)}`);
+        },
+        error: () => undefined,
+      },
+    });
+    const listed = await rest(
+      {
+        fetch: fake.fetch,
+        token: credential,
+        method: 'GET',
+        path: '/repos/acme/api/issues',
+        operation: 'issues.list',
+        target: 'acme/api',
+      },
+      new AbortController().signal,
+    );
+    expect([listed.ok, warned]).toEqual([true, ['github quota low: github-issues issues.list x1']]);
+  });
 });
