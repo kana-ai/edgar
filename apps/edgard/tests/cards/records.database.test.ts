@@ -233,7 +233,7 @@ describe('the project port', () => {
         bugLabels: ['bug'],
         approvals: [],
         stages: {},
-        knobs: { growthRatio: 1.5, extraFiles: 2 },
+        knobs: { growthRatio: 1.5, extraFiles: 2, bounceWithoutFindings: true },
         analyze: false,
         neighbours: [],
         private: false,
@@ -284,7 +284,7 @@ describe('the project port', () => {
     const project = projectOf({ ...context, knobs, projects: [tuned], forges: ['github'] });
     expect(await project({ runId: run, step: 'seen' })).toMatchObject({
       ok: true,
-      value: { knobs: { growthRatio: 2, extraFiles: 4 } },
+      value: { knobs: { growthRatio: 2, extraFiles: 4, bounceWithoutFindings: true } },
     });
   });
 

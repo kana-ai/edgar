@@ -78,6 +78,7 @@ scripts = "bin"
 [workflows."card.to-pr"]
 review_growth_ratio = 1.5
 review_extra_files = 2
+bounce_without_findings = true
 
 [modes]
 reviewer = ["fs.read", "fs.search", "shell.readonly"]
@@ -232,10 +233,11 @@ The folder must be inside the workspace: an absolute path and a `.` or `..` segm
 
 Optional. Knobs of the `card.to-pr` workflow for every project. A project file can set the same table, and each knob it sets wins over this one. Values that already have a home stay there: review rounds and CI reruns are in [`[limits]`](#limits), and the labels that mark a card a bug are `bug_labels` under [`[project]`](#project).
 
-| Key                   | Type                  | Default | Meaning                                                                                                                                                              |
-| --------------------- | --------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `review_growth_ratio` | number, 1 to 10       | `1.5`   | How many times its first round's changed lines a review round's change may grow to. Past it, the plan goes back to the planner with what the review loop learned.    |
-| `review_extra_files`  | whole number, 0 to 50 | `2`     | How many new files outside the plan one review round's change may touch, tests not counted. Fewer are added to the plan; past it, the plan goes back to the planner. |
+| Key                       | Type                  | Default | Meaning                                                                                                                                                                                                               |
+| ------------------------- | --------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `review_growth_ratio`     | number, 1 to 10       | `1.5`   | How many times its first round's changed lines a review round's change may grow to. Past it, the plan goes back to the planner with what the review loop learned.                                                     |
+| `review_extra_files`      | whole number, 0 to 50 | `2`     | How many new files outside the plan one review round's change may touch, tests not counted. Fewer are added to the plan; past it, the plan goes back to the planner.                                                  |
+| `bounce_without_findings` | true or false         | `true`  | Whether the bouncer runs on a review round that raised no findings. With `false`, such a round goes straight on, as when the bouncer is turned off in [`[stages]`](#stages); a round with findings is always bounced. |
 
 A worker with agent sessions checks every `[workflows]` table of `edgar.toml` and of the project files when it starts, and does not start when a knob is unknown, belongs to a workflow that takes none, or is out of range: it gives `error_workflow_knob_invalid`, naming the file and the key. `edgar init` writes these knobs at their defaults, commented out.
 
