@@ -479,14 +479,36 @@ export function paceOf(): CardPorts['pace'] {
   };
 }
 
-/** What a run's stored input says of its card: its link. */
-const RunCard = z.object({ item: z.object({ url: z.string() }) });
+/** The fix targets a card a run carries names, none for a card stored before them. */
+const Targets = z.object({ targets: z.array(z.string()).optional() });
+
+/** What a run's stored input says of its card: its link, and the fix targets of its card and of each other card it carries. */
+const RunCard = z.object({
+  item: Targets.extend({ url: z.string() }),
+  riders: z.array(Targets).optional(),
+});
+
+/** The paths a run's newest plan changes, as a plan bounds them. */
+const PlanPaths = z.array(z.string().min(1).max(500)).min(1).max(200);
+
+/** The most fix targets one other card lists, as the triage state bounds them. */
+const targetLimit = 100;
+
+/**
+ * Lists the fix targets a run fixes: those of its own card, then those of each other card it carries, each once, up to `targetLimit`.
+ * @param card The run's stored input.
+ * @returns The targets, none when its cards name none.
+ */
+function targetsOf(card: z.infer<typeof RunCard>): string[] {
+  const all = [card.item, ...(card.riders ?? [])].flatMap((each) => each.targets ?? []);
+  return [...new Set(all.filter((target) => target.length <= 500))].slice(0, targetLimit);
+}
 
 /** The pull request a run opened, by its plan's title and its link, as its newest step that holds one stored it. */
 const RunPull = z.strictObject({ title: z.string(), url: z.string() });
 
 /**
- * Builds the port that lists the other open cards of the run's project that Edgar has card runs for, newest first, at most 50, in the step's own transaction: each card with an unfinished run that started before this one, by start time and then id, which a card closed upstream would have cancelled, by its run's title and the link its run input carries, with the pull request that run opened, if any.
+ * Builds the port that lists the other open cards of the run's project that Edgar has card runs for, newest first, at most 50, in the step's own transaction: each card with an unfinished run that started before this one, by start time and then id, which a card closed upstream would have cancelled, by its run's title and the link its run input carries, with the fix targets of the cards that run carries, the paths its newest plan changes and the pull request it opened, each when it has them.
  * Only an earlier run counts, so of two runs that triage the same ask filed twice, the later one stands down and the earlier one does the work.
  * shortcut: a card whose runs all ended is left out though it may still be open; read the tracker when triage needs those too.
  * @returns The port.
@@ -497,12 +519,16 @@ export function othersOf(): CardPorts['others'] {
       readonly title: string;
       readonly input: unknown;
       readonly pull: unknown;
+      readonly paths: unknown;
     }>`
-      SELECT title, input, pull FROM (
+      SELECT title, input, pull, paths FROM (
         SELECT DISTINCT ON (r.ticket) r.title, r.input, r.created_at,
           (SELECT jsonb_build_object('title', s.output->'plan'->>'title', 'url', s.output->'pull'->>'url')
             FROM steps s WHERE s.run_id = r.id AND s.output->'pull'->>'url' IS NOT NULL
-            ORDER BY s.seq DESC, s.iteration DESC LIMIT 1) AS pull
+            ORDER BY s.seq DESC, s.iteration DESC LIMIT 1) AS pull,
+          (SELECT s.output->'plan'->'paths' FROM steps s
+            WHERE s.run_id = r.id AND jsonb_typeof(s.output->'plan'->'paths') = 'array'
+            ORDER BY s.seq DESC, s.iteration DESC LIMIT 1) AS paths
         FROM runs r JOIN runs own ON own.id = ${context.runId}
         WHERE r.project_id = own.project_id AND r.workflow = ${cardWorkflow}
           AND r.ticket IS NOT NULL AND r.ticket IS DISTINCT FROM own.ticket
@@ -514,8 +540,16 @@ export function othersOf(): CardPorts['others'] {
       const card = RunCard.safeParse(row.input);
       if (!card.success) return [];
       const pull = RunPull.safeParse(row.pull);
+      const paths = PlanPaths.safeParse(row.paths);
+      const targets = targetsOf(card.data);
       return [
-        { title: row.title, url: card.data.item.url, ...(pull.success ? { pull: pull.data } : {}) },
+        {
+          title: row.title,
+          url: card.data.item.url,
+          ...(pull.success ? { pull: pull.data } : {}),
+          ...(targets.length === 0 ? {} : { targets }),
+          ...(paths.success ? { paths: paths.data } : {}),
+        },
       ];
     });
   };

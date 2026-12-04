@@ -2,6 +2,7 @@ import {
   bareName,
   fence,
   findingAuthor,
+  fixTarget,
   placedProject,
   placeLabels,
   projectLabel,
@@ -133,6 +134,20 @@ function findingsOf(test: Test, failing: Failing | undefined): readonly string[]
   );
 }
 
+/**
+ * Names what one change fixes for a failing test: for each resource that is a vulnerability with a known asset, the asset and the package, which Vanta names before the version, as openssl in openssl:3.5.9-r1/CVE-2026-1; so the tests of one package at two severities match.
+ * @param failing The resources failing it, when they were read.
+ * @returns The fix targets, each once, none when no resource names both.
+ */
+function targetsOf(failing: Failing | undefined): readonly string[] {
+  const targets = (failing?.entities ?? []).flatMap(({ displayName, place }) => {
+    const version = displayName.lastIndexOf(':');
+    if (place === undefined || version < 1) return [];
+    return fixTarget(place.asset, displayName.slice(0, version)) ?? [];
+  });
+  return [...new Set(targets)];
+}
+
 /** What an item holds of its test: its state, its failing resources when they were read, how they route, the project whose part of the test it is, when the test was split, and its version, when it is not the test's last flip. */
 interface Part {
   readonly state: FeedItem['state'];
@@ -149,7 +164,7 @@ const urgency: ReadonlyMap<string, Priority> = new Map([
 ]);
 
 /**
- * Builds the work item of a Vanta test, or of one project's part of it: its id names it, its remediation deadline sets how soon it wants work, its last flip versions it unless the part names a version, every text Vanta wrote is fenced as data, its failing resources become routing labels, and, when every one was read, its findings.
+ * Builds the work item of a Vanta test, or of one project's part of it: its id names it, its remediation deadline sets how soon it wants work, its last flip versions it unless the part names a version, every text Vanta wrote is fenced as data, its failing resources become routing labels and its vulnerabilities fix targets, and, when every one was read, its findings.
  * @param test The test.
  * @param part What the item holds of it.
  * @returns The feed item.
@@ -161,6 +176,7 @@ export function testItem(test: Test, part: Part): FeedItem {
     remediation === null || remediation === undefined ? undefined : urgency.get(remediation.status);
   const due = remediation?.soonestRemediateByDate ?? 'none';
   const findings = findingsOf(test, failing);
+  const targets = targetsOf(failing);
   const body = [
     state === 'open'
       ? 'A Vanta test is failing.'
@@ -184,6 +200,7 @@ export function testItem(test: Test, part: Part): FeedItem {
     url: `https://app.vanta.com/tests/${encodeURIComponent(test.id)}`,
     state,
     ...(findings === undefined ? {} : { findings }),
+    ...(targets.length === 0 ? {} : { targets }),
     ...(priority === undefined ? {} : { priority }),
   };
 }

@@ -87,12 +87,12 @@ function contextOf(raw: FeedItem): Pick<StoredItem, 'comments' | 'links'> {
 }
 
 /**
- * Cleans and bounds the stable keys of the findings a feeder gave an item, each once.
- * @param raw The item as the feeder read it.
+ * Cleans and bounds the stable keys a feeder gave an item, its findings or its fix targets, each once.
+ * @param given The keys as the feeder gave them, if it did.
  * @returns The keys, none when the feeder gave none.
  */
-function findingsOf(raw: FeedItem): readonly string[] {
-  const keys = (raw.findings ?? []).map((key) => clipBytes(clean(key), findingBytes));
+function keysOf(given: readonly string[] | undefined): readonly string[] {
+  const keys = (given ?? []).map((key) => clipBytes(clean(key), findingBytes));
   return [...new Set(keys)].filter((key) => key !== '').slice(0, findingLimit);
 }
 
@@ -135,7 +135,7 @@ function ownerOf(item: StoredItem) {
 export type RunItem = ReturnType<typeof itemInput>;
 
 /**
- * The item as a run carries it, its text plain stored text, with its short key, whose request it is, whom it belongs to, comments, links and the request that asked for the run when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
+ * The item as a run carries it, its text plain stored text, with its short key, whose request it is, whom it belongs to, its findings and fix targets, comments, links and the request that asked for the run when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
  * @param item The item, its text clipped.
  * @returns The run's copy of the item.
  */
@@ -156,6 +156,9 @@ export function itemInput(item: StoredItem) {
     ...(item.findings === undefined || item.findings.length === 0
       ? {}
       : { findings: [...item.findings] }),
+    ...(item.targets === undefined || item.targets.length === 0
+      ? {}
+      : { targets: [...item.targets] }),
     ...(item.comments.length === 0 ? {} : { comments: [...item.comments] }),
     ...(item.links.length === 0 ? {} : { links: [...item.links] }),
     ...(item.request === undefined ? {} : { request: item.request }),
@@ -174,7 +177,8 @@ export function cleanedOf(raw: FeedItem): StoredItem {
     title: clipBytes(clean(raw.title), titleBytes),
     body: clipBytes(clean(raw.body), bodyBytes),
     labels: raw.labels.map(clean),
-    findings: findingsOf(raw),
+    findings: keysOf(raw.findings),
+    targets: keysOf(raw.targets),
     ...requestOf(request),
     ...contextOf(raw),
   };

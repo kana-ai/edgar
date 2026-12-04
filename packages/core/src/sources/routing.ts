@@ -43,6 +43,18 @@ function lastSegment(bare: string): string {
 }
 
 /**
+ * Names what one change fixes, the same way for every scanner, so findings two scanners wrote about one dependency match: the last path segment of the place's bare name and the package's name, lower case, as in api|openssl for acme/api:1.2 and OpenSSL.
+ * @param place The repository or image the package is in.
+ * @param name The package's name, without its version.
+ * @returns The fix target, or undefined when the place or the name is blank.
+ */
+export function fixTarget(place: string, name: string): string | undefined {
+  const where = lastSegment(bareName(place));
+  const what = name.trim().toLowerCase();
+  return where === '' || what === '' ? undefined : `${where}|${what}`;
+}
+
+/**
  * The project a map gives a place: by its whole name, then its bare name, then the last path segment of that, case aside; else that segment itself.
  * @param place The place.
  * @param map The places to projects, keys in lower case.

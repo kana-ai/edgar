@@ -1,6 +1,7 @@
 import {
   fence,
   findingAuthor,
+  fixTarget,
   placedProject,
   placeLabels,
   projectLabel,
@@ -149,6 +150,20 @@ function whereOf(issue: Issue, place: string | undefined): string {
 /** Aikido's issue types that are a dependency to move, so one change may fix several of them; its code, secret and cloud findings are each worked alone. */
 const dependencyTypes = new Set(['open_source', 'docker_container']);
 
+/**
+ * Names what one change fixes for the dependency issues listed: each one's package, in the place the item names it by, else its repository or image.
+ * @param listed The issues, each with the place to name it by.
+ * @returns The item's fix targets, none when no dependency issue names a package and a place.
+ */
+function targetsOf(listed: readonly Listed[]): Pick<FeedItem, 'targets'> {
+  const targets = listed.flatMap(({ issue, place }) => {
+    const where = place ?? issue.code_repo_name ?? issue.container_repo_name;
+    if (!dependencyTypes.has(issue.type) || where === null || where === undefined) return [];
+    return fixTarget(where, issue.affected_package ?? '') ?? [];
+  });
+  return targets.length === 0 ? {} : { targets: [...new Set(targets)] };
+}
+
 /** An issue with the place an item names it by, if any. */
 interface Listed {
   readonly issue: Issue;
@@ -178,7 +193,7 @@ export function placedOf(issue: Issue, places: Placement['places']): Placed {
 }
 
 /**
- * Builds one open work item from issues of a group: its worst issue names it, its newest actionable change versions it, every place listed is fenced as data, a dependency finding may share a change with others, and its finding is its own id, which the group keeps when it opens again.
+ * Builds one open work item from issues of a group: its worst issue names it, its newest actionable change versions it, every place listed is fenced as data, a dependency finding may share a change with others and names its fix targets, and its finding is its own id, which the group keeps when it opens again.
  * @param upstream The item's upstream id.
  * @param group The issue group id.
  * @param listed The issues, at least one, each with the place to name it by.
@@ -220,6 +235,7 @@ function itemOf(
     url: `${context.app}/issues/${group}/detail`,
     state: 'open',
     findings: [upstream],
+    ...targetsOf(listed),
     ...(dependencyTypes.has(worst.type) ? { batch: 'dependencies' } : {}),
     ...(priority === undefined ? {} : { priority }),
   };

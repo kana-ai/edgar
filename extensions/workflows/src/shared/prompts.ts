@@ -84,7 +84,7 @@ function discussion(state: Pick<z.infer<typeof Seen>, 'input'>): string[] {
 }
 
 /**
- * Fences the project's other open cards Edgar has runs for, each with the pull request its run opened, so a duplicate of one is spotted.
+ * Fences the project's other open cards Edgar has runs for, each with what its run fixes, the paths its plan changes and the pull request its run opened, so a duplicate of one is spotted.
  * @param state Any state with the other cards.
  * @param ask What the step does with a card that duplicates one of them.
  * @returns The note and the fenced cards, or nothing when there are none.
@@ -92,11 +92,11 @@ function discussion(state: Pick<z.infer<typeof Seen>, 'input'>): string[] {
 function otherCards(state: Pick<z.infer<typeof Seen>, 'others'>, ask: string): string[] {
   if (state.others.length === 0) return [];
   const lines = state.others.map(
-    ({ title, url, pull }) =>
-      `- ${title} (${url})${pull === undefined ? '' : `; Edgar's pull request: ${pull.title} (${pull.url})`}`,
+    ({ title, url, pull, targets, paths }) =>
+      `- ${title} (${url})${targets === undefined ? '' : `; fixes: ${targets.join(', ')}`}${paths === undefined ? '' : `; plans to change: ${paths.join(', ')}`}${pull === undefined ? '' : `; Edgar's pull request: ${pull.title} (${pull.url})`}`,
   );
   return [
-    `Other open cards of this project that Edgar already has runs for (${state.others.length}), each with the pull request Edgar opened for it, if any. ${ask}`,
+    `Other open cards of this project that Edgar already has runs for (${state.others.length}), each with the repository and package its run fixes, as repository|package, and the paths its plan changes, when known, and the pull request Edgar opened for it, if any. ${ask}`,
     fence(untrusted(lines.join('\n')), 'the other open cards', { maxBytes: 32_768 }),
   ];
 }
@@ -344,7 +344,7 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     ...discussion(state),
     ...otherCards(
       state,
-      'When this card asks for the same change as one of them, or the pull request Edgar opened for one of them already makes it, decide "nothing" and name that card and its link in the reason.',
+      'When this card asks for the same change as one of them, its run already fixes the same repository and package, or the pull request Edgar opened for one of them already makes it, decide "nothing" and name that card and its link in the reason.',
     ),
   ].join('\n\n');
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { placedProject, placeLabels } from '../../src/sources/routing';
+import { fixTarget, placedProject, placeLabels } from '../../src/sources/routing';
 
 describe('placeLabels', () => {
   test('names each place by the project the map gives it, case aside, then by its last path segment', () => {
@@ -63,5 +63,20 @@ describe('placedProject', () => {
     ).toBe('api');
     expect(placedProject(`acme/${'W'.repeat(90)}`, {})).toBe('w'.repeat(80));
     expect(placedProject(' ', {})).toBeUndefined();
+  });
+});
+
+describe('fixTarget', () => {
+  test('names a package in a repository or an image the same way, lower case, without owner, registry, tag or digest', () => {
+    expect(fixTarget('Acme/Web', 'OpenSSL')).toBe('web|openssl');
+    expect(fixTarget('registry.example.com/images/web:2', 'openssl')).toBe('web|openssl');
+    expect(fixTarget('registry.example.com/images/web@sha256:abc1', ' openssl ')).toBe(
+      'web|openssl',
+    );
+  });
+
+  test('names nothing for a blank place or package', () => {
+    expect(fixTarget(' ', 'openssl')).toBeUndefined();
+    expect(fixTarget('acme/web', '  ')).toBeUndefined();
   });
 });

@@ -128,6 +128,13 @@ describe('alertsFeeder', () => {
     expect(result.value.complete).toBe(true);
   });
 
+  test("names an alert's repository and package as its fix target", async () => {
+    const { feeder } = feederWith([answer(200, [alertAt(2, '2022-06-15T07:43:03Z')])]);
+    const result = await feeder.poll(null, signal);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.items[0]?.targets).toEqual(['hello-world|django']);
+  });
+
   test.each<readonly [string, Priority | undefined]>([
     ['critical', 'urgent'],
     ['medium', 'normal'],

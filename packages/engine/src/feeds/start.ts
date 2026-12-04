@@ -16,7 +16,7 @@ import { owe } from '../delivery/owe';
 import { errors } from '../error';
 import { createRun, type CreatedRun, type NewRun } from '../store/runs';
 import { againOf, familyRuns, nextNumber, repeatKey } from './family';
-import { batchingOf, joinBatch, type Batching } from './batches';
+import { batchingOf, joinBatch, joinTarget, type Batching } from './batches';
 import { clean } from './text';
 import { mirrorOf, type Mirror } from './mirror';
 import { seenOf, type Sighting } from './recurrence';
@@ -185,7 +185,7 @@ async function laterRun(
 }
 
 /**
- * Decides where a stored item goes: the batch it joins or the card's run that takes it, or the run to start, with its number when it is not the card's first: a recurrence of a fixed run, the next run of a card that came back, or a later batch of a finding worked before.
+ * Decides where a stored item goes: the batch it joins, the card's run that takes it or the unfinished run that already fixes every one of its fix targets, or the run to start, with its number when it is not the card's first: a recurrence of a fixed run, the next run of a card that came back, or a later batch of a finding worked before.
  * @param open The page's transaction.
  * @param feeds The polled feed, the feed that runs it, and the item's recurrence when it is one.
  * @param item The item, its text cleaned.
@@ -223,6 +223,10 @@ async function placeOf(
     const card = Object.keys(seenOf(item)).length === 0;
     const again = card ? await againOf(open, keyed, item) : undefined;
     if (again?.kind === 'newest') return { batching, joined: again.run, repeat: undefined };
+    const room = (feeds.runs.settings.batch?.max ?? 1) - 1;
+    const rider = itemInput(item);
+    const fixing = await joinTarget(open, place, { targets: item.targets, rider, trust, room });
+    if (fixing !== undefined) return { batching, joined: fixing, repeat: undefined };
     return {
       batching,
       joined: undefined,

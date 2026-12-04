@@ -40,8 +40,11 @@ export type Joined =
   | { readonly kind: 'joined'; readonly run: RunId }
   | { readonly kind: 'new'; readonly again: boolean };
 
-/** The parts of a finding's version that tell whether it came back: its id, its author and its cleaned text. */
-type Finding = Pick<FeedItem, 'upstreamId' | 'assignedToEdgar' | 'request' | 'author'> & {
+/** The parts of a finding's version that tell whether it came back and what it fixes: its id, its author, its fix targets and its cleaned text. */
+type Finding = Pick<
+  FeedItem,
+  'upstreamId' | 'assignedToEdgar' | 'request' | 'author' | 'targets'
+> & {
   readonly title: string;
   readonly body: string;
 };
@@ -81,7 +84,7 @@ async function takes(
 }
 
 /**
- * Finds the run a batched finding belongs to: the run an earlier version of it already went into, while that run takes it (`takes`); or else the project's batch of its kind that still waits, was never claimed and has room, which takes it as one more card, since a run that was claimed and requeued already began its steps; or else a new batch, which is a later run of the finding when an earlier version went into one.
+ * Finds the run a batched finding belongs to: the run an earlier version of it already went into, while that run takes it (`takes`); or else the unfinished run that already fixes every one of its fix targets (`joinTarget`); or else the project's batch of its kind that still waits, was never claimed and has room, which takes it as one more card, since a run that was claimed and requeued already began its steps; or else a new batch, which is a later run of the finding when an earlier version went into one.
  * shortcut: a batch whose run fails keeps all its cards; split them into runs of one card, worked alone for a day, once failed batches show up.
  * @param open The page's transaction.
  * @param place The feed that stored it and its id there, and the project and feed it runs in.
@@ -106,6 +109,13 @@ export async function joinBatch(
   const before = earlier?.run_id ?? null;
   if (before !== null && (await takes(open, place, before, finding.item)))
     return { kind: 'joined', run: runId.parse(before) };
+  const fixing = await joinTarget(open, place, {
+    targets: finding.item.targets,
+    rider: finding.rider,
+    trust: 'team',
+    room: batching.max - 1,
+  });
+  if (fixing !== undefined) return { kind: 'joined', run: fixing };
   const waiting = await sql<{ readonly id: string }>`
     SELECT id FROM runs
     WHERE project_id = ${place.projectId} AND status = 'pending' AND ready_at > now()
@@ -117,8 +127,63 @@ export async function joinBatch(
     FOR UPDATE`.execute(open);
   const found = waiting.rows[0];
   if (found === undefined) return { kind: 'new', again: before !== null };
-  await sql`UPDATE runs SET input = jsonb_set(input, '{riders}', coalesce(input->'riders', '[]'::jsonb) || ${jsonb([finding.rider])}) WHERE id = ${found.id}`.execute(
+  await ride(open, found.id, finding.rider);
+  return { kind: 'joined', run: runId.parse(found.id) };
+}
+
+/**
+ * Adds a finding to a run as one more card it carries.
+ * @param open The page's transaction.
+ * @param run The run, locked by the caller.
+ * @param rider The finding, as a run carries it.
+ * @returns Once it is added.
+ */
+async function ride(open: DatabaseTransaction, run: string, rider: JsonValue): Promise<void> {
+  await sql`UPDATE runs SET input = jsonb_set(input, '{riders}', coalesce(input->'riders', '[]'::jsonb) || ${jsonb([rider])}) WHERE id = ${run}`.execute(
     open,
   );
-  return { kind: 'joined', run: runId.parse(found.id) };
+}
+
+/** A finding as a fix target join reads it: its fix targets, how a run carries it, its trust, and how many other cards a batch of its feed may carry, none when the feed does not batch. */
+export interface TargetFinding {
+  readonly targets: readonly string[] | undefined;
+  readonly rider: JsonValue;
+  readonly trust: Trust;
+  readonly room: number;
+}
+
+/**
+ * Finds the unfinished run of the project that already fixes every fix target of a finding, whichever feed or severity started it, so one dependency gets one run and one pull request. The oldest such run of the same trust that nobody asked to stop takes it: as one more card when it is a batch of the finding's own feed that was never claimed and has room, else only as a link from the finding's row, since a run of another feed writes back to another tracker and a run that began reads no new card. A finding with no fix target goes nowhere here.
+ * shortcut: a finding a run only links is not told on its card or listed in the pull request; it closes upstream once the run's fix ships. Tell its card once people miss it.
+ * @param open The page's transaction.
+ * @param place The project and the feed it runs in.
+ * @param finding Its fix targets, how a run carries it, its trust and its feed's batch room.
+ * @returns The run that takes it, or undefined when none fixes all of its targets.
+ */
+export async function joinTarget(
+  open: DatabaseTransaction,
+  place: Pick<BatchPlace, 'projectId' | 'feed'>,
+  finding: TargetFinding,
+): Promise<RunId | undefined> {
+  if (finding.targets === undefined || finding.targets.length === 0) return undefined;
+  const fixing = await sql<{ readonly id: string; readonly rides: boolean }>`
+    SELECT id, (status = 'pending' AND epoch = 0 AND settings ? 'batch'
+        AND settings->>'feed' = ${place.feed}
+        AND jsonb_array_length(coalesce(input->'riders', '[]'::jsonb)) < ${finding.room}) AS rides
+    FROM runs
+    WHERE project_id = ${place.projectId} AND status NOT IN ('succeeded', 'failed', 'cancelled')
+      AND cancel_requested_at IS NULL AND input->>'trust' = ${finding.trust}
+      AND (SELECT coalesce(jsonb_agg(target), '[]'::jsonb) FROM (
+          SELECT jsonb_array_elements(coalesce(input->'item'->'targets', '[]'::jsonb)) AS target
+          UNION ALL
+          SELECT jsonb_array_elements(coalesce(rider->'targets', '[]'::jsonb))
+          FROM jsonb_array_elements(coalesce(input->'riders', '[]'::jsonb)) AS rider
+        ) fixed) @> ${jsonb([...finding.targets])}
+    ORDER BY created_at, id
+    LIMIT 1
+    FOR UPDATE`.execute(open);
+  const found = fixing.rows[0];
+  if (found === undefined) return undefined;
+  if (found.rides) await ride(open, found.id, finding.rider);
+  return runId.parse(found.id);
 }

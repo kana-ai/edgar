@@ -3705,7 +3705,7 @@ describe('card context', () => {
       );
     }
     expect(triage).toContain(
-      'Other open cards of this project that Edgar already has runs for (1), each with the pull request Edgar opened for it, if any.',
+      'Other open cards of this project that Edgar already has runs for (1), each with the repository and package its run fixes',
     );
     expect(triage.indexOf(said)).toBeLessThan(triage.indexOf('It also happens on Safari.'));
   });
@@ -3732,6 +3732,27 @@ describe('card context', () => {
       );
     }
     expect(triage).toContain('or the pull request Edgar opened for one of them already makes it');
+  });
+
+  test("triage and plan show what another open card's run fixes and the paths its plan changes, so a duplicate dependency is ended", async () => {
+    const state = world();
+    state.others = [
+      {
+        title: 'Vulnerable openssl, high',
+        url: 'https://example.com/octo/example/issues/9',
+        targets: ['web|openssl'],
+        paths: ['Dockerfile'],
+      },
+    ];
+    await drive(flow(state), state, team);
+    const triage = state.prompts[0] ?? '';
+    const plan = state.prompts.find((prompt) => prompt.startsWith('Triage chose')) ?? '';
+    for (const prompt of [triage, plan]) {
+      expect(blockOf(prompt, 'Vulnerable openssl')).toContain(
+        '- Vulnerable openssl, high (https://example.com/octo/example/issues/9); fixes: web|openssl; plans to change: Dockerfile\n',
+      );
+    }
+    expect(triage).toContain('its run already fixes the same repository and package');
   });
 
   test('reads another open card stored before pull requests were listed as one with none', () => {

@@ -26,6 +26,8 @@ A failing test's remediation deadline sets how soon its card wants work: `OVERDU
 
 A test that fails on vulnerabilities becomes one item per project its assets are in, with the id `<test>:<project>` and the label `svc:<project>`. Each holds that project's resources only. The resources with no known asset go once into one more item, with the id `<test>`, which routes by their names, so no advisory is worked by two projects. A project comes from the asset's name through `assets`, or else from its last path segment without a tag or digest. An item is archived when the test no longer fails in its project.
 
+Each vulnerability with a known asset also names its package and asset as a fix target, such as `web|openssl` for `openssl:3.5.9-r1/CVE-2026-1` in `registry.example.com/images/web:2`. Vanta files one test per severity, so the high and the medium test of one package in one image are two items; the second goes to the first one's run instead of starting a second run and a second pull request. See fix targets in [`[[feeders]]`](../reference/configuration.md#feeders).
+
 Any other test stays one item, labelled `svc:<project>` for every failing resource read, mapped through `assets` or else by its last path segment without a tag, digest or number. It is also labelled `default:<project>` when `defaultProject` is set. So several projects can share one mount through [`[routing]`](../reference/configuration.md#routing). A test whose resources were not read gets only the `default:` label.
 
 ### Close a finding on a person's word

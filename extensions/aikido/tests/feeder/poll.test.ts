@@ -148,6 +148,27 @@ describe('aikidoFeeder', () => {
     expect(result.value.complete).toBe(true);
   });
 
+  test("names each dependency's package in its repository or image as a fix target, and none for a code finding", async () => {
+    const { result } = await poll([
+      [
+        issue(),
+        issue({
+          id: 1002,
+          type: 'docker_container',
+          affected_package: 'OpenSSL',
+          code_repo_name: null,
+          container_repo_name: 'registry.example.com/acme/api:1.2',
+        }),
+        issue({ id: 1003, affected_package: null }),
+        issue({ id: 2001, group_id: 31, type: 'sast', rule: 'SQL injection' }),
+      ],
+    ]);
+    if (!result.ok) throw new Error(result.error.code);
+    const [dependencies, code] = result.value.items;
+    expect(dependencies?.targets).toEqual(['api|lodash', 'api|openssl']);
+    expect(code).not.toHaveProperty('targets');
+  });
+
   test('leaves out a group that names no repository, image or cloud, unless its type is placeless', async () => {
     const nowhere = { code_repo_name: null, affected_package: null, affected_file: null };
     const issues = [

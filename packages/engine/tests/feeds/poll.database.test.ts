@@ -1218,6 +1218,150 @@ describe('pollFeed on a feed that batches findings', () => {
   });
 });
 
+/**
+ * Creates one project with two team feeds on two mounts, as two scanners, and the options of a tick over both.
+ * @param batch The batch settings of the first feed, if it batches.
+ * @returns The project and the options of a tick that reads each mount's page.
+ */
+async function twoScanners(batch?: FeederEntry['batch']) {
+  const project = await seedProject(database());
+  const feeders = ['cards', 'scan'].map((mount) => ({
+    mount,
+    name: mount,
+    poll_seconds: 60,
+    workflow: 'test.flow',
+    tracker: 'none',
+    trust: 'team' as const,
+    ...(batch === undefined || mount !== 'cards' ? {} : { batch }),
+  }));
+  const synced = await transaction(database(), async (open) =>
+    ok(await syncFeeds(open, [{ projectId: project, feeders }])),
+  );
+  if (!synced.ok) throw new Error('the sync failed', { cause: synced.error });
+  const tick = (pages: Readonly<Record<'cards' | 'scan', readonly FeedItem[]>>): PollOptions => {
+    const mounted = (mount: 'cards' | 'scan') => ({
+      feeder: feeder([ok(page(pages[mount], crypto.randomUUID()))]).feeder,
+      kind: mount,
+    });
+    return {
+      ...options(feeder([]).feeder),
+      feeders: new Map([
+        ['cards', mounted('cards')],
+        ['scan', mounted('scan')],
+      ]),
+    };
+  };
+  return { project, tick };
+}
+
+/**
+ * Polls every due feed of a project once.
+ * @param project The project.
+ * @param tick The tick's options.
+ * @returns Once both feeds polled.
+ */
+async function pollEach(project: ProjectId, tick: PollOptions): Promise<void> {
+  await due(project);
+  await pollFeed(database(), tick);
+  await pollFeed(database(), tick);
+}
+
+describe('pollFeed on findings that name what one change fixes', () => {
+  const author = { id: 'finding:scanner', email: undefined };
+  const finding = (id: string, overrides: Partial<FeedItem> = {}): FeedItem =>
+    card(id, { author, ...overrides });
+  const high = (id: string, targets: readonly string[]) =>
+    finding(id, { title: untrusted('High: openssl'), labels: ['high'], targets });
+  const medium = (id: string, targets: readonly string[]) =>
+    finding(id, { title: untrusted('Medium: openssl'), labels: ['medium'], targets });
+
+  test('starts one run for two findings of one package at two severities from two feeds in one poll', async () => {
+    const { project, tick } = await twoScanners();
+    await pollEach(
+      project,
+      tick({ cards: [high('h-1', ['web|openssl'])], scan: [medium('m-1', ['web|openssl'])] }),
+    );
+    const stored = await storedFor(project);
+    expect(stored.runs).toHaveLength(1);
+    expect(stored.runs[0]?.input).toMatchObject({ item: { targets: ['web|openssl'] } });
+    const run = stored.runs[0]?.id ?? null;
+    expect(stored.items.map((item) => [item.upstream_id, item.run_id])).toEqual([
+      ['h-1', run],
+      ['m-1', run],
+    ]);
+  });
+
+  test('starts one run for two findings of one package at two severities on one feed in one page', async () => {
+    const project = await oneFeed({ trust: 'team' });
+    const items = [high('h-1', ['web|openssl']), medium('m-1', ['web|openssl'])];
+    const tally = await pollFeed(database(), options(feeder([ok(page(items, 'p-1'))]).feeder));
+    expect(tally).toMatchObject(ok({ stored: 2, started: 1 }));
+    const stored = await storedFor(project);
+    expect(new Set(stored.items.map((item) => item.run_id))).toEqual(
+      new Set([stored.runs[0]?.id ?? null]),
+    );
+  });
+
+  test('links a finding that comes later to the pending run that fixes its package, and to the running one', async () => {
+    const project = await oneFeed({ trust: 'team' });
+    const source = feeder([
+      ok(page([high('h-1', ['web|openssl'])], 'p-1')),
+      ok(page([medium('m-1', ['web|openssl'])], 'p-2')),
+      ok(page([medium('m-2', ['web|openssl'])], 'p-3')),
+    ]);
+    await pollFeed(database(), options(source.feeder));
+    await due(project);
+    const later = await pollFeed(database(), options(source.feeder));
+    const [first] = (await storedFor(project)).runs;
+    if (first === undefined) throw new Error('the first finding started no run');
+    await placeRun(database(), runId.parse(first.id), 'running');
+    await due(project);
+    const running = await pollFeed(database(), options(source.feeder));
+    const stored = await storedFor(project);
+    expect([later, running]).toMatchObject([ok({ started: 0 }), ok({ started: 0 })]);
+    expect(stored.runs.map((run) => run.id)).toEqual([first.id]);
+    expect(stored.items.map((item) => [item.upstream_id, item.run_id])).toEqual([
+      ['h-1', first.id],
+      ['m-1', first.id],
+      ['m-2', first.id],
+    ]);
+  });
+
+  test('carries a finding of the package on the waiting batch of its own feed, whatever its kind', async () => {
+    const { project, tick } = await twoScanners({ max: 3, wait_minutes: 15 });
+    const lead = finding('d-1', { batch: 'dependencies', targets: ['web|openssl'] });
+    const other = finding('d-2', { batch: 'containers', targets: ['web|openssl'] });
+    await pollEach(project, tick({ cards: [lead, other], scan: [] }));
+    expect((await batchesOf(project)).map((run) => [run.key, run.riders])).toEqual([
+      ['cards:d-1', ['d-2']],
+    ]);
+  });
+
+  test('starts a run for each package, and for a finding with a package the run does not fix', async () => {
+    const { project, tick } = await twoScanners();
+    await pollEach(
+      project,
+      tick({
+        cards: [high('h-1', ['web|openssl']), high('h-2', ['web|zlib'])],
+        scan: [medium('m-1', ['web|openssl', 'web|curl'])],
+      }),
+    );
+    expect(await keysOf(project)).toEqual(['cards:h-1', 'cards:h-2', 'scan:m-1']);
+  });
+
+  test('starts a run for each finding that names no fix target, as before', async () => {
+    const { project, tick } = await twoScanners();
+    await pollEach(
+      project,
+      tick({
+        cards: [high('h-1', [])],
+        scan: [finding('m-1', { title: untrusted('High: openssl') })],
+      }),
+    );
+    expect(await keysOf(project)).toEqual(['cards:h-1', 'scan:m-1']);
+  });
+});
+
 const fix = '1'.repeat(40);
 const shipped = '2'.repeat(40);
 const older = '3'.repeat(40);
