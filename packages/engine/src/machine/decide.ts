@@ -36,6 +36,8 @@ export interface StepSnapshot {
   readonly attempt: number;
   /** The outage requeues the step already had; they spend no attempt but lengthen the next outage's backoff. */
   readonly requeues: number;
+  /** The rate limits the step already waited out; they spend no attempt, and the step waits out at most `rateLimitWaits`. */
+  readonly rateLimited: number;
   readonly retry: RetryPolicy;
   readonly deadline: Date;
 }
@@ -116,7 +118,7 @@ function waitOut<Output>(
   failure: CallFailure,
   context: DecideContext,
 ): Decision<Output> {
-  if (step.requeues >= rateLimitWaits)
+  if (step.rateLimited >= rateLimitWaits)
     return { do: 'fail', failure: { ...failure, retry: 'exhausted' } };
   const asked =
     failure.retryAt === undefined

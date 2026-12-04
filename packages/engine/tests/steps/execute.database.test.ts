@@ -14,6 +14,7 @@ import {
   type Step,
 } from '../../src/steps/define';
 import { enqueueNotice } from '../../src/delivery/notify';
+import { rateLimitWaits } from '../../src/machine/decide';
 import { reap } from '../../src/scheduler/reaper';
 import { executeStep, insertStep } from '../../src/steps/execute';
 import { cancelHeld, type Execution, type StepRow } from '../../src/steps/settle';
@@ -1044,6 +1045,43 @@ describe('executeStep', () => {
       ((kept?.deadline_at.getTime() ?? 0) - (kept?.created_at.getTime() ?? 0)) / 1000,
     );
     expect(after.find((row) => row.id === limitedFence.runId)?.deadline_seconds).toBe(window);
+  });
+
+  test('a step whose outages requeued it many times still waits out its first rate limit', async () => {
+    const fence = await runningRun(database());
+    const limited = defineRemoteStep({
+      name: 'limited-after-outages',
+      stage: 0,
+      kind: 'remote',
+      delivery: 'idempotent',
+      retry: defaultRetryPolicy,
+      input: z.string(),
+      output: z.string(),
+      target: (input) => input,
+      call: async () =>
+        err({
+          kind: 'rate_limited',
+          retry: 'temporary',
+          progress: 'refused',
+          retryAt: new Date(Date.now() + 600_000),
+        }),
+    });
+    const row = await stepOf(fence, limited);
+    for (let index = 0; index < rateLimitWaits; index += 1)
+      await transaction(database(), (open) =>
+        append(open, {
+          runId: fence.runId,
+          actor: { kind: 'engine', id: 'scheduler' },
+          release,
+          event: {
+            type: 'run_requeued',
+            data: { afterSeconds: 1, step: row.id, kind: 'unavailable' },
+          },
+        }),
+      );
+    const outcome = await executeStep(execution(fence), limited, row);
+    expect(outcome).toEqual(ok({ step: 'pending', run: 'pending' }));
+    expect((await journal(fence)).at(-1)).toBe('run_requeued');
   });
 
   test('backs an outage off longer with each outage requeue of its step, and records why it requeued', async () => {
