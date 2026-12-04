@@ -15,7 +15,7 @@ import { createPrivateKey, sign } from 'node:crypto';
 import { z } from 'zod';
 import { errors } from '../error';
 import { appOperation, appTokenOperation, badAnswer, notSent, type Call } from './mapping';
-import { quotaMeter, type QuotaMeter } from './quota';
+import { quotaMeter, type QuotaMeter, type QuotaWindows } from './quota';
 import { rest, type GithubCredential } from './rest';
 
 /** The App sign-in variables; with GITHUB_TOKEN they are the two ways a mount signs in, and exactly one is set. */
@@ -330,21 +330,19 @@ function credentialFrom(
 /** One credential per parsed variables object, so every call of a capability shares one installation token. */
 const credentials = new WeakMap<GithubVariables, GithubCredential>();
 
-/** One quota meter per mount, shared by its feeder, tracker and forge, whose variables are parsed apart. */
-const meters = new Map<string, QuotaMeter>();
+/** Each mount's rate-limit windows, shared by its feeder, tracker and forge, whose variables are parsed apart. */
+const windows = new Map<string, QuotaWindows>();
 
 /**
- * Finds the quota meter of a mount, building it on first use.
+ * Builds a quota meter over the mount's shared windows, logging to the capability's own log.
  * @param log Where its lines go.
  * @param mount The mount.
  * @returns The meter.
  */
 function meterOf(log: Logger, mount: string): QuotaMeter {
-  const known = meters.get(mount);
-  if (known !== undefined) return known;
-  const made = quotaMeter(log, mount);
-  meters.set(mount, made);
-  return made;
+  const known = windows.get(mount) ?? new Map();
+  windows.set(mount, known);
+  return quotaMeter(log, mount, known);
 }
 
 /**

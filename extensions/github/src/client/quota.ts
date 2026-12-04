@@ -16,6 +16,9 @@ interface Window {
 /** Counts one answered GitHub call by its operation, from the answer's rate-limit headers. */
 export type QuotaMeter = (operation: string, headers: Headers) => void;
 
+/** A mount's rate-limit windows by resource, which every meter of the mount shares. */
+export type QuotaWindows = Map<string, Window>;
+
 /**
  * Reads the rate limit an answer reports, or nothing when it reports none whole.
  * @param headers The answer's headers.
@@ -45,10 +48,10 @@ function limitOf(headers: Headers):
  * shortcut: each worker counts only its own calls, while the installation's quota is shared; the remaining count in the line is the installation's, the operations are this worker's. Count across workers in the database if that view proves too narrow.
  * @param log Where the lines go.
  * @param mount The mount whose installation it is.
+ * @param windows The mount's windows, shared with its other meters.
  * @returns The meter.
  */
-export function quotaMeter(log: Logger, mount: string): QuotaMeter {
-  const windows = new Map<string, Window>();
+export function quotaMeter(log: Logger, mount: string, windows: QuotaWindows): QuotaMeter {
   return (operation, headers) => {
     const seen = limitOf(headers);
     if (seen === undefined) return;

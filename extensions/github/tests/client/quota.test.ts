@@ -30,7 +30,7 @@ function meterOf() {
     },
     error: () => undefined,
   };
-  return { meter: quotaMeter(log, 'github'), warned };
+  return { meter: quotaMeter(log, 'github', new Map()), warned };
 }
 
 describe('quotaMeter', () => {
