@@ -3708,7 +3708,7 @@ describe('card context', () => {
       );
     }
     expect(triage).toContain(
-      'Other open cards of this project that Edgar already has runs for (1), each with the pull request Edgar opened for it, if any.',
+      'Other open cards of this project that Edgar already has runs for (1), each with the packages its run fixes, as repository|ecosystem|package',
     );
     expect(triage.indexOf(said)).toBeLessThan(triage.indexOf('It also happens on Safari.'));
   });
@@ -3735,6 +3735,33 @@ describe('card context', () => {
       );
     }
     expect(triage).toContain('or the pull request Edgar opened for one of them already makes it');
+  });
+
+  test("triage and plan show what another open card's run fixes and the paths its plan changes, and end this card only when that run fixes all it fixes", async () => {
+    const state = world();
+    state.others = [
+      {
+        title: 'Vulnerable tar, high',
+        url: 'https://example.com/octo/example/issues/9',
+        targets: ['api|npm|tar'],
+        paths: ['package-lock.json'],
+      },
+    ];
+    const input = { ...team, item: { ...team.item, targets: ['api|npm|tar', 'api|npm|lodash'] } };
+    await drive(flow(state), state, input);
+    const triage = state.prompts[0] ?? '';
+    const plan = state.prompts.find((prompt) => prompt.startsWith('Triage chose')) ?? '';
+    for (const prompt of [triage, plan]) {
+      expect(blockOf(prompt, 'Vulnerable tar')).toContain(
+        '- Vulnerable tar, high (https://example.com/octo/example/issues/9); fixes: api|npm|tar; plans to change: package-lock.json\n',
+      );
+      expect(prompt).toContain(
+        "This card fixes api|npm|tar, api|npm|lodash. It duplicates another card's run only when that run fixes every one of them, each to a version that also ends this card's findings",
+      );
+    }
+    expect(triage).toContain(
+      'its run already fixes every package this card fixes to a version that also ends the findings of this card',
+    );
   });
 
   test('reads another open card stored before pull requests were listed as one with none', () => {

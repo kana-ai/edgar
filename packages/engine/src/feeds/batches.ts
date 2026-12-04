@@ -40,8 +40,11 @@ export type Joined =
   | { readonly kind: 'joined'; readonly run: RunId }
   | { readonly kind: 'new'; readonly again: boolean };
 
-/** The parts of a finding's version that tell whether it came back: its id, its author and its cleaned text. */
-type Finding = Pick<FeedItem, 'upstreamId' | 'assignedToEdgar' | 'request' | 'author'> & {
+/** The parts of a finding's version that tell whether it came back and what it fixes: its id, its author, its fix targets and its cleaned text. */
+type Finding = Pick<
+  FeedItem,
+  'upstreamId' | 'assignedToEdgar' | 'request' | 'author' | 'targets'
+> & {
   readonly title: string;
   readonly body: string;
 };
@@ -81,7 +84,22 @@ async function takes(
 }
 
 /**
- * Finds the run a batched finding belongs to: the run an earlier version of it already went into, while that run takes it (`takes`); or else the project's batch of its kind that still waits, was never claimed and has room, which takes it as one more card, since a run that was claimed and requeued already began its steps; or else a new batch, which is a later run of the finding when an earlier version went into one.
+ * Tells whether a run already fixes every fix target of a finding: its own card's targets and those of each other card it carries hold them all.
+ * @param targets The finding's fix targets.
+ * @returns The condition on a row of runs, or undefined for a finding with none.
+ */
+function fixesAll(targets: readonly string[] | undefined) {
+  if (targets === undefined || targets.length === 0) return undefined;
+  return sql<boolean>`(SELECT coalesce(jsonb_agg(target), '[]'::jsonb) FROM (
+      SELECT jsonb_array_elements(coalesce(input->'item'->'targets', '[]'::jsonb)) AS target
+      UNION ALL
+      SELECT jsonb_array_elements(coalesce(rider->'targets', '[]'::jsonb))
+      FROM jsonb_array_elements(coalesce(input->'riders', '[]'::jsonb)) AS rider
+    ) fixed) @> ${jsonb([...targets])}`;
+}
+
+/**
+ * Finds the run a batched finding belongs to: the run an earlier version of it already went into, while that run takes it (`takes`); or else a batch of its feed that still waits, was never claimed and has room, which takes it as one more card, since a run that was claimed and requeued already began its steps: first one that already fixes every one of its fix targets (`fixesAll`), whatever its kind, so findings of one package at two severities share a change, else the oldest of its kind; or else a new batch, which is a later run of the finding when an earlier version went into one.
  * shortcut: a batch whose run fails keeps all its cards; split them into runs of one card, worked alone for a day, once failed batches show up.
  * @param open The page's transaction.
  * @param place The feed that stored it and its id there, and the project and feed it runs in.
@@ -106,13 +124,15 @@ export async function joinBatch(
   const before = earlier?.run_id ?? null;
   if (before !== null && (await takes(open, place, before, finding.item)))
     return { kind: 'joined', run: runId.parse(before) };
+  const fixes = fixesAll(finding.item.targets);
   const waiting = await sql<{ readonly id: string }>`
     SELECT id FROM runs
     WHERE project_id = ${place.projectId} AND status = 'pending' AND ready_at > now()
       AND cancel_requested_at IS NULL AND epoch = 0
-      AND settings->>'feed' = ${place.feed} AND settings->>'batch' = ${batching.kind}
+      AND settings->>'feed' = ${place.feed} AND settings ? 'batch'
+      AND (settings->>'batch' = ${batching.kind} OR ${fixes ?? sql`false`})
       AND jsonb_array_length(coalesce(input->'riders', '[]'::jsonb)) < ${batching.max - 1}
-    ORDER BY created_at, id
+    ORDER BY ${fixes === undefined ? sql`` : sql`${fixes} DESC,`} created_at, id
     LIMIT 1
     FOR UPDATE`.execute(open);
   const found = waiting.rows[0];
