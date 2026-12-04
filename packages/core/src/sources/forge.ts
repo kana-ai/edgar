@@ -6,10 +6,12 @@ import type { FeedComment } from './feeder';
 /** A repository on a forge, as "owner/name". */
 export type RepositoryName = `${string}/${string}`;
 
-/** One file of a commit: its path inside the repository and its new bytes, or null to delete it. */
+/** One file of a commit: its path inside the repository and its new bytes, or null to delete it, and whether it is executable. */
 export interface CommitFile {
   readonly path: string;
   readonly contents: Uint8Array | null;
+  /** True for a file git marks executable; a forge that cannot say keeps a plain file. */
+  readonly executable?: boolean;
 }
 
 /** A commit Edgar asks the forge to make on a branch, refused when the branch moved since `expectedHead`; with `signOff`, the forge ends each message with a Signed-off-by trailer of the account it commits as; with `merge`, it is a merge commit whose parents are `expectedHead` and `merge`, and whose files are the change against `merge`; with `history`, never with `merge`, those commits are laid on `expectedHead` first, oldest first, each on the one before, this one goes on top, and the branch moves once, to this one. */

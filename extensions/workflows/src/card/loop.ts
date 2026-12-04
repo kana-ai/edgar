@@ -33,9 +33,9 @@ import { halted, moved } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
 import { heard } from './questions';
 
-/** What the fixer answers: what it changed, with a line for the commit for each finding it fixed, which an answer from before those lines leaves out, or why it will not fix a finding. */
+/** What the fixer answers: what it changed, with a line for the commit for each finding it fixed, which an answer from before those lines leaves out, and a list that does not fit reads as none, never failing the reply, or why it will not fix a finding. */
 export const FixAnswer = z.union([
-  z.strictObject({ changed: z.string(), fixes: z.array(FixLine).max(upheldLimit).default([]) }),
+  z.strictObject({ changed: z.string(), fixes: z.array(FixLine).max(upheldLimit).catch([]) }),
   z.strictObject({ refusal: prose(1000) }),
 ]);
 

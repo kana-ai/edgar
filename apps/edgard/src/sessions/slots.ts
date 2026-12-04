@@ -81,7 +81,27 @@ async function pinnedSlot(
 }
 
 /**
- * Borrows the slot a session reads: for an analysis agent of a run whose item names the commit it was seen on, the run's pinned checkout at that commit; otherwise, or when the pinned checkout cannot be made, which is logged with its code, the run's slot at the repository and base commit the workflow chose, which for a retry from a stage past the checkout is the slot of the run it retried. The run owns the slot, so a failed open leaves it.
+ * Makes the run's slot, or for a retry from a stage past the checkout the slot of the run it retried, which must still be there, since a fresh one would hold none of the work.
+ * @param dependencies The slots.
+ * @param owner The run, and the run whose checkout a retry works in.
+ * @param repository The repository.
+ * @param base The base commit.
+ * @returns The slot, `error_retry_checkout_gone`, or the slot service's failure.
+ */
+async function runSlot(
+  dependencies: PortDependencies,
+  owner: { readonly run: RunId; readonly checkout: RunId | undefined },
+  repository: Repository,
+  base: string | undefined,
+): Promise<Result<{ readonly path: string }, Problem>> {
+  const { run, checkout } = owner;
+  if (checkout !== undefined && !(await dependencies.slots.check(checkout)).ok)
+    return err(problem(errors, 'error_retry_checkout_gone', { run, checkout }));
+  return dependencies.slots.create(checkout ?? run, repository, base);
+}
+
+/**
+ * Borrows the slot a session reads: for an analysis agent of a run whose item names the commit it was seen on, the run's pinned checkout at that commit; otherwise, or when the pinned checkout cannot be made, which is logged with its code, the run's slot at the repository and base commit the workflow chose, which for a retry from a stage past the checkout is the slot of the run it retried, refused with `error_retry_checkout_gone` once that slot is gone, since a fresh one would hold none of the work. The run owns the slot, so a failed open leaves it.
  * @param dependencies The repository resolver, the slots, git and the logger.
  * @param request The step's request.
  * @returns The slot path, the commit of the pinned checkout or undefined for the run's slot, the run's project, its protected globs, its check commands and its stages, or why the slot could not be made.
@@ -132,7 +152,7 @@ export async function slotFor(
       code: pinned.error.code,
     });
   }
-  const slot = await dependencies.slots.create(checkout ?? runId, repository, base);
+  const slot = await runSlot(dependencies, { run: runId, checkout }, repository, base);
   return slot.ok
     ? ok({ path: slot.value.path, project, pinned: undefined, protected: globs, checks, stages })
     : err(refused(slot.error, 'slot', repository.name));

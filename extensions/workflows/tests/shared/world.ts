@@ -120,6 +120,7 @@ export interface World {
   readonly scanned: { readonly base: string; readonly paths: readonly string[] }[];
   secretPaths: readonly string[];
   readonly saves: { readonly message: string; readonly after: string }[];
+  readonly staged: (readonly string[])[];
   save: Result<string, Problem & CallFailure> | undefined;
   history: readonly Pick<CommitRequest, 'message' | 'files'>[];
   checks: CheckRun[][];
@@ -274,6 +275,7 @@ export function world(): World {
     scanned: [],
     secretPaths: [],
     saves: [],
+    staged: [],
     save: undefined,
     history: [],
     checks: [
@@ -571,8 +573,9 @@ export function ports(state: World): CardPorts {
     tree: async (slot) => ok(state.trees.get(slot.base) ?? state.tree),
     read: async (_slot, path) =>
       ok(new TextEncoder().encode(state.contents.get(path) ?? `contents of ${path}`)),
-    save: async (_slot, commit) => {
-      state.saves.push(commit);
+    save: async (_slot, { message, after, paths }) => {
+      state.saves.push({ message, after });
+      state.staged.push(paths);
       return state.save ?? ok(savedHead(state.saves.length));
     },
     history: async (_slot, head) => {

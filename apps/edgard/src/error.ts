@@ -153,6 +153,12 @@ export const errors = {
     description: 'Run #{run} never reached stage #{stage}, so a retry cannot start there.',
     fix: 'Choose a stage the run has been through, or retry from the start.',
   },
+  error_run_retry_busy: {
+    kind: 'conflict',
+    description:
+      'Run #{busy}, a retry of the same card, is still going, and a retry of run #{run} from stage #{stage} would work in the same checkout.',
+    fix: 'Wait for run #{busy} to end, or cancel it, then retry.',
+  },
   error_run_trust_changed: {
     kind: 'conflict',
     description:
@@ -338,8 +344,14 @@ export const errors = {
   error_history_rewritten: {
     kind: 'conflict',
     description:
-      'The checkout no longer holds the commit #{expected} the last review round saved; its history ends at #{found} instead.',
-    fix: 'Something rewrote the history of the checkout, which no agent may do; retry the run from its start.',
+      'The checkout is at #{found}, not at the commit #{expected} the last review round saved.',
+    fix: 'Something committed in the checkout or rewrote its history, which no agent may do; retry the run from its start.',
+  },
+  error_retry_checkout_gone: {
+    kind: 'conflict',
+    description:
+      'Run #{run} retries from a stage past the checkout, but the checkout of run #{checkout} it goes on in is gone from this worker.',
+    fix: 'Retry the run from the start.',
   },
   error_changes_unwritable: {
     kind: 'unavailable',

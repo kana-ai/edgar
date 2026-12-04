@@ -109,7 +109,7 @@ On a GitHub feed, EDGAR also matches the author's numeric GitHub id against `git
 
 A retry decides again, from the run's item, by the grants as they stand at the retry. A `github_id` an Admin added since makes a retry of a read-only run a team run, and a grant removed since makes a retry of a team run read-only. A retry from a later stage whose trust changed this way is refused with `error_run_trust_changed`: retry it from the start. A run with no item, such as one started from the web or Chat, keeps its trust. A run stored before this release kept only its author's id, so a retry can make it a team run but never read-only.
 
-A retry from a stage past the checkout, such as the review, works in the checkout of the run it retried, with its work and the commits its review rounds saved, and goes on from the last round instead of starting from a fresh checkout. A failed run keeps its checkout for `slot_days`; once it is gone, retry from the start.
+A retry from a stage past the checkout, such as the review, works in the checkout of the run it retried, with its work and the commits its review rounds saved, and goes on from the last round instead of starting from a fresh checkout. A failed run keeps its checkout for `slot_days`. Once it is gone, as when the sweep removed it or the retry runs on another worker, the retry is refused with `error_retry_checkout_gone`: retry from the start. While another run of the same retry chain has not ended, a retry from a later stage is refused with `error_run_retry_busy`, since both would work in one checkout.
 
 ## Where a person decides
 

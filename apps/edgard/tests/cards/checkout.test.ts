@@ -155,6 +155,23 @@ describe('the slot port', () => {
     expect(made.log).toEqual([`create ${retried} octo/web ${base}`]);
   });
 
+  test('refuses a retry whose checkout of the run it retried is gone, making no fresh one', async () => {
+    const retried = runIdSchema.parse('0195f0a0-0000-7000-8000-0000000000b1');
+    const made = slotsWith(ok(slot.path));
+    const lost = problem(runtimeErrors, 'error_slot_lost', { run: retried, path: '/x' });
+    const port = slotOf(
+      contextWith({
+        slots: { ...made.slots, check: async () => err(lost) },
+        repositoryOf: async () => ok({ repository, project: 'web', checkout: retried }),
+      }),
+    );
+    expect(await port(step, 'octo/web', base, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_retry_checkout_gone', retry: 'permanent' },
+    });
+    expect(made.log).toEqual([]);
+  });
+
   test("readies the new slot of the run's project before answering it, keeps it when its setup did not finish, and readies nothing when git failed", async () => {
     const prepared: string[] = [];
     const prepare = async (
@@ -467,11 +484,26 @@ const head = 'c'.repeat(40);
 const saved = 'd'.repeat(40);
 
 describe('the save port', () => {
-  test('commits the whole tree on HEAD as Edgar, with no hooks or signing, and keeps it on the saved ref', async () => {
+  const commit = { message: 'Fix it', after: base, paths: ['src/a.ts', 'old.txt'] };
+
+  /**
+   * Builds the git of a checkout whose HEAD is not the commit the last round saved, but descends from it.
+   * @param parents What git lists for HEAD: HEAD, then its parents.
+   * @param kept What the saved ref names.
+   * @returns The port and its calls.
+   */
+  function movedGit(parents: string, kept: string): ReturnType<typeof historyGit> {
+    return historyGit({
+      'rev-parse': (args) => ok(`${args.includes('refs/edgar/saved') ? kept : head}\n`),
+      'rev-list': (args) => ok(args.includes('--parents') ? `${parents}\n` : ''),
+      diff: () => ok('src/a.ts\0'),
+    });
+  }
+
+  test('commits the given paths on the saved commit as Edgar, with no hooks or signing, and keeps it on the saved ref', async () => {
     let made = false;
     const { git, calls } = historyGit({
-      'rev-parse': () => ok(`${made ? saved : head}\n`),
-      'rev-list': () => ok(''),
+      'rev-parse': () => ok(`${made ? saved : base}\n`),
       diff: () => ok('src/a.ts\0'),
       commit: () => {
         made = true;
@@ -479,39 +511,58 @@ describe('the save port', () => {
       },
     });
     const port = saveOf(contextWith({ git }));
-    expect(await port(slot, { message: 'Fix it', after: base }, signal)).toEqual({
-      ok: true,
-      value: saved,
-    });
-    const commit = calls.find((args) => args.includes('commit'));
-    expect(commit).toContain('user.name=Edgar');
-    expect(commit).toContain('core.hooksPath=/dev/null');
-    expect(commit).toContain('--no-verify');
-    expect(commit?.slice(-2)).toEqual(['-m', 'Fix it']);
-    expect(calls.at(-1)?.slice(2)).toEqual(['update-ref', 'refs/edgar/saved', saved]);
+    expect(await port(slot, commit, signal)).toEqual({ ok: true, value: saved });
+    expect(calls.find((args) => args.includes('add'))?.slice(-4)).toEqual([
+      '--all',
+      '--',
+      'src/a.ts',
+      'old.txt',
+    ]);
+    const committed = calls.find((args) => args.includes('commit'));
+    expect(committed).toContain('user.name=Edgar');
+    expect(committed).toContain('core.hooksPath=/dev/null');
+    expect(committed).toContain('--no-verify');
+    expect(committed).not.toContain('--amend');
+    expect(committed?.slice(-2)).toEqual(['-m', 'Fix it']);
+    expect(calls.at(-1)?.slice(3)).toEqual(['update-ref', 'refs/edgar/saved', saved]);
   });
 
   test('makes no commit when nothing changed since, and gives HEAD back', async () => {
-    const { git, calls } = historyGit({ 'rev-parse': () => ok(`${head}\n`) });
+    const { git, calls } = historyGit({ 'rev-parse': () => ok(`${base}\n`) });
     const port = saveOf(contextWith({ git }));
-    expect(await port(slot, { message: 'Fix it', after: base }, signal)).toEqual({
-      ok: true,
-      value: head,
-    });
-    expect(calls.some((args) => args.includes('commit'))).toBe(false);
+    expect(await port(slot, { ...commit, paths: [] }, signal)).toEqual({ ok: true, value: base });
+    expect(calls.some((args) => args.includes('add') || args.includes('commit'))).toBe(false);
   });
 
-  test('refuses a HEAD that no longer descends from the commit the last round saved, committing nothing', async () => {
-    const { git, calls } = historyGit({
-      'rev-parse': () => ok(`${head}\n`),
-      'rev-list': () => ok(`${saved}\n`),
-    });
-    const port = saveOf(contextWith({ git }));
-    expect(await port(slot, { message: 'Fix it', after: saved }, signal)).toMatchObject({
+  test.each([
+    ['a commit an agent made on the saved one', `${head} ${base}`, saved],
+    ['a merge commit on the saved one', `${head} ${base} ${saved}`, head],
+    ['a HEAD that left the saved commit behind', `${head} ${saved}`, head],
+  ])('refuses %s, committing nothing', async (_name, parents, kept) => {
+    const { git, calls } = movedGit(parents, kept);
+    expect(await saveOf(contextWith({ git }))(slot, commit, signal)).toMatchObject({
       ok: false,
       error: { code: 'error_history_rewritten', retry: 'permanent' },
     });
     expect(calls.some((args) => args.includes('add') || args.includes('commit'))).toBe(false);
+  });
+
+  test('replaces the commit a save left on the saved one before its round was stored, under the same parent', async () => {
+    const { git, calls } = movedGit(`${head} ${base}`, head);
+    expect(await saveOf(contextWith({ git }))(slot, commit, signal)).toMatchObject({ ok: true });
+    expect(calls.find((args) => args.includes('commit'))).toContain('--amend');
+  });
+
+  test('gives back the commit a save left when nothing changed since, with no new commit', async () => {
+    const { git, calls } = historyGit({
+      'rev-parse': () => ok(`${head}\n`),
+      'rev-list': () => ok(`${head} ${base}\n`),
+    });
+    expect(await saveOf(contextWith({ git }))(slot, commit, signal)).toEqual({
+      ok: true,
+      value: head,
+    });
+    expect(calls.some((args) => args.includes('commit'))).toBe(false);
   });
 });
 
@@ -549,6 +600,21 @@ describe('the history port', () => {
           ],
         },
       ],
+    });
+  });
+
+  test('keeps the executable mark git gives a saved file', async () => {
+    const { git } = historyGit({
+      'rev-parse': () => ok(`${saved}\n`),
+      'rev-list': () => ok(`${saved}\n`),
+      log: () => ok('Fix it\n'),
+      'diff-tree': () => ok('run.sh\0'),
+      'ls-tree': () => ok(`100755 blob ${helloBlob}\trun.sh\0`),
+      'cat-file': () => ok('hello\n'),
+    });
+    expect(await historyOf(contextWith({ git }))(slot, saved, signal)).toMatchObject({
+      ok: true,
+      value: [{ files: [{ path: 'run.sh', executable: true }] }],
     });
   });
 

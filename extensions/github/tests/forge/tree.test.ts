@@ -106,6 +106,16 @@ describe('commitByTree', () => {
     });
   });
 
+  test('keeps an executable file executable in the tree', async () => {
+    const { context, sent } = contextWith(await gitData());
+    const executable = {
+      ...request,
+      files: [{ path: 'run.sh', contents: new Uint8Array([1, 2, 3]), executable: true }],
+    };
+    expect(await commitByTree(context, executable, signal)).toMatchObject({ ok: true });
+    expect(sent[2]?.body).toMatchObject({ tree: [{ path: 'run.sh', mode: '100755' }] });
+  });
+
   test("makes a merge commit whose parents are the expected head and the merged commit, on the merged commit's tree, and moves the branch only from the expected head", async () => {
     const merge = 'aa218f56b14c9653891f9e74264a383fa43fefbd';
     const { context, sent } = contextWith(await gitData());

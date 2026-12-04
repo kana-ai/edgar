@@ -216,7 +216,7 @@ function gitFailure(found: Problem): Problem & CallFailure {
 }
 
 /**
- * Builds the port that makes the run's checkout at a full commit id, from the mirror of the run's repository; idempotent per run, and for a retry from a stage past the checkout it is the checkout of the run it retried. A checkout whose setup did not finish is kept: the setup logged why, and the checks that need it fail and say so.
+ * Builds the port that makes the run's checkout at a full commit id, from the mirror of the run's repository; idempotent per run, and for a retry from a stage past the checkout it is the checkout of the run it retried, refused with `error_retry_checkout_gone` once that checkout is gone. A checkout whose setup did not finish is kept: the setup logged why, and the checks that need it fail and say so.
  * @param context The slot service and the run's repository.
  * @returns The port.
  */
@@ -237,8 +237,12 @@ export function slotOf(context: CheckoutContext): CardPorts['slot'] {
           }),
         ),
       );
-    const owner = found.value.checkout ?? step.runId;
-    const made = await context.slots.create(owner, found.value.repository, base);
+    const { checkout } = found.value;
+    if (checkout !== undefined && !(await context.slots.check(checkout)).ok)
+      return err(
+        failure(problem(errors, 'error_retry_checkout_gone', { run: step.runId, checkout })),
+      );
+    const made = await context.slots.create(checkout ?? step.runId, found.value.repository, base);
     if (!made.ok) return err(gitFailure(made.error));
     await context.prepare?.(made.value.path, project, signal, step.runId);
     return ok(made.value.path);
@@ -451,31 +455,58 @@ const saveSettings = [
 ];
 
 /**
- * Saves a checkout's whole tree as one local commit on its HEAD and keeps it on the saved ref, after checking that HEAD still descends from the commit saved before.
+ * Reads where a checkout's HEAD stands against the commit the last round saved: on it, on a commit the saved ref names whose only parent it is, which a save left when it stopped before its round was stored, or anywhere else, which means something else committed or rewrote the history.
+ * @param git The git port.
+ * @param at The checkout's arguments.
+ * @param after The commit the last round saved.
+ * @returns HEAD and whether a save left it, `error_history_rewritten`, or git's failure.
+ */
+async function headOf(
+  git: GitPort,
+  at: readonly string[],
+  after: string,
+): Promise<Result<{ readonly head: string; readonly left: boolean }, Problem>> {
+  const head = await git.run([...at, 'rev-parse', 'HEAD']);
+  if (!head.ok) return head;
+  const found = head.value.trim();
+  if (found === after) return ok({ head: found, left: false });
+  const parents = await git.run([...at, 'rev-list', '--parents', '--max-count=1', found]);
+  if (!parents.ok) return parents;
+  const kept = await git.run([...at, 'rev-parse', '--verify', '--quiet', savedRef]);
+  const left =
+    parents.value.trim() === `${found} ${after}` && kept.ok && kept.value.trim() === found;
+  return left
+    ? ok({ head: found, left: true })
+    : err(problem(errors, 'error_history_rewritten', { expected: after, found }));
+}
+
+/**
+ * Saves the given paths of a checkout as one local commit on the commit the last round saved, and keeps it on the saved ref; the index is put back at HEAD first, since the diff marks every new file and deletion in it, so only the given paths are saved. A commit a save left before its round was stored is replaced, under the same parent, so a pass is never saved twice.
  * @param git The git port.
  * @param path The checkout.
- * @param commit The message, and the commit the last round saved.
+ * @param commit The message, the commit the last round saved, and the paths to save.
  * @returns The new HEAD, HEAD itself when nothing changed, `error_history_rewritten`, or git's failure.
  */
 async function savedNow(
   git: GitPort,
   path: string,
-  commit: { readonly message: string; readonly after: string },
+  commit: { readonly message: string; readonly after: string; readonly paths: readonly string[] },
 ): Promise<Result<string, Problem>> {
-  const at = ['-C', path];
-  const head = await git.run([...at, 'rev-parse', 'HEAD']);
-  if (!head.ok) return head;
-  const found = head.value.trim();
-  const lost = await git.run([...at, 'rev-list', '--max-count=1', `${found}..${commit.after}`]);
-  if (!lost.ok) return lost;
-  if (lost.value.trim() !== '')
-    return err(problem(errors, 'error_history_rewritten', { expected: commit.after, found }));
-  const added = await git.run([...at, 'add', '--all', '--', '.']);
-  if (!added.ok) return added;
-  const staged = await git.run([...at, 'diff', '--cached', '--name-only', '-z']);
+  const at = ['-C', path, '--literal-pathspecs'];
+  const found = await headOf(git, at, commit.after);
+  if (!found.ok) return found;
+  const reset = await git.run([...at, 'reset', '--quiet']);
+  if (!reset.ok) return reset;
+  if (commit.paths.length > 0) {
+    const added = await git.run([...at, 'add', '--all', '--', ...commit.paths]);
+    if (!added.ok) return added;
+  }
+  const staged = await git.run([...at, 'diff', '--cached', '--name-only', '-z', 'HEAD']);
   if (!staged.ok) return staged;
-  const message = ['commit', '--quiet', '--no-verify', '-m', commit.message];
-  const made = staged.value === '' ? staged : await git.run([...at, ...saveSettings, ...message]);
+  if (staged.value === '') return ok(found.value.head);
+  const amend = found.value.left ? ['--amend'] : [];
+  const message = ['commit', '--quiet', '--no-verify', ...amend, '-m', commit.message];
+  const made = await git.run([...at, ...saveSettings, ...message]);
   if (!made.ok) return made;
   const now = await git.run([...at, 'rev-parse', 'HEAD']);
   if (!now.ok) return now;
@@ -484,7 +515,7 @@ async function savedNow(
 }
 
 /**
- * Builds the port that saves the slot's tree as a local commit on its HEAD; git's own failure is worth another attempt, a rewritten history is not.
+ * Builds the port that saves the given paths of the slot as a local commit on its HEAD; git's own failure is worth another attempt, a rewritten history is not.
  * shortcut: the abort signal is not passed to git, which writes a local checkout only.
  * @param context Git.
  * @returns The port.
@@ -500,7 +531,7 @@ export function saveOf(context: CheckoutContext): CardPorts['save'] {
 const blobEntry = /^(100644|100755) blob ([0-9a-f]{40})\t/;
 
 /**
- * Reads one file of a commit exactly as git holds it: a deletion is null; a file whose bytes the text git prints does not give back, checked against the blob's own id, or a link or a submodule, is undefined.
+ * Reads one file of a commit exactly as git holds it, executable when git marks it so: a deletion is null; a file whose bytes the text git prints does not give back, checked against the blob's own id, or a link or a submodule, is undefined.
  * @param git The git port.
  * @param at The checkout's arguments.
  * @param commit The commit.
@@ -524,7 +555,8 @@ async function exactFile(
   const contents = new TextEncoder().encode(text.value);
   const header = `blob ${contents.byteLength}\0`;
   const id = createHash('sha1').update(header).update(contents).digest('hex');
-  return ok(id === blob ? { path, contents } : undefined);
+  const executable = blobEntry.exec(entry.value)?.[1] === '100755' ? { executable: true } : {};
+  return ok(id === blob ? { path, contents, ...executable } : undefined);
 }
 
 /**

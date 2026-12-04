@@ -407,6 +407,7 @@ function portWith(
     edgar: fakeRuntime('edgar', trace),
     slots: {
       create: (run) => Promise.resolve(ok({ runId: run, path: `/srv/slots/${run}` })),
+      check: (run) => Promise.resolve(ok({ runId: run, path: `/srv/slots/${run}` })),
       remove: (run) => {
         trace.removed.push(run);
         return Promise.resolve();
@@ -901,6 +902,7 @@ describe('repository guidance', () => {
     const { sessions, trace } = portWith((seen) => ({
       slots: {
         create: (run) => Promise.resolve(ok({ runId: run, path: slot })),
+        check: (run) => Promise.resolve(ok({ runId: run, path: slot })),
         remove: () => Promise.resolve(),
       },
       mounts: [mountOf(fakeRuntime('claude-code', seen, undefined, own))],
@@ -1178,6 +1180,7 @@ describe('createAgentPort failures', () => {
               problem(runtimeErrors, 'error_git_failed', { operation: 'clone', target: 'example' }),
             ),
           ),
+        check: (run) => Promise.resolve(ok({ runId: run, path: `/srv/slots/${run}` })),
         remove: () => Promise.resolve(),
       },
     }));
@@ -1355,6 +1358,31 @@ describe('the checkout of a retry', () => {
     }));
     await sessions.port.open(requestFor('coder'), signal);
     expect(trace.specs[0]?.slot).toBe(`/srv/slots/${retried}`);
+  });
+
+  test('refuses a session of a retry whose checkout of the run it retried is gone, starting nothing', async () => {
+    const retried = runIdSchema.parse('0190f5e2-7c1a-7000-8000-0000000000ff');
+    const lost = problem(runtimeErrors, 'error_slot_lost', { run: retried, path: '/x' });
+    const { sessions, trace } = portWith(() => ({
+      repositoryOf: () =>
+        Promise.resolve(
+          ok({
+            repository: { name: 'example', url: 'https://example.com/octo/example.git' },
+            project: 'example',
+            checks: [],
+            stages: {},
+            checkout: retried,
+          }),
+        ),
+      slots: {
+        create: () => Promise.resolve(err(lost)),
+        check: () => Promise.resolve(err(lost)),
+        remove: () => Promise.resolve(),
+      },
+    }));
+    const opened = await sessions.port.open(requestFor('coder'), signal);
+    expect(opened.ok ? undefined : opened.error.code).toBe('error_retry_checkout_gone');
+    expect(trace.specs).toEqual([]);
   });
 });
 

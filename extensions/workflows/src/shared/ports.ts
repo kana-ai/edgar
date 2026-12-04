@@ -170,10 +170,10 @@ export interface CardPorts {
   readonly tree: (slot: SlotFacts, signal: AbortSignal) => Promise<Result<TreeFacts, CallFailure>>;
   /** Reads one file of the slot, or null when the change deletes it. */
   readonly read: (slot: SlotFacts, path: string) => Promise<Result<Uint8Array | null, CallFailure>>;
-  /** Saves the slot's whole tree as one local commit on its HEAD, which nothing pushes until the branch step, and keeps it on the slot's kept ref so a later attempt finds it; HEAD itself when nothing changed since, and `error_history_rewritten` when HEAD does not descend from `after`, the commit the last round saved, since then something rewrote the history. */
+  /** Saves the given paths of the slot's tree as one local commit on its HEAD, which nothing pushes until the branch step, and keeps it on the slot's kept ref so a later attempt finds it; HEAD itself when nothing changed since. HEAD must be `after`, the commit the last round saved, or a commit on it the kept ref names, which a save that stopped before its round was stored left and this save then replaces; any other HEAD is `error_history_rewritten`, since something else committed or rewrote the history. */
   readonly save: (
     slot: SlotFacts,
-    commit: { readonly message: string; readonly after: string },
+    commit: { readonly message: string; readonly after: string; readonly paths: readonly string[] },
     signal: AbortSignal,
   ) => Promise<Result<string, CallFailure>>;
   /** Reads the local commits from the slot's base to `head`, oldest first, each with its message and the files it changed as it holds them, a deleted one as null; none when the slot moved past `head`, its tree holds changes beyond it, or a file cannot be sent exactly as git holds it, so the push sends the change as one commit. */

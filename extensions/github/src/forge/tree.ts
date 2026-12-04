@@ -15,7 +15,7 @@ const Described = z.object({
 /** One entry of a new tree: a blob at a path, or null to delete the path. */
 interface TreeEntry {
   readonly path: string;
-  readonly mode: '100644';
+  readonly mode: '100644' | '100755';
   readonly type: 'blob';
   readonly sha: string | null;
 }
@@ -58,7 +58,8 @@ async function entriesOf(
 ): Promise<Result<readonly TreeEntry[], ProviderError>> {
   const entries: TreeEntry[] = [];
   for (const file of files) {
-    const entry = { path: file.path, mode: '100644', type: 'blob' } as const;
+    const mode = file.executable === true ? '100755' : '100644';
+    const entry = { path: file.path, mode, type: 'blob' } as const;
     if (file.contents === null) {
       entries.push({ ...entry, sha: null });
       continue;

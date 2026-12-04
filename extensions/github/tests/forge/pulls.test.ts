@@ -293,6 +293,31 @@ describe('close', () => {
     },
   );
 
+  test('takes a close GitHub refuses because the pull request was merged meanwhile as success', async () => {
+    const { context, sent } = contextWith([
+      await fixture('forge/pulls/open'),
+      await fixture('errors/invalid'),
+      await fixture('forge/pulls/merged'),
+    ]);
+    expect(await close(context, 'octo/example', 43, signal)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(sent).toHaveLength(3);
+  });
+
+  test('passes a refused close through when the pull request is still open', async () => {
+    const { context } = contextWith([
+      await fixture('forge/pulls/open'),
+      await fixture('errors/invalid'),
+      await fixture('forge/pulls/open'),
+    ]);
+    expect(await close(context, 'octo/example', 43, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_invalid' },
+    });
+  });
+
   test("passes GitHub's refusal of the close through", async () => {
     const { context } = contextWith([
       await fixture('forge/pulls/open'),

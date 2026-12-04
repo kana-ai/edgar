@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import type { Workflow } from '@edgar/engine';
+import { z } from 'zod';
 import { passMessage } from '../../src/card/history';
+import { FixAnswer } from '../../src/card/loop';
 import { cardToPr } from '../../src/card/workflow';
-import { RoundFacts } from '../../src/shared/state';
+import { RoundFacts, slotFacts } from '../../src/shared/state';
 import { base, drive, ports, savedHead, world, type World } from '../shared/world';
 
 const team = {
@@ -98,24 +100,43 @@ describe('passMessage', () => {
     reReviewed: true,
   });
 
-  test("names the pass and gives a line per fix in the fixer's words", () => {
+  test("names the pass by its number and gives a line per fix in the fixer's words", () => {
     const fixes = [
       { id: 'f1', message: 'Ignore Enter while a submit runs' },
       { id: 'f2', message: 'Keep the form state' },
     ];
-    expect(passMessage({ ...round, fixes })).toBe(
-      'Code review fixes (pass 2)\n\n- Ignore Enter while a submit runs\n- Keep the form state',
+    expect(passMessage({ ...round, changed: 'Both fixed.', fixes }, 3)).toBe(
+      'Code review fixes (pass 3)\n\n- Ignore Enter while a submit runs\n- Keep the form state',
     );
   });
 
-  test('falls back to the upheld findings, scrubbed of card ids, when the fixer gave no lines', () => {
-    expect(passMessage(round)).toBe(
+  test('falls back to the upheld findings, scrubbed of card ids, when the fixer fixed them without lines', () => {
+    expect(passMessage({ ...round, changed: 'Both fixed.' }, 2)).toBe(
       'Code review fixes (pass 2)\n\n- Double submit on Enter, see .\n- The form forgets its state.',
     );
   });
 
+  test('lists no finding of a round no fixer answered, such as one whose fixer refused', () => {
+    expect(passMessage(round, 2)).toBe('Code review fixes (pass 2)');
+  });
+
   test('is the title alone for a round that upheld nothing', () => {
-    expect(passMessage({ ...round, upheld: [] })).toBe('Code review fixes (pass 2)');
+    expect(passMessage({ ...round, changed: 'Nothing.', upheld: [] }, 2)).toBe(
+      'Code review fixes (pass 2)',
+    );
+  });
+});
+
+describe('the fixer reply', () => {
+  test.each([
+    ['not a list', 'f1 fixed'],
+    ['a line with no words', [{ id: 'f1', message: '' }]],
+    ['a line with no id', [{ message: 'Fix it' }]],
+  ])('reads %s as no lines, keeping the reply', (_name, fixes) => {
+    expect(FixAnswer.parse({ changed: 'Fixed it.', fixes })).toEqual({
+      changed: 'Fixed it.',
+      fixes: [],
+    });
   });
 });
 
@@ -156,6 +177,29 @@ describe('the commits of the review rounds', () => {
     expect(retry.saves).toEqual([{ message: fixesMessage, after: savedHead(1) }]);
     expect(retry.log.filter((entry) => /agent:(plan|implement)/.test(entry))).toEqual([]);
     expect(retry.commits[0]?.history).toEqual(saved.slice(0, 1));
+  });
+
+  test('numbers a pass after the passes the run saved, not after its round, across a plan made again or a retry', async () => {
+    const first = world();
+    twoRounds(first);
+    await drive(flow(first), first, team);
+    const stored = z.looseObject({ slot: slotFacts }).parse(first.stored.get('stage-review'));
+    const retry = world();
+    const again = { ...stored, slot: { ...stored.slot, passes: 2 } };
+    expect((await drive(flow(retry), retry, again, 'stage-review')).failure).toBeUndefined();
+    expect(retry.saves[0]?.message).toBe(fixesMessage.replace('pass 1', 'pass 3'));
+  });
+
+  test('saves only the paths the checks recorded, or put back as the base has them, leaving a later reproduction out', async () => {
+    const state = world();
+    twoRounds(state, (fixing) => {
+      const recorded = ['src/button.ts', 'tests/button.test.ts'];
+      fixing.tree = { ...fixing.tree, recorded, changed: [...recorded, 'repro.test.ts'] };
+      const since = ['src/button.ts', 'src/old.ts', 'repro.test.ts'];
+      fixing.trees.set(savedHead(1), { ...fixing.tree, recorded, changed: since });
+    });
+    await drive(flow(state), state, team);
+    expect(state.staged[1]).toEqual(['src/button.ts', 'src/old.ts']);
   });
 
   test('sends the change as one commit, as before, when the saved commits cannot be read', async () => {

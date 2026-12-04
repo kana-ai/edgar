@@ -36,7 +36,7 @@ export interface PortDependencies {
   readonly projectSkills?: ReadonlyMap<string, SkillCatalog>;
   readonly mounts: readonly ExtensionMount[];
   readonly edgar: RuntimeAdapter;
-  readonly slots: Pick<Slots, 'create' | 'remove'>;
+  readonly slots: Pick<Slots, 'create' | 'check' | 'remove'>;
   readonly git: Pick<GitPort, 'run'>;
   readonly repositoryOf: (runId: RunId) => Promise<
     Result<

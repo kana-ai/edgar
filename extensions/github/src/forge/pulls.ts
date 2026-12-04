@@ -276,7 +276,7 @@ export async function ready(
 }
 
 /**
- * Closes an open pull request without merging it; one already closed or merged is success, with no write.
+ * Closes an open pull request without merging it; one already closed or merged is success, with no write, and so is one GitHub refuses to close because it was merged or closed meanwhile, as a second read shows.
  * @param context The token and the fetcher.
  * @param repository The repository as owner/name.
  * @param number The pull request's number.
@@ -300,5 +300,9 @@ export async function close(
     z.unknown(),
     signal,
   );
-  return sent.ok ? ok(undefined) : sent;
+  if (sent.ok) return ok(undefined);
+  if (sent.error.code !== 'error_github_invalid' && sent.error.code !== 'error_github_conflict')
+    return sent;
+  const again = await read(context, repository, number, signal);
+  return again.ok && again.value.state !== 'open' ? ok(undefined) : sent;
 }

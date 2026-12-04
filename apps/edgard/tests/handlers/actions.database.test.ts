@@ -300,6 +300,33 @@ describe('runsRetry', () => {
     });
   });
 
+  test('refuses a retry from a later stage while another run of its retry chain has not ended, and starts it once that run ended', async () => {
+    const run = await parkedRun();
+    await database
+      .updateTable('runs')
+      .set({ status: 'cancelled', park_reason: null, finished_at: new Date() })
+      .where('id', '=', run)
+      .execute();
+    const going = await seedRun(database, alpha, { retry_of: run, retry_from_stage: 1 });
+    const later = routes.runsRetry.input.parse({ runId: run, expectedVersion: 0, fromStage: 2 });
+    const refused = await retry(later, operator);
+    const fromStart = await retry(
+      routes.runsRetry.input.parse({ runId: run, expectedVersion: 0 }),
+      operator,
+    );
+    expect(refused).toMatchObject({
+      ok: false,
+      error: { code: 'error_run_retry_busy', kind: 'conflict' },
+    });
+    expect(fromStart.ok).toBe(true);
+    await database
+      .updateTable('runs')
+      .set({ status: 'cancelled', ...finished })
+      .where('id', 'in', [going, fromStart.ok ? fromStart.value.runId : going])
+      .execute();
+    expect((await retry(later, operator)).ok).toBe(true);
+  });
+
   test('gives a retry the window its run kept, not one stretched by waits that moved its deadline', async () => {
     const hour = 3_600_000;
     const seeded = async (createdHoursAgo: number, kept: number | null) => {

@@ -189,11 +189,12 @@ export const Seen = z.strictObject({
   reask,
 });
 
-/** A run's checkout: its folder, the commit it was made at, and the local commit the last review round saved the change in, which the push lays on the branch with the commits before it; a checkout no round saved yet, or one stored before rounds were saved, has none. */
+/** A run's checkout: its folder, the commit it was made at, and the local commit the last review round saved the change in, which the push lays on the branch with the commits before it, with how many review fix passes it saved, so a pass number is never used twice, across a plan made again or a retry too; a checkout no round saved yet, or one stored before rounds were saved, has neither. */
 export const slotFacts = z.strictObject({
   path: z.string().min(1),
   base: commitId,
   saved: commitId.exactOptional(),
+  passes: z.int().min(0).exactOptional(),
 });
 
 /**
