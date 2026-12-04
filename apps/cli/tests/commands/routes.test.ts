@@ -128,7 +128,7 @@ describe('commands from the route table', () => {
 
   it('builds the usage line from the schema', () => {
     expect(helpOf('runsCancel')).toBe(
-      'edgar runs stop <runId> --expected-version <integer> [--reason <string>] [--json]',
+      'edgar runs stop <runId> --expected-version <integer> [--reason <string>] [--quiet <boolean>] [--json]',
     );
   });
 

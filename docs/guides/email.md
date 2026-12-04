@@ -96,7 +96,7 @@ No project file lines are needed.
 
 `on` takes these values:
 
-- Notice kinds: `pulls_ready`, `review_done`, `question`, `declined`, `ended`, `ask`, `question_update` and `health`. `ended` is how a run that never posted a notice ended. `health` turns on every health state.
+- Notice kinds: `pulls_ready`, `review_done`, `question`, `declined`, `ended`, `ask`, `question_update` and `health`. `ended` reaches only the person who started a run, on their own choices, whatever `on` lists; the `to` addresses are never mailed how a run ended. `health` turns on every health state.
 - Health states, one at a time: `started`, `stopped`, `unhealthy`, `paused`, `budget`, `daily`, `test` and `key`.
 
 A notice of a kind not in `on` is skipped, not failed.

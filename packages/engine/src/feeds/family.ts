@@ -246,7 +246,7 @@ export async function waits(
   if (locked.status !== 'waiting' || locked.waiting_on !== 'person') return true;
   const by: Canceller = { kind: 'feeder', id: feed.name };
   const run = runId.parse(newest.id);
-  const ended = await cancelRun(open, run, by, feed.release, supersededReason);
+  const ended = await cancelRun(open, run, by, feed.release, { reason: supersededReason });
   if (!ended.ok) throw new Error(`run ${run} of a superseded request could not be cancelled`);
   return false;
 }

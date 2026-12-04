@@ -22,6 +22,12 @@ export interface Canceller {
   readonly id: string;
 }
 
+/** What the canceller asks along with the cancel: why, as they said it, kept in the journal, and whether no one is told, for clearing out old runs without a word to their cards, threads or starters. */
+export interface CancelAsk {
+  readonly reason?: string;
+  readonly quiet?: boolean;
+}
+
 /** What a cancel did: cancelled now, asked the running holder to stop, or found the run already finished. */
 export type CancelReceipt =
   | { readonly state: 'cancelled' }
@@ -29,12 +35,24 @@ export type CancelReceipt =
   | { readonly state: 'already_finished'; readonly status: 'succeeded' | 'failed' | 'cancelled' };
 
 /**
- * Cancels a run, telling its latest thread once; idempotent, and a running run is asked to stop at its next check, which tells the thread then.
+ * Writes what a cancel asked as its journal entry keeps it: the reason when given, and quiet only when set.
+ * @param ask What the canceller asked.
+ * @returns The journal data.
+ */
+function journalOf(ask: CancelAsk): { readonly reason?: string; readonly quiet?: true } {
+  return {
+    ...(ask.reason === undefined ? {} : { reason: ask.reason }),
+    ...(ask.quiet === true ? { quiet: true } : {}),
+  };
+}
+
+/**
+ * Cancels a run, telling its latest thread once unless asked to be quiet; idempotent, and a running run is asked to stop at its next check, which tells the thread then.
  * @param transaction The caller's transaction.
  * @param runId The run.
  * @param by Who cancels; a member's role check is the caller's.
  * @param release The release writing.
- * @param reason Why, as the person said it, kept in the journal.
+ * @param ask Why, as the person said it, and whether no one is told; both kept in the journal, where the ending reads them.
  * @returns The receipt, or error_run_not_found.
  */
 export async function cancelRun(
@@ -42,9 +60,9 @@ export async function cancelRun(
   runId: RunId,
   by: Canceller,
   release: string,
-  reason?: string,
+  ask: CancelAsk = {},
 ): Promise<Result<CancelReceipt, Problem>> {
-  const said = reason === undefined ? {} : { reason };
+  const said = journalOf(ask);
   const run = await transaction
     .selectFrom('runs')
     .select(['status', 'epoch', 'cancel_requested_at'])

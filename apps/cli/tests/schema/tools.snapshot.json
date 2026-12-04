@@ -322,7 +322,7 @@
   },
   {
     "name": "runs_cancel",
-    "description": "Stop a run, with an optional reason.",
+    "description": "Stop a run, with an optional reason, quietly when no one should be told.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -340,6 +340,9 @@
         "reason": {
           "type": "string",
           "maxLength": 500
+        },
+        "quiet": {
+          "type": "boolean"
         }
       },
       "required": ["runId", "expectedVersion"],

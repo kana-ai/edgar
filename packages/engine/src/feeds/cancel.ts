@@ -69,7 +69,9 @@ export async function cancelClosed(
     .execute();
   const by = { kind: 'feeder', id: feed.name } as const;
   for (const run of runs) {
-    const cancelled = await cancelRun(open, runId.parse(run.id), by, options.release, closedReason);
+    const cancelled = await cancelRun(open, runId.parse(run.id), by, options.release, {
+      reason: closedReason,
+    });
     if (!cancelled.ok) throw new Error(`run ${run.id} of a closed card could not be cancelled`);
   }
   const waiting = await runsOfCard(open, feed, item, page)

@@ -38,7 +38,7 @@ async function journal(
     readonly type: 'run_cancel_requested' | 'run_cancelled';
     readonly kind: 'member' | 'feeder' | 'worker';
     readonly id: string;
-    readonly data: Record<string, string>;
+    readonly data: Record<string, string | boolean>;
   },
 ): Promise<void> {
   await fresh.database
@@ -89,6 +89,7 @@ describe('cancelledOf', () => {
       by: undefined,
       told: 'It was cancelled. The card asks for no change.',
       card: 'I stopped. The card asks for no change.',
+      quiet: false,
     });
   });
 
@@ -106,6 +107,7 @@ describe('cancelledOf', () => {
       by: ed,
       told: 'Ed cancelled it. They said: "no longer needed"',
       card: 'I stopped: Ed cancelled this run. They said: "no longer needed"',
+      quiet: false,
     });
   });
 
@@ -124,6 +126,7 @@ describe('cancelledOf', () => {
       by: cy,
       told: 'Cy cancelled it.',
       card: 'I stopped: Cy cancelled this run.',
+      quiet: false,
     });
   });
 
@@ -140,6 +143,7 @@ describe('cancelledOf', () => {
       by: undefined,
       told: 'It was cancelled. The card was closed upstream.',
       card: undefined,
+      quiet: false,
     });
   });
 
@@ -150,7 +154,28 @@ describe('cancelledOf', () => {
       by: 'local',
       told: 'Someone cancelled it.',
       card: 'I stopped: Someone cancelled this run.',
+      quiet: false,
     });
+  });
+
+  test('a member who asked to stop a running run quietly is read as quiet, whoever stopped it after', async () => {
+    const di = await personNamed('Di');
+    const run = await aRun();
+    await journal(run, {
+      n: 900,
+      type: 'run_cancel_requested',
+      kind: 'member',
+      id: di,
+      data: { reason: 'old run', quiet: true },
+    });
+    await journal(run, {
+      n: 901,
+      type: 'run_cancelled',
+      kind: 'worker',
+      id: 'worker-1',
+      data: { step: 'plan' },
+    });
+    expect((await why(run)).quiet).toBe(true);
   });
 
   test('a run with no reason and no canceller says only that it was cancelled', async () => {
@@ -158,6 +183,7 @@ describe('cancelledOf', () => {
       by: undefined,
       told: 'It was cancelled.',
       card: undefined,
+      quiet: false,
     });
   });
 });

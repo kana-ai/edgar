@@ -211,11 +211,12 @@ export const ReturnInput = z.strictObject({
   toStage: z.number().int().min(1),
 });
 
-/** A run to stop, with an optional reason. */
+/** A run to stop, with an optional reason; quiet stops it without a word to its card, its thread or whoever started it, for clearing out runs nobody needs any more. */
 export const CancelInput = z.strictObject({
   runId: Identifier,
   expectedVersion: Version,
   reason: z.string().max(500).optional(),
+  quiet: z.boolean().optional(),
 });
 
 /** A finished run to delete, at the version the person read. */
