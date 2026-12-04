@@ -293,8 +293,8 @@ describe('outbox', () => {
     await enqueueAll(`${prefix}-b`, ['b'], { runId: null, maxAttempts: 3 });
     const controller = new AbortController();
     const stopping = outboxLane(
-      async () => {
-        controller.abort();
+      async (message) => {
+        if (message.subscriber === `${prefix}-a`) controller.abort();
         return ok(undefined);
       },
       release,
