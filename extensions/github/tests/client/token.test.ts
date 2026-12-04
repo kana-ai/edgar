@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { generateKeyPairSync, verify } from 'node:crypto';
-import { ok, Secret, type MountContext, type ProviderError, type Result } from '@edgar/core';
+import {
+  ok,
+  Secret,
+  type LogFields,
+  type MountContext,
+  type ProviderError,
+  type Result,
+} from '@edgar/core';
 import { rest } from '../../src/client/rest';
 import {
   accountPath,
@@ -369,5 +376,97 @@ describe('credentialOf', () => {
       fetch: fake.fetch,
     });
     expect([valueOf(await fixed.current()), fixed.renew]).toEqual(['ghp_token', undefined]);
+  });
+  test("counts the mount's calls on its quota, and not the App's own token calls", async () => {
+    const low = {
+      'x-ratelimit-limit': '5000',
+      'x-ratelimit-remaining': '10',
+      'x-ratelimit-reset': '1796418000',
+    };
+    const token = issued('ghs_app', 60);
+    const fake = replay([
+      new Response(token.body, { status: 201, headers: low }),
+      Response.json([], { headers: low }),
+    ]);
+    const warned: string[] = [];
+    const credential = credentialOf({
+      environment: {
+        GITHUB_APP_ID: '123456',
+        GITHUB_APP_INSTALLATION_ID: '42',
+        GITHUB_APP_PRIVATE_KEY: new Secret(pair.privateKey),
+      },
+      fetch: fake.fetch,
+      mountId: 'github-issues',
+      log: {
+        info: () => undefined,
+        warn: (message, fields) => {
+          warned.push(`${message}: ${String(fields?.mount)} ${String(fields?.calls)}`);
+        },
+        error: () => undefined,
+      },
+    });
+    const listed = await rest(
+      {
+        fetch: fake.fetch,
+        token: credential,
+        method: 'GET',
+        path: '/repos/acme/api/issues',
+        operation: 'issues.list',
+        target: 'acme/api',
+      },
+      new AbortController().signal,
+    );
+    expect([listed.ok, warned]).toEqual([true, ['github quota low: github-issues issues.list x1']]);
+  });
+
+  test("shares one meter across a mount's capabilities, and counts no 304", async () => {
+    const low = (remaining: string, status = 200) =>
+      new Response(status === 304 ? null : '[]', {
+        status,
+        headers: {
+          'x-ratelimit-limit': '5000',
+          'x-ratelimit-remaining': remaining,
+          'x-ratelimit-reset': '1796418000',
+        },
+      });
+    const fake = replay([low('2400', 304), low('2400'), low('2390'), low('900')]);
+    const warned: string[] = [];
+    const log = {
+      info: () => undefined,
+      warn: (message: string, fields?: LogFields) => {
+        warned.push(`${message}: ${String(fields?.calls)}`);
+      },
+      error: () => undefined,
+    };
+    const of = () =>
+      credentialOf({
+        environment: { GITHUB_TOKEN: new Secret('ghp_token') },
+        fetch: fake.fetch,
+        mountId: 'github-shared',
+        log,
+      });
+    const call = async (credential: ReturnType<typeof of>, operation: string, etag?: string) =>
+      rest(
+        {
+          fetch: fake.fetch,
+          token: credential,
+          method: 'GET',
+          path: '/repos/acme/api/issues',
+          operation,
+          target: 'acme/api',
+          ...(etag === undefined ? {} : { etag }),
+        },
+        new AbortController().signal,
+      );
+    const feeder = of();
+    const forge = of();
+    await call(feeder, 'issues.list', '"tag"');
+    await call(feeder, 'issues.list');
+    await call(forge, 'refs.get');
+    await call(forge, 'refs.get');
+    expect(warned).toEqual([
+      'github quota low: issues.list x1',
+      'github quota low: refs.get x2, issues.list x1',
+    ]);
   });
 });

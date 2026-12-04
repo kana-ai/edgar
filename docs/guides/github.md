@@ -265,6 +265,7 @@ On a mount it also feeds from, `edgard` writes only comments, its "seen" reactio
 
 - At most 25 repositories per mount, so the feed position, with each repository's sweep and ETag, stays within 16 KiB. Mount it again for more.
 - Each call waits at most 15 seconds, and reads at most 8 MiB of answer.
+- GitHub's rate limit is counted per installation or token. When an answer shows half, a fifth, a twentieth or none of the hour's limit left, the worker logs `github quota low` once per mark in that hour, with the mount, how many calls are left, when the limit resets, and the 5 operations that worker made most on that mount in the hour, across its feeder, tracker and forge, such as `pulls.list x40`. The App's own token calls and the 304 answers GitHub does not charge are not counted. Each worker counts only its own calls, so read the lines of every worker to see the whole use. A rate-limited step waits for the reset, as [workflows](../concepts/workflows.md) says.
 - The issues feeder reads one page of 50 issues per poll.
 - The alerts feeder reads every repository in turn, newest change first, one page of 50 per poll. It stops once it reaches what the last sweep saw. Each poll sends one request, so 25 repositories cost 25 requests a sweep, well inside GitHub's 5,000 an hour.
 - An alert item takes no comments: a run's question on one fails with `error_github_target_invalid`. Name a different `tracker` to have run comments go elsewhere.
