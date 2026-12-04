@@ -75,6 +75,8 @@ describe('quotaMeter', () => {
       new Headers({ 'x-ratelimit-limit': '5000', 'x-ratelimit-reset': '1796418000' }),
     ],
     ['a reset that is not a number', limited(0, 'soon')],
+    ['a reset past any date', limited(0, '100000000000000')],
+    ['a remaining count that is not whole', limited('1.5')],
   ])('counts nothing for an answer with %s', (_name, headers) => {
     const { meter, warned } = meterOf();
     meter('pulls.get', headers);

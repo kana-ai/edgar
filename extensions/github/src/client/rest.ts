@@ -166,7 +166,7 @@ export async function rest(
 }
 
 /**
- * Sends one REST call to GitHub, once, with a timeout, counting the answer against the credential's quota.
+ * Sends one REST call to GitHub, once, with a timeout, counting the answer against the credential's quota unless GitHub answered 304, which it does not charge.
  * @param request The call.
  * @param token The token to send.
  * @param signal Cancels the call.
@@ -195,7 +195,7 @@ async function sendOnce(
   );
   if (!sent.ok) return err(unanswered(call, sent.error));
   const { status, headers } = sent.value;
-  request.token.meter?.(request.operation, headers);
+  if (status !== 304) request.token.meter?.(request.operation, headers);
   const etag = headers.get('etag');
   const link = headers.get('link');
   if (status === 304) return ok({ status, body: undefined, etag, link });

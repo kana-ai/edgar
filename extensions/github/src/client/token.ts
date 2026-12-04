@@ -15,7 +15,7 @@ import { createPrivateKey, sign } from 'node:crypto';
 import { z } from 'zod';
 import { errors } from '../error';
 import { appOperation, appTokenOperation, badAnswer, notSent, type Call } from './mapping';
-import { quotaMeter } from './quota';
+import { quotaMeter, type QuotaMeter } from './quota';
 import { rest, type GithubCredential } from './rest';
 
 /** The App sign-in variables; with GITHUB_TOKEN they are the two ways a mount signs in, and exactly one is set. */
@@ -330,8 +330,25 @@ function credentialFrom(
 /** One credential per parsed variables object, so every call of a capability shares one installation token. */
 const credentials = new WeakMap<GithubVariables, GithubCredential>();
 
+/** One quota meter per mount, shared by its feeder, tracker and forge, whose variables are parsed apart. */
+const meters = new Map<string, QuotaMeter>();
+
 /**
- * Finds the credential of a capability's context, building it on first use, with a meter of its quota that logs to the context's log when it has one.
+ * Finds the quota meter of a mount, building it on first use.
+ * @param log Where its lines go.
+ * @param mount The mount.
+ * @returns The meter.
+ */
+function meterOf(log: Logger, mount: string): QuotaMeter {
+  const known = meters.get(mount);
+  if (known !== undefined) return known;
+  const made = quotaMeter(log, mount);
+  meters.set(mount, made);
+  return made;
+}
+
+/**
+ * Finds the credential of a capability's context, building it on first use, with its mount's quota meter when the context has a log.
  * @param context The capability's variables, fetcher, mount and log.
  * @returns The credential.
  */
@@ -347,7 +364,7 @@ export function credentialOf(context: {
   const made =
     context.log === undefined
       ? built
-      : { ...built, meter: quotaMeter(context.log, context.mountId ?? 'github') };
+      : { ...built, meter: meterOf(context.log, context.mountId ?? 'github') };
   credentials.set(context.environment, made);
   return made;
 }

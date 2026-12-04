@@ -21,9 +21,7 @@ export type QuotaMeter = (operation: string, headers: Headers) => void;
  * @param headers The answer's headers.
  * @returns The resource, limit, remaining calls and reset, or undefined.
  */
-function limitOf(
-  headers: Headers,
-):
+function limitOf(headers: Headers):
   | {
       readonly resource: string;
       readonly limit: number;
@@ -36,7 +34,9 @@ function limitOf(
     return value === null || value.trim() === '' ? Number.NaN : Number(value);
   });
   if (limit === undefined || remaining === undefined || reset === undefined) return undefined;
-  if (!(limit > 0) || !Number.isFinite(remaining) || !Number.isFinite(reset)) return undefined;
+  if (!(limit > 0) || !Number.isSafeInteger(remaining) || !Number.isSafeInteger(reset))
+    return undefined;
+  if (Number.isNaN(new Date(reset * 1000).getTime())) return undefined;
   return { resource: headers.get('x-ratelimit-resource') ?? 'core', limit, remaining, reset };
 }
 
