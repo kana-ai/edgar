@@ -1218,6 +1218,177 @@ describe('pollFeed on a feed that batches findings', () => {
   });
 });
 
+/**
+ * Creates one project with two team feeds on two mounts, as two scanners, and the options of a tick over both.
+ * @param batch The batch settings of the first feed, if it batches.
+ * @returns The project and the options of a tick that reads each mount's page.
+ */
+async function twoScanners(batch?: FeederEntry['batch']) {
+  const project = await seedProject(database());
+  const feeders = ['cards', 'scan'].map((mount) => ({
+    mount,
+    name: mount,
+    poll_seconds: 60,
+    workflow: 'test.flow',
+    tracker: 'none',
+    trust: 'team' as const,
+    ...(batch === undefined || mount !== 'cards' ? {} : { batch }),
+  }));
+  const synced = await transaction(database(), async (open) =>
+    ok(await syncFeeds(open, [{ projectId: project, feeders }])),
+  );
+  if (!synced.ok) throw new Error('the sync failed', { cause: synced.error });
+  const tick = (pages: Readonly<Record<'cards' | 'scan', readonly FeedItem[]>>): PollOptions => {
+    const mounted = (mount: 'cards' | 'scan') => ({
+      feeder: feeder([ok(page(pages[mount], crypto.randomUUID()))]).feeder,
+      kind: mount,
+    });
+    return {
+      ...options(feeder([]).feeder),
+      feeders: new Map([
+        ['cards', mounted('cards')],
+        ['scan', mounted('scan')],
+      ]),
+    };
+  };
+  return { project, tick };
+}
+
+/**
+ * Polls every due feed of a project once.
+ * @param project The project.
+ * @param tick The tick's options.
+ * @returns Once both feeds polled.
+ */
+async function pollEach(project: ProjectId, tick: PollOptions): Promise<void> {
+  await due(project);
+  await pollFeed(database(), tick);
+  await pollFeed(database(), tick);
+}
+
+describe('pollFeed on findings that name what one change fixes', () => {
+  const author = { id: 'finding:scanner', email: undefined };
+  const finding = (id: string, overrides: Partial<FeedItem> = {}): FeedItem =>
+    card(id, { author, ...overrides });
+  const kind = (id: string, batch: string, targets: readonly string[]) =>
+    finding(id, { batch, targets });
+  const batch = { max: 3, wait_minutes: 15 };
+
+  test('carries a finding on the waiting batch of its feed that fixes its package, whatever its kind, before the older batch of its kind', async () => {
+    const project = await oneFeed({ trust: 'team', batch });
+    const items = [
+      kind('d-1', 'dependencies', ['api|npm|lodash']),
+      kind('d-2', 'containers', ['api|npm|tar']),
+      kind('d-3', 'dependencies', ['api|npm|tar']),
+    ];
+    await pollFeed(database(), options(feeder([ok(page(items, 'p-1'))]).feeder));
+    expect((await batchesOf(project)).map((run) => [run.key, run.riders])).toEqual([
+      ['cards:d-1', []],
+      ['cards:d-2', ['d-3']],
+    ]);
+    const stored = await storedFor(project);
+    expect(stored.runs.find((run) => run.trigger_key === 'cards:d-1')?.input).toMatchObject({
+      item: { targets: ['api|npm|lodash'] },
+    });
+  });
+
+  test.each([
+    ['nobody may stop', sql`cancel_requested_at = now()`],
+    ['no worker took', sql`epoch = 1`],
+    ['still waits', sql`ready_at = now() - interval '1 second'`],
+  ])('carries a finding only on a batch that %s', async (_case, change) => {
+    const project = await oneFeed({ trust: 'team', batch });
+    const source = feeder([
+      ok(page([kind('d-1', 'dependencies', ['api|npm|tar'])], 'p-1')),
+      ok(page([kind('d-2', 'containers', ['api|npm|tar'])], 'p-2')),
+    ]);
+    await pollFeed(database(), options(source.feeder));
+    await sql`UPDATE runs SET ${change} WHERE project_id = ${project}`.execute(database());
+    await due(project);
+    await pollFeed(database(), options(source.feeder));
+    expect((await batchesOf(project)).map((run) => [run.key, run.riders])).toEqual([
+      ['cards:d-1', []],
+      ['cards:d-2', []],
+    ]);
+  });
+
+  test.each(['running', 'succeeded'] as const)(
+    'carries no finding on a batch that is %s',
+    async (status) => {
+      const project = await oneFeed({ trust: 'team', batch });
+      const source = feeder([
+        ok(page([kind('d-1', 'dependencies', ['api|npm|tar'])], 'p-1')),
+        ok(page([kind('d-2', 'containers', ['api|npm|tar'])], 'p-2')),
+      ]);
+      await pollFeed(database(), options(source.feeder));
+      const [lead] = await batchesOf(project);
+      if (lead === undefined) throw new Error('d-1 started no batch');
+      await placeRun(database(), runId.parse(lead.id), status);
+      await due(project);
+      await pollFeed(database(), options(source.feeder));
+      expect((await batchesOf(project)).map((run) => [run.key, run.riders])).toEqual([
+        ['cards:d-1', []],
+        ['cards:d-2', []],
+      ]);
+    },
+  );
+
+  test('carries no finding on a full batch that fixes its package', async () => {
+    const project = await oneFeed({ trust: 'team', batch: { max: 2, wait_minutes: 15 } });
+    const items = [
+      kind('d-1', 'a', ['api|npm|tar']),
+      kind('d-2', 'a', ['api|npm|zlib']),
+      kind('d-3', 'b', ['api|npm|tar']),
+    ];
+    await pollFeed(database(), options(feeder([ok(page(items, 'p-1'))]).feeder));
+    expect((await batchesOf(project)).map((run) => [run.key, run.riders])).toEqual([
+      ['cards:d-1', ['d-2']],
+      ['cards:d-3', []],
+    ]);
+  });
+
+  test('carries no finding of another trust, another ecosystem, or with a package the batch does not fix', async () => {
+    const project = await oneFeed({ trust: 'team', batch });
+    const outside = { id: 'stranger', email: 'x@example.com' };
+    const items = [
+      kind('d-1', 'dependencies', ['api|npm|tar']),
+      kind('d-2', 'containers', ['api|deb|tar']),
+      kind('d-3', 'containers', ['api|npm|tar', 'api|npm|qs']),
+      card('d-4', { batch: 'containers', targets: ['api|npm|tar'], author: outside }),
+    ];
+    await pollFeed(database(), options(feeder([ok(page(items, 'p-1'))]).feeder));
+    expect((await batchesOf(project)).map((run) => [run.key, run.riders])).toEqual([
+      ['cards:d-1', []],
+      ['cards:d-2', ['d-3']],
+      ['cards:d-4', []],
+    ]);
+  });
+
+  test('starts a run for each finding of one package on a feed that does not batch, and from another feed', async () => {
+    const { project, tick } = await twoScanners();
+    const high = kind('h-1', 'dependencies', ['api|npm|tar']);
+    const medium = kind('m-1', 'dependencies', ['api|npm|tar']);
+    await pollEach(
+      project,
+      tick({ cards: [high, medium], scan: [kind('s-1', 'dependencies', ['api|npm|tar'])] }),
+    );
+    expect(await keysOf(project)).toEqual(['cards:h-1', 'cards:m-1', 'scan:s-1']);
+  });
+
+  test('keeps no fix target of a finding that names more than a run can carry, or a blank one', async () => {
+    const project = await oneFeed({ trust: 'team' });
+    const many = Array.from({ length: 101 }, (_, index) => `api|npm|p${index}`);
+    const items = [
+      finding('f-1', { targets: many }),
+      finding('f-2', { targets: ['api|npm|tar', ' '] }),
+    ];
+    await pollFeed(database(), options(feeder([ok(page(items, 'p-1'))]).feeder));
+    const stored = await storedFor(project);
+    expect(stored.runs).toHaveLength(2);
+    for (const run of stored.runs) expect(run.input).not.toHaveProperty('item.targets');
+  });
+});
+
 const fix = '1'.repeat(40);
 const shipped = '2'.repeat(40);
 const older = '3'.repeat(40);

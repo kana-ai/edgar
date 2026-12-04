@@ -43,6 +43,20 @@ function lastSegment(bare: string): string {
 }
 
 /**
+ * Names what one change fixes, the same way for every scanner, so findings two scanners wrote about one dependency match: the last path segment of the place's bare name, the package's ecosystem and its name, lower case, as in api|npm|tar for acme/api and the npm package tar, which never matches the Debian package tar in the same place.
+ * @param place The repository or image the package is in.
+ * @param ecosystem The package's ecosystem, as Dependabot names it, such as npm or pip.
+ * @param name The package's name, without its version.
+ * @returns The fix target, or undefined when any part is blank.
+ */
+export function fixTarget(place: string, ecosystem: string, name: string): string | undefined {
+  const parts = [lastSegment(bareName(place)), ecosystem, name].map((part) =>
+    part.trim().toLowerCase(),
+  );
+  return parts.some((part) => part === '') ? undefined : parts.join('|');
+}
+
+/**
  * The project a map gives a place: by its whole name, then its bare name, then the last path segment of that, case aside; else that segment itself.
  * @param place The place.
  * @param map The places to projects, keys in lower case.

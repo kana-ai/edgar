@@ -121,6 +121,7 @@ export { codeBlock, fence, untrusted, type Fenced, type UntrustedText } from './
 export {
   bareName,
   defaultLabel,
+  fixTarget,
   placedProject,
   placeLabels,
   projectName,

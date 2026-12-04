@@ -1025,6 +1025,40 @@ describe('the others port', () => {
     );
   });
 
+  test('lists the fix targets of every card a run carries and the paths its newest plan changes, so triage can end a duplicate', async () => {
+    const project = await seedProject(fresh.database, 'others-targets');
+    const asking = await carded(project, 't-own');
+    const input = {
+      item: { url: 'https://tracker.example.com/t-high', targets: ['web|openssl'] },
+      riders: [{ targets: ['web|openssl', 'web|zlib'] }, {}],
+    };
+    const fixing = await carded(project, 't-high', { minutes: 1, input });
+    for (const [seq, paths] of [
+      [0, ['Dockerfile.old']],
+      [1, ['Dockerfile', 'compose.yaml']],
+    ] as const) {
+      const step = await seedStep(fresh.database, fixing, { name: `plan-${seq}`, seq, stage: 3 });
+      await fresh.database
+        .updateTable('steps')
+        .set({ output: jsonb({ plan: { title: 'Move openssl', paths: [...paths] } }) })
+        .where('id', '=', step)
+        .execute();
+    }
+    const listed = await transaction(fresh.database, async (open) =>
+      ok(await othersOf()({ runId: asking, step: 'seen', transaction: open })),
+    );
+    expect(listed).toEqual(
+      ok([
+        {
+          title: 'Card t-high',
+          url: 'https://tracker.example.com/t-high',
+          targets: ['web|openssl', 'web|zlib'],
+          paths: ['Dockerfile', 'compose.yaml'],
+        },
+      ]),
+    );
+  });
+
   test('lists only the cards whose run started before this one, so two runs of one ask filed twice never both stand down for each other', async () => {
     const project = await seedProject(fresh.database, 'others-twins');
     const at = new Date(Date.now() - 60_000);
