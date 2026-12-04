@@ -13,7 +13,7 @@ import {
   type Workflow,
 } from '../../src/steps/define';
 import { claimRuns } from '../../src/store/claim';
-import { pauseWork, resumeWork } from '../../src/store/pause';
+import { allowCard, pauseWork, resumeWork } from '../../src/store/pause';
 import { sendSignal } from '../../src/store/signals';
 import {
   endedNotice,
@@ -247,6 +247,49 @@ describe('adoptRuns', () => {
     expect(during).toEqual(before);
     expect(lifted).toEqual({ ok: true, value: { adopted: 1, failed: 0 } });
     expect(after).toEqual({ status: 'pending', workflow_fingerprint: current.fingerprint });
+  });
+
+  test('closes the person wait of the card a pause allows, and leaves the wait of another card as it is', async () => {
+    const asked = defineWaitStep({
+      name: 'merge',
+      stage: 0,
+      kind: 'wait',
+      on: 'person',
+      input: z.unknown(),
+      output: z.unknown(),
+      timeoutSeconds: null,
+      closesOnAdoption: true,
+    });
+    const current = flow([prepare, asked, pace]);
+    const allowed = await waitingRun(current);
+    const other = await waitingRun(current);
+    for (const run of [allowed, other])
+      await database()
+        .updateTable('runs')
+        .set({ waiting_on: 'person', wake_at: null, ticket: `card-${crypto.randomUUID()}` })
+        .where('id', '=', run)
+        .execute();
+    await transaction(database(), (open) => pauseWork(open, null, 'test'));
+    const allowing = await transaction(database(), (open) => allowCard(open, null, allowed));
+    const tally = await adoptRuns(database(), { release, workflows: [current] });
+    const after = await database()
+      .selectFrom('runs')
+      .select(['id', 'status', 'workflow_fingerprint'])
+      .where('id', 'in', [allowed, other])
+      .execute();
+    await transaction(database(), (open) => resumeWork(open, null));
+    expect(allowing.ok).toBe(true);
+    expect(tally).toEqual({ ok: true, value: { adopted: 1, failed: 0 } });
+    expect(after.find((row) => row.id === allowed)).toEqual({
+      id: allowed,
+      status: 'pending',
+      workflow_fingerprint: current.fingerprint,
+    });
+    expect(after.find((row) => row.id === other)).toEqual({
+      id: other,
+      status: 'waiting',
+      workflow_fingerprint: 'older',
+    });
   });
 
   test('adopts a run waiting on a signal while new work is paused, since adopting it starts nothing', async () => {

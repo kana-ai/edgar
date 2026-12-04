@@ -102,6 +102,7 @@ describe('pauses', () => {
 
   test('pause, a second pause, resume and a second resume, with who and why kept', async () => {
     const [ada, lin] = await Promise.all([member('Ada'), member('Lin')]);
+    const before = await pauseState(database());
     const project = await seedProject(database());
     await seedRun(database(), project);
     const first = await transaction(database(), (open) => pauseWork(open, ada, 'Deploying'));
@@ -117,7 +118,7 @@ describe('pauses', () => {
     });
     expect(during).toMatchObject({
       open: { by: 'Ada', reason: 'Deploying' },
-      waiting: 1,
+      waiting: before.waiting + 1,
       running: 0,
     });
     expect(resumed.ok).toBe(true);
