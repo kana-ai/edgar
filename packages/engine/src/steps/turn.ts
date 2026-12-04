@@ -21,7 +21,7 @@ import { commit } from '../store/guard';
 import type { AgentStep } from './define';
 import {
   backOff,
-  outageRequeues,
+  requeuesOf,
   cancelHeld,
   commitBase,
   failStep,
@@ -178,7 +178,7 @@ export async function settleTurn(
 }
 
 /**
- * Retries a turn whose runtime failure is temporary within the step's attempts, after a backoff, keeping the session open so the next attempt resumes it; an outage requeues without spending an attempt until the deadline; a permanent or exhausted failure closes the session and fails the step.
+ * Retries a turn whose runtime failure is temporary within the step's attempts, after a backoff, keeping the session open so the next attempt resumes it; an outage requeues without spending an attempt until the deadline, and a rate limit waits out its reset the same way; a permanent or exhausted failure closes the session and fails the step.
  * @param open The transaction.
  * @param execution The execution.
  * @param step The definition, the running step row at its current attempt, its session, and the model that answered it.
@@ -197,11 +197,13 @@ async function retryOrFail(
   failure: ProviderError,
 ): Promise<Result<StepOutcome, Problem>> {
   const { definition, row, session } = step;
+  const requeues = await requeuesOf(open, execution.fence.runId, row.id);
   const decision = decide(
     {
       delivery: 'idempotent',
       attempt: row.attempt,
-      requeues: await outageRequeues(open, execution.fence.runId, row.id),
+      requeues: requeues.outages,
+      rateLimited: requeues.rateLimits,
       retry: definition.retry,
       deadline: execution.deadline,
     },

@@ -20,7 +20,7 @@ import { callCapSeconds, callMarginSeconds, leaseLost } from '../store/leases';
 import type { RemoteStep } from './define';
 import {
   backOff,
-  outageRequeues,
+  requeuesOf,
   cancelHeld,
   commitBase,
   failStep,
@@ -211,12 +211,15 @@ async function settleCall(
 ): Promise<Result<StepOutcome, Problem>> {
   if (interruption(execution.signal) === 'hand_back') return err(leaseLost(execution.fence));
   const settled = await transaction(execution.database, async (open) => {
-    const requeues = outcome.ok ? 0 : await outageRequeues(open, execution.fence.runId, row.id);
+    const requeues = outcome.ok
+      ? { outages: 0, rateLimits: 0 }
+      : await requeuesOf(open, execution.fence.runId, row.id);
     const decision = decide(
       {
         delivery: definition.delivery,
         attempt: row.attempt,
-        requeues,
+        requeues: requeues.outages,
+        rateLimited: requeues.rateLimits,
         retry: definition.retry,
         deadline: execution.deadline,
       },

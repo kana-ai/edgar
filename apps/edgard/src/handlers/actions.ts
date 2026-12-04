@@ -304,7 +304,7 @@ async function liveAccess(
 }
 
 /**
- * Builds the retry handler: a failed or cancelled run starts again as a new run of the same pinned workflow, from its start or from a stage it reached, with a fresh budget and deadline window. Its trust is decided again from its item with the grants as they stand now, so an author an Admin added or removed since counts; a retry from a later stage whose trust changed is refused, since the stages before ran under the old trust. A run still going or waiting for a person is left alone, so a retry never ships or fails it. A repeat of the same retry finds the run the first made.
+ * Builds the retry handler: a failed or cancelled run starts again as a new run of the same pinned workflow, from its start or from a stage it reached, with a fresh budget and the deadline window the run kept, never one a wait or an answer stretched. Its trust is decided again from its item with the grants as they stand now, so an author an Admin added or removed since counts; a retry from a later stage whose trust changed is refused, since the stages before ran under the old trust. A run still going or waiting for a person is left alone, so a retry never ships or fails it. A repeat of the same retry finds the run the first made.
  * @param dependencies The database, release, `[access]` and mounts.
  * @returns The handler.
  */
@@ -324,7 +324,10 @@ export function createRunsRetry(dependencies: RetryDependencies): Handler<'runsR
       if (!decided.ok) return decided;
       if (decided.value.changed && stage !== 0)
         return err(problem(errors, 'error_run_trust_changed', { run: run.id, stage: stage + 1 }));
-      const window = run.deadline_at.getTime() - run.created_at.getTime();
+      const window =
+        run.deadline_seconds === null
+          ? run.deadline_at.getTime() - run.created_at.getTime()
+          : run.deadline_seconds * 1000;
       const member = context.scope.principal;
       const created = await createRun(open, {
         projectId: projectId.parse(run.project_id),

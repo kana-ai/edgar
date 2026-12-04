@@ -18,7 +18,7 @@ import {
   type JsonValue,
 } from '@edgar/database';
 import { sql, type RawBuilder } from 'kysely';
-import { backoffSeconds, deliveryRetryPolicy } from '../budget/budget';
+import { backoffSeconds, deliveryRetryPolicy, longestVendorWaitSeconds } from '../budget/budget';
 import { errors } from '../error';
 import { failureJson } from '../store/failure';
 import { append } from '../store/guard';
@@ -126,9 +126,6 @@ export function settlementOf(
     progress === 'sent_without_answer' || (progress === 'bad_answer' && retry !== 'permanent');
   return attempts < maxAttempts && (retry === 'temporary' || lost) ? 'retrying' : 'dead';
 }
-
-/** The longest wait a vendor's Retry-After sets on a retry; a longer one is cut to this. */
-const longestVendorWaitSeconds = 3600;
 
 /**
  * How long a row waits before its next send: the usual backoff, or the wait the vendor asked for when that is longer, at most an hour.
