@@ -283,7 +283,7 @@ const FindingLines = z
   .strictObject({ start: z.int().min(1), end: z.int().min(1) })
   .refine((lines) => lines.end >= lines.start, { message: 'end is before start' });
 
-/** One review finding: its id, the file and what is wrong; a reviewer that places it also gives the lines, how much it matters, why, and the exact text that replaces those lines, an empty one deleting them. A finding stored before these existed, and card.to-pr's, have none of them. */
+/** One review finding: its id, the file and what is wrong; a reviewer that places it also gives the lines, how much it matters, why, and the exact text that replaces those lines, an empty one deleting them, and a bouncer that upholds it says how it reproduced it. A finding stored before these existed has none of them. */
 export const Finding = z.strictObject({
   id: z.string().min(1).max(100),
   path: z.string().min(1).max(500),
@@ -292,6 +292,7 @@ export const Finding = z.strictObject({
   summary: prose(1000),
   why: prose(1000).exactOptional(),
   suggestion: z.string().max(20_000).exactOptional(),
+  evidence: prose(2000).exactOptional(),
 });
 
 /** The bouncer's risk of the change as it will ship once the upheld findings are fixed, with its reason. */
@@ -300,7 +301,10 @@ export const BouncerRisk = z.strictObject({
   reason: prose(1000),
 });
 
-/** The recorded facts of one review round: the whole diff against the base after it, the tree's fingerprint, the findings upheld and dropped, why the reviewer could not read the change, if it could not, and the bouncer's risk, which a round stored before it lacks. */
+/** The most characters of the fixer's own account of a round's changes that the round keeps. */
+export const roundChangedLimit = 2000;
+
+/** The recorded facts of one review round: the whole diff against the base after it, the tree's fingerprint, the findings upheld and dropped, why the reviewer could not read the change, if it could not, the bouncer's risk and what the fixer said it changed for the round, which a round stored before them lacks. */
 export const RoundFacts = z.strictObject({
   round: z.int().min(1),
   changedPaths: z.array(z.string()),
@@ -314,6 +318,7 @@ export const RoundFacts = z.strictObject({
   reReviewed: z.boolean(),
   unreviewed: z.string().nullable().default(null),
   risk: BouncerRisk.exactOptional(),
+  changed: prose(roundChangedLimit).exactOptional(),
 });
 
 /** A refusal the implementer can act on: the problem's code, its sentence, and for work left undone how many parts were listed, which refusals stored before it was kept lack. */

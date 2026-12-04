@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { errors } from '../error';
 import {
   blockedText,
+  cutAtWord,
   declinedText,
   prose,
   refusedText,
@@ -22,6 +23,7 @@ import {
   type RetryAnswer,
   type Proved,
   Refused,
+  roundChangedLimit,
 } from '../shared/state';
 import { replanOf } from './implement';
 import { planPathLimit, repositoryPath } from './plan';
@@ -311,8 +313,24 @@ export async function fixed(
     return ok(
       await stuck(ports, context, state, `My fixer could not fix every finding: ${said.refusal}`),
     );
-  const { verify: _verify, ...proved } = state;
-  return ok(new Jump('verify', proved));
+  const { verify: _verify, rounds, ...proved } = state;
+  return ok(new Jump('verify', { ...proved, rounds: withChanged(rounds, said.changed) }));
+}
+
+/**
+ * Keeps what the fixer said it changed on the round it fixed, cut at a word, so later rounds see what changed before them; an empty account keeps nothing.
+ * @param rounds The rounds so far, the last one being the one fixed.
+ * @param changed What the fixer said it changed.
+ * @returns The rounds, the last one with the account.
+ */
+function withChanged(
+  rounds: z.infer<typeof Reviewed>['rounds'],
+  changed: string,
+): z.infer<typeof Reviewed>['rounds'] {
+  const said = cutAtWord(changed.trim(), roundChangedLimit);
+  const last = rounds.at(-1);
+  if (said === '' || last === undefined) return rounds;
+  return [...rounds.slice(0, -1), { ...last, changed: said }];
 }
 
 /**

@@ -1820,6 +1820,95 @@ describe('the bouncer', () => {
     expect(fix).toContain('bouncer-f1 src/form.ts: The form resets before the submit ends.');
   });
 
+  test('the bouncer upholds by id or by id with its evidence, and the evidence reaches the fixer', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({
+      findings: [
+        { id: 'f1', path: 'src/button.ts', summary: 'Double submit on Enter.' },
+        { id: 'f2', path: 'src/form.ts', summary: 'The form resets early.', why: 'Data is lost.' },
+      ],
+    });
+    state.replies.bounce = JSON.stringify({
+      upheld: ['f1', { id: 'f2', evidence: 'Submitting a slow form cleared it before the reply.' }],
+      dropped: [],
+      ...rated,
+    });
+    await drive(flow(state), state, team);
+    expect(state.prompts.some((prompt) => prompt.includes('did not match'))).toBe(false);
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each upheld review finding'));
+    expect(fix).toContain('- f1 src/button.ts: Double submit on Enter.\n- f2 src/form.ts');
+    expect(fix).toContain(
+      [
+        '- f2 src/form.ts: The form resets early.',
+        '  Why: Data is lost.',
+        '  Reproduced: Submitting a slow form cleared it before the reply.',
+      ].join('\n'),
+    );
+  });
+
+  test('evidence a reviewer gives is dropped, so only what the bouncer reproduced reaches the bounce and fix prompts', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({
+      findings: [
+        {
+          id: 'f1',
+          path: 'src/button.ts',
+          summary: 'Double submit on Enter.',
+          evidence: 'Ran it.',
+        },
+      ],
+    });
+    state.replies.bounce = JSON.stringify({ upheld: ['f1'], dropped: [], ...rated });
+    await drive(flow(state), state, team);
+    const bounce = state.prompts.find((prompt) => prompt.startsWith('Reproduce each finding'));
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each upheld review finding'));
+    expect([bounce?.includes('Ran it.'), fix?.includes('Ran it.')]).toEqual([false, false]);
+    expect(fix).toContain('- f1 src/button.ts: Double submit on Enter.');
+  });
+
+  test('every upheld finding reaches the fixer whole, however long the findings are', async () => {
+    const state = world();
+    const long = 'word '.repeat(400).trim();
+    const findings = Array.from({ length: 12 }, (_, index) => ({
+      id: `f${index + 1}`,
+      path: 'src/button.ts',
+      summary: `Finding ${index + 1}.`,
+      why: long,
+    }));
+    state.replies.review = JSON.stringify({ findings });
+    state.replies.bounce = JSON.stringify({
+      upheld: findings.map((finding) => ({ id: finding.id, evidence: long })),
+      dropped: [],
+      ...rated,
+    });
+    await drive(flow(state), state, team);
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each upheld review finding'));
+    expect([fix?.includes('[clipped'), fix?.includes('- f12 src/button.ts: Finding 12.')]).toEqual([
+      false,
+      true,
+    ]);
+  });
+
+  test('a fixer that says nothing it changed leaves its round without an account, and the run goes on', async () => {
+    const state = world();
+    state.replies.bounce = JSON.stringify({ upheld: ['f1'], dropped: [], ...rated });
+    state.replies.fix = JSON.stringify({ changed: '   ' });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const second = state.prompts.filter((prompt) => prompt.startsWith('Review the change'))[1];
+    expect(second).toBeDefined();
+    expect(second).not.toContain('What the fixer said it changed in earlier rounds');
+  });
+
+  test("what the fixer said it changed is kept on its round, and the next round's prompts show it", async () => {
+    const state = world();
+    state.replies.bounce = JSON.stringify({ upheld: ['f1'], dropped: [], ...rated });
+    state.replies.fix = JSON.stringify({ changed: 'Ignored the second submit.' });
+    await drive(flow(state), state, team);
+    const second = state.prompts.filter((prompt) => prompt.startsWith('Review the change'))[1];
+    expect(second).toContain('- Round 1: Ignored the second submit.');
+  });
+
   test('a verdict that leaves out its risk goes back to the bouncer once, naming it', async () => {
     const state = world();
     const good = state.replies.bounce ?? '';

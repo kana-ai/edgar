@@ -263,4 +263,21 @@ describe('Reviewed', () => {
     });
     expect(parsed.success && parsed.data.rounds[0]).toEqual({ ...round, unreviewed: null });
   });
+
+  test("reads a round with the bouncer's evidence on a finding and what the fixer changed", () => {
+    const plain = { id: 'f1', path: 'src/button.ts', summary: 'Submits twice.' };
+    const round: z.input<typeof RoundFacts> = {
+      round: 1,
+      changedPaths: ['src/button.ts'],
+      diffLines: 2,
+      fingerprint: { kind: 'computed', value: 'tree-1' },
+      upheld: [{ ...plain, evidence: 'Two requests on one click.' }],
+      dropped: [],
+      reReviewed: true,
+      changed: 'Ignored the second submit.',
+    };
+    expect(RoundFacts.parse(round)).toEqual({ ...round, unreviewed: null });
+    const long = RoundFacts.parse({ ...round, changed: 'word '.repeat(500) }).changed ?? '';
+    expect(long).toBe('word '.repeat(400).trim());
+  });
 });
