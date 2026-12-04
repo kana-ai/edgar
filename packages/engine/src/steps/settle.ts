@@ -17,6 +17,8 @@ import { z } from 'zod';
 import { tellCancelled, tellEnded, type Ending } from '../delivery/endings';
 import type { RunPage } from '../delivery/notify';
 import { errors } from '../error';
+import { movesDeadline } from '../machine/decide';
+import { moved } from '../scheduler/wake';
 import type { RunStatus } from '../machine/run';
 import type { StepStatus } from '../machine/step';
 import { commit, failureJson, type Actor, type FailureFacts, type Intent } from '../store/guard';
@@ -309,7 +311,7 @@ type Backoff =
   | { readonly do: 'requeue'; readonly afterSeconds: number; readonly failure: CallFailure };
 
 /**
- * Sends the step and its run back to the queue after a backoff, unless a cancel was asked; a requeue gives back the attempt it did not spend.
+ * Sends the step and its run back to the queue after a backoff, unless a cancel was asked; a requeue gives back the attempt it did not spend, and a rate-limit wait moves the run deadline by the wait.
  * @param open The outcome transaction.
  * @param execution The execution.
  * @param row The step row, running.
@@ -327,7 +329,12 @@ export async function backOff(
     run: {
       from: 'running',
       to: 'pending',
-      set: { ready_at: sql<Date>`now() + make_interval(secs => ${decision.afterSeconds})` },
+      set: {
+        ready_at: sql<Date>`now() + make_interval(secs => ${decision.afterSeconds})`,
+        ...(decision.do === 'requeue' && movesDeadline(decision.failure)
+          ? moved(decision.afterSeconds)
+          : {}),
+      },
     },
     step: {
       id: row.id,

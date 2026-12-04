@@ -37,6 +37,18 @@ export const rearmed = {
   deadline_at: sql<Date>`now() + make_interval(secs => ${deadlineWindow})`,
 };
 
+/**
+ * What a rate-limit wait sets on its run: the deadline moved by the wait, with the window it had kept, so a later answer grants no more than before.
+ * @param seconds The wait.
+ * @returns The columns to set.
+ */
+export function moved(seconds: number) {
+  return {
+    deadline_seconds: deadlineWindow,
+    deadline_at: sql<Date>`deadline_at + make_interval(secs => ${seconds})`,
+  };
+}
+
 /** What a wait that ends sets on its run besides the deadline window: nothing to wait on, and ready at once. */
 export const unwaited = {
   waiting_on: null,

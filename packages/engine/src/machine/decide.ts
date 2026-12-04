@@ -1,5 +1,5 @@
 import type { CallFailure, Result } from '@edgar/core';
-import { backoffSeconds, type RetryPolicy } from '../budget/budget';
+import { backoffSeconds, longestVendorWaitSeconds, type RetryPolicy } from '../budget/budget';
 import type { Delivery } from './step';
 
 /** The abort reason a member's cancel carries; any other reason (shutdown, a lost lease, a timeout) writes no cancel. */
@@ -74,6 +74,7 @@ export function decide<Output>(
   const reached = failure.progress === 'sent_without_answer' || failure.progress === 'bad_answer';
   if (reached && step.delivery === 'lookup') return { do: 'lookup' };
   if (failure.retry !== 'temporary') return { do: 'fail', failure };
+  if (movesDeadline(failure)) return waitOut(step, failure, context);
   if (failure.kind === 'unavailable') {
     const waited = backoffSeconds(step.attempt + step.requeues, step.retry, context.random);
     return requeue(step, failure, waited, context.now);
@@ -83,6 +84,50 @@ export function decide<Output>(
   if (attemptsLeft && (!reached || step.delivery === 'idempotent'))
     return { do: 'retry', afterSeconds };
   return { do: 'fail', failure: { ...failure, retry: attemptsLeft ? 'permanent' : 'exhausted' } };
+}
+
+/** The most rate limits one step waits out, each at most an hour, before it fails as exhausted. */
+export const rateLimitWaits = 6;
+
+/** The wait for a rate limit whose vendor named no reset. */
+const unnamedResetSeconds = 300;
+
+/** The most seconds added to a rate-limit wait at random, so runs limited together do not all wake at the reset. */
+const spreadSeconds = 60;
+
+/**
+ * Tells whether a failure's wait moves the run deadline: a rate limit says when the call may be sent again, so waiting for it is not time the run spent working.
+ * @param failure The failure.
+ * @returns True for a rate limit.
+ */
+export function movesDeadline(failure: CallFailure): boolean {
+  return failure.kind === 'rate_limited';
+}
+
+/**
+ * Waits out a rate limit without spending an attempt: until the vendor's reset, at most an hour, or five minutes when it named none, plus a random spread; the deadline moves by the wait, so only the count of waits ends it.
+ * @param step The step, for the waits it already had.
+ * @param failure The rate limit.
+ * @param context The time and the random source.
+ * @returns A requeue, or a failure marked exhausted once the step waited out as many as it may.
+ */
+function waitOut<Output>(
+  step: StepSnapshot,
+  failure: CallFailure,
+  context: DecideContext,
+): Decision<Output> {
+  if (step.requeues >= rateLimitWaits)
+    return { do: 'fail', failure: { ...failure, retry: 'exhausted' } };
+  const asked =
+    failure.retryAt === undefined
+      ? unnamedResetSeconds
+      : Math.ceil((failure.retryAt.getTime() - context.now.getTime()) / 1000);
+  const wait = Math.min(Math.max(asked, 0), longestVendorWaitSeconds);
+  return {
+    do: 'requeue',
+    afterSeconds: wait + Math.ceil(context.random() * spreadSeconds),
+    failure,
+  };
 }
 
 /**

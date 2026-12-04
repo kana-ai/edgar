@@ -106,6 +106,7 @@ Only remote steps on the host call the forge. An agent never holds the push cred
 - A **remote step** that may have reached the server is resolved before it runs again: an idempotent target dedupes the repeat, and a lookup step asks whether the effect already happened.
 - A step's own temporary failures get three attempts in all, backing off from 1 second up to 30 seconds. Crashes do not spend those attempts.
 - An outage, such as a service that cannot be reached for now, spends no attempt: the run waits and the step is tried again until the run's deadline. Each outage of the same step waits about twice as long as the one before, up to 30 seconds. The run's journal records each wait as `run_requeued`, with the step, the kind of failure and its error code, so a run that keeps waiting shows why.
+- A rate limit spends no attempt either: the run waits until the reset the service named, at most an hour, or 5 minutes when it named none, plus up to a minute at random so runs limited together do not all start again at once. The wait moves the run's deadline by its length, since the run did no work in it, and a later answer grants the same window as before. A step waits out at most 6 rate limits, then fails as exhausted. Each wait is recorded as `run_requeued` too.
 
 ## Writes to the outside world
 
