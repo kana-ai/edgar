@@ -220,7 +220,7 @@ export interface Pushed {
 }
 
 /**
- * Lists the files to commit: the paths changed now, only those recorded before the checks ran, and the held paths the checkout holds as its commit has them again; none of them protected unless a person cleared it, the changed ones scanned for credentials first, all read from the slot.
+ * Lists the files to commit: the paths changed now, only those recorded before the checks ran, and the held paths the checkout holds as its commit has them again; none of them protected unless a person cleared it, all scanned for credentials first and read from the slot.
  * @param ports The ports.
  * @param slot The checkout.
  * @param guarded The project's protected globs, the protected paths a person cleared, and the paths the branch held.
@@ -253,7 +253,7 @@ async function filesOf(
   );
   if (touched.length > 0)
     return err(stop(problem(errors, 'error_protected_path', { paths: touched.join(', ') })));
-  const scanned = await ports.scan(slot, paths.value, signal);
+  const scanned = await ports.scan(slot, sent, signal);
   if (!scanned.ok) return err(stop(problem(errors, 'error_scan_refused', scanned.error)));
   const files: CommitFile[] = [];
   for (const path of sent) {
@@ -313,7 +313,7 @@ export async function pushed(
  * @param signal Stops the read.
  * @returns The paths, or the failure.
  */
-export async function heldNow(
+async function heldNow(
   ports: CardPorts,
   slot: SlotFacts,
   signal: AbortSignal,

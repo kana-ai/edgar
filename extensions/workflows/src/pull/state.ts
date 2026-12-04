@@ -9,13 +9,14 @@ import {
   upheldLimit,
 } from '../shared/state';
 
-/** The pull request pr.review works on: its number, link, branch, the newest head the run checked out, which a fix is pushed onto, and the sha256 of each protected path it changes as the checkout held it, null for a deleted one. */
+/** The pull request pr.review works on: its number, link, branch, the newest head the run checked out, which a fix is pushed onto, the sha256 of each protected path it changes as the checkout held it, null for a deleted one, and every path that head changes against the base the checkout merged, which the first push sends too, none for a state stored before it was kept. */
 export const ReviewedPull = z.strictObject({
   number: z.int().min(1),
   url: z.string(),
   branch: z.string().min(1),
   head: commitId,
   written: z.record(z.string(), z.string().nullable()),
+  changed: z.array(z.string().min(1)).default([]),
 });
 
 /** After the checkout of the pull request's head with its base merged in: card.to-pr's state before its checks, with the pull request. */

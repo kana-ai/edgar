@@ -446,6 +446,7 @@ async function opened(
     branch: pull.head,
     head: pull.headSha,
     written: written.value,
+    changed: [...tree.value.changed],
   };
   return ok(openedState(input, project, slot, tree.value.changed, reviewed, read.context));
 }
@@ -723,7 +724,7 @@ export async function applied(
 }
 
 /**
- * Names where the fixes go: the pull request's own branch, never the default branch, onto the newest commit Edgar pushed to it, else the newest head the run checked out, as a merge commit with the base when that commit does not hold it yet; the protected paths the pull request itself changes go through only while the fixer left them as the checkout held them, since a person wrote them.
+ * Names where the fixes go: the pull request's own branch, never the default branch, onto the newest commit Edgar pushed to it, else the newest head the run checked out, as a merge commit with the base when that commit does not hold it yet, with the paths that commit changes against the base, so a file the fixer put back or removed goes too; the protected paths the pull request itself changes go through only while the fixer left them as the checkout held them, since a person wrote them.
  * @param ports The ports.
  * @param state The posted state.
  * @param signal Stops the reads.
@@ -756,8 +757,8 @@ async function pushTarget(
     (path) => now.value[path] === pull.written[path],
   );
   const merge = holds.value ? {} : { merge: state.slot.base };
-  const held = state.review.held === undefined ? {} : { held: state.review.held };
-  return ok({ ...state, branch: pull.branch, onto, cleared, ...merge, ...held });
+  const held = state.review.held ?? pull.changed;
+  return ok({ ...state, branch: pull.branch, onto, cleared, ...merge, held });
 }
 
 /**

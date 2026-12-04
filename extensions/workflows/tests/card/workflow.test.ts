@@ -20,7 +20,7 @@ import {
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import { approvalQuestion, recommended } from '../../src/shared/messages';
-import { Drafted, Seen, Triaged } from '../../src/shared/state';
+import { Committed, Drafted, Seen, Triaged } from '../../src/shared/state';
 import {
   cardAgents,
   deployWaitSeconds,
@@ -1383,6 +1383,10 @@ describe('push', () => {
       const key = (await import('@edgar/core')).callKey.parse('d'.repeat(64));
       const found = await step.lookup({ runId: run, step: name }, key, signal);
       expect(found.ok && found.value !== 'absent').toBe(true);
+      if (name === 'commit')
+        expect(Committed.parse(found.ok ? found.value : undefined).held).toEqual([
+          ...state.tree.changed,
+        ]);
     }
     state.heads.set(`edgar/${run}`, base);
     state.open = undefined;
@@ -2577,6 +2581,16 @@ describe('CI', () => {
       ['src/button.ts', 'tests/button.test.ts'],
     ]);
     expect(state.stored.get('ready')).toMatchObject({ held: ['src/button.ts'] });
+    const step = flow(state).steps.find((entry) => entry.name === 'ci-push');
+    if (step?.kind !== 'remote' || step.delivery !== 'lookup')
+      throw new Error('ci-push has no lookup');
+    state.heads.set(`edgar/${run}`, 'c'.repeat(40));
+    const found = await step.lookup(
+      { runId: run, step: 'ci-push' },
+      callKey.parse('d'.repeat(64)),
+      new AbortController().signal,
+    );
+    expect(Drafted.parse(found.ok ? found.value : undefined).held).toEqual(['src/button.ts']);
   });
 
   test('a CI failure after max_repairs fixes stops with the pull request kept as a draft, says why on the card, and asks nobody', async () => {
