@@ -6,6 +6,7 @@ import {
   Secret,
   secret,
   type Fetcher,
+  type Logger,
   type Problem,
   type ProviderError,
   type Result,
@@ -14,6 +15,7 @@ import { createPrivateKey, sign } from 'node:crypto';
 import { z } from 'zod';
 import { errors } from '../error';
 import { appOperation, appTokenOperation, badAnswer, notSent, type Call } from './mapping';
+import { quotaMeter, type QuotaMeter, type QuotaWindows } from './quota';
 import { rest, type GithubCredential } from './rest';
 
 /** The App sign-in variables; with GITHUB_TOKEN they are the two ways a mount signs in, and exactly one is set. */
@@ -328,18 +330,39 @@ function credentialFrom(
 /** One credential per parsed variables object, so every call of a capability shares one installation token. */
 const credentials = new WeakMap<GithubVariables, GithubCredential>();
 
+/** Each mount's rate-limit windows, shared by its feeder, tracker and forge, whose variables are parsed apart. */
+const windows = new Map<string, QuotaWindows>();
+
 /**
- * Finds the credential of a capability's context, building it on first use.
- * @param context The capability's variables and fetcher.
+ * Builds a quota meter over the mount's shared windows, logging to the capability's own log.
+ * @param log Where its lines go.
+ * @param mount The mount.
+ * @returns The meter.
+ */
+function meterOf(log: Logger, mount: string): QuotaMeter {
+  const known = windows.get(mount) ?? new Map();
+  windows.set(mount, known);
+  return quotaMeter(log, mount, known);
+}
+
+/**
+ * Finds the credential of a capability's context, building it on first use, with its mount's quota meter when the context has a log.
+ * @param context The capability's variables, fetcher, mount and log.
  * @returns The credential.
  */
 export function credentialOf(context: {
   readonly environment: GithubVariables;
   readonly fetch: Fetcher;
+  readonly mountId?: string;
+  readonly log?: Logger;
 }): GithubCredential {
   const known = credentials.get(context.environment);
   if (known !== undefined) return known;
-  const made = credentialFrom(context.environment, context.fetch, Date.now);
+  const built = credentialFrom(context.environment, context.fetch, Date.now);
+  const made =
+    context.log === undefined
+      ? built
+      : { ...built, meter: meterOf(context.log, context.mountId ?? 'github') };
   credentials.set(context.environment, made);
   return made;
 }
