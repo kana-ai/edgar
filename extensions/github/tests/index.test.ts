@@ -18,6 +18,34 @@ describe('github', () => {
     expect(built?.ok === true && built.value.machine).toBe(machine);
   });
 
+  test("counts every call against its installation's quota and logs what used it when the quota runs low", async () => {
+    const warned: string[] = [];
+    const forge = github({ repos: ['acme/api'] }).forge?.({
+      ...context,
+      fetch: async () =>
+        Response.json(
+          { object: { sha: 'a'.repeat(40) } },
+          {
+            headers: {
+              'x-ratelimit-limit': '5000',
+              'x-ratelimit-remaining': '40',
+              'x-ratelimit-reset': '1796418000',
+            },
+          },
+        ),
+      log: {
+        info: () => undefined,
+        warn: (message, fields) => {
+          warned.push(`${message}: ${String(fields?.calls)}`);
+        },
+        error: () => undefined,
+      },
+    });
+    if (forge?.ok !== true) throw new Error('no forge');
+    await forge.value.head('acme/api', 'main', new AbortController().signal);
+    expect(warned).toEqual(['github quota low: refs.get x1']);
+  });
+
   test('takes up to 25 repositories on one mount, and refuses more', () => {
     const repos = (count: number) =>
       Array.from({ length: count }, (_, index) => `acme/repo-${index}`);
