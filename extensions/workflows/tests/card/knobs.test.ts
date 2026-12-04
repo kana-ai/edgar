@@ -98,16 +98,22 @@ describe('knobsOf', () => {
   test("keeps the workflow's own knobs when no file sets any", () => {
     expect(knobsOf('web', {}, {})).toEqual({
       ok: true,
-      value: { growthRatio: 1.5, extraFiles: 2 },
+      value: { growthRatio: 1.5, extraFiles: 2, bounceWithoutFindings: true },
     });
   });
 
   test("lets a project file's knob win over edgar.toml's, knob by knob", () => {
-    const workspace = { 'card.to-pr': { review_growth_ratio: 2, review_extra_files: 4 } };
+    const workspace = {
+      'card.to-pr': {
+        review_growth_ratio: 2,
+        review_extra_files: 4,
+        bounce_without_findings: false,
+      },
+    };
     const own = { 'card.to-pr': { review_extra_files: 1 } };
     expect(knobsOf('web', workspace, own)).toEqual({
       ok: true,
-      value: { growthRatio: 2, extraFiles: 1 },
+      value: { growthRatio: 2, extraFiles: 1, bounceWithoutFindings: false },
     });
   });
 
@@ -122,10 +128,16 @@ describe('knobsOf', () => {
 describe('knobs in a run', () => {
   test('a growth knob the run kept sends the plan back sooner, and a file changed during the run does not move it', async () => {
     const state = growing();
-    state.project = { ...state.project, knobs: { growthRatio: 1.2, extraFiles: 2 } };
+    state.project = {
+      ...state.project,
+      knobs: { growthRatio: 1.2, extraFiles: 2, bounceWithoutFindings: true },
+    };
     state.effects.triage = [
       (next) => {
-        next.project = { ...next.project, knobs: { growthRatio: 1.5, extraFiles: 2 } };
+        next.project = {
+          ...next.project,
+          knobs: { growthRatio: 1.5, extraFiles: 2, bounceWithoutFindings: true },
+        };
       },
     ];
     const driven = await drive(flow(state), state, team);
