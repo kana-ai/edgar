@@ -13,6 +13,7 @@ import {
   type Workflow,
 } from '../../src/steps/define';
 import { claimRuns } from '../../src/store/claim';
+import { pauseWork, resumeWork } from '../../src/store/pause';
 import { sendSignal } from '../../src/store/signals';
 import {
   endedNotice,
@@ -209,6 +210,60 @@ describe('adoptRuns', () => {
       wait_signal: null,
     });
     expect(step).toEqual({ status: 'succeeded', output: null });
+  });
+
+  test('leaves a person wait the new definition closes on adoption as it is while new work is paused, and closes it on the first pass after the pause ends', async () => {
+    const asked = defineWaitStep({
+      name: 'merge',
+      stage: 0,
+      kind: 'wait',
+      on: 'person',
+      input: z.unknown(),
+      output: z.unknown(),
+      timeoutSeconds: null,
+      closesOnAdoption: true,
+    });
+    const current = flow([prepare, asked, pace]);
+    const run = await waitingRun(current);
+    await database()
+      .updateTable('runs')
+      .set({ waiting_on: 'person', wake_at: null })
+      .where('id', '=', run)
+      .execute();
+    const [before] = await states([run]);
+    const paused = await transaction(database(), (open) => pauseWork(open, null, 'test'));
+    expect(paused.ok).toBe(true);
+    const held = await adoptRuns(database(), { release, workflows: [current] });
+    const [during] = await states([run]);
+    const resumed = await transaction(database(), (open) => resumeWork(open, null));
+    expect(resumed.ok).toBe(true);
+    const lifted = await adoptRuns(database(), { release, workflows: [current] });
+    const after = await database()
+      .selectFrom('runs')
+      .select(['status', 'workflow_fingerprint'])
+      .where('id', '=', run)
+      .executeTakeFirstOrThrow();
+    expect(held).toEqual({ ok: true, value: { adopted: 0, failed: 0 } });
+    expect(during).toEqual(before);
+    expect(lifted).toEqual({ ok: true, value: { adopted: 1, failed: 0 } });
+    expect(after).toEqual({ status: 'pending', workflow_fingerprint: current.fingerprint });
+  });
+
+  test('adopts a run waiting on a signal while new work is paused, since adopting it starts nothing', async () => {
+    const current = flow([prepare, merge, pace]);
+    const run = await waitingRun(current);
+    const paused = await transaction(database(), (open) => pauseWork(open, null, 'test'));
+    expect(paused.ok).toBe(true);
+    const tally = await adoptRuns(database(), { release, workflows: [current] });
+    const resumed = await transaction(database(), (open) => resumeWork(open, null));
+    expect(resumed.ok).toBe(true);
+    const after = await database()
+      .selectFrom('runs')
+      .select(['status', 'workflow_fingerprint'])
+      .where('id', '=', run)
+      .executeTakeFirstOrThrow();
+    expect(tally).toEqual({ ok: true, value: { adopted: 1, failed: 0 } });
+    expect(after).toEqual({ status: 'waiting', workflow_fingerprint: current.fingerprint });
   });
 
   test('leaves a wait the new definition closes on adoption to take an answer a person already gave: the run is queued again with the step still waiting and the answer kept', async () => {
