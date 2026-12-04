@@ -89,7 +89,7 @@ async function endTaken(
       if (waiting === undefined) continue;
       const key = await stopKey(open, each.run, 'ended');
       await followThread(open, each.run, key, { kind: 'taken', by: each.by });
-      const cancelled = await cancelRun(open, each.run, by, release, takenReason);
+      const cancelled = await cancelRun(open, each.run, by, release, { reason: takenReason });
       if (!cancelled.ok) throw new Error(`run ${each.run} of a taken card could not be cancelled`);
     }
     return ok(undefined);

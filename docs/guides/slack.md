@@ -20,8 +20,8 @@ It listens with Socket Mode, so EDGAR needs no public URL. The channel runs only
 
 ### What a run's thread hears
 
-- When EDGAR ends a run because it failed, ran out of time, waited too long or was parked, it says so once, and once more after each time a person sends the run back. It writes in that run's latest thread when the run posted before. Else it posts one new message in the `questions` channel, with the card's key and title and one sentence asking a person what to do, such as "My run ran out of time; should someone retry it with a fresh deadline?". The card comment names the step it stopped at and why, and links its run's page, such as "Open run ENG-412 · Triage". Slack names neither.
-- When a run is cancelled, from its page, by its card being closed, or by EDGAR itself, its latest thread says "No longer needed. Now cancelled." once. A run that never posted is told nothing in Slack.
+- When EDGAR ends a run because it failed, ran out of time, waited too long or was parked, it says so once, and once more after each time a person sends the run back, in that run's latest thread when the run posted before. A run that never posted is not announced in any channel: its card comment names the step it stopped at and why, and links its run's page, such as "Open run ENG-412 · Triage". Slack names neither.
+- When a run is cancelled, from its page, by its card being closed, or by EDGAR itself, its latest thread says "No longer needed. Now cancelled." once. A run that never posted is told nothing in Slack, and a quiet stop is told nowhere.
 - When a member answers a question, from Slack, the web app or a comment on the card, the run's latest thread says "Answered by <name>: <the answer>. Picking it back up." once, when the run takes the answer. An answer given in Slack that EDGAR cannot take gets a reply in its thread saying why, such as a Slack address that is no member's, and that the question is still open. It names the person, never their address. An answer from someone who is not a member names nobody.
 - When the run then asks another question, it goes into the same thread as one message, "Requires a human again (@person): <question>", with that question's buttons. It tags whoever answered there last, or names them when Slack does not know their address. The card is not posted again. A run whose thread no member answered yet posts its next question on its own, as a first question is.
 - A button of an earlier message answers the question the run waits on now when the run asks the same question again, such as one more fix round, and that question still offers the option. Else EDGAR refuses the press and says in the thread "This question is closed: the run already moved on." When the run waits on a different question, it adds "Answer the latest message in this thread." A press on an option the newest question no longer offers changes nothing, and the thread says "This answer is no longer offered. Answer the latest message in this thread." The web app and email answers work the same way.
@@ -59,7 +59,7 @@ Mention EDGAR in a channel it is in, or send it a direct message, with a questio
 
 A person who links their Slack account in Settings › Notifications, or with `edgar account notifications chat link`, gets their own notices as direct messages from the EDGAR app. That includes notices about EDGAR's own health, such as a daily summary, which are never posted in a channel. EDGAR finds their account with `users.lookupByEmail` on the address they signed in with. It sends them one direct message to confirm the link, and keeps only the account's user id and handle, once Slack took that message.
 
-A question, a card only a person can resolve, and how a run ended go to the person who started the run, as a direct message instead of a post in the `questions` channel. Its buttons and updates are in that message's thread, and a reply typed in the thread is heard as the answer. The `questions` channel gets them instead when:
+A question and a card only a person can resolve go to the person who started the run, as a direct message instead of a post in the `questions` channel. How a run ended goes to that person too, and never falls back to a channel. Its buttons and updates are in that message's thread, and a reply typed in the thread is heard as the answer. The `questions` channel gets a question or a card only a person can resolve instead when:
 
 - nobody asked for the run, such as a card a scanner filed;
 - the person linked no Slack account, left, or turned that notice off in Settings › Notifications;
@@ -114,7 +114,7 @@ Every mount with a notifier posts every notice. Only the first one, in mount ord
 | `reminderHours` | integer         | `8`     | 1 to 168               | Hours an open question waits before a reminder.           |
 
 - A channel id starts with `C` or `G`. A notice for a channel you left unset fails with `error_slack_channel_unset`.
-- The `questions` channel gets questions, approvals, cards only a person can resolve, and the messages about runs that ended without a thread. Those of a run someone asked for go to that person instead, as in [Direct messages for one person](#direct-messages-for-one-person).
+- The `questions` channel gets questions, approvals and cards only a person can resolve. Those of a run someone asked for go to that person instead, as in [Direct messages for one person](#direct-messages-for-one-person).
 - Everyone whose email domain is not in `domains` is outside the team. With none, everyone is outside.
 
 ## Environment variables

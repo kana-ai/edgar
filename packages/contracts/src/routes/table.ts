@@ -361,7 +361,10 @@ export const routes = {
     input: CancelInput,
     output: RunChange,
     refusals: actRefusals,
-    mcp: { name: 'runs_cancel', description: 'Stop a run, with an optional reason.' },
+    mcp: {
+      name: 'runs_cancel',
+      description: 'Stop a run, with an optional reason, quietly when no one should be told.',
+    },
     cli: { command: ['runs', 'stop'] },
   },
   runsDelete: {

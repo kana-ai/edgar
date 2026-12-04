@@ -133,7 +133,7 @@ function actorOf(scope: Scope): { readonly kind: 'member'; readonly id: string }
 }
 
 /**
- * Builds the cancel handler: the engine cancels a run that is not running at once and asks a running one to stop; a finished run stays as it is.
+ * Builds the cancel handler: the engine cancels a run that is not running at once and asks a running one to stop, telling no one when asked to be quiet; a finished run stays as it is.
  * @param dependencies The database and release.
  * @returns The handler.
  */
@@ -146,7 +146,10 @@ export function createRunsCancel(dependencies: ActionDependencies): Handler<'run
         id,
         { kind: 'member', id: context.scope.key },
         dependencies.release,
-        input.reason,
+        {
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+          ...(input.quiet === undefined ? {} : { quiet: input.quiet }),
+        },
       );
       return cancelled.ok ? ok(id) : cancelled;
     });

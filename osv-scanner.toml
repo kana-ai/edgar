@@ -4,6 +4,11 @@ effectiveUntil = 2026-12-15
 reason = "cross-spawn is reached only through a dependency of a dependency, and the flaw needs Windows batch files; Edgar runs on Linux only. The fixed 7.1.0 is newer than the seven days bunfig.toml waits before installing a release; take it once it is old enough."
 
 [[IgnoredVulns]]
+id = "GHSA-m6qr-m48x-3xhh"
+effectiveUntil = 2026-12-15
+reason = "Same as GHSA-ghv9-86vm-4v8m: cross-spawn is reached only through a dependency of a dependency, and the argument injection needs Windows; Edgar runs on Linux only. The fixed 7.1.0 is newer than the seven days bunfig.toml waits before installing a release; take it once it is old enough."
+
+[[IgnoredVulns]]
 id = "GHSA-qxr8-q827-836c"
 effectiveUntil = 2027-02-28
 reason = "glob 13 reaches the repository only through the Storybook docs plugin of packages/ui, a development tool that never ships, with ignore patterns written in the repository. The fix is glob 14, outside the range that plugin accepts."
