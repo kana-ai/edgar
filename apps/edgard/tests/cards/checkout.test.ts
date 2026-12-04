@@ -6,9 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import {
+  historyOf,
   mergeOf,
   readOf,
   recordChanges,
+  saveOf,
   scanOf,
   slotOf,
   treeOf,
@@ -422,5 +424,134 @@ describe('the scan port', () => {
       signal,
     );
     expect(scanned).toEqual({ ok: false, error: { reason: 'unreadable' } });
+  });
+});
+
+/**
+ * Builds a git port that answers each git command, named by its first word after the options, from a table, and logs every call.
+ * @param answers The output of each command, as a function of its arguments; a command not listed prints nothing.
+ * @returns The port and its calls.
+ */
+function historyGit(
+  answers: Readonly<Record<string, (args: readonly string[]) => Result<string, Problem>>>,
+): { readonly git: GitPort; readonly calls: string[][] } {
+  const calls: string[][] = [];
+  const git: GitPort = {
+    run: async (args) => {
+      calls.push([...args]);
+      const named = args.find((arg) => arg in answers);
+      return named === undefined ? ok('') : (answers[named]?.(args) ?? ok(''));
+    },
+    exists: async () => false,
+    remove: async () => undefined,
+    folder: async () => ok(undefined),
+    lock: (_path, work) => work(),
+  };
+  return { git, calls };
+}
+
+const head = 'c'.repeat(40);
+const saved = 'd'.repeat(40);
+
+describe('the save port', () => {
+  test('commits the whole tree on HEAD as Edgar, with no hooks or signing, and keeps it on the saved ref', async () => {
+    let made = false;
+    const { git, calls } = historyGit({
+      'rev-parse': () => ok(`${made ? saved : head}\n`),
+      'rev-list': () => ok(''),
+      diff: () => ok('src/a.ts\0'),
+      commit: () => {
+        made = true;
+        return ok('');
+      },
+    });
+    const port = saveOf(contextWith({ git }));
+    expect(await port(slot, { message: 'Fix it', after: base }, signal)).toEqual({
+      ok: true,
+      value: saved,
+    });
+    const commit = calls.find((args) => args.includes('commit'));
+    expect(commit).toContain('user.name=Edgar');
+    expect(commit).toContain('core.hooksPath=/dev/null');
+    expect(commit).toContain('--no-verify');
+    expect(commit?.slice(-2)).toEqual(['-m', 'Fix it']);
+    expect(calls.at(-1)?.slice(2)).toEqual(['update-ref', 'refs/edgar/saved', saved]);
+  });
+
+  test('makes no commit when nothing changed since, and gives HEAD back', async () => {
+    const { git, calls } = historyGit({ 'rev-parse': () => ok(`${head}\n`) });
+    const port = saveOf(contextWith({ git }));
+    expect(await port(slot, { message: 'Fix it', after: base }, signal)).toEqual({
+      ok: true,
+      value: head,
+    });
+    expect(calls.some((args) => args.includes('commit'))).toBe(false);
+  });
+
+  test('refuses a HEAD that no longer descends from the commit the last round saved, committing nothing', async () => {
+    const { git, calls } = historyGit({
+      'rev-parse': () => ok(`${head}\n`),
+      'rev-list': () => ok(`${saved}\n`),
+    });
+    const port = saveOf(contextWith({ git }));
+    expect(await port(slot, { message: 'Fix it', after: saved }, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_history_rewritten', retry: 'permanent' },
+    });
+    expect(calls.some((args) => args.includes('add') || args.includes('commit'))).toBe(false);
+  });
+});
+
+/** The blob git stores for a file holding "hello" and a newline. */
+const helloBlob = 'ce013625030ba8dba906f756967f9e9ca394464a';
+
+describe('the history port', () => {
+  /**
+   * Builds the git of a checkout at the saved commit, holding one commit that changes a file and deletes another.
+   * @param shown What git prints for the file's blob.
+   * @returns The port.
+   */
+  function oneCommit(shown: string): GitPort {
+    return historyGit({
+      'rev-parse': () => ok(`${saved}\n`),
+      'rev-list': () => ok(`${saved}\n`),
+      log: () => ok('Fix it\n\n- Ignore the second submit\n\n'),
+      'diff-tree': () => ok('src/a.ts\0old.txt\0'),
+      'ls-tree': (args) =>
+        ok(args.at(-1) === 'src/a.ts' ? `100644 blob ${helloBlob}\tsrc/a.ts\0` : ''),
+      'cat-file': () => ok(shown),
+    }).git;
+  }
+
+  test('reads each saved commit with its message and its files exactly as git holds them', async () => {
+    const port = historyOf(contextWith({ git: oneCommit('hello\n') }));
+    expect(await port(slot, saved, signal)).toEqual({
+      ok: true,
+      value: [
+        {
+          message: 'Fix it\n\n- Ignore the second submit',
+          files: [
+            { path: 'src/a.ts', contents: new TextEncoder().encode('hello\n') },
+            { path: 'old.txt', contents: null },
+          ],
+        },
+      ],
+    });
+  });
+
+  test('reads none when a file is not the bytes git holds, so the change goes as one commit', async () => {
+    const port = historyOf(contextWith({ git: oneCommit('hell\uFFFD\n') }));
+    expect(await port(slot, saved, signal)).toEqual({ ok: true, value: [] });
+  });
+
+  test('reads none when the tree holds changes beyond the saved commit', async () => {
+    const { git } = historyGit({
+      'rev-parse': () => ok(`${saved}\n`),
+      status: () => ok(' M src/a.ts\n'),
+    });
+    expect(await historyOf(contextWith({ git }))(slot, saved, signal)).toEqual({
+      ok: true,
+      value: [],
+    });
   });
 });

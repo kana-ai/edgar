@@ -178,8 +178,12 @@ export const Seen = z.strictObject({
   reask,
 });
 
-/** A run's checkout: its folder and the commit it was made at. */
-export const slotFacts = z.strictObject({ path: z.string().min(1), base: commitId });
+/** A run's checkout: its folder, the commit it was made at, and the local commit the last review round saved the change in, which the push lays on the branch with the commits before it; a checkout no round saved yet, or one stored before rounds were saved, has none. */
+export const slotFacts = z.strictObject({
+  path: z.string().min(1),
+  base: commitId,
+  saved: commitId.exactOptional(),
+});
 
 /**
  * Which person wait each question so far was for, oldest first, so a repeat of a wait's question goes under the first one's notice.
@@ -304,7 +308,10 @@ export const BouncerRisk = z.strictObject({
 /** The most characters of the fixer's own account of a round's changes that the round keeps. */
 export const roundChangedLimit = 2000;
 
-/** The recorded facts of one review round: the whole diff against the base after it, the tree's fingerprint, the findings upheld and dropped, why the reviewer could not read the change, if it could not, the bouncer's risk and what the fixer said it changed for the round, which a round stored before them lacks. */
+/** One line of a review fix's commit message: the finding fixed, by its id, and what the fix does, in one line. */
+export const FixLine = z.strictObject({ id: z.string().min(1).max(100), message: prose(72) });
+
+/** The recorded facts of one review round: the whole diff against the base after it, the tree's fingerprint, the findings upheld and dropped, why the reviewer could not read the change, if it could not, the bouncer's risk, what the fixer said it changed for the round and the line it gave each finding it fixed, which a round stored before them lacks. */
 export const RoundFacts = z.strictObject({
   round: z.int().min(1),
   changedPaths: z.array(z.string()),
@@ -319,6 +326,7 @@ export const RoundFacts = z.strictObject({
   unreviewed: z.string().nullable().default(null),
   risk: BouncerRisk.exactOptional(),
   changed: prose(roundChangedLimit).exactOptional(),
+  fixes: z.array(FixLine).exactOptional(),
 });
 
 /** A refusal the implementer can act on: the problem's code, its sentence, and for work left undone how many parts were listed, which refusals stored before it was kept lack. */

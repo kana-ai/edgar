@@ -60,6 +60,15 @@ export const run = runId.parse('01900000-0000-7000-8000-000000000001');
 export const base = 'a'.repeat(40);
 export const made = 'b'.repeat(40);
 
+/**
+ * The local commit the fake slot makes at a save.
+ * @param count How many saves the run made, this one included.
+ * @returns The commit's id.
+ */
+export function savedHead(count: number): string {
+  return count.toString(16).padStart(40, 'e');
+}
+
 /** The pull request the fake forge opens. */
 const pullUrl = 'https://example.com/octo/example/pull/7';
 
@@ -108,6 +117,11 @@ export interface World {
   tree: TreeFacts;
   readonly trees: Map<string, TreeFacts>;
   scan: Result<undefined, { readonly reason: string }>;
+  readonly scanned: { readonly base: string; readonly paths: readonly string[] }[];
+  secretPaths: readonly string[];
+  readonly saves: { readonly message: string; readonly after: string }[];
+  save: Result<string, Problem & CallFailure> | undefined;
+  history: readonly Pick<CommitRequest, 'message' | 'files'>[];
   checks: CheckRun[][];
   commit: Result<{ readonly sha: string }, ProviderError>;
   heads: Map<string, string>;
@@ -257,6 +271,11 @@ export function world(): World {
     },
     trees: new Map(),
     scan: ok(undefined),
+    scanned: [],
+    secretPaths: [],
+    saves: [],
+    save: undefined,
+    history: [],
     checks: [
       [{ id: '1', name: 'build', verdict: 'pending' }],
       [{ id: '1', name: 'build', verdict: 'passed' }],
@@ -552,9 +571,19 @@ export function ports(state: World): CardPorts {
     tree: async (slot) => ok(state.trees.get(slot.base) ?? state.tree),
     read: async (_slot, path) =>
       ok(new TextEncoder().encode(state.contents.get(path) ?? `contents of ${path}`)),
-    scan: async () => {
+    save: async (_slot, commit) => {
+      state.saves.push(commit);
+      return state.save ?? ok(savedHead(state.saves.length));
+    },
+    history: async (_slot, head) => {
+      state.log.push(`history:${head}`);
+      return ok(state.history);
+    },
+    scan: async (slot, paths) => {
       state.log.push('scan');
-      return state.scan;
+      state.scanned.push({ base: slot.base, paths });
+      const secret = paths.some((path) => state.secretPaths.includes(path));
+      return secret ? err({ reason: 'secrets' }) : state.scan;
     },
     evidence: state.evidence,
     sandbox: () => ({

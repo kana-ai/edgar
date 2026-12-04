@@ -24,6 +24,8 @@ import {
   type Proved,
   Refused,
   roundChangedLimit,
+  FixLine,
+  upheldLimit,
 } from '../shared/state';
 import { replanOf } from './implement';
 import { planPathLimit, repositoryPath } from './plan';
@@ -31,9 +33,9 @@ import { halted, moved } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
 import { heard } from './questions';
 
-/** What the fixer answers: what it changed, or why it will not fix a finding. */
+/** What the fixer answers: what it changed, with a line for the commit for each finding it fixed, which an answer from before those lines leaves out, or why it will not fix a finding. */
 export const FixAnswer = z.union([
-  z.strictObject({ changed: z.string() }),
+  z.strictObject({ changed: z.string(), fixes: z.array(FixLine).max(upheldLimit).default([]) }),
   z.strictObject({ refusal: prose(1000) }),
 ]);
 
@@ -314,23 +316,24 @@ export async function fixed(
       await stuck(ports, context, state, `My fixer could not fix every finding: ${said.refusal}`),
     );
   const { verify: _verify, rounds, ...proved } = state;
-  return ok(new Jump('verify', { ...proved, rounds: withChanged(rounds, said.changed) }));
+  return ok(new Jump('verify', { ...proved, rounds: withChanged(rounds, said) }));
 }
 
 /**
- * Keeps what the fixer said it changed on the round it fixed, cut at a word, so later rounds see what changed before them; an empty account keeps nothing.
+ * Keeps what the fixer said it changed on the round it fixed, cut at a word, so later rounds see what changed before them, and the line it gave each finding, for the commit the next round saves; an empty account or no lines keep nothing.
  * @param rounds The rounds so far, the last one being the one fixed.
- * @param changed What the fixer said it changed.
- * @returns The rounds, the last one with the account.
+ * @param said What the fixer said it changed, and its line for each finding it fixed.
+ * @returns The rounds, the last one with the account and the lines.
  */
 function withChanged(
   rounds: z.infer<typeof Reviewed>['rounds'],
-  changed: string,
+  said: { readonly changed: string; readonly fixes: readonly z.infer<typeof FixLine>[] },
 ): z.infer<typeof Reviewed>['rounds'] {
-  const said = cutAtWord(changed.trim(), roundChangedLimit);
+  const changed = cutAtWord(said.changed.trim(), roundChangedLimit);
   const last = rounds.at(-1);
-  if (said === '' || last === undefined) return rounds;
-  return [...rounds.slice(0, -1), { ...last, changed: said }];
+  if (last === undefined) return rounds;
+  const fixes = said.fixes.length === 0 ? {} : { fixes: [...said.fixes] };
+  return [...rounds.slice(0, -1), { ...last, ...(changed === '' ? {} : { changed }), ...fixes }];
 }
 
 /**

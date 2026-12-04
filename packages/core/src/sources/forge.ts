@@ -12,7 +12,7 @@ export interface CommitFile {
   readonly contents: Uint8Array | null;
 }
 
-/** A commit Edgar asks the forge to make on a branch, refused when the branch moved since `expectedHead`; with `signOff`, the forge ends the message with a Signed-off-by trailer of the account it commits as; with `merge`, it is a merge commit whose parents are `expectedHead` and `merge`, and whose files are the change against `merge`. */
+/** A commit Edgar asks the forge to make on a branch, refused when the branch moved since `expectedHead`; with `signOff`, the forge ends each message with a Signed-off-by trailer of the account it commits as; with `merge`, it is a merge commit whose parents are `expectedHead` and `merge`, and whose files are the change against `merge`; with `history`, never with `merge`, those commits are laid on `expectedHead` first, oldest first, each on the one before, this one goes on top, and the branch moves once, to this one. */
 export interface CommitRequest {
   readonly repository: RepositoryName;
   readonly branch: string;
@@ -21,6 +21,7 @@ export interface CommitRequest {
   readonly files: readonly CommitFile[];
   readonly signOff?: boolean;
   readonly merge?: string;
+  readonly history?: readonly Pick<CommitRequest, 'message' | 'files'>[];
 }
 
 /** A pull request as the forge reports it; `headRepository` is the "owner/name" of the repository its head branch is in, `author` the stable id of the account that opened it and `base` the branch it goes into, each absent when the forge does not say; `mergeCommit` is the commit a merge put on the base branch, set only once the forge says it was merged; `mergeable` is whether it merges into its base, unknown while the forge works it out, and absent from a forge that does not say; `private` is whether the repository it goes into is private, absent from a forge that does not say. */

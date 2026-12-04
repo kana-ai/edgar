@@ -43,19 +43,21 @@ function post(
 }
 
 /**
- * Uploads each new file as a blob, one after another, and lists the tree entries.
+ * Uploads each new file of one commit as a blob, one after another, and lists the tree entries.
  * @param context The token and the fetcher.
- * @param request The commit.
+ * @param request The commit request, for its repository.
+ * @param files The commit's files.
  * @param signal Cancels the calls.
  * @returns The entries, or the first failure.
  */
 async function entriesOf(
   context: GithubForgeContext,
   request: CommitRequest,
+  files: CommitRequest['files'],
   signal: AbortSignal,
 ): Promise<Result<readonly TreeEntry[], ProviderError>> {
   const entries: TreeEntry[] = [];
-  for (const file of request.files) {
+  for (const file of files) {
     const entry = { path: file.path, mode: '100644', type: 'blob' } as const;
     if (file.contents === null) {
       entries.push({ ...entry, sha: null });
@@ -162,7 +164,33 @@ export async function commitOf(
 }
 
 /**
- * Commits through the Git Data API: blobs, a tree on the expected head's tree, a commit whose one parent is the expected head, then the branch moved to it only from the expected head, in one compare-and-swap, so a branch that moved meanwhile refuses it as a conflict. A merge commit's tree is built on the merged commit's tree instead, and its parents are the expected head and the merged commit. Every id GitHub returns must be 40 hex digits. shortcut: every file is written with mode 100644, so an executable file rewritten this way loses its executable bit; read the base tree's modes if that ever matters.
+ * Lays one commit through the Git Data API: its blobs, a tree on the tree under it, and a commit on its parents.
+ * @param context The token and the fetcher.
+ * @param request The commit request, for its repository.
+ * @param laid The commit's message and files.
+ * @param under The tree it is built on and its parents, first parent first.
+ * @param signal Cancels the calls.
+ * @returns The new commit and its tree, or the failure.
+ */
+async function laidOn(
+  context: GithubForgeContext,
+  request: CommitRequest,
+  laid: Pick<CommitRequest, 'message' | 'files'>,
+  under: { readonly tree: string; readonly parents: readonly string[] },
+  signal: AbortSignal,
+): Promise<Result<{ readonly sha: string; readonly tree: string }, ProviderError>> {
+  const entries = await entriesOf(context, request, laid.files, signal);
+  if (!entries.ok) return entries;
+  const treeBody = { base_tree: under.tree, tree: entries.value };
+  const tree = await post(context, request, 'trees', treeBody, signal);
+  if (!tree.ok) return tree;
+  const commitBody = { message: laid.message, tree: tree.value.sha, parents: under.parents };
+  const made = await post(context, request, 'commits', commitBody, signal);
+  return made.ok ? ok({ sha: made.value.sha, tree: tree.value.sha }) : made;
+}
+
+/**
+ * Commits through the Git Data API: blobs, a tree on the expected head's tree, a commit whose one parent is the expected head, then the branch moved to it only from the expected head, in one compare-and-swap, so a branch that moved meanwhile refuses it as a conflict. Earlier commits the request carries are laid first, each on the one before, and the branch still moves once, so its checks run once. A merge commit's tree is built on the merged commit's tree instead, and its parents are the expected head and the merged commit. Every id GitHub returns must be 40 hex digits. shortcut: every file is written with mode 100644, so an executable file rewritten this way loses its executable bit; read the base tree's modes if that ever matters.
  * @param context The token and the fetcher.
  * @param request The commit.
  * @param signal Cancels the calls.
@@ -182,17 +210,20 @@ export async function commitByTree(
     signal,
   );
   if (!base.ok) return base;
-  const entries = await entriesOf(context, request, signal);
-  if (!entries.ok) return entries;
-  const treeBody = { base_tree: base.value.tree.sha, tree: entries.value };
-  const tree = await post(context, request, 'trees', treeBody, signal);
-  if (!tree.ok) return tree;
-  const commitBody = {
-    message: request.message,
-    tree: tree.value.sha,
-    parents: merge === undefined ? [expectedHead] : [expectedHead, merge],
-  };
-  const made = await post(context, request, 'commits', commitBody, signal);
+  let under = { sha: expectedHead, tree: base.value.tree.sha };
+  for (const earlier of merge === undefined ? (request.history ?? []) : []) {
+    const laid = await laidOn(
+      context,
+      request,
+      earlier,
+      { ...under, parents: [under.sha] },
+      signal,
+    );
+    if (!laid.ok) return laid;
+    under = laid.value;
+  }
+  const parents = merge === undefined ? [under.sha] : [under.sha, merge];
+  const made = await laidOn(context, request, request, { tree: under.tree, parents }, signal);
   if (!made.ok) return made;
   return moved(context, request, made.value.sha, signal);
 }

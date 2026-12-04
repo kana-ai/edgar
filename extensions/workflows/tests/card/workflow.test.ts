@@ -31,7 +31,7 @@ import { cardAnswers } from '../../src/card/catalog';
 import { cardToPr } from '../../src/card/workflow';
 import { checksSeconds } from '../../src/shared/define';
 import type { TreeFacts } from '../../src/shared/ports';
-import { base, drive, made, ports, run, world, type World } from '../shared/world';
+import { base, drive, made, ports, run, savedHead, world, type World } from '../shared/world';
 
 const team = {
   trust: 'team',
@@ -232,8 +232,10 @@ describe('cardToPr', () => {
       'base:test',
       'agent:review',
       'agent:bounce',
+      'scan',
       'agent:vet',
       'forge:branch',
+      `history:${savedHead(1)}`,
       'scan',
       'forge:commit',
       'pace',
@@ -1303,12 +1305,13 @@ describe('frozen inputs', () => {
 });
 
 describe('push', () => {
-  test('a scan finding stops the push before anything is committed', async () => {
+  test("a scan finding stops the run at the round's commit, before anything is saved or pushed", async () => {
     const state = world();
     state.scan = { ok: false, error: { reason: 'secrets' } };
     const driven = await drive(flow(state), state, team);
-    expect(driven.reached.at(-1)).toBe('commit');
+    expect(driven.reached.at(-1)).toBe('round');
     expect(driven.failure?.code).toBe('error_scan_refused');
+    expect(state.saves).toEqual([]);
     expect(state.log).not.toContain('forge:commit');
   });
 

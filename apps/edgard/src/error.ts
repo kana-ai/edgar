@@ -335,6 +335,12 @@ export const errors = {
       'The copy of #{project} at the base commit could not be set up, so the new test did not run on it.',
     fix: 'Look for "project setup failed" in the worker log and fix that setup step in the project file.',
   },
+  error_history_rewritten: {
+    kind: 'conflict',
+    description:
+      'The checkout no longer holds the commit #{expected} the last review round saved; its history ends at #{found} instead.',
+    fix: 'Something rewrote the history of the checkout, which no agent may do; retry the run from its start.',
+  },
   error_changes_unwritable: {
     kind: 'unavailable',
     description: 'The changes of run #{run} could not be recorded: #{reason}',

@@ -120,6 +120,39 @@ describe('commitByTree', () => {
     });
   });
 
+  test('lays the earlier commits first, each on the one before, and moves the branch once, to the top commit', async () => {
+    const names = [
+      'base',
+      'blob',
+      'tree',
+      'commit',
+      'blob',
+      'tree',
+      'commit',
+      'repository',
+      'swapped',
+    ];
+    const answers = await Promise.all(names.map((name) => fixture(`forge/commit/${name}`)));
+    const { context, sent } = contextWith(answers);
+    const earlier = { message: 'The change', files: [request.files[0]] };
+    expect(await commitByTree(context, { ...request, history: [earlier] }, signal)).toEqual({
+      ok: true,
+      value: { sha: madeSha },
+    });
+    expect(sent.map((each) => `${each.init.method} ${new URL(each.url).pathname}`)).toEqual([
+      `GET /repos/octo/example/git/commits/${expectedHead}`,
+      ...writes.slice(0, 3),
+      ...writes,
+    ]);
+    expect(sent[3]?.body).toMatchObject({ message: 'The change', parents: [expectedHead] });
+    expect(sent[5]?.body).toMatchObject({ base_tree: 'cd8274d15fa3ae2ab983129fb037999f264ba9a7' });
+    expect(sent[6]?.body).toMatchObject({ message: 'Add the large file', parents: [madeSha] });
+    expect(sent.filter((each) => new URL(each.url).pathname === '/graphql')).toHaveLength(2);
+    expect(sent[8]?.body).toMatchObject({
+      variables: { input: { refUpdates: [{ beforeOid: expectedHead, afterOid: madeSha }] } },
+    });
+  });
+
   test.each(['stale', 'rejected'])(
     'maps the captured %s branch move to a permanent conflict, without the token',
     async (name) => {

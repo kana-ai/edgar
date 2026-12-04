@@ -7,11 +7,20 @@ import {
   ok,
   problem,
   type CallFailure,
+  type CommitFile,
+  type CommitRequest,
   type Problem,
   type Result,
   type RunId,
 } from '@edgar/core';
-import { readWithin, scanDiff, type GitPort, type Repository, type Slots } from '@edgar/runtime';
+import {
+  readWithin,
+  savedRef,
+  scanDiff,
+  type GitPort,
+  type Repository,
+  type Slots,
+} from '@edgar/runtime';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -424,5 +433,160 @@ export function scanOf(context: CheckoutContext, secrets: readonly string[]): Ca
       (finding) => finding.file + ':' + String(finding.line) + ' (' + finding.rule + ')',
     );
     return err({ reason: 'secrets in ' + found.join(', ') });
+  };
+}
+
+/** How a local commit is made: Edgar's identity, no signing and no hooks, since the forge makes the commits a branch gets. */
+const saveSettings = [
+  ...mergeIdentity,
+  '-c',
+  'commit.gpgsign=false',
+  '-c',
+  'core.hooksPath=/dev/null',
+];
+
+/**
+ * Saves a checkout's whole tree as one local commit on its HEAD and keeps it on the saved ref, after checking that HEAD still descends from the commit saved before.
+ * @param git The git port.
+ * @param path The checkout.
+ * @param commit The message, and the commit the last round saved.
+ * @returns The new HEAD, HEAD itself when nothing changed, `error_history_rewritten`, or git's failure.
+ */
+async function savedNow(
+  git: GitPort,
+  path: string,
+  commit: { readonly message: string; readonly after: string },
+): Promise<Result<string, Problem>> {
+  const at = ['-C', path];
+  const head = await git.run([...at, 'rev-parse', 'HEAD']);
+  if (!head.ok) return head;
+  const found = head.value.trim();
+  const lost = await git.run([...at, 'rev-list', '--max-count=1', `${found}..${commit.after}`]);
+  if (!lost.ok) return lost;
+  if (lost.value.trim() !== '')
+    return err(problem(errors, 'error_history_rewritten', { expected: commit.after, found }));
+  const added = await git.run([...at, 'add', '--all', '--', '.']);
+  if (!added.ok) return added;
+  const staged = await git.run([...at, 'diff', '--cached', '--name-only', '-z']);
+  if (!staged.ok) return staged;
+  const message = ['commit', '--quiet', '--no-verify', '-m', commit.message];
+  const made = staged.value === '' ? staged : await git.run([...at, ...saveSettings, ...message]);
+  if (!made.ok) return made;
+  const now = await git.run([...at, 'rev-parse', 'HEAD']);
+  if (!now.ok) return now;
+  const kept = await git.run([...at, 'update-ref', savedRef, now.value.trim()]);
+  return kept.ok ? ok(now.value.trim()) : kept;
+}
+
+/**
+ * Builds the port that saves the slot's tree as a local commit on its HEAD; git's own failure is worth another attempt, a rewritten history is not.
+ * shortcut: the abort signal is not passed to git, which writes a local checkout only.
+ * @param context Git.
+ * @returns The port.
+ */
+export function saveOf(context: CheckoutContext): CardPorts['save'] {
+  return async (slot, commit) => {
+    const saved = await savedNow(context.git, slot.path, commit);
+    return saved.ok ? saved : err(gitFailure(saved.error));
+  };
+}
+
+/** One tree entry as `git ls-tree -z` prints it: a regular file's mode and its blob. */
+const blobEntry = /^(100644|100755) blob ([0-9a-f]{40})\t/;
+
+/**
+ * Reads one file of a commit exactly as git holds it: a deletion is null; a file whose bytes the text git prints does not give back, checked against the blob's own id, or a link or a submodule, is undefined.
+ * @param git The git port.
+ * @param at The checkout's arguments.
+ * @param commit The commit.
+ * @param path The file's path.
+ * @returns The file, undefined when it cannot be sent exactly, or git's failure.
+ */
+async function exactFile(
+  git: GitPort,
+  at: readonly string[],
+  commit: string,
+  path: string,
+): Promise<Result<CommitFile | undefined, Problem>> {
+  if (path.includes('\uFFFD')) return ok(undefined);
+  const entry = await git.run([...at, 'ls-tree', '-z', commit, '--', path]);
+  if (!entry.ok) return entry;
+  if (entry.value === '') return ok({ path, contents: null });
+  const blob = blobEntry.exec(entry.value)?.[2];
+  if (blob === undefined) return ok(undefined);
+  const text = await git.run([...at, 'cat-file', 'blob', blob]);
+  if (!text.ok) return text;
+  const contents = new TextEncoder().encode(text.value);
+  const header = `blob ${contents.byteLength}\0`;
+  const id = createHash('sha1').update(header).update(contents).digest('hex');
+  return ok(id === blob ? { path, contents } : undefined);
+}
+
+/**
+ * Reads one local commit: its message and each file it changed against its parent, as git holds it.
+ * @param git The git port.
+ * @param at The checkout's arguments.
+ * @param commit The commit.
+ * @returns The commit, undefined when a file cannot be sent exactly, or git's failure.
+ */
+async function commitAt(
+  git: GitPort,
+  at: readonly string[],
+  commit: string,
+): Promise<Result<Pick<CommitRequest, 'message' | 'files'> | undefined, Problem>> {
+  const message = await git.run([...at, 'log', '-1', '--format=%B', commit]);
+  if (!message.ok) return message;
+  const listing = ['diff-tree', '--no-commit-id', '--name-only', '--no-renames', '-r', '-z'];
+  const paths = await git.run([...at, ...listing, commit]);
+  if (!paths.ok) return paths;
+  const files: CommitFile[] = [];
+  for (const path of paths.value.split('\0').filter((entry) => entry !== '')) {
+    const file = await exactFile(git, at, commit, path);
+    if (!file.ok || file.value === undefined) return file.ok ? ok(undefined) : file;
+    files.push(file.value);
+  }
+  return ok({ message: message.value.trimEnd(), files });
+}
+
+/**
+ * Reads the local commits from a checkout's base to a head, oldest first; none when HEAD moved off the head, the tree holds changes beyond it, or a file cannot be sent exactly.
+ * @param git The git port.
+ * @param slot The checkout.
+ * @param head The commit the last round saved.
+ * @returns The commits, or git's failure.
+ */
+async function savedCommits(
+  git: GitPort,
+  slot: SlotFacts,
+  head: string,
+): Promise<Result<readonly Pick<CommitRequest, 'message' | 'files'>[], Problem>> {
+  const at = ['-C', slot.path, '--literal-pathspecs'];
+  const now = await git.run([...at, 'rev-parse', 'HEAD']);
+  if (!now.ok) return now;
+  const status = await git.run([...at, 'status', '--porcelain']);
+  if (!status.ok) return status;
+  if (now.value.trim() !== head || status.value.trim() !== '') return ok([]);
+  const range = ['rev-list', '--reverse', '--first-parent', `${slot.base}..${head}`];
+  const listed = await git.run([...at, ...range]);
+  if (!listed.ok) return listed;
+  const commits: Pick<CommitRequest, 'message' | 'files'>[] = [];
+  for (const commit of listed.value.split('\n').filter((line) => line !== '')) {
+    const read = await commitAt(git, at, commit);
+    if (!read.ok || read.value === undefined) return read.ok ? ok([]) : read;
+    commits.push(read.value);
+  }
+  return ok(commits);
+}
+
+/**
+ * Builds the port that reads the commits the review rounds saved in the slot, for the push to lay on the branch.
+ * shortcut: the text git prints is checked against each blob's id, so a binary or non-UTF-8 file sends the change as one commit; read blobs as bytes if that ever matters.
+ * @param context Git.
+ * @returns The port.
+ */
+export function historyOf(context: CheckoutContext): CardPorts['history'] {
+  return async (slot, head) => {
+    const read = await savedCommits(context.git, slot, head);
+    return read.ok ? read : err(gitFailure(read.error));
   };
 }
