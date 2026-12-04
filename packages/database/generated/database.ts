@@ -321,6 +321,8 @@ export interface OwedWrites {
 }
 
 export interface Pauses {
+  allowed_project_id: string | null;
+  allowed_ticket: string | null;
   id: Generated<string>;
   paused_at: Generated<Timestamp>;
   paused_by: string | null;

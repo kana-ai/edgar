@@ -91,7 +91,7 @@ export interface SettingsChangesTable {
   readonly created_at: Generated<Date>;
 }
 
-/** The `pauses` table: each time an Admin paused new work, and who resumed it when, with no member for the server's own command line; at most one is open. */
+/** The `pauses` table: each time an Admin paused new work, the one card the pause lets start, and who resumed it when, with no member for the server's own command line; at most one is open. */
 export interface PausesTable {
   readonly id: Generated<string>;
   readonly paused_by: string | null;
@@ -99,6 +99,8 @@ export interface PausesTable {
   readonly paused_at: Generated<Date>;
   readonly resumed_by: string | null;
   readonly resumed_at: Date | null;
+  readonly allowed_project_id: string | null;
+  readonly allowed_ticket: string | null;
 }
 
 /** The `claim_holds` table: each time an Admin held claims, and who released them when, with no member for the server's own command line; at most one is open. */
@@ -152,7 +154,7 @@ export interface AccessTokensTable {
   readonly revoked_at: Date | null;
 }
 
-/** The tables of migration 0003, the pauses of 0026, the mounts' state of 0034, the claim holds of 0038, the schedules of 0041, the people's notification choices of 0046, the audit log of 0047, the member grants of 0048, the invitations of 0049, the shares of 0054 and the access tokens of 0063. */
+/** The tables of migration 0003, the pauses of 0026, the mounts' state of 0034, the claim holds of 0038, the schedules of 0041, the people's notification choices of 0046, the audit log of 0047, the member grants of 0048, the invitations of 0049, the shares of 0054, the access tokens of 0063 and the allowed card of 0064. */
 export interface WorkspaceTables {
   readonly projects: ProjectsTable;
   readonly members: MembersTable;

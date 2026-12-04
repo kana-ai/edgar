@@ -97,25 +97,35 @@ function closing(workflow: Workflow, steps: readonly StoredStep[]): StepId | und
   return closes && waiting !== undefined ? stepId.parse(waiting.id) : undefined;
 }
 
+/** A stale run as the pause check reads it: its status, and the project and card it belongs to. */
+interface HeldRun {
+  readonly status: 'pending' | 'waiting' | 'parked';
+  readonly project_id: string;
+  readonly ticket: string | null;
+}
+
 /**
- * Tells whether a pause holds a run back from adoption: adopting it would close its wait and queue it again under a new epoch, which the pause does not hold back, so while new work is paused it keeps its old fingerprint and the first pass after the pause ends adopts it.
+ * Tells whether a pause holds a run back from adoption: adopting it would close its wait and queue it again under a new epoch, which the pause does not hold back, so while new work is paused it keeps its old fingerprint and the first pass after the pause ends adopts it; a run of the one card the pause allows is not held, since the pause lets that card start.
  * @param open The run's transaction.
  * @param workflow The definition this release runs.
  * @param steps The run's step rows.
- * @param status The run's status.
+ * @param run The run's status, project and card.
  * @returns True when the run is left as it is for now.
  */
 async function heldByPause(
   open: DatabaseTransaction,
   workflow: Workflow,
   steps: readonly StoredStep[],
-  status: 'pending' | 'waiting' | 'parked',
+  run: HeldRun,
 ): Promise<boolean> {
-  if (status !== 'waiting' || closing(workflow, steps) === undefined) return false;
+  if (run.status !== 'waiting' || closing(workflow, steps) === undefined) return false;
   const paused = await open
     .selectFrom('pauses')
     .select('id')
     .where('resumed_at', 'is', null)
+    .where(
+      sql<boolean>`(allowed_project_id IS DISTINCT FROM ${run.project_id}::uuid OR allowed_ticket IS DISTINCT FROM ${run.ticket}::text)`,
+    )
     .executeTakeFirst();
   return paused !== undefined;
 }
@@ -193,6 +203,30 @@ async function recordedSteps(open: DatabaseTransaction, id: RunId): Promise<read
 }
 
 /**
+ * Reads and locks what adopting a run needs: its workflow and fingerprint, its state and epoch, what it waits on, and the project and card it belongs to.
+ * @param open The run's own transaction.
+ * @param id The run.
+ * @returns The run's row, or undefined when it is gone.
+ */
+async function lockedRun(open: DatabaseTransaction, id: RunId) {
+  return open
+    .selectFrom('runs')
+    .select([
+      'workflow',
+      'workflow_fingerprint',
+      'status',
+      'epoch',
+      'waiting_on',
+      'wait_signal',
+      'project_id',
+      'ticket',
+    ])
+    .where('id', '=', id)
+    .forUpdate()
+    .executeTakeFirst();
+}
+
+/**
  * Adopts one stale run into the definition this release runs, or fails it with error_run_workflow_changed when its steps no longer fit; a run waiting in a person wait the definition closes on adoption goes back to the queue at once with that step done and no answer, under the new fingerprint, so only this release or a newer one takes it. While new work is paused, such a run is left as it is until the pause ends, since queuing it again would start work the pause holds back. The run's row lock serializes passes, and the epoch guard fences every write.
  * @param open The run's own transaction.
  * @param id The run.
@@ -204,19 +238,15 @@ async function adoptOne(
   id: RunId,
   options: AdoptOptions<ReadonlyMap<string, Workflow>>,
 ): Promise<Result<'adopted' | 'failed' | 'skipped', Problem>> {
-  const run = await open
-    .selectFrom('runs')
-    .select(['workflow', 'workflow_fingerprint', 'status', 'epoch', 'waiting_on', 'wait_signal'])
-    .where('id', '=', id)
-    .forUpdate()
-    .executeTakeFirst();
+  const run = await lockedRun(open, id);
   const workflow = run === undefined ? undefined : options.workflows.get(run.workflow);
   if (run === undefined || workflow === undefined) return ok('skipped');
   const status = run.status;
   if (status !== 'pending' && status !== 'waiting' && status !== 'parked') return ok('skipped');
   if (workflow.fingerprint === run.workflow_fingerprint) return ok('skipped');
   const steps = await recordedSteps(open, id);
-  if (await heldByPause(open, workflow, steps, status)) return ok('skipped');
+  const held = { status, project_id: run.project_id, ticket: run.ticket };
+  if (await heldByPause(open, workflow, steps, held)) return ok('skipped');
   const actor = { kind: 'engine', id: 'adopter', epoch: epoch.parse(run.epoch) } as const;
   const fingerprints = { from: run.workflow_fingerprint, to: workflow.fingerprint };
   if (adoptable(workflow, { steps, waitingOn: run.waiting_on, waitSignal: run.wait_signal })) {
