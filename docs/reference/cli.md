@@ -663,7 +663,7 @@ edgar pause show
 
 Role: viewer.
 
-Shows whether new work is paused, by whom and why, the one card the pause lets start, how many new runs wait, and the last pauses.
+Shows whether new work is paused, by whom and why, the one card the pause lets start, how many new runs wait (the allowed card's included), and the last pauses.
 
 #### edgar pause
 
@@ -683,7 +683,7 @@ edgar pause allow --run-id <id>
 
 Role: admin.
 
-Lets the open pause start one card, while every other card stays paused: the card of the run you name, in that run's project. Its runs that never started are claimed, its first run, its retries and the runs it starts again; spend caps and a claim hold still apply. Allowing another card replaces it. Use it to prove a fix on one card at a time, then retry that card's run from its page. Refused with `error_work_not_paused` when nothing is paused, and with `error_run_without_card` for a run that did not come from a card.
+Lets the open pause start one card, while every other card stays paused: the card of the run you name, in that run's project. Its runs that never started are claimed, its first run, its retries and the runs it starts again; spend caps and a claim hold still apply. Allowing another card replaces it. Use it to prove a fix on one card at a time, then retry that card's run from its page. Refused with `error_work_not_paused` when nothing is paused, `error_run_not_found` for a run that does not exist, and `error_run_without_card` for a run that did not come from a card.
 
 #### edgar pause disallow
 

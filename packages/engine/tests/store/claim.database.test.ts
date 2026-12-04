@@ -5,6 +5,7 @@ import {
   microUsd,
   ok,
   projectId,
+  runId,
   workerId,
   type ProjectId,
   type RunId,
@@ -254,30 +255,71 @@ describe('claimRuns', () => {
     expect(three).toEqual([]);
   });
 
-  test('holds the card a pause allowed once it is taken back, and refuses a run without a card or with nothing paused', async () => {
+  test('claims the card a pause allows until it is taken back, and refuses a missing run, a run without a card, or an allowance with nothing paused', async () => {
+    await quiet();
+    const project = await seedProject(database());
+    const card = `card-${crypto.randomUUID()}`;
+    const first = await seedRun(database(), project);
+    const later = await seedRun(database(), project);
+    const bare = await seedRun(database(), project);
+    await database()
+      .updateTable('runs')
+      .set({ ticket: card })
+      .where('id', 'in', [first, later])
+      .execute();
+    await database().updateTable('runs').set({ ticket: null }).where('id', '=', bare).execute();
+    const unpaused = await transaction(database(), (open) => allowCard(open, null, first));
+    const unpausedClear = await transaction(database(), (open) => disallowCard(open, null));
+    await transaction(database(), (open) => pauseWork(open, null, 'Proving a fix'));
+    const missing = await transaction(database(), (open) =>
+      allowCard(open, null, runId.parse(crypto.randomUUID())),
+    );
+    const cardless = await transaction(database(), (open) => allowCard(open, null, bare));
+    const allowed = await transaction(database(), (open) => allowCard(open, null, first));
+    const worker = await seedWorker(database());
+    const claim = async () => {
+      const claimed = await transaction(database(), async (open) =>
+        ok(await claimRuns(open, request(worker, 4))),
+      );
+      return claimed.ok ? claimed.value.map((run) => run.fence.runId) : [];
+    };
+    const before = await claim();
+    const cleared = await transaction(database(), (open) => disallowCard(open, null));
+    const after = await claim();
+    await transaction(database(), (open) => resumeWork(open, null));
+    expect(!unpaused.ok && unpaused.error.code).toBe('error_work_not_paused');
+    expect(!unpausedClear.ok && unpausedClear.error.code).toBe('error_work_not_paused');
+    expect(!missing.ok && missing.error.code).toBe('error_run_not_found');
+    expect(!cardless.ok && cardless.error.code).toBe('error_run_without_card');
+    expect([allowed.ok, cleared.ok]).toEqual([true, true]);
+    expect(before).toEqual([first]);
+    expect(after).toEqual([]);
+  });
+
+  test('a claim hold still holds the card a pause allows', async () => {
     await quiet();
     const project = await seedProject(database());
     const run = await seedRun(database(), project);
-    const bare = await seedRun(database(), project);
     await database()
       .updateTable('runs')
       .set({ ticket: `card-${crypto.randomUUID()}` })
       .where('id', '=', run)
       .execute();
-    await database().updateTable('runs').set({ ticket: null }).where('id', '=', bare).execute();
-    const unpaused = await transaction(database(), (open) => allowCard(open, null, run));
     await transaction(database(), (open) => pauseWork(open, null, 'Proving a fix'));
-    const cardless = await transaction(database(), (open) => allowCard(open, null, bare));
     await transaction(database(), (open) => allowCard(open, null, run));
-    await transaction(database(), (open) => disallowCard(open, null));
+    await transaction(database(), (open) => holdClaims(open, null, 'Deploying'));
     const worker = await seedWorker(database());
-    const claimed = await transaction(database(), async (open) =>
-      ok(await claimRuns(open, request(worker, 4))),
-    );
+    const claim = async () => {
+      const claimed = await transaction(database(), async (open) =>
+        ok(await claimRuns(open, request(worker, 4))),
+      );
+      return claimed.ok ? claimed.value.map((each) => each.fence.runId) : [];
+    };
+    const held = await claim();
+    await transaction(database(), (open) => releaseClaims(open, null));
+    const released = await claim();
     await transaction(database(), (open) => resumeWork(open, null));
-    expect(!unpaused.ok && unpaused.error.code).toBe('error_work_not_paused');
-    expect(!cardless.ok && cardless.error.code).toBe('error_run_without_card');
-    expect(claimed.ok && claimed.value).toEqual([]);
+    expect([held, released]).toEqual([[], [run]]);
   });
 
   test('while claims are held claims nothing, not even a run under way, and claims again once released', async () => {
