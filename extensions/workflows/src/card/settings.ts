@@ -191,7 +191,7 @@ export async function reviewGate(
 }
 
 /**
- * Starts the bouncer, or upholds every finding as the reviewer gave it when the project turns the bouncer off.
+ * Starts the bouncer, or upholds every finding as the reviewer gave it when the project turns the bouncer off, or when the reviewer raised none and the project's `bounce_without_findings` knob is off, so nothing is judged for nothing.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The state with the reviewer's findings.
@@ -209,7 +209,8 @@ export async function bounceGate(
     CallFailure
   >
 > {
-  const gated = await gate(ports, context, 'bounce', state);
+  const idle = state.findings.length === 0 && !state.project.knobs.bounceWithoutFindings;
+  const gated = idle ? undefined : await gate(ports, context, 'bounce', state);
   if (gated !== undefined) return ok(gated);
   const { reask: _reask, ...found } = state;
   const round = { ...found, upheld: found.findings, dropped: [], unreviewed: null };
