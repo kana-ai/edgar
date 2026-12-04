@@ -22,6 +22,9 @@ export const deliveryRetryPolicy = {
   capSeconds: 600,
 } as const satisfies RetryPolicy;
 
+/** The longest wait a vendor's reset sets on a retry or a rate-limit wait; a longer one is cut to this. */
+export const longestVendorWaitSeconds = 3600;
+
 /** Crashes and lost leases a run may spend before it parks; step failures never spend it. */
 export const internalRetryBudget = 2;
 

@@ -300,6 +300,42 @@ describe('runsRetry', () => {
     });
   });
 
+  test('gives a retry the window its run kept, not one stretched by waits that moved its deadline', async () => {
+    const hour = 3_600_000;
+    const seeded = async (createdHoursAgo: number, kept: number | null) => {
+      const run = await seedRun(database, alpha, {
+        status: 'cancelled',
+        input: { item: 'card' },
+        ...finished,
+      });
+      await database
+        .updateTable('runs')
+        .set({
+          created_at: new Date(Date.now() - createdHoursAgo * hour),
+          deadline_at: new Date(),
+          deadline_seconds: kept,
+        })
+        .where('id', '=', run)
+        .execute();
+      return run;
+    };
+    const stretched = await seeded(10, 7200);
+    const plain = await seeded(3, null);
+    const windowOf = async (run: string) => {
+      const retried = await retry(
+        routes.runsRetry.input.parse({ runId: run, expectedVersion: 0 }),
+        operator,
+      );
+      const row = await database
+        .selectFrom('runs')
+        .select('deadline_at')
+        .where('id', '=', retried.ok ? retried.value.runId : '')
+        .executeTakeFirstOrThrow();
+      return Math.round((row.deadline_at.getTime() - Date.now()) / hour);
+    };
+    expect([await windowOf(stretched), await windowOf(plain)]).toEqual([2, 3]);
+  });
+
   test('starts a retry from the start with the input of the run that began there, when the run retried is itself a retry from a later stage', async () => {
     const first = await seedRun(database, alpha, {
       status: 'cancelled',

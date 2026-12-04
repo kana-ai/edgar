@@ -17,6 +17,8 @@ import { z } from 'zod';
 import { tellCancelled, tellEnded, type Ending } from '../delivery/endings';
 import type { RunPage } from '../delivery/notify';
 import { errors } from '../error';
+import { movesDeadline } from '../machine/decide';
+import { moved } from '../scheduler/wake';
 import type { RunStatus } from '../machine/run';
 import type { StepStatus } from '../machine/step';
 import { commit, failureJson, type Actor, type FailureFacts, type Intent } from '../store/guard';
@@ -267,27 +269,37 @@ export async function cancelHeld(
   return ok({ step: 'cancelled', run: 'cancelled' });
 }
 
+/** The requeues a step already had, counted apart: outages, which its next outage backs off from, and the rate limits it waited out. */
+export interface Requeues {
+  readonly outages: number;
+  readonly rateLimits: number;
+}
+
 /**
- * Counts the outage requeues a step already had, which its next outage backs off from; a lookup's requeues count apart.
+ * Counts the requeues a step already had, outages apart from rate-limit waits, so neither limits the other; a lookup's requeues count apart from both.
  * @param database The database or the step's transaction.
  * @param runId The run.
  * @param stepId The step.
- * @returns How many times an outage requeued the step.
+ * @returns How many times an outage requeued the step, and how many rate limits it waited out.
  */
-export async function outageRequeues(
+export async function requeuesOf(
   database: Database,
   runId: RunId,
   stepId: StepId,
-): Promise<number> {
-  const row = await database
+): Promise<Requeues> {
+  return database
     .selectFrom('step_events')
-    .select(sql<number>`count(*)::int`.as('requeues'))
+    .select([
+      sql<number>`(count(*) FILTER (WHERE data->>'kind' IS DISTINCT FROM 'rate_limited'))::int`.as(
+        'outages',
+      ),
+      sql<number>`(count(*) FILTER (WHERE data->>'kind' = 'rate_limited'))::int`.as('rateLimits'),
+    ])
     .where('run_id', '=', runId)
     .where('type', '=', 'run_requeued')
     .where(sql<string>`data->>'step'`, '=', stepId)
     .where(sql<string | null>`data->>'lookup'`, 'is', null)
     .executeTakeFirstOrThrow();
-  return row.requeues;
 }
 
 /**
@@ -309,7 +321,7 @@ type Backoff =
   | { readonly do: 'requeue'; readonly afterSeconds: number; readonly failure: CallFailure };
 
 /**
- * Sends the step and its run back to the queue after a backoff, unless a cancel was asked; a requeue gives back the attempt it did not spend.
+ * Sends the step and its run back to the queue after a backoff, unless a cancel was asked; a requeue gives back the attempt it did not spend, and a rate-limit wait moves the run deadline by the wait.
  * @param open The outcome transaction.
  * @param execution The execution.
  * @param row The step row, running.
@@ -327,7 +339,12 @@ export async function backOff(
     run: {
       from: 'running',
       to: 'pending',
-      set: { ready_at: sql<Date>`now() + make_interval(secs => ${decision.afterSeconds})` },
+      set: {
+        ready_at: sql<Date>`now() + make_interval(secs => ${decision.afterSeconds})`,
+        ...(decision.do === 'requeue' && movesDeadline(decision.failure)
+          ? moved(decision.afterSeconds)
+          : {}),
+      },
     },
     step: {
       id: row.id,

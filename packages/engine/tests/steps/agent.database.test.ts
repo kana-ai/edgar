@@ -885,7 +885,7 @@ describe('the agent step', () => {
     expect(await endedComment(fence)).toBe(endedText('deadline'));
   });
 
-  test('a temporary runtime failure retries the turn after a backoff and resumes the same session', async () => {
+  test('a rate-limited turn waits out the limit without spending an attempt and resumes the same session', async () => {
     const fence = await runningRun(database);
     const step = await stepOf(fence);
     const failed = fakePort(
@@ -909,7 +909,7 @@ describe('the agent step', () => {
       backedOff.step.status,
       backedOff.sessions.map((session) => session.status),
     ]).toEqual(['pending', 'pending', ['open']]);
-    expect(backedOff.journal.at(-1)).toMatchObject({ type: 'step_retry' });
+    expect(backedOff.journal.at(-1)).toMatchObject({ type: 'run_requeued' });
     await database
       .updateTable('runs')
       .set({ ready_at: sql<Date>`now()` })
@@ -924,7 +924,7 @@ describe('the agent step', () => {
       retried.seen.requests[0]?.resume,
       String(retried.seen.requests[0]?.sessionId),
       (await state(again, step)).step.attempt,
-    ]).toEqual([false, true, String(failed.seen.requests[0]?.sessionId), 2]);
+    ]).toEqual([false, true, String(failed.seen.requests[0]?.sessionId), 1]);
   });
 
   test.each([
@@ -940,7 +940,7 @@ describe('the agent step', () => {
         .set({ attempt: attemptsBefore })
         .where('id', '=', step)
         .execute();
-      const failure = runtimeFailure('error_runtime_rate_limited', {
+      const failure = runtimeFailure('error_runtime_unexpected', {
         runtime: 'edgar',
         operation: 'messages',
         retry,
@@ -957,7 +957,7 @@ describe('the agent step', () => {
       ).toEqual({ step: 'failed', run: 'failed' });
       const after = await state(fence, step);
       expect([after.step.failure, after.sessions]).toMatchObject([
-        { code: 'error_runtime_rate_limited', retry: recorded },
+        { code: 'error_runtime_unexpected', retry: recorded },
         [{ status: 'closed', outcome: 'failed' }],
       ]);
     },

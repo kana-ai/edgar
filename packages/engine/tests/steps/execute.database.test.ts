@@ -14,6 +14,7 @@ import {
   type Step,
 } from '../../src/steps/define';
 import { enqueueNotice } from '../../src/delivery/notify';
+import { rateLimitWaits } from '../../src/machine/decide';
 import { reap } from '../../src/scheduler/reaper';
 import { executeStep, insertStep } from '../../src/steps/execute';
 import { cancelHeld, type Execution, type StepRow } from '../../src/steps/settle';
@@ -987,6 +988,100 @@ describe('executeStep', () => {
     const outcome = await executeStep(execution(fence), comment, row);
     expect(outcome).toMatchObject({ ok: false, error: { code: 'error_run_cancel_requested' } });
     expect(calls).toEqual([]);
+  });
+
+  test('a rate-limited step waits out the limit and moves the run deadline by its wait, where an outage keeps it', async () => {
+    const limitedFence = await runningRun(database());
+    const outageFence = await runningRun(database());
+    const failing = (name: string, failure: CallFailure) =>
+      defineRemoteStep({
+        name,
+        stage: 0,
+        kind: 'remote',
+        delivery: 'idempotent',
+        retry: defaultRetryPolicy,
+        input: z.string(),
+        output: z.string(),
+        target: (input) => input,
+        call: async () => err(failure),
+      });
+    const limited = failing('limited', {
+      kind: 'rate_limited',
+      retry: 'temporary',
+      progress: 'refused',
+      retryAt: new Date(Date.now() + 600_000),
+    });
+    const outage = failing('outage', {
+      kind: 'unavailable',
+      retry: 'temporary',
+      progress: 'not_sent',
+    });
+    const deadlines = async () =>
+      database()
+        .selectFrom('runs')
+        .select(['id', 'deadline_at', 'deadline_seconds', 'created_at'])
+        .where('id', 'in', [limitedFence.runId, outageFence.runId])
+        .execute();
+    const before = await deadlines();
+    await executeStep(execution(limitedFence), limited, await stepOf(limitedFence, limited));
+    await executeStep(execution(outageFence), outage, await stepOf(outageFence, outage));
+    const after = await deadlines();
+    const moved = (id: string) =>
+      (after.find((row) => row.id === id)?.deadline_at.getTime() ?? 0) -
+      (before.find((row) => row.id === id)?.deadline_at.getTime() ?? 0);
+    const waited = await database()
+      .selectFrom('step_events')
+      .select(sql<number>`(data->>'afterSeconds')::int`.as('seconds'))
+      .where('run_id', '=', limitedFence.runId)
+      .where('type', '=', 'run_requeued')
+      .executeTakeFirstOrThrow();
+    expect(waited.seconds).toBeGreaterThanOrEqual(600);
+    expect([moved(limitedFence.runId), moved(outageFence.runId)]).toEqual([
+      waited.seconds * 1000,
+      0,
+    ]);
+    const kept = before.find((row) => row.id === limitedFence.runId);
+    const window = Math.round(
+      ((kept?.deadline_at.getTime() ?? 0) - (kept?.created_at.getTime() ?? 0)) / 1000,
+    );
+    expect(after.find((row) => row.id === limitedFence.runId)?.deadline_seconds).toBe(window);
+  });
+
+  test('a step whose outages requeued it many times still waits out its first rate limit', async () => {
+    const fence = await runningRun(database());
+    const limited = defineRemoteStep({
+      name: 'limited-after-outages',
+      stage: 0,
+      kind: 'remote',
+      delivery: 'idempotent',
+      retry: defaultRetryPolicy,
+      input: z.string(),
+      output: z.string(),
+      target: (input) => input,
+      call: async () =>
+        err({
+          kind: 'rate_limited',
+          retry: 'temporary',
+          progress: 'refused',
+          retryAt: new Date(Date.now() + 600_000),
+        }),
+    });
+    const row = await stepOf(fence, limited);
+    for (let index = 0; index < rateLimitWaits; index += 1)
+      await transaction(database(), (open) =>
+        append(open, {
+          runId: fence.runId,
+          actor: { kind: 'engine', id: 'scheduler' },
+          release,
+          event: {
+            type: 'run_requeued',
+            data: { afterSeconds: 1, step: row.id, kind: 'unavailable' },
+          },
+        }),
+      );
+    const outcome = await executeStep(execution(fence), limited, row);
+    expect(outcome).toEqual(ok({ step: 'pending', run: 'pending' }));
+    expect((await journal(fence)).at(-1)).toBe('run_requeued');
   });
 
   test('backs an outage off longer with each outage requeue of its step, and records why it requeued', async () => {

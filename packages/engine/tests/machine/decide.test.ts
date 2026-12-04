@@ -4,6 +4,7 @@ import {
   cancelReason,
   decide,
   interruption,
+  rateLimitWaits,
   shutdownReason,
   type StepSnapshot,
 } from '../../src/machine/decide';
@@ -15,6 +16,7 @@ const lookupStep: StepSnapshot = {
   delivery: 'lookup',
   attempt: 1,
   requeues: 0,
+  rateLimited: 0,
   retry: { attempts: 3, baseSeconds: 1, capSeconds: 30 },
   deadline: later,
 };
@@ -83,6 +85,53 @@ describe('decide', () => {
     expect(decide(closeDeadline, err(outage), open)).toEqual({
       do: 'fail',
       failure: { ...outage, retry: 'exhausted' },
+    });
+  });
+
+  test('waits out a rate limit until the vendor says it resets, spread by up to a minute, without spending an attempt', () => {
+    const limited = {
+      ...failure('rate_limited', 'temporary', 'refused'),
+      retryAt: new Date(now.getTime() + 671_000),
+    };
+    expect(decide({ ...lookupStep, attempt: 3 }, err(limited), open)).toEqual({
+      do: 'requeue',
+      afterSeconds: 701,
+      failure: limited,
+    });
+  });
+
+  test('waits five minutes and the spread for a rate limit whose vendor named no reset, or a reset already past', () => {
+    const unnamed = failure('rate_limited', 'temporary', 'refused');
+    const past = { ...unnamed, retryAt: new Date(now.getTime() - 5_000) };
+    expect(decide(lookupStep, err(unnamed), open)).toMatchObject({
+      do: 'requeue',
+      afterSeconds: 330,
+    });
+    expect(decide(lookupStep, err(past), open)).toMatchObject({ do: 'requeue', afterSeconds: 30 });
+  });
+
+  test('waits at most an hour for one rate limit, and past the run deadline, since the wait moves the deadline', () => {
+    const far = {
+      ...failure('rate_limited', 'temporary', 'refused'),
+      retryAt: new Date(now.getTime() + 3 * 3_600_000),
+    };
+    const closeDeadline = { ...lookupStep, deadline: new Date(now.getTime() + 500) };
+    expect(decide(closeDeadline, err(far), open)).toEqual({
+      do: 'requeue',
+      afterSeconds: 3_630,
+      failure: far,
+    });
+  });
+
+  test('fails a rate limit as exhausted once its step waited out as many as it may, whatever outages it had', () => {
+    const limited = failure('rate_limited', 'temporary', 'refused');
+    expect(
+      decide({ ...lookupStep, rateLimited: rateLimitWaits - 1, requeues: 20 }, err(limited), open)
+        .do,
+    ).toBe('requeue');
+    expect(decide({ ...lookupStep, rateLimited: rateLimitWaits }, err(limited), open)).toEqual({
+      do: 'fail',
+      failure: { ...limited, retry: 'exhausted' },
     });
   });
 
