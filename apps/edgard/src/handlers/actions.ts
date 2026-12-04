@@ -13,12 +13,15 @@ import {
 import {
   cancelRun,
   createRun,
+  replaySettings,
   resendOwed,
   retrust,
   returnRun,
   type LiveAccess,
 } from '@edgar/engine';
+import { cardWorkflow } from '@edgar/extension-workflows';
 import { sql } from 'kysely';
+import { z } from 'zod';
 import { errors } from '../error';
 import type { Handler, HandlerContext } from '../http/pipeline';
 import { chatTriggerPrefix } from './format';
@@ -304,6 +307,19 @@ async function liveAccess(
 }
 
 /**
+ * The deadline a new run of a run gets: now plus the window the run kept, never one a wait or an answer stretched.
+ * @param run The run retried or replayed.
+ * @returns The deadline.
+ */
+function deadlineOf(run: RunRecord): Date {
+  const window =
+    run.deadline_seconds === null
+      ? run.deadline_at.getTime() - run.created_at.getTime()
+      : run.deadline_seconds * 1000;
+  return new Date(Date.now() + window);
+}
+
+/**
  * Builds the retry handler: a failed or cancelled run starts again as a new run of the same pinned workflow, from its start or from a stage it reached, with a fresh budget and the deadline window the run kept, never one a wait or an answer stretched. Its trust is decided again from its item with the grants as they stand now, so an author an Admin added or removed since counts; a retry from a later stage whose trust changed is refused, since the stages before ran under the old trust. A run still going or waiting for a person is left alone, so a retry never ships or fails it. A repeat of the same retry finds the run the first made.
  * @param dependencies The database, release, `[access]` and mounts.
  * @returns The handler.
@@ -324,10 +340,6 @@ export function createRunsRetry(dependencies: RetryDependencies): Handler<'runsR
       if (!decided.ok) return decided;
       if (decided.value.changed && stage !== 0)
         return err(problem(errors, 'error_run_trust_changed', { run: run.id, stage: stage + 1 }));
-      const window =
-        run.deadline_seconds === null
-          ? run.deadline_at.getTime() - run.created_at.getTime()
-          : run.deadline_seconds * 1000;
       const member = context.scope.principal;
       const created = await createRun(open, {
         projectId: projectId.parse(run.project_id),
@@ -338,11 +350,89 @@ export function createRunsRetry(dependencies: RetryDependencies): Handler<'runsR
         ticket: run.ticket,
         requestedBy: member.kind === 'member' ? member.member : null,
         budget: run.budget_micro_usd,
-        deadline: new Date(Date.now() + window),
+        deadline: deadlineOf(run),
         settings: decided.value.settings,
         input: decided.value.input,
         actor: actorOf(context.scope),
         retry: { of: runId.parse(run.id), fromStage: stage },
+      });
+      return ok(created.runId);
+    });
+}
+
+/** A card.to-pr state that holds the run's checkout, with the base commit it was made at. */
+const Pinned = z.object({ slot: z.object({ base: z.string().regex(/^[0-9a-f]{40}$/) }) });
+
+/** A run input whose keys a replay keeps as they are when it sets the base. */
+const InputObject = z.record(z.string(), z.json());
+
+/**
+ * Reads the base commit a run's checkout was made at: its latest slot step's, else the one its own input holds, as for a retry from a later stage.
+ * @param open The transaction.
+ * @param run The run replayed.
+ * @returns The full commit id, or undefined when the run made no checkout.
+ */
+async function pinnedBase(open: DatabaseTransaction, run: RunRecord): Promise<string | undefined> {
+  const slot = await open
+    .selectFrom('steps')
+    .select('output')
+    .where('run_id', '=', run.id)
+    .where('name', '=', 'slot')
+    .where('output', 'is not', null)
+    .orderBy('seq', 'desc')
+    .limit(1)
+    .executeTakeFirst();
+  return (
+    Pinned.safeParse(slot?.output).data?.slot.base ?? Pinned.safeParse(run.input).data?.slot.base
+  );
+}
+
+/**
+ * Reads the input a replay starts with: the card the run, or the run it retries, began with, at the base commit the run's checkout was made at, so the replay reads the same tree.
+ * @param open The transaction.
+ * @param run The run replayed.
+ * @returns The input, or error_run_not_replayable when no run of its chain began from the card.
+ */
+async function replayInput(
+  open: DatabaseTransaction,
+  run: RunRecord,
+): Promise<Result<JsonValue, Problem>> {
+  const refused = err(problem(errors, 'error_run_not_replayable', { run: run.id }));
+  const started = await retryStart(open, run, 0);
+  if (!started.ok) return started;
+  const card = InputObject.safeParse(started.value?.input);
+  if (!card.success) return refused;
+  const base = await pinnedBase(open, run);
+  return ok(base === undefined ? card.data : { ...card.data, base });
+}
+
+/**
+ * Builds the replay handler: an Admin runs a card's run again as a new run of the same pinned workflow, on the current code, with a fresh budget, the card's first input and the base commit the run's checkout was made at. The replay writes nothing outward, stays out of the card's family, and ends after the verifier; a question ends it as asked. Each replay is a new run; any run of a card can be replayed, whatever its state.
+ * @param dependencies The database and release.
+ * @returns The handler.
+ */
+export function createRunsReplay(dependencies: ActionDependencies): Handler<'runsReplay'> {
+  return async (input, context) =>
+    act(dependencies, context, input, 'run.replay', async (open, run) => {
+      if (run.workflow !== cardWorkflow || run.ticket === null)
+        return err(problem(errors, 'error_run_not_replayable', { run: run.id }));
+      const start = await replayInput(open, run);
+      if (!start.ok) return start;
+      const member = context.scope.principal;
+      const replayed = runId.parse(run.id);
+      const created = await createRun(open, {
+        projectId: projectId.parse(run.project_id),
+        workflow: { name: run.workflow, fingerprint: run.workflow_fingerprint },
+        release: dependencies.release,
+        triggerKey: `replay:${run.id}:${crypto.randomUUID()}`,
+        title: run.title,
+        ticket: run.ticket,
+        requestedBy: member.kind === 'member' ? member.member : null,
+        budget: run.budget_micro_usd,
+        deadline: deadlineOf(run),
+        settings: replaySettings(run.settings, replayed),
+        input: start.value,
+        actor: actorOf(context.scope),
       });
       return ok(created.runId);
     });

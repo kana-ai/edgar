@@ -222,6 +222,9 @@ export const CancelInput = z.strictObject({
 /** A finished run to delete, at the version the person read. */
 export const DeleteInput = z.strictObject({ runId: Identifier, expectedVersion: Version });
 
+/** A run to replay; the new run is returned. */
+export const ReplayInput = z.strictObject({ runId: Identifier, expectedVersion: Version });
+
 /** The run a delete removed. */
 export const RunDeleted = z.strictObject({ runId: Identifier });
 

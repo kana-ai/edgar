@@ -20,7 +20,7 @@ import {
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import { approvalQuestion, recommended } from '../../src/shared/messages';
-import { Committed, Drafted, Seen, Triaged } from '../../src/shared/state';
+import { Committed, Drafted, Seen, Triaged, Vetted } from '../../src/shared/state';
 import {
   cardAgents,
   deployWaitSeconds,
@@ -4399,5 +4399,52 @@ describe('every obstacle in the review loop leads on', () => {
     expect(state.log).toContain('forge:ready');
     const replanned = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1];
     expect(replanned).toContain('These checks did not pass: unit (failed).');
+  });
+});
+
+/**
+ * Lists the forge calls of a run that write: every call but reading a branch head or a commit's checks.
+ * @param state The world.
+ * @returns The writing calls, in order.
+ */
+function forgeWrites(state: World): readonly string[] {
+  return state.log.filter(
+    (entry) =>
+      entry.startsWith('forge:') &&
+      !entry.startsWith('forge:head') &&
+      !entry.startsWith('forge:checks'),
+  );
+}
+
+describe('a replay', () => {
+  test('ends after the verifier with the change, its findings and the verdict in its state, before any forge write', async () => {
+    const state = world();
+    state.replay = true;
+    const driven = await drive(flow(state), state, { ...team, base });
+    expect([driven.failure, driven.waiting, driven.cancelled]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(driven.reached).toContain('review');
+    expect(driven.reached.slice(-3)).toEqual(['vet', 'vetted', 'ended']);
+    expect(forgeWrites(state)).toEqual([]);
+    expect([state.commits, state.drafts, state.asked, state.notified]).toEqual([[], [], [], []]);
+    const ended = Vetted.parse(state.stored.get('ended'));
+    expect(ended.slot.base).toBe(base);
+    expect(ended.rounds.map((round) => round.changedPaths)).toEqual([
+      ['src/button.ts', 'tests/button.test.ts'],
+    ]);
+    expect(ended.vetting.verdict).toBe('ship');
+  });
+
+  test('ends after the verifier for a change that would wait for a person before the branch, asking nobody', async () => {
+    const state = world();
+    state.replay = true;
+    state.project = { ...state.project, protected: ['src/**'] };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBeUndefined();
+    expect(driven.reached.slice(-3)).toEqual(['vet', 'vetted', 'ended']);
+    expect([state.asked, forgeWrites(state)]).toEqual([[], []]);
   });
 });

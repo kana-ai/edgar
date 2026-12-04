@@ -27,12 +27,12 @@ const VetReply = z.discriminatedUnion('verdict', [
 ]);
 
 /**
- * Reads the verifier's reply: ship and hold go on to the evidence and the branch with what no check proved, and a held change's pull request stays a draft that says why; a change to a protected path, or a project whose approvals ask a person before the branch or the pull request, owes one plain question with the answer Edgar recommends and parks on a person before any branch: a hold says the verifier's own question and recommendation, and the others recommend opening the pull request.
+ * Reads the verifier's reply: ship and hold go on to the evidence and the branch with what no check proved, and a held change's pull request stays a draft that says why; a change to a protected path, or a project whose approvals ask a person before the branch or the pull request, owes one plain question with the answer Edgar recommends and parks on a person before any branch: a hold says the verifier's own question and recommendation, and the others recommend opening the pull request. A replay ends here, with the change, its findings and the verdict in its state, before any branch.
  * shortcut: `push_branch` and `open_pr` share this one wait before the branch, so nothing reaches the forge unapproved; split them once a project needs the branch pushed before a person approves the pull request.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param reply The verifier's reply.
- * @returns The state for the hold wait, a jump to the evidence, the jump back to the verifier for a reply that does not match, or the failure.
+ * @returns The state for the hold wait, a jump to the evidence, the jump to the end for a replay, the jump back to the verifier for a reply that does not match, or the failure.
  */
 export async function vetted(
   ports: CardPorts,
@@ -41,7 +41,7 @@ export async function vetted(
 ): Promise<
   Result<
     | z.infer<typeof Vetted>
-    | Jump<'evidence' | 'vet', z.infer<typeof Vetted> | z.infer<typeof Reviewed>>,
+    | Jump<'evidence' | 'vet' | 'ended', z.infer<typeof Vetted> | z.infer<typeof Reviewed>>,
     CallFailure
   >
 > {
@@ -51,7 +51,9 @@ export async function vetted(
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: vetting, state } = read.value;
-  return ok(await cleared(ports, context, { ...state, vetting }));
+  const next = { ...state, vetting };
+  if (await ports.replay(context)) return ok(new Jump('ended', next));
+  return ok(await cleared(ports, context, next));
 }
 
 /**

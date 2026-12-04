@@ -424,7 +424,7 @@ function fixSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The verifier, after the checks passed and the review loop ended: first the evidence the mounted providers collect, which the verifier and the person asked are told of; ship and hold go on to the branch, a hold's pull request staying a draft, and a protected path or an approval parks on a person with no limit. The evidence step collects only for a run that was past the first when this release adopted it.
+ * The verifier, after the checks passed and the review loop ended: first the evidence the mounted providers collect, which the verifier and the person asked are told of; ship and hold go on to the branch, a hold's pull request staying a draft, and a protected path or an approval parks on a person with no limit; a replay ends after the verifier. The evidence step collects only for a run that was past the first when this release adopted it.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -445,7 +445,7 @@ function vetSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       6,
       z.union([Vetted, Reviewed]),
       (context, reply) => vetted(ports, context, reply),
-      ['evidence', 'vet'],
+      ['evidence', 'vet', 'ended'],
     ),
     closingWait('hold', 6, Vetted, cardAnswers.hold),
     defineLocalStep({

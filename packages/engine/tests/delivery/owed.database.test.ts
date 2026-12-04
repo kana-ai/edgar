@@ -7,7 +7,7 @@ import { drain } from '../../src/delivery/drain';
 import { owe, outwardRedactor } from '../../src/delivery/owe';
 import { owedLane, resendOwed, type OwedTarget, type OwedWrite } from '../../src/delivery/owed';
 import { newLeaseToken, tokenHash } from '../../src/store/leases';
-import { release } from '../seed';
+import { markReplay, release, seedProject, seedRun } from '../seed';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 
 const fresh: { current?: FreshDatabase } = {};
@@ -179,6 +179,37 @@ function recorder(
 }
 
 describe('owed writes', () => {
+  test("owes nothing for a replay, so its card never hears of it, while the card's real run still owes", async () => {
+    const target = `ENG-${crypto.randomUUID()}`;
+    const project = await seedProject(database());
+    const real = await seedRun(database(), project);
+    const replay = await seedRun(database(), project);
+    await markReplay(database(), replay, real);
+    await transaction(database(), async (open) => {
+      await owe(open, {
+        extension: 'tracker',
+        target,
+        slot: 'status',
+        desired: 'Done',
+        runId: replay,
+      });
+      await owe(open, {
+        extension: 'tracker',
+        target,
+        slot: 'comment',
+        desired: 'Hi.',
+        runId: real,
+      });
+      return ok(undefined);
+    });
+    const rows = await database()
+      .selectFrom('owed_writes')
+      .select(['slot', 'run_id'])
+      .where('target', '=', target)
+      .execute();
+    expect(rows).toEqual([{ slot: 'comment', run_id: real }]);
+  });
+
   test('stores a write with every key shape redacted, so neither the target nor the database keeps one', async () => {
     const target = `ENG-${crypto.randomUUID()}`;
     await oweSlot(target, `I stopped: the log shows ghp_${'a'.repeat(36)}.`, 'comment:ended');

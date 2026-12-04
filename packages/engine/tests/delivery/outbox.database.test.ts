@@ -7,7 +7,7 @@ import { drain, noAnswer } from '../../src/delivery/drain';
 import { outwardRedactor } from '../../src/delivery/owe';
 import { enqueue, outboxLane, type OutboxMessage } from '../../src/delivery/outbox';
 import { tokenHash, newLeaseToken } from '../../src/store/leases';
-import { release, seedProject, seedRun } from '../seed';
+import { markReplay, release, seedProject, seedRun } from '../seed';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 
 const fresh: { current?: FreshDatabase } = {};
@@ -105,6 +105,22 @@ function stoppingOn(
 }
 
 describe('outbox', () => {
+  test('stores no message of a replay, so nobody hears of it, while a real run still sends', async () => {
+    const subscriber = `replay-${crypto.randomUUID()}`;
+    const project = await seedProject(database());
+    const real = await seedRun(database(), project);
+    const replay = await seedRun(database(), project);
+    await markReplay(database(), replay, real);
+    await enqueueAll(subscriber, ['replayed'], { runId: replay, maxAttempts: 3 });
+    await enqueueAll(subscriber, ['real'], { runId: real, maxAttempts: 3 });
+    const rows = await database()
+      .selectFrom('outbox')
+      .select(['dedupe_key', 'run_id'])
+      .where('subscriber', '=', subscriber)
+      .execute();
+    expect(rows).toEqual([{ dedupe_key: 'real', run_id: real }]);
+  });
+
   test('two dispatchers claim disjoint rows', async () => {
     const subscriber = `race-${crypto.randomUUID()}`;
     await enqueueAll(subscriber, ['a', 'b', 'c', 'd'], { runId: null, maxAttempts: 3 });

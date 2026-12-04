@@ -148,6 +148,11 @@ export const errors = {
     description: 'Run #{run} is #{status}; only a failed or cancelled run can be retried.',
     fix: 'Cancel the run first, or send a parked run back to a stage.',
   },
+  error_run_not_replayable: {
+    kind: 'invalid',
+    description: 'Run #{run} cannot be replayed: only a card.to-pr run of a card can.',
+    fix: 'Replay a run a card started, or one of its retries.',
+  },
   error_run_stage_unreached: {
     kind: 'conflict',
     description: 'Run #{run} never reached stage #{stage}, so a retry cannot start there.',

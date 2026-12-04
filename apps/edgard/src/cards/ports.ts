@@ -22,7 +22,7 @@ import {
   type Result,
 } from '@edgar/core';
 import type { Database } from '@edgar/database';
-import type { Workflow } from '@edgar/engine';
+import { replaying, type Workflow } from '@edgar/engine';
 import {
   gitPortFor,
   readHostFacts,
@@ -235,6 +235,7 @@ export function cardPorts(context: CardContext): CardPorts {
     owe: oweOf(),
     ask: askOf(),
     decide: decideOf(),
+    replay: (context) => replaying(context.transaction, context.runId),
     notify: notifyOf(),
     unfinished: unfinishedOf(),
     ...closingOf(context.silences),

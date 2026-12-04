@@ -22,6 +22,7 @@ import { enqueueAsk } from '../delivery/notify';
 import { errors } from '../error';
 import { recover } from '../machine/recover';
 import { commit, type FailureFacts } from '../store/guard';
+import { replaying } from '../store/replay';
 import { consumeSignal, refuseSignal, tellAnswered, type ConsumedSignal } from '../store/signals';
 import {
   deriveCallKey,
@@ -329,7 +330,27 @@ async function consumeKept(
 }
 
 /**
- * Starts a wait or resumes one: with the run locked first, a kept signal of the wait's name that its output schema reads finishes it on either entry, and one it cannot read is refused; otherwise the run waits until its limit, capped by the run's deadline unless the wait outlives it, when the deadline moves to the wait's end, or with no limit for a person wait without one; a person wait also queues its question's ask.
+ * Ends a replay that reaches a person wait with no answer kept, cancelled as asked: a replay asks nobody, and the question it recorded stays on the run.
+ * @param open The wait's transaction.
+ * @param execution The execution.
+ * @param definition The wait step.
+ * @param row The step row.
+ * @returns The cancelled outcome, or undefined when the run waits as usual.
+ */
+async function askedReplay(
+  open: DatabaseTransaction,
+  execution: Execution,
+  definition: WaitStep<unknown, unknown>,
+  row: StepRow,
+): Promise<Result<StepOutcome, Problem> | undefined> {
+  if (definition.on !== 'person' || row.status !== 'pending') return undefined;
+  if (!(await replaying(open, execution.fence.runId))) return undefined;
+  const asked = problem(errors, 'error_replay_asked', { step: definition.name });
+  return cancelOn(open, execution, row.id, asked);
+}
+
+/**
+ * Starts a wait or resumes one: with the run locked first, a kept signal of the wait's name that its output schema reads finishes it on either entry, and one it cannot read is refused; otherwise a replay at a person wait ends as asked, and any other run waits until its limit, capped by the run's deadline unless the wait outlives it, when the deadline moves to the wait's end, or with no limit for a person wait without one; a person wait also queues its question's ask.
  * @param execution The execution.
  * @param definition The step definition.
  * @param row The step row, pending or waiting.
@@ -345,6 +366,8 @@ async function runWait(
     const consumed =
       name === null ? undefined : await consumeKept(open, execution, definition, { row, name });
     if (consumed !== undefined) return consumed;
+    const asked = await askedReplay(open, execution, definition, row);
+    if (asked !== undefined) return asked;
     const ends =
       definition.timeoutSeconds === null
         ? null

@@ -116,6 +116,19 @@ A retry decides again, from the run's item, by the grants as they stand at the r
 - Answering a question and deciding an approval always need a signed-in person. The local service account may not do either.
 - `edgar runs stop`, `edgar runs retry` and `edgar runs return` let an operator move a run by hand.
 
+## Replays
+
+An Admin can replay a past `card.to-pr` run of a card with `edgar runs replay <runId> --expected-version <n>`, or `POST /v1/runs/:runId/replays`. A replay runs the card again on the current code, to measure what a change to EDGAR does to cost and quality. Each replay is a new run of the same card:
+
+- It starts from the card as its first run read it, with a fresh budget, at the base commit the replayed run's checkout was made at, so it reads the same tree. A run that never made a checkout is replayed on the default branch as it is now.
+- It writes nothing outward: no comment, status, label or close on the card, no message in chat or by email, and no question to a person. It still reads the forge and the card.
+- It ends after the verifier, before any branch, with the change, the review's findings and the verdict kept in its state. It ends `succeeded`.
+- A question ends it `cancelled` with `error_replay_asked`, and the question stays on its page. An answer EDGAR gives itself does not stop it.
+- It is not one of the card's runs: it never holds, starts, ends or is ended by the card's real runs, a comment on the card does not reach it, and its failure is not reported as one of EDGAR's own faults.
+- Spend caps and claim holds apply as to any run. While new work is paused, it starts only when the pause allows its card, as `edgar pause allow` does for the card's real runs.
+
+A retry of a replay is a replay too.
+
 ## Release notes
 
 A project with [`[releases]`](../reference/configuration.md#releases) gets release notes, built from what EDGAR already records. A release is a commit the releases extension reported running in an environment when a card's fix went live there, dated by its first deploy. Each release lists the cards it shipped:
