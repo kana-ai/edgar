@@ -279,6 +279,12 @@ export interface Forge {
     dismissal: ReviewDismissal,
     signal: AbortSignal,
   ) => Promise<Result<void, ProviderError>>;
+  /** Closes an open pull request without merging it, as when the run that opened it ends without it; one already closed or merged is success with no write. Optional, since not every forge can close a pull request. */
+  readonly close?: (
+    repository: RepositoryName,
+    pull: number,
+    signal: AbortSignal,
+  ) => Promise<Result<void, ProviderError>>;
   /** Marks a draft ready for review; a pull request already ready is success. */
   readonly ready: (
     repository: RepositoryName,
