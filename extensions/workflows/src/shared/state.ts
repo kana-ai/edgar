@@ -140,8 +140,16 @@ export const ProjectFacts = z.strictObject({
   extensions: z.record(z.string(), z.record(z.string(), json)).exactOptional(),
   stages: z.record(z.string().min(1).max(40), StageSettings).default({}),
   knobs: z
-    .strictObject({ growthRatio: z.number().min(1).max(10), extraFiles: z.int().min(0).max(50) })
-    .default({ growthRatio: reviewLimits.maxGrowthRatio, extraFiles: reviewLimits.maxExtraFiles }),
+    .strictObject({
+      growthRatio: z.number().min(1).max(10),
+      extraFiles: z.int().min(0).max(50),
+      bounceWithoutFindings: z.boolean().default(true),
+    })
+    .default({
+      growthRatio: reviewLimits.maxGrowthRatio,
+      extraFiles: reviewLimits.maxExtraFiles,
+      bounceWithoutFindings: true,
+    }),
 });
 /** What the workflow needs to know about the run's project. */
 export type ProjectFacts = z.infer<typeof ProjectFacts>;

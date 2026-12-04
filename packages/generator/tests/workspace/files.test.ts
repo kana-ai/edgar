@@ -105,6 +105,7 @@ describe('the root edgar.toml', () => {
     expect(parsed.ok ? Object.keys(parsed.value.workflows['card.to-pr'] ?? {}) : []).toEqual([
       'review_growth_ratio',
       'review_extra_files',
+      'bounce_without_findings',
     ]);
   });
 

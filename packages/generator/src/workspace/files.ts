@@ -73,6 +73,7 @@ const knobDefaults = [
   '# [workflows."card.to-pr"]',
   '# review_growth_ratio = 1.5',
   '# review_extra_files = 2',
+  '# bounce_without_findings = true',
   '',
 ];
 

@@ -201,7 +201,7 @@ export function world(): World {
       analyze: false,
       neighbours: [],
       stages: {},
-      knobs: { growthRatio: 1.5, extraFiles: 2 },
+      knobs: { growthRatio: 1.5, extraFiles: 2, bounceWithoutFindings: true },
     },
     replies: {
       triage: JSON.stringify({ decision: 'work', reason: 'The button submits twice.', facts: [] }),
