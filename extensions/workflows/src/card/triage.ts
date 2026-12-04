@@ -80,6 +80,9 @@ async function requested(
   if (!forge.ok) return forge;
   const request = forge.value.requestReview;
   if (request === undefined) return refused("this project's forge cannot be asked for a review");
+  const replay = await ports.replay(context);
+  if (!replay.ok) return replay;
+  if (replay.value) return refused('a replay asks nobody for a review');
   const read = await forge.value.pull(pull.repository, pull.number, signal);
   if (!read.ok && read.error.retry === 'temporary') return read;
   if (!read.ok) return refused('the pull request could not be read');
@@ -104,7 +107,32 @@ function unreadableFacts(count: number): string {
 }
 
 /**
- * Asks for the review a "review" decision names, and checks the facts a "nothing" decline or a proposed close rests on before the run acts on it: each commit it cites must be in the project's repository and on its default branch, read through the forge, and any other fact it cites cannot be checked here, so it is listed, as is a fact that could not be read. A decline that cites no fact, and every other decision, passes as it is. A temporary forge failure is returned, so the step is tried again; anything else that cannot be confirmed is listed.
+ * Reads the commit a decline's commits must be on: for a replay, the base it was pinned to, so it judges the tree its run read; otherwise the default branch's head now.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param seen The run's state at triage.
+ * @param signal Stops the forge call.
+ * @returns The commit, undefined when the head could not be read, or a temporary failure.
+ */
+async function tipOf(
+  ports: CardPorts,
+  context: StepContext,
+  seen: z.infer<typeof Seen>,
+  signal: AbortSignal,
+): Promise<Result<string | undefined, CallFailure>> {
+  const replay = await ports.replay(context);
+  if (!replay.ok) return replay;
+  if (replay.value && seen.input.base !== null) return ok(seen.input.base);
+  const forge = forgeOf(ports, seen.project.mount);
+  if (!forge.ok) return forge;
+  const { repository, defaultBranch } = seen.project;
+  const head = await forge.value.head(repository, defaultBranch, signal);
+  if (!head.ok && head.error.retry === 'temporary') return head;
+  return ok(head.ok ? head.value : undefined);
+}
+
+/**
+ * Asks for the review a "review" decision names, and checks the facts a "nothing" decline or a proposed close rests on before the run acts on it: each commit it cites must be in the project's repository and on its default branch, read through the forge, or for a replay on the base it was pinned to, and any other fact it cites cannot be checked here, so it is listed, as is a fact that could not be read. A decline that cites no fact, and every other decision, passes as it is. A temporary forge failure is returned, so the step is tried again; anything else that cannot be confirmed is listed.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply Triage's reply.
@@ -134,9 +162,8 @@ export async function confirmed(
   const { project } = stored.value;
   const forge = forgeOf(ports, project.mount);
   if (!forge.ok) return forge;
-  const head = await forge.value.head(project.repository, project.defaultBranch, signal);
-  if (!head.ok && head.error.retry === 'temporary') return head;
-  const tip = head.ok ? head.value : undefined;
+  const tip = await tipOf(ports, context, stored.value, signal);
+  if (!tip.ok) return tip;
   for (const fact of commits) {
     const short = fact.sha.slice(0, 12);
     const compare = forge.value.contains;
@@ -144,11 +171,11 @@ export async function confirmed(
       unconfirmed.push(`${short} is in ${fact.repository}, not in ${project.repository}`);
       continue;
     }
-    if (tip === undefined || compare === undefined) {
+    if (tip.value === undefined || compare === undefined) {
       unconfirmed.push(`${short} could not be compared with ${project.defaultBranch}`);
       continue;
     }
-    const held = await compare(project.repository, fact.sha, tip, signal);
+    const held = await compare(project.repository, fact.sha, tip.value, signal);
     if (!held.ok && held.error.retry === 'temporary') return held;
     if (!held.ok) unconfirmed.push(`${short} could not be found in ${project.repository}`);
     else if (!held.value) unconfirmed.push(`${short} is not on ${project.defaultBranch}`);

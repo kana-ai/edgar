@@ -3,14 +3,16 @@ import type { DatabaseTransaction, JsonValue } from '@edgar/database';
 import { sql, type RawBuilder } from 'kysely';
 
 /**
- * Marks a run's frozen settings as a replay of another run, so the replay writes nothing outward and stays out of its card's family; a retry and a part keep the mark, since they copy the settings.
+ * Marks a run's frozen settings as a replay of another run, so the replay writes nothing outward and stays out of its card's family; a retry and a part keep the mark, since they copy the settings, and a replay of a replay keeps the first run it replays, so every replay names the real run.
  * @param settings The settings of the run replayed.
  * @param of The run replayed.
  * @returns The settings with the mark, or only the mark when the settings are no object.
  */
 export function replaySettings(settings: JsonValue, of: RunId): JsonValue {
-  const kept = settings !== null && typeof settings === 'object' && !Array.isArray(settings);
-  return { ...(kept ? settings : {}), replay: of };
+  if (settings === null || typeof settings !== 'object' || Array.isArray(settings))
+    return { replay: of };
+  const root = settings['replay'];
+  return { ...settings, replay: typeof root === 'string' ? root : of };
 }
 
 /**

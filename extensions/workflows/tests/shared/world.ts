@@ -502,7 +502,7 @@ export function ports(state: World): CardPorts {
       state.decided.push(decided);
       state.answers.unshift({ answer: decided.optionId });
     },
-    replay: async () => state.replay,
+    replay: async () => ok(state.replay),
     closable: async () => state.closable,
     close: async (_context, decision) => {
       if (state.closable) state.silenced.push(decision);

@@ -1,8 +1,10 @@
 import type { CardPorts } from '@edgar/extension-workflows';
-import { memberId, microUsd, ok, projectId } from '@edgar/core';
+import { err, memberId, microUsd, ok, problem, projectId, runId } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
-import { createRun, feedSettings, type FeedSettings } from '@edgar/engine';
+import { createRun, feedSettings, replaying, type FeedSettings } from '@edgar/engine';
 import { z } from 'zod';
+import { errors } from '../error';
+import { failure } from './records';
 
 /** What a team item's run keeps of the feed that started it, as a move reads it: a machine-written item's run names its source, and a person's card names its author. */
 const TeamRun = z.looseObject({
@@ -139,23 +141,30 @@ async function startedBy(
 }
 
 /**
- * Builds the port that lists the other projects a run's finding can be moved to.
+ * Builds the port that lists the other projects a run's finding can be moved to; none for a replay, which never moves its card.
  * @returns The port.
  */
 export function movableOf(): CardPorts['movable'] {
   return async (context) => {
+    if (await replaying(context.transaction, context.runId)) return [];
     const { places } = await placesOf(context.transaction, context.runId);
     return [...new Set(places.map((place) => place.project))];
   };
 }
 
 /**
- * Builds the port that moves a run's finding: a run of the same workflow, item, title, budget and deadline starts in the other project, under that project's own feed and the finding's own key, so replies, closes and later versions of the finding follow it there.
+ * Builds the port that moves a run's finding: a run of the same workflow, item, title, budget and deadline starts in the other project, under that project's own feed and the finding's own key, so replies, closes and later versions of the finding follow it there. A replay is refused with error_replay_not_movable, since a move would start a real run.
  * @returns The port.
  */
 export function moveOf(): CardPorts['move'] {
   return async (context, move) => {
     const open = context.transaction;
+    if (await replaying(open, context.runId)) {
+      const found = problem(errors, 'error_replay_not_movable', {
+        run: runId.parse(context.runId),
+      });
+      return err(failure(found));
+    }
     const { parent, origin, settings, key, places } = await placesOf(open, context.runId);
     const place = places.find((each) => each.project === move.project);
     if (settings === undefined || origin === undefined || place === undefined) return ok(false);

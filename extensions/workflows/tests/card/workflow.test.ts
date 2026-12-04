@@ -4403,7 +4403,7 @@ describe('every obstacle in the review loop leads on', () => {
 });
 
 /**
- * Lists the forge calls of a run that write: every call but reading a branch head or a commit's checks.
+ * Lists the forge calls of a run that write: every call but reading a branch head, a commit's checks, a pull request or whether a commit is on a branch.
  * @param state The world.
  * @returns The writing calls, in order.
  */
@@ -4412,7 +4412,9 @@ function forgeWrites(state: World): readonly string[] {
     (entry) =>
       entry.startsWith('forge:') &&
       !entry.startsWith('forge:head') &&
-      !entry.startsWith('forge:checks'),
+      !entry.startsWith('forge:checks') &&
+      !entry.startsWith('forge:pull') &&
+      !entry.startsWith('forge:contains'),
   );
 }
 
@@ -4446,5 +4448,60 @@ describe('a replay', () => {
     expect(driven.waiting).toBeUndefined();
     expect(driven.reached.slice(-3)).toEqual(['vet', 'vetted', 'ended']);
     expect([state.asked, forgeWrites(state)]).toEqual([[], []]);
+  });
+
+  test('with the verifier off, ends at the stage gate before any branch, writing nothing to the forge', async () => {
+    const state = world();
+    state.replay = true;
+    state.project = { ...state.project, stages: { vet: { approval: 'none', enabled: false } } };
+    const driven = await drive(flow(state), state, team);
+    expect([driven.failure, driven.waiting, driven.cancelled]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(driven.reached.slice(-2)).toEqual(['stage-vet', 'ended']);
+    expect([forgeWrites(state), state.commits, state.drafts]).toEqual([[], [], []]);
+    expect(Vetted.parse(state.stored.get('ended')).vetting.verdict).toBe('ship');
+  });
+
+  test('on a review decision, asks the forge for no review and ends as a review the forge could not take', async () => {
+    const state = world();
+    state.replay = true;
+    state.replies.triage = JSON.stringify({
+      decision: 'review',
+      reason: 'The card asks only for a review of octo/example#7.',
+      facts: [],
+      pull: { repository: 'octo/example', number: 7 },
+    });
+    state.pullRead = ok({
+      number: 7,
+      url: 'https://example.com/octo/example/pull/7',
+      head: 'fix-button',
+      headSha: made,
+      draft: false,
+      state: 'open',
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.reviewsAsked).toEqual([]);
+    expect(forgeWrites(state)).toEqual([]);
+  });
+
+  test('checks the commits a decline cites against its pinned base, not the branch head now', async () => {
+    const state = world();
+    state.replay = true;
+    const sha = 'd'.repeat(40);
+    state.onMain.add(sha);
+    state.replies.triage = JSON.stringify({
+      decision: 'nothing',
+      reason: 'Fixed by the commit that guards the button',
+      facts: [{ kind: 'commit', repository: 'octo/example', sha }],
+    });
+    const driven = await drive(flow(state), state, { ...team, base });
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.log.filter((entry) => entry.startsWith('forge:'))).toEqual([
+      'forge:contains:ddddddd',
+    ]);
   });
 });

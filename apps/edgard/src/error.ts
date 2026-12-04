@@ -153,6 +153,17 @@ export const errors = {
     description: 'Run #{run} cannot be replayed: only a card.to-pr run of a card can.',
     fix: 'Replay a run a card started, or one of its retries.',
   },
+  error_run_unpinned: {
+    kind: 'conflict',
+    description: 'Run #{run} made no checkout, so a replay could not read the same tree.',
+    fix: 'Replay a run that reached its checkout, the slot step.',
+  },
+  error_replay_not_movable: {
+    kind: 'rejected',
+    description:
+      'Replay #{run} cannot move its card to another project: a move would start a real run.',
+    fix: 'Nothing to do on the replay; replay the run of the project the card moved to.',
+  },
   error_run_stage_unreached: {
     kind: 'conflict',
     description: 'Run #{run} never reached stage #{stage}, so a retry cannot start there.',

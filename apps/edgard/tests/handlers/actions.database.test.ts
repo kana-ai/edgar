@@ -351,6 +351,64 @@ describe('runsReplay', () => {
       .execute();
     expect(started).toEqual([]);
   });
+
+  test('refuses a run that made no checkout, rather than replaying it on the branch tip', async () => {
+    const run = await seedRun(database, alpha, {
+      workflow: 'card.to-pr',
+      ticket: 'ENG-1',
+      status: 'failed',
+      failure: { code: 'error_step_failed' },
+      input: card,
+      ...finished,
+    });
+    const refused = await replay(
+      routes.runsReplay.input.parse({ runId: run, expectedVersion: 0 }),
+      admin,
+    );
+    expect(refused.ok ? 'ok' : refused.error.code).toBe('error_run_unpinned');
+  });
+
+  test('names the first run in a replay of a replay, at the same base', async () => {
+    const run = await cardRun();
+    const ask = async (of: string) =>
+      routes.runsReplay.input.parse({ runId: of, expectedVersion: (await runOf(of)).event_count });
+    const first = await replay(await ask(run), admin);
+    const created = first.ok ? first.value.runId : run;
+    const second = await replay(await ask(created), admin);
+    expect(second.ok ? 'ok' : second.error.code).toBe('ok');
+    const row = await database
+      .selectFrom('runs')
+      .select(['settings', 'input'])
+      .where('id', '=', second.ok ? second.value.runId : created)
+      .executeTakeFirstOrThrow();
+    expect(row).toMatchObject({ settings: { replay: run }, input: { base: pinned } });
+    expect(second.ok ? second.value.runId : run).not.toBe(created);
+  });
+
+  test('lets only an Admin retry a replay, since the retry is a replay too', async () => {
+    const run = await cardRun();
+    const first = await replay(
+      routes.runsReplay.input.parse({ runId: run, expectedVersion: 0 }),
+      admin,
+    );
+    const created = first.ok ? first.value.runId : run;
+    await database
+      .updateTable('runs')
+      .set({ status: 'cancelled', finished_at: new Date() })
+      .where('id', '=', created)
+      .execute();
+    const { event_count: version } = await runOf(created);
+    const ask = routes.runsRetry.input.parse({ runId: created, expectedVersion: version });
+    const byOperator = await retry(ask, operator);
+    const byAdmin = await retry(ask, admin);
+    expect(byOperator.ok ? 'ok' : byOperator.error.code).toBe('error_access_denied');
+    const retried = await database
+      .selectFrom('runs')
+      .select(['retry_of', 'settings'])
+      .where('id', '=', byAdmin.ok ? byAdmin.value.runId : created)
+      .executeTakeFirstOrThrow();
+    expect(retried).toMatchObject({ retry_of: created, settings: { replay: run } });
+  });
 });
 
 describe('runsRetry', () => {

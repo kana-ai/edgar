@@ -13,6 +13,7 @@ import {
 import {
   cancelRun,
   createRun,
+  replaying,
   replaySettings,
   resendOwed,
   retrust,
@@ -320,13 +321,37 @@ function deadlineOf(run: RunRecord): Date {
 }
 
 /**
- * Builds the retry handler: a failed or cancelled run starts again as a new run of the same pinned workflow, from its start or from a stage it reached, with a fresh budget and the deadline window the run kept, never one a wait or an answer stretched. Its trust is decided again from its item with the grants as they stand now, so an author an Admin added or removed since counts; a retry from a later stage whose trust changed is refused, since the stages before ran under the old trust. A run still going or waiting for a person is left alone, so a retry never ships or fails it. A repeat of the same retry finds the run the first made.
+ * Refuses a retry of a replay to anyone but an Admin of its project: the retry is a replay too, and only an Admin starts one.
+ * @param open The transaction.
+ * @param scope Who asks.
+ * @param run The run retried.
+ * @returns Nothing, or the refusal.
+ */
+async function retryAllowed(
+  open: DatabaseTransaction,
+  scope: Scope,
+  run: RunRecord,
+): Promise<Result<void, Problem>> {
+  if (!(await replaying(open, runId.parse(run.id)))) return ok(undefined);
+  const project = await open
+    .selectFrom('projects')
+    .select('slug')
+    .where('id', '=', run.project_id)
+    .executeTakeFirstOrThrow();
+  const allowed = authorize(scope, 'run.replay', ProjectName.parse(project.slug));
+  return allowed.ok ? ok(undefined) : err(allowed.error);
+}
+
+/**
+ * Builds the retry handler: a retry of a replay needs an Admin, as a replay does; a failed or cancelled run starts again as a new run of the same pinned workflow, from its start or from a stage it reached, with a fresh budget and the deadline window the run kept, never one a wait or an answer stretched. Its trust is decided again from its item with the grants as they stand now, so an author an Admin added or removed since counts; a retry from a later stage whose trust changed is refused, since the stages before ran under the old trust. A run still going or waiting for a person is left alone, so a retry never ships or fails it. A repeat of the same retry finds the run the first made.
  * @param dependencies The database, release, `[access]` and mounts.
  * @returns The handler.
  */
 export function createRunsRetry(dependencies: RetryDependencies): Handler<'runsRetry'> {
   return async (input, context) =>
     act(dependencies, context, input, 'run.retry', async (open, run) => {
+      const allowed = await retryAllowed(open, context.scope, run);
+      if (!allowed.ok) return allowed;
       if (run.status !== 'failed' && run.status !== 'cancelled')
         return err(problem(errors, 'error_run_not_retryable', { run: run.id, status: run.status }));
       const stage = (input.fromStage ?? 1) - 1;
@@ -360,8 +385,11 @@ export function createRunsRetry(dependencies: RetryDependencies): Handler<'runsR
     });
 }
 
+/** A full commit id. */
+const Commit = z.string().regex(/^[0-9a-f]{40}$/);
+
 /** A card.to-pr state that holds the run's checkout, with the base commit it was made at. */
-const Pinned = z.object({ slot: z.object({ base: z.string().regex(/^[0-9a-f]{40}$/) }) });
+const Pinned = z.object({ slot: z.object({ base: Commit }) });
 
 /** A run input whose keys a replay keeps as they are when it sets the base. */
 const InputObject = z.record(z.string(), z.json());
@@ -388,10 +416,10 @@ async function pinnedBase(open: DatabaseTransaction, run: RunRecord): Promise<st
 }
 
 /**
- * Reads the input a replay starts with: the card the run, or the run it retries, began with, at the base commit the run's checkout was made at, so the replay reads the same tree.
+ * Reads the input a replay starts with: the card the run, or the run it retries, began with, at the base commit the run's checkout was made at, so the replay reads the same tree; a replay that made no checkout yet gives the base it was pinned to.
  * @param open The transaction.
  * @param run The run replayed.
- * @returns The input, or error_run_not_replayable when no run of its chain began from the card.
+ * @returns The input, error_run_not_replayable when no run of its chain began from the card, or error_run_unpinned when the run made no checkout.
  */
 async function replayInput(
   open: DatabaseTransaction,
@@ -402,12 +430,13 @@ async function replayInput(
   if (!started.ok) return started;
   const card = InputObject.safeParse(started.value?.input);
   if (!card.success) return refused;
-  const base = await pinnedBase(open, run);
-  return ok(base === undefined ? card.data : { ...card.data, base });
+  const base = (await pinnedBase(open, run)) ?? Commit.safeParse(card.data['base']).data;
+  if (base === undefined) return err(problem(errors, 'error_run_unpinned', { run: run.id }));
+  return ok({ ...card.data, base });
 }
 
 /**
- * Builds the replay handler: an Admin runs a card's run again as a new run of the same pinned workflow, on the current code, with a fresh budget, the card's first input and the base commit the run's checkout was made at. The replay writes nothing outward, stays out of the card's family, and ends after the verifier; a question ends it as asked. Each replay is a new run; any run of a card can be replayed, whatever its state.
+ * Builds the replay handler: an Admin runs a card's run again as a new run of the same pinned workflow, on the current code, with a fresh budget, the card's first input and the base commit the run's checkout was made at. The replay writes nothing outward, stays out of the card's family, and ends before the branch; a question ends it as asked. A replay of a replay names the first run in its settings. Each replay is a new run, also on a client's repeat; any run of a card that made its checkout can be replayed, whatever its state.
  * @param dependencies The database and release.
  * @returns The handler.
  */

@@ -2,6 +2,7 @@ import { ok, type Result } from '@edgar/core';
 import { transaction, type Database, type DatabaseFailure } from '@edgar/database';
 import { sql } from 'kysely';
 import { enqueueHealth, notifierSubscriber } from '../delivery/notify';
+import { notReplay } from '../store/replay';
 
 /** The UTC hour from which a day's summary is queued. */
 const summaryHour = 8;
@@ -45,7 +46,7 @@ function summaryText(counts: ReadonlyMap<string, number>): string {
 }
 
 /**
- * Queues one summary of the last 24 hours of runs per UTC day, from 08:00 UTC; whichever worker gets there first queues it, the day's dedupe key keeps it once, and a day already queued counts nothing again.
+ * Queues one summary of the last 24 hours of runs, replays left out, per UTC day, from 08:00 UTC; whichever worker gets there first queues it, the day's dedupe key keeps it once, and a day already queued counts nothing again.
  * @param database The typed database.
  * @param now The time now.
  * @returns Nothing once queued or not yet due, or the database failure.
@@ -69,6 +70,7 @@ export async function summarizeDay(
       .select(['status', sql<number>`count(*)::int`.as('count')])
       .where('created_at', '>', new Date(now.getTime() - summaryWindow))
       .where('created_at', '<=', now)
+      .where(notReplay('runs'))
       .groupBy('status')
       .execute();
     await enqueueHealth(open, {

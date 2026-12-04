@@ -251,6 +251,24 @@ describe('a retry', () => {
   });
 });
 
+describe('a replay', () => {
+  test('lists no place and refuses to move, starting no run in the other project', async () => {
+    const { mount, run } = await found({ replay: crypto.randomUUID() });
+    const to = await projectWith(mount);
+    expect(await places(run)).toEqual([]);
+    const started = await inStep(run, async (context) =>
+      moveOf()(context, { project: to.slug, input: inputOf(run) }),
+    );
+    expect(started).toMatchObject({ ok: false, error: { code: 'error_replay_not_movable' } });
+    const runs = await fresh.database
+      .selectFrom('runs')
+      .select('id')
+      .where('project_id', '=', to.id)
+      .execute();
+    expect(runs).toEqual([]);
+  });
+});
+
 describe('move', () => {
   test("starts one run in the other project, on its own feed and the finding's card, and hands it the finding", async () => {
     const { mount, run } = await found();
