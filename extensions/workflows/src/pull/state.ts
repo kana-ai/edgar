@@ -70,6 +70,7 @@ const Discussion = z.strictObject({
   text: z.string().min(1).max(4000).exactOptional(),
   moved: z.boolean().exactOptional(),
   pushed: commitId.exactOptional(),
+  held: z.array(z.string().min(1)).exactOptional(),
   done: z.array(Landed).max(upheldLimit).exactOptional(),
   tree: z.string().min(1).max(200).exactOptional(),
   said: z.string().min(1).max(1000).exactOptional(),

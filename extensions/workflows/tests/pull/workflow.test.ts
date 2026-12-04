@@ -540,6 +540,10 @@ describe('pullReview', () => {
     expect(state.asked).toEqual([]);
     expect(commented(state)).toEqual([]);
     expect(subjects(state)).toEqual(['Apply the review suggestions F1 F2']);
+    expect(Posted.parse(state.stored.get('replied')).review).toMatchObject({
+      pushed: made,
+      held: ['src/button.ts', 'tests/button.test.ts'],
+    });
     expect(state.log.indexOf('forge:review')).toBeGreaterThan(state.log.indexOf('forge:commit'));
     expect(state.reviews).toHaveLength(1);
     const [review] = state.reviews;

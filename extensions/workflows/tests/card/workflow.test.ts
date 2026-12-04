@@ -2556,6 +2556,29 @@ describe('CI', () => {
     });
   });
 
+  test('a CI fix that puts a file back as the base has it pushes that file too, and keeps what the branch changes now', async () => {
+    const state = world();
+    state.checks = failingCi();
+    state.effects['ci-fix'] = [
+      (next) => {
+        next.checks = [[{ ...failedBuild, verdict: 'passed' }]];
+        next.tree = {
+          ...next.tree,
+          recorded: ['src/button.ts'],
+          changed: ['src/button.ts'],
+          fingerprint: { kind: 'computed', value: 'tree-ci' },
+        };
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.commits.map((commit) => commit.files.map((file) => file.path))).toEqual([
+      ['src/button.ts', 'tests/button.test.ts'],
+      ['src/button.ts', 'tests/button.test.ts'],
+    ]);
+    expect(state.stored.get('ready')).toMatchObject({ held: ['src/button.ts'] });
+  });
+
   test('a CI failure after max_repairs fixes stops with the pull request kept as a draft, says why on the card, and asks nobody', async () => {
     const state = world();
     state.limits = { ...state.limits, maxRepairs: 2 };

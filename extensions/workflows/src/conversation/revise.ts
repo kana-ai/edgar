@@ -343,7 +343,7 @@ async function committed(
 ): Promise<Result<z.infer<typeof Revised>, CallFailure>> {
   if (!passed(state)) return ok(state);
   const head = await pushed(ports, state, 'Apply the changes asked for in review', signal);
-  if (head.ok) return ok({ ...state, head: head.value });
+  if (head.ok) return ok({ ...state, head: head.value.head });
   return emptyChange(head.error) ? ok(state) : head;
 }
 

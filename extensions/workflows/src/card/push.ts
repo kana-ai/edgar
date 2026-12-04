@@ -209,28 +209,46 @@ export interface PushTarget {
   readonly cleared?: readonly string[];
   /** The base commit a merge commit merges into the branch, its second parent; the checkout's commit is that base then, so the files are the change against it. */
   readonly merge?: string;
+  /** The paths the branch changes against the checkout's commit since the run's last push to it; one the checkout holds as that commit has it again is sent as the commit has it, and a file gone from both is sent as a deletion. A merge commit's tree starts from the base it merges, so it sends none of them. */
+  readonly held?: readonly string[];
+}
+
+/** A push that landed: the branch's new head, and the paths the branch changes against the checkout's commit now, which the next push sends too. */
+export interface Pushed {
+  readonly head: string;
+  readonly held: readonly string[];
 }
 
 /**
- * Lists the files to commit: only paths recorded before the checks ran, none of them protected unless a person cleared it, scanned for credentials first, read from the slot.
+ * Lists the files to commit: the paths changed now, only those recorded before the checks ran, and the held paths the checkout holds as its commit has them again; none of them protected unless a person cleared it, the changed ones scanned for credentials first, all read from the slot.
  * @param ports The ports.
  * @param slot The checkout.
- * @param guarded The project's protected globs and the protected paths a person cleared.
+ * @param guarded The project's protected globs, the protected paths a person cleared, and the paths the branch held.
  * @param signal Stops the reads and the scan.
- * @returns The files, or the stop.
+ * @returns The files with the paths changed now, or the stop.
  */
 async function filesOf(
   ports: CardPorts,
   slot: SlotFacts,
-  guarded: { readonly globs: readonly string[]; readonly cleared: readonly string[] },
+  guarded: {
+    readonly globs: readonly string[];
+    readonly cleared: readonly string[];
+    readonly held: readonly string[];
+  },
   signal: AbortSignal,
-): Promise<Result<readonly CommitFile[], CallFailure>> {
+): Promise<
+  Result<
+    { readonly files: readonly CommitFile[]; readonly changed: readonly string[] },
+    CallFailure
+  >
+> {
   const tree = await ports.tree(slot, signal);
   if (!tree.ok) return tree;
   const paths = recordedPaths({ root: slot.path, paths: tree.value.recorded }, tree.value.changed);
   if (!paths.ok)
     return err(stop(problem(errors, 'error_paths_unrecorded', { paths: paths.error.join(', ') })));
-  const touched = protectedPaths(slot.path, guarded.globs, paths.value).filter(
+  const sent = [...paths.value, ...guarded.held.filter((path) => !paths.value.includes(path))];
+  const touched = protectedPaths(slot.path, guarded.globs, sent).filter(
     (path) => !guarded.cleared.includes(path),
   );
   if (touched.length > 0)
@@ -238,49 +256,70 @@ async function filesOf(
   const scanned = await ports.scan(slot, paths.value, signal);
   if (!scanned.ok) return err(stop(problem(errors, 'error_scan_refused', scanned.error)));
   const files: CommitFile[] = [];
-  for (const path of paths.value) {
+  for (const path of sent) {
     const contents = await ports.read(slot, path);
     if (!contents.ok) return contents;
     files.push({ path, contents: contents.value });
   }
-  return ok(files);
+  return ok({ files, changed: paths.value });
 }
 
 /**
- * Commits the recorded paths on a branch with the checkout's commit, or the commit it is pushed onto, as the expected head, after the credential scan, signed off when the project's repository asks for it; an empty change, a protected path no person cleared, and a branch that moved, end the run.
+ * Commits the recorded paths on a branch with the checkout's commit, or the commit it is pushed onto, as the expected head, after the credential scan, signed off when the project's repository asks for it, with each path an earlier push changed that the checkout put back; an empty change, a protected path no person cleared, and a branch that moved, end the run.
  * @param ports The ports.
  * @param target Who asked, the project, the checkout and the branch.
  * @param message The commit message.
  * @param signal Stops the call.
- * @returns The new head, or the failure.
+ * @returns The new head with the paths the branch changes now, or the failure.
  */
 export async function pushed(
   ports: CardPorts,
   target: PushTarget,
   message: string,
   signal: AbortSignal,
-): Promise<Result<string, CallFailure>> {
+): Promise<Result<Pushed, CallFailure>> {
   const team = teamOnly(target);
   if (!team.ok) return team;
   const forge = forgeOf(ports, target.project.mount);
   if (!forge.ok) return forge;
-  const guarded = { globs: target.project.protected, cleared: target.cleared ?? [] };
-  const files = await filesOf(ports, target.slot, guarded, signal);
-  if (!files.ok) return files;
-  if (files.value.length === 0) return err(stop(problem(errors, 'error_change_empty')));
+  const guarded = {
+    globs: target.project.protected,
+    cleared: target.cleared ?? [],
+    held: target.merge === undefined ? (target.held ?? []) : [],
+  };
+  const listed = await filesOf(ports, target.slot, guarded, signal);
+  if (!listed.ok) return listed;
+  const { files, changed } = listed.value;
+  if (changed.length === 0) return err(stop(problem(errors, 'error_change_empty')));
   const made = await forge.value.commit(
     {
       repository: target.project.repository,
       branch: target.branch,
       expectedHead: target.onto ?? target.slot.base,
       message,
-      files: files.value,
+      files,
       signOff: target.project.signOff,
       ...(target.merge === undefined ? {} : { merge: target.merge }),
     },
     signal,
   );
-  return made.ok ? ok(made.value.sha) : made;
+  return made.ok ? ok({ head: made.value.sha, held: changed }) : made;
+}
+
+/**
+ * Reads the paths the checkout changes against its commit, which a push whose answer was lost left the branch changing.
+ * @param ports The ports.
+ * @param slot The checkout.
+ * @param signal Stops the read.
+ * @returns The paths, or the failure.
+ */
+export async function heldNow(
+  ports: CardPorts,
+  slot: SlotFacts,
+  signal: AbortSignal,
+): Promise<Result<readonly string[], CallFailure>> {
+  const tree = await ports.tree(slot, signal);
+  return tree.ok ? ok(tree.value.changed) : tree;
 }
 
 /**
@@ -328,7 +367,7 @@ export async function committed(
   const target = { ...state, cleared: touchedProtected(state) };
   const message = state.work.commitMessage ?? pullTitle(state.plan);
   const head = await pushed(ports, target, message, signal);
-  return head.ok ? ok({ ...state, head: head.value }) : head;
+  return head.ok ? ok({ ...state, head: head.value.head, held: [...head.value.held] }) : head;
 }
 
 /**
@@ -347,7 +386,9 @@ export async function commitFound(
   if (!state.ok) return state;
   const head = await pushFound(ports, state.value, signal);
   if (!head.ok) return head;
-  return head.value === 'absent' ? ok('absent') : ok({ ...state.value, head: head.value.head });
+  if (head.value === 'absent') return ok('absent');
+  const held = await heldNow(ports, state.value.slot, signal);
+  return held.ok ? ok({ ...state.value, head: head.value.head, held: [...held.value] }) : held;
 }
 
 /**
@@ -377,18 +418,18 @@ const alreadyMerged =
 const repairMessage = 'Fix the checks that failed in CI';
 
 /**
- * The state after a CI fix was pushed: the new head, whose CI starts over from now.
+ * The state after a CI fix was pushed: the new head and the paths the branch changes now, whose CI starts over from now.
  * @param ports The ports, for the time.
  * @param state The drafted state before the push.
- * @param head The new head.
+ * @param push The new head and held paths.
  * @returns The state.
  */
 function repushedTo(
   ports: Pick<CardPorts, 'now'>,
   state: z.infer<typeof Drafted>,
-  head: string,
+  push: Pushed,
 ): z.infer<typeof Drafted> {
-  return { ...state, head, ci: fresh(ports) };
+  return { ...state, head: push.head, held: [...push.held], ci: fresh(ports) };
 }
 
 /**
@@ -443,9 +484,10 @@ export async function repushFound(
   if (!state.ok) return state;
   const head = await pushFound(ports, { ...state.value, onto: state.value.head }, signal);
   if (!head.ok) return head;
-  return head.value === 'absent'
-    ? ok('absent')
-    : ok(repushedTo(ports, state.value, head.value.head));
+  if (head.value === 'absent') return ok('absent');
+  const held = await heldNow(ports, state.value.slot, signal);
+  if (!held.ok) return held;
+  return ok(repushedTo(ports, state.value, { head: head.value.head, held: held.value }));
 }
 
 /** How long a run over the pull request limit waits before it counts again. */
