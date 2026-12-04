@@ -413,12 +413,12 @@ Sends a run back to an earlier stage.
 #### edgar runs stop
 
 ```text
-edgar runs stop <runId> --expected-version <n> [--reason <text>]
+edgar runs stop <runId> --expected-version <n> [--reason <text>] [--quiet true|false]
 ```
 
 Role: operator.
 
-Stops a run.
+Stops a run. With `--quiet true` nobody is told: no comment on its card, no update in its thread and no message to the person who started it. Use it to clear out runs nobody needs any more.
 
 #### edgar runs delete
 

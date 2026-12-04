@@ -96,7 +96,7 @@ const Ending = z.discriminatedUnion('kind', [
 ]);
 
 /**
- * Says whether the first notifier already tells the person what their chat notice says, so it is not sent to them twice: the same question, or how their run ended, unless a person sent it back in between, in a notice of its own or in the conversation that holds its question.
+ * Says whether the first notifier already tells the person what their chat notice says, so it is not sent to them twice: the same question, or how their run ended, unless a person sent it back in between, in the conversation that holds its question.
  * @param database The typed database.
  * @param notifier The first notifier, if one is mounted.
  * @param message The claimed row of their chat notice.

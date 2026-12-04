@@ -12,7 +12,7 @@ import { trackerCard } from '../feeds/mirror';
 /** How a run's thread hears it ended. */
 type EndedOutcome = Extract<QuestionUpdate, { readonly kind: 'ended' }>['outcome'];
 
-/** Each way the engine itself ends a run: what the card is told, as earlier versions handed a card back (why it stopped, whose fault it is, and what a person does next: a failed run can be retried, a parked one waits for a person), what the run's thread hears, and the one sentence a chat channel shows, a statement and never a question. */
+/** Each way the engine itself ends a run: what the card is told, as earlier versions handed a card back (why it stopped, whose fault it is, and what a person does next: a failed run can be retried, a parked one waits for a person), what the run's thread hears, and the one sentence its thread shows, a statement and never a question. */
 const endings = {
   failed: {
     outcome: 'failed',
@@ -58,7 +58,7 @@ const endings = {
   { readonly outcome: EndedOutcome; readonly text: string; readonly brief: string }
 >;
 
-/** What a chat channel is told when a failed run's failure may pass on its own. */
+/** What a run's thread is told when a failed run's failure may pass on its own. */
 const passingBrief =
   'My run stopped on a failure that may pass on its own. A retry from its page picks it up again.';
 
@@ -68,7 +68,7 @@ export type Ending = keyof typeof endings | { readonly stage: string };
 /**
  * What the card and the thread are told when the engine ends its run this way: a step that reached its stage's limit ran out of time, and gets more under its stage.
  * @param ending How the engine ended the run.
- * @returns The outcome the thread hears, the comment's text and the sentence a chat channel shows.
+ * @returns The outcome the thread hears, the comment's text and the sentence its thread shows.
  */
 function saidOf(ending: Ending): {
   readonly outcome: EndedOutcome;
@@ -93,23 +93,20 @@ export function endedText(ending: Ending): string {
   return saidOf(ending).text;
 }
 
-/** Where a failed or crashed run stopped, read from the run: its last unfinished step, the cause its failure gives, whether a retry may help, and its card's short key and link, never the tracker's own id, which means nothing to a reader. */
+/** Where a failed or crashed run stopped, read from the run: its last unfinished step, the cause its failure gives, whether a retry may help, and its card's short key, never the tracker's own id, which means nothing to a reader. */
 interface Stopped {
   readonly step: string | undefined;
   readonly cause: string | undefined;
   readonly temporary: boolean;
   readonly key: string | undefined;
-  readonly url: string | undefined;
-  readonly title: string;
 }
 
-/** A card as the first run of a retry chain names it: its short key and its link, each when it has one. */
+/** A card as the first run of a retry chain names it: its short key, when it has one. */
 interface CardName {
   readonly key: string | undefined;
-  readonly url: string | undefined;
 }
 
-/** What people are told when a run ends: the outcome its thread hears, the card comment's text, the run link's name and the sentence a chat channel shows. */
+/** What people are told when a run ends: the outcome its thread hears, the card comment's text, the run link's name and the sentence its thread shows. */
 interface Said {
   readonly outcome: EndedOutcome;
   readonly text: string;
@@ -127,13 +124,13 @@ const RunFailure = z.object({
 const retryDepth = 20;
 
 /**
- * Reads a run's card key and link from the first run of its retry chain, since a retry from a later stage starts from that stage's own state, not the card the chain began with.
+ * Reads a run's card key from the first run of its retry chain, since a retry from a later stage starts from that stage's own state, not the card the chain began with.
  * @param open The transaction.
  * @param run The run, a retry or not.
- * @returns The card's short key and link, each undefined when the first run's card has none.
+ * @returns The card's short key, undefined when the first run's card has none.
  */
 export async function cardNameOf(open: DatabaseTransaction, run: RunId): Promise<CardName> {
-  const found = await sql<{ readonly key: string | null; readonly url: string | null }>`
+  const found = await sql<{ readonly key: string | null }>`
     WITH RECURSIVE chain(id, retry_of, depth) AS (
       SELECT id, retry_of, 0 FROM runs WHERE id = ${run}
       UNION ALL
@@ -141,16 +138,16 @@ export async function cardNameOf(open: DatabaseTransaction, run: RunId): Promise
       FROM runs JOIN chain ON runs.id = chain.retry_of
       WHERE chain.depth < ${retryDepth}
     )
-    SELECT runs.input->'item'->>'key' AS key, runs.input->'item'->>'url' AS url
+    SELECT runs.input->'item'->>'key' AS key
     FROM chain JOIN runs ON runs.id = chain.id
     ORDER BY chain.depth DESC
     LIMIT 1`.execute(open);
   const first = found.rows[0];
-  return { key: first?.key ?? undefined, url: first?.url ?? undefined };
+  return { key: first?.key ?? undefined };
 }
 
 /**
- * Reads where a run stopped: its last step that did not finish, the cause and retry state of the run's failure, and its card's key, link and title.
+ * Reads where a run stopped: its last step that did not finish, the cause and retry state of the run's failure, and its card's short key.
  * @param open The transaction that ends the run.
  * @param run The run.
  * @returns Where it stopped; a run with no such step or failure leaves that part unknown.
@@ -158,7 +155,7 @@ export async function cardNameOf(open: DatabaseTransaction, run: RunId): Promise
 async function stoppedOf(open: DatabaseTransaction, run: RunId): Promise<Stopped> {
   const row = await open
     .selectFrom('runs')
-    .select(['failure', 'title'])
+    .select('failure')
     .where('id', '=', run)
     .executeTakeFirst();
   const step = await open
@@ -174,8 +171,7 @@ async function stoppedOf(open: DatabaseTransaction, run: RunId): Promise<Stopped
     step: step?.name,
     cause: failure.success ? (failure.data.message ?? undefined) : undefined,
     temporary: failure.success && failure.data.retry === 'temporary',
-    ...(await cardNameOf(open, run)),
-    title: row?.title.trim() ?? '',
+    key: (await cardNameOf(open, run)).key,
   };
 }
 
@@ -218,10 +214,10 @@ function stoppedText(ending: Ending, stopped: Stopped): string {
 }
 
 /**
- * The sentence a chat channel shows when a run ends: a failed run whose failure may pass on its own says a retry picks it up, any other ending says what its ending says.
+ * The sentence a run's thread shows when it ends: a failed run whose failure may pass on its own says a retry picks it up, any other ending says what its ending says.
  * @param ending How the engine ended the run.
  * @param stopped Where the run stopped.
- * @param brief The sentence the ending shows in a chat channel.
+ * @param brief The sentence the ending shows in a thread.
  * @returns The sentence.
  */
 function briefOf(ending: Ending, stopped: Stopped, brief: string): string {
@@ -296,48 +292,26 @@ async function tellCard(open: DatabaseTransaction, run: RunId, text: string): Pr
 }
 
 /**
- * Queues one ended notice for people: an update in the run's latest thread when it posted one, or else a notice of its own naming the run's card by its key and title, with the card comment's sentence.
+ * Queues one ended update in the run's latest thread when it posted one; a run that never posted is told in no channel, since a stopped run belongs on its card, as earlier versions did.
  * @param open The transaction that ends the run.
  * @param run The run.
- * @param said The outcome the thread hears, the comment's text, the run link's name and the sentence a chat channel shows.
- * @param stopped Where the run stopped, which names its card by its short key.
- * @returns Once the notice is queued; a repeat is kept once until a person sends the run back.
+ * @param said The outcome the thread hears, the comment's text, the run link's name and the sentence its thread shows.
+ * @returns Once the update is queued or skipped; a repeat is kept once until a person sends the run back.
  */
-async function tellPeople(
-  open: DatabaseTransaction,
-  run: RunId,
-  said: Said,
-  stopped: Stopped,
-): Promise<void> {
-  const dedupeKey = await stopKey(open, run, 'ended');
+async function tellThread(open: DatabaseTransaction, run: RunId, said: Said): Promise<void> {
   const question = await postedQuestion(open, run);
-  if (question !== undefined) {
-    const update: QuestionUpdate = {
-      kind: 'ended',
-      outcome: said.outcome,
-      said: said.text,
-      link: said.link,
-      brief: said.brief,
-    };
-    await enqueueNotice(open, {
-      runId: run,
-      dedupeKey,
-      notice: { kind: 'question_update', question, update },
-    });
-    return;
-  }
-  const card = { id: stopped.key, url: stopped.url, title: stopped.title, source: undefined };
+  if (question === undefined) return;
+  const update: QuestionUpdate = {
+    kind: 'ended',
+    outcome: said.outcome,
+    said: said.text,
+    link: said.link,
+    brief: said.brief,
+  };
   await enqueueNotice(open, {
     runId: run,
-    dedupeKey,
-    notice: {
-      kind: 'ended',
-      outcome: 'stopped',
-      card,
-      text: said.text,
-      link: said.link,
-      brief: said.brief,
-    },
+    dedupeKey: await stopKey(open, run, 'ended'),
+    notice: { kind: 'question_update', question, update },
   });
 }
 
@@ -364,7 +338,7 @@ async function tellBudget(open: DatabaseTransaction, run: RunId): Promise<void> 
 }
 
 /**
- * Tells a run's card, once, why the engine ended it, and people, once, that it stopped: in its thread when it posted one, or else in a notice of its own, in the transaction that ends it, and people, once, when it spent its budget; a second pass owes nothing more until a person sends the run back.
+ * Tells a run's card, once, why the engine ended it, its thread, once, when it posted one, and people, once, when it spent its budget, in the transaction that ends it; a run that never posted is told in no channel, and a second pass owes nothing more until a person sends the run back.
  * shortcut: only the run's own card is told, not the other cards its batch carries; tell those too once batched runs end this way often.
  * @param open The transaction that ends the run.
  * @param run The run.
@@ -384,19 +358,20 @@ export async function tellEnded(
   const said = { outcome, text, link: linkName(stopped), brief: briefOf(ending, stopped, brief) };
   const url = page(run);
   await tellCard(open, run, url === undefined ? text : `${text}\n\n[${said.link}](${url})`);
-  await tellPeople(open, run, said, stopped);
+  await tellThread(open, run, said);
   await tellRequesterEnded(open, run, 'failed', { text });
   if (ending === 'budget') await tellBudget(open, run);
 }
 
 /**
- * Tells a cancelled run's card, once, why it was cancelled when a step declined it or a member cancelled it, its latest thread that it was cancelled, and the person who started it why, unless they cancelled it; a run that never posted a thread is told nothing there, and a card closed or taken elsewhere is told nothing more; a second pass tells nothing until a person sends the run back.
+ * Tells a cancelled run's card, once, why it was cancelled when a step declined it or a member cancelled it, its latest thread that it was cancelled, and the person who started it why, unless they cancelled it; a quiet cancel tells no one, a run that never posted a thread is told nothing there, and a card closed or taken elsewhere is told nothing more; a second pass tells nothing until a person sends the run back.
  * @param open The transaction that cancels the run.
  * @param run The run.
  * @returns Once the update is queued or skipped.
  */
 export async function tellCancelled(open: DatabaseTransaction, run: RunId): Promise<void> {
   const why = await cancelledOf(open, run);
+  if (why.quiet) return;
   if (why.card !== undefined) await tellCard(open, run, why.card);
   const dedupeKey = await stopKey(open, run, 'ended');
   await followThread(open, run, dedupeKey, { kind: 'ended', outcome: 'cancelled' });

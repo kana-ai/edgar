@@ -100,6 +100,24 @@ describe('runsCancel', () => {
     expect(after.event_count).toBeGreaterThan(0);
   });
 
+  test('keeps a quiet cancel and its reason in the journal, where the ending reads them', async () => {
+    const run = await seedRun(database, alpha);
+    const input = routes.runsCancel.input.parse({
+      runId: run,
+      expectedVersion: 0,
+      reason: 'old run',
+      quiet: true,
+    });
+    expect((await cancel(input, operator)).ok).toBe(true);
+    const entry = await database
+      .selectFrom('step_events')
+      .select('data')
+      .where('run_id', '=', run)
+      .where('type', '=', 'run_cancelled')
+      .executeTakeFirstOrThrow();
+    expect(entry.data).toEqual({ by: operator.scope.key, reason: 'old run', quiet: true });
+  });
+
   test('refuses a stale version, a viewer and a hidden run, leaving each run pending', async () => {
     const run = await seedRun(database, alpha);
     const hidden = await seedRun(database, beta);
