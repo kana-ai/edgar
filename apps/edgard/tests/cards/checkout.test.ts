@@ -142,6 +142,19 @@ describe('the slot port', () => {
     expect(made.log).toEqual([`create ${run} octo/web ${base}`]);
   });
 
+  test('makes a retry from a stage past the checkout work in the checkout of the run it retried', async () => {
+    const retried = runIdSchema.parse('0195f0a0-0000-7000-8000-0000000000b1');
+    const made = slotsWith(ok(slot.path));
+    const port = slotOf(
+      contextWith({
+        slots: made.slots,
+        repositoryOf: async () => ok({ repository, project: 'web', checkout: retried }),
+      }),
+    );
+    expect(await port(step, 'octo/web', base, signal)).toMatchObject({ ok: true });
+    expect(made.log).toEqual([`create ${retried} octo/web ${base}`]);
+  });
+
   test("readies the new slot of the run's project before answering it, keeps it when its setup did not finish, and readies nothing when git failed", async () => {
     const prepared: string[] = [];
     const prepare = async (

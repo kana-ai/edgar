@@ -33,11 +33,15 @@ import type { Prepare } from './setup';
 export interface CheckoutContext {
   readonly slots: Slots;
   readonly git: GitPort;
-  readonly repositoryOf: (
-    runId: RunId,
-  ) => Promise<
+  readonly repositoryOf: (runId: RunId) => Promise<
     Result<
-      { readonly repository: Repository; readonly base?: string; readonly project: string },
+      {
+        readonly repository: Repository;
+        readonly base?: string;
+        readonly project: string;
+        /** The run whose checkout a retry from a stage past the checkout works in; none for the run's own. */
+        readonly checkout?: RunId;
+      },
       Problem
     >
   >;
@@ -212,7 +216,7 @@ function gitFailure(found: Problem): Problem & CallFailure {
 }
 
 /**
- * Builds the port that makes the run's checkout at a full commit id, from the mirror of the run's repository; idempotent per run. A checkout whose setup did not finish is kept: the setup logged why, and the checks that need it fail and say so.
+ * Builds the port that makes the run's checkout at a full commit id, from the mirror of the run's repository; idempotent per run, and for a retry from a stage past the checkout it is the checkout of the run it retried. A checkout whose setup did not finish is kept: the setup logged why, and the checks that need it fail and say so.
  * @param context The slot service and the run's repository.
  * @returns The port.
  */
@@ -233,7 +237,8 @@ export function slotOf(context: CheckoutContext): CardPorts['slot'] {
           }),
         ),
       );
-    const made = await context.slots.create(step.runId, found.value.repository, base);
+    const owner = found.value.checkout ?? step.runId;
+    const made = await context.slots.create(owner, found.value.repository, base);
     if (!made.ok) return err(gitFailure(made.error));
     await context.prepare?.(made.value.path, project, signal, step.runId);
     return ok(made.value.path);

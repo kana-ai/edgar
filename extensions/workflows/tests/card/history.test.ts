@@ -140,6 +140,24 @@ describe('the commits of the review rounds', () => {
     });
   });
 
+  test('a retry from the review goes on from the last saved round, with no new plan or implementation', async () => {
+    const first = world();
+    twoRounds(first);
+    await drive(flow(first), first, team);
+    const retry = world();
+    retry.history = saved;
+    const driven = await drive(
+      flow(retry),
+      retry,
+      first.stored.get('stage-review'),
+      'stage-review',
+    );
+    expect(driven.failure).toBeUndefined();
+    expect(retry.saves).toEqual([{ message: fixesMessage, after: savedHead(1) }]);
+    expect(retry.log.filter((entry) => /agent:(plan|implement)/.test(entry))).toEqual([]);
+    expect(retry.commits[0]?.history).toEqual(saved.slice(0, 1));
+  });
+
   test('sends the change as one commit, as before, when the saved commits cannot be read', async () => {
     const state = world();
     twoRounds(state, () => undefined, state.replies.fix);

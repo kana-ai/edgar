@@ -15,6 +15,7 @@ import {
   fromThrowing,
   ok,
   problem,
+  runId as runIdSchema,
   type Environment,
   type Forge,
   type ExtensionMount,
@@ -45,6 +46,7 @@ import {
   startTunnel,
 } from '@edgar/runtime';
 import { chmodSync } from 'node:fs';
+import { basename } from 'node:path';
 import { z } from 'zod';
 import type { SessionSettings } from '../configuration';
 import { errors } from '../error';
@@ -146,8 +148,27 @@ export function repositoryNameOf(url: string): string {
 /** The part of a run's input that names the commit its item was seen on. */
 const SeenInput = z.object({ item: z.object({ seenCommit: z.string().regex(/^[0-9a-f]{40}$/) }) });
 
+/** The part of a retry's input that names the checkout of the run it retried, as a retry from a stage past the checkout carries it. */
+const SlotInput = z.object({ slot: z.object({ path: z.string().min(1) }) });
+
 /**
- * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name, its checks, the timeouts its stages name, and the commit the run's item was seen on when it names one.
+ * Names the run whose checkout a retry works in: the run its input's checkout folder is named by, so the retry goes on from the work and the commits there; none for a run that is no retry, or whose input names no checkout.
+ * @param row The run's input and the run it retried.
+ * @param run The run.
+ * @returns The run the checkout belongs to, or undefined for the run's own.
+ */
+function checkoutRun(
+  row: { readonly input: unknown; readonly retry_of: string | null } | undefined,
+  run: RunId,
+): RunId | undefined {
+  if (row === undefined || row.retry_of === null) return undefined;
+  const path = SlotInput.safeParse(row.input).data?.slot.path;
+  const owner = path === undefined ? undefined : runIdSchema.safeParse(basename(path)).data;
+  return owner === run ? undefined : owner;
+}
+
+/**
+ * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name, its checks, the timeouts its stages name, the commit the run's item was seen on when it names one, and, for a retry from a stage past the checkout, the run whose checkout it works in.
  * @param database The worker's database.
  * @param projects The workspace's projects.
  * @returns A lookup by run, with the project's protected globs when it lists some, refusing a run whose project the workspace no longer has.
@@ -162,7 +183,7 @@ export function repositoryOf(
         await open
           .selectFrom('runs')
           .innerJoin('projects', 'projects.id', 'runs.project_id')
-          .select(['projects.slug', 'runs.input'])
+          .select(['projects.slug', 'runs.input', 'runs.retry_of'])
           .where('runs.id', '=', runId)
           .executeTakeFirst(),
       ),
@@ -174,6 +195,7 @@ export function repositoryOf(
       return err(problem(errors, 'error_run_not_found', { run: runId }));
     const repository = { name: repositoryNameOf(first.url), url: first.url };
     const seen = SeenInput.safeParse(found.value?.input).data?.item.seenCommit;
+    const owner = checkoutRun(found.value, runId);
     const globs = project.file.project.protected;
     return ok({
       repository,
@@ -183,6 +205,7 @@ export function repositoryOf(
       ...(globs.length === 0 ? {} : { protected: globs }),
       ...(first.branch === undefined ? {} : { base: first.branch }),
       ...(seen === undefined ? {} : { seenCommit: seen }),
+      ...(owner === undefined ? {} : { checkout: owner }),
     });
   };
 }

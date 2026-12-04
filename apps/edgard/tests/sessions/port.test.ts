@@ -1338,6 +1338,26 @@ function seenOn(seenCommit: string): () => Partial<PortDependencies> {
   });
 }
 
+describe('the checkout of a retry', () => {
+  test('opens a session of a retry from a stage past the checkout in the checkout of the run it retried', async () => {
+    const retried = runIdSchema.parse('0190f5e2-7c1a-7000-8000-0000000000ff');
+    const { sessions, trace } = portWith(() => ({
+      repositoryOf: () =>
+        Promise.resolve(
+          ok({
+            repository: { name: 'example', url: 'https://example.com/octo/example.git' },
+            project: 'example',
+            checks: [],
+            stages: {},
+            checkout: retried,
+          }),
+        ),
+    }));
+    await sessions.port.open(requestFor('coder'), signal);
+    expect(trace.specs[0]?.slot).toBe(`/srv/slots/${retried}`);
+  });
+});
+
 const pinnedSentence =
   "The code you read is commit abc1234, which was running when the problem was seen; the change itself will be made on the project's current branch, so a plan must name paths that still exist there.";
 

@@ -83,6 +83,40 @@ describe('the sessions wiring', () => {
     expect(found.ok ? 'seenCommit' in found.value : undefined).toBe(false);
   });
 
+  test('names the checkout of the run a retry from a stage past the checkout retried, and none for any other run', async () => {
+    const project = await seedProject(fresh.database, 'retried');
+    const first = await seedRun(fresh.database, project);
+    const input = { slot: { path: `/srv/slots/${first}`, base: 'a'.repeat(40) } };
+    const later = await seedRun(fresh.database, project, {
+      input,
+      retry_of: first,
+      retry_from_stage: 5,
+    });
+    const fresher = await seedRun(fresh.database, project, {
+      input: { item: {} },
+      retry_of: first,
+      retry_from_stage: 0,
+    });
+    const named = await seedRun(fresh.database, project, { input });
+    const find = repositoryOf(fresh.database, [
+      {
+        folder: '/w/projects/retried',
+        file: ProjectFile.parse({
+          project: { name: 'retried' },
+          repositories: [{ url: 'https://example.com/acme/retried.git' }],
+        }),
+      },
+    ]);
+    expect(await find(runIdSchema.parse(later))).toMatchObject({
+      ok: true,
+      value: { checkout: first },
+    });
+    for (const run of [fresher, named, first]) {
+      const found = await find(runIdSchema.parse(run));
+      expect(found.ok ? 'checkout' in found.value : undefined).toBe(false);
+    }
+  });
+
   test('reads the mode a run was started in with the tools the workspace gives it, and refuses a run that is gone or whose mode is unknown', async () => {
     const project = await seedProject(fresh.database, 'moded');
     const outside = await seedRun(fresh.database, project);
