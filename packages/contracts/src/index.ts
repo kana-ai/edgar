@@ -126,6 +126,8 @@ export {
   Pause,
   PauseEntry,
   PauseInput,
+  AllowInput,
+  AllowedCard,
   Settings,
   SettingsApplied,
   SettingsChange,

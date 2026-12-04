@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { memberId, type MemberId } from '@edgar/core';
 import { transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
-import { pauseState, pauseWork, resumeWork } from '../../src/store/pause';
+import { allowCard, pauseState, pauseWork, resumeWork } from '../../src/store/pause';
 import { seedProject, seedRun } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
@@ -63,6 +63,33 @@ describe('pauses', () => {
       { kind: 'health', state: 'paused', summary: 'New work is resumed.' },
     ]);
     await database().deleteFrom('outbox').execute();
+  });
+
+  test('names the card an open pause lets start by its project and ticket, records who allowed it, and names none once resumed', async () => {
+    const project = await seedProject(database());
+    const run = await seedRun(database(), project);
+    const ticket = `card-${crypto.randomUUID()}`;
+    await database().updateTable('runs').set({ ticket }).where('id', '=', run).execute();
+    const name = await database()
+      .selectFrom('projects')
+      .select('name')
+      .where('id', '=', project)
+      .executeTakeFirstOrThrow();
+    const by = await member('Lee');
+    await transaction(database(), (open) => pauseWork(open, by, 'Proving a fix'));
+    const allowed = await transaction(database(), (open) => allowCard(open, by, run));
+    const during = await pauseState(database());
+    const audit = await database()
+      .selectFrom('audit_log')
+      .select(['actor', 'detail'])
+      .where('action', '=', 'work.allowed')
+      .executeTakeFirstOrThrow();
+    await transaction(database(), (open) => resumeWork(open, by));
+    const after = await pauseState(database());
+    expect(allowed.ok).toBe(true);
+    expect(during.allowed).toEqual({ project: name.name, ticket });
+    expect(audit).toEqual({ actor: by, detail: { run, ticket } });
+    expect(after.allowed).toBeUndefined();
   });
 
   test("names the server for a pause through the server's own command line", async () => {

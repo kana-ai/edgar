@@ -215,6 +215,11 @@ export const errors = {
     description: 'New work is not paused, so there is nothing to resume.',
     fix: 'Pause new work first, or carry on: new runs start as they come.',
   },
+  error_run_without_card: {
+    kind: 'invalid',
+    description: 'The run #{run} has no card, so a pause cannot allow its card.',
+    fix: 'Name a run that came from a card, such as one a feeder started.',
+  },
   error_claims_held: {
     kind: 'conflict',
     description: 'Claims are held already.',

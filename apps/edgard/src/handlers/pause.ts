@@ -1,7 +1,14 @@
 import type { OutputOf } from '@edgar/contracts';
-import { ok, type MemberId } from '@edgar/core';
 import { transaction, type Database } from '@edgar/database';
-import { pauseState, pauseWork, resumeWork, type PauseRecord } from '@edgar/engine';
+import {
+  allowCard,
+  disallowCard,
+  pauseState,
+  pauseWork,
+  resumeWork,
+  type PauseRecord,
+} from '@edgar/engine';
+import { ok, runId, type MemberId } from '@edgar/core';
 import type { Scope } from '@edgar/access';
 import type { Handler } from '../http/pipeline';
 
@@ -34,6 +41,7 @@ async function shown(database: Database): Promise<OutputOf<'pause'>> {
   const state = await pauseState(database);
   return {
     paused: state.open === undefined ? null : entryOf(state.open),
+    allowed: state.allowed ?? null,
     waiting: state.waiting,
     running: state.running,
     lately: state.lately.map(entryOf),
@@ -83,5 +91,33 @@ export function createPauseEnd(dependencies: PauseDependencies): Handler<'pauseE
       resumeWork(open, memberOf(context.scope)),
     );
     return resumed.ok ? ok(await shown(dependencies.database)) : resumed;
+  };
+}
+
+/**
+ * Builds the handler that lets the open pause start the card of one run, while every other card stays paused.
+ * @param dependencies The database.
+ * @returns The handler.
+ */
+export function createPauseAllow(dependencies: PauseDependencies): Handler<'pauseAllow'> {
+  return async (input, context) => {
+    const allowed = await transaction(dependencies.database, (open) =>
+      allowCard(open, memberOf(context.scope), runId.parse(input.runId)),
+    );
+    return allowed.ok ? ok(await shown(dependencies.database)) : allowed;
+  };
+}
+
+/**
+ * Builds the handler that takes back the card the open pause let start.
+ * @param dependencies The database.
+ * @returns The handler.
+ */
+export function createPauseDisallow(dependencies: PauseDependencies): Handler<'pauseDisallow'> {
+  return async (_input, context) => {
+    const cleared = await transaction(dependencies.database, (open) =>
+      disallowCard(open, memberOf(context.scope)),
+    );
+    return cleared.ok ? ok(await shown(dependencies.database)) : cleared;
   };
 }

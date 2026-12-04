@@ -148,9 +148,12 @@ export {
   type HoldState,
 } from './store/hold';
 export {
+  allowCard,
+  disallowCard,
   pauseState,
   pauseWork,
   resumeWork,
+  type AllowedCard,
   type PauseRecord,
   type PauseState,
 } from './store/pause';

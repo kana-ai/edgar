@@ -1,4 +1,12 @@
-import { err, ok, problem, type MemberId, type Problem, type Result } from '@edgar/core';
+import {
+  err,
+  ok,
+  problem,
+  type MemberId,
+  type Problem,
+  type Result,
+  type RunId,
+} from '@edgar/core';
 import type { Database, DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { enqueueHealth } from '../delivery/notify';
@@ -14,9 +22,16 @@ export interface PauseRecord {
   readonly resumedAt: Date | null;
 }
 
-/** Whether new work is paused, with how many new runs wait and how many runs carry on, and the last pauses, newest first. */
+/** The one card an open pause lets start: its project's name and the card as the tracker names it. */
+export interface AllowedCard {
+  readonly project: string;
+  readonly ticket: string;
+}
+
+/** Whether new work is paused, the card the open pause lets start, with how many new runs wait and how many runs carry on, and the last pauses, newest first. */
 export interface PauseState {
   readonly open: PauseRecord | undefined;
+  readonly allowed: AllowedCard | undefined;
   readonly waiting: number;
   readonly running: number;
   readonly lately: readonly PauseRecord[];
@@ -95,12 +110,90 @@ export async function resumeWork(
 }
 
 /**
- * Reads whether new work is paused, how many runs that never started wait and how many runs carry on, and the last pauses with the names of who paused and resumed them.
+ * Lets the open pause start the card of one run: every run of that card in its project, its first run, its retries and the runs it starts again, is claimed while every other card stays paused; it replaces a card allowed before.
+ * @param open The action's transaction.
+ * @param member Who allows it, or null for the server's own command line.
+ * @param run A run of the card.
+ * @returns Nothing, or error_run_not_found, error_run_without_card or error_work_not_paused.
+ */
+export async function allowCard(
+  open: DatabaseTransaction,
+  member: MemberId | null,
+  run: RunId,
+): Promise<Result<void, Problem>> {
+  const card = await open
+    .selectFrom('runs')
+    .select(['project_id', 'ticket'])
+    .where('id', '=', run)
+    .executeTakeFirst();
+  if (card === undefined) return err(problem(errors, 'error_run_not_found', { run }));
+  if (card.ticket === null) return err(problem(errors, 'error_run_without_card', { run }));
+  const allowed = await open
+    .updateTable('pauses')
+    .set({ allowed_project_id: card.project_id, allowed_ticket: card.ticket })
+    .where('resumed_at', 'is', null)
+    .returning('id')
+    .executeTakeFirst();
+  if (allowed === undefined) return err(problem(errors, 'error_work_not_paused'));
+  await recordAudit(open, {
+    actor: member,
+    action: 'work.allowed',
+    target: 'workspace',
+    detail: { run, ticket: card.ticket },
+  });
+  return ok(undefined);
+}
+
+/**
+ * Takes back the card the open pause let start, so the pause holds every card again.
+ * @param open The action's transaction.
+ * @param member Who takes it back, or null for the server's own command line.
+ * @returns Nothing, or error_work_not_paused.
+ */
+export async function disallowCard(
+  open: DatabaseTransaction,
+  member: MemberId | null,
+): Promise<Result<void, Problem>> {
+  const cleared = await open
+    .updateTable('pauses')
+    .set({ allowed_project_id: null, allowed_ticket: null })
+    .where('resumed_at', 'is', null)
+    .returning('id')
+    .executeTakeFirst();
+  if (cleared === undefined) return err(problem(errors, 'error_work_not_paused'));
+  await recordAudit(open, {
+    actor: member,
+    action: 'work.disallowed',
+    target: 'workspace',
+    detail: {},
+  });
+  return ok(undefined);
+}
+
+/**
+ * Reads the card the open pause lets start, by its project's name and the card as the tracker names it.
+ * @param database The database.
+ * @returns The card, or undefined when nothing is paused or the pause allows no card.
+ */
+async function allowedCard(database: Database): Promise<AllowedCard | undefined> {
+  const row = await database
+    .selectFrom('pauses')
+    .innerJoin('projects', 'projects.id', 'pauses.allowed_project_id')
+    .select(['projects.name as project', 'pauses.allowed_ticket as ticket'])
+    .where('pauses.resumed_at', 'is', null)
+    .executeTakeFirst();
+  return row === undefined || row.ticket === null
+    ? undefined
+    : { project: row.project, ticket: row.ticket };
+}
+
+/**
+ * Reads whether new work is paused, the card the open pause lets start, how many runs that never started wait and how many runs carry on, and the last pauses with the names of who paused and resumed them.
  * @param database The database.
  * @returns The state.
  */
 export async function pauseState(database: Database): Promise<PauseState> {
-  const [rows, counts] = await Promise.all([
+  const [rows, counts, allowed] = await Promise.all([
     database
       .selectFrom('pauses')
       .leftJoin('members as pauser', 'pauser.id', 'pauses.paused_by')
@@ -127,10 +220,12 @@ export async function pauseState(database: Database): Promise<PauseState> {
         sql<number>`count(*) FILTER (WHERE status IN ('claimed', 'running'))::int`.as('running'),
       ])
       .executeTakeFirstOrThrow(),
+    allowedCard(database),
   ]);
   const [first] = rows;
   return {
     open: first !== undefined && first.resumedAt === null ? first : undefined,
+    allowed,
     waiting: counts.waiting,
     running: counts.running,
     lately: rows,

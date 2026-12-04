@@ -15,7 +15,7 @@ import { sql } from 'kysely';
 import { spendState } from '../../src/budget/caps';
 import { claimRuns, claimStatement, type ClaimRequest } from '../../src/store/claim';
 import { holdClaims, releaseClaims } from '../../src/store/hold';
-import { pauseWork, resumeWork } from '../../src/store/pause';
+import { allowCard, disallowCard, pauseWork, resumeWork } from '../../src/store/pause';
 import {
   release,
   runningRun,
@@ -214,6 +214,70 @@ describe('claimRuns', () => {
     expect(paused.ok && paused.value.map((run) => run.fence.runId)).toEqual([resumed]);
     expect(second.ok && second.value).toEqual([]);
     expect(after.ok && after.value.map((run) => run.fence.runId)).toEqual([fresh]);
+  });
+
+  test('while new work is paused claims the runs of the one card the pause allows, its retry included, and no other card, nor the same card in another project', async () => {
+    await quiet();
+    const [home, other] = await Promise.all([seedProject(database()), seedProject(database())]);
+    const card = `card-${crypto.randomUUID()}`;
+    const first = await seedRun(database(), home);
+    const retry = await seedRun(database(), home);
+    const elsewhere = await seedRun(database(), home);
+    const twin = await seedRun(database(), other);
+    const tickets = [
+      [first, card],
+      [retry, card],
+      [elsewhere, `card-${crypto.randomUUID()}`],
+      [twin, card],
+    ] as const;
+    for (const [run, ticket] of tickets)
+      await database().updateTable('runs').set({ ticket }).where('id', '=', run).execute();
+    await database()
+      .updateTable('runs')
+      .set({ retry_of: first, retry_from_stage: 0 })
+      .where('id', '=', retry)
+      .execute();
+    await transaction(database(), (open) => pauseWork(open, null, 'Proving a fix'));
+    await transaction(database(), (open) => allowCard(open, null, first));
+    const worker = await seedWorker(database());
+    const claim = async () => {
+      const claimed = await transaction(database(), async (open) =>
+        ok(await claimRuns(open, request(worker, 4))),
+      );
+      return claimed.ok ? claimed.value.map((run) => run.fence.runId) : [];
+    };
+    const one = await claim();
+    const two = await claim();
+    const three = await claim();
+    await transaction(database(), (open) => resumeWork(open, null));
+    expect(new Set([...one, ...two])).toEqual(new Set([first, retry]));
+    expect(three).toEqual([]);
+  });
+
+  test('holds the card a pause allowed once it is taken back, and refuses a run without a card or with nothing paused', async () => {
+    await quiet();
+    const project = await seedProject(database());
+    const run = await seedRun(database(), project);
+    const bare = await seedRun(database(), project);
+    await database()
+      .updateTable('runs')
+      .set({ ticket: `card-${crypto.randomUUID()}` })
+      .where('id', '=', run)
+      .execute();
+    await database().updateTable('runs').set({ ticket: null }).where('id', '=', bare).execute();
+    const unpaused = await transaction(database(), (open) => allowCard(open, null, run));
+    await transaction(database(), (open) => pauseWork(open, null, 'Proving a fix'));
+    const cardless = await transaction(database(), (open) => allowCard(open, null, bare));
+    await transaction(database(), (open) => allowCard(open, null, run));
+    await transaction(database(), (open) => disallowCard(open, null));
+    const worker = await seedWorker(database());
+    const claimed = await transaction(database(), async (open) =>
+      ok(await claimRuns(open, request(worker, 4))),
+    );
+    await transaction(database(), (open) => resumeWork(open, null));
+    expect(!unpaused.ok && unpaused.error.code).toBe('error_work_not_paused');
+    expect(!cardless.ok && cardless.error.code).toBe('error_run_without_card');
+    expect(claimed.ok && claimed.value).toEqual([]);
   });
 
   test('while claims are held claims nothing, not even a run under way, and claims again once released', async () => {
