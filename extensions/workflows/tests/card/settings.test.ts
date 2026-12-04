@@ -124,6 +124,41 @@ describe('stage settings in a run', () => {
     expect(state.log).toContain('forge:openDraft');
   });
 
+  test.each([
+    [true, true],
+    [false, false],
+  ])(
+    'with bounce_without_findings = %p, a review that raised nothing is bounced: %p',
+    async (knob, bounced) => {
+      const state = world();
+      state.project = {
+        ...state.project,
+        knobs: { ...state.project.knobs, bounceWithoutFindings: knob },
+      };
+      state.replies.review = JSON.stringify({ findings: [] });
+      const driven = await drive(flow(state), state, team);
+      expect(driven.failure).toBeUndefined();
+      expect(driven.reached.includes('bounce')).toBe(bounced);
+      expect(state.log).toContain('forge:openDraft');
+    },
+  );
+
+  test('with bounce_without_findings off, a review that raised findings is still bounced', async () => {
+    const state = world();
+    state.project = {
+      ...state.project,
+      knobs: { ...state.project.knobs, bounceWithoutFindings: false },
+    };
+    state.effects.fix = [
+      (next) => {
+        next.replies.review = JSON.stringify({ findings: [] });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'bounce')).toHaveLength(1);
+  });
+
   test('a disabled review is skipped, and the pull request says no reviewer read the change', async () => {
     const state = staged({
       review: { ...running, enabled: false },
