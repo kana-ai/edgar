@@ -3,6 +3,7 @@ import type { DatabaseTransaction } from '@edgar/database';
 import { sql, type RawBuilder } from 'kysely';
 import { runMoves } from '../machine/run';
 import { cancelRun, type Canceller } from '../store/cancel';
+import { notReplay } from '../store/replay';
 import { machineWritten } from './trust';
 
 /** The runs a family holds: those its card started, by the card's trigger key and its numbered runs, or, for a sighting with a fingerprint, those of the mount whose item had that fingerprint. */
@@ -36,13 +37,13 @@ export function startedBy(column: string, key: string | RawBuilder<string>): Raw
 }
 
 /**
- * Matches the runs of a mount's cards by the card each run's ticket names: the runs that card started, and the retries of a run of it, whose trigger keys are their own; never a retry of a ticket the mount did not start.
+ * Matches the runs of a mount's cards by the card each run's ticket names: the runs that card started, and the retries of a run of it, whose trigger keys are their own; never a retry of a ticket the mount did not start, and never a replay, which is no run of its card.
  * @param extension The mount the cards' runs are keyed by.
  * @returns The condition on runs.
  */
 export function ofCards(extension: string): RawBuilder<boolean> {
   const key = sql<string>`${`${extension}:`} || runs.ticket`;
-  return sql<boolean>`(${startedBy('runs.trigger_key', key)} OR (runs.retry_of IS NOT NULL AND EXISTS (SELECT 1 FROM runs card WHERE card.project_id = runs.project_id AND card.ticket = runs.ticket AND card.trigger_key = ${key})))`;
+  return sql<boolean>`(${notReplay('runs')} AND (${startedBy('runs.trigger_key', key)} OR (runs.retry_of IS NOT NULL AND EXISTS (SELECT 1 FROM runs card WHERE card.project_id = runs.project_id AND card.ticket = runs.ticket AND card.trigger_key = ${key}))))`;
 }
 
 /**
@@ -71,7 +72,7 @@ function rootOf(family: Family): RawBuilder<boolean> {
 }
 
 /**
- * Reads a family's runs, newest first: the runs its trigger key or fingerprint names, and every retry of them down the retry chain, since a retry copies the run's card under a trigger key of its own. A retry whose retried run the retention purge deleted is found by its own card or fingerprint, so its decision outlives the run it retried.
+ * Reads a family's runs, newest first: the runs its trigger key or fingerprint names, and every retry of them down the retry chain, since a retry copies the run's card under a trigger key of its own. A retry whose retried run the retention purge deleted is found by its own card or fingerprint, so its decision outlives the run it retried. A replay, and a retry of one, is never in the family: it neither holds nor ends the card's real runs.
  * @param open The transaction.
  * @param family The trigger key, or the mount and fingerprint.
  * @param project The project whose runs count, or undefined on a mount several projects share.
@@ -110,6 +111,7 @@ export async function familyRuns(
     .select(sql<string | null>`failure->>'code'`.as('code'))
     .select(sql<string | null>`failure->>'message'`.as('said'))
     .where('id', 'in', (creator) => creator.selectFrom('family').select('family.id'))
+    .where(notReplay('runs'))
     .orderBy('created_at', 'desc')
     .execute();
 }

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { jsonb } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { summarizeDay } from '../../src/scheduler/summary';
-import { placeRun, seedProject, seedRun } from '../seed';
+import { markReplay, placeRun, seedProject, seedRun } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
 
@@ -36,14 +36,17 @@ const shapes = {
 } as const;
 
 /**
- * Seeds runs of each status, created at the given times.
- * @param runs Each run's status and when it was created.
+ * Seeds runs of each status, created at the given times, each a replay of the one before when asked.
+ * @param runs Each run's status, when it was created, and whether it is a replay.
  * @returns Once seeded.
  */
-async function seedRuns(runs: readonly (readonly [keyof typeof shapes, string])[]): Promise<void> {
+async function seedRuns(
+  runs: readonly (readonly [keyof typeof shapes, string, 'replay'?])[],
+): Promise<void> {
   const project = await seedProject(database());
-  for (const [status, created] of runs) {
+  for (const [status, created, replay] of runs) {
     const run = await seedRun(database(), project);
+    if (replay !== undefined) await markReplay(database(), run, run);
     await placeRun(database(), run, 'running');
     await database()
       .updateTable('runs')
@@ -67,7 +70,7 @@ async function summaries() {
 }
 
 describe('summarizeDay', () => {
-  test('queues one summary of the last 24 hours per UTC day from 08:00, counting runs by status', async () => {
+  test('queues one summary of the last 24 hours per UTC day from 08:00, counting runs by status and leaving replays out', async () => {
     await seedRuns([
       ['succeeded', '2099-01-01T07:00:00.000Z'],
       ['succeeded', '2099-01-02T01:00:00.000Z'],
@@ -76,6 +79,7 @@ describe('summarizeDay', () => {
       ['waiting', '2099-01-02T04:00:00.000Z'],
       ['pending', '2099-01-02T05:00:00.000Z'],
       ['parked', '2099-01-02T06:00:00.000Z'],
+      ['failed', '2099-01-02T06:00:00.000Z', 'replay'],
     ]);
     expect(await summarizeDay(database(), new Date('2099-01-02T07:59:00.000Z'))).toEqual({
       ok: true,
@@ -97,6 +101,6 @@ describe('summarizeDay', () => {
       },
     ]);
     const runs = await database().selectFrom('runs').select('status').execute();
-    expect(runs).toHaveLength(7);
+    expect(runs).toHaveLength(8);
   });
 });

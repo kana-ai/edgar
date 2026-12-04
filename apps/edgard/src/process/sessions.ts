@@ -26,7 +26,7 @@ import {
   type RunId,
 } from '@edgar/core';
 import { transaction, type Database } from '@edgar/database';
-import type { AgentPort } from '@edgar/engine';
+import { replaying, type AgentPort } from '@edgar/engine';
 import {
   credentialSecrets,
   defineRuntime,
@@ -146,8 +146,11 @@ export function repositoryNameOf(url: string): string {
 /** The part of a run's input that names the commit its item was seen on. */
 const SeenInput = z.object({ item: z.object({ seenCommit: z.string().regex(/^[0-9a-f]{40}$/) }) });
 
+/** The base commit a replay's input is pinned to. */
+const PinnedInput = z.object({ base: z.string().regex(/^[0-9a-f]{40}$/) });
+
 /**
- * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name, its checks, the timeouts its stages name, and the commit the run's item was seen on when it names one.
+ * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name, its checks, the timeouts its stages name, and the commit the run's item was seen on when it names one. Its base is the repository's configured branch, or for a replay the commit it is pinned to, so its sessions before the checkout read the tree the replayed run read.
  * @param database The worker's database.
  * @param projects The workspace's projects.
  * @returns A lookup by run, with the project's protected globs when it lists some, refusing a run whose project the workspace no longer has.
@@ -157,16 +160,15 @@ export function repositoryOf(
   projects: readonly Project[],
 ): PortDependencies['repositoryOf'] {
   return async (runId) => {
-    const found = await transaction(database, async (open) =>
-      ok(
-        await open
-          .selectFrom('runs')
-          .innerJoin('projects', 'projects.id', 'runs.project_id')
-          .select(['projects.slug', 'runs.input'])
-          .where('runs.id', '=', runId)
-          .executeTakeFirst(),
-      ),
-    );
+    const found = await transaction(database, async (open) => {
+      const row = await open
+        .selectFrom('runs')
+        .innerJoin('projects', 'projects.id', 'runs.project_id')
+        .select(['projects.slug', 'runs.input'])
+        .where('runs.id', '=', runId)
+        .executeTakeFirst();
+      return ok(row === undefined ? undefined : { ...row, replay: await replaying(open, runId) });
+    });
     if (!found.ok) return found;
     const project = projects.find((entry) => entry.file.project.name === found.value?.slug);
     const first = project?.file.repositories[0];
@@ -174,6 +176,9 @@ export function repositoryOf(
       return err(problem(errors, 'error_run_not_found', { run: runId }));
     const repository = { name: repositoryNameOf(first.url), url: first.url };
     const seen = SeenInput.safeParse(found.value?.input).data?.item.seenCommit;
+    const pinned =
+      found.value?.replay === true ? PinnedInput.safeParse(found.value.input) : undefined;
+    const base = pinned?.data?.base ?? first.branch;
     const globs = project.file.project.protected;
     return ok({
       repository,
@@ -181,7 +186,7 @@ export function repositoryOf(
       checks: project.file.checks.map(({ run, cwd }) => ({ run, cwd })),
       stages: project.file.stages,
       ...(globs.length === 0 ? {} : { protected: globs }),
-      ...(first.branch === undefined ? {} : { base: first.branch }),
+      ...(base === undefined ? {} : { base }),
       ...(seen === undefined ? {} : { seenCommit: seen }),
     });
   };

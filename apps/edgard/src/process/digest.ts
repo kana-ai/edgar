@@ -1,6 +1,6 @@
 import { memberId, notifyChannels, ok, type MemberId, type Result } from '@edgar/core';
 import { read, transaction, type Database, type DatabaseFailure } from '@edgar/database';
-import { choicesOf, enqueuePersonal } from '@edgar/engine';
+import { choicesOf, enqueuePersonal, notReplay } from '@edgar/engine';
 import { sql } from 'kysely';
 
 /** The hour of the day, in the workspace's zone, in which each person's daily summary is queued. */
@@ -83,7 +83,7 @@ function dueMembers(
 }
 
 /**
- * Counts, for each of some people, their runs that succeeded and failed in the 24 hours before now, and those that wait on them now.
+ * Counts, for each of some people, their runs, replays left out, that succeeded and failed in the 24 hours before now, and those that wait on them now.
  * @param database The worker's database.
  * @param members The people.
  * @param now The time of the pass.
@@ -109,6 +109,7 @@ function talliesOf(
         ),
       )
       .where('requested_by', 'in', members)
+      .where(notReplay('runs'))
       .groupBy('requested_by')
       .execute();
     return new Map(

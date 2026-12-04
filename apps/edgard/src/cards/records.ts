@@ -35,8 +35,10 @@ import {
   enqueueQuestion,
   feedStatuses,
   filedCard,
+  notReplay,
   owe,
   PullWatch,
+  replaying,
   sendSignal,
   trackerCard,
   type CardStage,
@@ -246,6 +248,15 @@ export function filedOf(database: Database): CardPorts['filed'] {
     );
     return row.ok ? ok(filedCard(row.value?.settings)) : row;
   };
+}
+
+/**
+ * Builds the port that tells whether the run is a replay, in a local step's own transaction or else in one of its own.
+ * @param database The worker's database.
+ * @returns The port.
+ */
+export function replayOf(database: Database): CardPorts['replay'] {
+  return (context) => reading(database, context, (open) => replaying(open, context.runId));
 }
 
 /**
@@ -509,7 +520,7 @@ const RunPull = z.strictObject({ title: z.string(), url: z.string() });
 
 /**
  * Builds the port that lists the other open cards of the run's project that Edgar has card runs for, newest first, at most 50, in the step's own transaction: each card with an unfinished run that started before this one, by start time and then id, which a card closed upstream would have cancelled, by its run's title and the link its run input carries, with the fix targets of the cards that run carries, the paths its newest plan changes and the pull request it opened, each when it has them.
- * Only an earlier run counts, so of two runs that triage the same ask filed twice, the later one stands down and the earlier one does the work.
+ * Only an earlier run counts, so of two runs that triage the same ask filed twice, the later one stands down and the earlier one does the work. A replay is never another card's run; a replay itself sees the runs that started before the run it replays, as that run saw them.
  * shortcut: a card whose runs all ended is left out though it may still be open; read the tracker when triage needs those too.
  * @returns The port.
  */
@@ -530,10 +541,11 @@ export function othersOf(): CardPorts['others'] {
             WHERE s.run_id = r.id AND jsonb_typeof(s.output->'plan'->'paths') = 'array'
             ORDER BY s.seq DESC, s.iteration DESC LIMIT 1) AS paths
         FROM runs r JOIN runs own ON own.id = ${context.runId}
+          LEFT JOIN runs origin ON origin.id = (own.settings->>'replay')::uuid
         WHERE r.project_id = own.project_id AND r.workflow = ${cardWorkflow}
           AND r.ticket IS NOT NULL AND r.ticket IS DISTINCT FROM own.ticket
-          AND r.status NOT IN ('succeeded', 'failed', 'cancelled')
-          AND (r.created_at, r.id) < (own.created_at, own.id)
+          AND r.status NOT IN ('succeeded', 'failed', 'cancelled') AND ${notReplay('r')}
+          AND (r.created_at, r.id) < (coalesce(origin.created_at, own.created_at), coalesce(origin.id, own.id))
         ORDER BY r.ticket, r.created_at DESC
       ) open ORDER BY created_at DESC LIMIT 50`.execute(context.transaction);
     return latest.rows.flatMap((row) => {

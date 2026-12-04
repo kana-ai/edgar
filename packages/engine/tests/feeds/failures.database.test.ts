@@ -4,7 +4,7 @@ import { jsonb } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { failureLog } from '../../src/feeds/failures';
-import { seedProject, seedRun, seedStep } from '../seed';
+import { markReplay, seedProject, seedRun, seedStep } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
 
@@ -99,6 +99,21 @@ async function feedItem(project: ProjectId, mount: string, upstream: string): Pr
 const signal = new AbortController().signal;
 
 describe('failureLog', () => {
+  test("never reads a replay's failure, which is no fault a card met", async () => {
+    const project = await seedProject(database());
+    const real = await failedRun(project, { code: 'error_workflow_bug', ago: 300 });
+    const replay = await failedRun(project, { code: 'error_workflow_bug', ago: 200 });
+    await markReplay(database(), replay, real);
+    const read = await failureLog(database(), 'edgar-self').read({
+      since: '2000-01-01T00:00:00.000Z',
+      limit: 100,
+      maxBytes: 1024,
+      signal,
+    });
+    if (!read.ok) throw new Error(read.error.code);
+    expect(read.value.entries.map((entry) => entry.labels['run'])).toEqual([real]);
+  });
+
   test('reads settled bug-class failures by step and code, and never the runs its own feeds started', async () => {
     const project = await seedProject(database());
     const stepped = await failedRun(project, {

@@ -400,6 +400,16 @@ Role: operator.
 
 Starts a new run that retries this one. It decides again whether the run's item comes from the team, by the grants as they stand now; see [Trust](../concepts/work-items-and-runs.md#trust).
 
+#### edgar runs replay
+
+```text
+edgar runs replay <runId> --expected-version <n>
+```
+
+Role: admin.
+
+Runs a card's run again on the current code, as a new run that writes nothing outward, to measure its cost and quality. See [Replays](../concepts/work-items-and-runs.md#replays).
+
 #### edgar runs return
 
 ```text

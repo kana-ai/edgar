@@ -8,6 +8,7 @@ import {
 import {
   createRunsCancel,
   createRunsDelete,
+  createRunsReplay,
   createRunsRetry,
   createRunsReturn,
   createWritesResend,
@@ -238,6 +239,7 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     releases: createReleases(dependencies),
     events: createEvents(dependencies),
     runsRetry: createRunsRetry(dependencies),
+    runsReplay: createRunsReplay(dependencies),
     runsReturn: createRunsReturn(dependencies),
     runsCancel: createRunsCancel(dependencies),
     runsDelete: createRunsDelete(dependencies),

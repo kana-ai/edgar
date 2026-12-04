@@ -222,7 +222,7 @@ export async function bounceGate(
  * @param ports The ports.
  * @param context The step's context, whose transaction a question joins.
  * @param state The reviewed state.
- * @returns The jump to vet, the state the approval waits with, the jump to the evidence, or the jump to the hold.
+ * @returns The jump to vet, the state the approval waits with, the jump to the evidence, the jump to the hold, the jump to the end for a replay, or the failure.
  */
 export async function vetGate(
   ports: CardPorts,
@@ -232,7 +232,7 @@ export async function vetGate(
   Result<
     | z.infer<typeof Reviewed>
     | Jump<ApprovableStage, z.infer<typeof Reviewed>>
-    | Jump<'evidence' | 'hold', z.infer<typeof Vetted>>,
+    | Jump<'evidence' | 'hold' | 'ended', z.infer<typeof Vetted>>,
     CallFailure
   >
 > {
@@ -244,7 +244,8 @@ export async function vetGate(
     ...reviewed,
     vetting: { untested: [], risk, riskReason, verdict: 'ship' },
   });
-  return ok(next instanceof Jump ? next : new Jump('hold', next));
+  if (!next.ok) return next;
+  return ok(next.value instanceof Jump ? next.value : new Jump('hold', next.value));
 }
 
 /**

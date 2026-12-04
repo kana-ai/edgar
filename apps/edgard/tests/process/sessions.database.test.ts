@@ -83,6 +83,33 @@ describe('the sessions wiring', () => {
     expect(found.ok ? 'seenCommit' in found.value : undefined).toBe(false);
   });
 
+  test("opens a replay's sessions at the base its input is pinned to, and a real run's at the configured branch", async () => {
+    const project = await seedProject(fresh.database, 'pinned');
+    const pinned = 'b'.repeat(40);
+    const replay = await seedRun(fresh.database, project, {
+      input: { base: pinned },
+      settings: { replay: crypto.randomUUID() },
+    });
+    const real = await seedRun(fresh.database, project, { input: { base: pinned } });
+    const find = repositoryOf(fresh.database, [
+      {
+        folder: '/w/projects/pinned',
+        file: ProjectFile.parse({
+          project: { name: 'pinned' },
+          repositories: [{ url: 'https://example.com/acme/pinned.git', branch: 'trunk' }],
+        }),
+      },
+    ]);
+    expect(await find(runIdSchema.parse(replay))).toMatchObject({
+      ok: true,
+      value: { base: pinned },
+    });
+    expect(await find(runIdSchema.parse(real))).toMatchObject({
+      ok: true,
+      value: { base: 'trunk' },
+    });
+  });
+
   test('reads the mode a run was started in with the tools the workspace gives it, and refuses a run that is gone or whose mode is unknown', async () => {
     const project = await seedProject(fresh.database, 'moded');
     const outside = await seedRun(fresh.database, project);

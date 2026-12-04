@@ -10,6 +10,7 @@ export type Action =
   | 'run.return'
   | 'run.cancel'
   | 'run.delete'
+  | 'run.replay'
   | 'question.answer'
   | 'approval.decide'
   | 'memory.capture'
@@ -23,6 +24,7 @@ export const leastRole = {
   'run.return': 'operator',
   'run.cancel': 'operator',
   'run.delete': 'admin',
+  'run.replay': 'admin',
   'question.answer': 'operator',
   'approval.decide': 'operator',
   'memory.capture': 'operator',

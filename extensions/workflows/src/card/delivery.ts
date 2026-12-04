@@ -322,7 +322,7 @@ export function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] 
 }
 
 /**
- * The forge's word on the card, and the last step, which ends every run: succeeded on a merge, or stopped with the problem an earlier step handed on after its comment.
+ * The forge's word on the card, and the last step, which ends every run: succeeded on a merge or for a replay the verifier read, or stopped with the problem an earlier step handed on after its comment.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -363,8 +363,8 @@ export function endSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 8,
       kind: 'local',
       show: true,
-      input: z.union([Halt, PullClosed, Handed, Moved]),
-      output: z.union([PullClosed, Handed, Moved]),
+      input: z.union([Halt, PullClosed, Handed, Moved, Vetted]),
+      output: z.union([PullClosed, Handed, Moved, Vetted]),
       run: async (_context, outcome) => ended(outcome),
     }),
   ];

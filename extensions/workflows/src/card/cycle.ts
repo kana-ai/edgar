@@ -46,6 +46,7 @@ import {
   type Moved,
   type PullClosed,
   type PullConflict,
+  type Vetted,
 } from '../shared/state';
 
 type DraftedState = z.infer<typeof Drafted>;
@@ -643,21 +644,19 @@ const declinedCodes: ReadonlySet<string> = new Set([
   'error_flow_read_only',
 ]);
 
+/** What ends a run succeeded: the forge's word, the review handed on, the move, or the change a replay's verifier read. */
+type Done =
+  | z.infer<typeof PullClosed>
+  | z.infer<typeof Handed>
+  | z.infer<typeof Moved>
+  | z.infer<typeof Vetted>;
+
 /**
- * The last step: a merged pull request, a card whose review Edgar asked for, and a finding moved to another project, end the run succeeded, a card triage or the planner declined, a card a person decided needs no change, or an outside author's card answered read-only, ends it cancelled with the reason, and any other halt ends it with its problem after its comment was owed.
- * @param outcome The forge's word, the review handed on, the move, or the halt an earlier step handed on.
- * @returns The forge's word, the review's link or the move, the cancel, or the stop.
+ * The last step: a merged pull request, a card whose review Edgar asked for, a finding moved to another project, and a replay the verifier read, end the run succeeded, a card triage or the planner declined, a card a person decided needs no change, or an outside author's card answered read-only, ends it cancelled with the reason, and any other halt ends it with its problem after its comment was owed.
+ * @param outcome The forge's word, the review handed on, the move, the replay's vetted change, or the halt an earlier step handed on.
+ * @returns The forge's word, the review's link, the move or the vetted change, the cancel, or the stop.
  */
-export function ended(
-  outcome:
-    | z.infer<typeof PullClosed>
-    | z.infer<typeof Handed>
-    | z.infer<typeof Moved>
-    | z.infer<typeof Halt>,
-): Result<
-  z.infer<typeof PullClosed> | z.infer<typeof Handed> | z.infer<typeof Moved> | Cancel,
-  CallFailure
-> {
+export function ended(outcome: Done | z.infer<typeof Halt>): Result<Done | Cancel, CallFailure> {
   if (!('halt' in outcome)) return ok(outcome);
   if (declinedCodes.has(outcome.halt.code)) return ok(new Cancel(outcome.halt));
   return err(stop(outcome.halt));

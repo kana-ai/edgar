@@ -27,12 +27,12 @@ const VetReply = z.discriminatedUnion('verdict', [
 ]);
 
 /**
- * Reads the verifier's reply: ship and hold go on to the evidence and the branch with what no check proved, and a held change's pull request stays a draft that says why; a change to a protected path, or a project whose approvals ask a person before the branch or the pull request, owes one plain question with the answer Edgar recommends and parks on a person before any branch: a hold says the verifier's own question and recommendation, and the others recommend opening the pull request.
+ * Reads the verifier's reply: ship and hold go on to the evidence and the branch with what no check proved, and a held change's pull request stays a draft that says why; a change to a protected path, or a project whose approvals ask a person before the branch or the pull request, owes one plain question with the answer Edgar recommends and parks on a person before any branch: a hold says the verifier's own question and recommendation, and the others recommend opening the pull request. A replay ends before any branch, as `cleared` decides.
  * shortcut: `push_branch` and `open_pr` share this one wait before the branch, so nothing reaches the forge unapproved; split them once a project needs the branch pushed before a person approves the pull request.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param reply The verifier's reply.
- * @returns The state for the hold wait, a jump to the evidence, the jump back to the verifier for a reply that does not match, or the failure.
+ * @returns The state for the hold wait, a jump to the evidence, the jump to the end for a replay, the jump back to the verifier for a reply that does not match, or the failure.
  */
 export async function vetted(
   ports: CardPorts,
@@ -41,7 +41,7 @@ export async function vetted(
 ): Promise<
   Result<
     | z.infer<typeof Vetted>
-    | Jump<'evidence' | 'vet', z.infer<typeof Vetted> | z.infer<typeof Reviewed>>,
+    | Jump<'evidence' | 'vet' | 'ended', z.infer<typeof Vetted> | z.infer<typeof Reviewed>>,
     CallFailure
   >
 > {
@@ -51,25 +51,30 @@ export async function vetted(
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: vetting, state } = read.value;
-  return ok(await cleared(ports, context, { ...state, vetting }));
+  return cleared(ports, context, { ...state, vetting });
 }
 
 /**
- * Decides what a vetted change needs before the branch: it goes on to the evidence when it touches no protected path and the project asks no approval, also when the verifier held it, since its pull request then stays a draft for the person who merges it; otherwise it owes one plain question with the answer Edgar recommends and parks on a person.
+ * Decides what a vetted change needs before the branch, the one gate every way to the branch passes, with the verifier on or off: a replay ends here with the change, its findings and the verdict in its state, and nothing reaches the forge; otherwise it goes on to the evidence when it touches no protected path and the project asks no approval, also when the verifier held it, since its pull request then stays a draft for the person who merges it; otherwise it owes one plain question with the answer Edgar recommends and parks on a person.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param next The vetted state.
- * @returns The jump to the evidence, or the state for the hold wait.
+ * @returns The jump to the end for a replay, the jump to the evidence, the state for the hold wait, or the failure.
  */
 export async function cleared(
   ports: CardPorts,
   context: LocalContext,
   next: z.infer<typeof Vetted> & { readonly vetting: z.infer<typeof VetReply> },
-): Promise<z.infer<typeof Vetted> | Jump<'evidence', z.infer<typeof Vetted>>> {
+): Promise<
+  Result<z.infer<typeof Vetted> | Jump<'evidence' | 'ended', z.infer<typeof Vetted>>, CallFailure>
+> {
+  const replay = await ports.replay(context);
+  if (!replay.ok) return replay;
+  if (replay.value) return ok(new Jump('ended', next));
   const { vetting } = next;
   const touched = touchedProtected(next);
   const approval = next.project.approvals.length > 0;
-  if (touched.length === 0 && !approval) return new Jump('evidence', next);
+  if (touched.length === 0 && !approval) return ok(new Jump('evidence', next));
   const reason =
     touched.length === 0
       ? vetting.riskReason
@@ -80,12 +85,14 @@ export async function cleared(
       ? advised(shown(holdQuestion(reason, vetting.question)), vetting.recommendation)
       : advised(shown(touched.length === 0 ? approvalQuestion : holdQuestion(reason)), 'ship');
   const options = optionsOf(HoldOption.options);
-  return ask(ports, context, next, {
-    waitStep: 'hold',
-    options,
-    ...advice,
-    consented: 'stage-approval',
-  });
+  return ok(
+    await ask(ports, context, next, {
+      waitStep: 'hold',
+      options,
+      ...advice,
+      consented: 'stage-approval',
+    }),
+  );
 }
 
 /**
