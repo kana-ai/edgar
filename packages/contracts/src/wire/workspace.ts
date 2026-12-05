@@ -264,13 +264,13 @@ export const PauseEntry = z.strictObject({
   resumedAt: Instant.nullable(),
 });
 
-/** The one card an open pause lets start: its project's name and the card as the tracker names it. */
+/** A card family an open pause lets start: its project's name and the card as the tracker names it. */
 export const AllowedCard = z.strictObject({ project: z.string(), ticket: z.string() });
 
-/** Whether new work is paused: the open pause, the card it lets start, how many new runs wait and how many runs carry on, and the last pauses, newest first. */
+/** Whether new work is paused: the open pause, the card families it lets start, oldest first, how many new runs wait and how many runs carry on, and the last pauses, newest first. */
 export const Pause = z.strictObject({
   paused: PauseEntry.nullable(),
-  allowed: AllowedCard.nullable(),
+  allowed: z.array(AllowedCard),
   waiting: z.int().min(0),
   running: z.int().min(0),
   lately: z.array(PauseEntry).max(10),
@@ -281,6 +281,9 @@ export const PauseInput = z.strictObject({ reason: z.string().trim().min(1).max(
 
 /** The run whose card the open pause lets start. */
 export const AllowInput = z.strictObject({ runId: Identifier });
+
+/** The run whose card the open pause takes back, or none to take back every card. */
+export const DisallowInput = z.strictObject({ runId: Identifier.optional() });
 
 /** What an audit entry changed: a setting, a member, an invitation or a workspace key. */
 const AuditKind = z.enum(['setting', 'member', 'invitation', 'key']);

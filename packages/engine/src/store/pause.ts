@@ -22,16 +22,16 @@ export interface PauseRecord {
   readonly resumedAt: Date | null;
 }
 
-/** The one card an open pause lets start: its project's name and the card as the tracker names it. */
+/** A card family an open pause lets start: its project's name and the card as the tracker names it. */
 export interface AllowedCard {
   readonly project: string;
   readonly ticket: string;
 }
 
-/** Whether new work is paused, the card the open pause lets start, with how many new runs wait and how many runs carry on, and the last pauses, newest first. */
+/** Whether new work is paused, the card families the open pause lets start, oldest first, with how many new runs wait and how many runs carry on, and the last pauses, newest first. */
 export interface PauseState {
   readonly open: PauseRecord | undefined;
-  readonly allowed: AllowedCard | undefined;
+  readonly allowed: readonly AllowedCard[];
   readonly waiting: number;
   readonly running: number;
   readonly lately: readonly PauseRecord[];
@@ -109,8 +109,51 @@ export async function resumeWork(
   return ok(undefined);
 }
 
+/** A run's card family: the run's project and the card as the tracker names it. */
+interface CardFamily {
+  readonly project: string;
+  readonly ticket: string;
+}
+
 /**
- * Lets the open pause start the card of one run: every run of that card in its project, its first run, its retries and the runs it starts again, is claimed while every other card stays paused; it replaces a card allowed before.
+ * Reads the card family of a run and the open pause.
+ * @param open The action's transaction.
+ * @param run A run of the card.
+ * @returns The family and the open pause's id, or error_run_not_found, error_run_without_card or error_work_not_paused.
+ */
+async function familyUnderPause(
+  open: DatabaseTransaction,
+  run: RunId,
+): Promise<Result<{ readonly family: CardFamily; readonly pause: string }, Problem>> {
+  const card = await open
+    .selectFrom('runs')
+    .select(['project_id', 'ticket'])
+    .where('id', '=', run)
+    .executeTakeFirst();
+  if (card === undefined) return err(problem(errors, 'error_run_not_found', { run }));
+  if (card.ticket === null) return err(problem(errors, 'error_run_without_card', { run }));
+  const pause = await openPause(open);
+  if (pause === undefined) return err(problem(errors, 'error_work_not_paused'));
+  return ok({ family: { project: card.project_id, ticket: card.ticket }, pause });
+}
+
+/**
+ * Reads the open pause and locks it, so every writer of its allowances, and a resume, runs one after another: a take-back of every card cannot miss an allowance a move is carrying, and an allow cannot add to a pause a resume is closing.
+ * @param open The action's transaction.
+ * @returns Its id, or undefined when nothing is paused.
+ */
+async function openPause(open: DatabaseTransaction): Promise<string | undefined> {
+  const row = await open
+    .selectFrom('pauses')
+    .select('id')
+    .where('resumed_at', 'is', null)
+    .forUpdate()
+    .executeTakeFirst();
+  return row?.id;
+}
+
+/**
+ * Adds the card of one run to the families the open pause lets start: every run of that card in its project, its first run, its retries and the runs it starts again, is claimed while every card not in the list stays paused. The families allowed before stay, each can run at the same time, and adding a family that is allowed already changes nothing; the audit row says whether it changed anything.
  * @param open The action's transaction.
  * @param member Who allows it, or null for the server's own command line.
  * @param run A run of the card.
@@ -121,31 +164,26 @@ export async function allowCard(
   member: MemberId | null,
   run: RunId,
 ): Promise<Result<void, Problem>> {
-  const card = await open
-    .selectFrom('runs')
-    .select(['project_id', 'ticket'])
-    .where('id', '=', run)
-    .executeTakeFirst();
-  if (card === undefined) return err(problem(errors, 'error_run_not_found', { run }));
-  if (card.ticket === null) return err(problem(errors, 'error_run_without_card', { run }));
-  const allowed = await open
-    .updateTable('pauses')
-    .set({ allowed_project_id: card.project_id, allowed_ticket: card.ticket })
-    .where('resumed_at', 'is', null)
-    .returning('id')
-    .executeTakeFirst();
-  if (allowed === undefined) return err(problem(errors, 'error_work_not_paused'));
+  const found = await familyUnderPause(open, run);
+  if (!found.ok) return found;
+  const { family, pause } = found.value;
+  const added = await open
+    .insertInto('pause_allowances')
+    .values({ pause_id: pause, project_id: family.project, ticket: family.ticket })
+    .onConflict((conflict) => conflict.doNothing())
+    .returning('pause_id')
+    .execute();
   await recordAudit(open, {
     actor: member,
     action: 'work.allowed',
     target: 'workspace',
-    detail: { run, ticket: card.ticket },
+    detail: { run, ticket: family.ticket, changed: added.length > 0 },
   });
   return ok(undefined);
 }
 
 /**
- * Carries the open pause's allowance along with a card that moved to another project: the allowance names the card in its project, so the run the move starts there is claimed as the card's other runs are; an allowance of another card, or no pause, is left as it is.
+ * Carries the open pause's allowance of a card that moved to another project along with it, with when it was allowed: the allowance names the card in its project, so the run the move starts there is claimed as the card's other runs are. Only that family moves; the other families, or no pause, are left as they are, and when the card is allowed in the project it moves to already, the one allowance there stays.
  * @param open The move's transaction.
  * @param card The card's project before the move, and the card.
  * @param card.project The project the card leaves.
@@ -156,72 +194,112 @@ export async function allowCard(
  */
 export async function followCard(
   open: DatabaseTransaction,
-  card: { readonly project: string; readonly ticket: string },
+  card: CardFamily,
   to: string,
   run: RunId,
 ): Promise<void> {
-  const followed = await open
-    .updateTable('pauses')
-    .set({ allowed_project_id: to })
-    .where('resumed_at', 'is', null)
-    .where('allowed_project_id', '=', card.project)
-    .where('allowed_ticket', '=', card.ticket)
-    .returning('id')
-    .executeTakeFirst();
-  if (followed === undefined) return;
+  const pause = await openPause(open);
+  if (pause === undefined) return;
+  const moved = await sql<{ moved: number }>`
+    WITH taken AS (
+      DELETE FROM pause_allowances
+      WHERE pause_id = ${pause}::uuid AND project_id = ${card.project}::uuid AND ticket = ${card.ticket}
+      RETURNING pause_id, created_at
+    ), placed AS (
+      INSERT INTO pause_allowances (pause_id, project_id, ticket, created_at)
+      SELECT pause_id, ${to}::uuid, ${card.ticket}, created_at FROM taken
+      ON CONFLICT DO NOTHING
+    )
+    SELECT count(*)::int AS moved FROM taken`.execute(open);
+  if ((moved.rows[0]?.moved ?? 0) === 0) return;
   await recordAudit(open, {
     actor: null,
     action: 'work.allowed',
     target: 'workspace',
-    detail: { run, ticket: card.ticket },
+    detail: { run, ticket: card.ticket, changed: true },
   });
 }
 
 /**
- * Takes back the card the open pause let start, so the pause holds every card again.
+ * Takes back every card family the open pause lets start, so the pause holds every card again; the audit row says whether any was allowed.
  * @param open The action's transaction.
- * @param member Who takes it back, or null for the server's own command line.
+ * @param member Who takes them back, or null for the server's own command line.
  * @returns Nothing, or error_work_not_paused.
  */
-export async function disallowCard(
+async function disallowEveryCard(
   open: DatabaseTransaction,
   member: MemberId | null,
 ): Promise<Result<void, Problem>> {
-  const cleared = await open
-    .updateTable('pauses')
-    .set({ allowed_project_id: null, allowed_ticket: null })
-    .where('resumed_at', 'is', null)
-    .returning('id')
-    .executeTakeFirst();
-  if (cleared === undefined) return err(problem(errors, 'error_work_not_paused'));
+  const pause = await openPause(open);
+  if (pause === undefined) return err(problem(errors, 'error_work_not_paused'));
+  const taken = await open
+    .deleteFrom('pause_allowances')
+    .where('pause_id', '=', pause)
+    .returning('ticket')
+    .execute();
   await recordAudit(open, {
     actor: member,
     action: 'work.disallowed',
     target: 'workspace',
-    detail: {},
+    detail: { changed: taken.length > 0 },
   });
   return ok(undefined);
 }
 
 /**
- * Reads the card the open pause lets start, by its project's name and the card as the tracker names it.
- * @param database The database.
- * @returns The card, or undefined when nothing is paused or the pause allows no card.
+ * Takes back the card of one run from the families the open pause lets start, or every family when no run is named, so the pause holds those cards again.
+ * @param open The action's transaction.
+ * @param member Who takes it back, or null for the server's own command line.
+ * @param run A run of the card to take back, or undefined for every family.
+ * @returns Nothing, or error_work_not_paused, and for a run error_run_not_found, error_run_without_card or error_card_not_allowed when the pause does not allow that card in that run's project.
  */
-async function allowedCard(database: Database): Promise<AllowedCard | undefined> {
-  const row = await database
-    .selectFrom('pauses')
-    .innerJoin('projects', 'projects.id', 'pauses.allowed_project_id')
-    .select(['projects.name as project', 'pauses.allowed_ticket as ticket'])
-    .where('pauses.resumed_at', 'is', null)
-    .executeTakeFirst();
-  return row === undefined || row.ticket === null
-    ? undefined
-    : { project: row.project, ticket: row.ticket };
+export async function disallowCard(
+  open: DatabaseTransaction,
+  member: MemberId | null,
+  run?: RunId,
+): Promise<Result<void, Problem>> {
+  if (run === undefined) return disallowEveryCard(open, member);
+  const found = await familyUnderPause(open, run);
+  if (!found.ok) return found;
+  const { family, pause } = found.value;
+  const taken = await open
+    .deleteFrom('pause_allowances')
+    .where('pause_id', '=', pause)
+    .where('project_id', '=', family.project)
+    .where('ticket', '=', family.ticket)
+    .returning('ticket')
+    .execute();
+  if (taken.length === 0)
+    return err(problem(errors, 'error_card_not_allowed', { run, ticket: family.ticket }));
+  await recordAudit(open, {
+    actor: member,
+    action: 'work.disallowed',
+    target: 'workspace',
+    detail: { run, ticket: family.ticket, changed: true },
+  });
+  return ok(undefined);
 }
 
 /**
- * Reads whether new work is paused, the card the open pause lets start, how many runs that never started wait and how many runs carry on, and the last pauses with the names of who paused and resumed them.
+ * Reads the card families the open pause lets start, oldest first, by their project's name and the card as the tracker names it.
+ * @param database The database.
+ * @returns The families, none when nothing is paused or the pause allows no card.
+ */
+async function allowedCards(database: Database): Promise<readonly AllowedCard[]> {
+  return database
+    .selectFrom('pause_allowances')
+    .innerJoin('pauses', 'pauses.id', 'pause_allowances.pause_id')
+    .innerJoin('projects', 'projects.id', 'pause_allowances.project_id')
+    .select(['projects.name as project', 'pause_allowances.ticket'])
+    .where('pauses.resumed_at', 'is', null)
+    .orderBy('pause_allowances.created_at')
+    .orderBy('projects.name')
+    .orderBy('pause_allowances.ticket')
+    .execute();
+}
+
+/**
+ * Reads whether new work is paused, the card families the open pause lets start, how many runs that never started wait and how many runs carry on, and the last pauses with the names of who paused and resumed them.
  * @param database The database.
  * @returns The state.
  */
@@ -255,7 +333,7 @@ export async function pauseState(database: Database): Promise<PauseState> {
         sql<number>`count(*) FILTER (WHERE status IN ('claimed', 'running'))::int`.as('running'),
       ])
       .executeTakeFirstOrThrow(),
-    allowedCard(database),
+    allowedCards(database),
   ]);
   const [first] = rows;
   return {

@@ -333,37 +333,63 @@ describe('move', () => {
   });
 });
 
+/**
+ * Lists the card families the open pause lets start.
+ * @returns Each family's project id, ticket and when it was allowed, oldest first.
+ */
+async function allowances() {
+  return fresh.database
+    .selectFrom('pause_allowances')
+    .innerJoin('pauses', 'pauses.id', 'pause_allowances.pause_id')
+    .select([
+      'pause_allowances.project_id as project',
+      'pause_allowances.ticket',
+      'pause_allowances.created_at as created',
+    ])
+    .where('pauses.resumed_at', 'is', null)
+    .orderBy('pause_allowances.created_at')
+    .execute();
+}
+
 describe('a move while work is paused', () => {
-  test("carries the allowance of the moving card to the project it moves to, and leaves another card's allowance alone", async () => {
-    const { mount, run } = await found();
+  test("carries the allowance of the moving card to the project it moves to, keeps when it was allowed, and leaves another card's allowance in the same project alone", async () => {
+    const { mount, run, from } = await found();
     const to = await projectWith(mount);
-    const other = await found();
+    const other = await seedRun(fresh.database, from.id, { ticket: 'finding-2' });
     await transaction(fresh.database, (open) => pauseWork(open, null, 'Proving a card'));
     await transaction(fresh.database, (open) => allowCard(open, null, run));
+    await transaction(fresh.database, (open) => allowCard(open, null, runId.parse(other)));
+    const before = await allowances();
     const started = await inStep(run, async (context) =>
       moveOf()(context, { project: to.slug, input: inputOf(run) }),
     );
-    expect(started).toEqual(ok(true));
-    const followed = await fresh.database
-      .selectFrom('pauses')
-      .select(['allowed_project_id', 'allowed_ticket'])
-      .where('resumed_at', 'is', null)
-      .executeTakeFirstOrThrow();
-    expect(followed).toEqual({ allowed_project_id: to.id, allowed_ticket: 'finding-1' });
-    await transaction(fresh.database, (open) => allowCard(open, null, other.run));
-    const unrelated = await found();
-    await inStep(unrelated.run, async (context) =>
-      moveOf()(context, {
-        project: (await projectWith(unrelated.mount)).slug,
-        input: inputOf(unrelated.run),
-      }),
-    );
-    const kept = await fresh.database
-      .selectFrom('pauses')
-      .select(['allowed_project_id', 'allowed_ticket'])
-      .where('resumed_at', 'is', null)
-      .executeTakeFirstOrThrow();
-    expect(kept).toEqual({ allowed_project_id: other.from.id, allowed_ticket: 'finding-1' });
+    const listed = await allowances();
     await transaction(fresh.database, (open) => resumeWork(open, null));
+    const allowedAt = (rows: typeof listed, ticket: string) =>
+      rows.find((row) => row.ticket === ticket)?.created;
+    expect(started).toEqual(ok(true));
+    expect(listed.map(({ project, ticket }) => ({ project, ticket }))).toEqual([
+      { project: to.id, ticket: 'finding-1' },
+      { project: from.id, ticket: 'finding-2' },
+    ]);
+    expect(allowedAt(listed, 'finding-1')).toEqual(allowedAt(before, 'finding-1'));
+  });
+
+  test('a card moving to a project where the same card is allowed already keeps one allowance there', async () => {
+    const { mount, run } = await found();
+    const to = await projectWith(mount);
+    const twin = await seedRun(fresh.database, to.id, { ticket: 'finding-1' });
+    await transaction(fresh.database, (open) => pauseWork(open, null, 'Proving a card'));
+    await transaction(fresh.database, (open) => allowCard(open, null, run));
+    await transaction(fresh.database, (open) => allowCard(open, null, runId.parse(twin)));
+    const started = await inStep(run, async (context) =>
+      moveOf()(context, { project: to.slug, input: inputOf(run) }),
+    );
+    const listed = await allowances();
+    await transaction(fresh.database, (open) => resumeWork(open, null));
+    expect(started).toEqual(ok(true));
+    expect(listed.map(({ project, ticket }) => ({ project, ticket }))).toEqual([
+      { project: to.id, ticket: 'finding-1' },
+    ]);
   });
 });

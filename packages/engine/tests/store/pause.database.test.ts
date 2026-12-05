@@ -1,8 +1,16 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { memberId, type MemberId } from '@edgar/core';
+import { memberId, ok, type MemberId } from '@edgar/core';
 import { transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
-import { allowCard, pauseState, pauseWork, resumeWork } from '../../src/store/pause';
+import { sql } from 'kysely';
+import {
+  allowCard,
+  disallowCard,
+  followCard,
+  pauseState,
+  pauseWork,
+  resumeWork,
+} from '../../src/store/pause';
 import { seedProject, seedRun } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
@@ -42,6 +50,21 @@ async function member(name: string): Promise<MemberId> {
   return memberId.parse(row.id);
 }
 
+/**
+ * Waits until another session of the test database waits on a lock, polling every 10 ms for up to 5 seconds.
+ * @returns Once one does.
+ */
+async function lockWaiter(): Promise<void> {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
+    const waiting = await sql<{ n: number }>`
+      SELECT count(*)::int AS n FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock'`.execute(database());
+    if ((waiting.rows[0]?.n ?? 0) > 0) return;
+    await Bun.sleep(10);
+  }
+  throw new Error('no session waited on a lock');
+}
+
 describe('pauses', () => {
   test('queues one paused notice on a pause and one on its resume', async () => {
     await database().deleteFrom('outbox').execute();
@@ -65,31 +88,125 @@ describe('pauses', () => {
     await database().deleteFrom('outbox').execute();
   });
 
-  test('names the card an open pause lets start by its project and ticket, records who allowed it, and names none once resumed', async () => {
-    const project = await seedProject(database());
-    const run = await seedRun(database(), project);
-    const ticket = `card-${crypto.randomUUID()}`;
-    await database().updateTable('runs').set({ ticket }).where('id', '=', run).execute();
-    const name = await database()
+  test('lists every card family an open pause lets start, adds one only once, takes back one or all, refuses taking back a card it does not allow, records each change and whether it changed anything, and lists none once resumed', async () => {
+    const [home, other] = await Promise.all([seedProject(database()), seedProject(database())]);
+    const [first, second, third] = await Promise.all([
+      seedRun(database(), home),
+      seedRun(database(), other),
+      seedRun(database(), home),
+    ]);
+    const tickets = [
+      [first, 'acme-1'],
+      [second, 'acme-2'],
+      [third, 'acme-3'],
+    ] as const;
+    for (const [run, ticket] of tickets)
+      await database().updateTable('runs').set({ ticket }).where('id', '=', run).execute();
+    const names = await database()
       .selectFrom('projects')
-      .select('name')
-      .where('id', '=', project)
-      .executeTakeFirstOrThrow();
+      .select(['id', 'name'])
+      .where('id', 'in', [home, other])
+      .execute();
+    const nameOf = (id: string) => names.find((row) => row.id === id)?.name ?? '';
     const by = await member('Lee');
     await transaction(database(), (open) => pauseWork(open, by, 'Proving a fix'));
-    const allowed = await transaction(database(), (open) => allowCard(open, by, run));
+    const added = [
+      await transaction(database(), (open) => allowCard(open, by, first)),
+      await transaction(database(), (open) => allowCard(open, by, second)),
+      await transaction(database(), (open) => allowCard(open, by, first)),
+      await transaction(database(), (open) => allowCard(open, by, third)),
+    ];
     const during = await pauseState(database());
-    const audit = await database()
-      .selectFrom('audit_log')
-      .select(['actor', 'detail'])
-      .where('action', '=', 'work.allowed')
-      .executeTakeFirstOrThrow();
+    const one = await transaction(database(), (open) => disallowCard(open, by, second));
+    const again = await transaction(database(), (open) => disallowCard(open, by, second));
+    const afterOne = await pauseState(database());
+    const all = await transaction(database(), (open) => disallowCard(open, by));
+    const none = await transaction(database(), (open) => disallowCard(open, by));
+    const afterAll = await pauseState(database());
+    await transaction(database(), (open) => allowCard(open, by, first));
     await transaction(database(), (open) => resumeWork(open, by));
     const after = await pauseState(database());
-    expect(allowed.ok).toBe(true);
-    expect(during.allowed).toEqual({ project: name.name, ticket });
-    expect(audit).toEqual({ actor: by, detail: { run, ticket } });
-    expect(after.allowed).toBeUndefined();
+    const audit = await database()
+      .selectFrom('audit_log')
+      .select(['action', 'actor', 'detail'])
+      .where('action', 'like', 'work.%allowed')
+      .where('actor', '=', by)
+      .orderBy('id')
+      .execute();
+    expect(added.map((result) => result.ok)).toEqual([true, true, true, true]);
+    expect(during.allowed).toEqual([
+      { project: nameOf(home), ticket: 'acme-1' },
+      { project: nameOf(other), ticket: 'acme-2' },
+      { project: nameOf(home), ticket: 'acme-3' },
+    ]);
+    expect([one.ok, all.ok, none.ok]).toEqual([true, true, true]);
+    expect(again).toMatchObject({
+      ok: false,
+      error: { code: 'error_card_not_allowed', kind: 'not_found' },
+    });
+    expect(afterOne.allowed).toEqual([
+      { project: nameOf(home), ticket: 'acme-1' },
+      { project: nameOf(home), ticket: 'acme-3' },
+    ]);
+    expect(afterAll.allowed).toEqual([]);
+    expect(after.allowed).toEqual([]);
+    expect(audit).toEqual([
+      {
+        action: 'work.allowed',
+        actor: by,
+        detail: { run: first, ticket: 'acme-1', changed: true },
+      },
+      {
+        action: 'work.allowed',
+        actor: by,
+        detail: { run: second, ticket: 'acme-2', changed: true },
+      },
+      {
+        action: 'work.allowed',
+        actor: by,
+        detail: { run: first, ticket: 'acme-1', changed: false },
+      },
+      {
+        action: 'work.allowed',
+        actor: by,
+        detail: { run: third, ticket: 'acme-3', changed: true },
+      },
+      {
+        action: 'work.disallowed',
+        actor: by,
+        detail: { run: second, ticket: 'acme-2', changed: true },
+      },
+      { action: 'work.disallowed', actor: by, detail: { changed: true } },
+      { action: 'work.disallowed', actor: by, detail: { changed: false } },
+      {
+        action: 'work.allowed',
+        actor: by,
+        detail: { run: first, ticket: 'acme-1', changed: true },
+      },
+    ]);
+  });
+
+  test('taking back every card while a move carries one to another project leaves no card allowed', async () => {
+    const [home, away] = await Promise.all([seedProject(database()), seedProject(database())]);
+    const run = await seedRun(database(), home);
+    await database().updateTable('runs').set({ ticket: 'acme-9' }).where('id', '=', run).execute();
+    await transaction(database(), (open) => pauseWork(open, null, 'Proving a fix'));
+    await transaction(database(), (open) => allowCard(open, null, run));
+    const moved = Promise.withResolvers<void>();
+    const commit = Promise.withResolvers<void>();
+    const move = transaction(database(), async (open) => {
+      await followCard(open, { project: home, ticket: 'acme-9' }, away, run).finally(moved.resolve);
+      await commit.promise;
+      return ok(undefined);
+    });
+    await moved.promise;
+    const takeBack = transaction(database(), (open) => disallowCard(open, null));
+    await lockWaiter().finally(commit.resolve);
+    const [carried, taken] = await Promise.all([move, takeBack]);
+    const left = await pauseState(database());
+    await transaction(database(), (open) => resumeWork(open, null));
+    expect([carried.ok, taken.ok]).toEqual([true, true]);
+    expect(left.allowed).toEqual([]);
   });
 
   test("names the server for a pause through the server's own command line", async () => {

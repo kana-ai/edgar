@@ -41,7 +41,7 @@ async function shown(database: Database): Promise<OutputOf<'pause'>> {
   const state = await pauseState(database);
   return {
     paused: state.open === undefined ? null : entryOf(state.open),
-    allowed: state.allowed ?? null,
+    allowed: [...state.allowed],
     waiting: state.waiting,
     running: state.running,
     lately: state.lately.map(entryOf),
@@ -95,7 +95,7 @@ export function createPauseEnd(dependencies: PauseDependencies): Handler<'pauseE
 }
 
 /**
- * Builds the handler that lets the open pause start the card of one run, while every other card stays paused.
+ * Builds the handler that adds the card of one run to the cards the open pause lets start, while every other card stays paused.
  * @param dependencies The database.
  * @returns The handler.
  */
@@ -109,14 +109,15 @@ export function createPauseAllow(dependencies: PauseDependencies): Handler<'paus
 }
 
 /**
- * Builds the handler that takes back the card the open pause let start.
+ * Builds the handler that takes back the card of one run from the cards the open pause lets start, or every card when the input names no run.
  * @param dependencies The database.
  * @returns The handler.
  */
 export function createPauseDisallow(dependencies: PauseDependencies): Handler<'pauseDisallow'> {
-  return async (_input, context) => {
+  return async (input, context) => {
+    const run = input.runId === undefined ? undefined : runId.parse(input.runId);
     const cleared = await transaction(dependencies.database, (open) =>
-      disallowCard(open, memberOf(context.scope)),
+      disallowCard(open, memberOf(context.scope), run),
     );
     return cleared.ok ? ok(await shown(dependencies.database)) : cleared;
   };
