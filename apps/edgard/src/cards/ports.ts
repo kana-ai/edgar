@@ -59,6 +59,7 @@ import { goModCache, projectCaches, toolchainsOf, type Mirror, type Toolchain } 
 import {
   adminOf,
   askOf,
+  claimsOf,
   decideOf,
   commentOf,
   failure,
@@ -271,6 +272,7 @@ export function cardPorts(context: CardContext): CardPorts {
     forges: context.forges,
     limits: limitsOf(workspace),
     others: othersOf(),
+    claims: claimsOf(context.logger),
     startPart: startPartOf(),
     movable: movableOf(),
     move: moveOf(),

@@ -321,10 +321,32 @@ export const BouncerRisk = z.strictObject({
 /** The most characters of the fixer's own account of a round's changes that the round keeps. */
 export const roundChangedLimit = 2000;
 
+/** The most files a round keeps the changed lines of. */
+export const changedFilesLimit = 100;
+
+/** The most changed line ranges a round keeps for one file; a file with more is kept whole. */
+export const changedRangesLimit = 200;
+
+/** The lines one file's change replaces against the run's base, as a diff with no context gives them: each range is its first base line, how many base lines it replaces, 0 for lines inserted after that line, and the first 16 hex characters of the sha256 of the lines it adds joined by newlines, empty when it adds none; a file with no range stands for the whole file. */
+export const ChangedLines = z.strictObject({
+  path: z.string().min(1),
+  ranges: z
+    .array(
+      z.strictObject({
+        start: z.int().min(0),
+        count: z.int().min(0),
+        added: z.string().regex(/^(?:[0-9a-f]{16})?$/),
+      }),
+    )
+    .max(changedRangesLimit),
+});
+/** The lines one file's change replaces against the run's base. */
+export type ChangedLines = z.infer<typeof ChangedLines>;
+
 /** One line of a review fix's commit message: the finding fixed, by its id, and what the fix does, in one line. */
 export const FixLine = z.strictObject({ id: z.string().min(1).max(100), message: prose(72) });
 
-/** The recorded facts of one review round: the whole diff against the base after it, the tree's fingerprint, the findings upheld and dropped, why the reviewer could not read the change, if it could not, the bouncer's risk, what the fixer said it changed for the round and the line it gave each finding it fixed, which a round stored before them lacks. */
+/** The recorded facts of one review round: the whole diff against the base after it, the lines it replaces in each file, the tree's fingerprint, the findings upheld and dropped, why the reviewer could not read the change, if it could not, the bouncer's risk, what the fixer said it changed for the round and the line it gave each finding it fixed, which a round stored before them lacks. */
 export const RoundFacts = z.strictObject({
   round: z.int().min(1),
   changedPaths: z.array(z.string()),
@@ -340,6 +362,7 @@ export const RoundFacts = z.strictObject({
   risk: BouncerRisk.exactOptional(),
   changed: prose(roundChangedLimit).exactOptional(),
   fixes: z.array(FixLine).exactOptional(),
+  hunks: z.array(ChangedLines).max(changedFilesLimit).exactOptional(),
 });
 
 /** A refusal the implementer can act on: the problem's code, its sentence, and for work left undone how many parts were listed, which refusals stored before it was kept lack. */
@@ -491,8 +514,11 @@ export const Vetting = z.strictObject({
   recommendation: HoldOption.optional(),
 });
 
-/** After the verifier read the change. */
-export const Vetted = Reviewed.extend({ vetting: Vetting });
+/** After the verifier read the change; `claimed` is set once the run claimed its branch, so no other run's change of the same lines pushes after it. */
+export const Vetted = Reviewed.extend({
+  vetting: Vetting,
+  claimed: z.literal(true).exactOptional(),
+});
 
 /** After the run's branch was created at the base commit. */
 export const Branched = Vetted.extend({ branch: z.string().min(1) });

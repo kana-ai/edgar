@@ -1563,7 +1563,7 @@ describe('review loop', () => {
     const state = world();
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(fromReview(driven.reached).slice(0, 13)).toEqual([
+    expect(fromReview(driven.reached).slice(0, 14)).toEqual([
       'review',
       'reviewed',
       'stage-bounce',
@@ -1576,6 +1576,7 @@ describe('review loop', () => {
       'vet',
       'vetted',
       'evidence',
+      'claim',
       'branch',
     ]);
   });
@@ -2417,6 +2418,7 @@ describe('agents can say no', () => {
     diffLines: 0,
     fingerprint: { kind: 'computed', value: 'tree-empty' },
     text: '',
+    hunks: [],
   } as const;
   const nothingMade = JSON.stringify({
     test: null,
@@ -3912,9 +3914,10 @@ describe('evidence', () => {
     state.evidence.set('screens', { collect: async () => ok({ section, files: [shot] }) });
     const driven = await drive(flow(state), state, team);
     const released = driven.reached.indexOf('released');
-    expect(driven.reached.slice(released, released + 3)).toEqual([
+    expect(driven.reached.slice(released, released + 4)).toEqual([
       'released',
       'evidence',
+      'claim',
       'branch',
     ]);
     expect(state.drafts[0]?.body).toContain(section);

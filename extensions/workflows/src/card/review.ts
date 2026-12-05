@@ -12,6 +12,7 @@ import {
   Reviewed,
 } from '../shared/state';
 import { changedLines, smallChangeLines } from '../verdicts/review';
+import { bounded } from './claim';
 import { current } from './guards';
 import { prose } from '../shared/messages';
 import { carried, Reply, reread } from '../shared/reply';
@@ -206,6 +207,7 @@ export async function judged(
   const facts = {
     round: state.rounds.length + 1,
     changedPaths: [...tree.value.changed],
+    hunks: bounded(tree.value.hunks),
     diffLines: tree.value.diffLines,
     fingerprint: tree.value.fingerprint,
     upheld,
