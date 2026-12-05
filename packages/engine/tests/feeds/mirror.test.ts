@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Notice } from '@edgar/core';
-import { filedNotice, trackerCard } from '../../src/feeds/mirror';
+import { z } from 'zod';
+import { filedNotice, mirrorOf, trackerCard } from '../../src/feeds/mirror';
 
 describe('trackerCard', () => {
   test("writes back to the card filed for a run, else to the run's own item, and nowhere without a tracker", () => {
@@ -13,6 +14,40 @@ describe('trackerCard', () => {
     expect(trackerCard({ tracker: 'linear' }, null)).toBeUndefined();
     expect(trackerCard({ tracker: 'none', card: 'card-1' }, 'finding-1')).toBeUndefined();
     expect(trackerCard({}, 'finding-1')).toBeUndefined();
+  });
+});
+
+describe('mirrorOf', () => {
+  const report = {
+    title: 'The export button does nothing',
+    url: 'https://app.example.com/reports/7',
+  };
+
+  test("files a card on a tracker of another mount for any item, a person's report as much as a finding", () => {
+    const filed = mirrorOf({ mount: 'reports', tracker: 'board' }, report, 'project-1:reports:7');
+    expect(filed?.tracker).toBe('board');
+    const desired = z
+      .object({ key: z.string(), title: z.string(), body: z.string() })
+      .parse(JSON.parse(filed?.desired ?? '{}'));
+    expect(desired.key).toBe('project-1:reports:7');
+    expect(desired.title).toBe('The export button does nothing');
+    expect(desired.body).toContain('https://app.example.com/reports/7');
+  });
+
+  test("puts the feeder's label on the card when it sets one, and none otherwise", () => {
+    const labelled = mirrorOf(
+      { mount: 'reports', tracker: 'board', label: 'app-report' },
+      report,
+      'project-1:reports:7',
+    );
+    expect(JSON.parse(labelled?.desired ?? '{}')).toMatchObject({ labels: ['app-report'] });
+    const plain = mirrorOf({ mount: 'reports', tracker: 'board' }, report, 'project-1:reports:7');
+    expect(JSON.parse(plain?.desired ?? '{}')).not.toHaveProperty('labels');
+  });
+
+  test('files nothing when the feed writes back nowhere or to its own mount, where the item is already a card', () => {
+    expect(mirrorOf({ mount: 'reports', tracker: 'none' }, report, 'k')).toBeUndefined();
+    expect(mirrorOf({ mount: 'board', tracker: 'board' }, report, 'k')).toBeUndefined();
   });
 });
 

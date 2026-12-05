@@ -23,6 +23,7 @@ import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { pollFeed } from '../../src/feeds/poll';
+import { fileOpenRuns } from '../../src/feeds/start';
 import type { PollOptions } from '../../src/feeds/types';
 import type { FixChecks } from '../../src/feeds/recurrence';
 import type { Routing } from '../../src/feeds/routes';
@@ -313,7 +314,7 @@ describe('pollFeed', () => {
     ]);
   });
 
-  test("files a machine-written finding as a card on a tracker of another mount, once, and keeps the card's id on its run", async () => {
+  test("files every item, a person's as much as a machine-written finding, as a card on a tracker of another mount, once, and keeps the card's id on its run", async () => {
     const project = await oneFeed({ tracker: 'board', trust: 'team' });
     const finding = card('f-1', {
       author: { id: 'finding:aikido-1', email: undefined },
@@ -344,6 +345,7 @@ describe('pollFeed', () => {
           mode: 'feeder_team',
           feed: 'cards',
           tracker: 'board',
+          card: cardIdOf(`${project}:cards:c-2`),
           intake: { author: { id: 'author-team', email: 'team@example.com' } },
         },
       ],
@@ -358,16 +360,69 @@ describe('pollFeed', () => {
         stored.runs.map((run) => run.id),
       )
       .execute();
-    expect(filed.map((row) => [row.extension, row.target, row.run_id])).toEqual([
-      ['board', id, runs[0]?.id ?? null],
-    ]);
+    expect(
+      filed
+        .map((row) => [row.extension, row.target, row.run_id])
+        .toSorted((left, right) => String(left[1]).localeCompare(String(right[1]))),
+    ).toEqual(
+      [
+        ['board', id, runs[0]?.id ?? null],
+        ['board', cardIdOf(`${project}:cards:c-2`), runs[1]?.id ?? null],
+      ].toSorted((left, right) => String(left[1]).localeCompare(String(right[1]))),
+    );
     const desired = z
       .object({ key: z.string(), title: z.string(), body: z.string() })
-      .parse(JSON.parse(z.string().parse(filed[0]?.desired)));
+      .parse(JSON.parse(z.string().parse(filed.find((row) => row.target === id)?.desired)));
     expect(desired).toMatchObject({ key: `${project}:cards:f-1`, title: 'Old lodash' });
     expect(desired.body).toContain('https://tracker.example.com/f-1');
     expect(desired.body).toContain('<!-- edgar:');
     expect(desired.body).not.toContain('Please fix it.');
+  });
+
+  test('files a card for each open run started before its feed named a tracker, once, and none for an ended run or a replay', async () => {
+    const project = await oneFeed({ trust: 'team' });
+    const source = feeder([ok(page([card('c-1'), card('c-2'), card('c-3')], 'p-1'))]);
+    await pollFeed(database(), options(source.feeder));
+    const started = await storedFor(project);
+    const byKey = new Map(started.runs.map((run) => [run.trigger_key, run.id]));
+    await sql`UPDATE runs SET status = 'cancelled', finished_at = now() WHERE id = ${byKey.get('cards:c-2') ?? ''}`.execute(
+      database(),
+    );
+    await sql`UPDATE runs SET settings = settings || ${jsonb({ replay: 'run-0' })} WHERE id = ${byKey.get('cards:c-3') ?? ''}`.execute(
+      database(),
+    );
+    await sql`UPDATE feeds SET settings = settings || ${jsonb({ tracker: 'board' })} WHERE project_id = ${project}`.execute(
+      database(),
+    );
+    const filed = await fileOpenRuns(database(), { extension: 'cards', name: 'cards' });
+    expect(filed).toEqual(ok(1));
+    const again = await fileOpenRuns(database(), { extension: 'cards', name: 'cards' });
+    expect(again).toEqual(ok(0));
+    const id = cardIdOf(`${project}:cards:c-1`);
+    const stored = await storedFor(project);
+    expect(stored.runs.find((run) => run.trigger_key === 'cards:c-1')?.settings).toMatchObject({
+      tracker: 'board',
+      card: id,
+    });
+    expect(stored.runs.find((run) => run.trigger_key === 'cards:c-2')?.settings).not.toHaveProperty(
+      'card',
+    );
+    expect(stored.runs.find((run) => run.trigger_key === 'cards:c-3')?.settings).not.toHaveProperty(
+      'card',
+    );
+    const owed = await database()
+      .selectFrom('owed_writes')
+      .select(['extension', 'target', 'run_id'])
+      .where('slot', '=', 'file')
+      .where(
+        'run_id',
+        'in',
+        stored.runs.map((run) => run.id),
+      )
+      .execute();
+    expect(owed).toEqual([
+      { extension: 'board', target: id, run_id: byKey.get('cards:c-1') ?? null },
+    ]);
   });
 
   test("carries an item's comments and links into its run, cleaned and bounded, and none for an item with neither", async () => {
@@ -1006,7 +1061,16 @@ describe('pollFeed on a mount several projects share', () => {
     expect(tallies[1]).toEqual(ok(undefined));
     expect(items).toEqual([{ upstream_id: 'c-1', trust: 'team' }]);
     expect(runs.map((run) => [run.trigger_key, run.settings])).toEqual([
-      ['cards:c-1', { mode: 'feeder_team', feed: 'cards', tracker: 'board', intake: { author } }],
+      [
+        'cards:c-1',
+        {
+          mode: 'feeder_team',
+          feed: 'cards',
+          tracker: 'board',
+          card: cardIdOf(`${shared.second}:cards:c-1`),
+          intake: { author },
+        },
+      ],
     ]);
   });
 

@@ -726,6 +726,101 @@ describe('the owe port for a move', () => {
   });
 });
 
+describe('the owe port for a move of a filed card', () => {
+  /**
+   * Owes a move to working for a run of a scanner feed whose card Edgar filed on the board, with the given feeds, and reads back what was owed.
+   * @param feeds The project's feeds: mount, name and settings.
+   * @returns The run's owed writes.
+   */
+  async function filedMove(
+    feeds: readonly {
+      readonly extension: string;
+      readonly name: string;
+      readonly settings: JsonValue;
+    }[],
+  ): Promise<readonly unknown[]> {
+    const run = await runOf('filing');
+    const project = await projects.get('filing');
+    if (project === undefined) throw new Error('runOf did not seed the project');
+    await fresh.database.deleteFrom('feeds').where('project_id', '=', project).execute();
+    for (const feed of feeds)
+      await fresh.database
+        .insertInto('feeds')
+        .values({ project_id: project, ...feed, settings: jsonb(feed.settings), poll_seconds: 60 })
+        .execute();
+    const card = cardIdOf('filing:scanner:finding-1');
+    const settings = { mode: 'feeder_team', feed: 'scanner', tracker: 'board', card };
+    await fresh.database
+      .updateTable('runs')
+      .set({ settings: jsonb(settings) })
+      .where('id', '=', run)
+      .execute();
+    const write: OwedWrite = {
+      operationId: 'd'.repeat(32),
+      target: upstreamId.parse('finding-1'),
+      slot: 'status',
+      desired: 'working',
+      queuedAt: new Date('2026-01-01T00:00:00Z'),
+    };
+    await transaction(fresh.database, async (open) => {
+      await oweOf()({ runId: run, step: 'seen', transaction: open }, write, 'source');
+      return ok(undefined);
+    });
+    return fresh.database
+      .selectFrom('owed_writes')
+      .select(['extension', 'target', 'slot', 'desired'])
+      .where('run_id', '=', run)
+      .execute();
+  }
+
+  const board = {
+    extension: 'board',
+    name: 'board',
+    settings: { statuses: { working: 'Doing', review: 'Checking' } },
+  };
+  const card = cardIdOf('filing:scanner:finding-1');
+
+  test("moves the filed card on the board by the states the project's feed of the board names", async () => {
+    const owed = await filedMove([{ extension: 'scanner', name: 'scanner', settings: {} }, board]);
+    expect(owed).toEqual([
+      {
+        extension: 'board',
+        target: card,
+        slot: 'status',
+        desired: JSON.stringify({
+          state: 'Doing',
+          ahead: ['Checking'],
+          behind: [],
+          stage: 'working',
+        }),
+      },
+    ]);
+  });
+
+  test("moves it by the run's own feed's states when that feed names them", async () => {
+    const own = {
+      extension: 'scanner',
+      name: 'scanner',
+      settings: { statuses: { working: 'Started' } },
+    };
+    const owed = await filedMove([own, board]);
+    expect(owed).toMatchObject([
+      {
+        extension: 'board',
+        target: card,
+        desired: JSON.stringify({ state: 'Started', ahead: [], behind: [], stage: 'working' }),
+      },
+    ]);
+  });
+
+  test('moves nothing when neither feed names a state for the stage', async () => {
+    const plain = { ...board, settings: {} };
+    expect(
+      await filedMove([{ extension: 'scanner', name: 'scanner', settings: {} }, plain]),
+    ).toEqual([]);
+  });
+});
+
 describe('the comment port', () => {
   /**
    * Owes a reply in a run's step transaction, as many times as asked.

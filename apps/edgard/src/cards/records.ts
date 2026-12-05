@@ -637,13 +637,67 @@ export function unfinishedOf(): CardPorts['unfinished'] {
     tellRequesterEnded(context.transaction, context.runId, 'unfinished', { text: reason });
 }
 
+/** The part of a run's settings that names the card Edgar filed for it on its tracker. */
+const RunFiled = z.object({ tracker: z.string().min(1), card: z.string().min(1) });
+
 /**
- * Builds the port that owes a tracker write in the step's own transaction, to the tracker the run's feed names, on the card Edgar filed there for the run when it filed one, or for a write to the source, to the mount of the feed the run came from, whatever its tracker; a run whose feed writes back nowhere, or that came from no feed, owes nothing there. A status for the source names a stage, and owes the state the feed's `statuses` names for it, or nothing when the feed names none. The engine derives the write's operation id from its row and version, so the flow's own id and time are not kept.
+ * Reads the settings of the project's feed of a mount: the run's own feed, or the feed of its tracker's mount.
+ * @param open The step's transaction.
+ * @param project The run's project.
+ * @param name The feed's name.
+ * @returns The feed's mount and settings, or undefined when the project has none.
+ */
+async function feedOf(open: DatabaseTransaction, project: string, name: string) {
+  return open
+    .selectFrom('feeds')
+    .select(['extension', 'settings'])
+    .where('project_id', '=', project)
+    .where('name', '=', name)
+    .orderBy('created_at', 'desc')
+    .executeTakeFirst();
+}
+
+/**
+ * Finds where a status move of a run goes: the card Edgar filed for it on its tracker, moved to the state its own feed's `statuses` names, else the state the project's feed of that tracker names, so a filed card follows the same board as the team's own cards; else the run's item on its feed's mount, by its feed's `statuses`.
+ * @param open The step's transaction.
+ * @param run The run's project and settings.
+ * @param source The run's own feed, if it has one.
+ * @param target The item the flow names.
+ * @returns The card and the settings whose `statuses` name the state, or undefined when the run has neither.
+ */
+async function moveOf(
+  open: DatabaseTransaction,
+  run: { readonly project_id: string; readonly settings: unknown },
+  source: { readonly extension: string; readonly settings: unknown } | undefined,
+  target: string,
+): Promise<
+  | {
+      readonly card: { readonly extension: string; readonly target: string };
+      readonly settings: unknown;
+    }
+  | undefined
+> {
+  const filed = RunFiled.safeParse(run.settings);
+  if (!filed.success || filed.data.tracker === 'none') {
+    return source === undefined
+      ? undefined
+      : { card: { extension: source.extension, target }, settings: source.settings };
+  }
+  const card = { extension: filed.data.tracker, target: filed.data.card };
+  if (FeedMoves.safeParse(source?.settings).data?.statuses !== undefined)
+    return { card, settings: source?.settings };
+  const board = await feedOf(open, run.project_id, filed.data.tracker);
+  return { card, settings: board?.settings };
+}
+
+/**
+ * Builds the port that owes a tracker write in the step's own transaction, to the tracker the run's feed names, on the card Edgar filed there for the run when it filed one, or for a write to the source, to the mount of the feed the run came from, whatever its tracker; a run whose feed writes back nowhere, or that came from no feed, owes nothing there. A status names a stage and owes the state a feed's `statuses` names for it, or nothing when none does: for a run with a filed card, that card moves, as in moveOf. The engine derives the write's operation id from its row and version, so the flow's own id and time are not kept.
  * @returns The port.
  */
 export function oweOf(): CardPorts['owe'] {
   return async (context, write, to) => {
-    const run = await context.transaction
+    const open = context.transaction;
+    const run = await open
       .selectFrom('runs')
       .select(['settings', 'project_id'])
       .where('id', '=', context.runId)
@@ -652,31 +706,20 @@ export function oweOf(): CardPorts['owe'] {
     if (run === undefined || !settings.success) return;
     const feed = settings.data.feed;
     const source =
-      to === 'source' && feed !== undefined
-        ? await context.transaction
-            .selectFrom('feeds')
-            .select(['extension', 'settings'])
-            .where('project_id', '=', run.project_id)
-            .where('name', '=', feed)
-            .orderBy('created_at', 'desc')
-            .executeTakeFirst()
-        : undefined;
-    const card =
-      to === 'source'
+      to === 'source' && feed !== undefined ? await feedOf(open, run.project_id, feed) : undefined;
+    const moves = to === 'source' && write.slot === 'status';
+    const moved = moves ? await moveOf(open, run, source, write.target) : undefined;
+    const card = moves
+      ? moved?.card
+      : to === 'source'
         ? source === undefined
           ? undefined
           : { extension: source.extension, target: write.target }
         : trackerCard(run.settings, write.target);
     if (card === undefined || card.extension === 'none') return;
-    const moves = to === 'source' && write.slot === 'status';
-    const desired = moves ? statusMove(source?.settings, write.desired) : write.desired;
+    const desired = moves ? statusMove(moved?.settings, write.desired) : write.desired;
     if (desired === undefined) return;
-    await owe(context.transaction, {
-      ...card,
-      slot: write.slot,
-      desired,
-      runId: context.runId,
-    });
+    await owe(open, { ...card, slot: write.slot, desired, runId: context.runId });
   };
 }
 
