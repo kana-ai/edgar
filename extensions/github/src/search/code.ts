@@ -12,7 +12,14 @@ import { z } from 'zod';
 import { parsedRest, type RestRequest } from '../client/rest';
 import { credentialOf, type GithubVariables } from '../client/token';
 import { repositoryPattern } from '../feeder/poll';
-import { freshMemory, keep, placeIn, searchesPerMinute, type SearchMemory } from './throttle';
+import {
+  freshMemory,
+  keep,
+  placeIn,
+  recall,
+  searchesPerMinute,
+  type SearchMemory,
+} from './throttle';
 
 /** What the code search reads of its mount: the repositories it feeds from, the workspace's project repositories, the token and the fetcher. */
 export interface SearchContext {
@@ -33,12 +40,21 @@ interface Hit {
 
 /** What a search answers: the files found, or why it found nothing, so a session reads it and goes on. */
 type SearchAnswer =
-  | { readonly status: 'found'; readonly total: number; readonly hits: readonly Hit[] }
+  | {
+      readonly status: 'found';
+      readonly total: number;
+      readonly hits: readonly Hit[];
+      readonly note?: string;
+    }
   | { readonly status: 'rate_limited'; readonly retryInSeconds: number; readonly message: string }
   | { readonly status: 'unavailable' | 'invalid'; readonly message: string };
 
 /** The most files one search answers with. */
 const hitLimit = 10;
+
+/** What an answer with no hits says, so a session never reads it as the code being absent. */
+const emptyNote =
+  'No hits is not proof the code is absent: the search covers only default branches, and GitHub indexes new code with a delay. Read the code another way before you rely on it.';
 
 /** The operation of a code search, as the mapping table and the quota meter name it. */
 const operation = 'search.code';
@@ -146,7 +162,7 @@ function limited(seconds: number): SearchAnswer {
 }
 
 /**
- * Searches the scope's code on GitHub, once the window has room, and keeps a found answer for its query.
+ * Searches the scope's code on GitHub, once the window has room, and keeps an answer with hits for its query; an answer with none is never kept, since the index may lag behind a push. The total leaves out hits outside the workspace.
  * @param context The mount.
  * @param memory The mount's memory.
  * @param query The text, and the scope.
@@ -183,17 +199,16 @@ async function searched(
       ? []
       : [{ repository: repository.full_name, path: file, projects: known.projects }];
   });
-  const answer: SearchAnswer = {
-    status: 'found',
-    total: found.value.total_count,
-    hits: hits.slice(0, hitLimit),
-  };
-  keep(memory, query.text, answer);
+  const dropped = found.value.items.length - hits.length;
+  const total = Math.max(found.value.total_count - dropped, hits.length);
+  if (hits.length === 0) return ok({ status: 'found', total, hits: [], note: emptyNote });
+  const answer: SearchAnswer = { status: 'found', total, hits: hits.slice(0, hitLimit) };
+  keep(memory, query.text, answer, now());
   return ok(answer);
 }
 
 /**
- * Builds the read-only tool that searches the code of the workspace's repositories on their default branches, throttled to GitHub's code search limit, with each found answer kept for the life of the process.
+ * Builds the read-only tool that searches the code of the workspace's repositories on their default branches, throttled to GitHub's code search limit, with each answer that has hits kept for ten minutes.
  * @param now The clock, in milliseconds.
  * @returns The tool.
  */
@@ -220,7 +235,7 @@ export function searchCode(now: () => number = Date.now): ToolDefinition<SearchC
         });
       const memory = memories.get(context) ?? freshMemory<SearchAnswer>();
       memories.set(context, memory);
-      const kept = memory.answers.get(text);
+      const kept = recall(memory, text, now());
       if (kept !== undefined) return ok(kept);
       return searched(context, memory, { text, scope }, call.signal, now);
     },

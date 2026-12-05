@@ -7,10 +7,13 @@ const windowMilliseconds = 60_000;
 /** The most answers one mount keeps; past it the oldest goes first. */
 const answerLimit = 500;
 
-/** What one mount remembers of its code searches: when each search in the window was sent, until when GitHub said to wait, and each answer by its query. */
+/** How long an answer is kept, in milliseconds, so a file pushed or indexed since is found within it. */
+const answerMilliseconds = 600_000;
+
+/** What one mount remembers of its code searches: when each search in the window was sent, until when GitHub said to wait, and each answer by its query with when it came. */
 export interface SearchMemory<Answer> {
   readonly sent: number[];
-  readonly answers: Map<string, Answer>;
+  readonly answers: Map<string, { readonly answer: Answer; readonly at: number }>;
   until: number;
 }
 
@@ -41,13 +44,37 @@ export function placeIn<Answer>(memory: SearchMemory<Answer>, now: number): numb
 }
 
 /**
- * Keeps an answer for its query for the life of the process, dropping the oldest past the limit.
+ * Keeps an answer for its query for ten minutes, dropping the oldest past the limit.
  * @param memory The mount's memory.
  * @param query The query.
  * @param answer The answer.
+ * @param now The time now, in milliseconds.
  */
-export function keep<Answer>(memory: SearchMemory<Answer>, query: string, answer: Answer): void {
-  memory.answers.set(query, answer);
+export function keep<Answer>(
+  memory: SearchMemory<Answer>,
+  query: string,
+  answer: Answer,
+  now: number,
+): void {
+  memory.answers.set(query, { answer, at: now });
   const [oldest] = memory.answers.keys();
   if (memory.answers.size > answerLimit && oldest !== undefined) memory.answers.delete(oldest);
+}
+
+/**
+ * Reads the answer kept for a query, forgetting it once it is ten minutes old.
+ * @param memory The mount's memory.
+ * @param query The query.
+ * @param now The time now, in milliseconds.
+ * @returns The answer, or undefined when none is kept or it expired.
+ */
+export function recall<Answer>(
+  memory: SearchMemory<Answer>,
+  query: string,
+  now: number,
+): Answer | undefined {
+  const kept = memory.answers.get(query);
+  if (kept === undefined || now - kept.at < answerMilliseconds) return kept?.answer;
+  memory.answers.delete(query);
+  return undefined;
 }

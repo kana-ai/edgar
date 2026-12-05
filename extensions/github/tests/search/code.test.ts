@@ -69,7 +69,7 @@ describe('search_code', () => {
       ok: true,
       value: {
         status: 'found',
-        total: 3,
+        total: 2,
         hits: [
           { repository: 'octo/api', path: 'src/stats/ingest.go', projects: ['api', 'docs'] },
           { repository: 'Octo/Web', path: 'app/stats.ts', projects: ['web'] },
@@ -78,15 +78,26 @@ describe('search_code', () => {
     });
   });
 
-  test.each(['foo repo:acme/other', 'foo org:acme', '(foo OR bar) user:acme', '-repo:octo/api x'])(
-    'refuses the qualifier in %p and sends nothing',
-    async (query) => {
-      const { context, sent } = mountWith([]);
-      const ran = await searchCode().run({ query }, context, call);
-      expect(ran).toMatchObject({ ok: true, value: { status: 'invalid' } });
-      expect(sent).toEqual([]);
-    },
-  );
+  test('keeps every repo: qualifier when the text holds a # or an &, which would end the query in a bare URL', async () => {
+    const { context, sent } = mountWith([await fixture('search/found')]);
+    await searchCode().run({ query: 'issue #12 & retry' }, context, call);
+    expect(sentQuery(sent[0]?.url)).toBe(
+      'issue #12 & retry repo:octo/issues repo:octo/api repo:octo/web repo:octo/assets',
+    );
+  });
+
+  test.each([
+    'foo repo:acme/other',
+    'foo REPO:acme/other',
+    'foo org:acme',
+    '(foo OR bar) user:acme',
+    '-repo:octo/api x',
+  ])('refuses the qualifier in %p and sends nothing', async (query) => {
+    const { context, sent } = mountWith([]);
+    const ran = await searchCode().run({ query }, context, call);
+    expect(ran).toMatchObject({ ok: true, value: { status: 'invalid' } });
+    expect(sent).toEqual([]);
+  });
 
   test('answers unavailable and sends nothing when the workspace names no repository', async () => {
     const { context, sent } = mountWith([]);
@@ -148,6 +159,34 @@ describe('search_code', () => {
     const again = await tool.run({ query: '  store stats failed ' }, context, call);
     expect(again).toEqual(first);
     expect(sent).toHaveLength(1);
+  });
+
+  test('asks GitHub again once a kept answer is ten minutes old', async () => {
+    const clock = { now: 1_000_000 };
+    const { context, sent } = mountWith([
+      await fixture('search/found'),
+      await fixture('search/found'),
+    ]);
+    const tool = searchCode(() => clock.now);
+    await tool.run({ query: 'store stats failed' }, context, call);
+    clock.now += 599_000;
+    await tool.run({ query: 'store stats failed' }, context, call);
+    expect(sent).toHaveLength(1);
+    clock.now += 1000;
+    await tool.run({ query: 'store stats failed' }, context, call);
+    expect(sent).toHaveLength(2);
+  });
+
+  test('never keeps an answer with no hits, and says no hits is not proof the code is absent', async () => {
+    const empty = () => answer(200, { total_count: 0, incomplete_results: false, items: [] });
+    const { context, sent } = mountWith([empty(), await fixture('search/found')]);
+    const tool = searchCode();
+    const first = await tool.run({ query: 'buildImage' }, context, call);
+    expect(first).toMatchObject({ ok: true, value: { status: 'found', hits: [] } });
+    expect(JSON.stringify(first)).toContain('No hits is not proof the code is absent');
+    const again = await tool.run({ query: 'buildImage' }, context, call);
+    expect(sent).toHaveLength(2);
+    expect(again).toMatchObject({ ok: true, value: { total: 2 } });
   });
 
   test('passes any other failure through as a failure', async () => {
