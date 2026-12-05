@@ -81,6 +81,17 @@ describe('commentProse', () => {
     expect(commentProse(text)).toBe('Add  and \nThanks @bill');
   });
 
+  it('reads long runs of backticks in one pass, keeping a run no run of its length closes', () => {
+    const run = `x${'`'.repeat(100_000)}`;
+    expect(commentProse(run)).toBe(run);
+    expect(commentProse('`a'.repeat(50_000))).toBe('a'.repeat(25_000));
+    expect(commentProse(`${'``a'.repeat(3)}\`b`)).toBe('a``a`b');
+  });
+
+  it('closes a code span only with a run of as many backticks', () => {
+    expect(commentProse('keep ``a ` b`` @jf `c`')).toBe('keep  @jf ');
+  });
+
   it('drops the rest of a comment whose code fence never closes', () => {
     expect(commentProse('Look:\n```\n@jf')).toBe('Look:');
   });

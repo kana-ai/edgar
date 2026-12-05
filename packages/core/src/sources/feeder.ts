@@ -127,6 +127,41 @@ export interface FeedComment {
 const codeFence = /^\s*(```|~~~)/;
 
 /**
+ * Drops each code span from text: a run of backticks up to the next run of exactly as many, in one pass over the runs; a run with no such closer stays as it is.
+ * @param text The text.
+ * @returns The text without its code spans.
+ */
+function withoutCodeSpans(text: string): string {
+  const runs = [...text.matchAll(/`+/g)].map((match) => ({
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
+  const closers: (number | undefined)[] = [];
+  const nextOfLength = new Map<number, number>();
+  for (let index = runs.length - 1; index >= 0; index -= 1) {
+    const length = (runs[index]?.end ?? 0) - (runs[index]?.start ?? 0);
+    closers[index] = nextOfLength.get(length);
+    nextOfLength.set(length, index);
+  }
+  let kept = '';
+  let from = 0;
+  let index = 0;
+  while (index < runs.length) {
+    const closer = closers[index];
+    const opening = runs[index];
+    const closing = closer === undefined ? undefined : runs[closer];
+    if (closer === undefined || opening === undefined || closing === undefined) {
+      index += 1;
+      continue;
+    }
+    kept += text.slice(from, opening.start);
+    from = closing.end;
+    index = closer + 1;
+  }
+  return kept + text.slice(from);
+}
+
+/**
  * Keeps the words a person wrote in a comment's text: fenced code blocks, a fence left open to the end, code spans and quoted lines are dropped, so a handle inside code or a quote is not read as a mention.
  * @param text The comment's text.
  * @returns The text without them.
@@ -138,7 +173,7 @@ export function commentProse(text: string): string {
     if (codeFence.test(line)) inCode = !inCode;
     else if (!inCode && !line.trimStart().startsWith('>')) kept.push(line);
   }
-  return kept.join('\n').replaceAll(/(`+)[^`]*?\1/g, '');
+  return withoutCodeSpans(kept.join('\n'));
 }
 
 /** One page of a poll: the items and comments, where to resume, and whether the feeder is caught up. */
