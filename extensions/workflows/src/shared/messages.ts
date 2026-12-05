@@ -658,7 +658,12 @@ export interface RevisedSaid {
 
 /** What happened to the reviser's edits: pushed to the pull request, with what the verifier held for a person to check; nothing to push; held back by failing checks, with those that fail on the base commit too apart; or held back for another reason, such as a protected path or a broken check environment. */
 export type RevisedOutcome =
-  | { readonly kind: 'pushed'; readonly link: string; readonly held: HeldFor }
+  | {
+      readonly kind: 'pushed';
+      readonly link: string;
+      readonly held: HeldFor;
+      readonly draft: boolean;
+    }
   | { readonly kind: 'unchanged' }
   | { readonly kind: 'asked'; readonly question: string }
   | {
@@ -700,15 +705,27 @@ function heldSentences(held: HeldFor): string[] {
   return [...upheld, `${verifier}, since nothing proved this: ${list(held.untested)}.`];
 }
 
+/** What a pushed revision's reply says of a pull request that was a draft: when it can become ready. */
+const stillDraft =
+  'The pull request stays a draft until CI passes on that commit and I decide again on it.';
+
+/** What a pushed revision's reply says of a pull request that was ready: when it is decided again. */
+const decidedAgain =
+  "I decide again once CI passes on that commit, and turn the pull request back into a draft if it needs a person's check.";
+
 /**
- * The first line of a revise run's reply: what happened to the edits.
+ * The first line of a revise run's reply: what happened to the edits, and, once pushed, that the pull request is decided again only once CI passes on the pushed commit.
  * @param outcome What happened to the edits.
  * @returns The line.
  */
 function revisedHead(outcome: RevisedOutcome): string {
   switch (outcome.kind) {
     case 'pushed':
-      return [`I pushed the change to ${outcome.link}.`, ...heldSentences(outcome.held)].join(' ');
+      return [
+        `I pushed the change to ${outcome.link}.`,
+        ...heldSentences(outcome.held),
+        outcome.draft ? stillDraft : decidedAgain,
+      ].join(' ');
     case 'unchanged':
       return 'I made no change to the code.';
     case 'asked':

@@ -32,7 +32,7 @@ import { again, conflicted, resolved, unstuck } from './catchup';
 import { recycled, repaired, unparked } from './ci';
 import type { CardPorts } from '../shared/ports';
 import { catchUpPrompt, repairPrompt, revetPrompt } from '../shared/prompts';
-import { revetDue, revetted } from './revet';
+import { revetDue, revetRead, revetted } from './revet';
 import {
   branched,
   branchFound,
@@ -317,7 +317,7 @@ export function catchUpSteps(ports: CardPorts): readonly Step<unknown, unknown>[
 }
 
 /**
- * The verifier's second look at a change it held, once the repository's CI passed on the head: the gate that skips it without a session for any other change or a head already judged, the verifier with the vet stage's agent and timeout, and the reading of its answer, which goes on to ready.
+ * The verifier's second look at a change it held, once the repository's CI passed on the head: the gate that skips it without a session for any other change or a head already judged, the checkout put exactly at that head with what CI reported on it read once per head, the verifier with the vet stage's agent and timeout, and the reading of its answer, which goes on to ready.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -332,6 +332,14 @@ function revetSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       output: Drafted,
       run: async (_context, state) => revetDue(state),
     }),
+    idempotent(
+      'revet-read',
+      7,
+      { input: Drafted, output: Drafted },
+      (state) => state.head,
+      (context, state, signal) => revetRead(ports, context, state, signal),
+      checksSeconds,
+    ),
     agentStep('revet', 7, cardAgents.verify, Drafted, revetPrompt, 'vet'),
     carry('revetted', 7, Drafted, (context, reply) => revetted(ports, context, reply), ['revet']),
   ];

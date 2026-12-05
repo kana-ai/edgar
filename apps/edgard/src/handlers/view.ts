@@ -169,7 +169,7 @@ export function runDetail(
 }
 
 /**
- * Reads the pull request address a draft step stored, or the last step of a run that only asked for a review.
+ * Reads the pull request address a step stored, as a draft step, any step after it and a revision's steps do, or the last step of a run that only asked for a review.
  * @param output The step's stored output.
  * @returns The https address, or undefined when the output holds none.
  */

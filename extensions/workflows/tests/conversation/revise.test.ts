@@ -163,7 +163,7 @@ describe('cardRevise', () => {
       parentId: 'c-0',
       item: comment.item,
       text: [
-        'I pushed the change to [octo/example#7](https://example.com/octo/example/pull/7).',
+        'I pushed the change to [octo/example#7](https://example.com/octo/example/pull/7). The pull request stays a draft until CI passes on that commit and I decide again on it.',
         '',
         'Done:',
         '- Moved the delay into a named constant.',
@@ -550,7 +550,7 @@ describe("a revision passes the first change's gates, then hands its push to the
     );
     const reply = state.replied.get('reply:c-1')?.text ?? '';
     expect(reply.split('\n')[0]).toBe(
-      `I pushed the change to [octo/example#7](${pull.url}). My verifier held it for a person to check before the merge, since nothing proved this: The new constant.`,
+      `I pushed the change to [octo/example#7](${pull.url}). My verifier held it for a person to check before the merge, since nothing proved this: The new constant. The pull request stays a draft until CI passes on that commit and I decide again on it.`,
     );
     expect(summaryOf(state)).toBe(
       'Applied the changes asked for in review. My verifier held it for a person to check before the merge, since nothing proved this: The new constant.',
@@ -666,7 +666,7 @@ describe("a revision passes the first change's gates, then hands its push to the
       },
     });
     expect(replyOf(state).split('\n')[0]).toBe(
-      `I pushed the change to [octo/example#7](${pull.url}). It is held for a person to check before the merge, since my review still upholds: Double submit on Enter (src/button.ts).`,
+      `I pushed the change to [octo/example#7](${pull.url}). It is held for a person to check before the merge, since my review still upholds: Double submit on Enter (src/button.ts). The pull request stays a draft until CI passes on that commit and I decide again on it.`,
     );
     expect(replyOf(state)).not.toContain('nothing proved');
     expect(summaryOf(state)).toContain('since my review still upholds: Double submit on Enter');
@@ -956,4 +956,33 @@ describe("a revision passes the first change's gates, then hands its push to the
       expect(names[names.indexOf('replied') + 1]).toBe('handed');
     },
   );
+});
+
+describe('the words a revision says about its pull request', () => {
+  test('a pushed revision says the pull request stays a draft until CI passes on that commit and a fresh decision', async () => {
+    const state = await revisable();
+    await drive(flow(state), state, comment);
+    expect(replyOf(state).split('\n')[0]).toEndWith(
+      'The pull request stays a draft until CI passes on that commit and I decide again on it.',
+    );
+  });
+
+  test('on a pull request Edgar left ready, the reply says it is decided again once CI passes, and may become a draft', async () => {
+    const state = await revisable();
+    const opened = z.record(z.string(), z.unknown()).parse(state.parent);
+    state.parent = { ...opened, marked: 'ready' };
+    await drive(flow(state), state, comment);
+    expect(replyOf(state).split('\n')[0]).toEndWith(
+      "I decide again once CI passes on that commit, and turn the pull request back into a draft if it needs a person's check.",
+    );
+    expect(replyOf(state)).not.toContain('stays a draft');
+  });
+
+  test('the reviser hears that Edgar pushes the edits, and never to describe how', async () => {
+    const state = await revisable();
+    await drive(flow(state), state, comment);
+    const prompt = state.prompts.find((entry) => entry.includes('A team member commented')) ?? '';
+    expect(prompt).toContain('Edgar checks, commits and pushes your edits itself.');
+    expect(prompt).toContain('never how the edits are committed, pushed or checked');
+  });
 });

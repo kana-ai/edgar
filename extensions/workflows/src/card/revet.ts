@@ -1,9 +1,10 @@
-import { ok, type CallFailure, type Result } from '@edgar/core';
-import { Jump, type LocalContext } from '@edgar/engine';
+import { ok, type CallFailure, type CheckEvidence, type Result } from '@edgar/core';
+import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import type { z } from 'zod';
 import type { CardPorts } from '../shared/ports';
 import { carried, type Reply, reread } from '../shared/reply';
-import { Drafted, type Vetting } from '../shared/state';
+import { type CiEvidence, Drafted, type Vetting } from '../shared/state';
+import { forgeOf } from './push';
 import { VetReply } from './vetting';
 
 type DraftedState = z.infer<typeof Drafted>;
@@ -29,6 +30,54 @@ export function revetDue(
     passed &&
     state.revetted !== state.head;
   return ok(due ? state : new Jump('ready', state));
+}
+
+/**
+ * Readies the verifier's second look: puts the run's checkout exactly at the head it judges, over anything the checkout held, and reads once per head what CI reported on that head, each check's report, annotations and the end of its test job's log, so the verifier judges that tree with that evidence. A forge that serves only pass or fail, or a read that fails, leaves no evidence, and the prompt says so.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The drafted state the verifier judges.
+ * @param signal Stops the calls.
+ * @returns The state at the head with what CI reported on it, or the failure to place the checkout.
+ */
+export async function revetRead(
+  ports: CardPorts,
+  context: StepContext,
+  state: DraftedState,
+  signal: AbortSignal,
+): Promise<Result<DraftedState, CallFailure>> {
+  const forge = forgeOf(ports, state.project.mount);
+  if (!forge.ok) return forge;
+  const { repository } = state.project;
+  const path = await ports.place(context, repository, state.head, signal);
+  if (!path.ok) return path;
+  const placed = { ...state, slot: { ...state.slot, path: path.value } };
+  const { evidence } = forge.value;
+  if (state.reports?.head === state.head || evidence === undefined) return ok(placed);
+  const read = await evidence(repository, state.head, signal);
+  if (!read.ok) return ok(placed);
+  return ok({ ...placed, reports: { head: state.head, checks: bounded(read.value) } });
+}
+
+/** The most checks, annotations per check and characters of an annotation the state keeps of what CI reported. */
+const evidenceLimits = { checks: 40, annotations: 20, annotation: 1200, report: 2000, log: 6000 };
+
+/**
+ * Cuts what a forge reported to the sizes the state keeps, the end of each log kept.
+ * @param checks What the forge reported.
+ * @returns The checks as the state keeps them.
+ */
+function bounded(checks: readonly CheckEvidence[]): z.infer<typeof CiEvidence>['checks'] {
+  const limit = evidenceLimits;
+  return checks.slice(0, limit.checks).map((check) => ({
+    name: check.name.slice(0, 500),
+    verdict: check.verdict,
+    report: check.report.slice(0, limit.report),
+    annotations: check.annotations
+      .slice(0, limit.annotations)
+      .map((line) => line.slice(0, limit.annotation)),
+    log: check.log === null ? null : check.log.slice(-limit.log),
+  }));
 }
 
 /**

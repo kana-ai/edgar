@@ -170,6 +170,13 @@ export interface CardPorts {
     base: string,
     signal: AbortSignal,
   ) => Promise<Result<string, CallFailure>>;
+  /** Puts the run's checkout exactly at a full commit id over anything it held, as a step that judges a pull request's head needs: its mirror fetched, HEAD and every tracked file reset there, untracked files removed, its saved ref moved there, and readied; refused with `error_checkout_not_at_head` when HEAD is then any other commit, so no agent judges another tree. */
+  readonly place: (
+    context: StepContext,
+    repository: RepositoryName,
+    head: string,
+    signal: AbortSignal,
+  ) => Promise<Result<string, CallFailure>>;
   /** Puts the run's checkout at the pull request's head and merges the base commit into it with git, never a rebase, leaving the merge uncommitted, with any conflict markers in its files, and the change recorded against the base commit; each call starts again from the head. */
   readonly merge: (
     context: StepContext,

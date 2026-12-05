@@ -6,6 +6,7 @@ import {
   runId,
   type BodyEdit,
   type CallFailure,
+  type CheckEvidence,
   type CheckRun,
   type CommitRequest,
   type DraftRequest,
@@ -136,6 +137,12 @@ export interface World {
   commit: Result<{ readonly sha: string }, ProviderError>;
   heads: Map<string, string>;
   onMain: Set<string>;
+  /** Commits a later push made on top of the run's head, which the forge says hold it. */
+  readonly later: Set<string>;
+  /** The checks of one commit by its id, read in place of the batches for that commit. */
+  readonly shaChecks: Map<string, CheckRun[]>;
+  /** What the forge answers when asked what CI reported on a commit. */
+  ciEvidence: Result<readonly CheckEvidence[], ProviderError>;
   open: PullRequest | undefined;
   privateRepository: boolean;
   drift:
@@ -315,6 +322,9 @@ export function world(): World {
     commit: ok({ sha: made }),
     heads: new Map([['main', base]]),
     onMain: new Set(),
+    later: new Set(),
+    shaChecks: new Map(),
+    ciEvidence: ok([]),
     open: undefined,
     privateRepository: false,
     drift: undefined,
@@ -487,8 +497,15 @@ function forge(state: World): Forge {
       state.open = opened;
       return logged(state, 'forge:openDraft', opened);
     },
-    checks: async (_repository, sha) =>
-      logged(state, `forge:checks:${sha === base ? 'base' : 'head'}`, nextChecks(state)),
+    checks: async (_repository, sha) => {
+      const exact = state.shaChecks.get(sha);
+      if (exact !== undefined) return logged(state, `forge:checks:${sha}`, exact);
+      return logged(state, `forge:checks:${sha === base ? 'base' : 'head'}`, nextChecks(state));
+    },
+    evidence: async (_repository, sha) => {
+      state.log.push(`forge:evidence:${sha}`);
+      return state.ciEvidence;
+    },
     rerun: async (_repository, check) => {
       const id = firstId(check);
       state.log.push(`forge:rerun:${id}`);
@@ -511,8 +528,12 @@ function forge(state: World): Forge {
       state.edits.push(request);
       return logged(state, 'forge:editBody', undefined);
     },
-    contains: async (_repository, ancestor) =>
-      logged(state, `forge:contains:${ancestor.slice(0, 7)}`, state.onMain.has(ancestor)),
+    contains: async (_repository, ancestor, commit) =>
+      logged(
+        state,
+        `forge:contains:${ancestor.slice(0, 7)}`,
+        state.onMain.has(ancestor) || state.later.has(commit),
+      ),
     label: async (_repository, number, labels) => {
       state.log.push('forge:label');
       state.labeled.push({ number, labels });
@@ -630,6 +651,10 @@ export function ports(state: World): CardPorts {
     },
     slot: async (_context, _repository, at) => {
       state.log.push(`slot:${at}`);
+      return ok(`/slots/${run}`);
+    },
+    place: async (_context, _repository, head) => {
+      state.log.push(`place:${head}`);
       return ok(`/slots/${run}`);
     },
     protectsCheckoutHistory: state.protectsCheckoutHistory,

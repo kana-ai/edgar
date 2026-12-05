@@ -396,6 +396,53 @@ export function mergeOf(context: CheckoutContext): CardPorts['merge'] {
 }
 
 /**
+ * Puts a checkout exactly at a commit over anything it held, as a retry's takeover does: it fetches its mirror, resets HEAD and every tracked file there, removes untracked files, moves the saved ref there, and then reads HEAD back.
+ * @param git The git port.
+ * @param path The checkout.
+ * @param head The full commit id.
+ * @returns Nothing, `error_checkout_not_at_head` when HEAD is then another commit, or git's failure.
+ */
+async function placedAt(git: GitPort, path: string, head: string): Promise<Result<void, Problem>> {
+  const at = ['-C', path];
+  const steps = [
+    ['fetch', '--quiet', 'origin'],
+    ['reset', '--quiet', '--hard', head],
+    ['clean', '--quiet', '--force', '-d'],
+    ['update-ref', savedRef, head],
+  ];
+  for (const args of steps) {
+    const ran = await git.run([...at, ...args]);
+    if (!ran.ok) return ran;
+  }
+  const read = await git.run([...at, 'rev-parse', 'HEAD']);
+  if (!read.ok) return read;
+  const found = read.value.trim();
+  if (found === head) return ok(undefined);
+  return err(problem(errors, 'error_checkout_not_at_head', { head, found: found || 'none' }));
+}
+
+/**
+ * Builds the port that puts the run's checkout exactly at a commit, from the run's mirror fetched fresh, over anything it held, and readies it only then, so a step that judges a pull request's head never reads an older tree; HEAD is read back and must be that commit. A commit the mirror does not hold yet is a git failure the step retries.
+ * @param context The slot service, git and the run's repository.
+ * @returns The port.
+ */
+export function placeOf(context: CheckoutContext): CardPorts['place'] {
+  const { prepare, ...unready } = context;
+  return async (step, repository, head, signal) => {
+    const found = await context.repositoryOf(step.runId);
+    if (!found.ok) return err(failure(found.error));
+    const fetched = await context.slots.fetchMirror(found.value.repository);
+    if (!fetched.ok) return err(gitFailure(fetched.error));
+    const path = await slotOf(unready)(step, repository, head, signal);
+    if (!path.ok) return path;
+    const placed = await placedAt(context.git, path.value, head);
+    if (!placed.ok) return err(failure(placed.error, 'temporary'));
+    await prepare?.(path.value, found.value.project, signal, step.runId);
+    return ok(path.value);
+  };
+}
+
+/**
  * Tells a missing file from any other failure to reach it.
  * @param thrown What the file system threw.
  * @returns "missing" for no such file, else why it failed.

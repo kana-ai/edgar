@@ -23,7 +23,7 @@ import {
 import type { z } from 'zod';
 import { errors } from '../error';
 import { pullTitle, type CiState } from './body';
-import { decideCi, type CiInput } from '../verdicts/ci';
+import { decideCi, type CiAction, type CiInput } from '../verdicts/ci';
 import { unjudged } from './revet';
 import { deployWatchOf } from './deploy';
 import {
@@ -228,7 +228,7 @@ async function madeBefore(
 }
 
 /**
- * Re-runs head checks and counts each rerun by name. When the forge refuses to rerun a check, as a GitHub App without write on Actions or Checks does, one empty commit on the run's own branch runs every check again, and counts as a rerun of each refused check; a squash merge drops it. When the forge refuses the empty commit too, each refused check spends all its reruns, so its failure counts as real and goes to the fixer by name.
+ * Re-runs head checks and counts each rerun by name. When the forge refuses to rerun a check, as a GitHub App without write on Actions or Checks does, one empty commit on the run's own branch runs every check again, and counts as a rerun of each refused check, and its CI waits a while for every check the head before reported; a squash merge drops it. When the forge refuses the empty commit too, each refused check spends all its reruns, so its failure counts as real and goes to the fixer by name.
  * The empty commit names the cycle's call key in a trailer, so a send of the same cycle after a lost answer finds that commit and makes no second one.
  * @param forge The forge.
  * @param state The drafted state, with the CI progress so far.
@@ -249,8 +249,11 @@ async function rerun(
   const refused: string[] = [];
   const asked: string[] = [];
   const rerunning = () => [...state.ci.rerunning, ...asked].slice(-200);
-  const spent = (head: string) =>
-    ok({ ...state, head, ci: { ...state.ci, reruns, rerunning: rerunning() } });
+  const names = checks.head.map((check) => check.name);
+  const spent = (head: string) => {
+    const expected = head === state.head ? state.ci.expected : names;
+    return ok({ ...state, head, ci: { ...state.ci, reruns, rerunning: rerunning(), expected } });
+  };
   for (const check of checks.head.filter((entry) => checks.ids.includes(entry.id))) {
     const done = await forge.rerun(state.project.repository, check.id, signal);
     if (!done.ok && done.error.kind !== 'denied') return done;
@@ -305,8 +308,34 @@ function inputOf(
   };
 }
 
+/** The most minutes a new head waits for the checks the head before reported to start on it, before CI decides with what reported. */
+const settleMinutes = 10;
+
 /**
- * One CI cycle on the head commit: waits for its checks within `ci_wait_minutes`, or three minutes for a first check before it takes the repository as having no CI, re-runs base and flaky checks up to `max_repairs` times each, and records the ready or stop decision, or a real failure for the fixer; a cycle after the decision passes the state on.
+ * Names the checks the head before reported that this head has not reported yet.
+ * @param state The drafted state.
+ * @param head This head's finished checks.
+ * @returns The names, none once every one reported.
+ */
+function unreportedOf(state: DraftedState, head: readonly CheckRun[]): string[] {
+  const names = new Set(head.map((check) => check.name));
+  return state.ci.expected.filter((name) => !names.has(name));
+}
+
+/**
+ * Whether the head still waits for a check the head before reported, since a check another app starts can register a while after the push: at most `settleMinutes`, and never past `ci_wait_minutes`.
+ * @param ports The ports, for the time and the limit.
+ * @param state The drafted state.
+ * @param missing The checks not reported yet.
+ * @returns True while it waits.
+ */
+function settling(ports: CardPorts, state: DraftedState, missing: readonly string[]): boolean {
+  const window = Math.min(settleMinutes, ports.limits.ciWaitMinutes) * 60_000;
+  return missing.length > 0 && waitedOf(ports, state) < window;
+}
+
+/**
+ * One CI cycle on the head commit: waits for its checks within `ci_wait_minutes`, or three minutes for a first check before it takes the repository as having no CI, and for the checks the head before reported to start on this one, at most `settleMinutes`; re-runs base and flaky checks up to `max_repairs` times each, and records the ready or stop decision, or a real failure for the fixer, with the names this head reported; a cycle after the decision passes the state on.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The drafted state.
@@ -329,36 +358,60 @@ export async function cycled(
   const head = await finished(forge.value, state, state.head, signal);
   if (!head.ok) return head;
   if (head.value === 'pending') return pending(ports, state);
+  const missing = unreportedOf(state, head.value);
+  if (settling(ports, state, missing)) return pending(ports, state);
   const ci = await based(forge.value, state, head.value, signal);
   if (!ci.ok) return ci;
   if (ci.value === 'pending') return pending(ports, state);
+  const reported = { ...ci.value, reported: head.value.map((check) => check.name) };
   const action = decideCi(inputOf(ports, state, head.value, ci.value)).action;
+  const decided = { forge: forge.value, head: head.value, missing };
+  return acted(ports, { ...state, ci: reported }, action, decided, { key, signal });
+}
+
+/**
+ * Carries out the CI decision on a head: waits, re-runs, records ready with the checks it read and those that never reported, or records the stop or the real failure for the fixer.
+ * @param ports The ports.
+ * @param state The drafted state, with the CI progress so far.
+ * @param action The decision.
+ * @param read The forge, the head's finished checks, and the checks the head before reported that this one never did.
+ * @param call The cycle's call key and the signal that stops the calls.
+ * @returns The state with the CI progress, a later, or the failure.
+ */
+async function acted(
+  ports: CardPorts,
+  state: DraftedState,
+  action: CiAction,
+  read: {
+    readonly forge: Forge;
+    readonly head: readonly CheckRun[];
+    readonly missing: readonly string[];
+  },
+  call: { readonly key: CallKey; readonly signal: AbortSignal },
+): Promise<Result<DraftedState, CallFailure>> {
+  const { forge, head, missing } = read;
   switch (action.kind) {
     case 'wait':
       return pending(ports, state);
-    case 'rerun': {
-      const checks = { ids: action.checks, head: head.value };
-      const limit = ports.limits.maxRepairs;
-      return rerun(forge.value, { ...state, ci: ci.value }, checks, limit, { key, signal });
+    case 'rerun':
+      return rerun(forge, state, { ids: action.checks, head }, ports.limits.maxRepairs, call);
+    case 'ready': {
+      const checks = head.map(({ name, verdict }) => ({ name, verdict }));
+      const unreported = missing.length === 0 ? {} : { unreported: [...missing] };
+      const ready = {
+        ...action,
+        flaky: [...action.flaky],
+        baseFailing: [...action.baseFailing],
+        checks,
+        ...unreported,
+      };
+      return ok({ ...state, ci: { ...state.ci, ready } });
     }
-    case 'ready':
-      return ok({
-        ...state,
-        ci: {
-          ...ci.value,
-          ready: {
-            ...action,
-            flaky: [...action.flaky],
-            baseFailing: [...action.baseFailing],
-            checks: head.value.map(({ name, verdict }) => ({ name, verdict })),
-          },
-        },
-      });
     case 'stop': {
       if (action.reason === 'real_failures')
-        return ok(await failed(forge.value, { ...state, ci: ci.value }, action.failures, signal));
+        return ok(await failed(forge, state, action.failures, call.signal));
       const stopped = { reason: action.reason, checks: action.failures.map((check) => check.name) };
-      return ok({ ...state, ci: { ...ci.value, stopped } });
+      return ok({ ...state, ci: { ...state.ci, stopped } });
     }
     default:
       action satisfies never;
@@ -835,7 +888,7 @@ function takes(state: DraftedState, pushed: z.infer<typeof PullPushed>): boolean
 }
 
 /**
- * Takes a push a revision or a review handed over: the run goes on at the pushed head, with CI waited for afresh, the verdicts joined, what Edgar's own checks ran on the pushed tree, or that none did, so every later word about what ran describes that head, the CI repairs and catch-ups counted afresh, so the push gets its own, what Edgar last left the pull request as, which a state from before it kept that is read from its decision, so a person's change since is seen, and no judgment with CI yet on that head.
+ * Takes a push a revision or a review handed over: the run goes on at the pushed head, with CI waited for afresh, and for a while for each check the head before reported, the verdicts joined, what Edgar's own checks ran on the pushed tree, or that none did, so every later word about what ran describes that head, the CI repairs and catch-ups counted afresh, so the push gets its own, what Edgar last left the pull request as, which a state from before it kept that is read from its decision, so a person's change since is seen, and no judgment with CI yet on that head.
  * @param ports The ports, for the time.
  * @param state The drafted state the merge wait kept.
  * @param pushed What the revision handed over.
@@ -850,7 +903,7 @@ function handedOver(
   return {
     ...kept,
     head: pushed.head,
-    ci: fresh(ports),
+    ci: fresh(ports, state.ci),
     vetting: joined(state.vetting, pushed.vetting),
     verify: pushed.verify ?? noneRan,
     ...(pushed.verify === undefined ? { unchecked: true } : {}),
@@ -865,12 +918,12 @@ function handedOver(
 const noneRan: DraftedState['verify'] = { verdict: 'no_checks', checks: [] };
 
 /**
- * Makes the run's checkout at its branch's head as the forge has it now, which holds the push handed over and any later one, so CI, the verifier and a CI repair all work on that head; a later push nobody judged holds the change for a person. A head that came with no check of Edgar's run on it gets the project's checks here. The commit the change is read against stays. A pull request merged or closed meanwhile goes back to the merge wait, which hears it; a branch that is gone ends the run.
+ * Puts the run's checkout exactly at the pushed head, which holds the push handed over and any later one, so CI, the verifier and a CI repair all work on that head; a later push nobody judged holds the change for a person. A head that came with no check of Edgar's run on it gets the project's checks here. The commit the change is read against stays. A pull request merged or closed meanwhile goes back to the merge wait, which hears it; a branch that is gone ends the run.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The state after the hand-over.
  * @param signal Stops the calls.
- * @returns The state at the branch's head in the new checkout, or the failure.
+ * @returns The state at the pushed head in the checkout, or the failure.
  */
 export async function reslotted(
   ports: CardPorts,
@@ -886,15 +939,36 @@ export async function reslotted(
   const pull = await forge.value.pull(repository, state.pull.number, signal);
   if (!pull.ok) return pull;
   if (pull.value.state !== 'open') return ok(watchOf(state));
-  const head = await forge.value.head(repository, state.branch, signal);
+  const head = await pushedHead(forge.value, state, signal);
   if (!head.ok) return head;
-  if (head.value === undefined)
-    return err(stop(problem(errors, 'error_base_missing', { repository, branch: state.branch })));
-  const path = await ports.slot(context, repository, head.value, signal);
+  const path = await ports.place(context, repository, head.value, signal);
   if (!path.ok) return path;
   const at = { ...state, head: head.value, slot: { path: path.value, base: state.slot.base } };
   const moved = head.value === state.head ? at : heldUnjudged(at);
   return moved.unchecked === true ? checkedHead(ports, context, moved, signal) : ok(moved);
+}
+
+/**
+ * The head a handed-over push is checked out at: the head it recorded, or a later push the branch holds on top of it. A branch read that does not hold the recorded head, as a read the forge served before the push reached it, never takes the run back to an older head, and neither does a forge that cannot compare commits.
+ * @param forge The forge.
+ * @param state The state after the hand-over, at the recorded head.
+ * @param signal Stops the reads.
+ * @returns The head, or the failure; a branch that is gone ends the run.
+ */
+async function pushedHead(
+  forge: Forge,
+  state: DraftedState,
+  signal: AbortSignal,
+): Promise<Result<string, CallFailure>> {
+  const { repository } = state.project;
+  const read = await forge.head(repository, state.branch, signal);
+  if (!read.ok) return read;
+  if (read.value === undefined)
+    return err(stop(problem(errors, 'error_base_missing', { repository, branch: state.branch })));
+  if (read.value === state.head || forge.contains === undefined) return ok(state.head);
+  const later = await forge.contains(repository, state.head, read.value, signal);
+  if (!later.ok) return later;
+  return ok(later.value ? read.value : state.head);
 }
 
 /**

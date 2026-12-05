@@ -253,10 +253,11 @@ describe('revisedText', () => {
         kind: 'pushed',
         link: 'the link',
         held: { upheld: [], untested: ['The new constant'], stopped: false },
+        draft: true,
       }),
     ).toBe(
       [
-        'I pushed the change to the link. My verifier held it for a person to check before the merge, since nothing proved this: The new constant.',
+        'I pushed the change to the link. My verifier held it for a person to check before the merge, since nothing proved this: The new constant. The pull request stays a draft until CI passes on that commit and I decide again on it.',
         '',
         'Done:',
         '- Moved the delay into a named constant.',

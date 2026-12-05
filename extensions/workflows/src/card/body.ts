@@ -6,11 +6,11 @@ import type { Finding, RoundFacts } from '../verdicts/review';
 import type { EvidenceEntry } from '../shared/state';
 import { advisoryText, failsOnBaseText, type VerifyOutcome } from '../verdicts/verify';
 
-/** The forge's CI as the body reports it: no CI, still running, the ready decision, or why CI stopped with the checks it names. */
+/** The forge's CI as the body reports it: no CI, still running, the ready decision with the checks the head before reported that never reported on this one, or why CI stopped with the checks it names. */
 export type CiState =
   | { readonly kind: 'none' }
   | { readonly kind: 'running' }
-  | ReadyAction
+  | (ReadyAction & { readonly unreported?: readonly string[] })
   | {
       readonly kind: 'stopped';
       readonly reason: 'real_failures' | 'unverified' | 'timed_out';
@@ -126,6 +126,9 @@ function ciLines(ci: CiState, checked: boolean): string[] {
         "The repository's CI passed on the head commit.",
         ...ci.flaky.map((name) => `- ${code(name)} failed, then passed on a rerun.`),
         ...ci.baseFailing.map((name) => `- ${code(name)} fails on the base commit too.`),
+        ...(ci.unreported ?? []).map(
+          (name) => `- ${code(name)} ran on the commit before but never reported on this one.`,
+        ),
       ];
     case 'stopped':
       return [stoppedLine(ci.reason, ci.checks.map(code).join(', '))];

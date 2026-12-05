@@ -1086,7 +1086,7 @@ function earlierVerdict(state: z.infer<typeof Drafted>): string {
 }
 
 /**
- * Lists CI's checks on the head with their verdicts, each marked when it passed only on a rerun or fails the same way on the base commit.
+ * Lists CI's checks on the head with their verdicts, each marked when it passed only on a rerun or fails the same way on the base commit, then each check the head before reported that never reported on this one.
  * @param state The drafted state CI decided ready.
  * @returns One line per check.
  */
@@ -1098,7 +1098,48 @@ function ciChecks(state: z.infer<typeof Drafted>): string {
     (check) =>
       `- ${check.name}: ${check.verdict}${flaky.has(check.name) ? ', after a rerun' : ''}${onBase.has(check.name) ? `, and ${failsOnBaseText}` : ''}`,
   );
-  return lines.join('\n') || '- none kept';
+  const missing = (ready?.unreported ?? []).map(
+    (name) => `- ${name}: never reported on this commit, though it ran on the commit before`,
+  );
+  return [...lines, ...missing].join('\n') || '- none kept';
+}
+
+/** The most characters of what CI reported that the verifier's prompt carries. */
+const evidenceLimit = 40_000;
+
+/**
+ * What CI reported on the head, check by check: its verdict, its own report, its annotations and the end of its test job's log, cut within the limit; empty when the forge served none for this head.
+ * @param state The drafted state.
+ * @returns The text, or empty.
+ */
+function ciEvidence(state: z.infer<typeof Drafted>): string {
+  const { reports } = state;
+  if (reports?.head !== state.head) return '';
+  const parts = reports.checks.map((check) =>
+    [
+      `## ${check.name}: ${check.verdict}`,
+      ...(check.report === '' ? [] : [check.report]),
+      ...(check.annotations.length === 0 ? [] : ['Annotations:', ...check.annotations]),
+      ...(check.log === null ? [] : ['End of its job log:', check.log]),
+    ].join('\n'),
+  );
+  return cutAtWord(parts.join('\n\n'), evidenceLimit);
+}
+
+/**
+ * The commands Edgar's own checks ran on the change, each with its result and exit code, and the test written for the fault.
+ * @param state The drafted state.
+ * @returns One line per command, or a line that says none ran.
+ */
+function ranCommands(state: z.infer<typeof Drafted>): string {
+  const commands = new Map(state.project.checks.map((check) => [check.name, check.run]));
+  const lines = state.verify.checks.map((check) => {
+    const command = commands.get(check.name);
+    const exit = check.exitCode === null ? '' : `, exit code ${check.exitCode}`;
+    return `- ${check.name}${command === undefined ? '' : ` (${command})`}: ${check.verdict}${exit}`;
+  });
+  const test = state.test === null ? [] : [`- the test written for the fault: ${state.test.run}`];
+  return [...lines, ...test].join('\n') || '- none ran';
 }
 
 /**
@@ -1113,8 +1154,28 @@ function ownChecks(state: z.infer<typeof Drafted>): string {
     : "Edgar's own checks passed on it";
 }
 
+/** How the verifier weighs CI's evidence in its second look. */
+const evidenceRule =
+  'A passing check whose report or log shows that the tests of the files this change touches ran, and were not skipped, counts as tested: remove those items from "untested". When the evidence is missing, or does not show that a test ran, you may keep "hold", but then "question" names exactly what a person checks, such as which test file to run or which line of which log to read. Never hold only because you could not read a log: say which evidence is missing.';
+
 /**
- * The prompt that asks the verifier to judge a held change again once the repository's CI passed on the pull request's head, or, in a repository with no CI, once Edgar's own checks passed on a push handed over, with what Edgar's own checks ran, its earlier verdict and CI's checks when there is CI, both fenced, so a claim the checks disproved leaves the pull request.
+ * The parts of the second look that show CI's evidence: the checks with their verdicts, and what each reported, or that the forge served only pass or fail; none in a repository with no CI.
+ * @param state The drafted state.
+ * @returns The parts.
+ */
+function ciParts(state: z.infer<typeof Drafted>): string[] {
+  const reported = ciEvidence(state);
+  return [
+    "CI's checks on the head commit:",
+    fence(untrusted(ciChecks(state)), 'the CI checks'),
+    ...(reported === ''
+      ? ["CI's reports and logs could not be read for this commit: only pass or fail is known."]
+      : [`What CI reported on ${state.head}:`, fence(untrusted(reported), 'what CI reported')]),
+  ];
+}
+
+/**
+ * The prompt that asks the verifier to judge a held change again once the repository's CI passed on the pull request's head, or, in a repository with no CI, once Edgar's own checks passed on a push handed over, in a checkout at exactly that head, with what Edgar's own checks ran and the commands they ran, its earlier verdict, and CI's checks with what each reported when there is CI, all fenced, so a claim the checks disproved leaves the pull request.
  * @param state The drafted state the verifier held, whose CI passed.
  * @returns The prompt.
  */
@@ -1122,17 +1183,18 @@ export function revetPrompt(state: z.infer<typeof Drafted>): string {
   const forge = state.ci.ready?.basis !== 'edgar_verify';
   return [
     forge
-      ? `You held this change before its pull request opened. Since then the repository's CI ran on the pull request's head commit ${state.head} and passed. Read the change in the checkout and what each CI check runs in the repository, then judge the change again. Do not edit anything.`
-      : `This change was held, and this repository has no CI. Since then a push reached the pull request's head commit ${state.head}, and ${ownChecks(state)}. Read the change in the checkout and what each of those checks runs, then judge the change again. Do not edit anything.`,
+      ? `You held this change before its pull request opened. Since then the repository's CI ran on the pull request's head commit ${state.head} and passed. Your checkout is at exactly that commit. Read the change in the checkout, what each CI check runs in the repository and what it reported, then judge the change again. Do not edit anything.`
+      : `This change was held, and this repository has no CI. Since then a push reached the pull request's head commit ${state.head}, and ${ownChecks(state)}. Your checkout is at exactly that commit. Read the change in the checkout and what each of those checks runs, then judge the change again. Do not edit anything.`,
     planned(state),
     `${state.handed === undefined ? 'Before the pull request opened' : 'On the head a revision pushed'}: ${ranOf(state).text}`,
+    "The commands Edgar's own checks ran, with their results:",
+    fence(untrusted(ranCommands(state)), 'the commands that ran'),
     'Your earlier verdict:',
     fence(untrusted(earlierVerdict(state)), 'your earlier verdict'),
-    ...(forge
-      ? ["CI's checks on the head commit:", fence(untrusted(ciChecks(state)), 'the CI checks')]
-      : []),
+    ...(forge ? ciParts(state) : []),
     ...instructed(state.instructions),
     'Remove every claim CI disproved, such as "no check ran" or "the tests did not run" when a CI check ran them, and lower the risk it no longer holds. Keep "hold" only for a risk no CI check covers, such as an image no check builds or real data no test reads, and then write "question" and "recommendation" again. Otherwise choose "ship"; what is still untested goes into the pull request.',
+    evidenceRule,
     voice,
     'Reply with one JSON object: {"untested": [{"what": string, "why": string}], "risk": "low" | "medium" | "high", "riskReason": string, "verdict": "ship" | "hold", "question"?: string of at most 300 characters, "recommendation"?: "ship" | "stop"}.',
     card(state),

@@ -274,7 +274,7 @@ export function replayOf(database: Database): CardPorts['replay'] {
 }
 
 /**
- * Builds the port that reads the input the revised run's `opened` step was stored with, the same read as `storedOf` on another run, with the verdict the run keeps now, from its newest step that holds one, so what a later revision's review left open counts.
+ * Builds the port that reads the input the revised run's `opened` step was stored with, the same read as `storedOf` on another run, with the verdict the run keeps now and what it last left the pull request as, from its newest step that holds a verdict, so what a later revision's review left open counts and the revision's reply says truly whether the pull request stays a draft.
  * @param database The worker's database.
  * @returns The port.
  */
@@ -288,6 +288,7 @@ export function parentOf(database: Database): RevisePorts['parent'] {
       open
         .selectFrom('steps')
         .select(sql<JsonValue>`input -> 'vetting'`.as('vetting'))
+        .select(sql<JsonValue>`input -> 'marked'`.as('marked'))
         .where('run_id', '=', runId.parse(run))
         .where(sql<boolean>`input -> 'vetting' is not null`)
         .orderBy('iteration', 'desc')
@@ -296,7 +297,9 @@ export function parentOf(database: Database): RevisePorts['parent'] {
         .executeTakeFirst(),
     );
     if (!newest.ok) return newest;
-    return newest.value === undefined ? opened : ok({ ...state, vetting: newest.value.vetting });
+    if (newest.value === undefined) return opened;
+    const { vetting, marked } = newest.value;
+    return ok({ ...state, vetting, ...(marked === null ? {} : { marked }) });
   };
 }
 
