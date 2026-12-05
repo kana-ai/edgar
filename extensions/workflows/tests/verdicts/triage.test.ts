@@ -1,6 +1,6 @@
 import { operationId, upstreamId } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
-import { parseTriage, seenWrite } from '../../src/verdicts/triage';
+import { parseTriage, seenWrite, waitable, waitLimit } from '../../src/verdicts/triage';
 
 const commit = { kind: 'commit', repository: 'octo/example', sha: 'a'.repeat(40) } as const;
 
@@ -142,5 +142,26 @@ describe('seenWrite', () => {
       desired: 'eyes',
       queuedAt,
     });
+  });
+});
+
+describe('waitable', () => {
+  const others = [{ title: 'Bump tar', url: 'https://tracker.example/card/7' }];
+
+  test('names a waiting card whatever its case, spaces or trailing slash', () => {
+    expect(waitable({ others }, ' HTTPS://tracker.example/card/7/ ')).toBe(true);
+  });
+
+  test('refuses a card that is not listed, no card, or a run that waited its limit', () => {
+    expect(waitable({ others }, 'https://tracker.example/card/8')).toBe(false);
+    expect(waitable({ others }, undefined)).toBe(false);
+    expect(waitable({ others, waits: waitLimit }, 'https://tracker.example/card/7')).toBe(false);
+  });
+
+  test('refuses a card whose run has planned', () => {
+    const planned = [
+      { title: 'Bump tar', url: 'https://tracker.example/card/7', paths: ['yarn.lock'] },
+    ];
+    expect(waitable({ others: planned }, 'https://tracker.example/card/7')).toBe(false);
   });
 });

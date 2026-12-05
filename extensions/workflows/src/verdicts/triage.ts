@@ -155,6 +155,16 @@ export function waitable(
   state: { readonly others: readonly OtherCard[]; readonly waits?: number },
   run: string | undefined,
 ): boolean {
-  if ((state.waits ?? 0) >= waitLimit) return false;
-  return unplanned(state.others).some((other) => other.url === run);
+  if ((state.waits ?? 0) >= waitLimit || run === undefined) return false;
+  const named = linkKey(run);
+  return unplanned(state.others).some((other) => linkKey(other.url) === named);
+}
+
+/**
+ * Reduces a card link to what tells two cards apart, so a link triage echoes with another case, spaces or a trailing slash still names the same card.
+ * @param link The link.
+ * @returns The link trimmed, in lower case, without trailing slashes.
+ */
+function linkKey(link: string): string {
+  return link.trim().toLowerCase().replace(/\/+$/, '');
 }

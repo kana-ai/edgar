@@ -206,15 +206,16 @@ const unprovenNote =
  * Says why a card is worked: triage's reason, and when its decline did not hold, why not.
  * @param reason Triage's reason.
  * @param unconfirmed What a decline cited that could not be confirmed.
- * @param overruled Whether the decline cited what could not be confirmed, or was a finding's decline citing nothing.
+ * @param overruled Whether the decline cited what could not be confirmed, was a finding's decline citing nothing, or was a wait triage may not take.
  * @returns The reason the planner reads.
  */
 function workedReason(
   reason: string,
   unconfirmed: readonly string[],
-  overruled: { readonly refuted: boolean; readonly unproven: boolean },
+  overruled: { readonly refuted: boolean; readonly unproven: boolean; readonly unwaited?: boolean },
 ): string {
   if (overruled.unproven) return `${reason}\n\n${unprovenNote}`;
+  if (overruled.unwaited === true) return `${reason}\n\n${unwaitedNote}`;
   if (!overruled.refuted) return reason;
   return `${reason}\n\nTriage declined the card as already done, but Edgar could not confirm it: ${unconfirmed.join('; ')}. So the card is worked.`;
 }
@@ -227,6 +228,10 @@ function workedReason(
 function isFinding(seen: z.infer<typeof Seen>): boolean {
   return (seen.input.item.findings ?? []).length > 0;
 }
+
+/** Why a card is worked when triage asked to wait for a run it may not wait for. */
+const unwaitedNote =
+  'Triage asked to wait for another run, but no open card it names is waiting to plan, or this run has waited as often as it may. So the card is worked.';
 
 /** Why the run ends on a person when the finding's mount could close it when it was asked and no longer can. */
 const unclosedReason =
@@ -381,7 +386,11 @@ export async function triaged(
   const acted = refuted || unproven || unwaitable ? 'work' : decision;
   switch (acted) {
     case 'work': {
-      const why = workedReason(reason, reply.unconfirmed, { refuted, unproven });
+      const why = workedReason(reason, reply.unconfirmed, {
+        refuted,
+        unproven,
+        unwaited: unwaitable,
+      });
       return ok(
         await worked(ports, context, { ...seen, reason: why, replan: null, facts: [...facts] }),
       );
