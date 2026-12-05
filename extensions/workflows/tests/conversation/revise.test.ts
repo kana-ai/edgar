@@ -93,6 +93,15 @@ function replyOf(state: World): string {
 }
 
 /**
+ * The stages a revision owed the card's status, in order.
+ * @param state The world.
+ * @returns Each stage.
+ */
+function statusesOf(state: World): string[] {
+  return state.owed.filter((write) => write.slot === 'status').map((write) => write.desired);
+}
+
+/**
  * Builds card.revise over a world's fakes.
  * @param state The world.
  * @returns The workflow.
@@ -535,6 +544,12 @@ describe("a revision passes the first change's gates, then hands its push to the
     );
   });
 
+  test('a revision whose review came out clean hands over an empty left-open list, so it clears a hold an earlier revision left open', async () => {
+    const state = await revisable();
+    await drive(flow(state), state, comment);
+    expect(state.handed[0]?.pushed).toHaveProperty('vetting.leftOpen', []);
+  });
+
   test('hands nothing over when nothing was pushed', async () => {
     const state = await revisable();
     state.verifyExit = { exitCode: 1, timedOut: false };
@@ -669,13 +684,16 @@ describe("a revision passes the first change's gates, then hands its push to the
     },
   );
 
-  test('a review that could not read the change twice pushes nothing', async () => {
+  test('a review that could not read the change twice pushes nothing, and says it could not read it', async () => {
     const state = await revisable();
     state.replies.review = JSON.stringify({ unreviewed: 'The diff was cut off.' });
     const driven = await drive(flow(state), state, comment);
     expect(state.log.filter((entry) => entry === 'agent:review')).toHaveLength(2);
     expect(state.log).not.toContain('forge:commit');
-    expect(driven.failure?.code).toBe('error_review_blocked');
+    expect(driven.failure?.code).toBe('error_review_unread');
+    expect(replyOf(state).split('\n')[0]).toBe(
+      'I did not push my edits: My review could not read the change, so it was not reviewed.',
+    );
   });
 
   test('a fixer that refuses a blocker pushes nothing, and says so in the thread before any verifier', async () => {
@@ -703,6 +721,7 @@ describe("a revision passes the first change's gates, then hands its push to the
     const driven = await drive(flow(state), state, state.stored.get('hold'), 'hold');
     expect(driven.failure).toBeUndefined();
     expect(state.log.filter((entry) => entry === 'forge:commit')).toHaveLength(1);
+    expect(statusesOf(state)).toEqual(['waiting', 'review']);
   });
 
   test('a person who stops the revision at that question gets the reply in the thread, with nothing pushed', async () => {
@@ -712,8 +731,11 @@ describe("a revision passes the first change's gates, then hands its push to the
     state.answers.push({ answer: 'stop' });
     const driven = await drive(flow(state), state, state.stored.get('hold'), 'hold');
     expect(state.log).not.toContain('forge:commit');
-    expect(replyOf(state)).toStartWith('I did not push my edits: A person answered stop');
-    expect(driven.failure?.code).toBe('error_flow_stopped');
+    expect(replyOf(state).split('\n')[0]).toBe(
+      'I did not push my edits: A person answered stop to the question before the push, so nothing was pushed to the pull request.',
+    );
+    expect(driven.failure?.code).toBe('error_revision_stopped');
+    expect(statusesOf(state)).toEqual(['waiting', 'review']);
   });
 
   test('a fix that touches a protected path is refused in the thread before the verifier, never at the push', async () => {

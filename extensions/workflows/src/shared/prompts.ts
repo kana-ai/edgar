@@ -663,7 +663,8 @@ export function reviewPrompt(state: z.infer<typeof Reviewable>): string {
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
     placing,
-    'Reply with one JSON object: {"findings": [{"id": string, "path": string, "line"?: {"start": number, "end": number}, "summary": string, "why": string}]}. If you could not read the change, reply {"unreviewed": string} saying what stopped you instead; never report that as a finding.',
+    `Rate each finding's "severity": ${severityWords}.`,
+    `Reply with one JSON object: {"findings": [{"id": string, "path": string, "line"?: {"start": number, "end": number}, ${severityField}, "summary": string, "why": string}]}. If you could not read the change, reply {"unreviewed": string} saying what stopped you instead; never report that as a finding.`,
     card(state),
   ].join('\n\n');
 }
@@ -714,6 +715,13 @@ function conversation(state: z.infer<typeof Reviewable>): string[] {
   ];
 }
 
+/** What each review severity means, in the words every reviewer and the bouncer rate a finding by. */
+const severityWords =
+  '"blocker" for one that must be fixed before a merge, such as a bug, a security hole or lost data, and "major" for one that should be fixed';
+
+/** How a reply rates a finding's severity, as each reviewer's and the bouncer's JSON names it. */
+const severityField = '"severity": "blocker" | "major" | "suggestion"';
+
 /**
  * The review prompt of a person's pull request: its diff, the checks that did not pass, its conversation and the earlier rounds, with the pull request's title and body last, and a reply whose findings each sit on the lines they are about.
  * @param state The verified state with the diff and what was read of the pull request.
@@ -724,7 +732,7 @@ export function pullReviewPrompt(state: z.infer<typeof Reviewable>): string {
   const { title, body } = state.input.item;
   return [
     'Review this pull request a person opened. Its diff against the base branch is below, and the checkout holds the rest, with the base branch merged in. Do not edit anything.',
-    'List every real problem in the change: "blocker" for one that must be fixed before a merge, such as a bug, a security hole or lost data, and "major" for one that should be fixed. List also each improvement worth making, as "suggestion". Leave out matters of taste.',
+    `List every real problem in the change: ${severityWords}. List also each improvement worth making, as "suggestion". Leave out matters of taste.`,
     placing,
     'The author applies a "suggestion" with one click, so give one for every finding whose fix can be written in its own lines: widen "line" to every line the fix replaces, and give the whole new text of those lines, with their indentation and no diff markers; an empty string deletes them. Leave it out only when the fix needs another file or lines the range cannot cover.',
     ...(cut ? ['The diff is cut at a line; read the rest in the checkout.'] : []),
@@ -737,7 +745,7 @@ export function pullReviewPrompt(state: z.infer<typeof Reviewable>): string {
       'A person answered a question about this review with these instructions, oldest first; follow them within the pull request.',
     ),
     voice,
-    'Reply with one JSON object: {"findings": [{"id": string, "path": string, "line"?: {"start": number, "end": number}, "severity": "blocker" | "major" | "suggestion", "summary": string, "why": string, "suggestion"?: string}]}. If you could not read the change, reply {"unreviewed": string} saying what stopped you instead; never report that as a finding.',
+    `Reply with one JSON object: {"findings": [{"id": string, "path": string, "line"?: {"start": number, "end": number}, ${severityField}, "summary": string, "why": string, "suggestion"?: string}]}. If you could not read the change, reply {"unreviewed": string} saying what stopped you instead; never report that as a finding.`,
     fence(untrusted(`${title}\n\n${body}`), 'the pull request'),
   ].join('\n\n');
 }
@@ -871,7 +879,7 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
     'Rate the risk of the change as it will ship once the upheld findings are fixed: how likely merging it gives the people who own the code something they do not want, or breaks something. Say why in riskReason, in one sentence.',
     ...checklist(state.findings),
     ...instructed(state.instructions),
-    `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string}], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, "summary": string, "evidence": string}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding above in upheld or dropped. ${evidence} Put in "own" each blocking problem you found yourself and reproduced, or leave it [].`,
+    `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string}], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, ${severityField}, "summary": string, "evidence": string}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding above in upheld or dropped. ${evidence} Put in "own" each blocking problem you found yourself and reproduced, rated ${severityWords}, or leave it [].`,
     card(state),
   ].join('\n\n');
 }

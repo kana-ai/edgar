@@ -672,6 +672,7 @@ export type RevisedOutcome =
 export interface HeldFor {
   readonly upheld: readonly string[];
   readonly untested: readonly string[];
+  readonly stopped: boolean;
 }
 
 /**
@@ -682,11 +683,15 @@ export interface HeldFor {
 function heldSentences(held: HeldFor): string[] {
   const list = (lines: readonly string[]) => lines.map(withoutStop).join('; ');
   const upheld =
-    held.upheld.length === 0
-      ? []
-      : [
+    held.upheld.length > 0
+      ? [
           `It is held for a person to check before the merge, since my review still upholds: ${list(held.upheld)}.`,
-        ];
+        ]
+      : held.stopped
+        ? [
+            'It is held for a person to check before the merge, since my review stopped short of clean.',
+          ]
+        : [];
   if (held.untested.length === 0) return upheld;
   const verifier =
     upheld.length === 0

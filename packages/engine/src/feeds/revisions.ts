@@ -14,7 +14,7 @@ const endedStatuses: readonly RunStatus[] = ['succeeded', 'failed', 'cancelled']
 const pullUrl = sql<string>`steps.output->'pull'->>'url'`;
 
 /** Whether a revision of the run is still unfinished, so it alone writes to the pull request's branch. */
-const revising = sql<boolean>`exists (select 1 from runs revision where revision.input->>'runId' = runs.id::text and revision.trigger_key like 'revise:%' and revision.status not in ('succeeded', 'failed', 'cancelled'))`;
+const revising = sql<boolean>`exists (select 1 from runs revision where revision.project_id = runs.project_id and revision.input->>'runId' = runs.id::text and revision.trigger_key like 'revise:%' and revision.status not in ('succeeded', 'failed', 'cancelled'))`;
 
 /** Whether the run rests: waiting for its pull request's merge or parked, with no revision of it unfinished, so a revision started now is the only writer to its branch. */
 const resting = sql<boolean>`(runs.status = 'parked' or (runs.status = 'waiting' and runs.wait_signal = ${pullSignal})) and not ${revising}`;
@@ -67,7 +67,6 @@ export async function revisableRun(
       'runs.id',
       'runs.title',
       'runs.ticket',
-      resting.as('resting'),
       sql<string | null>`runs.settings->>'tracker'`.as('tracker'),
       sql<string | null>`runs.settings->>'card'`.as('card'),
     ])
@@ -85,7 +84,7 @@ export async function revisableRun(
 }
 
 /**
- * Finishes a revisable run from its row: its card's short key and the card Edgar filed for it.
+ * Finishes a revisable run from its row: its card's short key, the card Edgar filed for it, and whether it rests, read only once its row is locked for the rest of the transaction, so of two transactions that could each start a revision of it, the second waits and then sees the first one's revision.
  * @param open The transaction.
  * @param row The run's row.
  * @returns The run.
@@ -96,15 +95,70 @@ async function revisableOf(
     readonly id: string;
     readonly title: string;
     readonly ticket: string | null;
-    readonly resting: boolean;
     readonly tracker: string | null;
     readonly card: string | null;
   },
 ): Promise<Revisable> {
-  const { key } = await cardNameOf(open, runId.parse(row.id));
+  const id = runId.parse(row.id);
+  const { key } = await cardNameOf(open, id);
   const { tracker, card, ...run } = row;
   const filed = tracker === null || card === null ? undefined : { tracker, card };
-  return { ...run, key, filed };
+  return { ...run, key, filed, resting: await restsLocked(open, id) };
+}
+
+/**
+ * Locks a run's row for the rest of the transaction, then reads whether it rests in a statement of its own, so the read sees every revision a transaction that held the lock before committed.
+ * @param open The transaction.
+ * @param run The run.
+ * @returns True when it rests.
+ */
+async function restsLocked(open: DatabaseTransaction, run: RunId): Promise<boolean> {
+  await open.selectFrom('runs').select('id').where('id', '=', run).forUpdate().execute();
+  const row = await open
+    .selectFrom('runs')
+    .select(resting.as('resting'))
+    .where('id', '=', run)
+    .executeTakeFirst();
+  return row?.resting === true;
+}
+
+/**
+ * Lists a run and every run it retries, through `retry_of`, so comments kept for an earlier attempt reach the attempt that now holds the pull request.
+ * @param open The transaction.
+ * @param run The run.
+ * @returns The run's id, then the ids of the runs it retries.
+ */
+export async function attemptsOf(open: DatabaseTransaction, run: RunId): Promise<RunId[]> {
+  const rows = await sql<{ id: string }>`
+    WITH RECURSIVE chain (id, retry_of, depth) AS (
+      SELECT id, retry_of, 0 FROM runs WHERE id = ${run}
+      UNION ALL
+      SELECT r.id, r.retry_of, c.depth + 1 FROM runs r JOIN chain c ON r.id = c.retry_of WHERE c.depth < 50
+    )
+    SELECT id FROM chain ORDER BY depth`.execute(open);
+  return rows.rows.map((row) => runId.parse(row.id));
+}
+
+/**
+ * Finds the newest unfinished run that retries a run, directly or through other retries, so comments kept for the run go to that attempt.
+ * @param open The transaction.
+ * @param run The run.
+ * @returns The attempt and its status, or undefined when every retry ended or there is none.
+ */
+export async function liveAttempt(
+  open: DatabaseTransaction,
+  run: RunId,
+): Promise<{ readonly id: RunId; readonly status: string } | undefined> {
+  const rows = await sql<{ id: string; status: string }>`
+    WITH RECURSIVE chain (id, status, created_at, depth) AS (
+      SELECT id, status, created_at, 0 FROM runs WHERE retry_of = ${run}
+      UNION ALL
+      SELECT r.id, r.status, r.created_at, c.depth + 1 FROM runs r JOIN chain c ON r.retry_of = c.id WHERE c.depth < 50
+    )
+    SELECT id, status FROM chain WHERE status NOT IN ('succeeded', 'failed', 'cancelled')
+    ORDER BY created_at DESC LIMIT 1`.execute(open);
+  const row = rows.rows[0];
+  return row === undefined ? undefined : { id: runId.parse(row.id), status: row.status };
 }
 
 /**
@@ -124,7 +178,6 @@ export async function revisableById(
       'runs.id',
       'runs.title',
       'runs.ticket',
-      resting.as('resting'),
       sql<string | null>`runs.settings->>'tracker'`.as('tracker'),
       sql<string | null>`runs.settings->>'card'`.as('card'),
     ])
@@ -137,12 +190,19 @@ export async function revisableById(
 }
 
 /**
- * Tells whether a run has a revision still unfinished, so a catch-up of its own would race that revision's push.
+ * Tells whether a run has a revision still unfinished, so a catch-up of its own would race that revision's push; locked, it first locks the run's row for the rest of the transaction, as a revision's start does, so no revision can start between this read and what the caller sends.
  * @param open The transaction.
  * @param run The run.
+ * @param locked Whether to lock the run's row first.
  * @returns True while a revision of it is unfinished.
  */
-export async function revisionUnderWay(open: DatabaseTransaction, run: RunId): Promise<boolean> {
+export async function revisionUnderWay(
+  open: DatabaseTransaction,
+  run: RunId,
+  locked = false,
+): Promise<boolean> {
+  if (locked)
+    await open.selectFrom('runs').select('id').where('id', '=', run).forUpdate().execute();
   const row = await open
     .selectFrom('runs')
     .select(revising.as('revising'))

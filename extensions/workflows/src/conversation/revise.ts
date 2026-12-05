@@ -60,6 +60,7 @@ import {
 } from '../shared/state';
 import { busyWait } from '../card/checks';
 import { teamOnly } from '../card/guards';
+import { moved } from '../card/tracker';
 import { carried, Reply, reread } from '../shared/reply';
 import { fencedComment, replyTo, ThreadInput, type ThreadPorts } from './thread';
 import { runChecks } from '../verdicts/verify';
@@ -576,8 +577,9 @@ async function gateDecided(
       return ok(new Jump('stage-vet', next.state));
     case 'stuck': {
       const stuck = { ...next.state, stopped: next.reason };
-      if (!blocks(stuck)) return ok(new Jump('stage-vet', stuck));
-      return heldRevision(ports, context, stuck, problem(errors, 'error_review_blocked'));
+      const blocked = blockOf(stuck);
+      if (blocked === undefined) return ok(new Jump('stage-vet', stuck));
+      return heldRevision(ports, context, stuck, problem(errors, blocked));
     }
     default:
       next satisfies never;
@@ -586,17 +588,19 @@ async function gateDecided(
 }
 
 /**
- * Tells whether the review still blocks a revision it stopped on: its last round could not read the change, or still upholds a blocker, as every finding a review rated no lower is.
+ * Says why the review still blocks a revision it stopped on, if it does: its last round could not read the change, or still upholds a blocker, as every finding a reviewer did not rate counts.
  * @param state The reviewed state.
- * @returns True when nothing may be pushed.
+ * @returns The problem's code, or undefined when the push may go on, held.
  */
-function blocks(state: z.infer<typeof Reviewed>): boolean {
+function blockOf(
+  state: z.infer<typeof Reviewed>,
+): 'error_review_unread' | 'error_review_blocked' | undefined {
   const last = state.rounds.at(-1);
-  if (last === undefined) return false;
+  if (last === undefined) return undefined;
+  if (last.unreviewed !== null) return 'error_review_unread';
   const minor: readonly (string | undefined)[] = ['major', 'suggestion'];
-  return (
-    last.unreviewed !== null || last.upheld.some((finding) => !minor.includes(finding.severity))
-  );
+  const blocker = last.upheld.some((finding) => !minor.includes(finding.severity));
+  return blocker ? 'error_review_blocked' : undefined;
 }
 
 /**
@@ -653,8 +657,8 @@ async function gateFixed(
   const next = afterFix(read.value.state, read.value.value);
   if (next.kind === 'verify') return ok(new Jump('verify', next.state));
   const stuck = { ...next.state, stopped: next.reason };
-  if (blocks(stuck))
-    return heldRevision(ports, context, stuck, problem(errors, 'error_review_blocked'));
+  const blocked = blockOf(stuck);
+  if (blocked !== undefined) return heldRevision(ports, context, stuck, problem(errors, blocked));
   const { verify: _verify, ...proved } = stuck;
   return ok(new Jump('verify', proved));
 }
@@ -766,7 +770,7 @@ function replyOf(vetting: z.infer<typeof Vetting>): z.infer<typeof VetReply> {
 }
 
 /**
- * Follows a person's answer to the question card.to-pr's clearance asked before the revision's push: ship pushes it with the verdict it was asked about; stop pushes nothing and says so in the comment's thread.
+ * Follows a person's answer to the question card.to-pr's clearance asked before the revision's push, first moving the card back to review from the wait the question moved it to: ship pushes it with the verdict it was asked about; stop pushes nothing and says so in the comment's thread.
  * @param ports The ports.
  * @param context The step's context.
  * @param answer The person's answer.
@@ -780,10 +784,9 @@ async function releasedRevision(
   const state = await carried(ports, context, 'hold', Vetted);
   if (!state.ok) return state;
   const { vetting, claimed: _claimed, ...reviewed } = state.value;
-  if (answer.answer === 'stop') {
-    const step = 'the question before the push of the revision';
-    return heldRevision(ports, context, reviewed, problem(errors, 'error_flow_stopped', { step }));
-  }
+  await moved(ports, context, reviewed, 'review');
+  if (answer.answer === 'stop')
+    return heldRevision(ports, context, reviewed, problem(errors, 'error_revision_stopped'));
   const revised = await judgedRevision(ports, context, reviewed, vetting);
   return revised.ok ? ok(new Jump('commit', revised.value)) : revised;
 }
@@ -843,17 +846,17 @@ async function handed(
 }
 
 /**
- * Why a pushed revision is held, by where the hold came from: what its review left open, and what the verifier listed besides.
+ * Why a pushed revision is held, by where the hold came from: the findings its review left open, which the hold also lists as untested, whether the review only stopped short of clean, and what the verifier listed besides.
  * @param vetting The verdict the push went with.
  * @returns Both lists, empty when the push is not held.
  */
 function heldFor(vetting: z.infer<typeof Vetting> | undefined): HeldFor {
-  if (vetting?.verdict !== 'hold') return { upheld: [], untested: [] };
-  const upheld = (vetting.leftOpen ?? []).map((entry) => entry.what);
-  const untested = vetting.untested
-    .map((entry) => entry.what)
-    .filter((what) => !upheld.includes(what));
-  return { upheld, untested };
+  if (vetting?.verdict !== 'hold') return { upheld: [], untested: [], stopped: false };
+  const listed = vetting.untested.map((entry) => entry.what);
+  const open = (vetting.leftOpen ?? []).map((entry) => entry.what);
+  const upheld = open.filter((what) => listed.includes(what));
+  const untested = listed.filter((what) => !upheld.includes(what));
+  return { upheld, untested, stopped: open.length > upheld.length };
 }
 
 /**
@@ -899,7 +902,8 @@ function heldBack(
     case 'error_check_command_missing':
     case 'error_protected_path':
     case 'error_review_blocked':
-    case 'error_flow_stopped': {
+    case 'error_review_unread':
+    case 'error_revision_stopped': {
       const { kind, fix } = errors[code];
       return { code, kind, message: outcome.kind === 'refused' ? outcome.reason : '', fix };
     }

@@ -81,8 +81,8 @@ export const eventTypes = [
 /** Who caused a journal event. */
 export const actorKinds = ['engine', 'worker', 'member', 'feeder', 'agent'] as const;
 
-/** The signal states; refused, from 0020, is a signal its wait could not read, which no longer holds its dedupe key. */
-export const signalStatuses = ['kept', 'consumed', 'refused'] as const;
+/** The signal states; refused, from 0020, is a signal its wait could not read, which no longer holds its dedupe key; taken, from 0066, is a comment kept for a busy run that the comment intake acted on. */
+export const signalStatuses = ['kept', 'consumed', 'refused', 'taken'] as const;
 
 /** What a lease holds. */
 export const leaseKinds = ['run', 'feed'] as const;

@@ -14,7 +14,7 @@ import {
 import { jsonb, transaction, type JsonValue } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
-import { takeHeld } from '../../src/feeds/comments';
+import { settleKept, takeHeld } from '../../src/feeds/comments';
 import { pollFeed } from '../../src/feeds/poll';
 import { heldSignal } from '../../src/store/signals';
 import type { PollOptions } from '../../src/feeds/types';
@@ -236,6 +236,71 @@ async function taking(run: RunId): Promise<boolean> {
   );
   if (!taken.ok) throw new Error('the kept comments could not be read');
   return taken.value;
+}
+
+/**
+ * Waits a while, so another transaction can get as far as it will.
+ * @param milliseconds How long.
+ * @returns Once the time passed.
+ */
+async function pause(milliseconds: number): Promise<void> {
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, milliseconds);
+  });
+}
+
+/**
+ * Runs one pass over the comments kept for busy runs that nothing else will take.
+ * @returns How many runs they started.
+ */
+async function settling(): Promise<number> {
+  const settled = await transaction(database(), async (open) =>
+    ok(await settleKept(open, options([]))),
+  );
+  if (!settled.ok) throw new Error('the kept comments could not be settled');
+  return settled.value;
+}
+
+/**
+ * Moves a run to a new state from where it stands, as the run machine would.
+ * @param run The run.
+ * @param status The new state: ended, or parked after a crash.
+ * @returns Once it moved.
+ */
+async function moveTo(run: RunId, status: 'failed' | 'succeeded' | 'parked'): Promise<void> {
+  const failure = {
+    code: 'error_base_missing',
+    kind: 'not_found',
+    message: 'The base is gone.',
+    retry: null,
+    progress: null,
+  };
+  const ended =
+    status === 'parked'
+      ? { park_reason: 'crash_budget' }
+      : status === 'failed'
+        ? { finished_at: new Date(), failure: jsonb(failure) }
+        : { finished_at: new Date() };
+  await database()
+    .updateTable('runs')
+    .set({ status, ...ended })
+    .where('id', '=', run)
+    .execute();
+}
+
+/**
+ * Reads the state of each comment kept for a run, by comment id.
+ * @param run The run.
+ * @returns Each kept comment's id and state.
+ */
+async function keptStates(run: RunId) {
+  return database()
+    .selectFrom('signals')
+    .select(['dedupe_key', 'status'])
+    .where('run_id', '=', run)
+    .where('name', '=', heldSignal)
+    .orderBy('dedupe_key')
+    .execute();
 }
 
 /**
@@ -527,6 +592,99 @@ describe('comments', () => {
     expect(await taking(parent)).toBe(true);
     const keys = (await startedFor(project)).runs.map((run) => run.trigger_key);
     expect(keys).toEqual(['revise:c7', 'revise:c8']);
+  });
+
+  test.each(['failed', 'succeeded'] as const)(
+    'acts once on the comments kept for a run that %s while busy, as on comments on an ended run',
+    async (status) => {
+      const project = await oneFeed();
+      const parent = await readyRun(project, 'running');
+      const asks = comment(`k1-${status}`, { body: untrusted('@edgar why the delay?') });
+      await poll(project, [asks, comment(`k2-${status}`)]);
+      expect(await heldOn(parent)).toEqual([`k1-${status}`, `k2-${status}`]);
+      await moveTo(parent, status);
+      expect(await settling()).toBe(1);
+      expect((await startedFor(project)).runs.map((run) => run.trigger_key)).toEqual([
+        `answer:k1-${status}`,
+      ]);
+      expect((await keptStates(parent)).map((row) => row.status)).toEqual(['taken', 'taken']);
+      expect(await settling()).toBe(0);
+    },
+  );
+
+  test('carries the comments kept for a run to the retry that holds its pull request, which takes them once it rests', async () => {
+    const project = await oneFeed();
+    const parent = await readyRun(project, 'running');
+    await poll(project, [comment('k3')]);
+    await moveTo(parent, 'failed');
+    const retry = await readyRun(project, 'running', `retry:${parent}:1:3`);
+    await retries(retry, parent);
+    expect(await settling()).toBe(0);
+    expect(await keptStates(parent)).toEqual([{ dedupe_key: 'k3', status: 'kept' }]);
+    await resting(retry);
+    expect(await taking(retry)).toBe(true);
+    expect((await startedFor(project)).runs).toMatchObject([
+      { trigger_key: 'revise:k3', input: { runId: retry } },
+    ]);
+    expect(await keptStates(parent)).toEqual([{ dedupe_key: 'k3', status: 'taken' }]);
+  });
+
+  test('a parked run takes the comments kept for it on the next pass, with no newer comment', async () => {
+    const project = await oneFeed();
+    const parent = await readyRun(project, 'running');
+    await poll(project, [comment('k4')]);
+    await moveTo(parent, 'parked');
+    expect(await settling()).toBe(1);
+    expect((await startedFor(project)).runs.map((run) => run.trigger_key)).toEqual(['revise:k4']);
+    expect(await settling()).toBe(0);
+  });
+
+  test('a newer comment on a parked run comes after the comments kept for it, in one revision', async () => {
+    const project = await oneFeed();
+    const parent = await readyRun(project, 'running');
+    const soon = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOString();
+    await poll(project, [comment('k5', { createdAt: soon(60) })]);
+    await moveTo(parent, 'parked');
+    const newer = comment('k6', { body: untrusted('Also drop the log.'), createdAt: soon(120) });
+    expect(await poll(project, [newer])).toBe(1);
+    const { runs } = await startedFor(project);
+    expect(runs.map((run) => run.trigger_key)).toEqual(['revise:k6']);
+    const text = JSON.stringify(runs[0]?.input);
+    expect(text.indexOf('Please rename the flag.')).toBeLessThan(
+      text.indexOf('Also drop the log.'),
+    );
+    expect(text.indexOf('Please rename the flag.')).toBeGreaterThan(-1);
+    expect(await keptStates(parent)).toEqual([{ dedupe_key: 'k5', status: 'taken' }]);
+  });
+
+  test('a comment read while another transaction starts a revision of the same run waits for it, then is kept, so only one revision starts', async () => {
+    const project = await oneFeed();
+    const parent = await readyRun(project, 'running');
+    await poll(project, [comment('k7')]);
+    await resting(parent);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let took = false;
+    const first = transaction(database(), async (open) => {
+      took = await takeHeld(open, parent, options([]));
+      await gate;
+      return ok(undefined);
+    });
+    while (!took) await pause(10);
+    let second = false;
+    const polled = poll(project, [comment('k8')]).then((started) => {
+      second = true;
+      return started;
+    });
+    await pause(300);
+    expect(second).toBe(false);
+    release();
+    await first;
+    expect(await polled).toBe(0);
+    expect((await startedFor(project)).runs.map((run) => run.trigger_key)).toEqual(['revise:k7']);
+    expect(await heldOn(parent)).toEqual(['k7', 'k8']);
   });
 
   test("revises the card's next run for a comment on its card once its first run ended", async () => {

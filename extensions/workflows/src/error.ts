@@ -82,6 +82,17 @@ export const errors = {
     description: 'The change holds no file to commit: the code is as it was.',
     fix: 'Send the run back with what to change, if the code still needs a change.',
   },
+  error_review_unread: {
+    kind: 'rejected',
+    description: 'My review could not read the change, so it was not reviewed.',
+    fix: 'Answer in the thread to try again, or make the change by hand.',
+  },
+  error_revision_stopped: {
+    kind: 'rejected',
+    description:
+      'A person answered stop to the question before the push, so nothing was pushed to the pull request.',
+    fix: 'Comment on the pull request again when the change should be made.',
+  },
   error_review_blocked: {
     kind: 'rejected',
     description: 'My review still blocks this change.',

@@ -53,6 +53,7 @@ import type { RevisePorts } from '../../src/conversation/revise';
 import type { ThreadReply } from '../../src/conversation/thread';
 import type { OtherCard, ProjectFacts, RunInput } from '../../src/shared/state';
 import type { CheckExit } from '../../src/verdicts/verify';
+import { replyJson } from '../../src/shared/reply';
 
 /** The run every flow test drives. */
 export const run = runId.parse('01900000-0000-7000-8000-000000000001');
@@ -102,6 +103,7 @@ const database = new Kysely<Tables>({
 export interface World {
   project: ProjectFacts;
   replies: Record<string, string>;
+  unasked: string[];
   closed: {
     readonly number: number;
     readonly state: 'merged' | 'closed';
@@ -236,6 +238,7 @@ export function world(): World {
         fullFirstReview: false,
       },
     },
+    unasked: [],
     replies: {
       triage: JSON.stringify({ decision: 'work', reason: 'The button submits twice.', facts: [] }),
       plan: JSON.stringify({
@@ -730,11 +733,20 @@ async function runStep(
         ? step.call(context, input, key, signal)
         : first;
     }
-    case 'agent':
+    case 'agent': {
       state.effects[step.name]?.shift()?.(state);
       state.log.push(`agent:${step.name}`);
-      state.prompts.push(step.task(input).prompt);
-      return ok({ text: state.replies[step.name] ?? '' });
+      const { prompt } = step.task(input);
+      state.prompts.push(prompt);
+      const text = state.replies[step.name] ?? '';
+      const checked = shapeChecked.includes(step.name) ? undocumented(prompt, text) : [];
+      const extra = checked.filter((field) => !state.unasked.includes(field));
+      if (extra.length > 0)
+        throw new Error(
+          `the ${step.name} reply has fields its prompt never asks for: ${extra.join(', ')}`,
+        );
+      return ok({ text });
+    }
     case 'wait':
       state.effects[step.name]?.shift()?.(state);
       if (step.on === 'person') return ok(state.answers.shift());
@@ -743,6 +755,32 @@ async function runStep(
       step satisfies never;
       throw new Error('unreachable');
   }
+}
+
+/** The agent steps whose fake replies must name only the fields their prompt's JSON documents, besides those a test lists in `unasked` to prove a field the real agent may still send is dropped or read: the review loop's, whose findings the revise gates and card.to-pr both decide on. */
+const shapeChecked: readonly string[] = ['review', 'bounce'];
+
+/**
+ * Names the fields of a fake agent reply that the JSON its prompt documents never names, so no test feeds a step a reply shape the real agent is never asked for.
+ * @param prompt The prompt the step sent.
+ * @param text The fake reply.
+ * @returns Each such field, none for a reply that is not JSON or a prompt that documents none.
+ */
+function undocumented(prompt: string, text: string): string[] {
+  const shape = prompt.split('\n\n').find((part) => part.startsWith('Reply with one JSON object'));
+  const parsed = replyJson(text);
+  if (shape === undefined || !parsed.ok) return [];
+  const keys = new Set<string>();
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) value.forEach(walk);
+    else if (typeof value === 'object' && value !== null)
+      for (const [key, inner] of Object.entries(value)) {
+        keys.add(key);
+        walk(inner);
+      }
+  };
+  walk(parsed.value);
+  return [...keys].filter((key) => !shape.includes(`"${key}"`));
 }
 
 /**

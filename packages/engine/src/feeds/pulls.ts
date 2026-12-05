@@ -2,6 +2,7 @@ import {
   ok,
   runId,
   type Forge,
+  type Problem,
   type PullRequest,
   type RepositoryName,
   type Result,
@@ -17,7 +18,7 @@ import { sql } from 'kysely';
 import { z } from 'zod';
 import { owe } from '../delivery/owe';
 import { cardClosedSignal, pullSignal, sendSignal } from '../store/signals';
-import { StoredFeed, storeComments, takeHeld } from './comments';
+import { settleKept, StoredFeed, storeComments, takeHeld } from './comments';
 import type { CommentFeed, CommentOptions } from './intake';
 import { faultOf, troubled, type WatchFailure, type WatchFault } from './faults';
 import { revisionUnderWay } from './revisions';
@@ -262,19 +263,6 @@ async function taken(
 }
 
 /**
- * Tells whether a revision of a waiting run is still under way, so a conflict waits for its push rather than waking the run to catch up beside it.
- * @param database The typed database.
- * @param row The waiting run.
- * @returns True while a revision of it is unfinished; a failed read counts as none, so the conflict is not held back.
- */
-async function underWay(database: Database, row: WaitingRow): Promise<boolean> {
-  const read = await transaction(database, async (open) =>
-    ok(await revisionUnderWay(open, runId.parse(row.runId))),
-  );
-  return read.ok && read.value;
-}
-
-/**
  * Reads one watched pull request and signals its run once the forge says it was merged, closed or conflicts with its base.
  * @param database The typed database.
  * @param row The waiting run and its step input.
@@ -300,21 +288,27 @@ async function watchOne(
       (await heard(database, row, watch.data, forge, options)) ??
       'open'
     );
-  if (pull.value.state === 'open' && (await underWay(database, row))) return 'open';
-  const sent = await transaction(database, (open) =>
-    sendSignal(open, {
-      runId: runId.parse(row.runId),
-      name: pullSignal,
-      ...word,
-      sender: { kind: 'engine', id: 'pulls' },
-      release: options.release,
-    }),
+  const sent = await transaction(
+    database,
+    async (open): Promise<Result<'open' | 'closed', Problem>> => {
+      const run = runId.parse(row.runId);
+      if (pull.value.state === 'open' && (await revisionUnderWay(open, run, true)))
+        return ok('open');
+      const signalled = await sendSignal(open, {
+        runId: run,
+        name: pullSignal,
+        ...word,
+        sender: { kind: 'engine', id: 'pulls' },
+        release: options.release,
+      });
+      return signalled.ok ? ok('closed') : signalled;
+    },
   );
-  return sent.ok ? 'closed' : faultOf('send', sent.error);
+  return sent.ok ? sent.value : faultOf('send', sent.error);
 }
 
 /**
- * One watch pass: each run waiting on `pull.closed` gets the forge's word on its pull request; merged, closed or a conflict sends the signal once, so the run goes on and decides; on one still open, the comments written since the wait began go to the comment intake.
+ * One watch pass: first the comments kept for busy runs that nothing else will take are acted on, as `settleKept` says; then each run waiting on `pull.closed` gets the forge's word on its pull request; merged, closed or a conflict sends the signal once, so the run goes on and decides; on one still open, the comments kept for it are taken and the comments written since the wait began go to the comment intake.
  * @param database The typed database.
  * @param options The forges, release, stop signal and pass size.
  * @returns The tally, or the database failure of the read.
@@ -323,6 +317,13 @@ export async function watchPulls(
   database: Database,
   options: WatchOptions,
 ): Promise<Result<PullTally, DatabaseFailure>> {
+  const { intake } = options;
+  if (intake !== undefined) {
+    const settled = await transaction(database, async (open) =>
+      ok(await settleKept(open, intake.comments)),
+    );
+    if (!settled.ok) return settled;
+  }
   const rows = await waitingRuns(database, pullSignal, options.limit);
   if (!rows.ok) return rows;
   const tally = { checked: 0, closed: 0, failed: 0 };

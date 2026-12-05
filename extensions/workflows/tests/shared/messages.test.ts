@@ -252,7 +252,7 @@ describe('revisedText', () => {
       revisedText(said, {
         kind: 'pushed',
         link: 'the link',
-        held: { upheld: [], untested: ['The new constant'] },
+        held: { upheld: [], untested: ['The new constant'], stopped: false },
       }),
     ).toBe(
       [
@@ -302,12 +302,19 @@ describe('revisedText', () => {
 
 describe('reviewDoneSummary', () => {
   test('names each point not done and why the push is held, in the words of where each hold came from', () => {
-    const held = { upheld: ['Double submit (a.ts)'], untested: ['The new constant'] };
+    const held = {
+      upheld: ['Double submit (a.ts)'],
+      untested: ['The new constant'],
+      stopped: false,
+    };
     expect(reviewDoneSummary(['Rename the module: it breaks callers'], held)).toBe(
       'Applied part of the changes asked for in review. Not done: Rename the module: it breaks callers. It is held for a person to check before the merge, since my review still upholds: Double submit (a.ts). My verifier also held it, since nothing proved this: The new constant.',
     );
-    expect(reviewDoneSummary([], { upheld: [], untested: [] })).toBe(
+    expect(reviewDoneSummary([], { upheld: [], untested: [], stopped: false })).toBe(
       'Applied the changes asked for in review.',
+    );
+    expect(reviewDoneSummary([], { upheld: [], untested: [], stopped: true })).toBe(
+      'Applied the changes asked for in review. It is held for a person to check before the merge, since my review stopped short of clean.',
     );
   });
 });

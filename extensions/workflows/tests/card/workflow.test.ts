@@ -1886,6 +1886,7 @@ describe('the bouncer', () => {
 
   test('evidence a reviewer gives is dropped, so only what the bouncer reproduced reaches the bounce and fix prompts', async () => {
     const state = world();
+    state.unasked = ['evidence'];
     state.replies.review = JSON.stringify({
       findings: [
         {
@@ -2019,6 +2020,7 @@ describe("the bouncer's verdict as its agent definition writes it", () => {
 
   test('the significant_paths list the review standard asks the bouncer to return is read without asking again', async () => {
     const state = world();
+    state.unasked = ['significant_paths'];
     state.replies.bounce = JSON.stringify({ ...judged, significant_paths: [] });
     const driven = await drive(flow(state), state, team);
     expect(state.prompts.some((prompt) => prompt.includes('did not match'))).toBe(false);
@@ -5256,6 +5258,45 @@ describe('every push to its own pull request ends with one fresh decision on tha
     expect(driven.failure).toBeUndefined();
     expect(state.log.filter((entry) => entry === 'agent:revet')).toHaveLength(1);
     expect(Drafted.parse(state.stored.get('ready')).vetting.verdict).toBe('ship');
+  });
+
+  test('a later push nobody judged, handed over with no left-open marker, keeps the hold an earlier revision left open, with no second look', async () => {
+    const state = pushedTo(openHold);
+    const third = '9'.repeat(40);
+    const { leftOpen: _leftOpen, ...unjudged } = openHold;
+    const pushed = {
+      ...unjudged,
+      untested: [{ what: 'This push', why: 'No verifier judged it.' }],
+    };
+    state.pulls = [handed(openHold), { ...handed(pushed), head: third }];
+    state.effects.merge = [
+      (next) => {
+        next.heads.set(`edgar/${run}`, revisedHead);
+      },
+      (next) => {
+        next.heads.set(`edgar/${run}`, third);
+      },
+    ];
+    state.replies.revet = JSON.stringify({ ...shipVetting, untested: [] });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).not.toContain('agent:revet');
+    expect(Drafted.parse(state.stored.get('ready')).vetting).toMatchObject({
+      verdict: 'hold',
+      leftOpen: [leftOpen],
+    });
+  });
+
+  test('a review fixture with a field its prompt never asks for fails the run, so no test feeds a shape the reviewer is never asked for', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({
+      findings: [{ id: 'f1', path: 'src/button.ts', summary: 'Double submit.', confidence: 0.9 }],
+    });
+    const failed = await drive(flow(state), state, team).then(
+      () => '',
+      (error: unknown) => (error instanceof Error ? error.message : ''),
+    );
+    expect(failed).toBe('the review reply has fields its prompt never asks for: confidence');
   });
 
   test('a forge that cannot turn a pull request back into a draft leaves it ready, and the card hears so', async () => {
