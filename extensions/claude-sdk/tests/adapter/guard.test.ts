@@ -55,7 +55,10 @@ describe('the SDK guard callbacks', () => {
 
   test.each([
     [checkout, '.claude/skills/review/SKILL.md', 'allow'],
-    [checkout, '.claude/settings.json', 'deny'],
+    [checkout, '.yarn/patches/tool-npm-1.0.0.patch', 'allow'],
+    [checkout, 'README.md', 'allow'],
+    [checkout, '.git/hooks/pre-commit', 'deny'],
+    [checkout, '../outside-the-checkout.txt', 'deny'],
     [null, '.claude/skills/review/SKILL.md', 'deny'],
   ])(
     'the permission callback, in %s, answers an edit of %s: %s',
@@ -71,7 +74,7 @@ describe('the SDK guard callbacks', () => {
     },
   );
 
-  test('an edit of a note the guard denies stays denied', async () => {
+  test('an edit in the checkout the guard denies stays denied', async () => {
     const permission = guardPermission({ ...target, socket: join(tmpdir(), 'missing.sock') });
     expect(
       await permission(

@@ -85,7 +85,7 @@ edgar guard --socket <path> [--shell <tool>] [--checkout <folder>]
 
 EDGAR uses this command as a Claude Code hook inside agent sessions. You do not run it by hand. As the `PreToolUse` hook, it reads the hook input from stdin, asks the session's guard at `--socket` whether the tool call may run, and prints the decision for Claude Code. `--shell` names the EDGAR tool that Claude Code's Bash tool stands for (default `shell`).
 
-With `--checkout`, it is the `PermissionRequest` hook, which Claude Code calls when it asks about an edit of a file it protects and the guard allowed the call. It answers yes for a Markdown note under a `.claude` folder of that checkout, and no for any other file. Input the command cannot read blocks the call.
+With `--checkout`, it is the `PermissionRequest` hook, which Claude Code calls when it asks again about a call the guard allowed, such as an edit of a file it protects or a shell command it wants approved. It allows an edit inside that checkout outside its `.git` folder, refuses an edit anywhere else, and allows every other call. Input the command cannot read blocks the call.
 
 ### edgar tools
 

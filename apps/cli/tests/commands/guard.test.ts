@@ -83,7 +83,8 @@ describe('edgar guard', () => {
 
   test.each([
     ['.claude/skills/review/SKILL.md', 'allow'],
-    ['.claude/settings.json', 'deny'],
+    ['.yarn/patches/tool-npm-1.0.0.patch', 'allow'],
+    ['.git/config', 'deny'],
   ])('answers a permission request for %s without asking the guard', async (path, behavior) => {
     const checkout = await mkdtemp(join(tmpdir(), 'checkout-'));
     await using stack = new AsyncDisposableStack();
@@ -106,6 +107,25 @@ describe('edgar guard', () => {
     expect([code, asked]).toEqual([0, []]);
     expect(lines.printed.map((line): unknown => JSON.parse(line))).toMatchObject([
       { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior } } },
+    ]);
+  });
+
+  test('allows a shell command Claude Code wants approved, which the guard already allowed', async () => {
+    const hookInput = JSON.stringify({
+      hook_event_name: 'PermissionRequest',
+      tool_name: 'Bash',
+      tool_input: { command: 'cp new.patch .yarn/patches/tool.patch && yarn install' },
+    });
+    const lines = capture();
+    const code = await guard(
+      { socket: '/run/g.sock', shellTool: 'shell', hookInput, checkout: '/slot' },
+      lines.output,
+    );
+    expect(code).toBe(0);
+    expect(lines.printed.map((line): unknown => JSON.parse(line))).toEqual([
+      {
+        hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } },
+      },
     ]);
   });
 
