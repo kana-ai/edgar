@@ -28,17 +28,21 @@ export const voice =
 /**
  * Fences the card's title and body for a prompt, and after it each other card of its batch, which the same change fixes.
  * @param state Any state with the card's run input.
- * @returns The fenced cards.
+ * @returns The fenced cards, then the instruction a team member wrote on the card when they asked Edgar again, so every agent that reads the card reads it too.
  */
 export function card(state: Pick<z.infer<typeof Seen>, 'input'>): string {
   const { item, riders } = state.input;
   const own = fence(untrusted(`${item.title}\n\n${item.body}`), 'the card');
-  if (riders.length === 0) return own;
-  return [
-    own,
-    `The same change also fixes these ${riders.length} other cards of the same kind; plan, change and test the code for every one of them.`,
-    ...riders.map((rider) => fence(untrusted(`${rider.title}\n\n${rider.body}`), 'another card')),
-  ].join('\n\n');
+  const others =
+    riders.length === 0
+      ? []
+      : [
+          `The same change also fixes these ${riders.length} other cards of the same kind; plan, change and test the code for every one of them.`,
+          ...riders.map((rider) =>
+            fence(untrusted(`${rider.title}\n\n${rider.body}`), 'another card'),
+          ),
+        ];
+  return [own, ...others, ...askedAgain(state)].join('\n\n');
 }
 
 /**
@@ -200,6 +204,10 @@ function refused(state: z.infer<typeof Slotted>, lead: string): string[] {
   return [lead, fence(untrusted(cutAtWord(refusal.message, earlierLimit)), 'the last refusal')];
 }
 
+/** Why a person's words win: they come after every note, skill and memory an agent reads, so an agent never refuses them for an older decision. */
+const overrides =
+  'They come after, and override, any earlier decision written in notes, skills or memory: where they disagree, follow the person and say so.';
+
 /**
  * Fences the instructions people gave with their answers.
  * @param instructions The instructions, oldest first.
@@ -211,7 +219,7 @@ function instructed(
   lead = 'A person answered a question about this card with these instructions, oldest first; follow them within the card.',
 ): string[] {
   if (instructions.length === 0) return [];
-  return [lead, fence(untrusted(instructions.join('\n\n')), 'the person')];
+  return [`${lead} ${overrides}`, fence(untrusted(instructions.join('\n\n')), 'the person')];
 }
 
 /**
@@ -364,7 +372,6 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     ),
     card(state),
     ...discussion(state),
-    ...askedAgain(state),
     ...otherCards(
       state,
       'When this card asks for the same change as one of them, its run already fixes every package this card fixes to a version that also ends the findings of this card, or the pull request Edgar opened for one of them already makes it, decide "nothing" and name that card and its link in the reason.',
@@ -531,7 +538,6 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
     ),
     card(state),
     ...discussion(state),
-    ...askedAgain(state),
     ...otherCards(
       state,
       'Plan only what this card needs beyond them, and decline when one of them already makes the change.',
@@ -807,6 +813,7 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
     ...earlierChanges(state.rounds),
     'Rate the risk of the change as it will ship once the upheld findings are fixed: how likely merging it gives the people who own the code something they do not want, or breaks something. Say why in riskReason, in one sentence.',
     ...checklist(state.findings),
+    ...instructed(state.instructions),
     `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string}], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, "summary": string, "evidence": string}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding above in upheld or dropped. ${evidence} Put in "own" each blocking problem you found yourself and reproduced, or leave it [].`,
     card(state),
   ].join('\n\n');
@@ -831,6 +838,7 @@ export function fixPrompt(state: z.infer<typeof Reviewed>): string {
     ...instructed(state.instructions),
     voice,
     'Reply with one JSON object: {"changed": string, "fixes": [{"id": string, "message": string}]} saying what you changed, with each finding you fixed in "fixes" by its id and one line of at most 72 characters for the commit, or {"refusal": string} with the reason when a finding cannot or should not be fixed; your edits stay, and a refusal sends the change back to the planner with your reason and the findings.',
+    card(state),
   ].join('\n\n');
 }
 
