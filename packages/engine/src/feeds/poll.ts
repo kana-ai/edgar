@@ -103,6 +103,18 @@ async function holdersFor(
 }
 
 /**
+ * Describes a mount held back for a forge's answer, for the log.
+ * @param extension The held mount.
+ * @param options The tick's options, whose commit checks know when the mount was first held.
+ * @returns The mount, when it was first held, and why.
+ */
+function heldOf(extension: string, options: PollOptions): NonNullable<PollTally['held']> {
+  const since = options.commits?.held.get(extension) ?? Date.now();
+  const reason = 'a forge mount is paused, so the commits of its items cannot be looked up';
+  return { mount: extension, since: new Date(since).toISOString(), reason };
+}
+
+/**
  * Reads pages from the claimed feed and commits each, until it is caught up, its cursor repeats, another poller wins, a call fails, or the page bound is reached.
  * @param database The typed database.
  * @param feed The claimed feed.
@@ -137,7 +149,7 @@ async function pages(
     const holders = await holdersFor(database, current, page.value, options);
     if (!holders.ok) return failed(database, current, holders.error, summary());
     if (heldBack(current.extension, page.value, holders.value, options.commits))
-      return ok({ ...summary(), outcome: 'more' });
+      return ok({ ...summary(), outcome: 'more', held: heldOf(current.extension, options) });
     const decided = { sightings: sightings.value, holders: holders.value };
     const more = !page.value.complete && page.value.next !== current.position;
     const last = tally.pages + 1 >= options.maxPages;

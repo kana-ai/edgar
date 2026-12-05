@@ -1191,6 +1191,10 @@ describe('pollFeed on a mount several projects share', () => {
     await due(shared.first);
     const held = await pollFeed(database(), tick);
     expect(held.ok && held.value?.outcome).toBe('more');
+    expect(held.ok ? held.value?.held : undefined).toMatchObject({
+      mount: 'cards',
+      since: '2026-12-04T04:00:00.000Z',
+    });
     expect([...(await keysOf(shared.first)), ...(await keysOf(shared.second))]).toEqual([]);
     clock.now += 60 * 60_000;
     await due(shared.first);

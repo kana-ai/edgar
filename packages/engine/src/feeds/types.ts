@@ -44,7 +44,7 @@ export interface UntoldNote {
   readonly reason: string;
 }
 
-/** What one tick did to one feed: pages committed, items stored, runs started, how it ended, the items of a shared mount that routed nowhere or whose labels named two projects, the sightings told to no card, and the items closed upstream again on a person's earlier word, when there were any; `takenCheck` is the code of the failure that kept the tick from learning which waiting cards a person took. */
+/** What one tick did to one feed: pages committed, items stored, runs started, how it ended, the items of a shared mount that routed nowhere or whose labels named two projects, the sightings told to no card, the items closed upstream again on a person's earlier word, and the mount held back for a forge's answer, when there were any; `takenCheck` is the code of the failure that kept the tick from learning which waiting cards a person took. */
 export interface PollTally {
   readonly feed: string;
   readonly pages: number;
@@ -55,6 +55,7 @@ export interface PollTally {
   readonly untold?: readonly UntoldNote[];
   readonly renewed?: readonly string[];
   readonly takenCheck?: string;
+  readonly held?: { readonly mount: string; readonly since: string; readonly reason: string };
 }
 
 /** What the items of one page are routed with: each project's feed on the polled mount, by slug, what the forges said about each item's commit, found before the page's transaction, the routes worth logging, the sightings of fixed cards decided before the page's transaction, those told to no card, and the items closed upstream again. */

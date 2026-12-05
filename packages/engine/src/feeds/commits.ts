@@ -12,7 +12,7 @@ import { cleanedOf, misfitOf, wakes } from './items';
 import { ownerOf, routeOf, type RoutedRepository, type Routing } from './routes';
 import type { ClaimedFeed } from './types';
 
-/** What routing asks about an item's commit: the forges by mount; the answers already known by forge mount, repository and commit, the commit's full id or false, kept for the feeder's life since whether a repository holds a commit never changes; whether a repository's branch reaches a commit, by the same key and branch; the questions a forge could not answer, by the same key, with when to ask again; the forge mounts that failed for a while, with when to ask them again; the items held back for a forge's answer, with when they were first held; and the clock. */
+/** What routing asks about an item's commit: the forges by mount; the answers already known by forge mount, repository and commit, the commit's full id or false, kept for the feeder's life since whether a repository holds a commit never changes; whether a repository's branch reaches a commit, by the same key and branch; the questions a forge could not answer, by the same key, with when to ask again; the forge mounts that failed for a while, with when to ask them again; the mounts held back for a forge's answer, with when each was first held; and the clock. */
 export interface CommitChecks {
   readonly forges: ReadonlyMap<string, Forge>;
   readonly known: Map<string, string | false>;
@@ -43,7 +43,7 @@ const repositoryLimit = 10;
 /** How long a forge mount whose call failed for a while is left alone when its failure names no time to wait. */
 const pauseMilliseconds = 60_000;
 
-/** How long a question a forge refused, such as a repository it cannot see, is not asked again. */
+/** How long a question a forge refused, such as a repository it cannot see, or answered no to, such as a commit not pushed yet, is not asked again. */
 const unsureMilliseconds = 15 * 60_000;
 
 /**
@@ -57,6 +57,9 @@ function remember<V>(map: Map<string, V>, key: string, value: V): void {
   map.set(key, value);
 }
 
+/** A forge's answer to one question, or why there is none: the forge mount is paused after a failure that may pass, such as a rate limit, or the question cannot be answered here, such as a repository the forge cannot see or a forge that cannot be asked it. */
+type Asked<T> = { readonly value: T } | 'paused' | 'gap';
+
 /**
  * Answers one question about a repository from what is known, else asks its forge: a forge mount that failed is not asked until its wait is over, the time its failure names or a minute, and a question the forge refused because it cannot find or show the repository is not asked again for a while.
  * @param repository The repository and its forge mount.
@@ -65,7 +68,7 @@ function remember<V>(map: Map<string, V>, key: string, value: V): void {
  * @param asking The answers known to this kind of question, and the call that asks the forge, which gives undefined when the forge cannot be asked this.
  * @param asking.known The answers known to this kind of question.
  * @param asking.call Asks the forge.
- * @returns The answer, or undefined when the forge cannot tell.
+ * @returns The answer, or why there is none.
  */
 async function answered<T extends string | boolean>(
   repository: RoutedRepository,
@@ -75,28 +78,28 @@ async function answered<T extends string | boolean>(
     readonly known: Map<string, T>;
     readonly call: (forge: Forge) => Promise<Result<T, ProviderError> | undefined>;
   },
-): Promise<T | undefined> {
+): Promise<Asked<T>> {
   const known = asking.known.get(key);
-  if (known !== undefined) return known;
-  const waits = [checks.unsure.get(key), checks.paused.get(repository.forge)];
-  if (waits.some((until) => until !== undefined && until > checks.now())) return undefined;
+  if (known !== undefined) return { value: known };
+  const waiting = (until: number | undefined) => until !== undefined && until > checks.now();
+  if (waiting(checks.paused.get(repository.forge))) return 'paused';
+  if (waiting(checks.unsure.get(key))) return 'gap';
   const forge = checks.forges.get(repository.forge);
   const answer = forge === undefined ? undefined : await asking.call(forge);
-  if (answer === undefined) return undefined;
-  if (answer.ok) {
-    remember(asking.known, key, answer.value);
-    return answer.value;
-  }
+  if (answer === undefined) return 'gap';
   const now = checks.now();
-  if (answer.error.kind === 'not_found' || answer.error.kind === 'denied')
+  if (answer.ok) {
+    if (answer.value === false) remember(checks.unsure, key, now + unsureMilliseconds);
+    else remember(asking.known, key, answer.value);
+    return { value: answer.value };
+  }
+  if (answer.error.kind === 'not_found' || answer.error.kind === 'denied') {
     remember(checks.unsure, key, now + unsureMilliseconds);
-  else
-    remember(
-      checks.paused,
-      repository.forge,
-      answer.error.retryAt?.getTime() ?? now + pauseMilliseconds,
-    );
-  return undefined;
+    return 'gap';
+  }
+  const until = answer.error.retryAt?.getTime() ?? now + pauseMilliseconds;
+  remember(checks.paused, repository.forge, until);
+  return 'paused';
 }
 
 /** A repository that holds a commit, with the commit's full id there. */
@@ -145,12 +148,12 @@ async function reachOf(
 }
 
 /**
- * Finds the repositories of a project that hold a commit, asking each one's forge once at most.
+ * Finds the repositories of a project that hold a commit, asking each one's forge once at most; a project with no repositories to ask, or too many, holds none, and so does a repository that cannot be asked, since waiting on either would never end.
  * @param project The project, with the repositories a forge mount can be asked about.
  * @param commit The commit id.
  * @param checks The forges and what is known.
  * @param signal Cancels the calls.
- * @returns The repositories that hold it, with its full id there, or undefined when the project names no repositories to ask, has too many, or a forge cannot tell.
+ * @returns The repositories that hold it, with its full id there, or undefined while a forge mount is paused.
  */
 async function holdingOf(
   project: Routing['projects'][number],
@@ -159,24 +162,24 @@ async function holdingOf(
   signal: AbortSignal,
 ): Promise<readonly Held[] | undefined> {
   const repositories = project.repositories ?? [];
-  if (repositories.length === 0 || repositories.length > repositoryLimit) return undefined;
+  if (repositories.length > repositoryLimit) return [];
   const holding: Held[] = [];
   for (const repository of repositories) {
     const key = `${repository.forge}:${repository.name}:${commit}`;
     const call = (forge: Forge) => heldOf(forge, repository, commit, signal);
-    const sha = await answered(repository, key, checks, { known: checks.known, call });
-    if (sha === undefined) return undefined;
-    if (sha !== false) holding.push({ repository, sha });
+    const asked = await answered(repository, key, checks, { known: checks.known, call });
+    if (asked === 'paused') return undefined;
+    if (asked !== 'gap' && asked.value !== false) holding.push({ repository, sha: asked.value });
   }
   return holding;
 }
 
 /**
- * Narrows the projects that hold a commit to those whose branch reaches it, since a fork or a shared history holds a commit its own branch never took.
+ * Narrows the projects that hold a commit to those whose branch reaches it, since a fork or a shared history holds a commit its own branch never took; a branch that cannot be compared reaches nothing.
  * @param holders The projects that hold the commit, with the repositories that do.
  * @param checks The forges and what is known.
  * @param signal Cancels the calls.
- * @returns The projects whose branch reaches it, or undefined when a forge cannot tell.
+ * @returns The projects whose branch reaches it, or undefined while a forge mount is paused.
  */
 async function reachingOf(
   holders: readonly { readonly project: string; readonly holding: readonly Held[] }[],
@@ -185,22 +188,22 @@ async function reachingOf(
 ): Promise<readonly string[] | undefined> {
   const reaching: string[] = [];
   for (const { project, holding } of holders) {
-    let reached = false;
     for (const held of holding) {
       const { forge, name, branch } = held.repository;
       const key = `${forge}:${name}:${branch}:${held.sha}`;
       const call = (each: Forge) => reachOf(each, held, signal);
-      const reaches = await answered(held.repository, key, checks, { known: checks.reached, call });
-      if (reaches === undefined) return undefined;
-      reached ||= reaches;
+      const asked = await answered(held.repository, key, checks, { known: checks.reached, call });
+      if (asked === 'paused') return undefined;
+      if (asked === 'gap' || !asked.value) continue;
+      reaching.push(project);
+      break;
     }
-    if (reached) reaching.push(project);
   }
   return reaching;
 }
 
 /**
- * Asks which project of a shared mount holds a commit, each repository once at most: the one project whose repositories hold it, else, when several do, the one whose branch reaches it; stops at the first project a forge cannot tell about.
+ * Asks which project of a shared mount holds a commit, each repository once at most: the one project whose repositories hold it, else, when several do, the one whose branch reaches it; unknown only while a forge mount is paused, so a gap that will not pass never holds a page.
  * @param commit The commit id.
  * @param routing The mount's routing, whose projects are the only candidates.
  * @param checks The forges and what is known.
@@ -273,7 +276,7 @@ export function commitChecksOf(
 /** A commit id a forge can be asked about: 7 to 40 lowercase hex digits. */
 const commitShape = /^[0-9a-f]{7,40}$/;
 
-/** The longest an item is held back while a forge cannot tell which project holds its commit; after it, the item routes by the rules after the commit, and the route is noted. */
+/** The longest a mount is held back while a paused forge cannot tell which project holds an item's commit; after it, the page goes on, its items route by the rules after the commit, and the routes are noted. */
 const holdMilliseconds = 60 * 60_000;
 
 /**
@@ -346,11 +349,11 @@ export async function holdersOf(
 }
 
 /**
- * Tells whether a page waits for the next poll because a forge could not tell which project holds an item's commit, so the item is not handed to a fallback project for good; each item waits at most `holdMilliseconds` from when it was first held, and the page's items are forgotten once it goes on.
+ * Tells whether a page waits for the next poll because a paused forge mount could not tell which project holds an item's commit, so the item is not handed to a fallback project for good. The mount's clock starts at its first held poll and stops only when a page goes on, so a mount waits at most `holdMilliseconds` however its items change.
  * @param extension The polled mount.
  * @param page The page.
  * @param verdicts The verdict by item upstream id.
- * @param checks The clock and the items held so far, or undefined when routing asks no forge.
+ * @param checks The clock and when each mount was first held, or undefined when routing asks no forge.
  * @returns True when the page waits.
  */
 export function heldBack(
@@ -361,15 +364,10 @@ export function heldBack(
 ): boolean {
   if (checks === undefined) return false;
   const now = checks.now();
-  const keyOf = (item: FeedItem) => `${extension}:${item.upstreamId}:${item.version}`;
-  const unknown = page.items.filter((item) => verdicts.get(item.upstreamId)?.kind === 'unknown');
-  const waits = unknown.some(
-    (item) => now - (checks.held.get(keyOf(item)) ?? now) < holdMilliseconds,
-  );
-  for (const item of page.items) {
-    const since = checks.held.get(keyOf(item)) ?? now;
-    if (waits && unknown.includes(item)) remember(checks.held, keyOf(item), since);
-    else checks.held.delete(keyOf(item));
-  }
+  const since = checks.held.get(extension) ?? now;
+  const unknown = page.items.some((item) => verdicts.get(item.upstreamId)?.kind === 'unknown');
+  const waits = unknown && now - since < holdMilliseconds;
+  if (waits) checks.held.set(extension, since);
+  else checks.held.delete(extension);
   return waits;
 }

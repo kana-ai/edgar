@@ -195,7 +195,11 @@ describe('holdersOf', () => {
       { 'acme/api': false, 'acme/deploy': false, 'acme/workers': false },
     ],
     ['unknown', 'a forge cannot tell', { 'acme/api': false, 'acme/deploy': true }],
-    ['unknown', 'a forge cannot see a repository', { 'acme/api': unseen, 'acme/deploy': true }],
+    [
+      'deploy',
+      'a forge cannot see one repository',
+      { 'acme/api': unseen, 'acme/deploy': true, 'acme/workers': false },
+    ],
   ])('finds %s when %s', async (verdict, _name, answer) => {
     const { checks } = checksOf(answer);
     expect(await holders([incident('i-1')], checks)).toEqual([['i-1', verdict]]);
@@ -221,11 +225,11 @@ describe('holdersOf', () => {
     expect(await holders([named], checks, routed)).toEqual([['i-1', 'deploy']]);
   });
 
-  test('finds no project when one project names no repository a forge can be asked about', async () => {
+  test('leaves out a project that names no repository a forge can be asked about, never waiting on it', async () => {
     const { checks } = checksOf({ 'acme/deploy': true, 'acme/workers': false });
     const unasked = { name: 'api', names: ['api'] };
     const routed = { ...routing, projects: [unasked, ...routing.projects.slice(1)] };
-    expect(await holders([incident('i-1')], checks, routed)).toEqual([['i-1', 'unknown']]);
+    expect(await holders([incident('i-1')], checks, routed)).toEqual([['i-1', 'deploy']]);
   });
 
   test.each([
@@ -273,14 +277,23 @@ describe('holdersOf', () => {
     expect(calls).toHaveLength(2);
   });
 
-  test('never keeps a repository the forge cannot see as not holding the commit: it asks again after a while', async () => {
-    const { checks, calls, clock } = checksOf({ 'acme/api': unseen });
-    await holders([incident('i-1')], checks);
-    await holders([incident('i-2')], checks);
-    expect(calls).toEqual(['acme/api@3f2a9c1']);
+  test('asks again after a while about a repository the forge cannot see, and one that did not hold the commit, which may be pushed later', async () => {
+    const answer = { 'acme/api': unseen, 'acme/deploy': true, 'acme/workers': false };
+    const { checks, calls, clock } = checksOf(answer);
+    expect(await holders([incident('i-1'), incident('i-2')], checks)).toEqual([
+      ['i-1', 'deploy'],
+      ['i-2', 'deploy'],
+    ]);
+    expect(calls).toHaveLength(3);
     clock.now += 15 * 60_000;
-    expect(await holders([incident('i-3')], checks)).toEqual([['i-3', 'unknown']]);
-    expect(calls).toHaveLength(2);
+    expect(await holders([incident('i-3')], checks)).toEqual([['i-3', 'deploy']]);
+    expect(calls).toEqual([
+      'acme/api@3f2a9c1',
+      'acme/deploy@3f2a9c1',
+      'acme/workers@3f2a9c1',
+      'acme/api@3f2a9c1',
+      'acme/workers@3f2a9c1',
+    ]);
   });
 
   test.each([
@@ -316,6 +329,24 @@ describe('heldBack', () => {
     clock.now += 60_000;
     expect(heldBack('logs', page(items), unknown, checks)).toBe(false);
     expect(checks.held.size).toBe(0);
+  });
+
+  test('holds a mount at most an hour from its first held poll, though its items get new versions and new items arrive', () => {
+    const { checks, clock } = checksOf({});
+    const unknown = new Map<string, CommitVerdict>([
+      ['i-1', { kind: 'unknown' }],
+      ['i-2', { kind: 'unknown' }],
+    ]);
+    const seen = (minutes: number, ids: readonly string[]) => {
+      clock.now = Date.parse('2026-12-04T04:00:00.000Z') + minutes * 60_000;
+      const version = new Date(clock.now).toISOString();
+      return page(ids.map((id) => incident(id, { version })));
+    };
+    expect(heldBack('logs', seen(0, ['i-1']), unknown, checks)).toBe(true);
+    expect(heldBack('logs', seen(30, ['i-1']), unknown, checks)).toBe(true);
+    expect(heldBack('logs', seen(59, ['i-1', 'i-2']), unknown, checks)).toBe(true);
+    expect(heldBack('logs', seen(60, ['i-1', 'i-2']), unknown, checks)).toBe(false);
+    expect(heldBack('logs', seen(61, ['i-2']), unknown, checks)).toBe(true);
   });
 
   test('holds no page whose commits were all answered, and none when routing asks no forge', () => {

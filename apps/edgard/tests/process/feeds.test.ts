@@ -440,6 +440,35 @@ describe('pollLoop', () => {
     expect(lines[0]).not.toHaveProperty('routing');
   });
 
+  test('warns about a mount held back for a forge, with when and why, apart from the tally', async () => {
+    const controller = new AbortController();
+    const lines: unknown[] = [];
+    const logger = createLogger((line) => {
+      lines.push(JSON.parse(line));
+    });
+    const held = { mount: 'logs', since: '2026-12-04T04:00:00.000Z', reason: 'a forge is paused' };
+    const tally: PollTally = {
+      feed: 'logs',
+      pages: 0,
+      stored: 0,
+      started: 0,
+      outcome: 'more',
+      held,
+    };
+    const answers = [ok(tally)];
+    const tick = async () => {
+      const answer = answers.shift();
+      if (answer === undefined) controller.abort();
+      return answer ?? ok(undefined);
+    };
+    await pollLoop(tick, controller.signal, logger, 1);
+    expect(lines).toMatchObject([
+      { level: 'info', message: 'feed polled', feed: 'logs', outcome: 'more' },
+      { level: 'warn', message: 'feed held for commit lookup', feed: 'logs', ...held },
+    ]);
+    expect(lines[0]).not.toHaveProperty('held');
+  });
+
   test('warns about the sightings that started no run and were told to no card, apart from the tally', async () => {
     const controller = new AbortController();
     const lines: unknown[] = [];
