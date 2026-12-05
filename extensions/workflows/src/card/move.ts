@@ -65,7 +65,7 @@ export async function handedOver(
 const nameCharacter = /[\p{L}\p{N}_]/u;
 
 /**
- * Tells whether a text names a word whole, ignoring case: no letter, digit or underscore before it, and no letter, digit, underscore or dash after it, so `move-to-kana-cli` names `kana-cli` and `kana-cli-docs` does not.
+ * Tells whether a text names a word whole, ignoring case: no letter, digit or underscore before it, and no letter, digit, underscore or dash after it, so `move-to-acme-cli` names `acme-cli` and `acme-cli-docs` does not.
  * @param text The text.
  * @param word The word.
  * @returns Whether the text names it.
