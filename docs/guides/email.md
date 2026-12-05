@@ -89,14 +89,14 @@ No project file lines are needed.
 
 ## Options
 
-| Option | Type            | Default                                              | Allowed values                 | What it does            |
-| ------ | --------------- | ---------------------------------------------------- | ------------------------------ | ----------------------- |
-| `to`   | list of emails  | none (required)                                      | 1 to 20 addresses              | Where each mail goes.   |
-| `on`   | list of strings | `pulls_ready`, `review_done`, `question`, `declined` | notice kinds and health states | Which notices are sent. |
+| Option | Type            | Default                               | Allowed values                 | What it does            |
+| ------ | --------------- | ------------------------------------- | ------------------------------ | ----------------------- |
+| `to`   | list of emails  | none (required)                       | 1 to 20 addresses              | Where each mail goes.   |
+| `on`   | list of strings | `pulls_ready`, `question`, `declined` | notice kinds and health states | Which notices are sent. |
 
 `on` takes these values:
 
-- Notice kinds: `pulls_ready`, `review_done`, `question`, `declined`, `ended`, `ask`, `question_update` and `health`. `ended` reaches only the person who started a run, on their own choices, whatever `on` lists; the `to` addresses are never mailed how a run ended. `health` turns on every health state.
+- Notice kinds: `pulls_ready`, `review_done`, `question`, `declined`, `ended`, `ask`, `question_update` and `health`. `ended` reaches only the person who started a run, on their own choices, whatever `on` lists; the `to` addresses are never mailed how a run ended. `review_done` is still accepted, but a review done reaches only the person who asked for it, by chat or by email to their sign-in address, and the `to` addresses are never mailed it; see [Who hears a notice](../concepts/workflows.md#who-hears-a-notice). `health` turns on every health state.
 - Health states, one at a time: `started`, `stopped`, `unhealthy`, `paused`, `budget`, `daily`, `test` and `key`.
 
 A notice of a kind not in `on` is skipped, not failed.

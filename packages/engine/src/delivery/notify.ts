@@ -24,7 +24,7 @@ import { errors } from '../error';
 import { filedNotice } from '../feeds/mirror';
 import { enqueue, type OutboxMessage, type OutboxSent } from './outbox';
 import { outward } from './owe';
-import { askerOf } from './people';
+import { askerOf, routeOf } from './people';
 
 /** The outbox subscriber that posts notices for people through the first notifier mount, whose threads carry a question's updates. */
 export const notifierSubscriber = 'notifier';
@@ -593,7 +593,7 @@ export function postsToPeople(notifier: Notifier | undefined): boolean {
 }
 
 /**
- * Delivers one notice once: with no notifier it is skipped; a held update is never posted, as the ask after it says it, and settles in its question's thread; a first notifier's row is first copied to every other notifier mount, on each attempt, so its failure never stops theirs; a retried row first asks the notifier whether its operation id was already posted, so a crash between the post and the settle never posts twice; a question, a decline or an ending of a run goes to the person who started it when they hear it in chat, and to the notifier's channel when they cannot be reached there.
+ * Delivers one notice once: with no notifier it is skipped, and so is a reply to one person's own request, such as a review done, which never reaches a channel or another notifier mount, since it reaches its person on their own row; a held update is never posted, as the ask after it says it, and settles in its question's thread; a first notifier's row is first copied to every other notifier mount, on each attempt, so its failure never stops theirs; a retried row first asks the notifier whether its operation id was already posted, so a crash between the post and the settle never posts twice; a question, a decline or an ending of a run goes to the person who started it when they hear it in chat, and to the notifier's channel when they cannot be reached there.
  * @param database The typed database.
  * @param notifier The notifier extension of the row's mount, or undefined when none is mounted.
  * @param message The claimed outbox message, whose id is the operation id.
@@ -613,6 +613,7 @@ export async function deliverNotice(
   if (notifier === undefined) return ok('skipped');
   const queued = queuedNotice.safeParse(message.payload);
   if (!queued.success) return err(unreadable(message));
+  if (routeOf(queued.data.kind).to === 'person') return ok('skipped');
   const copied = await copyToExtras(database, message, queued.data.kind, extras);
   if (!copied.ok) return copied;
   const built = await deliveryFrom(database, message, queued.data, runPage);

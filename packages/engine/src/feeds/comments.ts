@@ -1,6 +1,7 @@
-import { commentCharacters, type FeedComment } from '@edgar/core';
+import { commentCharacters, type FeedComment, type MemberId } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { owe } from '../delivery/owe';
+import { requesterOf } from '../delivery/people';
 import type { Workflow, WorkflowTrigger } from '../steps/define';
 import { createRun } from '../store/runs';
 import type { CommentFeed, CommentOptions } from './intake';
@@ -10,7 +11,7 @@ import { revisableRun, type Revision } from './revisions';
 import { leadOf, ownerOf, type ProjectFeed } from './routes';
 import { keep, link, type Kept } from './rows';
 import { answerRun, reopenRun, reviseRun } from './runs';
-import { commentIntake } from './trust';
+import { commentIntake, teamEmails, type TrustRules } from './trust';
 
 /** What makes a comment a question for Edgar when its feed names nothing else. */
 export const defaultMentions: readonly string[] = ['@edgar'];
@@ -76,7 +77,7 @@ function workflowFor(options: CommentOptions, trigger: WorkflowTrigger): Workflo
 }
 
 /**
- * Stores a page's comments once per comment id under the polled feed, then acts on each in every project that reads the mount, with that project's feed, as long as it was written after that feed was created, each run keyed on a comment id: a team member's comment on a run waiting on a person answers its question; the page's team comments other than talk between people (a reply in a thread a person started without asking Edgar, or a comment that opens by addressing another person, neither mentioning Edgar) on a run ready to merge or parked after its draft start one revise run keyed on the newest of them, listing them all; the page's team comments on a card Edgar filed for a run that ended without a merged change, while no run of that card moves, start one retry of that run keyed on the newest of them, carrying them all; otherwise a comment that mentions Edgar starts an answer run, unless its card's item carries it into a run the page started, which reads it there; a team member's request to take a card adopts it. On a mount several projects share, a comment acts in one project only. Edgar's own comments and old ones never act, and an outside author never revises or adopts.
+ * Stores a page's comments once per comment id under the polled feed, then acts on each in every project that reads the mount, with that project's feed, as long as it was written after that feed was created, each run keyed on a comment id: a team member's comment on a run waiting on a person answers its question; the page's team comments other than talk between people (a reply in a thread a person started without asking Edgar, or a comment that opens by addressing another person, neither mentioning Edgar) on a run ready to merge or parked after its draft start one revise run keyed on the newest of them, listing them all; the page's team comments on a card Edgar filed for a run that ended without a merged change, while no run of that card moves, start one retry of that run keyed on the newest of them, carrying them all; otherwise a comment that mentions Edgar starts an answer run, unless its card's item carries it into a run the page started, which reads it there; a team member's request to take a card adopts it. Each run a comment starts records as its requester the member its newest comment's author is, by the grants that put them on the team, so what it says back reaches that person. On a mount several projects share, a comment acts in one project only. Edgar's own comments and old ones never act, and an outside author never revises or adopts.
  * @param open The page's transaction.
  * @param feed The comments' feed.
  * @param raws The comments as the feeder read them, oldest first.
@@ -108,18 +109,59 @@ export async function storeComments(
   for (const revision of revisions.values()) {
     const run = workflow === undefined ? undefined : reviseRun(workflow, revision, options);
     if (run === undefined) continue;
-    const created = await createRun(open, run);
+    const requestedBy = await askerOf(open, revision.feed, newest(revision.comments), options);
+    const created = await createRun(open, { ...run, requestedBy });
     await link(open, revision.items, created.runId);
     if (created.created) outcomes[revision.slot] = 'started';
   }
   for (const reopening of reopenings.values()) {
     const run = reopenRun(reopening, options);
     if (run === undefined) continue;
-    const created = await createRun(open, run);
+    const requestedBy = await askerOf(open, reopening.feed, newest(reopening.comments), options);
+    const created = await createRun(open, { ...run, requestedBy });
     await link(open, reopening.items, created.runId);
     if (created.created) outcomes[reopening.slot] = 'started';
   }
   return outcomes;
+}
+
+/**
+ * Picks the newest of the comments a run is keyed on, as the run's own trigger key does.
+ * @param comments The comments.
+ * @returns The newest, or undefined for none.
+ */
+function newest(comments: readonly FeedComment[]): FeedComment | undefined {
+  return comments
+    .toSorted((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt))
+    .at(-1);
+}
+
+/**
+ * The trust rules a comment is read by in one project.
+ * @param feed The project's feed of the comment's mount.
+ * @param options The grants and Edgar's own accounts.
+ * @returns The rules.
+ */
+function rulesFor(feed: CommentFeed, options: CommentOptions): TrustRules {
+  return { ...options.access, project: feed.slug, kind: feed.kind };
+}
+
+/**
+ * Finds the person a comment's author is, so the run it starts records who asked: the current member who signed in with the author's first granted email, by the same grants that put the author on the team, a GitHub author by the id their grant names.
+ * @param open The page's transaction.
+ * @param feed The project's feed the comment acts in.
+ * @param comment The comment, if any.
+ * @param options The grants and Edgar's own accounts.
+ * @returns The member, or null for an author off the team or no such member.
+ */
+async function askerOf(
+  open: DatabaseTransaction,
+  feed: CommentFeed,
+  comment: FeedComment | undefined,
+  options: CommentOptions,
+): Promise<MemberId | null> {
+  if (comment === undefined) return null;
+  return requesterOf(open, teamEmails(comment.author, rulesFor(feed, options)));
 }
 
 /**
@@ -199,8 +241,7 @@ async function actEach(
   let outcome: 'stored' | 'started' | 'signalled' = 'stored';
   for (const speaker of speakers) {
     if (!(Date.parse(kept.comment.createdAt) > speaker.created_at.getTime())) continue;
-    const rules = { ...options.access, project: speaker.slug, kind: speaker.kind };
-    const trust = commentIntake(kept.comment, rules);
+    const trust = commentIntake(kept.comment, rulesFor(speaker, options));
     if (trust === 'dropped') continue;
     const acted = await act(open, speaker, { ...kept, trust }, page, options);
     if (outcome === 'stored') outcome = acted;
@@ -295,7 +336,11 @@ async function act(
     return 'stored';
   if (carried(page, comment)) return 'stored';
   if (!(await speaksFor(open, feed, comment.on, options))) return 'stored';
-  const created = await createRun(open, answerRun(feed, comment, trust, workflow, options));
+  const run = answerRun(feed, comment, trust, workflow, options);
+  const created = await createRun(open, {
+    ...run,
+    requestedBy: await askerOf(open, feed, comment, options),
+  });
   await link(open, [item], created.runId);
   return created.created ? 'started' : 'stored';
 }
