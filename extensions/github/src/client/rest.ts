@@ -51,11 +51,34 @@ export interface GithubCredential {
   /** Says until when the quota refuses a call, background or not, absent when nothing is refused. */
   readonly held?: QuotaGate;
   /** The last answer with an ETag to each GET this credential sent without one of its own, by path, so the next read of an unchanged answer costs a 304 that GitHub does not charge; absent when nothing is kept. */
-  readonly answers?: Map<string, RestAnswer>;
+  readonly answers?: KeptAnswers;
 }
 
-/** How many answers one credential keeps for conditional reads; the oldest goes first. */
-const keptAnswers = 200;
+/** The answers one credential keeps for conditional reads, least recently used first, with the bytes of their bodies in all. */
+export interface KeptAnswers {
+  readonly entries: Map<string, KeptAnswer>;
+  bytes: number;
+}
+
+/** One kept answer and the bytes of its body. */
+interface KeptAnswer {
+  readonly answer: RestAnswer;
+  readonly bytes: number;
+}
+
+/** The most bytes of bodies one credential keeps for conditional reads; the least recently used go first. */
+export const keptBytes = 2_097_152;
+
+/** The largest body kept for a conditional read; a larger one is read in full each time. */
+export const keptEntryBytes = 262_144;
+
+/**
+ * Makes an empty store of answers kept for conditional reads.
+ * @returns The store.
+ */
+export function keptAnswers(): KeptAnswers {
+  return { entries: new Map(), bytes: 0 };
+}
 
 /** One REST call: the method, the path with its query, an optional JSON body and the ETag of a cached answer. */
 export interface RestRequest {
@@ -170,7 +193,7 @@ export async function rest(
     return err(quotaHeld({ operation: request.operation, target: request.target, read }, until));
   }
   const kept = keptAnswerOf(request);
-  const sent = kept === undefined ? request : { ...request, etag: kept.etag };
+  const sent = kept === undefined ? request : { ...request, etag: kept.answer.etag };
   const token = await request.token.current();
   if (!token.ok) return token;
   const first = await sendOnce(sent, token.value, signal);
@@ -187,33 +210,72 @@ export async function rest(
  * @param request The call.
  * @returns The kept answer, or undefined when the call is no such GET or nothing is kept for it.
  */
-function keptAnswerOf(request: RestRequest): RestAnswer | undefined {
+function keptAnswerOf(request: RestRequest): KeptAnswer | undefined {
   if (request.method !== 'GET' || request.etag !== undefined) return undefined;
-  return request.token.answers?.get(request.path);
+  return request.token.answers?.entries.get(request.path);
 }
 
 /**
- * Turns a 304 to a conditional read into the answer kept for it, and keeps a new answer with an ETag to a GET that named none, dropping the oldest past the bound.
+ * Drops the answer kept for a path, if any.
+ * @param store The kept answers.
+ * @param path The path.
+ * @returns Nothing.
+ */
+function forget(store: KeptAnswers, path: string): void {
+  const known = store.entries.get(path);
+  if (known === undefined) return;
+  store.entries.delete(path);
+  store.bytes -= known.bytes;
+}
+
+/**
+ * Keeps an answer for a path as the most recently used, then drops the least recently used answers until the bodies fit the byte bound.
+ * @param store The kept answers.
+ * @param path The path.
+ * @param entry The answer and its body's bytes.
+ * @returns Nothing.
+ */
+function keep(store: KeptAnswers, path: string, entry: KeptAnswer): void {
+  forget(store, path);
+  store.entries.set(path, entry);
+  store.bytes += entry.bytes;
+  for (const oldest of store.entries.keys()) {
+    if (store.bytes <= keptBytes) return;
+    forget(store, oldest);
+  }
+}
+
+/**
+ * Turns a 304 to a conditional read into the answer kept for it, used again, and keeps a new answer with an ETag and a body of at most `keptEntryBytes` to a GET that named none.
  * @param request The call.
  * @param kept The answer kept for it, if the read was conditional.
- * @param answer What GitHub answered.
+ * @param sent What GitHub answered, with its body's bytes.
  * @returns The kept answer for a 304 to a conditional read, otherwise GitHub's answer.
  */
 function remembered(
   request: RestRequest,
-  kept: RestAnswer | undefined,
-  answer: Result<RestAnswer, ProviderError>,
+  kept: KeptAnswer | undefined,
+  sent: Result<SentAnswer, ProviderError>,
 ): Result<RestAnswer, ProviderError> {
-  const answers = request.token.answers;
-  if (!answer.ok || answers === undefined) return answer;
-  if (kept !== undefined && answer.value.status === 304) return ok(kept);
-  if (request.method !== 'GET' || request.etag !== undefined) return answer;
-  answers.delete(request.path);
-  if (answer.value.status !== 200 || answer.value.etag === null) return answer;
-  answers.set(request.path, answer.value);
-  const oldest = answers.keys().next();
-  if (answers.size > keptAnswers && oldest.done !== true) answers.delete(oldest.value);
-  return answer;
+  if (!sent.ok) return sent;
+  const { answer, bytes } = sent.value;
+  const store = request.token.answers;
+  if (store === undefined || request.method !== 'GET' || request.etag !== undefined)
+    return ok(answer);
+  if (kept !== undefined && answer.status === 304) {
+    keep(store, request.path, kept);
+    return ok(kept.answer);
+  }
+  forget(store, request.path);
+  if (answer.status === 200 && answer.etag !== null && bytes <= keptEntryBytes)
+    keep(store, request.path, { answer, bytes });
+  return ok(answer);
+}
+
+/** What one send got: the answer, and the bytes of its body. */
+interface SentAnswer {
+  readonly answer: RestAnswer;
+  readonly bytes: number;
 }
 
 /**
@@ -227,7 +289,7 @@ async function sendOnce(
   request: RestRequest,
   token: Secret,
   signal: AbortSignal,
-): Promise<Result<RestAnswer, ProviderError>> {
+): Promise<Result<SentAnswer, ProviderError>> {
   const call: Call = {
     operation: request.operation,
     target: request.target,
@@ -249,7 +311,7 @@ async function sendOnce(
   if (status !== 304) request.token.meter?.(request.operation, headers);
   const etag = headers.get('etag');
   const link = headers.get('link');
-  if (status === 304) return ok({ status, body: undefined, etag, link });
+  if (status === 304) return ok({ answer: { status, body: undefined, etag, link }, bytes: 0 });
   const text = await boundedText(sent.value);
   if (!text.ok) {
     const { lost, cause } = text.error;
@@ -260,8 +322,9 @@ async function sendOnce(
     () => undefined,
   );
   if (status >= 200 && status < 300) {
+    const bytes = Buffer.byteLength(text.value);
     return json.ok
-      ? ok({ status, body: json.value, etag, link })
+      ? ok({ answer: { status, body: json.value, etag, link }, bytes })
       : err(badAnswer(call, { status }));
   }
   return err(githubFailure(call, { status, headers, body: json.ok ? json.value : undefined }));

@@ -431,11 +431,12 @@ describe('credentialOf', () => {
       },
     });
     const fake = replay([issued('ghs_app', 60), low, issued('ghs_app', 60), Response.json([])]);
+    const installation = String(Date.now());
     const of = (mountId: string) =>
       credentialOf({
         environment: {
           GITHUB_APP_ID: '123456',
-          GITHUB_APP_INSTALLATION_ID: '4242',
+          GITHUB_APP_INSTALLATION_ID: installation,
           GITHUB_APP_PRIVATE_KEY: new Secret(pair.privateKey),
         },
         fetch: fake.fetch,

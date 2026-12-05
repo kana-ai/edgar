@@ -16,7 +16,7 @@ import { z } from 'zod';
 import { errors } from '../error';
 import { appOperation, appTokenOperation, badAnswer, notSent, type Call } from './mapping';
 import { quotaGate, quotaMeter, type QuotaWindows } from './quota';
-import { rest, type GithubCredential } from './rest';
+import { keptAnswers, rest, type GithubCredential } from './rest';
 
 /** The App sign-in variables; with GITHUB_TOKEN they are the two ways a mount signs in, and exactly one is set. */
 const appVariables = [
@@ -370,7 +370,7 @@ export function credentialOf(context: {
           ...built,
           meter: quotaMeter(context.log, mount, shared),
           held: quotaGate(shared),
-          answers: new Map(),
+          answers: keptAnswers(),
         };
   credentials.set(context.environment, made);
   return made;
