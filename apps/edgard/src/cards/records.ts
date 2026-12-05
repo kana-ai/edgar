@@ -17,6 +17,8 @@ import {
 import {
   defaultReviewLevel,
   err,
+  findingAuthor,
+  incidentAuthor,
   ok,
   problem,
   runId,
@@ -637,13 +639,101 @@ export function unfinishedOf(): CardPorts['unfinished'] {
     tellRequesterEnded(context.transaction, context.runId, 'unfinished', { text: reason });
 }
 
+/** The part of a run's settings that names the card Edgar filed for it on its tracker. */
+const RunFiled = z.object({ tracker: z.string().min(1), card: z.string().min(1) });
+
 /**
- * Builds the port that owes a tracker write in the step's own transaction, to the tracker the run's feed names, on the card Edgar filed there for the run when it filed one, or for a write to the source, to the mount of the feed the run came from, whatever its tracker; a run whose feed writes back nowhere, or that came from no feed, owes nothing there. A status for the source names a stage, and owes the state the feed's `statuses` names for it, or nothing when the feed names none. The engine derives the write's operation id from its row and version, so the flow's own id and time are not kept.
+ * Reads the mount and settings of the project's feed of a name, the run's own feed.
+ * @param open The step's transaction.
+ * @param project The run's project.
+ * @param name The feed's name.
+ * @returns The feed's mount and settings, or undefined when the project has none.
+ */
+async function feedOf(open: DatabaseTransaction, project: string, name: string) {
+  return open
+    .selectFrom('feeds')
+    .select(['extension', 'settings'])
+    .where('project_id', '=', project)
+    .where('name', '=', name)
+    .orderBy('created_at', 'desc')
+    .executeTakeFirst();
+}
+
+/**
+ * Reads the settings of the project's live feed of a mount, whatever its name: one that sets `statuses` first, then the newest.
+ * @param open The step's transaction.
+ * @param project The run's project.
+ * @param mount The mount.
+ * @returns The feed's settings, or undefined when the project reads no feed from that mount.
+ */
+async function boardOf(open: DatabaseTransaction, project: string, mount: string) {
+  return open
+    .selectFrom('feeds')
+    .select('settings')
+    .where('project_id', '=', project)
+    .where('extension', '=', mount)
+    .where('archived_at', 'is', null)
+    .orderBy(sql`settings ? 'statuses'`, 'desc')
+    .orderBy('created_at', 'desc')
+    .executeTakeFirst();
+}
+
+/** The part of a run's settings that names who wrote its item. */
+const RunAuthor = z.object({ intake: z.object({ author: z.object({ id: z.string() }) }) });
+
+/** One status move a run owes: the card it moves and the settings whose `statuses` name the state. */
+interface Move {
+  readonly card: { readonly extension: string; readonly target: string };
+  readonly settings: unknown;
+}
+
+/**
+ * Tells whether a machine wrote a run's item, such as a log incident or a scanner finding, which has no states of its own.
+ * @param settings The run's settings.
+ * @returns True for a machine's item.
+ */
+function machineItem(settings: unknown): boolean {
+  const author = RunAuthor.safeParse(settings).data?.intake.author.id ?? '';
+  return author.startsWith(incidentAuthor) || author.startsWith(findingAuthor);
+}
+
+/**
+ * Finds where a status move of a run goes. A run without a filed card moves its item on its feed's mount, by its feed's `statuses`. A run with a card Edgar filed on its tracker moves that card by the project's feeder of the tracker's mount, so it follows the same board as the team's own cards; a machine's item, which has no states of its own, moves it by its own feed's `statuses` when that feeder of the board sets none; a person's item whose feeder sets `statuses` also moves on its own mount, as before it was filed.
+ * @param open The step's transaction.
+ * @param run The run's project and settings.
+ * @param source The run's own feed, if it has one.
+ * @param target The item the flow names.
+ * @returns The moves, none when no feed names a state.
+ */
+async function movesOf(
+  open: DatabaseTransaction,
+  run: { readonly project_id: string; readonly settings: unknown },
+  source: { readonly extension: string; readonly settings: unknown } | undefined,
+  target: string,
+): Promise<readonly Move[]> {
+  const own: Move[] =
+    source === undefined
+      ? []
+      : [{ card: { extension: source.extension, target }, settings: source.settings }];
+  const filed = RunFiled.safeParse(run.settings);
+  if (!filed.success || filed.data.tracker === 'none') return own;
+  const card = { extension: filed.data.tracker, target: filed.data.card };
+  const board = await boardOf(open, run.project_id, filed.data.tracker);
+  const boarded = FeedMoves.safeParse(board?.settings).data?.statuses !== undefined;
+  const owns = FeedMoves.safeParse(source?.settings).data?.statuses !== undefined;
+  if (machineItem(run.settings))
+    return [{ card, settings: boarded ? board?.settings : source?.settings }];
+  return [{ card, settings: board?.settings }, ...(owns ? own : [])];
+}
+
+/**
+ * Builds the port that owes a tracker write in the step's own transaction, to the tracker the run's feed names, on the card Edgar filed there for the run when it filed one, or for a write to the source, to the mount of the feed the run came from, whatever its tracker; a run whose feed writes back nowhere, or that came from no feed, owes nothing there. A status names a stage and owes the state a feed's `statuses` names for it, or nothing when none does: for a run with a filed card, that card moves, and a person's item on its own mount too, as in movesOf. The engine derives the write's operation id from its row and version, so the flow's own id and time are not kept.
  * @returns The port.
  */
 export function oweOf(): CardPorts['owe'] {
   return async (context, write, to) => {
-    const run = await context.transaction
+    const open = context.transaction;
+    const run = await open
       .selectFrom('runs')
       .select(['settings', 'project_id'])
       .where('id', '=', context.runId)
@@ -652,15 +742,15 @@ export function oweOf(): CardPorts['owe'] {
     if (run === undefined || !settings.success) return;
     const feed = settings.data.feed;
     const source =
-      to === 'source' && feed !== undefined
-        ? await context.transaction
-            .selectFrom('feeds')
-            .select(['extension', 'settings'])
-            .where('project_id', '=', run.project_id)
-            .where('name', '=', feed)
-            .orderBy('created_at', 'desc')
-            .executeTakeFirst()
-        : undefined;
+      to === 'source' && feed !== undefined ? await feedOf(open, run.project_id, feed) : undefined;
+    if (to === 'source' && write.slot === 'status') {
+      for (const move of await movesOf(open, run, source, write.target)) {
+        const desired = statusMove(move.settings, write.desired);
+        if (desired !== undefined && move.card.extension !== 'none')
+          await owe(open, { ...move.card, slot: write.slot, desired, runId: context.runId });
+      }
+      return;
+    }
     const card =
       to === 'source'
         ? source === undefined
@@ -668,15 +758,7 @@ export function oweOf(): CardPorts['owe'] {
           : { extension: source.extension, target: write.target }
         : trackerCard(run.settings, write.target);
     if (card === undefined || card.extension === 'none') return;
-    const moves = to === 'source' && write.slot === 'status';
-    const desired = moves ? statusMove(source?.settings, write.desired) : write.desired;
-    if (desired === undefined) return;
-    await owe(context.transaction, {
-      ...card,
-      slot: write.slot,
-      desired,
-      runId: context.runId,
-    });
+    await owe(open, { ...card, slot: write.slot, desired: write.desired, runId: context.runId });
   };
 }
 

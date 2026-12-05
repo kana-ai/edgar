@@ -11,6 +11,7 @@ import { parseRow, transaction, type Database, type DatabaseFailure } from '@edg
 import { noAnswer } from '../delivery/drain';
 import type { RouteNote } from './routes';
 import { endTakenRuns } from './taken';
+import { fileOpenRuns } from './start';
 import { sightingsOf, type Sighting } from './recurrence';
 import { claimFeed, failed, leaseSeconds } from './claim';
 import { misfitOf, wakes } from './items';
@@ -129,7 +130,7 @@ async function pages(
 }
 
 /**
- * Runs one poll tick: claims the feed due longest and reads it page by page, each page committed with its items, runs and cursor in one transaction, then ends the waiting runs of the cards a person took; a failure of that last check is named in the tally and fails nothing.
+ * Runs one poll tick: claims the feed due longest and reads it page by page, each page committed with its items, runs and cursor in one transaction, then files a card for each of its open runs that has none when the feed files cards, and ends the waiting runs of the cards a person took; a failure of that last check is named in the tally and fails nothing.
  * @param database The typed database.
  * @param options The feeders, workflows, trust rules, run defaults and bounds.
  * @returns What the tick did, undefined when no feed was due, or the database failure.
@@ -147,6 +148,8 @@ export async function pollFeed(
     return failed(database, row, parsed.error, { feed: row.name, pages: 0, stored: 0, started: 0 });
   const polled = await pages(database, parsed.value, options);
   if (!polled.ok) return polled;
+  const late = await fileOpenRuns(database, parsed.value, options.kinds);
+  if (!late.ok) return late;
   const feeder = options.feeders.get(row.extension)?.feeder;
   const taken = await endTakenRuns(database, parsed.value, feeder, options);
   return taken.ok ? polled : ok({ ...polled.value, takenCheck: taken.error.code });

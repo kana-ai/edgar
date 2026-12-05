@@ -19,7 +19,7 @@ interface MountedFeeder {
   readonly kind: string;
 }
 
-/** What one poll tick needs: the feeders by mount, the workflows this release runs, who is on the team, what each run gets, the bounds of the tick, the routing of each mount several projects share, and what a sighting of a fixed card is checked against; with no checks, a sighting links to its card's run as any new version does. */
+/** What one poll tick needs: the feeders by mount, the workflows this release runs, who is on the team, what each run gets, the bounds of the tick, the routing of each mount several projects share, and what a sighting of a fixed card is checked against, with no checks a sighting linking to its card's run as any new version does; and the extension kind of every mount, so a run files a card only for an item that is no card on its tracker. */
 export interface PollOptions {
   readonly feeders: ReadonlyMap<string, MountedFeeder>;
   readonly workflows: readonly Workflow[];
@@ -32,6 +32,7 @@ export interface PollOptions {
   readonly signal: AbortSignal;
   readonly routes?: ReadonlyMap<string, Routing> | undefined;
   readonly fixes?: FixChecks | undefined;
+  readonly kinds?: ReadonlyMap<string, string> | undefined;
 }
 
 /** A sighting that started no run while the run that fixed its card writes back nowhere, so nobody was told: the item, the fixed run and why. */

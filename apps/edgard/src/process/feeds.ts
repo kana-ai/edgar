@@ -41,9 +41,10 @@ import { errors } from '../error';
 import type { Logger } from './logger';
 import { syncProjects } from './projects';
 
-/** What the feeds of a worker read from and write back to: the feeders by mount, the owed-write target with the private trackers, the forges whose pull requests it watches, the releases its projects' merged fixes wait on, the evidence providers a pull request's body shows, the notifiers that post notices for people by mount id in mount order, the first one's threads carrying a question's updates, the channel that hears their replies, the filing of the first tracker Edgar feeds from that files cards, which chat asks go to, the log sources the `[[investigate]]` entries read, every tracker built, and the schedules of the mounts that have one, by mount id. */
+/** What the feeds of a worker read from and write back to: the feeders by mount, the extension kind of every mount, the owed-write target with the private trackers, the forges whose pull requests it watches, the releases its projects' merged fixes wait on, the evidence providers a pull request's body shows, the notifiers that post notices for people by mount id in mount order, the first one's threads carrying a question's updates, the channel that hears their replies, the filing of the first tracker Edgar feeds from that files cards, which chat asks go to, the log sources the `[[investigate]]` entries read, every tracker built, and the schedules of the mounts that have one, by mount id. */
 export interface Sources {
   readonly feeders: PollOptions['feeders'];
+  readonly kinds: ReadonlyMap<string, string>;
   readonly forges: ReadonlyMap<string, Forge>;
   readonly forgeKinds: ReadonlyMap<string, string>;
   readonly releases: ReadonlyMap<string, Releases>;
@@ -104,7 +105,7 @@ function conversational(write: OwedWrite): boolean {
 
 /**
  * Routes an owed write to the private tracker of its mount; on a mount Edgar feeds from, only comments, the seen reaction, the assignee, a new card and, on a mount whose feeder sets `statuses`, the status go to its tracker and every other write is refused; any other write goes to the built-in target.
- * shortcut: the status gate is per mount, and the owe port owes a status only for a run whose own feeder sets `statuses`; gate per feeder here too if another path ever owes a status to a feeder mount.
+ * shortcut: the status gate is per mount: a mount whose feeder sets `statuses` takes status writes, and so does the tracker of a feeder that sets them, for the cards it files there; the owe port owes a filed card's status by the project's feeder of the tracker's mount too, which passes here only when that feeder sets `statuses`; gate per card if a team tracker ever needs filed cards moved while its own cards are not.
  * @param trackers The private trackers by mount id.
  * @param conversations The trackers of the mounts Edgar feeds from, by mount id.
  * @param moves The mounts Edgar feeds from whose feeder lets Edgar move its cards.
@@ -266,10 +267,11 @@ function feederMounts(projects: readonly Project[]): {
   const entries = projects.flatMap((project) => project.file.feeders);
   const read = new Set(entries.map((entry) => entry.mount));
   const named = new Set(entries.map((entry) => entry.tracker).filter((mount) => mount !== 'none'));
-  const moves = new Set(
-    entries.filter((entry) => entry.statuses !== undefined).map((entry) => entry.mount),
-  );
-  const refused = [...named].filter((mount) => read.has(mount) && !moves.has(mount));
+  const moving = entries.filter((entry) => entry.statuses !== undefined);
+  const own = new Set(moving.map((entry) => entry.mount));
+  const boards = moving.map((entry) => entry.tracker).filter((mount) => mount !== 'none');
+  const moves = new Set([...own, ...boards]);
+  const refused = [...named].filter((mount) => read.has(mount) && !own.has(mount));
   const filed = projects.flatMap((project) =>
     project.file.investigate.map((entry) => entry.tracker),
   );
@@ -341,6 +343,7 @@ export function sourcesOf(
   if (problems.length > 0) return err(problems);
   return ok({
     feeders,
+    kinds: new Map(mounts.map((mount) => [mount.mountId, mount.definition.name])),
     forges: built.forges,
     forgeKinds: built.kinds,
     releases: projected.releases,
