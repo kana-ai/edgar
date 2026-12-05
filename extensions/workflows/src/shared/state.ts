@@ -423,7 +423,7 @@ export const PullContext = z.strictObject({
 /** What a review of a person's pull request reads besides its diff. */
 export type PullContext = z.infer<typeof PullContext>;
 
-/** After the run's checkout was made at its base commit, with the loops' history: the implementer's refusals and the review rounds, and what its last reply said for the commit and the pull request; `context` is what pr.review read of the pull request, which card.to-pr has none of; `basePassed` names the checks that passed on the base commit, which verify does not run there again in the run; `extraRound` is set once a review that could not read the change got its one more round, so the next such review plans the change again; `stopped` is why a revision's review loop stopped short of clean, so its checks run once more on the tree it pushes and it goes straight to the verifier, which a card run never has. */
+/** After the run's checkout was made at its base commit, with the loops' history: the implementer's refusals and the review rounds, and what its last reply said for the commit and the pull request; `context` is what pr.review read of the pull request, which card.to-pr has none of; `basePassed` names the checks that passed on the base commit, which verify does not run there again in the run; `extraRound` is set once a review that could not read the change got its one more round, so the next such review plans the change again; `stopped` is why a revision's review loop stopped short of clean, so its checks run once more on the tree it pushes and it goes straight to the verifier, which a card run never has; `recheck` is what an earlier revision's review left open, which the bouncer of a revision's first review round upholds or drops beside the reviewer's findings. */
 export const Slotted = Planned.extend({
   slot: slotFacts,
   failures: z.array(Failure),
@@ -435,6 +435,7 @@ export const Slotted = Planned.extend({
   context: PullContext.exactOptional(),
   basePassed: z.array(z.string().min(1)).max(50).exactOptional(),
   stopped: z.string().min(1).max(2000).exactOptional(),
+  recheck: z.array(Finding).max(50).exactOptional(),
 });
 
 /** After the implementer named the test it added, or none. */
@@ -547,7 +548,10 @@ export const HoldOption = z.enum(['ship', 'stop']);
 /** One thing no check proved, and why. */
 const Untested = z.strictObject({ what: prose(300), why: prose(1000) });
 
-/** What the verifier answers: what no check proved, the risk with its reason, whether the change may go to a ready pull request or must stay a draft, what the diff does in its words, and for a hold what a person reviewing the draft must check, as a question, with the answer it recommends; a reply from before those last fields has none. `leftOpen` is never the verifier's: Edgar sets it on a change pushed with what its review still upholds, which holds the change until a later revision's review clears it, whatever a second look says; an empty list is a revision's review that left nothing open, and none is a verdict that did not review the change. */
+/** One thing a review left open: what and why, as the hold lists it, with the path of the finding it came from, which an entry stored before paths were kept lacks. */
+const LeftOpen = Untested.extend({ path: z.string().min(1).max(500).exactOptional() });
+
+/** What the verifier answers: what no check proved, the risk with its reason, whether the change may go to a ready pull request or must stay a draft, what the diff does in its words, and for a hold what a person reviewing the draft must check, as a question, with the answer it recommends; a reply from before those last fields has none. `leftOpen` is never the verifier's: Edgar sets it on a change pushed with what its review still upholds, which holds the change until a later revision's review clears it, whatever a second look says; an empty list is a revision's review that left nothing open, and none is a verdict that did not review the change; each entry keeps the path of the finding it came from, so a later revision's review finds it again. */
 export const Vetting = z.strictObject({
   untested: z.array(Untested).max(50),
   risk: z.enum(['low', 'medium', 'high']),
@@ -556,7 +560,7 @@ export const Vetting = z.strictObject({
   changed: z.string().trim().pipe(prose(2000)).optional(),
   question: z.string().trim().pipe(prose(300)).optional(),
   recommendation: HoldOption.optional(),
-  leftOpen: z.array(Untested).max(50).exactOptional(),
+  leftOpen: z.array(LeftOpen).max(50).exactOptional(),
 });
 
 /** After the verifier read the change; `claimed` is set once the run claimed its branch, so no other run's change of the same lines pushes after it. */

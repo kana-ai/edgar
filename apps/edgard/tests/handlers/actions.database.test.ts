@@ -94,6 +94,56 @@ async function parkedRun(): Promise<string> {
 }
 
 /**
+ * Seeds an unfinished revision of a run, as a comment on its pull request starts one.
+ * @param run The run it revises.
+ * @returns The revision's id.
+ */
+async function revisionOf(run: string): Promise<string> {
+  return seedRun(database, alpha, {
+    workflow: 'card.revise',
+    status: 'running',
+    trigger_key: `revise:${crypto.randomUUID()}`,
+    input: { runId: run },
+  });
+}
+
+/**
+ * Seeds a review that holds the claim on a run's branch, as its claim step leaves it.
+ * @param run The run that opened the pull request.
+ * @returns The review's id.
+ */
+async function claimedBy(run: string): Promise<string> {
+  const review = await seedRun(database, alpha, {
+    workflow: pullReviewWorkflow,
+    status: 'running',
+  });
+  await database
+    .insertInto('signals')
+    .values({
+      run_id: run,
+      name: 'pull.writer',
+      dedupe_key: `${review}:1`,
+      payload: jsonb({ runId: review }),
+      sent_by: 'writer',
+    })
+    .execute();
+  return review;
+}
+
+/**
+ * Ends a run that was going.
+ * @param run The run.
+ * @returns Once it succeeded.
+ */
+async function ended(run: string): Promise<void> {
+  await database
+    .updateTable('runs')
+    .set({ status: 'succeeded', ...finished })
+    .where('id', '=', run)
+    .execute();
+}
+
+/**
  * Seeds a cancelled card.to-pr run of alpha that went through stage 0 into a later stage, the checks unless named.
  * @param fields More of the run's columns.
  * @param reached The first step of the stage it reached, and that stage.
@@ -283,6 +333,42 @@ describe('runsReturn', () => {
     expect(after.status).toBe('pending');
   });
 
+  test('refuses to send a parked run back while a revision of it is unfinished, and sends it back once the revision ended', async () => {
+    const run = await parkedRun();
+    const revision = await revisionOf(run);
+    const input = routes.runsReturn.input.parse({ runId: run, expectedVersion: 0, toStage: 1 });
+    const refused = await sendBack(input, operator);
+    expect(refused).toMatchObject({
+      ok: false,
+      error: { code: 'error_run_branch_busy', kind: 'conflict' },
+    });
+    expect(refused.ok ? '' : refused.error.message).toContain(
+      `Run ${revision}, a revision of run ${run}`,
+    );
+    expect((await runOf(run)).status).toBe('parked');
+    await ended(revision);
+    expect((await sendBack(input, operator)).ok).toBe(true);
+    expect((await runOf(run)).status).toBe('pending');
+  });
+
+  test("refuses to send a parked run back while a review holds its branch's claim, names the review, and sends it back once the claim was released", async () => {
+    const run = await parkedRun();
+    const review = await claimedBy(run);
+    const input = routes.runsReturn.input.parse({ runId: run, expectedVersion: 0, toStage: 1 });
+    const refused = await sendBack(input, operator);
+    expect(refused.ok ? '' : refused.error.message).toContain(
+      `Run ${review}, a review of run ${run}`,
+    );
+    expect((await runOf(run)).status).toBe('parked');
+    await database
+      .updateTable('signals')
+      .set({ status: 'taken' })
+      .where('run_id', '=', run)
+      .where('name', '=', 'pull.writer')
+      .execute();
+    expect((await sendBack(input, operator)).ok).toBe(true);
+  });
+
   test('refuses a running run with the engine code', async () => {
     const run = await seedRun(database, alpha, {
       status: 'running',
@@ -467,6 +553,18 @@ describe('runsRetry', () => {
       retry_from_stage: 1,
       input: { plan: 'kept' },
     });
+  });
+
+  test('refuses a retry while a review that claimed the branch of the run is unfinished, and starts it once the review ended', async () => {
+    const run = await checkedRun();
+    const review = await claimedBy(run);
+    const input = routes.runsRetry.input.parse({ runId: run, expectedVersion: 0, fromStage: 5 });
+    expect(await retry(input, operator)).toMatchObject({
+      ok: false,
+      error: { code: 'error_run_branch_busy', kind: 'conflict' },
+    });
+    await ended(review);
+    expect((await retry(input, operator)).ok).toBe(true);
   });
 
   test('refuses a retry from the checks while another run of its retry chain has not ended, and starts it once that run ended', async () => {

@@ -4,11 +4,12 @@ import type { CommentFeed, CommentOptions } from './intake';
 import { clean, clipBytes, nul } from './text';
 import { commentIntake } from './trust';
 
-/** A comment stored for the first time, cleaned and clipped, with its trust and its feed item. */
+/** A comment stored for the first time, cleaned and clipped, with its trust and its feed item; one kept while its run was busy and acted on later is marked late, so it never answers a question asked after it was written. */
 export interface Kept {
   readonly comment: FeedComment;
   readonly trust: 'team' | 'outside';
   readonly item: string;
+  readonly late?: true;
 }
 
 /**

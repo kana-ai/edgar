@@ -15,8 +15,9 @@ import { jsonb, transaction, type JsonValue } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { settleKept, takeHeld } from '../../src/feeds/comments';
+import { claimWriter, releaseWriter } from '../../src/feeds/revisions';
 import { pollFeed } from '../../src/feeds/poll';
-import { heldSignal } from '../../src/store/signals';
+import { heldSignal, writerSignal } from '../../src/store/signals';
 import type { PollOptions } from '../../src/feeds/types';
 import type { Routing } from '../../src/feeds/routes';
 import { syncFeeds } from '../../src/feeds/sync';
@@ -247,6 +248,39 @@ async function pause(milliseconds: number): Promise<void> {
   await new Promise<void>((resolve) => {
     setTimeout(resolve, milliseconds);
   });
+}
+
+/**
+ * Claims a run's branch for a review about to push to it, as the review's claim step does.
+ * @param parent The run that opened the pull request.
+ * @param writer The review's run.
+ * @returns True when the branch is the review's.
+ */
+async function claiming(parent: RunId, writer: RunId): Promise<boolean> {
+  const claimed = await transaction(database(), async (open) =>
+    ok((await claimWriter(open, parent, writer, release)) === undefined),
+  );
+  if (!claimed.ok) throw new Error('the branch could not be claimed');
+  return claimed.value;
+}
+
+/**
+ * Releases a review's claims once its push was handed over, as its hand-over step does.
+ * @param writer The review's run.
+ * @returns Once released.
+ */
+async function releasing(writer: RunId): Promise<void> {
+  await transaction(database(), async (open) => ok(await releaseWriter(open, writer)));
+}
+
+/**
+ * Ends a run that ran, as the run machine would.
+ * @param run The run.
+ * @returns Once it succeeded.
+ */
+async function ended(run: RunId): Promise<void> {
+  await placeRun(database(), run, 'running');
+  await moveTo(run, 'succeeded');
 }
 
 /**
@@ -593,6 +627,74 @@ describe('comments', () => {
     expect(keys).toEqual(['revise:c7', 'revise:c8']);
   });
 
+  test("claims a run's branch for a review only while the run rests with no revision or other review writing, its own earlier claim aside", async () => {
+    const project = await oneFeed();
+    const busy = await readyRun(project, 'running', 'cards:CARD-2');
+    const review = await seedRun(database(), project, 'pull:7');
+    expect(await claiming(busy, review)).toBe(false);
+    const parent = await readyRun(project);
+    expect(await poll(project, [comment('w1')])).toBe(1);
+    expect(await claiming(parent, review)).toBe(false);
+    await revisionsDone(project);
+    expect(await claiming(parent, review)).toBe(true);
+    expect(await claiming(parent, review)).toBe(true);
+    const other = await seedRun(database(), project, 'pull:7:again');
+    expect(await claiming(parent, other)).toBe(false);
+    await ended(review);
+    expect(await claiming(parent, other)).toBe(true);
+  });
+
+  test('frees the branch once a review handed its push over, though the review goes on waiting on a person, and a later round of it claims again', async () => {
+    const project = await oneFeed();
+    const parent = await readyRun(project);
+    const review = await seedRun(database(), project, 'pull:7');
+    await placeRun(database(), review, 'waiting');
+    expect(await claiming(parent, review)).toBe(true);
+    expect(await claiming(parent, review)).toBe(true);
+    const other = await seedRun(database(), project, 'pull:7:other');
+    expect(await claiming(parent, other)).toBe(false);
+    await releasing(review);
+    expect(await poll(project, [comment('w3')])).toBe(1);
+    await revisionsDone(project);
+    expect(await claiming(parent, review)).toBe(true);
+    expect(await claiming(parent, other)).toBe(false);
+    const keys = await database()
+      .selectFrom('signals')
+      .select(['dedupe_key', 'status'])
+      .where('run_id', '=', parent)
+      .where('name', '=', writerSignal)
+      .orderBy('dedupe_key')
+      .execute();
+    expect(keys).toEqual([
+      { dedupe_key: `${review}:1`, status: 'taken' },
+      { dedupe_key: `${review}:2`, status: 'kept' },
+    ]);
+  });
+
+  test("never lets a review parked after a crash hold a run's branch", async () => {
+    const project = await oneFeed();
+    const parent = await readyRun(project);
+    const review = await seedRun(database(), project, 'pull:7');
+    expect(await claiming(parent, review)).toBe(true);
+    await placeRun(database(), review, 'running');
+    await moveTo(review, 'parked');
+    expect(await poll(project, [comment('w4')])).toBe(1);
+    expect(await heldOn(parent)).toEqual([]);
+  });
+
+  test('keeps a comment that comes while a review claimed the branch, and starts its revision once the review ended', async () => {
+    const project = await oneFeed();
+    const parent = await readyRun(project);
+    const review = await seedRun(database(), project, 'pull:7');
+    expect(await claiming(parent, review)).toBe(true);
+    expect(await poll(project, [comment('w2')])).toBe(0);
+    expect(await heldOn(parent)).toEqual(['w2']);
+    expect(await taking(parent)).toBe(false);
+    await ended(review);
+    expect(await taking(parent)).toBe(true);
+    expect((await startedFor(project)).runs.map((run) => run.trigger_key)).toEqual(['revise:w2']);
+  });
+
   test.each(['failed', 'succeeded'] as const)(
     'acts once on the comments kept for a run that %s while busy, as on comments on an ended run',
     async (status) => {
@@ -610,6 +712,31 @@ describe('comments', () => {
       expect(await settling()).toBe(0);
     },
   );
+
+  test('never answers the question of a run started after a comment was kept, though that run waits on a person', async () => {
+    const project = await oneFeed();
+    const parent = await readyRun(project, 'running');
+    const onCard = { on: upstreamId.parse('CARD-1'), source: 'card' } as const;
+    await poll(project, [comment('stale', onCard)]);
+    expect(await heldOn(parent)).toEqual(['stale']);
+    await moveTo(parent, 'failed');
+    const next = await seedRun(database(), project, 'cards:CARD-1:recurrence:1');
+    await seedStep(database(), { run_id: next, name: 'prepare', kind: 'wait', status: 'waiting' });
+    await placeRun(database(), next, 'running');
+    await database()
+      .updateTable('runs')
+      .set({ status: 'waiting', ticket: 'CARD-1', waiting_on: 'person', wait_signal: 'review' })
+      .where('id', '=', next)
+      .execute();
+    await settling();
+    const answers = await database()
+      .selectFrom('signals')
+      .select('dedupe_key')
+      .where('run_id', '=', next)
+      .execute();
+    expect(answers).toEqual([]);
+    expect(await keptStates(parent)).toEqual([{ dedupe_key: 'stale', status: 'taken' }]);
+  });
 
   test('a run whose kept comments fail to settle is reported and stays kept, and the other runs settle', async () => {
     const project = await oneFeed();

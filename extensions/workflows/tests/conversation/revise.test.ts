@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { callKey, err, ok, type NoticePull, type Problem } from '@edgar/core';
 import { adoptable, type RecordedStep, type Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
@@ -99,6 +100,18 @@ function replyOf(state: World): string {
  */
 function statusesOf(state: World): string[] {
   return state.owed.filter((write) => write.slot === 'status').map((write) => write.desired);
+}
+
+/**
+ * Makes the revised run keep a hold an earlier revision's review left open.
+ * @param state The world, whose parent is the opened run.
+ * @param untested What the hold lists as untested.
+ * @param leftOpen What the review left open.
+ */
+function leavesOpen(state: World, untested: readonly object[], leftOpen: readonly object[]): void {
+  const opened = z.record(z.string(), z.unknown()).parse(state.parent);
+  const vetting = { verdict: 'hold', risk: 'medium', riskReason: 'Left open', changed: 'x' };
+  state.parent = { ...opened, vetting: { ...vetting, untested, leftOpen } };
 }
 
 /**
@@ -645,13 +658,79 @@ describe("a revision passes the first change's gates, then hands its push to the
       why: 'My review still upholds this finding.',
     };
     expect(state.handed[0]?.pushed).toMatchObject({
-      vetting: { verdict: 'hold', risk: 'medium', untested: [open], leftOpen: [open] },
+      vetting: {
+        verdict: 'hold',
+        risk: 'medium',
+        untested: [open],
+        leftOpen: [{ ...open, path: 'src/button.ts' }],
+      },
     });
     expect(replyOf(state).split('\n')[0]).toBe(
       `I pushed the change to [octo/example#7](${pull.url}). It is held for a person to check before the merge, since my review still upholds: Double submit on Enter (src/button.ts).`,
     );
     expect(replyOf(state)).not.toContain('nothing proved');
     expect(summaryOf(state)).toContain('since my review still upholds: Double submit on Enter');
+  });
+
+  test('the first round checks again what an earlier revision left open: a finding upheld again stays held, and one dropped clears', async () => {
+    const state = await revisable();
+    const kept = { why: 'My review still upholds this finding.' };
+    const upheld = { what: 'Double submit on Enter (src/button.ts)', ...kept };
+    const dropped = { what: 'Stale cache key (src/cache.ts)', ...kept };
+    const stop = {
+      what: 'Two rounds found the same findings',
+      why: 'My review stopped short of clean.',
+    };
+    leavesOpen(state, [upheld, dropped], [upheld, dropped, stop]);
+    state.limits = { ...state.limits, reviewPasses: 1 };
+    state.replies.review = JSON.stringify({ findings: [] });
+    state.replies.bounce = JSON.stringify({
+      upheld: ['left-open-1'],
+      dropped: [{ id: 'left-open-2', reason: 'The cache key now includes the version.' }],
+      risk: 'low',
+      riskReason: 'Only a constant moved',
+    });
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    const bounce = state.prompts.find((prompt) => prompt.includes('Name every finding above'));
+    expect(bounce).toContain('- left-open-1 src/button.ts [major]: Double submit on Enter');
+    expect(bounce).toContain('- left-open-2 src/cache.ts [major]: Stale cache key');
+    expect(bounce).not.toContain('Two rounds found the same findings');
+    expect(state.handed[0]?.pushed).toMatchObject({
+      vetting: { verdict: 'hold', leftOpen: [upheld] },
+    });
+  });
+
+  test('the first round reads a left-open finding at the path it keeps, parentheses and all, and gives an id a reviewer already used one of its own', async () => {
+    const state = await revisable();
+    const path = 'app/(shop)/page.tsx';
+    const entry = { what: `Missing loading state (${path})`, why: 'Upheld.', path };
+    const { path: _path, ...listed } = entry;
+    leavesOpen(state, [listed], [entry]);
+    state.replies.review = JSON.stringify({
+      findings: [{ id: 'left-open-1', path: 'src/form.ts', severity: 'major', summary: 'Typo.' }],
+    });
+    await drive(flow(state), state, comment);
+    const bounce = state.prompts.find((prompt) => prompt.includes('Name every finding above'));
+    expect(bounce).toContain(`- earlier-left-open-1 ${path} [major]: Missing loading state`);
+    expect(bounce).toContain('- left-open-1 src/form.ts [major]: Typo.');
+  });
+
+  test('a reviewer that fills the round keeps every finding, and what was left open earlier waits for the room', async () => {
+    const state = await revisable();
+    const entry = { what: 'Missing loading state (src/page.tsx)', why: 'Upheld.' };
+    leavesOpen(state, [entry], [entry]);
+    const findings = Array.from({ length: 50 }, (_, index) => ({
+      id: `f${index + 1}`,
+      path: 'src/form.ts',
+      severity: 'major',
+      summary: `Finding ${index + 1}.`,
+    }));
+    state.replies.review = JSON.stringify({ findings });
+    await drive(flow(state), state, comment);
+    const bounce = state.prompts.find((prompt) => prompt.includes('Name every finding above'));
+    expect(bounce).toContain('- f50 src/form.ts [major]: Finding 50.');
+    expect(bounce).not.toContain('left-open-1');
   });
 
   test.each([
@@ -724,7 +803,7 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(statusesOf(state)).toEqual(['waiting', 'review']);
   });
 
-  test('a person who stops the revision at that question gets the reply in the thread, with nothing pushed', async () => {
+  test('a person who stops the revision at that question gets the reply in the thread, with nothing pushed, and the revision ends cancelled, not failed', async () => {
     const state = await revisable();
     state.project = { ...state.project, approvals: ['open_pr'] };
     await drive(flow(state), state, comment);
@@ -734,7 +813,8 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(replyOf(state).split('\n')[0]).toBe(
       'I did not push my edits: A person answered stop to the question before the push, so nothing was pushed to the pull request.',
     );
-    expect(driven.failure?.code).toBe('error_revision_stopped');
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled?.code).toBe('error_revision_stopped');
     expect(statusesOf(state)).toEqual(['waiting', 'review']);
   });
 

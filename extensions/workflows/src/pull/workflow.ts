@@ -41,6 +41,8 @@ import {
   restarted,
   started,
   threaded,
+  writable,
+  writableAgain,
 } from './steps';
 
 /** The name pr.review runs under. */
@@ -85,7 +87,7 @@ function openSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 4,
       kind: 'local',
       show: true,
-      jumps: ['ended', 'fix', 'push', 'threaded'],
+      jumps: ['ended', 'fix', 'writer', 'threaded'],
       input: z.union([Reviewable, Refused]),
       output: z.union([Reviewable, Halt, Posted]),
       run: (context, state) => passed(ports, context, state),
@@ -196,13 +198,56 @@ function talkSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   ];
 }
 
+/** How long a review waits for the run that opened the pull request before it tries the claim again. */
+const writerWaitSeconds = 300;
+
 /**
- * The push of the fixes, its hand-over to the card run whose branch it went to, the way back to a head the branch moved to meanwhile, the review posted as the fix's summary when it was not posted yet, else the word in each applied note's thread with the withdrawal of the request for changes once no blocker is open, the way back to the author's answers while findings stay open, the summary on the pull request, and the last step.
+ * The claim of the pull request's branch before the push, shown once, the wait while another run keeps the push off, which outlives the run's deadline as the wait on a person does, bounded by its own count, and the step after the wait, which tries the claim again unshown, so a review that waits shows one claim.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function writerSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    defineLocalStep({
+      name: 'writer',
+      stage: 6,
+      kind: 'local',
+      show: true,
+      jumps: ['push', 'writer-wait', 'threaded', 'ended'],
+      input: Posted,
+      output: z.union([Posted, Halt]),
+      run: (context, state) => writable(ports, context, state),
+    }),
+    defineWaitStep({
+      name: 'writer-wait',
+      stage: 6,
+      kind: 'wait',
+      on: 'time',
+      timeoutSeconds: writerWaitSeconds,
+      outlivesDeadline: true,
+      input: Posted,
+      output: z.unknown(),
+    }),
+    defineLocalStep({
+      name: 'writer-again',
+      stage: 6,
+      kind: 'local',
+      jumps: ['push', 'writer-wait', 'threaded', 'ended'],
+      input: z.unknown(),
+      output: z.union([Posted, Halt]),
+      run: (context) => writableAgain(ports, context),
+    }),
+  ];
+}
+
+/**
+ * The claim of the pull request's branch with its wait, the push of the fixes, its hand-over to the card run whose branch it went to, the way back to a head the branch moved to meanwhile, the review posted as the fix's summary when it was not posted yet, else the word in each applied note's thread with the withdrawal of the request for changes once no blocker is open, the way back to the author's answers while findings stay open, the summary on the pull request, and the last step.
  * @param ports The ports.
  * @returns The steps.
  */
 function replySteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   return [
+    ...writerSteps(ports),
     defineRemoteStep({
       kind: 'remote',
       delivery: 'lookup',

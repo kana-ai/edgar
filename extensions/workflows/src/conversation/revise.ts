@@ -14,6 +14,7 @@ import {
   type Result,
 } from '@edgar/core';
 import {
+  Cancel,
   defaultRetryPolicy,
   defineLocalStep,
   defineRemoteStep,
@@ -179,6 +180,48 @@ const Revised = Ready.extend({
 
 /** What card.to-pr's gates read from the revised run; other keys are ignored. */
 const GateParent = z.object(Slotted.shape);
+
+/** What card.revise reads of the verdict the revised run keeps now: what no check proved and what an earlier revision's review left open; a run from before either was kept reads as none. */
+const OpenParent = z.object({
+  vetting: z.object(Vetting.pick({ untested: true, leftOpen: true }).partial().shape).optional(),
+});
+
+/** Why the bouncer of a revision's first round reads a finding an earlier revision left open. */
+const recheckWhy =
+  'An earlier revision was pushed with this finding left open by its review. Uphold it if it still holds in this change, or drop it with the reason it no longer does.';
+
+/**
+ * Places one left-open entry: the path it keeps, with its words up to that path as the summary; an entry stored before paths were kept has its path read back from its words, the repository's root when they were cut before it.
+ * @param entry The left-open entry.
+ * @returns Its path and summary.
+ */
+function placedOf(entry: { readonly what: string; readonly path?: string }) {
+  const { what, path } = entry;
+  if (path !== undefined) {
+    const suffix = ` (${path})`;
+    return { path, summary: what.endsWith(suffix) ? what.slice(0, -suffix.length) : what };
+  }
+  const read = /^(?<summary>.+) \((?<path>[^()]+)\)$/s.exec(what)?.groups;
+  return { path: read?.path ?? '.', summary: read?.summary ?? what };
+}
+
+/**
+ * Turns what an earlier revision's review left open into findings for the bouncer of this revision's first round, so a hold lifts only once they were checked again: each finding the review upheld, which the verdict also lists as untested, never a stop of the loop, rated major, as it held the push without blocking it, at the path it keeps.
+ * @param raw The revised run's state.
+ * @returns The findings, none when nothing is left open.
+ */
+function recheckOf(raw: unknown): z.infer<typeof Finding>[] {
+  const parsed = OpenParent.safeParse(raw);
+  const vetting = parsed.success ? parsed.data.vetting : undefined;
+  const listed = new Set((vetting?.untested ?? []).map((entry) => entry.what));
+  const open = (vetting?.leftOpen ?? []).filter((entry) => listed.has(entry.what));
+  return open.map((entry, index) => ({
+    id: `left-open-${index + 1}`,
+    ...placedOf(entry),
+    severity: 'major',
+    why: recheckWhy,
+  }));
+}
 
 /** What a person answers the reviser: the web app's text, or a reply comment from the intake. */
 const PersonAnswer = z.union([
@@ -450,7 +493,7 @@ async function commitFound(
 }
 
 /**
- * Gives the reviser's edits to card.to-pr's gates as the run that opened the pull request sees its change: its plan, card, approvals and instructions, with the comment as the newest instruction, in the revision's checkout, read against the pull request's head, with no review round yet and no test of its own; edits that leave no change, or touch a protected path, are refused here, before any agent reads them, since nothing could push them.
+ * Gives the reviser's edits to card.to-pr's gates as the run that opened the pull request sees its change: its plan, card, approvals and instructions, with the comment as the newest instruction, in the revision's checkout, read against the pull request's head, with no review round yet, what an earlier revision's review left open for the first round to check again, and no test of its own; edits that leave no change, or touch a protected path, are refused here, before any agent reads them, since nothing could push them.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The revised state.
@@ -474,6 +517,7 @@ async function gated(
     stopped: _stopped,
     ...kept
   } = parent.data;
+  const recheck = recheckOf(raw.value);
   const slotted: z.infer<typeof Slotted> = {
     ...kept,
     project: state.project,
@@ -481,6 +525,7 @@ async function gated(
     failures: [],
     rounds: [],
     instructions: [...kept.instructions, state.input.body],
+    ...(recheck.length === 0 ? {} : { recheck }),
   };
   const tree = await ports.tree(state.slot, signal);
   if (!tree.ok) return tree;
@@ -997,6 +1042,19 @@ function reviseSteps(ports: RevisePorts): readonly Step<unknown, unknown>[] {
   ];
 }
 
+/**
+ * The last step: a revision that pushed or had nothing to push ends succeeded, one a person stopped before its push ends cancelled with the reason, as card.to-pr ends for a person's decline, so nobody hears of a failure, and any other halt ends it with its problem after its reply was posted.
+ * @param outcome The revised state, or the halt an earlier step handed on.
+ * @returns The revised state, the cancel, or the stop.
+ */
+function revisionEnded(
+  outcome: z.infer<typeof Revised> | z.infer<typeof Halt>,
+): Result<z.infer<typeof Revised> | Cancel, CallFailure> {
+  if (!('halt' in outcome)) return ok(outcome);
+  if (outcome.halt.code === 'error_revision_stopped') return ok(new Cancel(outcome.halt));
+  return err(stop(outcome.halt));
+}
+
 /** The stage card.revise runs card.to-pr's gates in, the one its checks and push run in, so a run recorded before the gates keeps the stage of every step it recorded. */
 const pushStage = 2;
 
@@ -1140,7 +1198,7 @@ function pushSteps(ports: RevisePorts): readonly Step<unknown, unknown>[] {
       kind: 'local',
       input: z.union([Revised, Halt]),
       output: Revised,
-      run: async (_context, outcome) => ('halt' in outcome ? err(stop(outcome.halt)) : ok(outcome)),
+      run: async (_context, outcome) => revisionEnded(outcome),
     }),
   ];
 }

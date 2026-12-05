@@ -20,6 +20,7 @@ import {
   commentOf,
   decideOf,
   filedOf,
+  claimWriterOf,
   handOverOf,
   notifyOf,
   othersOf,
@@ -634,6 +635,52 @@ describe('the hand-over port', () => {
     expect(await signalsOn([ended, other, review])).toEqual([]);
   });
 
+  /**
+   * Claims the pull request's branch for a review's push, in its own transaction.
+   * @param review The review's run.
+   * @returns Whether the branch is free, claimed or busy.
+   */
+  async function claim(review: RunId) {
+    const claimed = await transaction(fresh.database, async (open) =>
+      ok(await claimWriterOf()({ runId: review, step: 'writer', transaction: open }, url)),
+    );
+    if (!claimed.ok) throw new Error('the branch could not be claimed');
+    return claimed.value;
+  }
+
+  test("claims the branch of the card run that rests holding the pull request for a review, finds it busy while that run works, and free on a person's pull request", async () => {
+    const parent = await holding('claiming', { workflow: cardWorkflow, status: 'waiting' }, url);
+    await fresh.database
+      .updateTable('runs')
+      .set({ wait_signal: 'pull.closed' })
+      .where('id', '=', parent)
+      .execute();
+    const review = await holding('claiming', { workflow: 'pr.review', status: 'running' }, url);
+    expect(await claim(review)).toBe('claimed');
+    expect(await signalsOn([parent])).toEqual([
+      {
+        run_id: parent,
+        name: 'pull.writer',
+        dedupe_key: `${review}:1`,
+        payload: { runId: review },
+        sent_by: 'writer',
+      },
+    ]);
+    await holding('claiming-busy', { workflow: cardWorkflow, status: 'running' }, url);
+    const waiting = await holding(
+      'claiming-busy',
+      { workflow: 'pr.review', status: 'running' },
+      url,
+    );
+    expect(await claim(waiting)).toBe('opener');
+    const person = await holding(
+      'claiming-person',
+      { workflow: 'pr.review', status: 'running' },
+      url,
+    );
+    expect(await claim(person)).toBe('free');
+  });
+
   test('keeps nothing on a card run of another project that holds a pull request at the same link', async () => {
     const elsewhere = await holding(
       'handing-a',
@@ -1211,6 +1258,45 @@ describe('the parent port', () => {
     expect(await parentOf(fresh.database)({ runId: child, step: 'taken' }, parent)).toEqual({
       ok: true,
       value: { branch: 'edgar/web-1' },
+    });
+  });
+
+  test("reads the verdict the revised run keeps now, from its newest step that holds one, so a later revision's left-open list counts", async () => {
+    const parent = await runOf('revising');
+    const child = await runOf('revising');
+    const first = { verdict: 'ship', untested: [] };
+    const now = {
+      verdict: 'hold',
+      untested: [{ what: 'A', why: 'B' }],
+      leftOpen: [{ what: 'A', why: 'B' }],
+    };
+    await stepOf(parent, {
+      name: 'opened',
+      seq: 12,
+      iteration: 0,
+      input: { branch: 'edgar/web-1', vetting: first },
+    });
+    await stepOf(parent, {
+      name: 'merge',
+      seq: 20,
+      iteration: 0,
+      input: { branch: 'edgar/web-1', vetting: { verdict: 'ship', untested: [] } },
+    });
+    await stepOf(parent, {
+      name: 'merge',
+      seq: 31,
+      iteration: 1,
+      input: { branch: 'edgar/web-1', vetting: now },
+    });
+    await stepOf(parent, {
+      name: 'merged',
+      seq: 32,
+      iteration: 1,
+      input: { branch: 'edgar/web-1' },
+    });
+    expect(await parentOf(fresh.database)({ runId: child, step: 'taken' }, parent)).toEqual({
+      ok: true,
+      value: { branch: 'edgar/web-1', vetting: now },
     });
   });
 

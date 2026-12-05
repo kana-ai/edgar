@@ -17,6 +17,7 @@ import {
   replaySettings,
   resendOwed,
   retrust,
+  writerUnderWay,
   returnRun,
   type LiveAccess,
 } from '@edgar/engine';
@@ -193,7 +194,27 @@ export function createRunsDelete(dependencies: ActionDependencies): Handler<'run
 }
 
 /**
- * Builds the return handler: a run waiting for a person, parked or asking, goes back to the first step of an earlier stage; nothing ships or fails on the way.
+ * Refuses to start a run again at a stage while a revision of it, or a review that claimed its branch, is unfinished, by the lock and rest test a revision starts under, so two runs never write to one branch.
+ * @param open The transaction.
+ * @param run The run returned or retried.
+ * @param stage The zero-based stage it would start again at.
+ * @returns Nothing, or error_run_branch_busy.
+ */
+async function branchFree(
+  open: DatabaseTransaction,
+  run: RunRecord,
+  stage: number,
+): Promise<Result<void, Problem>> {
+  const writer = await writerUnderWay(open, runId.parse(run.id), true);
+  if (writer === undefined) return ok(undefined);
+  const { kind, runId: busy } = writer;
+  return err(
+    problem(errors, 'error_run_branch_busy', { run: run.id, busy, writer: kind, stage: stage + 1 }),
+  );
+}
+
+/**
+ * Builds the return handler: a run waiting for a person, parked or asking, goes back to the first step of an earlier stage; nothing ships or fails on the way. A run a revision or a review still pushes to is refused, so only one run writes to its branch.
  * @param dependencies The database and release.
  * @returns The handler.
  */
@@ -201,6 +222,8 @@ export function createRunsReturn(dependencies: ActionDependencies): Handler<'run
   return async (input, context) =>
     act(dependencies, context, input, 'run.return', async (open, run) => {
       const id = runId.parse(run.id);
+      const free = await branchFree(open, run, input.toStage - 1);
+      if (!free.ok) return free;
       const by = context.scope.key;
       const returned = await returnRun(open, {
         runId: id,
@@ -385,7 +408,7 @@ async function retryAllowed(
 }
 
 /**
- * Builds the retry handler: a retry of a replay needs an Admin, as a replay does; a failed or cancelled run starts again as a new run of the same pinned workflow, from its start or from a stage it reached, with a fresh budget and the deadline window the run kept, never one a wait or an answer stretched. Its trust is decided again from its item with the grants as they stand now, so an author an Admin added or removed since counts; a retry from a later stage whose trust changed is refused, since the stages before ran under the old trust. A run still going or waiting for a person is left alone, so a retry never ships or fails it, and, under a sandbox that protects the checkout's history, a card.to-pr retry from the checks is refused while another run of the same retry chain has not ended, since both would work in one checkout. A repeat of the same retry finds the run the first made.
+ * Builds the retry handler: a retry of a replay needs an Admin, as a replay does; a failed or cancelled run starts again as a new run of the same pinned workflow, from its start or from a stage it reached, with a fresh budget and the deadline window the run kept, never one a wait or an answer stretched. Its trust is decided again from its item with the grants as they stand now, so an author an Admin added or removed since counts; a retry from a later stage whose trust changed is refused, since the stages before ran under the old trust. A run still going or waiting for a person is left alone, so a retry never ships or fails it, and, under a sandbox that protects the checkout's history, a card.to-pr retry from the checks is refused while another run of the same retry chain has not ended, since both would work in one checkout. A run a revision or a review still pushes to is refused, so only one run writes to its branch. A repeat of the same retry finds the run the first made.
  * @param dependencies The database, release, `[access]` and mounts.
  * @returns The handler.
  */
@@ -397,6 +420,8 @@ export function createRunsRetry(dependencies: RetryDependencies): Handler<'runsR
       if (run.status !== 'failed' && run.status !== 'cancelled')
         return err(problem(errors, 'error_run_not_retryable', { run: run.id, status: run.status }));
       const stage = (input.fromStage ?? 1) - 1;
+      const free = await branchFree(open, run, stage);
+      if (!free.ok) return free;
       const started = await retryStart(open, run, stage);
       if (!started.ok) return started;
       const start = started.value;

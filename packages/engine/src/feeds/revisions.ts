@@ -3,7 +3,7 @@ import type { DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { cardNameOf } from '../delivery/endings';
 import type { RunStatus } from '../machine/run';
-import { pullSignal } from '../store/signals';
+import { pullSignal, sendSignal, writerSignal } from '../store/signals';
 import { filedCard, ofCards } from './family';
 import type { CommentFeed } from './intake';
 
@@ -12,12 +12,6 @@ const endedStatuses: readonly RunStatus[] = ['succeeded', 'failed', 'cancelled']
 
 /** The link of the pull request a step's output holds. */
 const pullUrl = sql<string>`steps.output->'pull'->>'url'`;
-
-/** Whether a revision of the run is still unfinished, so it alone writes to the pull request's branch. */
-const revising = sql<boolean>`exists (select 1 from runs revision where revision.project_id = runs.project_id and revision.input->>'runId' = runs.id::text and revision.trigger_key like 'revise:%' and revision.status not in ('succeeded', 'failed', 'cancelled'))`;
-
-/** Whether the run rests: waiting for its pull request's merge or parked, with no revision of it unfinished, so a revision started now is the only writer to its branch. */
-const resting = sql<boolean>`(runs.status = 'parked' or (runs.status = 'waiting' and runs.wait_signal = ${pullSignal})) and not ${revising}`;
 
 /**
  * Selects the steps of a project's unfinished runs whose output holds a pull request, newest run and step first, whatever the run is doing, so a run deciding again after a push still counts; the comment intake finds the run a comment revises from it, and a hand-over the run that opened the pull request it pushed to.
@@ -103,23 +97,67 @@ async function revisableOf(
   const { key } = await cardNameOf(open, id);
   const { tracker, card, ...run } = row;
   const filed = tracker === null || card === null ? undefined : { tracker, card };
-  return { ...run, key, filed, resting: await restsLocked(open, id) };
+  return { ...run, key, filed, resting: (await blockerOf(open, id)) === undefined };
+}
+
+/** Another run that writes to a run's pull request branch: a revision of it, or a review that holds the branch's claim for its push. */
+export interface Writer {
+  readonly kind: 'revision' | 'review';
+  readonly runId: RunId;
+}
+
+/** What keeps a writer off a run's branch: the run itself, working, or another writer. */
+export type Blocker = Writer | { readonly kind: 'opener' };
+
+/**
+ * Finds another run that writes to a run's branch now: an unfinished revision of it, parked ones included, since a revision holds edits it has not pushed and goes on with them when a person returns it, or a review whose claim is still kept, unless that review ended or parked after a crash, since a returned review starts its stage again at its claim.
+ * @param open The transaction.
+ * @param run The run.
+ * @param except A review whose own claim does not count.
+ * @returns The writer, or undefined when none writes.
+ */
+async function writerOf(
+  open: DatabaseTransaction,
+  run: RunId,
+  except?: RunId,
+): Promise<Writer | undefined> {
+  const other = except === undefined ? sql`` : sql`and writer.id <> ${except}`;
+  const found = await sql<{ readonly kind: string; readonly id: string }>`
+    select 'revision' as kind, revision.id::text as id from runs revision join runs opener on opener.id = ${run}
+    where revision.project_id = opener.project_id and revision.input->>'runId' = opener.id::text
+      and revision.trigger_key like 'revise:%' and revision.status not in ('succeeded', 'failed', 'cancelled')
+    union all
+    select 'review', writer.id::text from signals claim join runs writer on writer.id::text = claim.payload->>'runId'
+    where claim.run_id = ${run} and claim.name = ${writerSignal} and claim.status = 'kept'
+      and writer.status not in ('succeeded', 'failed', 'cancelled', 'parked') ${other}
+    limit 1`.execute(open);
+  const row = found.rows[0];
+  if (row === undefined) return undefined;
+  return { kind: row.kind === 'revision' ? 'revision' : 'review', runId: runId.parse(row.id) };
 }
 
 /**
- * Locks a run's row for the rest of the transaction, then reads whether it rests in a statement of its own, so the read sees every revision a transaction that held the lock before committed.
+ * Locks a run's row for the rest of the transaction, then reads what keeps a new writer off its branch in statements of their own, so the read sees every writer a transaction that held the lock before committed: the run itself, unless it waits for its pull request's merge or is parked, or another writer.
  * @param open The transaction.
  * @param run The run.
- * @returns True when it rests.
+ * @param except A review whose own claim does not count, as its earlier one.
+ * @returns The blocker, or undefined when the run rests with no other writer.
  */
-async function restsLocked(open: DatabaseTransaction, run: RunId): Promise<boolean> {
-  await open.selectFrom('runs').select('id').where('id', '=', run).forUpdate().execute();
+async function blockerOf(
+  open: DatabaseTransaction,
+  run: RunId,
+  except?: RunId,
+): Promise<Blocker | undefined> {
   const row = await open
     .selectFrom('runs')
-    .select(resting.as('resting'))
+    .select(['status', 'wait_signal'])
     .where('id', '=', run)
+    .forUpdate()
     .executeTakeFirst();
-  return row?.resting === true;
+  const rests =
+    row?.status === 'parked' || (row?.status === 'waiting' && row.wait_signal === pullSignal);
+  if (!rests) return { kind: 'opener' };
+  return writerOf(open, run, except);
 }
 
 /**
@@ -190,25 +228,20 @@ export async function revisableById(
 }
 
 /**
- * Tells whether a run has a revision still unfinished, so a catch-up of its own would race that revision's push; locked, it first locks the run's row for the rest of the transaction, as a revision's start does, so no revision can start between this read and what the caller sends.
+ * Finds a revision of a run, or a review that holds its branch's claim, still writing, so a catch-up of its own, or its return to an earlier stage, would race that writer's push; locked, it first locks the run's row for the rest of the transaction, as a writer's start does, so none can start between this read and what the caller sends.
  * @param open The transaction.
  * @param run The run.
  * @param locked Whether to lock the run's row first.
- * @returns True while a revision of it is unfinished.
+ * @returns The writer, or undefined when none writes.
  */
-export async function revisionUnderWay(
+export async function writerUnderWay(
   open: DatabaseTransaction,
   run: RunId,
   locked = false,
-): Promise<boolean> {
+): Promise<Writer | undefined> {
   if (locked)
     await open.selectFrom('runs').select('id').where('id', '=', run).forUpdate().execute();
-  const row = await open
-    .selectFrom('runs')
-    .select(revising.as('revising'))
-    .where('runs.id', '=', run)
-    .executeTakeFirst();
-  return row?.revising === true;
+  return writerOf(open, run);
 }
 
 /** The comments of one page that revise one run, the feed of the run's project, the feed items that hold them, and the outcome slot of the newest. */
@@ -218,4 +251,57 @@ export interface Revision {
   readonly comments: FeedComment[];
   readonly items: string[];
   slot: number;
+}
+
+/**
+ * Claims the branch of the pull request a run opened for a review about to push fixes to it, by the same lock and rest test a revision starts under: only while the run rests and no other writer is under way. The claim covers one push, from the claim to its hand-over, which releases it, and each round claims again under a key of its own; a claim the review still keeps is its own and counts as made.
+ * @param open The transaction.
+ * @param parent The run that opened the pull request.
+ * @param writer The review's run.
+ * @param release The review's release.
+ * @returns Undefined once the branch is the review's to write to, else what keeps it off.
+ */
+export async function claimWriter(
+  open: DatabaseTransaction,
+  parent: RunId,
+  writer: RunId,
+  release: string,
+): Promise<Blocker | undefined> {
+  const blocker = await blockerOf(open, parent, writer);
+  if (blocker !== undefined) return blocker;
+  const claims = await open
+    .selectFrom('signals')
+    .select('status')
+    .where('run_id', '=', parent)
+    .where('name', '=', writerSignal)
+    .where(sql<string>`payload->>'runId'`, '=', writer)
+    .execute();
+  if (claims.some((claim) => claim.status === 'kept')) return undefined;
+  const sent = await sendSignal(open, {
+    runId: parent,
+    name: writerSignal,
+    dedupeKey: `${writer}:${claims.length + 1}`,
+    payload: { runId: writer },
+    sender: { kind: 'engine', id: 'writer' },
+    release,
+  });
+  if (!sent.ok)
+    throw new Error('the branch could not be claimed for a review', { cause: sent.error });
+  return undefined;
+}
+
+/**
+ * Releases the claims a review holds once its push was handed over, or came to nothing, so the branch is free again while the review waits on a person.
+ * @param open The transaction.
+ * @param writer The review's run.
+ * @returns Once released.
+ */
+export async function releaseWriter(open: DatabaseTransaction, writer: RunId): Promise<void> {
+  await open
+    .updateTable('signals')
+    .set({ status: 'taken' })
+    .where('name', '=', writerSignal)
+    .where(sql<string>`payload->>'runId'`, '=', writer)
+    .where('status', '=', 'kept')
+    .execute();
 }

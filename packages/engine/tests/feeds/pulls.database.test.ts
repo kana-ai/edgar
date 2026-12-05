@@ -17,7 +17,8 @@ import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import type { WatchFailure } from '../../src/feeds/faults';
 import { watchPulls } from '../../src/feeds/pulls';
-import { cardClosedSignal, pullSignal, sendSignal } from '../../src/store/signals';
+import { claimWriter, releaseWriter } from '../../src/feeds/revisions';
+import { cardClosedSignal, pullSignal, sendSignal, writerSignal } from '../../src/store/signals';
 import { syncFeeds } from '../../src/feeds/sync';
 import {
   placeRun,
@@ -138,7 +139,7 @@ async function forgetPullWaits(): Promise<void> {
 }
 
 /**
- * Reads a run's status and the payloads of its kept signals.
+ * Reads a run's status and the payloads of its kept signals, a review's claim on its branch aside.
  * @param run The run.
  * @returns Its status and signal payloads.
  */
@@ -152,6 +153,7 @@ async function stateOf(run: RunId) {
     .selectFrom('signals')
     .select('payload')
     .where('run_id', '=', run)
+    .where('name', '<>', writerSignal)
     .execute();
   return { status: row.status, payloads: signals.map((signal) => signal.payload) };
 }
@@ -311,6 +313,30 @@ describe('watchPulls', () => {
     expect(await stateOf(parent)).toMatchObject({
       status: 'pending',
       payloads: [{ number: 4, state: 'conflicting' }],
+    });
+  });
+
+  test("leaves a run waiting on a conflict while a review holds its branch's claim, and wakes it once the review handed its push over", async () => {
+    await forgetPullWaits();
+    const parent = await waitingOn({ mount: 'github', repository: 'octo/example', number: 6 });
+    const { project_id: project } = await database()
+      .selectFrom('runs')
+      .select('project_id')
+      .where('id', '=', parent)
+      .executeTakeFirstOrThrow();
+    const review = await seedRun(database(), projectId.parse(project), 'pull:6');
+    await transaction(database(), async (open) =>
+      ok(await claimWriter(open, parent, review, release)),
+    );
+    const forges = new Map([['github', forgeOf(new Map<number, Said>([[6, 'conflicting']]))]]);
+    const options = { forges, release, signal: new AbortController().signal, limit: 50 };
+    await watchPulls(database(), options);
+    expect(await stateOf(parent)).toEqual({ status: 'waiting', payloads: [] });
+    await transaction(database(), async (open) => ok(await releaseWriter(open, review)));
+    await watchPulls(database(), options);
+    expect(await stateOf(parent)).toMatchObject({
+      status: 'pending',
+      payloads: [{ number: 6, state: 'conflicting' }],
     });
   });
 

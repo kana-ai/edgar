@@ -151,7 +151,7 @@ const leftRisks: Record<z.infer<typeof Vetting>['risk'], z.infer<typeof Vetting>
 };
 
 /**
- * Holds a verdict on a change pushed with findings the review still upholds, or with a review loop that stopped short of clean: each finding, or the stop, is left open, listed as untested and kept apart, so the pull request stays a draft that names them whatever a second look says, at a risk of at least medium; a review that left nothing open says so with an empty list, so a hold it once left can lift.
+ * Holds a verdict on a change pushed with findings the review still upholds, or with a review loop that stopped short of clean: each finding, with its path, or the stop, is left open, listed as untested and kept apart, so the pull request stays a draft that names them whatever a second look says, at a risk of at least medium; a review that left nothing open says so with an empty list, so a hold it once left can lift.
  * @param vetting The verifier's verdict, or the one with the vet stage off.
  * @param state The reviewed state, whose last round holds the findings.
  * @param stopped Why the review loop stopped short of clean, if it did.
@@ -163,15 +163,17 @@ export function heldOpen(
   stopped: string | undefined,
 ): z.infer<typeof Vetting> {
   const upheld = state.rounds.at(-1)?.upheld ?? [];
-  const found = upheld.map((finding) => ({
+  const placed = upheld.map((finding) => ({
     what: cutAtWord(`${finding.summary.replace(/[.!?]+$/, '')} (${finding.path})`, 300),
     why: 'My review still upholds this finding.',
+    path: finding.path,
   }));
+  const found = placed.map(({ path: _path, ...entry }) => entry);
   const stop =
     stopped === undefined || found.length > 0
       ? []
       : [{ what: cutAtWord(stopped, 300), why: 'My review stopped short of clean.' }];
-  const leftOpen = [...found, ...stop];
+  const leftOpen = [...placed, ...stop];
   if (leftOpen.length === 0) return { ...vetting, leftOpen };
   return {
     ...vetting,
