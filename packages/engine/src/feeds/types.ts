@@ -10,6 +10,7 @@ import { z } from 'zod';
 import type { Workflow } from '../steps/define';
 import type { ProjectFeed, RouteNote, Routing } from './routes';
 import { feedSettings } from './sync';
+import type { CommitChecks } from './commits';
 import type { FixChecks, Sighting } from './recurrence';
 import type { TrustRules } from './trust';
 
@@ -19,7 +20,7 @@ interface MountedFeeder {
   readonly kind: string;
 }
 
-/** What one poll tick needs: the feeders by mount, the workflows this release runs, who is on the team, what each run gets, the bounds of the tick, the routing of each mount several projects share, and what a sighting of a fixed card is checked against, with no checks a sighting linking to its card's run as any new version does; and the extension kind of every mount, so a run files a card only for an item that is no card on its tracker. */
+/** What one poll tick needs: the feeders by mount, the workflows this release runs, who is on the team, what each run gets, the bounds of the tick, the routing of each mount several projects share, and what a sighting of a fixed card is checked against, with no checks a sighting linking to its card's run as any new version does; the forges a shared mount's routing asks which project's repository holds an item's commit, none asking nothing; and the extension kind of every mount, so a run files a card only for an item that is no card on its tracker. */
 export interface PollOptions {
   readonly feeders: ReadonlyMap<string, MountedFeeder>;
   readonly workflows: readonly Workflow[];
@@ -32,6 +33,7 @@ export interface PollOptions {
   readonly signal: AbortSignal;
   readonly routes?: ReadonlyMap<string, Routing> | undefined;
   readonly fixes?: FixChecks | undefined;
+  readonly commits?: CommitChecks | undefined;
   readonly kinds: ReadonlyMap<string, string>;
 }
 
@@ -55,9 +57,10 @@ export interface PollTally {
   readonly takenCheck?: string;
 }
 
-/** What the items of one page are routed with: each project's feed on the polled mount, by slug, the routes worth logging, the sightings of fixed cards decided before the page's transaction, those told to no card, and the items closed upstream again. */
+/** What the items of one page are routed with: each project's feed on the polled mount, by slug, the project whose repository holds each item's commit, found before the page's transaction, the routes worth logging, the sightings of fixed cards decided before the page's transaction, those told to no card, and the items closed upstream again. */
 export interface PageRoutes {
   readonly feeds: ReadonlyMap<string, ProjectFeed>;
+  readonly holders: ReadonlyMap<string, string>;
   readonly notes: RouteNote[];
   readonly sightings: ReadonlyMap<string, Sighting>;
   readonly untold: UntoldNote[];

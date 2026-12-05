@@ -1,4 +1,4 @@
-import { untrusted, type LogEntry, type Severity } from '@edgar/core';
+import { fromThrowing, untrusted, type LogEntry, type Severity } from '@edgar/core';
 import { z } from 'zod';
 
 /** The shape of a Google timestamp, which Edgar keeps as written for the cursor. */
@@ -62,19 +62,56 @@ const commitLabels = ['commit-sha', 'k8s-pod/commit-sha'];
 
 const fullCommit = /^[0-9a-f]{40}$/;
 
+const shortCommit = /^[0-9a-f]{7,40}$/;
+
 /**
- * Reads where an entry ran and on which build: its Kubernetes namespace, else its location, and a full commit id from a `commit-sha` label.
+ * Counts the matches of a regular expression's capture groups plus the whole match, or tells that it does not compile.
+ * @param pattern The expression.
+ * @returns One more than its number of capture groups, or undefined when it does not compile.
+ */
+function slotsOf(pattern: string): number | undefined {
+  const counted = fromThrowing(
+    () => {
+      new RegExp(pattern, 'u');
+      return new RegExp(`(?:${pattern})|`, 'u').exec('')?.length;
+    },
+    () => undefined,
+  );
+  return counted.ok ? counted.value : undefined;
+}
+
+/** The `commitPattern` option: a regular expression with one capture group around the commit id an entry's text names, such as `git: ([0-9a-f]{7,40})`. */
+export const commitPattern = z
+  .string()
+  .min(1)
+  .max(200)
+  .refine(
+    (pattern) => slotsOf(pattern) === 2,
+    'write a regular expression with exactly one capture group around the commit id, such as git: ([0-9a-f]{7,40})',
+  );
+
+/**
+ * Reads where an entry ran and on which build: its Kubernetes namespace, else its location, and a full commit id from a `commit-sha` label, else the commit id of 7 to 40 hex digits the workspace's pattern finds in its text.
  * @param entry The entry.
+ * @param text The entry's text.
+ * @param pattern The compiled `commitPattern`, if the workspace set one.
  * @returns The environment and the commit, each left out when the entry does not carry it.
  */
-function seenOf(entry: CloudEntry): Pick<LogEntry, 'environment' | 'commit'> {
+function seenOf(
+  entry: CloudEntry,
+  text: string,
+  pattern: RegExp | undefined,
+): Pick<LogEntry, 'environment' | 'commit'> {
   const resource = entry.resource?.labels ?? {};
   const environment = environmentLabels
     .map((label) => resource[label])
     .find((value) => value !== undefined && value !== '');
-  const commit = commitLabels
-    .map((label) => entry.labels?.[label])
-    .find((value) => value !== undefined && fullCommit.test(value));
+  const named = pattern?.exec(text)?.[1]?.toLowerCase();
+  const commit =
+    commitLabels
+      .map((label) => entry.labels?.[label])
+      .find((value) => value !== undefined && fullCommit.test(value)) ??
+    (named !== undefined && shortCommit.test(named) ? named : undefined);
   return {
     ...(environment === undefined ? {} : { environment }),
     ...(commit === undefined ? {} : { commit }),
@@ -100,22 +137,24 @@ function textOf(entry: CloudEntry): string {
 /**
  * Turns an entries:list entry into a log entry, with its text untrusted.
  * @param entry The entry.
+ * @param pattern The compiled `commitPattern`, if the workspace set one.
  * @returns The log entry; an unknown severity reads as info.
  */
-export function logEntryOf(entry: CloudEntry): LogEntry {
+export function logEntryOf(entry: CloudEntry, pattern?: RegExp): LogEntry {
   const labels = entry.resource?.labels ?? {};
   const named = serviceLabels.map((label) => labels[label]).find((value) => value !== undefined);
+  const text = textOf(entry);
   return {
     source: 'google-cloud-logging',
     service: named ?? entry.resource?.type ?? 'unknown',
     timestamp: new Date(Date.parse(entry.timestamp)).toISOString(),
     severity: severities.get(entry.severity ?? 'DEFAULT') ?? 'info',
-    text: untrusted(textOf(entry)),
+    text: untrusted(text),
     labels: {
       ...entry.labels,
       resource: entry.resource?.type ?? 'unknown',
       insertId: entry.insertId,
     },
-    ...seenOf(entry),
+    ...seenOf(entry, text, pattern),
   };
 }

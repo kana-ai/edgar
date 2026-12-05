@@ -303,12 +303,8 @@ export async function run(
   const feeds = { ...pollBounds, budget, feeders, kinds, workflows, release, signal };
   const held = new Map<string, boolean>();
   const fixes = { releases: sources.releases, forges: sources.forges, held };
-  const polled = {
-    ...feeds,
-    access: { grants: access.grants, bots: [] },
-    routes,
-    fixes,
-  };
+  const commits = { forges: sources.forges, known: new Map<string, boolean>() };
+  const polled = { ...feeds, access: { grants: access.grants, bots: [] }, routes, fixes, commits };
   const feeding = feedLoops(database, polled, access, logger);
   const watch = {
     ...watchOf(sources, polled, release, signal),

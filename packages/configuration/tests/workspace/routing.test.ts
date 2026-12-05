@@ -15,7 +15,7 @@ function project(name: string, mounts: readonly string[], aliases?: readonly str
     .map((mount) => `[[feeders]]\nmount = "${mount}"\nworkflow = "card.to-pr"\n`)
     .join('');
   const routing = aliases === undefined ? '' : `[routing]\naliases = ${JSON.stringify(aliases)}\n`;
-  const text = `[project]\nname = "${name}"\n[[repositories]]\nurl = "https://example.com/${name}"\n${feeders}${routing}`;
+  const text = `[project]\nname = "${name}"\n[[repositories]]\nurl = "https://example.com/acme/${name}.git"\n${feeders}${routing}`;
   const parsed = parseTomlFile(`projects/${name}/edgar.toml`, text, ProjectFile);
   if (!parsed.ok) throw new Error('the project file did not parse');
   return { file: parsed.value };
@@ -77,7 +77,7 @@ describe('routesOf', () => {
       project('api', ['cards', 'logs'], ['Backend', 'svc:server']),
       project('web', ['cards']),
     ];
-    const routes = routesOf(workspace(['api', 'web'], 'default_project = "api"'), projects);
+    const routes = routesOf(workspace(['api', 'web'], 'default_project = "api"'), projects, []);
     expect([...routes]).toEqual([
       [
         'cards',
@@ -92,8 +92,22 @@ describe('routesOf', () => {
     ]);
   });
 
+  test("names each project's first repository and the forge it is pushed through, so a commit can be looked up", () => {
+    const projects = [project('api', ['logs']), project('web', ['logs'])];
+    const routes = routesOf(workspace(['api', 'web'], ''), projects, ['github']);
+    expect(routes.get('logs')?.projects).toEqual([
+      { name: 'api', names: ['api'], repository: { forge: 'github', name: 'acme/api' } },
+      { name: 'web', names: ['web'], repository: { forge: 'github', name: 'acme/web' } },
+    ]);
+    const unpicked = routesOf(workspace(['api', 'web'], ''), projects, ['github', 'gitlab']);
+    expect(unpicked.get('logs')?.projects.map((entry) => entry.repository)).toEqual([
+      undefined,
+      undefined,
+    ]);
+  });
+
   test('routes nothing when edgar.toml has no [routing]', () => {
     const projects = [project('api', ['cards']), project('web', ['cards'])];
-    expect(routesOf(workspace(['api', 'web']), projects).size).toBe(0);
+    expect(routesOf(workspace(['api', 'web']), projects, []).size).toBe(0);
   });
 });

@@ -1,0 +1,39 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4978",
+    "x-ratelimit-reset": "1795840320",
+    "x-ratelimit-resource": "core",
+    "x-github-api-version-selected": "2022-11-28"
+  },
+  "body": {
+    "sha": "3f2a9c11c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7",
+    "node_id": "C_kwDOAAAAAAAAAAAB",
+    "url": "https://api.github.com/repos/octo/example/commits/3f2a9c11c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7",
+    "html_url": "https://github.com/octo/example/commit/3f2a9c11c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7",
+    "comments_url": "https://api.github.com/repos/octo/example/commits/3f2a9c11c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7/comments",
+    "commit": {
+      "message": "Report cache flushes",
+      "author": {
+        "name": "Example User",
+        "email": "user@example.com",
+        "date": "2026-11-20T10:00:00Z"
+      }
+    },
+    "author": null,
+    "committer": null,
+    "parents": [],
+    "stats": { "total": 1, "additions": 1, "deletions": 0 },
+    "files": [
+      {
+        "filename": "cache/flush.go",
+        "status": "modified",
+        "additions": 1,
+        "deletions": 0,
+        "changes": 1
+      }
+    ]
+  }
+}

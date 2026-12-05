@@ -1,10 +1,15 @@
-import { problem, type Problem } from '@edgar/core';
+import { problem, type Problem, type RepositoryName } from '@edgar/core';
 import { errors } from '../error';
 import type { ProjectFile, WorkspaceFile } from '../schema/files';
+import { repositoryForge } from './forges';
 
-/** How items of one feeder mount that several projects share go to one project: the projects in workspace order, each with its folded names, and the default project. */
+/** How items of one feeder mount that several projects share go to one project: the projects in workspace order, each with its folded names and, when a forge can be picked for it, its first repository and that forge's mount, and the default project. */
 export interface MountRouting {
-  readonly projects: readonly { readonly name: string; readonly names: readonly string[] }[];
+  readonly projects: readonly {
+    readonly name: string;
+    readonly names: readonly string[];
+    readonly repository?: { readonly forge: string; readonly name: RepositoryName };
+  }[];
   readonly defaultProject?: string | undefined;
 }
 
@@ -37,8 +42,8 @@ function namesOf(project: Routed): readonly string[] {
  * @param projects The workspace's projects.
  * @returns The shared mounts.
  */
-function sharedMounts(projects: readonly Routed[]): ReadonlyMap<string, readonly Routed[]> {
-  const readers = new Map<string, Routed[]>();
+function sharedMounts<P extends Routed>(projects: readonly P[]): ReadonlyMap<string, readonly P[]> {
+  const readers = new Map<string, P[]>();
   for (const project of projects) {
     for (const mount of new Set(project.file.feeders.map((entry) => entry.mount)))
       readers.set(mount, [...(readers.get(mount) ?? []), project]);
@@ -96,15 +101,45 @@ export function routingProblems(
   return [...unknown, ...duplicateNames(projects), ...unrouted];
 }
 
+/** A project as the routing of its mounts reads it, with its repositories. */
+interface RoutedProject extends Routed {
+  readonly file: Pick<ProjectFile, 'project' | 'feeders' | 'routing' | 'repositories'>;
+}
+
+/**
+ * The first repository of a project, as owner/name, with the forge mount it is pushed through, so routing can ask that forge whether it holds a commit.
+ * @param project The project.
+ * @param forges The ids of the mounts that are forges.
+ * @returns The repository and its forge, or nothing when no forge can be picked or its URL is not owner/name.
+ */
+function repositoryOf(
+  project: RoutedProject,
+  forges: readonly string[],
+): Pick<MountRouting['projects'][number], 'repository'> {
+  const [first] = project.file.repositories;
+  if (first === undefined) return {};
+  const forge = repositoryForge(project.file.project.name, first, forges);
+  const parts = new URL(first.url).pathname
+    .replace(/\.git$/, '')
+    .split('/')
+    .filter(Boolean);
+  const [owner, name, ...rest] = parts;
+  if (!forge.ok || forge.value === undefined || owner === undefined || name === undefined)
+    return {};
+  return rest.length > 0 ? {} : { repository: { forge: forge.value, name: `${owner}/${name}` } };
+}
+
 /**
  * Builds the routing of each feeder mount several projects share.
  * @param file The root edgar.toml.
  * @param projects The workspace's projects.
+ * @param forges The ids of the mounts that are forges.
  * @returns The routing by mount id; a mount one project reads is left out, and so is every mount when edgar.toml has no [routing].
  */
 export function routesOf(
   file: WorkspaceFile,
-  projects: readonly Routed[],
+  projects: readonly RoutedProject[],
+  forges: readonly string[],
 ): ReadonlyMap<string, MountRouting> {
   if (file.routing === undefined) return new Map();
   const defaultProject = file.routing.default_project;
@@ -115,6 +150,7 @@ export function routesOf(
         projects: found.map((project) => ({
           name: project.file.project.name,
           names: namesOf(project),
+          ...repositoryOf(project, forges),
         })),
         ...(defaultProject === undefined ? {} : { defaultProject }),
       },

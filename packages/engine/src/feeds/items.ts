@@ -56,7 +56,10 @@ export function skippedFacts(item: FeedItem, field: string): FailureFacts {
  * @param item The item.
  * @returns Whether to start a run.
  */
-export function wakes(feed: ClaimedFeed, item: Pick<FeedItem, 'state' | 'version'>): boolean {
+export function wakes(
+  feed: Pick<ClaimedFeed, 'created_at'>,
+  item: Pick<FeedItem, 'state' | 'version'>,
+): boolean {
   return item.state === 'open' && Date.parse(item.version) > feed.created_at.getTime();
 }
 

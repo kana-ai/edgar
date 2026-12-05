@@ -15,6 +15,7 @@ import { fileOpenRuns } from './start';
 import { sightingsOf, type Sighting } from './recurrence';
 import { claimFeed, failed, leaseSeconds } from './claim';
 import { misfitOf, wakes } from './items';
+import { holdersOf } from './commits';
 import { commitPage } from './store';
 import {
   type ClaimedFeed,
@@ -77,6 +78,25 @@ async function sightingsFor(
 }
 
 /**
+ * Finds the project whose repository holds the commit of each item of a shared mount that labels and text do not route, under the tick's timeout.
+ * @param feed The polled feed.
+ * @param page The page.
+ * @param options The routing, the forges, the timeout and the stop signal.
+ * @returns The project by item upstream id.
+ */
+function holdersFor(
+  feed: PolledFeed,
+  page: PollPage,
+  options: PollOptions,
+): Promise<ReadonlyMap<string, string>> {
+  const signal = AbortSignal.any([
+    options.signal,
+    AbortSignal.timeout(options.timeoutSeconds * 1000),
+  ]);
+  return holdersOf(feed, page, options.routes?.get(feed.extension), options.commits, signal);
+}
+
+/**
  * Reads pages from the claimed feed and commits each, until it is caught up, its cursor repeats, another poller wins, a call fails, or the page bound is reached.
  * @param database The typed database.
  * @param feed The claimed feed.
@@ -107,8 +127,9 @@ async function pages(
     if (!page.ok) return failed(database, current, page.error, summary());
     const sightings = await sightingsFor(database, current, page.value, options);
     if (!sightings.ok) return failed(database, current, sightings.error, summary());
-    const decided = sightings.value;
-    if (decided === undefined) return ok({ ...summary(), outcome: 'more' });
+    if (sightings.value === undefined) return ok({ ...summary(), outcome: 'more' });
+    const holders = await holdersFor(current, page.value, options);
+    const decided = { sightings: sightings.value, holders };
     const more = !page.value.complete && page.value.next !== current.position;
     const last = tally.pages + 1 >= options.maxPages;
     const due = !more ? current.poll_seconds : last ? 0 : leaseSeconds(options);

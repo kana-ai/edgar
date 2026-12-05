@@ -1102,6 +1102,48 @@ describe('pollFeed on a mount several projects share', () => {
     expect(notes).toEqual([{ item: 'c-4', project: one, rule: 'default', conflict: true }]);
   });
 
+  test('starts an item no label or name routes in the project whose repository holds its commit, and leaves an item with no commit to the default', async () => {
+    const shared = await sharedFeeds();
+    const [one, two] = shared.slugs;
+    const repository = (slug: string) => ({ forge: 'github', name: `acme/${slug}` as const });
+    const projects = [
+      { name: one, names: [one], repository: repository(one) },
+      { name: two, names: [two], repository: repository(two) },
+    ];
+    const routes = new Map<string, Routing>([['cards', { projects, defaultProject: one }]]);
+    const forge: Forge = {
+      head: unanswered,
+      branch: unanswered,
+      commit: unanswered,
+      pull: unanswered,
+      findPull: unanswered,
+      openDraft: unanswered,
+      checks: unanswered,
+      rerun: unanswered,
+      ready: unanswered,
+      hasCommit: async (repository, commit) =>
+        ok(repository === `acme/${two}` && commit === '3f2a9c1'),
+    };
+    const items = [
+      card('c-1', {
+        labels: ['incident', 'error', 'svc:gce_instance'],
+        title: untrusted('Cloud Logging · gce_instance: cache flush failed'),
+        body: untrusted('cache flush failed | git: 3f2a9c1'),
+        commit: '3f2a9c1',
+      }),
+      card('c-2', { labels: [], title: untrusted('Something fails') }),
+    ];
+    await due(shared.first);
+    await due(shared.second);
+    const source = feeder([ok(page(items, crypto.randomUUID()))]).feeder;
+    const commits = { forges: new Map([['github', forge]]), known: new Map<string, boolean>() };
+    const tick = { ...options(source), routes, commits };
+    await pollFeed(database(), tick);
+    await pollFeed(database(), tick);
+    expect(await keysOf(shared.first)).toEqual(['cards:c-2']);
+    expect(await keysOf(shared.second)).toEqual(['cards:c-1']);
+  });
+
   test('starts no run for an item that routes nowhere, and notes it once from the lead project', async () => {
     const shared = await sharedFeeds();
     const [one, two] = shared.slugs;

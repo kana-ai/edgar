@@ -78,6 +78,30 @@ describe('logEntryOf', () => {
     expect(logEntryOf(CloudEntry.parse({ ...base, labels })).commit).toBe(commit);
   });
 
+  test.each([
+    ['a short id', { textPayload: 'cache flush failed | git: 3f2a9c1' }, '3f2a9c1'],
+    ['an upper case id', { textPayload: 'git: 3F2A9C1' }, '3f2a9c1'],
+    ['a full id', { jsonPayload: { message: `git: ${'d'.repeat(40)}` } }, 'd'.repeat(40)],
+    ['an id shorter than 7', { textPayload: 'git: 3f2a9' }, undefined],
+    ['no id', { textPayload: 'cache flush failed' }, undefined],
+  ])('reads %s from the text with the commit pattern', (_name, payload, commit) => {
+    const entry = CloudEntry.parse({ ...base, ...payload });
+    expect(logEntryOf(entry, /git: ([0-9A-Fa-f]+)/u).commit).toBe(commit);
+  });
+
+  test('takes the commit label over the text, and reads no text without a pattern', () => {
+    const label = '3f2a9c1e5b7d4086a1c2e3f4b5a69788796a5b4c';
+    const entry = CloudEntry.parse({
+      ...base,
+      textPayload: 'git: 3f2a9c1',
+      labels: { 'commit-sha': label },
+    });
+    expect(logEntryOf(entry, /git: ([0-9a-f]+)/u).commit).toBe(label);
+    expect(logEntryOf(CloudEntry.parse({ ...base, textPayload: 'git: 3f2a9c1' })).commit).toBe(
+      undefined,
+    );
+  });
+
   test('keeps the time to the millisecond and the insert id as a label', () => {
     const entry = logEntryOf(CloudEntry.parse(base));
     expect(entry.timestamp).toBe('2026-11-28T05:00:01.123Z');

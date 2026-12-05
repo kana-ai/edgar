@@ -244,7 +244,7 @@ export async function launch(
     await sessions.value?.stop();
     return err([workflows.error]);
   }
-  const { trackers } = prepared.value.sources;
+  const { trackers, forges } = prepared.value.sources;
   await warnUnserved(database, workspace.projects, workflows.value, context.logger, trackers);
   const started = await run(
     {
@@ -258,7 +258,7 @@ export async function launch(
       agents: sessions.value?.agents,
       workflows: workflows.value,
       cap: triageCap(workspace.file.limits.triage_concurrency),
-      routes: routesOf(workspace.file, workspace.projects),
+      routes: routesOf(workspace.file, workspace.projects, [...forges.keys()]),
       chatAnswerUsd: workspace.file.limits.chat_answer_usd,
       environments: prepared.value.environments,
       stacks: prepared.value.stacks,

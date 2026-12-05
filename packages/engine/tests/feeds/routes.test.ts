@@ -23,6 +23,35 @@ function item(labels: readonly string[], text: string = 'A card') {
 }
 
 describe('routeOf', () => {
+  test('routes by the one project whose repository holds the commit when no label or name decides, before the default', () => {
+    const shaped = item(['incident', 'error', 'svc:gce_instance'], 'cache flush failed');
+    expect(routeOf(shaped, routing, 'deploy')).toEqual({ project: 'deploy', rule: 'commit' });
+    expect(routeOf(item(['default:web'], 'Something fails'), routing, 'deploy')).toEqual({
+      project: 'deploy',
+      rule: 'commit',
+    });
+    expect(routeOf(shaped, routing)).toEqual({ project: 'api', rule: 'default' });
+  });
+
+  test('lets a label or a name in the text win over the commit', () => {
+    expect(routeOf(item(['web'], 'Something fails'), routing, 'deploy')).toEqual({
+      project: 'web',
+      rule: 'label',
+    });
+    expect(routeOf(item([], 'web fails'), routing, 'deploy')).toEqual({
+      project: 'web',
+      rule: 'text',
+    });
+  });
+
+  test('routes labels that name two projects by the commit, still noting the conflict', () => {
+    expect(routeOf(item(['web', 'api']), routing, 'deploy')).toEqual({
+      project: 'deploy',
+      rule: 'commit',
+      conflict: true,
+    });
+  });
+
   test.each([
     ['a label equal to a project name', ['web'], 'web'],
     ['a label with the svc: prefix, case aside', ['SVC:Deploy'], 'deploy'],

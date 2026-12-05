@@ -180,6 +180,22 @@ describe('incidentFeeder', () => {
     expect(item?.seenCommit).toBeUndefined();
   });
 
+  test.each([
+    ['a full', 'c'.repeat(40), 'c'.repeat(40)],
+    ['a short', '3f2a9c1', undefined],
+  ])(
+    'carries %s build commit for routing, and as a sighting only when full',
+    async (_name, commit, seen) => {
+      const { feeder } = feederOf([
+        page([{ ...line('boom', '2026-11-28T05:00:00.000Z'), commit }]),
+      ]);
+      const read = await feeder.poll(null, signal);
+      if (!read.ok) throw new Error(read.error.code);
+      expect(read.value.items[0]?.commit).toBe(commit);
+      expect(read.value.items[0]?.seenCommit).toBe(seen);
+    },
+  );
+
   test('names the kind of an open incident as its fingerprint, when it was first and last seen and how many times, the same kind again after the quiet window', async () => {
     const { feeder } = feederOf([page(storm(3)), page(storm(1, '2026-11-28T06:30:00.000Z'))]);
     const first = await feeder.poll(null, signal);
