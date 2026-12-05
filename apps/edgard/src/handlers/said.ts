@@ -59,10 +59,11 @@ const Proof = z.union([
 /** Each check's name and verdict, as verify stores them. */
 const Ran = z.array(z.object({ name: z.string(), verdict: z.string() }));
 
-/** The checks' state: their outcome, the refusal with each check's verdict once they were kept, or, after `checked` sent it back, the refusals so far. */
+/** The checks' state: their outcome with the checks the project lists, the refusal with each check's verdict once they were kept, or, after `checked` sent it back, the refusals so far. */
 const Checks = z.union([
   z.object({
     verify: z.object({ verdict: z.enum(['passed', 'no_checks']), checks: Ran }),
+    project: z.object({ checks: z.array(z.unknown()) }).optional(),
   }),
   z.object({ refusal: Failure, verify: z.object({ checks: Ran }).optional() }),
   z.object({ failures: z.array(Failure).min(1) }),
@@ -229,11 +230,25 @@ function checksSaid(output: unknown): Summary | undefined {
   if ('failures' in state)
     return said(['The checks refused the change.', state.failures.at(-1)?.message ?? '']);
   const { verdict, checks } = state.verify;
-  if (verdict === 'no_checks') return said(['This project lists no checks.']);
+  if (verdict === 'no_checks')
+    return said([
+      nothingDue(state.project)
+        ? "None of the project's checks covers the paths this change touches."
+        : 'This project lists no checks.',
+    ]);
   return said(
     [`Ran ${checks.length} ${checks.length === 1 ? 'check' : 'checks'}.`],
     itemsOf(checks),
   );
+}
+
+/**
+ * Tells whether the project lists checks, so a verdict of none means none was due for the paths changed, as the card and the pull request's body say, not that the project sets none.
+ * @param project The project the checks state carries, absent in a state stored before it did.
+ * @returns True when the project lists any check.
+ */
+function nothingDue(project: { readonly checks: readonly unknown[] } | undefined): boolean {
+  return project !== undefined && project.checks.length > 0;
 }
 
 /**
@@ -308,7 +323,7 @@ function baseNote(step: Step): Note | undefined {
 }
 
 /**
- * Tags checks that failed, that the project does not set, or that never ran after the base proof refused.
+ * Tags checks that failed, that the project does not set, that none was due for the paths changed, or that never ran after the base proof refused.
  * @param step The verify step.
  * @returns The tag, or undefined when the checks passed.
  */
@@ -319,9 +334,10 @@ function verifyNote(step: Step): Note | undefined {
     return parsed.data.refusal.code === 'error_verify_failed' || parsed.data.verify !== undefined
       ? { text: 'Checks failed', tone: 'bad' }
       : { text: 'Skipped', tone: 'muted' };
-  return parsed.data.verify.verdict === 'no_checks'
-    ? { text: 'No checks set', tone: 'bad' }
-    : undefined;
+  if (parsed.data.verify.verdict !== 'no_checks') return undefined;
+  return nothingDue(parsed.data.project)
+    ? { text: 'No check due', tone: 'muted' }
+    : { text: 'No checks set', tone: 'bad' };
 }
 
 /**

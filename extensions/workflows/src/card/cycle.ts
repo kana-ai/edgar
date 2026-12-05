@@ -8,6 +8,7 @@ import {
   type CallKey,
   type CheckRun,
   type Forge,
+  type PullRequest,
   type RepositoryName,
   type Result,
 } from '@edgar/core';
@@ -29,6 +30,7 @@ import {
   ciStoppedText,
   closedText,
   heldText,
+  overrodeText,
   openedText,
   pullLink,
   pullsReady,
@@ -490,19 +492,19 @@ function decisionOf(state: DraftedState): Marked {
 }
 
 /**
- * Writes CI's outcome into the body, then marks the pull request as Edgar decides: ready once CI decided so, unless the verifier held the change, also after it judged the change again with CI's result; a draft for a held change or one CI stopped, as a later push can find it ready. A pull request merged or closed meanwhile is left to the merge wait, which hears it. A draft or ready a person set since Edgar's last decision is never undone: the body says what Edgar would have done instead. A forge that cannot turn one back into a draft leaves it as it is; a cycle that never decided ends the run.
+ * Writes CI's outcome into the body, then marks the pull request as Edgar decides: ready once CI decided so, unless the verifier held the change, also after it judged the change again with CI's result; a draft for a held change or one CI stopped, as a later push can find it ready. A pull request merged or closed meanwhile goes straight back to the merge wait, which hears it. A branch head that moved past the head CI and the verifier decided on, as a push nobody handed over yet makes, is held as unjudged, so the pull request stays a draft until the merge wait decides on that head. A draft or ready a person set holds only on the head Edgar last decided on; on every new head Edgar decides afresh, and keeps the choice it overrode for the card. A forge that cannot turn one back into a draft leaves it as it is; a cycle that never decided ends the run.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The drafted state after the CI cycles.
  * @param signal Stops the calls.
- * @returns The state with what Edgar left the pull request as, or the failure.
+ * @returns The state with what Edgar left the pull request as, the merge wait's watch, or the failure.
  */
 export async function readied(
   ports: CardPorts,
   context: StepContext,
   state: DraftedState,
   signal: AbortSignal,
-): Promise<Result<DraftedState, CallFailure>> {
+): Promise<Result<DraftedState | z.infer<typeof PullWatch>, CallFailure>> {
   const team = teamOnly(state);
   if (!team.ok) return team;
   const { ready, stopped } = state.ci;
@@ -512,24 +514,51 @@ export async function readied(
     return err(stop(problem(errors, 'error_ci_stopped', { reason: 'undecided', checks: 'none' })));
   const forge = forgeOf(ports, state.project.mount);
   if (!forge.ok) return forge;
-  const { repository } = state.project;
-  const pull = await forge.value.pull(repository, state.pull.number, signal);
+  const pull = await forge.value.pull(state.project.repository, state.pull.number, signal);
   if (!pull.ok) return pull;
-  if (pull.value.state !== 'open') return ok(state);
-  const decided = decisionOf(state);
-  const now: Marked = pull.value.draft ? 'draft' : 'ready';
-  const left = now !== (state.marked ?? 'draft') && now !== decided ? decided : undefined;
-  const edited = await described(ports, context, forge.value, state, outcome, signal, left);
+  if (pull.value.state !== 'open') return ok(watchOf(state));
+  const { overrode: _overrode, ...fresh } = state;
+  const judged = pull.value.headSha === state.head ? fresh : heldUnjudged(fresh);
+  const marks = marksOf(judged, pull.value);
+  const edited = await described(ports, context, forge.value, judged, outcome, signal, marks.left);
   if (!edited.ok) return edited;
-  if (left !== undefined) return ok(state);
-  const marked = await markedAs(
-    forge.value,
-    repository,
-    state.pull.number,
-    { decided, now },
-    signal,
-  );
-  return marked.ok ? ok({ ...state, marked: marked.value }) : marked;
+  if (marks.left !== undefined) return ok(judged);
+  const repository = state.project.repository;
+  const marked = await markedAs(forge.value, repository, state.pull.number, marks, signal);
+  if (!marked.ok) return marked;
+  const overrode = marks.changed && marked.value !== marks.now ? { overrode: marks.now } : {};
+  return ok({ ...judged, marked: marked.value, markedAt: pull.value.headSha, ...overrode });
+}
+
+/**
+ * Holds a change whose branch moved past the head Edgar decided on: the verdict joined with an unjudged one, and no check of Edgar's run on that head.
+ * @param state The drafted state.
+ * @returns The held state.
+ */
+function heldUnjudged(state: DraftedState): DraftedState {
+  return { ...state, vetting: joined(state.vetting, unjudged), verify: noneRan, unchecked: true };
+}
+
+/** What Edgar decides for the pull request, what it is now, whether a person changed it since Edgar's last decision, and what Edgar leaves in place of a person's choice on the head it last decided on. */
+interface Marks {
+  readonly decided: Marked;
+  readonly now: Marked;
+  readonly changed: boolean;
+  readonly left: Marked | undefined;
+}
+
+/**
+ * Reads the pull request's marks against Edgar's decision: a person's change holds only while the branch's head is still the head Edgar last decided on.
+ * @param state The drafted state, with Edgar's last decision and its head.
+ * @param pull The pull request as the forge has it.
+ * @returns The marks.
+ */
+function marksOf(state: DraftedState, pull: PullRequest): Marks {
+  const decided = decisionOf(state);
+  const now: Marked = pull.draft ? 'draft' : 'ready';
+  const changed = state.marked !== undefined && now !== state.marked;
+  const held = changed && pull.headSha === state.markedAt && now !== decided;
+  return { decided, now, changed, left: held ? decided : undefined };
 }
 
 /**
@@ -585,7 +614,7 @@ function touchedNotices(state: DraftedState): readonly string[] {
 }
 
 /**
- * After the ready step: a pull request CI stopped tells the card why and ends the run, unless no check ran on it, neither Edgar's nor a CI's; a ready one, and a draft no check ran on or the verifier held, which first tells the card in one line why it stays a draft, once for the change and once for each push a revision handed over, move the card to review, queue the Slack notice and give the merge wait its watch, so a person reviews and merges it and comments still revise it.
+ * After the ready step: a pull request CI stopped tells the card why and ends the run, unless no check ran on it, neither Edgar's nor a CI's; a ready one, and a draft no check ran on or the verifier held, which first tells the card in one line why it stays a draft, once for the change and once for each push a revision handed over, and tell it in one line when the decision on a new head changed a draft or ready a person had set, move the card to review, queue the Slack notice and give the merge wait its watch, so a person reviews and merges it and comments still revise it.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or notice joins.
  * @param state The drafted state after the ready step.
@@ -617,6 +646,14 @@ export async function watched(
       event,
       heldText(link, vetting.riskReason, vetting.question, heldHow(state)),
     );
+  if (state.overrode !== undefined)
+    await comment(
+      ports,
+      context,
+      state,
+      `overrode-${state.handed ?? 0}`,
+      overrodeText(link, state.overrode),
+    );
   const { repository } = state.project;
   const pull = {
     repository,
@@ -641,7 +678,7 @@ function heldHow(state: DraftedState): 'opened' | 'kept' | 'ready' {
 }
 
 /**
- * Tells the card the forge's word: merged, which moves the card to testing and waits for the fix to run when the project names its releases and the forge named the merge commit, or else moves it to done, since nothing would ever move it on, and goes to the last step; or closed without a merge, which hands the problem to the last step. A pull request that conflicts with its base goes to the catch-up instead, counted in the state, and a push handed over for its pull request goes to a checkout of the branch's head, CI and a fresh decision on it; one for another pull request goes back to the wait.
+ * Tells the card the forge's word: merged, which moves the card to testing and waits for the fix to run when the project names its releases and the forge named the merge commit, or else moves it to done, since nothing would ever move it on, and goes to the last step; or closed without a merge, which hands the problem to the last step. A pull request that conflicts with its base goes to the catch-up instead, counted in the state, and a push handed over for its pull request goes to a checkout of the branch's head, CI and a fresh decision on it, unless Edgar already decided on that head and the push's verdict adds no hold; one for another pull request goes back to the wait.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param closed What the merge wait received.
@@ -655,7 +692,8 @@ export async function merged(
   Result<
     | z.infer<typeof DeployWatch>
     | Jump<'ended', z.infer<typeof PullClosed> | z.infer<typeof Halt>>
-    | Jump<'catch-up-merge' | 'pushed-slot' | 'watch', DraftedState>,
+    | Jump<'catch-up-merge' | 'pushed-slot', DraftedState>
+    | Jump<'merge', z.infer<typeof PullWatch>>,
     CallFailure
   >
 > {
@@ -663,10 +701,9 @@ export async function merged(
   if (!state.ok) return state;
   if (closed.state === 'pushed')
     return ok(
-      closed.number === state.value.pull.number &&
-        closed.repository === state.value.project.repository
+      takes(state.value, closed)
         ? new Jump('pushed-slot', handedOver(ports, state.value, closed))
-        : new Jump('watch', state.value),
+        : new Jump('merge', watchOf(state.value)),
     );
   if (closed.state === 'conflicting') {
     const { catchUp } = state.value;
@@ -771,6 +808,7 @@ function joined(
     .filter((entry, index) => all.findIndex((other) => other.what === entry.what) === index)
     .slice(0, 50);
   const { question, recommendation } = holding ?? {};
+  const leftOpen = pushed.leftOpen ?? kept.leftOpen;
   return {
     untested,
     risk: higher.risk,
@@ -779,11 +817,25 @@ function joined(
     ...(kept.changed === undefined ? {} : { changed: kept.changed }),
     ...(question === undefined ? {} : { question }),
     ...(recommendation === undefined ? {} : { recommendation }),
+    ...(leftOpen === undefined ? {} : { leftOpen }),
   };
 }
 
 /**
- * Takes a push a revision or a review handed over: the run goes on at the pushed head, with CI waited for afresh, the verdicts joined, what Edgar's own checks ran on the pushed tree, or that none did, so every later word about what ran describes that head, the CI repairs and catch-ups counted afresh, so the push gets its own, what Edgar last left the pull request as, which a state from before it kept that is read from its decision, and no judgment with CI yet on that head.
+ * Tells whether a handed-over push needs a fresh decision: it is for this run's pull request, and either on a head Edgar has not decided on yet or carrying a hold, so a push already checked out and decided, as a later push reslotted to, runs no second cycle.
+ * @param state The drafted state the merge wait kept.
+ * @param pushed What was handed over.
+ * @returns True when the run checks out the push and decides on it.
+ */
+function takes(state: DraftedState, pushed: z.infer<typeof PullPushed>): boolean {
+  if (pushed.number !== state.pull.number || pushed.repository !== state.project.repository)
+    return false;
+  const decided = pushed.head === state.head && state.markedAt === state.head;
+  return !decided || pushed.vetting.verdict === 'hold';
+}
+
+/**
+ * Takes a push a revision or a review handed over: the run goes on at the pushed head, with CI waited for afresh, the verdicts joined, what Edgar's own checks ran on the pushed tree, or that none did, so every later word about what ran describes that head, the CI repairs and catch-ups counted afresh, so the push gets its own, what Edgar last left the pull request as, which a state from before it kept that is read from its decision, so a person's change since is seen, and no judgment with CI yet on that head.
  * @param ports The ports, for the time.
  * @param state The drafted state the merge wait kept.
  * @param pushed What the revision handed over.
@@ -794,7 +846,7 @@ function handedOver(
   state: DraftedState,
   pushed: z.infer<typeof PullPushed>,
 ): DraftedState {
-  const { revetted: _revetted, unchecked: _unchecked, ...kept } = state;
+  const { revetted: _revetted, unchecked: _unchecked, overrode: _overrode, ...kept } = state;
   return {
     ...kept,
     head: pushed.head,
@@ -813,7 +865,7 @@ function handedOver(
 const noneRan: DraftedState['verify'] = { verdict: 'no_checks', checks: [] };
 
 /**
- * Makes the run's checkout at its branch's head as the forge has it now, which holds the push handed over and any later one, so CI, the verifier and a CI repair all work on that head; a later push nobody judged holds the change for a person, with no check of Edgar's run on it. The commit the change is read against stays. A pull request merged or closed meanwhile goes back to the merge wait, which hears it; a branch that is gone ends the run.
+ * Makes the run's checkout at its branch's head as the forge has it now, which holds the push handed over and any later one, so CI, the verifier and a CI repair all work on that head; a later push nobody judged holds the change for a person. A head that came with no check of Edgar's run on it gets the project's checks here. The commit the change is read against stays. A pull request merged or closed meanwhile goes back to the merge wait, which hears it; a branch that is gone ends the run.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The state after the hand-over.
@@ -841,7 +893,27 @@ export async function reslotted(
   const path = await ports.slot(context, repository, head.value, signal);
   if (!path.ok) return path;
   const at = { ...state, head: head.value, slot: { path: path.value, base: state.slot.base } };
-  if (head.value === state.head) return ok(at);
-  const vetting = joined(state.vetting, unjudged);
-  return ok({ ...at, vetting, verify: noneRan, unchecked: true });
+  const moved = head.value === state.head ? at : heldUnjudged(at);
+  return moved.unchecked === true ? checkedHead(ports, context, moved, signal) : ok(moved);
+}
+
+/**
+ * Runs the project's checks on a handed-over head that came with none of Edgar's run on it, as a review's push or a later push nobody judged, so every word about what ran is true of that head and, with no CI, the verifier's second look can read them; a refusal keeps the head unchecked and held.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The state at the unchecked head.
+ * @param signal Stops the checks.
+ * @returns The state with what the checks ran, or the failure.
+ */
+async function checkedHead(
+  ports: CardPorts,
+  context: StepContext,
+  state: DraftedState,
+  signal: AbortSignal,
+): Promise<Result<DraftedState, CallFailure>> {
+  const ran = await verified(ports, context, state, signal);
+  if (!ran.ok) return ran;
+  if ('refusal' in ran.value) return ok(state);
+  const { unchecked: _unchecked, ...checked } = state;
+  return ok({ ...checked, verify: ran.value.verify });
 }

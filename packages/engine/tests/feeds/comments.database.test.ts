@@ -13,7 +13,9 @@ import {
 import { jsonb, transaction, type JsonValue } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
+import { takeHeld } from '../../src/feeds/comments';
 import { pollFeed } from '../../src/feeds/poll';
+import { heldSignal } from '../../src/store/signals';
 import type { PollOptions } from '../../src/feeds/types';
 import type { Routing } from '../../src/feeds/routes';
 import { syncFeeds } from '../../src/feeds/sync';
@@ -186,6 +188,53 @@ async function readyRun(
     .where('id', '=', run)
     .execute();
   return run;
+}
+
+/**
+ * The comments kept on a run while it was busy, by comment id.
+ * @param run The run.
+ * @returns The comment ids.
+ */
+async function heldOn(run: RunId): Promise<string[]> {
+  const rows = await database()
+    .selectFrom('signals')
+    .select('dedupe_key')
+    .where('run_id', '=', run)
+    .where('name', '=', heldSignal)
+    .orderBy('dedupe_key')
+    .execute();
+  return rows.map((row) => row.dedupe_key);
+}
+
+/**
+ * Puts a run at rest in its merge wait.
+ * @param run The run.
+ * @returns Once it waits.
+ */
+async function resting(run: RunId): Promise<void> {
+  await database()
+    .updateTable('runs')
+    .set({
+      status: 'waiting',
+      waiting_on: 'signal',
+      wait_signal: 'pull.closed',
+      wake_at: sql<Date>`now() + interval '1 day'`,
+    })
+    .where('id', '=', run)
+    .execute();
+}
+
+/**
+ * Starts the revision a run owes for the comments kept for it, as the merge wait's watch does.
+ * @param run The run.
+ * @returns True when a revision started.
+ */
+async function taking(run: RunId): Promise<boolean> {
+  const taken = await transaction(database(), async (open) =>
+    ok(await takeHeld(open, run, options([]))),
+  );
+  if (!taken.ok) throw new Error('the kept comments could not be read');
+  return taken.value;
 }
 
 /**
@@ -417,15 +466,46 @@ describe('comments', () => {
     expect((await startedFor(project)).runs.map((run) => run.trigger_key)).toEqual(['revise:c3']);
   });
 
-  test('revises a run deciding afresh after a push for a comment on its card, so the comment is never dropped', async () => {
+  test('keeps a comment for a run busy in CI, a CI repair or a catch-up, and starts no revision beside it', async () => {
     const project = await oneFeed();
-    await readyRun(project, 'running');
-    const onCard = comment('c5', {
-      on: upstreamId.parse('CARD-1'),
-      onUrl: 'https://tracker.example.com/CARD-1',
-    });
-    expect(await poll(project, [onCard])).toBe(1);
-    expect((await startedFor(project)).runs.map((run) => run.trigger_key)).toEqual(['revise:c5']);
+    const parent = await readyRun(project, 'running');
+    expect(await poll(project, [comment('c5')])).toBe(0);
+    expect((await startedFor(project)).runs).toEqual([]);
+    expect(await heldOn(parent)).toEqual(['c5']);
+  });
+
+  test('starts the revision from every comment kept while the run was busy once it rests in its merge wait, and only once', async () => {
+    const project = await oneFeed();
+    const parent = await readyRun(project, 'running');
+    await poll(project, [
+      comment('c5'),
+      comment('c6', { body: untrusted('Also drop the log line.') }),
+    ]);
+    expect(await taking(parent)).toBe(false);
+    await resting(parent);
+    expect(await taking(parent)).toBe(true);
+    const { runs } = await startedFor(project);
+    expect(runs.map((run) => run.trigger_key)).toEqual(['revise:c6']);
+    expect(JSON.stringify(runs[0]?.input)).toContain('Also drop the log line.');
+    expect(JSON.stringify(runs[0]?.input)).toContain('Please rename the flag.');
+    expect(await taking(parent)).toBe(false);
+  });
+
+  test('keeps a comment that comes while a revision of the run is under way, so two revisions never push to one branch at once', async () => {
+    const project = await oneFeed();
+    const parent = await readyRun(project);
+    expect(await poll(project, [comment('c7')])).toBe(1);
+    expect(await poll(project, [comment('c8')])).toBe(0);
+    expect(await heldOn(parent)).toEqual(['c8']);
+    expect(await taking(parent)).toBe(false);
+    await database()
+      .updateTable('runs')
+      .set({ status: 'succeeded', finished_at: new Date() })
+      .where('trigger_key', '=', 'revise:c7')
+      .execute();
+    expect(await taking(parent)).toBe(true);
+    const keys = (await startedFor(project)).runs.map((run) => run.trigger_key);
+    expect(keys).toEqual(['revise:c7', 'revise:c8']);
   });
 
   test("revises the card's next run for a comment on its card once its first run ended", async () => {

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import {
   err,
   microUsd,
+  projectId,
   ok,
   untrusted,
   upstreamId,
@@ -11,7 +12,7 @@ import {
   type PullRequest,
   type RunId,
 } from '@edgar/core';
-import { transaction } from '@edgar/database';
+import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import type { WatchFailure } from '../../src/feeds/faults';
@@ -269,6 +270,37 @@ describe('watchPulls', () => {
       payloads: [{ number: 4, state: 'conflicting', head: 'a'.repeat(40) }],
     });
     expect(await stateOf(computing)).toEqual({ status: 'waiting', payloads: [] });
+  });
+
+  test('leaves a run waiting on a conflict while a revision of it is under way, and wakes it once the revision ended', async () => {
+    await forgetPullWaits();
+    const parent = await waitingOn({ mount: 'github', repository: 'octo/example', number: 4 });
+    const { project_id: project } = await database()
+      .selectFrom('runs')
+      .select('project_id')
+      .where('id', '=', parent)
+      .executeTakeFirstOrThrow();
+    const revision = await seedRun(database(), projectId.parse(project), 'revise:c9');
+    await database()
+      .updateTable('runs')
+      .set({ input: jsonb({ runId: parent }) })
+      .where('id', '=', revision)
+      .execute();
+    const forges = new Map([['github', forgeOf(new Map<number, Said>([[4, 'conflicting']]))]]);
+    const options = { forges, release, signal: new AbortController().signal, limit: 50 };
+    await watchPulls(database(), options);
+    expect(await stateOf(parent)).toEqual({ status: 'waiting', payloads: [] });
+    await placeRun(database(), revision, 'running');
+    await database()
+      .updateTable('runs')
+      .set({ status: 'succeeded', finished_at: new Date() })
+      .where('id', '=', revision)
+      .execute();
+    await watchPulls(database(), options);
+    expect(await stateOf(parent)).toMatchObject({
+      status: 'pending',
+      payloads: [{ number: 4, state: 'conflicting' }],
+    });
   });
 
   test('counts a failed read, an unknown mount and a malformed input as failed, with the run, the stage and the code, and signals nothing', async () => {

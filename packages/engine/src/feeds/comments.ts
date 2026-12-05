@@ -1,13 +1,26 @@
-import { commentCharacters, type FeedComment, type MemberId } from '@edgar/core';
+import {
+  commentCharacters,
+  projectId,
+  runId,
+  untrusted,
+  upstreamId,
+  type FeedComment,
+  type MemberId,
+  type RunId,
+} from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { owe } from '../delivery/owe';
 import { requesterOf } from '../delivery/people';
 import type { Workflow, WorkflowTrigger } from '../steps/define';
 import { createRun } from '../store/runs';
+import { heldSignal, sendSignal } from '../store/signals';
+import { z } from 'zod';
+import { sql } from 'kysely';
+import { feedSettings } from './sync';
 import type { CommentFeed, CommentOptions } from './intake';
 import { answerQuestion, askingRun } from './questions';
 import { endedRun, type Reopening } from './reopen';
-import { revisableRun, type Revision } from './revisions';
+import { revisableById, revisableRun, type Revisable, type Revision } from './revisions';
 import { leadOf, ownerOf, type ProjectFeed } from './routes';
 import { keep, link, type Kept } from './rows';
 import { answerRun, reopenRun, reviseRun } from './runs';
@@ -77,7 +90,7 @@ function workflowFor(options: CommentOptions, trigger: WorkflowTrigger): Workflo
 }
 
 /**
- * Stores a page's comments once per comment id under the polled feed, then acts on each in every project that reads the mount, with that project's feed, as long as it was written after that feed was created, each run keyed on a comment id: a team member's comment on a run waiting on a person answers its question; the page's team comments other than talk between people (a reply in a thread a person started without asking Edgar, or a comment that opens by addressing another person, neither mentioning Edgar) on a run ready to merge or parked after its draft start one revise run keyed on the newest of them, listing them all; the page's team comments on a card Edgar filed for a run that ended without a merged change, while no run of that card moves, start one retry of that run keyed on the newest of them, carrying them all; otherwise a comment that mentions Edgar starts an answer run, unless its card's item carries it into a run the page started, which reads it there; a team member's request to take a card adopts it. Each run a comment starts records as its requester the member its newest comment's author is, by the grants that put them on the team, so what it says back reaches that person. On a mount several projects share, a comment acts in one project only. Edgar's own comments and old ones never act, and an outside author never revises or adopts.
+ * Stores a page's comments once per comment id under the polled feed, then acts on each in every project that reads the mount, with that project's feed, as long as it was written after that feed was created, each run keyed on a comment id: a team member's comment on a run waiting on a person answers its question; the page's team comments other than talk between people (a reply in a thread a person started without asking Edgar, or a comment that opens by addressing another person, neither mentioning Edgar) on a run ready to merge or parked after its draft, with no revision of it under way, start one revise run keyed on the newest of them, listing them all, and on a busy run are kept for it until it rests in its merge wait, so only one run writes to the branch at a time; the page's team comments on a card Edgar filed for a run that ended without a merged change, while no run of that card moves, start one retry of that run keyed on the newest of them, carrying them all; otherwise a comment that mentions Edgar starts an answer run, unless its card's item carries it into a run the page started, which reads it there; a team member's request to take a card adopts it. Each run a comment starts records as its requester the member its newest comment's author is, by the grants that put them on the team, so what it says back reaches that person. On a mount several projects share, a comment acts in one project only. Edgar's own comments and old ones never act, and an outside author never revises or adopts.
  * @param open The page's transaction.
  * @param feed The comments' feed.
  * @param raws The comments as the feeder read them, oldest first.
@@ -105,15 +118,8 @@ export async function storeComments(
       kept === undefined ? 'skipped' : await actEach(open, speakers, kept, page, options),
     );
   }
-  const workflow = workflowFor(options, 'revise');
-  for (const revision of revisions.values()) {
-    const run = workflow === undefined ? undefined : reviseRun(workflow, revision, options);
-    if (run === undefined) continue;
-    const requestedBy = await askerOf(open, revision.feed, newest(revision.comments), options);
-    const created = await createRun(open, { ...run, requestedBy });
-    await link(open, revision.items, created.runId);
-    if (created.created) outcomes[revision.slot] = 'started';
-  }
+  for (const revision of revisions.values())
+    if (await startRevision(open, revision, options)) outcomes[revision.slot] = 'started';
   for (const reopening of reopenings.values()) {
     const run = reopenRun(reopening, options);
     if (run === undefined) continue;
@@ -123,6 +129,181 @@ export async function storeComments(
     if (created.created) outcomes[reopening.slot] = 'started';
   }
   return outcomes;
+}
+
+/**
+ * Starts the revise run of one run for its comments, keyed on the newest, recording who asked, and links their feed items to it.
+ * @param open The transaction.
+ * @param revision The run revised, the feed and the comments.
+ * @param options The workflows, trust rules, release, budget and deadline.
+ * @returns True when a new run started.
+ */
+async function startRevision(
+  open: DatabaseTransaction,
+  revision: Revision,
+  options: CommentOptions,
+): Promise<boolean> {
+  const workflow = workflowFor(options, 'revise');
+  const run = workflow === undefined ? undefined : reviseRun(workflow, revision, options);
+  if (run === undefined) return false;
+  const requestedBy = await askerOf(open, revision.feed, newest(revision.comments), options);
+  const created = await createRun(open, { ...run, requestedBy });
+  await link(open, revision.items, created.runId);
+  return created.created;
+}
+
+/** A feed row as the comment intake reads it, for a run's comments or a kept comment. */
+export const StoredFeed = z.object({
+  feed_id: z.string(),
+  project_id: projectId,
+  extension: z.string(),
+  name: z.string(),
+  slug: z.string(),
+  created_at: z.date(),
+  settings: feedSettings,
+});
+
+/** A comment kept for a busy run: its feed item and mount, and what its revision reads besides the stored text. */
+const HeldComment = z.object({
+  item: z.string(),
+  mount: z.string().nullable(),
+  commentId: z.string(),
+  on: z.string(),
+  onUrl: z.string(),
+  author: z.object({ id: z.string(), email: z.string().nullable() }),
+  url: z.string(),
+  createdAt: z.string(),
+  source: z.enum(['card', 'pull']),
+});
+
+/**
+ * Keeps a team member's comment for a run that is busy, as while it runs CI, a CI repair, a catch-up or a revision: one signal on that run per comment, which no step waits on, so the comment is never lost and its revision starts once the run rests.
+ * @param open The page's transaction.
+ * @param feed The comment's feed.
+ * @param parent The busy run.
+ * @param kept The stored comment.
+ * @param release The release that keeps it.
+ * @returns stored.
+ */
+async function held(
+  open: DatabaseTransaction,
+  feed: CommentFeed,
+  parent: Revisable,
+  kept: Kept,
+  release: string,
+): Promise<'stored'> {
+  const { comment } = kept;
+  const sent = await sendSignal(open, {
+    runId: runId.parse(parent.id),
+    name: heldSignal,
+    dedupeKey: comment.commentId,
+    payload: {
+      item: kept.item,
+      mount: feed.mount ?? null,
+      commentId: comment.commentId,
+      on: comment.on,
+      onUrl: comment.onUrl,
+      author: { id: comment.author.id, email: comment.author.email ?? null },
+      url: comment.url,
+      createdAt: comment.createdAt,
+      source: comment.source,
+    },
+    sender: { kind: 'engine', id: 'comments' },
+    release,
+  });
+  if (!sent.ok)
+    throw new Error('a comment could not be kept for its busy run', { cause: sent.error });
+  return 'stored';
+}
+
+/**
+ * Starts the revision of a run that rests in its merge wait from the comments kept while it was busy, once, with no revision of it under way; each comment's feed item links to the revision, so it is taken once.
+ * @param open The transaction.
+ * @param parent The run, waiting for its pull request's merge.
+ * @param options The workflows, trust rules, release, budget, deadline and each mount's extension kind.
+ * @returns True when a revision started.
+ */
+export async function takeHeld(
+  open: DatabaseTransaction,
+  parent: RunId,
+  options: CommentOptions,
+): Promise<boolean> {
+  const rows = await open
+    .selectFrom('signals')
+    .innerJoin('feed_items', (join) =>
+      join.on(sql`feed_items.id::text`, '=', sql`signals.payload->>'item'`),
+    )
+    .select(['signals.payload', 'feed_items.body', 'feed_items.feed_id'])
+    .where('signals.run_id', '=', parent)
+    .where('signals.name', '=', heldSignal)
+    .where('feed_items.run_id', 'is', null)
+    .orderBy('signals.created_at')
+    .execute();
+  const comments = rows.flatMap((row) => {
+    const parsed = HeldComment.safeParse(row.payload);
+    return parsed.success ? [{ ...parsed.data, body: row.body, feed: row.feed_id }] : [];
+  });
+  const last = comments.at(-1);
+  if (last === undefined) return false;
+  const revisable = await revisableById(open, parent);
+  if (revisable === undefined || !revisable.resting) return false;
+  const feed = await heldFeed(open, last.feed, last.mount, options);
+  if (feed === undefined) return false;
+  const revision: Revision = {
+    parent: revisable,
+    feed,
+    comments: comments.map(heldComment),
+    items: comments.map((entry) => entry.item),
+    slot: 0,
+  };
+  return startRevision(open, revision, options);
+}
+
+/**
+ * Makes a kept comment the comment the intake read again.
+ * @param entry The kept comment, with its stored text.
+ * @returns The comment.
+ */
+function heldComment(entry: z.infer<typeof HeldComment> & { readonly body: string }): FeedComment {
+  return {
+    commentId: entry.commentId,
+    on: upstreamId.parse(entry.on),
+    onUrl: entry.onUrl,
+    author: { id: entry.author.id, email: entry.author.email ?? undefined },
+    body: untrusted(entry.body),
+    url: entry.url,
+    createdAt: entry.createdAt,
+    source: entry.source,
+  };
+}
+
+/**
+ * Reads the feed a kept comment came from, as the intake read it.
+ * @param open The transaction.
+ * @param feedId The feed's id.
+ * @param mount The mount the comment was read on, when it was not the feed's own.
+ * @param options Each mount's extension kind.
+ * @returns The feed, or undefined when it is archived or no longer parses.
+ */
+async function heldFeed(
+  open: DatabaseTransaction,
+  feedId: string,
+  mount: string | null,
+  options: CommentOptions,
+): Promise<CommentFeed | undefined> {
+  const row = await open
+    .selectFrom('feeds')
+    .innerJoin('projects', 'projects.id', 'feeds.project_id')
+    .select(['feeds.id as feed_id', 'feeds.project_id', 'feeds.extension', 'feeds.name'])
+    .select(['feeds.settings', 'feeds.created_at', 'projects.slug'])
+    .where('feeds.id', '=', feedId)
+    .where('feeds.archived_at', 'is', null)
+    .executeTakeFirst();
+  const parsed = StoredFeed.safeParse(row);
+  if (!parsed.success) return undefined;
+  const on = mount ?? parsed.data.extension;
+  const kind = options.kinds.get(on) ?? on;
+  return { ...parsed.data, kind, ...(mount === null ? {} : { mount }) };
 }
 
 /**
@@ -270,7 +451,7 @@ function gather<
 }
 
 /**
- * Acts on a team member's comment about a run: it answers the open question of the run it is about, or, unless it is talk between people, joins the page's revision of a revisable run, or, on a card Edgar filed for a run that ended without a merged change, joins the page's retry of that run.
+ * Acts on a team member's comment about a run: it answers the open question of the run it is about, or, unless it is talk between people, joins the page's revision of a revisable run that rests, or is kept for one that is busy, or, on a card Edgar filed for a run that ended without a merged change, joins the page's retry of that run.
  * @param open The page's transaction.
  * @param feed The comment's feed.
  * @param kept The stored comment.
@@ -297,6 +478,7 @@ async function joinRun(
   const triggered = triggeredNames(options);
   const parent = await revisableRun(open, feed, comment, triggered);
   if (parent !== undefined && workflowFor(options, 'revise') !== undefined) {
+    if (!parent.resting) return held(open, feed, parent, kept, options.release);
     const fresh = { parent, feed, comments: [], items: [], slot: 0 };
     return gather(page.revisions, parent.id, fresh, kept, page.slot);
   }

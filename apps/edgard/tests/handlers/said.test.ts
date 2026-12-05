@@ -195,6 +195,10 @@ describe('summaryOf', () => {
     });
     const none = { verify: { verdict: 'no_checks', checks: [] } };
     expect(summaryOf(local('checked', none))?.lines).toEqual(['This project lists no checks.']);
+    const notDue = { ...none, project: { checks: [{ name: 'build' }] } };
+    expect(summaryOf(local('checked', notDue))?.lines).toEqual([
+      "None of the project's checks covers the paths this change touches.",
+    ]);
     const refusal = {
       code: 'error_verify_failed',
       message: 'These checks did not pass: build (failed).',
@@ -250,7 +254,7 @@ describe('noteOf', () => {
     expect(noteOf(local('verify', { refusal }))).toEqual({ text: 'Skipped', tone: 'muted' });
   });
 
-  test('verify says the checks failed, or that the project sets none', () => {
+  test('verify says the checks failed, that the project sets none, or that none was due for the paths changed', () => {
     const refusal = {
       code: 'error_verify_failed',
       message: 'These checks did not pass: build (failed).',
@@ -258,6 +262,8 @@ describe('noteOf', () => {
     expect(noteOf(local('verify', { refusal }))).toEqual({ text: 'Checks failed', tone: 'bad' });
     const none = { verify: { verdict: 'no_checks', checks: [] } };
     expect(noteOf(local('verify', none))).toEqual({ text: 'No checks set', tone: 'bad' });
+    const notDue = { ...none, project: { checks: [{ name: 'build' }] } };
+    expect(noteOf(local('verify', notDue))).toEqual({ text: 'No check due', tone: 'muted' });
     const passed = { verify: { verdict: 'passed', checks: [] } };
     expect(noteOf(local('verify', passed))).toBeUndefined();
     const ended = {

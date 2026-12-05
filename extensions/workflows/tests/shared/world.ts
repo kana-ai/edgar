@@ -409,6 +409,16 @@ function ownPull(state: World): PullRequest {
 }
 
 /**
+ * Reads Edgar's own pull request as the forge has it now, at the head its branch has.
+ * @param state The world.
+ * @returns The pull request.
+ */
+function livePull(state: World): PullRequest {
+  const pull = ownPull(state);
+  return { ...pull, headSha: state.heads.get(pull.head) ?? pull.headSha };
+}
+
+/**
  * Answers the next batch of checks: each read takes one batch until the last, which stays.
  * @param state The world.
  * @returns The checks.
@@ -455,7 +465,7 @@ function forge(state: World): Forge {
       if (answer.ok) state.heads.set(request.branch, answer.value.sha);
       return answer;
     },
-    pull: async () => state.pullRead ?? ok(ownPull(state)),
+    pull: async () => state.pullRead ?? ok(livePull(state)),
     findPull: async () => logged(state, 'forge:findPull', state.open),
     openDraft: async (request) => {
       state.drafts.push(request);

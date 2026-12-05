@@ -399,6 +399,13 @@ describe("a revision passes the first change's gates, then hands its push to the
     riskReason: 'Only a constant moved',
   });
 
+  /** A reviewer that rates its one finding major, which holds a push without blocking it. */
+  const majorFinding = JSON.stringify({
+    findings: [
+      { id: 'f1', path: 'src/button.ts', severity: 'major', summary: 'Double submit on Enter.' },
+    ],
+  });
+
   test('checks with the base comparison, review, bounce and the verifier run on its own diff before the push', async () => {
     const state = await revisable();
     const driven = await drive(flow(state), state, comment);
@@ -447,9 +454,10 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(state.log.filter((entry) => entry === 'forge:commit')).toHaveLength(1);
   });
 
-  test('a finding still upheld after the rounds the project allows is pushed and reported as not done, in the reply and the notice', async () => {
+  test('a major finding still upheld after the rounds the project allows is pushed held and reported as not done, in the reply and the notice', async () => {
     const state = await revisable();
     state.limits = { ...state.limits, reviewPasses: 2 };
+    state.replies.review = majorFinding;
     state.replies.bounce = upheldOnce;
     const driven = await drive(flow(state), state, comment);
     expect(driven.failure).toBeUndefined();
@@ -523,7 +531,7 @@ describe("a revision passes the first change's gates, then hands its push to the
       `I pushed the change to [octo/example#7](${pull.url}). My verifier held it for a person to check before the merge, since nothing proved this: The new constant.`,
     );
     expect(summaryOf(state)).toBe(
-      'Applied the changes asked for in review. Held for a person to check, since nothing proved: The new constant.',
+      'Applied the changes asked for in review. My verifier held it for a person to check before the merge, since nothing proved this: The new constant.',
     );
   });
 
@@ -549,6 +557,7 @@ describe("a revision passes the first change's gates, then hands its push to the
 
   test('a fixer that refuses keeps its edits, so the checks run again on the tree the push would send, and a failing check pushes nothing', async () => {
     const state = await revisable();
+    state.replies.review = majorFinding;
     state.replies.bounce = upheldOnce;
     state.replies.fix = JSON.stringify({
       refusal: 'The second submit needs a change in another file',
@@ -568,8 +577,9 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(driven.failure?.code).toBe('error_verify_failed');
   });
 
-  test('a fixer that refuses with passing checks pushes held for a person, naming why the loop stopped and the findings still open', async () => {
+  test('a fixer that refuses a major finding with passing checks pushes held for a person, naming why the loop stopped and the findings still open', async () => {
     const state = await revisable();
+    state.replies.review = majorFinding;
     state.replies.bounce = upheldOnce;
     state.replies.fix = JSON.stringify({
       refusal: 'The second submit needs a change in another file',
@@ -593,9 +603,10 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(state.commits[0]?.message).toStartWith('Apply part of the changes asked for in review');
   });
 
-  test('the same findings twice stop the loop as card.to-pr stops it: the push is held, and the reply and the notice name it as not done', async () => {
+  test('the same major findings twice stop the loop as card.to-pr stops it: the push is held, and the reply and the notice name it as not done', async () => {
     const state = await revisable();
     state.limits = { ...state.limits, reviewPasses: 5 };
+    state.replies.review = majorFinding;
     state.replies.bounce = upheldOnce;
     const driven = await drive(flow(state), state, comment);
     expect(driven.failure).toBeUndefined();
@@ -605,37 +616,137 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(summaryOf(state)).not.toStartWith('Applied the changes asked for in review.');
   });
 
-  test('findings still upheld hold the push with the verifier off, and are handed over as untested', async () => {
+  test('findings still upheld hold the push with the verifier off, at a fitting risk, are handed over as left open, and the words name the review, never the verifier', async () => {
     const state = await revisable();
     const off = { approval: 'none', enabled: false } as const;
     state.project = { ...state.project, stages: { ...state.project.stages, vet: off } };
     state.limits = { ...state.limits, reviewPasses: 2 };
+    state.replies.review = majorFinding;
     state.replies.bounce = upheldOnce;
     await drive(flow(state), state, comment);
     expect(state.log).not.toContain('agent:vet');
+    const open = {
+      what: 'Double submit on Enter (src/button.ts)',
+      why: 'My review still upholds this finding.',
+    };
     expect(state.handed[0]?.pushed).toMatchObject({
-      vetting: {
-        verdict: 'hold',
-        untested: [
-          {
-            what: 'Double submit on Enter. (src/button.ts)',
-            why: 'My review still upholds this finding.',
-          },
-        ],
-      },
+      vetting: { verdict: 'hold', risk: 'medium', untested: [open], leftOpen: [open] },
     });
+    expect(replyOf(state).split('\n')[0]).toBe(
+      `I pushed the change to [octo/example#7](${pull.url}). It is held for a person to check before the merge, since my review still upholds: Double submit on Enter (src/button.ts).`,
+    );
+    expect(replyOf(state)).not.toContain('nothing proved');
+    expect(summaryOf(state)).toContain('since my review still upholds: Double submit on Enter');
+  });
+
+  test.each([
+    ['a blocker finding', { severity: 'blocker' }],
+    ['a finding the reviewer did not rate', {}],
+  ])(
+    'the review still upholding %s after its rounds pushes nothing, and the reply names every point and why',
+    async (_name, rated) => {
+      const state = await revisable();
+      state.limits = { ...state.limits, reviewPasses: 2 };
+      state.replies.review = JSON.stringify({
+        findings: [
+          { id: 'f1', path: 'src/button.ts', summary: 'Double submit on Enter.', ...rated },
+        ],
+      });
+      state.replies.bounce = upheldOnce;
+      const driven = await drive(flow(state), state, comment);
+      expect(state.log).not.toContain('forge:commit');
+      expect(state.log).not.toContain('agent:vet');
+      expect(state.handed).toEqual([]);
+      expect(driven.failure?.code).toBe('error_review_blocked');
+      const reply = replyOf(state);
+      expect(reply.split('\n')[0]).toBe(
+        'I did not push my edits: My review still blocks this change.',
+      );
+      expect(reply).toContain('- Moved the delay into a named constant, not pushed.');
+      expect(reply).toContain(
+        '- Double submit on Enter in src/button.ts, which my review still upholds.',
+      );
+    },
+  );
+
+  test('a review that could not read the change twice pushes nothing', async () => {
+    const state = await revisable();
+    state.replies.review = JSON.stringify({ unreviewed: 'The diff was cut off.' });
+    const driven = await drive(flow(state), state, comment);
+    expect(state.log.filter((entry) => entry === 'agent:review')).toHaveLength(2);
+    expect(state.log).not.toContain('forge:commit');
+    expect(driven.failure?.code).toBe('error_review_blocked');
+  });
+
+  test('a fixer that refuses a blocker pushes nothing, and says so in the thread before any verifier', async () => {
+    const state = await revisable();
+    state.replies.bounce = upheldOnce;
+    state.replies.fix = JSON.stringify({
+      refusal: 'The second submit needs a change in another file',
+    });
+    const driven = await drive(flow(state), state, comment);
+    expect(state.log).not.toContain('agent:vet');
+    expect(state.log).not.toContain('forge:commit');
+    expect(replyOf(state)).toContain(
+      '- My review stopped short of clean: My fixer could not fix every finding: The second submit needs a change in another file.',
+    );
+    expect(driven.failure?.code).toBe('error_review_blocked');
+  });
+
+  test("a project whose approvals ask a person before the push asks again for the revision, since a comment is not that approval, and pushes only on the person's word", async () => {
+    const state = await revisable();
+    state.project = { ...state.project, approvals: ['push_branch'] };
+    const first = await drive(flow(state), state, comment);
+    expect(first.waiting).toBe('hold');
+    expect(state.log).not.toContain('forge:commit');
+    state.answers.push({ answer: 'ship' });
+    const driven = await drive(flow(state), state, state.stored.get('hold'), 'hold');
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'forge:commit')).toHaveLength(1);
+  });
+
+  test('a person who stops the revision at that question gets the reply in the thread, with nothing pushed', async () => {
+    const state = await revisable();
+    state.project = { ...state.project, approvals: ['open_pr'] };
+    await drive(flow(state), state, comment);
+    state.answers.push({ answer: 'stop' });
+    const driven = await drive(flow(state), state, state.stored.get('hold'), 'hold');
+    expect(state.log).not.toContain('forge:commit');
+    expect(replyOf(state)).toStartWith('I did not push my edits: A person answered stop');
+    expect(driven.failure?.code).toBe('error_flow_stopped');
+  });
+
+  test('a fix that touches a protected path is refused in the thread before the verifier, never at the push', async () => {
+    const state = await revisable();
+    state.project = { ...state.project, protected: ['src/form.ts'] };
+    state.replies.review = majorFinding;
+    state.replies.bounce = upheldOnce;
+    state.effects.fix = [
+      (next) => {
+        next.tree = { ...next.tree, changed: [...next.tree.changed, 'src/form.ts'] };
+      },
+    ];
+    state.replies.fix = JSON.stringify({ changed: 'Moved the guard into the form.' });
+    const driven = await drive(flow(state), state, comment);
+    expect(state.log).not.toContain('agent:vet');
+    expect(state.log).not.toContain('forge:commit');
+    expect(replyOf(state).split('\n')[0]).toBe(
+      'I did not push my edits: The change touches paths the project marks protected: src/form.ts.',
+    );
+    expect(driven.failure?.code).toBe('error_protected_path');
   });
 
   test('the verifier reads the findings the review still upholds, and its ship cannot hand them over as clean', async () => {
     const state = await revisable();
     state.limits = { ...state.limits, reviewPasses: 2 };
+    state.replies.review = majorFinding;
     state.replies.bounce = upheldOnce;
     await drive(flow(state), state, comment);
     const vet = state.prompts.at(-1) ?? '';
     expect(vet).toContain(
       'The review still upholds these findings; list each as untested and choose "hold":',
     );
-    expect(vet).toContain('Double submit on Enter.');
+    expect(vet).toContain('Double submit on Enter');
     expect(state.handed[0]?.pushed).toMatchObject({ vetting: { verdict: 'hold' } });
   });
 
@@ -660,11 +771,15 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(state.handed).toEqual([]);
   });
 
-  test('a reviser that keeps asking replies with nothing done once Edgar answered its questions as often as it may', async () => {
+  test('a reviser that keeps asking replies with nothing done once Edgar answered its questions as often as it may, with its last question', async () => {
     const state = await revisable();
     state.replies.revise = JSON.stringify({ ...JSON.parse(doneReply), question: 'Which delay?' });
-    await drive(flow(state), state, comment);
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
     const reply = replyOf(state);
+    expect(reply.split('\n')[0]).toBe(
+      'I did not push my edits: I still had a question: Which delay?',
+    );
     expect(reply).not.toContain('Done:');
     expect(reply).toContain('Not done:\n- Moved the delay into a named constant, not pushed.');
   });
@@ -675,7 +790,7 @@ describe("a revision passes the first change's gates, then hands its push to the
     const driven = await drive(flow(state), state, comment);
     expect(state.log.filter((entry) => entry.startsWith('agent:'))).toEqual(['agent:revise']);
     expect(replyOf(state).split('\n')[0]).toBe(
-      'I made the change but did not push it: The change touches paths the project marks protected: src/button.ts.',
+      'I did not push my edits: The change touches paths the project marks protected: src/button.ts.',
     );
     expect(replyOf(state)).not.toContain('error_');
     expect(driven.failure?.code).toBe('error_protected_path');

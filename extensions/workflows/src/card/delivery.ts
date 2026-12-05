@@ -366,7 +366,7 @@ function handedSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * A handed-over push, the verifier's second look, ready, and the wait for a person to merge.
+ * A handed-over push, the verifier's second look, ready, which goes straight back to the merge wait for a pull request merged or closed meanwhile, and the wait for a person to merge.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -377,10 +377,19 @@ export function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] 
     idempotent(
       'ready',
       7,
-      { input: Drafted, output: Drafted },
+      { input: Drafted, output: z.union([Drafted, PullWatch]) },
       (state) => String(state.pull.number),
       (context, state, signal) => readied(ports, context, state, signal),
     ),
+    defineLocalStep({
+      name: 'ready-next',
+      stage: 7,
+      kind: 'local',
+      jumps: ['merge'],
+      input: z.union([Drafted, PullWatch]),
+      output: z.union([Drafted, PullWatch]),
+      run: async (_context, state) => ok('pull' in state ? state : new Jump('merge', state)),
+    }),
     defineLocalStep({
       name: 'watch',
       stage: 8,
@@ -417,9 +426,9 @@ export function endSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 8,
       kind: 'local',
       show: true,
-      jumps: ['ended', 'catch-up-merge', 'pushed-slot', 'watch'],
+      jumps: ['ended', 'catch-up-merge', 'pushed-slot', 'merge'],
       input: z.union([PullClosed, PullConflict, PullPushed]),
-      output: z.union([DeployWatch, PullClosed, Halt, Drafted]),
+      output: z.union([DeployWatch, PullClosed, Halt, Drafted, PullWatch]),
       run: (context, closed) => merged(ports, context, closed),
     }),
     defineWaitStep({

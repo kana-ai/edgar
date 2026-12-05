@@ -82,6 +82,11 @@ export const errors = {
     description: 'The change holds no file to commit: the code is as it was.',
     fix: 'Send the run back with what to change, if the code still needs a change.',
   },
+  error_review_blocked: {
+    kind: 'rejected',
+    description: 'My review still blocks this change.',
+    fix: 'Answer in the thread with how to settle what the review found, or make the change by hand.',
+  },
   error_work_unfinished: {
     kind: 'invalid',
     description: 'The implementer left part of the plan undone: #{items}.',

@@ -544,15 +544,19 @@ export const Reviewed = Verified.extend({
 /** The options of a change that waits for a person before the branch, for a protected path or an approval: open the pull request, or stop. */
 export const HoldOption = z.enum(['ship', 'stop']);
 
-/** What the verifier answers: what no check proved, the risk with its reason, whether the change may go to a ready pull request or must stay a draft, what the diff does in its words, and for a hold what a person reviewing the draft must check, as a question, with the answer it recommends; a reply from before those last fields has none. */
+/** One thing no check proved, and why. */
+const Untested = z.strictObject({ what: prose(300), why: prose(1000) });
+
+/** What the verifier answers: what no check proved, the risk with its reason, whether the change may go to a ready pull request or must stay a draft, what the diff does in its words, and for a hold what a person reviewing the draft must check, as a question, with the answer it recommends; a reply from before those last fields has none. `leftOpen` is never the verifier's: Edgar sets it on a change pushed with what its review still upholds, which holds the change until a later revision's review clears it, whatever a second look says; an empty list is a revision's review that left nothing open, and none is a verdict that did not review the change. */
 export const Vetting = z.strictObject({
-  untested: z.array(z.strictObject({ what: prose(300), why: prose(1000) })).max(50),
+  untested: z.array(Untested).max(50),
   risk: z.enum(['low', 'medium', 'high']),
   riskReason: prose(1000),
   verdict: z.enum(['ship', 'hold']),
   changed: z.string().trim().pipe(prose(2000)).optional(),
   question: z.string().trim().pipe(prose(300)).optional(),
   recommendation: HoldOption.optional(),
+  leftOpen: z.array(Untested).max(50).exactOptional(),
 });
 
 /** After the verifier read the change; `claimed` is set once the run claimed its branch, so no other run's change of the same lines pushes after it. */
@@ -614,7 +618,7 @@ const CatchUp = z
   })
   .default(noCatchUp);
 
-/** After the draft pull request was opened, whether the forge said its repository is private, false for a state stored before it did, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, its catch-ups with the base, the head the verifier judged again with CI's result, absent before it did, how many pushes revisions handed over, absent before the first, whether the last push handed over came with no check of Edgar's run on it, and whether Edgar last left the pull request a draft or ready, absent before it first decided, so a person's later choice is never undone. */
+/** After the draft pull request was opened, whether the forge said its repository is private, false for a state stored before it did, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, its catch-ups with the base, the head the verifier judged again with CI's result, absent before it did, how many pushes revisions handed over, absent before the first, whether the last push handed over came with no check of Edgar's run on it, whether Edgar last left the pull request a draft or ready and the head it decided on, absent before it first decided, so a person's later choice holds on that head and every new head gets a fresh decision, and the choice a person had made that the last decision overrode, which the card hears. */
 export const Drafted = Committed.extend({
   pull: z.strictObject({
     number: z.int().min(1),
@@ -628,6 +632,8 @@ export const Drafted = Committed.extend({
   handed: z.int().min(1).exactOptional(),
   unchecked: z.literal(true).exactOptional(),
   marked: z.enum(['draft', 'ready']).exactOptional(),
+  markedAt: commitId.exactOptional(),
+  overrode: z.enum(['draft', 'ready']).exactOptional(),
 });
 
 /** A person's instruction for the next round, given beside an option or alone. */

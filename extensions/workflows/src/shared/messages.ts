@@ -210,7 +210,7 @@ export function pullLink(
   return `[${repository}#${pull.number}](${pull.url})`;
 }
 
-/** What Edgar's own checks ran on a change, as the run keeps it: verify's checks, how many the project lists, the base proof, the test written for the fault, and whether the head is a push handed over with no check of Edgar run on it, as a review's fixes are. */
+/** What Edgar's own checks ran on a change, as the run keeps it: verify's checks, how many the project lists, the base proof, the test written for the fault, whether the head is a push handed over with no check of Edgar run on it, as a review's fixes are, and how many pushes were handed over, since the checks of a push ran on what it changed, not on the whole change. */
 export interface RanFacts {
   readonly verify: {
     readonly checks: readonly {
@@ -224,6 +224,7 @@ export interface RanFacts {
   readonly proof: 'fails_on_base' | 'not_a_bug';
   readonly test: { readonly name: string } | null;
   readonly unchecked?: true;
+  readonly handed?: number | undefined;
 }
 
 /**
@@ -250,10 +251,11 @@ export function ranOf(facts: RanFacts): { readonly text: string; readonly any: b
         : facts.project.checks.length === 0
           ? 'the project lists none'
           : "none of the project's checks covers the paths it changes";
+  const what = facts.handed === undefined ? 'this change' : 'the latest push';
   const checks =
     ran.length === 0
-      ? `No check of mine ran on this change: ${why}.`
-      : `My checks ran on this change: ${ran.join('; ')}.${couldNot === '' ? '' : ` ${sentence(couldNot)}`}`;
+      ? `No check of mine ran on ${what}: ${why}.`
+      : `My checks ran on ${what}: ${ran.join('; ')}.${couldNot === '' ? '' : ` ${sentence(couldNot)}`}`;
   const fault =
     facts.proof === 'fails_on_base' && facts.test !== null
       ? ` The test written for the fault, ${plain(facts.test.name)}, failed on the base commit, as it must.`
@@ -340,6 +342,18 @@ export function heldText(
       how satisfies never;
       throw new Error('unreachable');
   }
+}
+
+/**
+ * The comment a card gets when Edgar's fresh decision on a new head changed a draft or ready a person had set on an earlier one.
+ * @param link The pull request's link.
+ * @param person What the person had left the pull request as.
+ * @returns The comment, one line.
+ */
+export function overrodeText(link: string, person: 'draft' | 'ready'): string {
+  return person === 'draft'
+    ? `A person had made my pull request ${link} a draft. A new push reached it since, and I decided again on that push: it is ready for review now.`
+    : `A person had marked my pull request ${link} ready for review. A new push reached it since, and I decided again on that push: it is a draft again until a person checks it.`;
 }
 
 /**
@@ -644,14 +658,42 @@ export interface RevisedSaid {
 
 /** What happened to the reviser's edits: pushed to the pull request, with what the verifier held for a person to check; nothing to push; held back by failing checks, with those that fail on the base commit too apart; or held back for another reason, such as a protected path or a broken check environment. */
 export type RevisedOutcome =
-  | { readonly kind: 'pushed'; readonly link: string; readonly untested: readonly string[] }
+  | { readonly kind: 'pushed'; readonly link: string; readonly held: HeldFor }
   | { readonly kind: 'unchanged' }
+  | { readonly kind: 'asked'; readonly question: string }
   | {
       readonly kind: 'failed';
       readonly checks: readonly string[];
       readonly onBase: readonly string[];
     }
   | { readonly kind: 'refused'; readonly reason: string };
+
+/** Why a pushed revision is held for a person, by where the hold came from: what the review still upholds, and what the verifier said no check proved. */
+export interface HeldFor {
+  readonly upheld: readonly string[];
+  readonly untested: readonly string[];
+}
+
+/**
+ * Says why a pushed revision is held, each in the words of where its hold came from: the review's upheld findings are never called unproven, and the verifier's list is never called upheld.
+ * @param held What the review upholds and what the verifier held.
+ * @returns The sentences, none when nothing holds it.
+ */
+function heldSentences(held: HeldFor): string[] {
+  const list = (lines: readonly string[]) => lines.map(withoutStop).join('; ');
+  const upheld =
+    held.upheld.length === 0
+      ? []
+      : [
+          `It is held for a person to check before the merge, since my review still upholds: ${list(held.upheld)}.`,
+        ];
+  if (held.untested.length === 0) return upheld;
+  const verifier =
+    upheld.length === 0
+      ? 'My verifier held it for a person to check before the merge'
+      : 'My verifier also held it';
+  return [...upheld, `${verifier}, since nothing proved this: ${list(held.untested)}.`];
+}
 
 /**
  * The first line of a revise run's reply: what happened to the edits.
@@ -661,15 +703,15 @@ export type RevisedOutcome =
 function revisedHead(outcome: RevisedOutcome): string {
   switch (outcome.kind) {
     case 'pushed':
-      return outcome.untested.length === 0
-        ? `I pushed the change to ${outcome.link}.`
-        : `I pushed the change to ${outcome.link}. My verifier held it for a person to check before the merge, since nothing proved this: ${outcome.untested.map(withoutStop).join('; ')}.`;
+      return [`I pushed the change to ${outcome.link}.`, ...heldSentences(outcome.held)].join(' ');
     case 'unchanged':
       return 'I made no change to the code.';
+    case 'asked':
+      return `I did not push my edits: I still had a question: ${sentence(outcome.question)}`;
     case 'failed':
       return `I made the change but did not push it, because these checks did not pass: ${outcome.checks.join(', ')}.${outcome.onBase.length === 0 ? '' : ` ${outcome.onBase.join(', ')} also fail on the base commit, so they did not count against it.`}`;
     case 'refused':
-      return `I made the change but did not push it: ${sentence(outcome.reason)}`;
+      return `I did not push my edits: ${sentence(outcome.reason)}`;
     default:
       outcome satisfies never;
       throw new Error('unreachable');
@@ -777,18 +819,17 @@ export function pullsReady(
 }
 
 /**
- * The review notice's summary: the changes applied, or, when any point was not done, that only part was, with each point not done and its reason, so a point left undone is never folded into the changes applied; then what the verifier held for a person to check, when it held the push.
+ * The review notice's summary: the changes applied, or, when any point was not done, that only part was, with each point not done and its reason, so a point left undone is never folded into the changes applied; then why the push is held for a person, in the words of where the hold came from.
  * @param notDone Each point not done, with its reason.
- * @param untested What no check proved, when the verifier held the push; none otherwise.
+ * @param held What the review still upholds and what the verifier held; empty lists when nothing holds the push.
  * @returns The summary.
  */
-export function reviewDoneSummary(notDone: readonly string[], untested: readonly string[]): string {
+export function reviewDoneSummary(notDone: readonly string[], held: HeldFor): string {
   const done =
     notDone.length === 0
       ? 'Applied the changes asked for in review.'
       : `Applied part of the changes asked for in review. Not done: ${notDone.map(sentence).join(' ')}`;
-  if (untested.length === 0) return done;
-  return `${done} Held for a person to check, since nothing proved: ${untested.map(sentence).join(' ')}`;
+  return [done, ...heldSentences(held)].join(' ');
 }
 
 /**

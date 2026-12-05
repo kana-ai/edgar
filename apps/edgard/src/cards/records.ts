@@ -693,6 +693,7 @@ export function handOverOf(): CardPorts['handOver'] {
       .select('runs.id')
       .where('runs.workflow', '=', cardWorkflow)
       .where('runs.id', '!=', context.runId)
+      .limit(1)
       .executeTakeFirst();
     if (target === undefined) return;
     const sent = await sendSignal(context.transaction, {

@@ -1094,6 +1094,18 @@ function ciChecks(state: z.infer<typeof Drafted>): string {
 }
 
 /**
+ * Says how Edgar's own checks came out on a head with no CI, never that they passed when one failed the same way on the base commit.
+ * @param state The drafted state.
+ * @returns The clause.
+ */
+function ownChecks(state: z.infer<typeof Drafted>): string {
+  const excused = state.verify.checks.some((check) => check.failsOnBase === true);
+  return excused
+    ? "Edgar's own checks found no failure of the change's own on it: each check that failed also fails the same way on the base commit"
+    : "Edgar's own checks passed on it";
+}
+
+/**
  * The prompt that asks the verifier to judge a held change again once the repository's CI passed on the pull request's head, or, in a repository with no CI, once Edgar's own checks passed on a push handed over, with what Edgar's own checks ran, its earlier verdict and CI's checks when there is CI, both fenced, so a claim the checks disproved leaves the pull request.
  * @param state The drafted state the verifier held, whose CI passed.
  * @returns The prompt.
@@ -1103,7 +1115,7 @@ export function revetPrompt(state: z.infer<typeof Drafted>): string {
   return [
     forge
       ? `You held this change before its pull request opened. Since then the repository's CI ran on the pull request's head commit ${state.head} and passed. Read the change in the checkout and what each CI check runs in the repository, then judge the change again. Do not edit anything.`
-      : `This change was held, and this repository has no CI. Since then a push reached the pull request's head commit ${state.head}, and Edgar's own checks passed on it. Read the change in the checkout and what each of those checks runs, then judge the change again. Do not edit anything.`,
+      : `This change was held, and this repository has no CI. Since then a push reached the pull request's head commit ${state.head}, and ${ownChecks(state)}. Read the change in the checkout and what each of those checks runs, then judge the change again. Do not edit anything.`,
     planned(state),
     `${state.handed === undefined ? 'Before the pull request opened' : 'On the head a revision pushed'}: ${ranOf(state).text}`,
     'Your earlier verdict:',

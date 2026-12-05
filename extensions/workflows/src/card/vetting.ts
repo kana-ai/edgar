@@ -20,8 +20,8 @@ import { advised, ask, heard, optionsOf } from './questions';
 
 /** What the verifier must answer: a hold also names what a person reviewing the draft must check, as a question, and the answer it recommends, so a hold without them goes back to the verifier. */
 export const VetReply = z.discriminatedUnion('verdict', [
-  Vetting.extend({ verdict: z.literal('ship') }),
-  Vetting.extend({
+  Vetting.omit({ leftOpen: true }).extend({ verdict: z.literal('ship') }),
+  Vetting.omit({ leftOpen: true }).extend({
     verdict: z.literal('hold'),
     question: Vetting.shape.question.unwrap(),
     recommendation: HoldOption,
@@ -143,8 +143,15 @@ export function unvetted(state: z.infer<typeof Reviewed>): z.infer<typeof VetRep
   return { untested: [], risk, riskReason, verdict: 'ship' };
 }
 
+/** How much a change held for what its review left open risks at the least. */
+const leftRisks: Record<z.infer<typeof Vetting>['risk'], z.infer<typeof Vetting>['risk']> = {
+  low: 'medium',
+  medium: 'medium',
+  high: 'high',
+};
+
 /**
- * Holds a verdict on a change pushed with findings the review still upholds, or with a review loop that stopped short of clean: each finding is listed as untested, so the pull request stays a draft that names them, whatever the verifier said.
+ * Holds a verdict on a change pushed with findings the review still upholds, or with a review loop that stopped short of clean: each finding, or the stop, is left open, listed as untested and kept apart, so the pull request stays a draft that names them whatever a second look says, at a risk of at least medium; a review that left nothing open says so with an empty list, so a hold it once left can lift.
  * @param vetting The verifier's verdict, or the one with the vet stage off.
  * @param state The reviewed state, whose last round holds the findings.
  * @param stopped Why the review loop stopped short of clean, if it did.
@@ -156,21 +163,25 @@ export function heldOpen(
   stopped: string | undefined,
 ): z.infer<typeof Vetting> {
   const upheld = state.rounds.at(-1)?.upheld ?? [];
-  if (upheld.length === 0 && stopped === undefined) return vetting;
-  const open = upheld.map((finding) => ({
-    what: cutAtWord(`${finding.summary} (${finding.path})`, 300),
+  const found = upheld.map((finding) => ({
+    what: cutAtWord(`${finding.summary.replace(/[.!?]+$/, '')} (${finding.path})`, 300),
     why: 'My review still upholds this finding.',
   }));
-  const untested = [...open, ...vetting.untested].slice(0, 50);
-  const riskReason = stopped ?? 'My review still upholds findings in this change.';
-  const question =
-    vetting.question ?? 'Should a person check what my review left open before the merge?';
+  const stop =
+    stopped === undefined || found.length > 0
+      ? []
+      : [{ what: cutAtWord(stopped, 300), why: 'My review stopped short of clean.' }];
+  const leftOpen = [...found, ...stop];
+  if (leftOpen.length === 0) return { ...vetting, leftOpen };
   return {
     ...vetting,
-    untested,
-    riskReason,
+    untested: [...found, ...vetting.untested].slice(0, 50),
+    risk: leftRisks[vetting.risk],
+    riskReason: stopped ?? 'My review still upholds findings in this change.',
     verdict: 'hold',
-    question,
+    question:
+      vetting.question ?? 'Should a person check what my review left open before the merge?',
     recommendation: vetting.recommendation ?? 'stop',
+    leftOpen,
   };
 }

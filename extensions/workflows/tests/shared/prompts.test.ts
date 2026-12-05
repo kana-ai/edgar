@@ -681,6 +681,27 @@ describe('what people said reaches every agent of card.to-pr', () => {
     });
   }
 
+  test("the second look with no CI never says Edgar's own checks passed when one failed the same way on the base commit", () => {
+    const { diff: _diff, ...verified } = reviewable();
+    const held = drafted(verified);
+    const own = { ...held.ci, ready: { ...held.ci.ready, basis: 'edgar_verify' } };
+    const passed = Drafted.parse({ ...held, ci: own });
+    expect(revetPrompt(passed)).toContain("Edgar's own checks passed on it");
+    const failing = {
+      ...passed.verify.checks[0],
+      name: 'lint',
+      verdict: 'failed',
+      exitCode: 1,
+      failsOnBase: true,
+    };
+    const excused = Drafted.parse({
+      ...passed,
+      verify: { ...passed.verify, checks: [...passed.verify.checks, failing] },
+    });
+    expect(revetPrompt(excused)).not.toContain("Edgar's own checks passed");
+    expect(revetPrompt(excused)).toContain('also fails the same way on the base commit');
+  });
+
   test('every agent reads the card and the instruction a team member wrote on it', () => {
     for (const [agent, prompt] of Object.entries(everyPrompt())) {
       expect({ agent, card: prompt.includes('The export fails') }).toEqual({ agent, card: true });

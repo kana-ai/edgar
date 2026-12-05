@@ -249,7 +249,11 @@ describe('revisedText', () => {
 
   test('lists the changes as done once pushed, with what the verifier held for a person', () => {
     expect(
-      revisedText(said, { kind: 'pushed', link: 'the link', untested: ['The new constant'] }),
+      revisedText(said, {
+        kind: 'pushed',
+        link: 'the link',
+        held: { upheld: [], untested: ['The new constant'] },
+      }),
     ).toBe(
       [
         'I pushed the change to the link. My verifier held it for a person to check before the merge, since nothing proved this: The new constant.',
@@ -276,7 +280,12 @@ describe('revisedText', () => {
         kind: 'refused',
         reason: 'The change touches paths the project marks protected: a.ts.',
       } as const,
-      'I made the change but did not push it: The change touches paths the project marks protected: a.ts.',
+      'I did not push my edits: The change touches paths the project marks protected: a.ts.',
+    ],
+    [
+      'a question the reviser still had',
+      { kind: 'asked', question: 'Which delay' } as const,
+      'I did not push my edits: I still had a question: Which delay.',
     ],
   ])('lists nothing as done when nothing was pushed: %s', (_name, outcome, head) => {
     expect(revisedText(said, outcome)).toBe(
@@ -292,11 +301,14 @@ describe('revisedText', () => {
 });
 
 describe('reviewDoneSummary', () => {
-  test('names each point not done and what the verifier held, never claiming every change', () => {
-    expect(reviewDoneSummary(['Rename the module: it breaks callers'], ['The new constant'])).toBe(
-      'Applied part of the changes asked for in review. Not done: Rename the module: it breaks callers. Held for a person to check, since nothing proved: The new constant.',
+  test('names each point not done and why the push is held, in the words of where each hold came from', () => {
+    const held = { upheld: ['Double submit (a.ts)'], untested: ['The new constant'] };
+    expect(reviewDoneSummary(['Rename the module: it breaks callers'], held)).toBe(
+      'Applied part of the changes asked for in review. Not done: Rename the module: it breaks callers. It is held for a person to check before the merge, since my review still upholds: Double submit (a.ts). My verifier also held it, since nothing proved this: The new constant.',
     );
-    expect(reviewDoneSummary([], [])).toBe('Applied the changes asked for in review.');
+    expect(reviewDoneSummary([], { upheld: [], untested: [] })).toBe(
+      'Applied the changes asked for in review.',
+    );
   });
 });
 

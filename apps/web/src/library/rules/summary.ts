@@ -105,6 +105,7 @@ const cardSteps: ReadonlyMap<string, string> = new Map([
   ['revet', 'Final check again with CI'],
   ['revetted', 'Read the second final check'],
   ['ready', 'Marked the pull request ready'],
+  ['ready-next', 'Went back to the merge wait if the pull request closed'],
   ['watch', 'Watching the pull request'],
   ['merge', 'Waiting for a merge'],
   ['merged', 'Told the card how the pull request closed'],
