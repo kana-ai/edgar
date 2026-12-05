@@ -1236,6 +1236,15 @@ describe('talk between people on a card Edgar holds', () => {
     expect(await revisions(project)).toEqual(['revise:t5', 'revise:t6']);
   });
 
+  test('still revises for a follow-up in a thread a person started by asking Edgar, which Edgar replied in', async () => {
+    const project = await oneFeed();
+    await readyRun(project);
+    const asked = { startedByEdgar: false, firstComment: untrusted('@edgar do X') };
+    const followUp = comment('t9', { body: untrusted('also Y'), thread: asked });
+    expect(await poll(project, [followUp])).toBe(1);
+    expect(await revisions(project)).toEqual(['revise:t9']);
+  });
+
   test('keeps acting as before when the feeder cannot tell the thread or the mentions', async () => {
     const project = await oneFeed();
     await readyRun(project);

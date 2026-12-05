@@ -17,15 +17,12 @@ const workWords: readonly string[] = [
   'refactor',
 ];
 
-/** A mention of a person in a Linear comment: an @handle, its dotted parts whole, or a link to their profile. */
-const personMention = /(?:^|[^\w@])@([\w-]+(?:\.[\w-]+)*)|\/profiles\/([\w-]+(?:\.[\w-]+)*)/g;
-
 /**
  * Escapes text for a regular expression.
  * @param text The text.
  * @returns The escaped text.
  */
-function escaped(text: string): string {
+export function escaped(text: string): string {
   return text.toLowerCase().replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
@@ -44,19 +41,5 @@ export function asksForWork(body: string, viewer: Viewer): boolean {
   return (
     mention.test(lowered) &&
     workWords.some((word) => new RegExp(`\\b${escaped(word)}\\b`).test(lowered))
-  );
-}
-
-/**
- * Tells whether a comment addresses a person other than the API key's user: it mentions one, as an @handle or a link to their profile.
- * @param body The comment's text.
- * @param viewer The API key's user.
- * @returns True when it mentions another person, or undefined when Linear names no handle for that user, so its own mentions cannot be told apart.
- */
-export function addressesOthers(body: string, viewer: Viewer): boolean | undefined {
-  const own = viewer.displayName?.toLowerCase();
-  if (own === undefined) return undefined;
-  return [...body.toLowerCase().matchAll(personMention)].some(
-    (match) => (match[1] ?? match[2]) !== own,
   );
 }

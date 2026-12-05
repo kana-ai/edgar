@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   cardContext,
   commentCharacters,
+  commentProse,
   commentLimit,
   feedPosition,
   savedPosition,
@@ -61,5 +62,26 @@ describe('source values', () => {
     expect(operationId(row, 1)).toBe(operationId(row, 1));
     expect(operationId(row, 1)).not.toBe(operationId(row, 2));
     expect(operationId(row, 1)).toMatch(/^[0-9a-f]{32}$/);
+  });
+});
+
+describe('commentProse', () => {
+  it('drops fenced code, code spans and quoted lines, and keeps the words a person wrote', () => {
+    const text = [
+      '> @jf wrote this earlier',
+      'Add `@Injectable()` and ``@types/node``',
+      '```ts',
+      '@Component({})',
+      '```',
+      '~~~',
+      '@decorator',
+      '~~~',
+      'Thanks @bill',
+    ].join('\n');
+    expect(commentProse(text)).toBe('Add  and \nThanks @bill');
+  });
+
+  it('drops the rest of a comment whose code fence never closes', () => {
+    expect(commentProse('Look:\n```\n@jf')).toBe('Look:');
   });
 });

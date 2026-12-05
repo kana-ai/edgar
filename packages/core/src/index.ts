@@ -88,6 +88,7 @@ export {
   cardContext,
   commentCharacters,
   commentLimit,
+  commentProse,
   feedPosition,
   savedPosition,
   silenceReason,

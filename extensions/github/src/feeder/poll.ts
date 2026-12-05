@@ -1,5 +1,6 @@
 import {
   cardContext,
+  commentProse,
   err,
   feedPosition,
   ok,
@@ -354,26 +355,30 @@ function toItem(repo: string, issue: Issue, viewer: number | undefined): FeedIte
 const handleMention = /(?:^|[^\w@])@([a-z\d][a-z\d-]*(?:\/[\w.-]+)?)/g;
 
 /**
- * Lists the accounts and teams a comment mentions, in lower case.
+ * Lists the accounts and teams a comment's words mention, in lower case, code and quotes aside, the first one only when the words open with it.
  * @param body The comment's text.
- * @returns The handles, without their @.
+ * @returns Whether the words open with a mention, and the handles, without their @.
  */
-function handlesIn(body: string | null): string[] {
-  return [...(body ?? '').toLowerCase().matchAll(handleMention)].flatMap((match) => match[1] ?? []);
+function handlesIn(body: string | null): { readonly opens: boolean; readonly handles: string[] } {
+  const prose = commentProse(body ?? '')
+    .trimStart()
+    .toLowerCase();
+  const handles = [...prose.matchAll(handleMention)].flatMap((match) => match[1] ?? []);
+  return { opens: /^@[a-z\d]/.test(prose), handles };
 }
 
 /**
- * Tells whether a comment mentions an account or team other than the token's own, its login read without `[bot]`.
+ * Tells whether a comment addresses an account or team other than the token's own: its words open with a mention of one and never mention the token's account, its login read without `[bot]`.
  * @param body The comment's text.
  * @param viewer The token's account, when it was read.
- * @returns False for a comment that mentions nobody, or undefined when it mentions someone and the account was not read.
+ * @returns False for a comment that does not open with a mention, or undefined when it does and the account was not read.
  */
 function namesOthers(body: string | null, viewer: Viewer | undefined): boolean | undefined {
-  const handles = handlesIn(body);
-  if (handles.length === 0) return false;
+  const { opens, handles } = handlesIn(body);
+  if (!opens) return false;
   if (viewer === undefined) return undefined;
   const own = viewer.login.toLowerCase().replace(/\[bot\]$/, '');
-  return handles.some((handle) => handle !== own);
+  return handles[0] !== own && !handles.includes(own);
 }
 
 /**
@@ -489,7 +494,7 @@ async function commentsAfter(
   if (!read.ok) return read;
   const reviews = await readReviews(context, repo, since, signal);
   if (!reviews.ok) return reviews;
-  const named = read.value.comments.some((comment) => handlesIn(comment.body).length > 0);
+  const named = read.value.comments.some((comment) => handlesIn(comment.body).opens);
   const viewer = named ? await viewerOf(signal) : undefined;
   if (viewer !== undefined && !viewer.ok) return viewer;
   const comments = read.value.comments.flatMap(

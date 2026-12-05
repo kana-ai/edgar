@@ -552,13 +552,23 @@ describe('githubFeeder', () => {
       created_at: '2020-03-08T09:00:00Z',
       updated_at: '2020-03-08T09:00:00Z',
     });
-    const listed = [
-      said(1, "@jf let's discuss this. Where is this coming from?"),
-      said(2, '@acme/platform thoughts?'),
-      said(3, '@Edgar-User use a 5min timeout instead'),
-      said(4, 'Use a 5min timeout instead'),
-      said(5, 'Mail ops@example.com about it'),
+    const samples: readonly [string, boolean][] = [
+      ["@jf let's discuss this. Where is this coming from?", true],
+      ["  @bill  Unless I'm misunderstanding, this changes nothing", true],
+      ['@acme/platform thoughts?', true],
+      ['@Edgar-User use a 5min timeout instead', false],
+      ['@jf and @edgar-user, see this', false],
+      ['Use a 5min timeout instead', false],
+      ['Mail ops@example.com about it', false],
+      ['Add `@Injectable()` to the service', false],
+      ['bump `@types/node` to 24', false],
+      ['```ts\n@Injectable()\n```\nAdd this', false],
+      ['> @jf wrote this\nUse a 5min timeout instead', false],
+      ['See npmjs.com/package/@scope/pkg', false],
+      ['As medium.com/@author says', false],
+      ['Use a 5min timeout instead, cc @bill', false],
     ];
+    const listed = samples.map(([body], index) => said(index + 1, body));
     const { feeder, sent } = feederWith([
       answer(200, []),
       answer(200, listed),
@@ -566,14 +576,31 @@ describe('githubFeeder', () => {
     ]);
     const result = await feeder.poll(null, signal);
     const comments = result.ok ? (result.value.comments ?? []) : [];
-    expect(comments.map((comment) => [comment.commentId, comment.addressesOthers])).toEqual([
-      ['1', true],
-      ['2', true],
-      ['3', false],
-      ['4', false],
-      ['5', false],
-    ]);
+    expect(comments.map((comment) => [String(comment.body), comment.addressesOthers])).toEqual(
+      samples.map(([body, others]) => [body, others]),
+    );
     expect(sent.filter((request) => request.url.endsWith('/user'))).toHaveLength(1);
+  });
+
+  test("reads an App's bot login without its [bot] as Edgar's own handle", async () => {
+    const mention = {
+      id: 7,
+      html_url: `https://github.com/${repo}/issues/3#issuecomment-7`,
+      issue_url: `https://api.github.com/repos/${repo}/issues/3`,
+      body: '@edgar-app use a 5min timeout instead',
+      user: { id: 583231 },
+      created_at: '2020-03-08T09:00:00Z',
+      updated_at: '2020-03-08T09:00:00Z',
+    };
+    const { feeder } = feederWith([
+      answer(200, []),
+      answer(200, [mention]),
+      answer(200, { id: 77, login: 'edgar-app[bot]' }),
+    ]);
+    const result = await feeder.poll(null, signal);
+    expect(result.ok && result.value.comments?.map((comment) => comment.addressesOthers)).toEqual([
+      false,
+    ]);
   });
 
   test('fails the page when the account a mention needs cannot be read', async () => {

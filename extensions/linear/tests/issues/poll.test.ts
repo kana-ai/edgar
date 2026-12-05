@@ -843,46 +843,130 @@ describe('linearFeeder on a mount that takes the cards assigned to its user', ()
 
 describe('linearFeeder comment threads and mentions', () => {
   /**
-   * Polls one comment on a mount that selects by team or label and reads the fields the engine tells talk by.
+   * Polls comments on a mount that selects by team or label and reads the fields the engine tells talk by.
+   * @param nodes The comment nodes.
+   * @param seenBy The API key's user Linear answers with.
+   * @returns Each kept comment's id, thread and whether it addresses others.
+   */
+  async function talkFieldsOf(nodes: readonly unknown[], seenBy: typeof edgarViewer = edgarViewer) {
+    const { result } = await pollWith(nodes, false, seenBy);
+    return (result.ok ? (result.value.comments ?? []) : []).map((mapped) => ({
+      commentId: mapped.commentId,
+      thread: mapped.thread,
+      addressesOthers: mapped.addressesOthers,
+    }));
+  }
+
+  /**
+   * Polls one comment and reads the fields the engine tells talk by.
    * @param comment The comment node.
    * @param seenBy The API key's user Linear answers with.
-   * @returns The comment's thread and whether it addresses others, as the feed comment holds them.
+   * @returns The comment's thread and whether it addresses others.
    */
   async function talkFields(comment: unknown, seenBy: typeof edgarViewer = edgarViewer) {
-    const { result } = await pollWith([comment], false, seenBy);
-    const mapped = result.ok ? result.value.comments?.[0] : undefined;
+    const [mapped] = await talkFieldsOf([comment], seenBy);
     return { thread: mapped?.thread, addressesOthers: mapped?.addressesOthers };
   }
 
-  test("asks Linear for the author of each comment's thread", async () => {
+  /**
+   * Builds a reply node under a thread's first comment.
+   * @param id The reply's id.
+   * @param body The reply's text.
+   * @param first The thread's first comment: its text and its author's id, or null for an integration.
+   * @returns The node.
+   */
+  function replyUnder(id: string, body: string, first: { body: string; user: string | null }) {
+    const user = first.user === null ? null : { id: first.user };
+    return { ...node(id, body, null), parent: { body: first.body, user } };
+  }
+
+  test("asks Linear for the text and the author of each comment's thread", async () => {
     const { sent } = await pollWith([]);
-    expect(JSON.stringify(sent[0]?.body)).toContain('parent { user { id } }');
+    expect(JSON.stringify(sent[0]?.body)).toContain('parent { body user { id } }');
+  });
+
+  test("counts a follow-up in a thread a person started by asking Edgar, after Edgar's reply there, as Edgar's thread", async () => {
+    const asked = '@edgar-bot do X';
+    const edgarReply = { ...replyUnder('c-2', 'Done.', { body: asked, user: 'u-1' }) };
+    const fromEdgar = { ...edgarReply, user: { id: 'me-1', email: 'edgar@example.com' } };
+    const fields = await talkFieldsOf([
+      node('c-1', asked, null),
+      fromEdgar,
+      replyUnder('c-3', 'also Y', { body: asked, user: 'u-1' }),
+    ]);
+    expect(fields).toEqual([
+      { commentId: 'c-1', thread: undefined, addressesOthers: false },
+      {
+        commentId: 'c-3',
+        thread: { startedByEdgar: true, firstComment: untrusted(asked) },
+        addressesOthers: false,
+      },
+    ]);
   });
 
   test.each([
-    ['Edgar started', { user: { id: 'me-1' } }, { startedByEdgar: true }],
-    ['a person started', { user: { id: 'u-2' } }, { startedByEdgar: false }],
-    ['an integration started', { user: null }, { startedByEdgar: false }],
-    ['is none, for a comment that starts one', null, undefined],
-  ])('tells a reply in a thread %s', async (_case, parent, thread) => {
-    const reply = { ...node('c-1', 'This comes from the sql audit', null), parent };
-    expect((await talkFields(reply)).thread).toEqual(thread);
+    ['Edgar started', { body: 'Which client?', user: 'me-1' }, true],
+    [
+      'a person started by linking Edgar',
+      { body: 'https://linear.app/acme/profiles/edgar-bot hi', user: 'u-2' },
+      true,
+    ],
+    ['a person started', { body: 'Where is this from?', user: 'u-2' }, false],
+    ['an integration started', { body: 'Deploy failed', user: null }, false],
+  ])('tells a reply in a thread %s', async (_case, first, startedByEdgar) => {
+    const reply = replyUnder('c-1', 'This comes from the sql audit', first);
+    expect((await talkFields(reply)).thread).toEqual({
+      startedByEdgar,
+      firstComment: untrusted(first.body),
+    });
   });
 
-  test('leaves the thread unknown when Linear sends no parent field', async () => {
+  test('gives no thread for a comment that starts one, or when Linear sends no parent field', async () => {
+    const starts = { ...node('c-1', 'Use a 5min timeout instead', null), parent: null };
+    expect((await talkFields(starts)).thread).toBe(undefined);
     expect((await talkFields(node('c-1', 'Use a 5min timeout instead', null))).thread).toBe(
       undefined,
     );
   });
 
+  test("leaves the thread unknown for a reply that mentions Edgar's user, or when Linear names no handle for it", async () => {
+    const first = { body: 'Where is this from?', user: 'u-2' };
+    expect((await talkFields(replyUnder('c-1', '@edgar-bot fix it', first))).thread).toBe(
+      undefined,
+    );
+    const unnamed = await talkFields(replyUnder('c-1', 'also Y', first), { id: 'me-1' });
+    expect(unnamed.thread).toBe(undefined);
+    const byEdgar = { body: 'Which client?', user: 'me-1' };
+    expect(
+      (await talkFields(replyUnder('c-1', 'the new one', byEdgar), { id: 'me-1' })).thread,
+    ).toEqual({ startedByEdgar: true, firstComment: untrusted('Which client?') });
+  });
+
   test.each([
     ['an @handle of a person', "@jf let's discuss this. Where is this coming from?", true],
+    [
+      'an @handle and two spaces',
+      "  @bill  Unless I'm misunderstanding, this changes nothing",
+      true,
+    ],
     ["a link to a person's profile", 'https://linear.app/acme/profiles/jf thoughts?', true],
-    ['a person beside Edgar', '@edgar-bot and @jf.doe, see this', true],
+    [
+      "a markdown link to a person's profile",
+      '[@jf](https://linear.app/acme/profiles/jf) thoughts?',
+      true,
+    ],
+    ['a person and Edgar', '@jf and @edgar-bot, see this', false],
     ["Edgar's own @handle", '@edgar-bot use a 5min timeout instead', false],
     ["a link to Edgar's profile", 'https://linear.app/acme/profiles/edgar-bot fix it', false],
     ['no mention', 'Use a 5min timeout instead', false],
     ['an email address', 'Mail ops@example.com about it', false],
+    ['a decorator in a code span', 'Add `@Injectable()` to the service', false],
+    ['a package in a code span', 'bump `@types/node` to 24', false],
+    ['a decorator opening a code fence', '```ts\n@Injectable()\n```\nAdd this', false],
+    ['a quoted mention', '> @jf wrote this\nUse a 5min timeout instead', false],
+    ['a scoped package link', 'See npmjs.com/package/@scope/pkg', false],
+    ['an author link', 'As medium.com/@author says', false],
+    ['a mention after the words', 'Use a 5min timeout instead, cc @bill', false],
   ])('tells a comment with %s addresses others or not', async (_case, body, others) => {
     expect((await talkFields(node('c-1', body, null))).addressesOthers).toBe(others);
   });
