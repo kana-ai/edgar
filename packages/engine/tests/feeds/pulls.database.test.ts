@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import {
   err,
+  isBackground,
   microUsd,
   projectId,
   ok,
@@ -15,7 +16,7 @@ import {
 import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
-import type { WatchFailure } from '../../src/feeds/faults';
+import { troubleBound, watchTroubleSignal, type WatchFailure } from '../../src/feeds/faults';
 import { watchPulls } from '../../src/feeds/pulls';
 import { claimWriter, releaseWriter } from '../../src/feeds/revisions';
 import { cardClosedSignal, pullSignal, sendSignal, writerSignal } from '../../src/store/signals';
@@ -215,7 +216,13 @@ describe('watchPulls', () => {
       [8, 'open'],
     ]);
     const forges = new Map([['github', forgeOf(said)]]);
-    const options = { forges, release, signal: new AbortController().signal, limit: 50 };
+    const options = {
+      forges,
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      checkSeconds: 0,
+    };
     await watchPulls(database(), options);
     await database().updateTable('owed_writes').set({ status: 'settled' }).execute();
     expect(await watchPulls(database(), options)).toEqual(
@@ -249,7 +256,13 @@ describe('watchPulls', () => {
         ),
       ],
     ]);
-    const options = { forges, release, signal: new AbortController().signal, limit: 50 };
+    const options = {
+      forges,
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      checkSeconds: 0,
+    };
     const first = await watchPulls(database(), options);
     const second = await watchPulls(database(), options);
     expect(first).toEqual(ok({ checked: 3, closed: 2, failed: 0, failures: [] }));
@@ -274,7 +287,13 @@ describe('watchPulls', () => {
       [5, 'computing'],
     ]);
     const forges = new Map([['github', forgeOf(said)]]);
-    const options = { forges, release, signal: new AbortController().signal, limit: 50 };
+    const options = {
+      forges,
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      checkSeconds: 0,
+    };
     expect(await watchPulls(database(), options)).toEqual(
       ok({ checked: 2, closed: 1, failed: 0, failures: [] }),
     );
@@ -300,7 +319,13 @@ describe('watchPulls', () => {
       .where('id', '=', revision)
       .execute();
     const forges = new Map([['github', forgeOf(new Map<number, Said>([[4, 'conflicting']]))]]);
-    const options = { forges, release, signal: new AbortController().signal, limit: 50 };
+    const options = {
+      forges,
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      checkSeconds: 0,
+    };
     await watchPulls(database(), options);
     expect(await stateOf(parent)).toEqual({ status: 'waiting', payloads: [] });
     await placeRun(database(), revision, 'running');
@@ -329,7 +354,13 @@ describe('watchPulls', () => {
       ok(await claimWriter(open, parent, review, release)),
     );
     const forges = new Map([['github', forgeOf(new Map<number, Said>([[6, 'conflicting']]))]]);
-    const options = { forges, release, signal: new AbortController().signal, limit: 50 };
+    const options = {
+      forges,
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      checkSeconds: 0,
+    };
     await watchPulls(database(), options);
     expect(await stateOf(parent)).toEqual({ status: 'waiting', payloads: [] });
     await transaction(database(), async (open) => ok(await releaseWriter(open, review)));
@@ -340,7 +371,7 @@ describe('watchPulls', () => {
     });
   });
 
-  test('a conflict read while another transaction starts a revision of the run waits for it, then leaves the run waiting', async () => {
+  test('skips a run another transaction holds while it starts a revision of it, and the next pass then leaves the run waiting', async () => {
     await forgetPullWaits();
     const parent = await waitingOn({ mount: 'github', repository: 'octo/example', number: 5 });
     const { project_id: project } = await database()
@@ -367,20 +398,15 @@ describe('watchPulls', () => {
     });
     while (!locked) await pause(10);
     const forges = new Map([['github', forgeOf(new Map<number, Said>([[5, 'conflicting']]))]]);
-    let watched = false;
-    const watching = watchPulls(database(), {
-      forges,
-      release,
-      signal: new AbortController().signal,
-      limit: 50,
-    }).then(() => {
-      watched = true;
-    });
-    await pause(300);
-    expect(watched).toBe(false);
+    const options = { forges, release, signal: new AbortController().signal, limit: 50 };
+    const skipped = await watchPulls(database(), options);
     open();
     await starting;
-    await watching;
+    const checked = await watchPulls(database(), options);
+    expect([skipped, checked]).toEqual([
+      ok({ checked: 0, closed: 0, failed: 0, failures: [] }),
+      ok({ checked: 1, closed: 0, failed: 0, failures: [] }),
+    ]);
     expect(await stateOf(parent)).toEqual({ status: 'waiting', payloads: [] });
   });
 
@@ -396,6 +422,7 @@ describe('watchPulls', () => {
       release,
       signal: new AbortController().signal,
       limit: 50,
+      checkSeconds: 0,
     });
     const expected: WatchFailure[] = [
       {
@@ -416,6 +443,261 @@ describe('watchPulls', () => {
     expect(tally.ok && tally.value.failed).toBe(4);
     for (const run of [unread, unmounted, malformed, dotted])
       expect(await stateOf(run)).toEqual({ status: 'waiting', payloads: [] });
+  });
+});
+
+describe('watchPulls across workers', () => {
+  /**
+   * Makes every claimed check of the given runs due now, as once the interval passed.
+   * @param runs The runs.
+   * @returns Once due.
+   */
+  async function dueNow(runs: readonly RunId[]): Promise<void> {
+    await database()
+      .updateTable('watch_checks')
+      .set({ due_at: sql<Date>`now() - interval '1 second'` })
+      .where('run_id', 'in', runs)
+      .execute();
+  }
+
+  /**
+   * Reads when a run's watch next checks it.
+   * @param run The run.
+   * @returns The due time.
+   */
+  async function dueOf(run: RunId): Promise<Date> {
+    const row = await database()
+      .selectFrom('watch_checks')
+      .select('due_at')
+      .where('run_id', '=', run)
+      .executeTakeFirstOrThrow();
+    return row.due_at;
+  }
+
+  /**
+   * A forge whose pull requests stay open and whose every read takes a while.
+   * @param milliseconds How long each read takes.
+   * @returns The forge.
+   */
+  function slowForge(milliseconds: number): Forge {
+    const open = forgeOf(
+      new Map<number, Said>([
+        [3, 'open'],
+        [4, 'open'],
+      ]),
+    );
+    return {
+      ...open,
+      pull: async (repository, number, signal) => {
+        await pause(milliseconds);
+        return open.pull(repository, number, signal);
+      },
+    };
+  }
+
+  /**
+   * Reads which runs are due now and the failed checks counted for each.
+   * @param runs The runs.
+   * @returns Each run's due state and count, in the order given.
+   */
+  async function checksOf(runs: readonly RunId[]) {
+    const rows = await sql<{
+      readonly run_id: string;
+      readonly due: boolean;
+      readonly failures: number | null;
+    }>`
+      SELECT run_id, due_at <= now() AS due, failures FROM watch_checks WHERE run_id = ANY(${runs}::uuid[])`.execute(
+      database(),
+    );
+    return runs.map((run) => rows.rows.find((row) => row.run_id === run));
+  }
+
+  test('makes the claimed runs it did not check due at once when a shutdown stops the pass', async () => {
+    await forgetPullWaits();
+    const runs = [
+      await waitingOn({ mount: 'github', repository: 'acme/app', number: 3 }),
+      await waitingOn({ mount: 'github', repository: 'acme/app', number: 3 }),
+      await waitingOn({ mount: 'github', repository: 'acme/app', number: 3 }),
+    ];
+    const stop = new AbortController();
+    const open = forgeOf(new Map<number, Said>([[3, 'open']]));
+    const forge: Forge = {
+      ...open,
+      pull: async (repository, number, signal) => {
+        const read = await open.pull(repository, number, signal);
+        stop.abort();
+        return read;
+      },
+    };
+    const pass = await watchPulls(database(), {
+      forges: new Map([['github', forge]]),
+      release,
+      signal: stop.signal,
+      limit: 50,
+    });
+    const due = (await checksOf(runs)).filter((check) => check?.due === true);
+    expect([pass.ok && pass.value.checked, due.length]).toEqual([1, 2]);
+  });
+
+  test('counts a check a shutdown cut off as no failure, and makes its run due at once', async () => {
+    await forgetPullWaits();
+    const run = await waitingOn({ mount: 'github', repository: 'acme/app', number: 9 });
+    const stop = new AbortController();
+    const forge: Forge = {
+      ...forgeOf(new Map<number, Said>()),
+      pull: async () => {
+        stop.abort();
+        return err(unavailable);
+      },
+    };
+    const pass = await watchPulls(database(), {
+      forges: new Map([['github', forge]]),
+      release,
+      signal: stop.signal,
+      limit: 50,
+    });
+    expect(pass).toEqual(ok({ checked: 0, closed: 0, failed: 0, failures: [] }));
+    expect(await checksOf([run])).toEqual([{ run_id: run, due: true, failures: null }]);
+  });
+
+  test('makes a run due one interval after its check ends, not after the claim', async () => {
+    await forgetPullWaits();
+    const run = await waitingOn({ mount: 'github', repository: 'acme/app', number: 3 });
+    const options = {
+      forges: new Map([['github', slowForge(1500)]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+    };
+    await watchPulls(database(), options);
+    const left = await sql<{ readonly seconds: number }>`
+      SELECT extract(epoch FROM due_at - now())::float8 AS seconds FROM watch_checks WHERE run_id = ${run}`.execute(
+      database(),
+    );
+    expect(left.rows[0]?.seconds).toBeGreaterThan(59);
+    expect(left.rows[0]?.seconds).toBeLessThanOrEqual(60);
+  });
+
+  test('stops starting checks once the budget of its batch is spent, so a check never outlives the lease', async () => {
+    await forgetPullWaits();
+    await waitingOn({ mount: 'github', repository: 'acme/app', number: 3 });
+    await waitingOn({ mount: 'github', repository: 'acme/app', number: 4 });
+    const pass = await watchPulls(database(), {
+      forges: new Map([['github', slowForge(100)]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 2,
+      checkSeconds: 0,
+      checkBudgetSeconds: 0.02,
+    });
+    expect(pass.ok && pass.value.checked).toBe(1);
+  });
+
+  test('checks each waiting run once per interval however many workers watch, as background work, and a run whose check failed comes back after the interval', async () => {
+    await forgetPullWaits();
+    const open = await waitingOn({ mount: 'github', repository: 'acme/app', number: 3 });
+    const failing = await waitingOn({ mount: 'github', repository: 'acme/app', number: 9 });
+    const reads: number[] = [];
+    const background: boolean[] = [];
+    const counted = forgeOf(new Map<number, Said>([[3, 'open']]));
+    const forge: Forge = {
+      ...counted,
+      pull: async (repository, number, signal) => {
+        reads.push(number);
+        background.push(isBackground(signal));
+        return counted.pull(repository, number, signal);
+      },
+    };
+    const worker = () => ({
+      forges: new Map([['github', forge]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+    });
+    const first = await watchPulls(database(), worker());
+    const second = await watchPulls(database(), worker());
+    await dueNow([open, failing]);
+    const third = await watchPulls(database(), worker());
+    expect([first, second, third].map((pass) => pass.ok && pass.value.checked)).toEqual([2, 0, 2]);
+    expect(reads.sort((left, right) => left - right)).toEqual([3, 3, 9, 9]);
+    expect(background).toEqual([true, true, true, true]);
+  });
+
+  test('counts failed checks in a row across workers, so the reason is kept once the bound is reached whichever worker checks', async () => {
+    await forgetPullWaits();
+    const stuck = await waitingOn({ mount: 'github', repository: 'acme/app', number: 9 });
+    const worker = () => ({
+      forges: new Map([['github', forgeOf(new Map<number, Said>())]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      checkSeconds: 0,
+    });
+    const workers = [worker(), worker()];
+    for (let pass = 0; pass < troubleBound; pass += 1)
+      await watchPulls(database(), workers[pass % 2] ?? worker());
+    const kept = await database()
+      .selectFrom('signals')
+      .select('payload')
+      .where('run_id', '=', stuck)
+      .where('name', '=', watchTroubleSignal)
+      .execute();
+    expect(kept).toEqual([
+      { payload: { watch: 'pull', stage: 'pull', code: 'error_test_unavailable' } },
+    ]);
+  });
+
+  test('counts a check a rate limit refused toward no kept reason, marks its failure limited, and puts the run off until the reset', async () => {
+    await forgetPullWaits();
+    const limited = await waitingOn({ mount: 'github', repository: 'acme/app', number: 2 });
+    const reset = new Date(Date.now() + 600_000);
+    const refused: ProviderError = {
+      ...unavailable,
+      code: 'error_test_rate_limited',
+      kind: 'rate_limited',
+      progress: 'refused',
+      retryAt: reset,
+    };
+    const forge: Forge = { ...forgeOf(new Map<number, Said>()), pull: async () => err(refused) };
+    const options = {
+      forges: new Map([['github', forge]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      checkSeconds: 0,
+    };
+    const passes = [];
+    for (let pass = 0; pass <= troubleBound; pass += 1) {
+      passes.push(await watchPulls(database(), options));
+      if (pass === 0) expect(await dueOf(limited)).toEqual(reset);
+      await dueNow([limited]);
+    }
+    const kept = await database()
+      .selectFrom('signals')
+      .select('payload')
+      .where('run_id', '=', limited)
+      .where('name', '=', watchTroubleSignal)
+      .execute();
+    expect(kept).toEqual([]);
+    expect(passes[0]).toEqual(
+      ok({
+        checked: 1,
+        closed: 0,
+        failed: 1,
+        failures: [
+          {
+            kind: 'failed',
+            stage: 'pull',
+            code: 'error_test_rate_limited',
+            retry: 'temporary',
+            operation: 'pulls.get',
+            limited: true,
+            retryAt: reset,
+            runId: limited,
+          },
+        ],
+      }),
+    );
   });
 });
 
@@ -508,6 +790,7 @@ describe('watchPulls reading comments', () => {
       release,
       signal: new AbortController().signal,
       limit: 10,
+      checkSeconds: 0,
       intake: {
         kinds: new Map([['github', 'github']]),
         comments: {

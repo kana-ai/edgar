@@ -1,4 +1,5 @@
 import {
+  inBackground,
   ok,
   runId,
   type FleetRelease,
@@ -11,6 +12,7 @@ import {
 import { transaction, type Database, type DatabaseFailure } from '@edgar/database';
 import { z } from 'zod';
 import { sendSignal } from '../store/signals';
+import { boundsOf, mayStart, releaseChecks } from './due';
 import { faultOf, troubled, type WatchFailure, type WatchFault } from './faults';
 import { PullWatch, waitingRuns } from './pulls';
 
@@ -65,7 +67,7 @@ export interface DeployTally {
   readonly failures: readonly WatchFailure[];
 }
 
-/** The releases and forges by mount id, the release that sends, the stop signal, the pass size, the clock, the compare answers already known, kept across passes since whether one commit holds another never changes, and each project's current releases target by project name. */
+/** The releases and forges by mount id, the release that sends, the stop signal, how many waiting runs one pass claims, the clock, the compare answers already known, kept across passes since whether one commit holds another never changes, and each project's current releases target by project name. */
 export interface DeployOptions {
   readonly releases: ReadonlyMap<string, Releases>;
   readonly forges: ReadonlyMap<string, Forge>;
@@ -76,8 +78,10 @@ export interface DeployOptions {
   readonly held: Map<string, boolean>;
   /** Each project's releases target as its configuration names it now, by project name; a waiting run is judged against it, so a project that moves its target moves the runs already waiting, and a project missing here keeps the target stored at the merge. */
   readonly targets?: ReadonlyMap<string, DeployTarget>;
-  /** The failed passes in a row by run, kept across passes; without it no reason is kept on a run. */
-  readonly streaks?: Map<string, number>;
+  /** How long after a check a run is due again, in seconds; 60 unless set. */
+  readonly checkSeconds?: number;
+  /** How long one check may take, in seconds, for the lease on a claimed batch; 15 unless set. */
+  readonly checkBudgetSeconds?: number;
 }
 
 /** Where a watched fix stands: running on every fleet, past its deadline without that, or still to wait for. */
@@ -214,31 +218,44 @@ async function watchOne(
 }
 
 /**
- * One deploy watch pass: each run waiting on `deploy.live` is told once when its merged fix runs on every fleet of its environment, or when its wait is overdue; the provider is asked once per service and environment in a pass.
- * shortcut: every worker runs this pass, as it does the pull watch, so a workspace of N workers asks a provider N times a pass; elect one watcher when a provider's rate limit needs it.
+ * One deploy watch pass, whose provider and forge calls are background work: each run waiting on `deploy.live` whose check is due is claimed under a lease, so one worker checks it per interval however many workers watch, the pass starting no check that could outlive the lease, and a run it did not check, or whose check a shutdown cut off, which counts as no failure, due again at once, and is told once when its merged fix runs on every fleet of its environment, or when its wait is overdue; the provider is asked once per service and environment in a pass.
  * @param database The typed database.
- * @param options The releases, forges, release, stop signal, pass size, clock and known answers.
- * @returns The tally, or the database failure of the read.
+ * @param options The releases, forges, release, stop signal, pass size, clock, known answers, check interval and check budget.
+ * @returns The tally, or the database failure of the claim or of giving unchecked runs back.
  */
 export async function watchDeploys(
   database: Database,
   options: DeployOptions,
 ): Promise<Result<DeployTally, DatabaseFailure>> {
-  const rows = await waitingRuns(database, deploySignal, options.limit);
+  const bounds = boundsOf(options);
+  const startedAt = Date.now();
+  const rows = await waitingRuns(database, deploySignal, bounds);
   if (!rows.ok) return rows;
   const tally = { checked: 0, live: 0, overdue: 0 };
   const failures: WatchFailure[] = [];
   const placements: Placements = new Map();
+  const quiet = { ...options, signal: inBackground(options.signal) };
+  const after = { release: options.release, seconds: bounds.seconds };
+  const unchecked: string[] = [];
   for (const row of rows.value) {
-    if (options.signal.aborted) break;
-    const outcome = await watchOne(database, row, options, placements);
-    tally.checked += 1;
-    if (typeof outcome === 'object') failures.push({ ...outcome, runId: row.runId });
-    else if (outcome !== 'waiting') tally[outcome] += 1;
+    if (options.signal.aborted || !mayStart(bounds, startedAt, Date.now())) {
+      unchecked.push(row.runId);
+      continue;
+    }
+    const outcome = await watchOne(database, row, quiet, placements);
     const fault = typeof outcome === 'object' ? outcome : undefined;
-    const kept = await troubled(database, row.runId, 'deploy', fault, options);
+    if (fault !== undefined && options.signal.aborted) {
+      unchecked.push(row.runId);
+      continue;
+    }
+    tally.checked += 1;
+    if (fault !== undefined) failures.push({ ...fault, runId: row.runId });
+    else if (outcome !== 'waiting' && typeof outcome === 'string') tally[outcome] += 1;
+    const kept = await troubled(database, row.runId, 'deploy', fault, after);
     if (kept !== undefined) failures.push({ ...kept, runId: row.runId });
   }
+  const released = await releaseChecks(database, unchecked);
+  if (!released.ok) return released;
   const failed = new Set(failures.map((failure) => failure.runId)).size;
   return ok({ ...tally, failed, failures });
 }

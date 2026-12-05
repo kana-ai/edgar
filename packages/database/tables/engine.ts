@@ -227,7 +227,20 @@ export interface QuestionsTable {
   readonly asked_at: Generated<Date>;
 }
 
-/** The tables of migrations 0004 and 0013, with the public names of 0027. */
+/** The `watch_checks` table: when a waiting run's watch next checks it, and its failed checks in a row, null until a check judged or failed it. */
+export interface WatchChecksTable {
+  readonly run_id: string;
+  readonly due_at: Date;
+  readonly failures: number | null;
+}
+
+/** The `watch_sweeps` table: when a watch-wide sweep, such as the kept comments', runs next. */
+export interface WatchSweepsTable {
+  readonly name: string;
+  readonly due_at: Date;
+}
+
+/** The tables of migrations 0004, 0013 and 0067, with the public names of 0027. */
 export interface EngineTables {
   readonly runs: RunsTable;
   readonly steps: StepsTable;
@@ -237,4 +250,6 @@ export interface EngineTables {
   readonly leases: LeasesTable;
   readonly artifacts: ArtifactsTable;
   readonly questions: QuestionsTable;
+  readonly watch_checks: WatchChecksTable;
+  readonly watch_sweeps: WatchSweepsTable;
 }

@@ -1,12 +1,13 @@
 import type { JsonValue } from '@edgar/database';
 
-/** The failure facts a run or step row records, as JSON. */
+/** The failure facts a run or step row records, as JSON, and when the vendor said the call may be sent again, which is never stored. */
 export interface FailureFacts {
   readonly code?: string;
   readonly kind: string;
   readonly message?: string;
   readonly retry?: string;
   readonly progress?: string;
+  readonly retryAt?: Date | undefined;
 }
 
 /**

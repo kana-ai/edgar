@@ -1,0 +1,3 @@
+### Fixed
+
+- A feed poll that a rate limit refused no longer counts as a failure, so it no longer sends the `unhealthy` health notice that a feed failed three polls in a row. The feed keeps the refusal as its last failure, unless it is already counting failures in a row, so the health page shows the rate-limit code and when it happened, and it is polled again when the limit resets, at least one poll interval and at most an hour later. A check of a waiting run that a rate limit refused does not count toward the failed checks that keep why the run cannot be checked either, and the run is checked again at the reset, at most an hour later. Other failures count as before. See [health notices](docs/guides/email.md#health-notices).

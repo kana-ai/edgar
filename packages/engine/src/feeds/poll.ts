@@ -1,5 +1,6 @@
 import {
   err,
+  inBackground,
   ok,
   type CallFailure,
   type Feeder,
@@ -38,10 +39,7 @@ async function fetchPage(
   position: FeedPosition | null,
   options: PollOptions,
 ): Promise<Result<PollPage, CallFailure>> {
-  const signal = AbortSignal.any([
-    options.signal,
-    AbortSignal.timeout(options.timeoutSeconds * 1000),
-  ]);
+  const signal = inBackground(options.signal, AbortSignal.timeout(options.timeoutSeconds * 1000));
   const stopped = new Promise<Result<PollPage, CallFailure>>((resolve) => {
     signal.addEventListener('abort', () => resolve(err(noAnswer)), { once: true });
   });
@@ -65,10 +63,7 @@ async function sightingsFor(
   if (options.fixes === undefined) return ok(new Map());
   const waking = page.items.filter((item) => misfitOf(item) === undefined && wakes(feed, item));
   const shared = options.routes?.has(feed.extension) === true;
-  const signal = AbortSignal.any([
-    options.signal,
-    AbortSignal.timeout(options.timeoutSeconds * 1000),
-  ]);
+  const signal = inBackground(options.signal, AbortSignal.timeout(options.timeoutSeconds * 1000));
   return sightingsOf(
     database,
     { extension: feed.extension, project: shared ? undefined : feed.project_id },
@@ -95,10 +90,7 @@ async function holdersFor(
   if (routing === undefined || options.commits === undefined) return ok(new Map());
   const owned = await ownedOf(database, feed.extension, page, routing);
   if (!owned.ok) return owned;
-  const signal = AbortSignal.any([
-    options.signal,
-    AbortSignal.timeout(options.timeoutSeconds * 1000),
-  ]);
+  const signal = inBackground(options.signal, AbortSignal.timeout(options.timeoutSeconds * 1000));
   return ok(await holdersOf(feed, page, routing, options.commits, { owned: owned.value, signal }));
 }
 

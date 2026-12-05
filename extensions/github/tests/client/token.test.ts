@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { generateKeyPairSync, verify } from 'node:crypto';
 import {
+  inBackground,
   ok,
   Secret,
   type LogFields,
@@ -417,6 +418,51 @@ describe('credentialOf', () => {
       new AbortController().signal,
     );
     expect([listed.ok, warned]).toEqual([true, ['github quota low: github-issues issues.list x1']]);
+  });
+
+  test("shares one quota across an installation's mounts, so one mount's answers hold another's background calls", async () => {
+    const reset = String(Math.floor(Date.now() / 1000) + 1800);
+    const low = new Response('[]', {
+      headers: {
+        'x-ratelimit-limit': '5000',
+        'x-ratelimit-remaining': '400',
+        'x-ratelimit-reset': reset,
+        'x-ratelimit-resource': 'core',
+      },
+    });
+    const fake = replay([issued('ghs_app', 60), low, issued('ghs_app', 60), Response.json([])]);
+    const installation = String(Date.now());
+    const of = (mountId: string) =>
+      credentialOf({
+        environment: {
+          GITHUB_APP_ID: '123456',
+          GITHUB_APP_INSTALLATION_ID: installation,
+          GITHUB_APP_PRIVATE_KEY: new Secret(pair.privateKey),
+        },
+        fetch: fake.fetch,
+        mountId,
+        log: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      });
+    const call = (credential: ReturnType<typeof of>, signal: AbortSignal) =>
+      rest(
+        {
+          fetch: fake.fetch,
+          token: credential,
+          method: 'GET',
+          path: '/repos/acme/api/pulls',
+          operation: 'pulls.list',
+          target: 'acme/api',
+        },
+        signal,
+      );
+    const forge = of('acme-forge');
+    await call(of('acme-reviews'), new AbortController().signal);
+    const watch = await call(forge, inBackground(new AbortController().signal));
+    const step = await call(forge, new AbortController().signal);
+    expect([watch.ok ? 'sent' : watch.error.code, step.ok ? 'sent' : step.error.code]).toEqual([
+      'error_github_rate_limited',
+      'sent',
+    ]);
   });
 
   test("shares one meter across a mount's capabilities, and counts no 304", async () => {

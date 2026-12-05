@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { LogFields, Logger } from '@edgar/core';
-import { quotaMeter } from '../../src/client/quota';
+import { quotaGate, quotaMeter, reserveShare, resourceOf } from '../../src/client/quota';
 
 /**
  * The rate-limit headers of an answer with this much of a 5000-call limit left.
@@ -81,5 +81,60 @@ describe('quotaMeter', () => {
     const { meter, warned } = meterOf();
     meter('pulls.get', headers);
     expect(warned).toEqual([]);
+  });
+});
+
+describe('quotaGate', () => {
+  const reset = 1796418000;
+  const before = reset * 1000 - 60_000;
+
+  /**
+   * A gate over windows one meter filled from answers with these counts left.
+   * @param left The calls left each answer reported, in order.
+   * @param now The clock, in milliseconds since the epoch.
+   * @returns The gate.
+   */
+  function gateAfter(left: readonly number[], now: number) {
+    const windows = new Map();
+    const meter = quotaMeter(
+      { info: () => undefined, warn: () => undefined, error: () => undefined },
+      'acme-github',
+      windows,
+    );
+    for (const remaining of left) meter('pulls.get', limited(remaining, reset));
+    return quotaGate(windows, () => now);
+  }
+
+  test('keeps a tenth of the hour for steps: refuses background calls at the reserve until the reset, and lets steps use it', () => {
+    const atReserve = gateAfter([5000 * reserveShare], before);
+    const aboveReserve = gateAfter([5000 * reserveShare + 1], before);
+    expect(reserveShare).toBe(0.1);
+    expect([atReserve('core', true), atReserve('core', false)]).toEqual([
+      new Date(reset * 1000),
+      undefined,
+    ]);
+    expect(aboveReserve('core', true)).toBeUndefined();
+  });
+
+  test('refuses every call once nothing is left, until the window resets', () => {
+    expect(gateAfter([0], before)('core', false)).toEqual(new Date(reset * 1000));
+    expect(gateAfter([0], reset * 1000)('core', true)).toBeUndefined();
+  });
+
+  test('keeps the fewest calls left in a window, so a slower answer that reports more opens nothing', () => {
+    expect(gateAfter([0, 3000], before)('core', false)).toEqual(new Date(reset * 1000));
+  });
+
+  test('refuses nothing on a resource no answer reported yet', () => {
+    expect(gateAfter([0], before)('graphql', false)).toBeUndefined();
+  });
+
+  test.each([
+    ['/graphql', 'graphql'],
+    ['/search/code?q=acme', 'code_search'],
+    ['/search/issues?q=acme', 'search'],
+    ['/repos/acme/app/pulls/1', 'core'],
+  ])('counts a call to %s against %s', (path, resource) => {
+    expect(resourceOf(path)).toBe(resource);
   });
 });
