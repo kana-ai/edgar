@@ -32,7 +32,7 @@ import {
 import { jsonb, transaction, type Database, type DatabaseTransaction } from '@edgar/database';
 import {
   cardStage,
-  enqueueNotice,
+  enqueueRunNotice,
   tellRequester,
   tellRequesterEnded,
   enqueueQuestion,
@@ -710,14 +710,14 @@ export function handOverOf(): CardPorts['handOver'] {
 }
 
 /**
- * Builds the port that queues a notice for people in the step's own transaction, keyed by run so a replayed step queues it once; a question goes into the run's thread once a person answered there, and to the person who started the run, on the channels they chose for a run that waits on them.
+ * Builds the port that queues a notice for people in the step's own transaction, keyed by run so a replayed step queues it once; a reply to one person's own request, such as a review done, goes only to the person who asked for the run; a question goes into the run's thread once a person answered there, and to the person who started the run, on the channels they chose for a run that waits on them.
  * @returns The port.
  */
 export function notifyOf(): CardPorts['notify'] {
   return async (context, notice, key) => {
     const queued = { runId: context.runId, dedupeKey: `${context.runId}:${key}` };
     if (notice.kind !== 'question')
-      return enqueueNotice(context.transaction, { ...queued, notice });
+      return enqueueRunNotice(context.transaction, { ...queued, notice });
     await enqueueQuestion(context.transaction, { ...queued, notice });
     await tellRequester(context.transaction, context.runId, {
       event: 'waiting',

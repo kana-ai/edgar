@@ -11,12 +11,15 @@ const PermissionRequest = z.object({
   tool_input: z.record(z.string(), z.unknown()),
 });
 
-/** The file an edit names. */
-const Edited = z.object({ file_path: z.string().min(1) });
+/** The file an edit names: a file, or a notebook. */
+const Edited = z.union([
+  z.object({ file_path: z.string().min(1) }),
+  z.object({ notebook_path: z.string().min(1) }),
+]);
 
 /** Why an edit Claude Code asks about is refused. */
-export const notNote =
-  'Only a person changes this file. Of the files Claude Code protects, a session may edit the Markdown notes under .claude in its checkout. Leave this one as it is and go on.';
+export const refusedEdit =
+  'A session changes files only inside its checkout, never in its .git folder, and inside a .claude folder only Markdown notes. Leave this file as it is and go on.';
 
 /**
  * Follows every link of a path that exists.
@@ -50,26 +53,46 @@ function realOf(path: string): string | undefined {
 }
 
 /**
- * Tells whether a tool call edits a Markdown note in a `.claude` folder of the checkout, such as a skill; settings, hooks and every other file there are not notes, and neither is one whose real file is not Markdown inside the checkout.
+ * Reads the path an edit names.
+ * @param input The tool input.
+ * @returns The path, or undefined when the input names none.
+ */
+function editedPath(input: Readonly<Record<string, unknown>>): string | undefined {
+  const edited = Edited.safeParse(input);
+  if (!edited.success) return undefined;
+  return 'file_path' in edited.data ? edited.data.file_path : edited.data.notebook_path;
+}
+
+/**
+ * Tells whether a path inside the checkout is one a session may change: nothing in .git, and inside a .claude folder only Markdown notes, since Claude Code's settings, hooks and scripts there would run for every person who opens the repository.
+ * @param named The path, relative to the checkout.
+ * @returns Whether a session may change it.
+ */
+function mayChange(named: string): boolean {
+  const parts = named.split('/');
+  if (parts[0] === '.git') return false;
+  return !parts.slice(0, -1).includes('.claude') || named.endsWith('.md');
+}
+
+/**
+ * Tells whether a tool call edits a file a session may change: a file whose real place, through every link, is inside the checkout, outside its .git folder and, inside a .claude folder, a Markdown note. Which of those files a project keeps for a person is the guard's decision, made before Claude Code asks, and its protected files are read-only in the sandbox.
  * @param checkout The checkout's folder.
  * @param tool The Claude tool name.
  * @param input The tool input.
- * @returns Whether it edits a note.
+ * @returns Whether it edits a file the session may change.
  */
-export function editsNote(
+export function editsCheckout(
   checkout: string,
   tool: string,
   input: Readonly<Record<string, unknown>>,
 ): boolean {
-  const edited = Edited.safeParse(input);
-  if (!edited.success || guardToolOf(tool, 'shell') !== 'fs.edit') return false;
-  const path = resolve(checkout, edited.data.file_path);
+  const file = editedPath(input);
+  if (file === undefined || guardToolOf(tool, 'shell') !== 'fs.edit') return false;
+  const path = resolve(checkout, file);
   const [root, real] = [followed(checkout), realOf(path)];
   if (root === undefined || real === undefined) return false;
-  const named = relative(checkout, path);
-  return (
-    named.split('/').slice(0, -1).includes('.claude') &&
-    [named, relative(root, real)].every((note) => note.endsWith('.md') && inside(checkout, note))
+  return [relative(checkout, path), relative(root, real)].every(
+    (named) => inside(checkout, named) && mayChange(named),
   );
 }
 
@@ -86,9 +109,9 @@ export function permissionOutput(text: string, checkout: string): string | undef
   );
   const hook = PermissionRequest.safeParse(json.ok ? json.value : undefined);
   if (!hook.success) return undefined;
-  const decision = editsNote(checkout, hook.data.tool_name, hook.data.tool_input)
-    ? { behavior: 'allow' }
-    : { behavior: 'deny', message: notNote };
+  const { tool_name: tool, tool_input: input } = hook.data;
+  const refused = guardToolOf(tool, 'shell') === 'fs.edit' && !editsCheckout(checkout, tool, input);
+  const decision = refused ? { behavior: 'deny', message: refusedEdit } : { behavior: 'allow' };
   return JSON.stringify({
     hookSpecificOutput: { hookEventName: 'PermissionRequest', decision },
   });

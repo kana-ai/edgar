@@ -434,6 +434,53 @@ describe('the notify port', () => {
   });
 });
 
+describe("the notify port's reply to one person's own request", () => {
+  test('queues a review done for the person who asked for the run, and none for the channel', async () => {
+    const run = await runOf('reviewing');
+    const name = `acme-${crypto.randomUUID()}`;
+    const member = await fresh.database
+      .insertInto('members')
+      .values({
+        identity: name,
+        email: `${name}@example.com`,
+        display_name: name,
+        chat_user: 'U0ACME0001',
+        chat_handle: 'acme',
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    await fresh.database
+      .updateTable('runs')
+      .set({ requested_by: member.id })
+      .where('id', '=', run)
+      .execute();
+    const notice = {
+      kind: 'review_done' as const,
+      card: undefined,
+      summary: 'Applied the changes asked for in review.',
+      behalf: undefined,
+      pulls: [],
+      risk: undefined,
+    };
+    await transaction(fresh.database, async (open) => {
+      await notifyOf()(
+        { runId: run, step: 'revised', transaction: open },
+        notice,
+        'review_done:c1',
+      );
+      return ok(undefined);
+    });
+    const rows = await fresh.database
+      .selectFrom('outbox')
+      .select(['subscriber', 'dedupe_key'])
+      .where('run_id', '=', run)
+      .execute();
+    expect(rows).toEqual([
+      { subscriber: `person:${member.id}:chat`, dedupe_key: `${run}:review_done:c1` },
+    ]);
+  });
+});
+
 describe('the decide port', () => {
   test("keeps Edgar's answer for the run's wait once, in the step's transaction, across a replayed step", async () => {
     const run = await runOf('deciding');

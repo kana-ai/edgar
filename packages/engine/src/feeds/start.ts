@@ -1,6 +1,5 @@
 import {
   err,
-  memberId,
   ok,
   problem,
   runId,
@@ -21,6 +20,7 @@ import {
 } from '@edgar/database';
 import { sql } from 'kysely';
 import { owe } from '../delivery/owe';
+import { requesterOf } from '../delivery/people';
 import { errors } from '../error';
 import { createRun, type CreatedRun, type NewRun } from '../store/runs';
 import { againOf, familyRuns, nextNumber, repeatKey } from './family';
@@ -281,27 +281,6 @@ export async function runFor(
     .where('id', '=', row)
     .execute();
   return run.created ? 'started' : 'stored';
-}
-
-/**
- * Finds the member a run is on behalf of, so it uses their own keys: the first of the requester's granted emails that a member who is not archived signed in with.
- * @param open The page's transaction.
- * @param emails The requester's granted emails, best first, lowercase as grants and members hold them.
- * @returns The member, or null for nobody.
- */
-async function requesterOf(
-  open: DatabaseTransaction,
-  emails: readonly string[],
-): Promise<MemberId | null> {
-  if (emails.length === 0) return null;
-  const rows = await open
-    .selectFrom('members')
-    .select(['id', 'email'])
-    .where('email', 'in', emails)
-    .where('archived_at', 'is', null)
-    .execute();
-  const found = emails.flatMap((email) => rows.filter((row) => row.email === email));
-  return found[0] === undefined ? null : memberId.parse(found[0].id);
 }
 
 /**

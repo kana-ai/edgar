@@ -57,9 +57,9 @@ export function personOf(
 }
 
 /**
- * Queues a notice for each of some people on each channel they chose for its event, in the transaction of the fact behind it, with every key shape redacted; a repeat of the same dedupe key is kept once per person and channel.
+ * Queues a notice for each of some people on each channel they chose for its event, or on the one channel the caller already picked from those choices, in the transaction of the fact behind it, with every key shape redacted; a repeat of the same dedupe key is kept once per person and channel.
  * @param open The caller's transaction.
- * @param queued The run it belongs to, the event it is, its dedupe key, the notice and the people it is for.
+ * @param queued The run it belongs to, the event it is, its dedupe key, the notice, the people it is for, and the one channel, when the caller picked it.
  * @returns Once every row is stored.
  */
 export async function enqueuePersonal(
@@ -70,13 +70,14 @@ export async function enqueuePersonal(
     readonly dedupeKey: string;
     readonly notice: QueuedNotice;
     readonly people: readonly MemberId[];
+    readonly channel?: NotifyChannel;
   },
 ): Promise<void> {
   const choices = await choicesOf(open, [...new Set(queued.people)]);
   const payload = outward(z.json().parse(JSON.parse(JSON.stringify(queued.notice))));
   for (const [member, chosen] of choices)
     for (const channel of notifyChannels)
-      if (chosen[queued.event][channel])
+      if (queued.channel === undefined ? chosen[queued.event][channel] : queued.channel === channel)
         await enqueue(open, {
           subscriber: personalSubscriber(member, channel),
           runId: queued.runId,

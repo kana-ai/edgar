@@ -7,7 +7,7 @@ The `claude-sdk` extension gives EDGAR agent sessions driven with the Claude Age
 - An agent uses it when its `AGENT.md` says `runtime: claude-sdk`.
 - `edgard` drives each turn with the SDK. The SDK starts the `claude` command line, which runs as a piped process inside the session's sandboxed unit, never on the host, with the session environment only. So `claude` must be installed on the worker, on `EDGAR_SESSION_PATH`.
 - Every tool call goes through EDGAR's guard, as a blocking pre-tool hook and as the SDK's permission check.
-- Of the files Claude Code protects, a session edits only the Markdown notes under a `.claude` folder of its checkout. See [the guard](../concepts/sessions-and-sandbox.md#the-guard).
+- An edit Claude Code asks about again goes to the guard when it is inside the checkout, outside its `.git` folder and, under a `.claude` folder, a Markdown note; it is refused anywhere else. See [the guard](../concepts/sessions-and-sandbox.md#the-guard).
 - Only the session's own tools exist, and none is pre-allowed. User, project and local settings and MCP servers are off, but for the host's own, which serves the [tools of extensions](../concepts/sessions-and-sandbox.md#tools-of-extensions) the session holds.
 - Sessions can be resumed.
 - When the `AGENT.md` sets `effort`, EDGAR passes it as the SDK's `effort` option.

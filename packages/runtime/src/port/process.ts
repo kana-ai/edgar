@@ -322,7 +322,7 @@ export async function stopUnit(run: RunCommand, name: string): Promise<void> {
 }
 
 /**
- * Removes a finished run's slot through the root launcher: an agent user owns what its sessions wrote there, so edgard's own user cannot delete it; the launcher removes only that run's folder under its slot root, and a slot already gone counts as removed.
+ * Removes a finished run's slot through the root launcher: a session cut off before the launcher gave its files back leaves them with its agent user, so edgard's own user cannot delete them; the launcher removes only that run's folder under its slot root, and a slot already gone counts as removed.
  * @param run Runs the command.
  * @param runId The run the slot belongs to.
  * @returns Once the slot is gone; rejects when the launcher could not remove it, as a plain folder remove rejects.

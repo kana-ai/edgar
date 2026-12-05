@@ -21,7 +21,7 @@ import { outwardRedactor } from '../../src/delivery/owe';
 import { deliverPersonal, enqueuePersonal, personOf } from '../../src/delivery/personal';
 import { errors } from '../../src/error';
 import { tellEnded } from '../../src/delivery/endings';
-import { tellRequesterEnded } from '../../src/delivery/requester';
+import { enqueueRunNotice, tellRequesterEnded } from '../../src/delivery/requester';
 import { release, seedProject, seedRun, sendBack } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
@@ -424,5 +424,55 @@ describe('a notice of a run someone asked for', () => {
     });
     await deliver(notifier);
     expect(direct.map(({ notice }) => notice.kind)).toEqual(['ended']);
+  });
+});
+
+describe("a reply to one person's own request", () => {
+  const done: QueuedNotice = {
+    kind: 'review_done',
+    card,
+    summary: 'Applied the changes asked for in review.',
+    behalf: undefined,
+    pulls: [],
+    risk: undefined,
+  };
+
+  /**
+   * Queues a review done of a run as a workflow does.
+   * @param run The run.
+   * @returns Once queued.
+   */
+  async function reviewed(run: RunId): Promise<void> {
+    await transaction(database(), async (open) => {
+      await enqueueRunNotice(open, {
+        runId: run,
+        dedupeKey: `${run}:review_done:${crypto.randomUUID()}`,
+        notice: done,
+      });
+      return ok(undefined);
+    });
+  }
+
+  test('reaches the person who asked in a direct message, and nothing is posted to the channel', async () => {
+    const { run } = await askedRun();
+    const { notifier, posts, direct } = chat();
+    await reviewed(run);
+    await deliver(notifier);
+    expect(posts).toEqual([]);
+    expect(direct.map(({ notice }) => notice.kind)).toEqual(['review_done']);
+  });
+
+  test('is sent nowhere when nobody asked for the run, and its row says it was skipped', async () => {
+    const run = await seedRun(database(), await seedProject(database()));
+    const { notifier, posts, direct } = chat();
+    await reviewed(run);
+    await deliver(notifier);
+    expect([posts, direct]).toEqual([[], []]);
+    const rows = await database()
+      .selectFrom('outbox')
+      .select(['subscriber', 'status'])
+      .where('run_id', '=', run)
+      .execute();
+    expect(rows).toEqual([{ subscriber: 'notifier', status: 'skipped' }]);
   });
 });

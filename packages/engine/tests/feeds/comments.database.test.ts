@@ -95,12 +95,14 @@ function keysOf(input: unknown): string[] {
  * @param comments The page's comments.
  * @param flows The workflows the worker runs.
  * @param items The page's items.
+ * @param kind The extension the feeder comes from, which decides how an author's id maps to a grant.
  * @returns The options.
  */
 function options(
   comments: readonly FeedComment[],
   flows: readonly Workflow[] = workflows,
   items: readonly FeedItem[] = [],
+  kind = 'cards',
 ): PollOptions {
   const page = {
     items,
@@ -109,10 +111,15 @@ function options(
     complete: true,
   };
   return {
-    feeders: new Map([['cards', { feeder: { poll: async () => ok(page) }, kind: 'cards' }]]),
+    feeders: new Map([['cards', { feeder: { poll: async () => ok(page) }, kind }]]),
     workflows: flows,
     access: {
-      grants: [{ email: 'team@example.com', role: 'operator' }],
+      grants: [
+        { email: 'team@example.com', role: 'operator' },
+        { email: 'lead@example.com', role: 'operator' },
+        { email: 'octo@example.com', role: 'operator', github_id: 4242 },
+        { email: 'viewer@example.com', role: 'viewer' },
+      ],
       bots: ['edgar@example.com'],
     },
     release,
@@ -121,7 +128,7 @@ function options(
     timeoutSeconds: 5,
     maxPages: 1,
     signal: new AbortController().signal,
-    kinds: new Map([['cards', 'cards']]),
+    kinds: new Map([['cards', kind]]),
   };
 }
 
@@ -215,6 +222,7 @@ async function retries(retry: RunId, of: RunId): Promise<void> {
  * @param comments The page's comments.
  * @param flows The workflows the worker runs.
  * @param items The page's items.
+ * @param kind The extension the feeder comes from.
  * @returns The tick's started count.
  */
 async function poll(
@@ -222,11 +230,12 @@ async function poll(
   comments: readonly FeedComment[],
   flows: readonly Workflow[] = workflows,
   items: readonly FeedItem[] = [],
+  kind = 'cards',
 ): Promise<number> {
   await sql`UPDATE cursors SET due_at = now() - interval '1 second' FROM feeds WHERE feeds.id = cursors.feed_id AND feeds.project_id = ${project} AND feeds.archived_at IS NULL`.execute(
     database(),
   );
-  const tick = await pollFeed(database(), options(comments, flows, items));
+  const tick = await pollFeed(database(), options(comments, flows, items, kind));
   return tick.ok ? (tick.value?.started ?? -1) : -1;
 }
 
@@ -254,6 +263,50 @@ async function startedFor(project: ProjectId) {
     .orderBy('dedupe_key')
     .execute();
   return { runs, signals };
+}
+
+/**
+ * Signs a member in with an address; each test that signs one in lets them leave before it ends, so the next test starts with nobody signed in under it.
+ * @param email The address they signed in with, lowercase as members hold it.
+ * @returns Their member id.
+ */
+async function signIn(email: string): Promise<string> {
+  const row = await database()
+    .insertInto('members')
+    .values({ identity: `acme-${crypto.randomUUID()}`, email, display_name: 'Acme Person' })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return row.id;
+}
+
+/**
+ * Lets a member leave the workspace.
+ * @param member The member.
+ * @returns Once they left.
+ */
+async function leave(member: string): Promise<void> {
+  await database()
+    .updateTable('members')
+    .set({ archived_at: sql`now()` })
+    .where('id', '=', member)
+    .execute();
+}
+
+/**
+ * Reads whom a project's runs of some trigger keys record as their requester, oldest first.
+ * @param project The project.
+ * @param keys The start of their trigger keys.
+ * @returns Each run's trigger key and requester.
+ */
+async function requesters(project: ProjectId, keys: string) {
+  return database()
+    .selectFrom('runs')
+    .select(['trigger_key', 'requested_by'])
+    .where('project_id', '=', project)
+    .where('trigger_key', 'like', `${keys}%`)
+    .orderBy('created_at')
+    .orderBy('id')
+    .execute();
 }
 
 describe('comments', () => {
@@ -1010,6 +1063,27 @@ describe('a comment on a card Edgar filed for a run', () => {
     expect(new Set(linked.map((row) => row.run_id)).size).toBe(1);
   });
 
+  test("records the member who wrote the page's newest comment, case aside, as the new run's requester", async () => {
+    const project = await oneFeed();
+    await filedRun(project, 'filed-who', { status: 'failed' });
+    const member = await signIn('team@example.com');
+    const lead = await signIn('lead@example.com');
+    const older = filedOn('filed-who', `w-${crypto.randomUUID()}`, {
+      author: { id: 'author-lead', email: 'Lead@Example.com' },
+      createdAt: soon(60),
+    });
+    const newer = filedOn('filed-who', `w-${crypto.randomUUID()}`, {
+      author: { id: 'author-team', email: 'Team@Example.COM' },
+      createdAt: soon(120),
+    });
+    expect(await poll(project, [newer, older])).toBe(1);
+    await leave(member);
+    await leave(lead);
+    expect(await requesters(project, 'retry:comment:')).toEqual([
+      { trigger_key: `retry:comment:${newer.commentId}`, requested_by: member },
+    ]);
+  });
+
   test('decides the trust of the new run again, so an item author who lost their grant starts an outside run', async () => {
     const project = await oneFeed();
     await filedRun(project, 'filed-t', { author: 'gone@example.com' });
@@ -1280,5 +1354,67 @@ describe('talk between people on a card Edgar holds', () => {
       .where('run_id', '=', run)
       .execute();
     expect(signals).toEqual([{ dedupe_key: `question:${question}` }]);
+  });
+});
+
+describe('the person a comment run records as its requester', () => {
+  test('a revise run records the current member whose sign-in address the comment author has, case aside, and nobody without one', async () => {
+    const project = await oneFeed();
+    await readyRun(project);
+    const ids = [1, 2, 3].map((index) => `who-${index}-${crypto.randomUUID()}`);
+    const [before, signed, after] = ids.map((id) =>
+      comment(id, { author: { id: 'author-team', email: 'Team@Example.com' } }),
+    );
+    if (before === undefined || signed === undefined || after === undefined)
+      throw new Error('three comments');
+    expect(await poll(project, [before])).toBe(1);
+    const member = await signIn('team@example.com');
+    expect(await poll(project, [signed])).toBe(1);
+    await leave(member);
+    expect(await poll(project, [after])).toBe(1);
+    expect(await requesters(project, 'revise:')).toEqual([
+      { trigger_key: `revise:${before.commentId}`, requested_by: null },
+      { trigger_key: `revise:${signed.commentId}`, requested_by: member },
+      { trigger_key: `revise:${after.commentId}`, requested_by: null },
+    ]);
+  });
+
+  test('an answer run records the team member a mention came from, and nobody for a member off the team or a stranger', async () => {
+    const project = await oneFeed();
+    const member = await signIn('team@example.com');
+    const viewer = await signIn('viewer@example.com');
+    const card = upstreamId.parse(`CARD-${crypto.randomUUID()}`);
+    const asks = untrusted('@edgar why is this slow?');
+    const from = (id: string, email: string) =>
+      comment(`ask-${crypto.randomUUID()}`, { on: card, author: { id, email }, body: asks });
+    const known = from('author-team', 'TEAM@example.com');
+    const watching = from('author-viewer', 'viewer@example.com');
+    const stranger = from('author-stranger', `stranger-${crypto.randomUUID()}@example.org`);
+    expect(await poll(project, [known, watching, stranger])).toBe(3);
+    await leave(member);
+    await leave(viewer);
+    const byKey = (left: { trigger_key: string }, right: { trigger_key: string }) =>
+      left.trigger_key.localeCompare(right.trigger_key);
+    expect((await requesters(project, 'answer:')).toSorted(byKey)).toEqual(
+      [
+        { trigger_key: `answer:${known.commentId}`, requested_by: member },
+        { trigger_key: `answer:${watching.commentId}`, requested_by: null },
+        { trigger_key: `answer:${stranger.commentId}`, requested_by: null },
+      ].toSorted(byKey),
+    );
+  });
+
+  test('a revise run from a GitHub author with no address records the member whose grant names their id', async () => {
+    const project = await oneFeed();
+    await readyRun(project);
+    const member = await signIn('octo@example.com');
+    const review = comment(`gh-${crypto.randomUUID()}`, {
+      author: { id: '4242', email: undefined },
+    });
+    expect(await poll(project, [review], workflows, [], 'github')).toBe(1);
+    await leave(member);
+    expect(await requesters(project, 'revise:')).toEqual([
+      { trigger_key: `revise:${review.commentId}`, requested_by: member },
+    ]);
   });
 });

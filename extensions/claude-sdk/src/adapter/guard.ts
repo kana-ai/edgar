@@ -1,5 +1,5 @@
 import type { CanUseTool, HookCallback } from '@anthropic-ai/claude-agent-sdk';
-import { editsNote, guardToolOf, notNote } from '@edgar/extension-claude-code';
+import { editsCheckout, guardToolOf, refusedEdit } from '@edgar/extension-claude-code';
 import { askGuard, type GuardAnswer } from '@edgar/runtime';
 
 /** Where the SDK's callbacks send each tool call, and the session's checkout. */
@@ -34,15 +34,15 @@ function ask(
 }
 
 /**
- * Builds the SDK's permission callback: every permission request goes to the guard; an edit Claude Code still asks about, the PreToolUse hook having allowed it, is of a file Claude Code protects, so only an edit of a note in the checkout goes on to it.
+ * Builds the SDK's permission callback: every permission request goes to the guard; an edit Claude Code still asks about, the PreToolUse hook having allowed it, is of a file Claude Code protects, so it goes on to the guard only inside the checkout, outside .git.
  * @param target The guard.
  * @returns The callback.
  */
 export function guardPermission(target: GuardTarget): CanUseTool {
   return async (tool, input, options) => {
     const edit = guardToolOf(tool, target.shellTool) === 'fs.edit';
-    if (edit && (target.checkout === null || !editsNote(target.checkout, tool, input)))
-      return { behavior: 'deny', message: notNote };
+    if (edit && (target.checkout === null || !editsCheckout(target.checkout, tool, input)))
+      return { behavior: 'deny', message: refusedEdit };
     const answer = await ask(target, tool, input, options.toolUseID);
     return answer.decision === 'allow'
       ? { behavior: 'allow', updatedInput: input }

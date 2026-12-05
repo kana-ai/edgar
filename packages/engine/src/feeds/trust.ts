@@ -97,8 +97,18 @@ export function requesterEmails(
   const wrote =
     rules.kind === 'github' ||
     (asked.email !== undefined && asked.email.toLowerCase() === item.author.email?.toLowerCase());
-  if (!wrote || authorTrust(item.author, rules) !== 'team') return [];
-  return emailsOf(item.author, rules).filter((email) => roleOf(email, rules) !== undefined);
+  return wrote ? teamEmails(item.author, rules) : [];
+}
+
+/**
+ * The granted emails of an author on the team, in grant order (GitHub id, then verified email), so the run they asked for records them and uses their own keys: none for an author who is not on the team.
+ * @param author The author.
+ * @param rules The grants, the project and the feeder's extension.
+ * @returns The emails, best first; empty for an author off the team.
+ */
+export function teamEmails(author: Author, rules: TrustRules): readonly string[] {
+  if (authorTrust(author, rules) !== 'team') return [];
+  return emailsOf(author, rules).filter((email) => roleOf(email, rules) !== undefined);
 }
 
 /**

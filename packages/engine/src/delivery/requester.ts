@@ -1,9 +1,11 @@
+import { sql } from 'kysely';
 import { memberId, type Notice, type NotifyEvent, type RunId } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { z } from 'zod';
-import type { QueuedNotice } from './notify';
+import { enqueueNotice, type QueuedNotice } from './notify';
+import { personalRoute, routeOf } from './people';
 import { enqueuePersonal } from './personal';
-import { stopKey } from './turn';
+import { stopKey, thisTurn } from './turn';
 
 /** The part of a run's input that names its card by its short key and its link. */
 const RunKey = z.object({
@@ -36,6 +38,28 @@ const endedText = {
     readonly text: string;
   }
 >;
+
+/**
+ * Queues a run's notice for whoever it is for, in the transaction of the fact behind it: an announcement goes where the notifier posts; a reply to one person's own request, such as a review done, goes only to the person who asked for the run, on the one channel their choices and linked chat account allow, and one that reaches nobody is kept as a notifier row that delivery skips, so the outbox shows it went nowhere.
+ * @param open The caller's transaction.
+ * @param queued The run, its dedupe key and the notice.
+ * @returns Once the notice is queued.
+ */
+export async function enqueueRunNotice(
+  open: DatabaseTransaction,
+  queued: { readonly runId: RunId; readonly dedupeKey: string; readonly notice: QueuedNotice },
+): Promise<void> {
+  const route = routeOf(queued.notice.kind);
+  const to =
+    route.to === 'person' ? await personalRoute(open, queued.runId, route.event) : undefined;
+  if (route.to === 'workspace' || to === undefined) return enqueueNotice(open, queued);
+  await enqueuePersonal(open, {
+    ...queued,
+    event: route.event,
+    people: [to.member],
+    channel: to.channel,
+  });
+}
 
 /**
  * Queues a notice for the person who started a run, on the channels they chose for its event, in the transaction of the fact behind it; a run nobody started, such as one a feeder found, tells nobody, and neither does a change the person made themselves.
@@ -71,7 +95,24 @@ export async function tellRequester(
 }
 
 /**
- * Tells the person who started a run, once and once more after each time it was sent back, that it finished, left its work unfinished, failed or was cancelled, naming its card by its key and title, and why when the caller knows; a cancel they made themselves tells them nothing.
+ * Tells whether a run already queued a review done in its current turn, the reply that tells its person the change they asked for is made, so its plain finish would only repeat it; one from before a person sent the run back does not count.
+ * @param open The caller's transaction.
+ * @param run The run.
+ * @returns Whether it did.
+ */
+async function toldDone(open: DatabaseTransaction, run: RunId): Promise<boolean> {
+  const row = await open
+    .selectFrom('outbox')
+    .select('id')
+    .where('run_id', '=', run)
+    .where(sql<boolean>`payload->>'kind' = 'review_done'`)
+    .where(thisTurn(run))
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/**
+ * Tells the person who started a run, once and once more after each time it was sent back, that it finished, left its work unfinished, failed or was cancelled, except a finish a review done already told them, naming its card by its key and title, and why when the caller knows; a cancel they made themselves tells them nothing.
  * @param open The transaction that ends the run, or that of the step that left its work unfinished.
  * @param run The run.
  * @param to How it ended.
@@ -96,6 +137,7 @@ export async function tellRequesterEnded(
     title: row?.title.trim() ?? '',
     source: undefined,
   };
+  if (to === 'succeeded' && (await toldDone(open, run))) return;
   const { event, outcome, text } = endedText[to];
   await tellRequester(open, run, {
     event,
