@@ -188,6 +188,17 @@ async function closedComments() {
     .execute();
 }
 
+/**
+ * Waits a while, so another transaction can get as far as it will.
+ * @param milliseconds How long.
+ * @returns Once the time passed.
+ */
+async function pause(milliseconds: number): Promise<void> {
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, milliseconds);
+  });
+}
+
 describe('watchPulls', () => {
   test('tells an open pull request once that its card closed upstream, and says nothing on one that merged', async () => {
     await forgetPullWaits();
@@ -301,6 +312,50 @@ describe('watchPulls', () => {
       status: 'pending',
       payloads: [{ number: 4, state: 'conflicting' }],
     });
+  });
+
+  test('a conflict read while another transaction starts a revision of the run waits for it, then leaves the run waiting', async () => {
+    await forgetPullWaits();
+    const parent = await waitingOn({ mount: 'github', repository: 'octo/example', number: 5 });
+    const { project_id: project } = await database()
+      .selectFrom('runs')
+      .select('project_id')
+      .where('id', '=', parent)
+      .executeTakeFirstOrThrow();
+    let open = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    let locked = false;
+    const revision = await seedRun(database(), projectId.parse(project), 'revise:c10');
+    const starting = transaction(database(), async (locking) => {
+      await locking.selectFrom('runs').select('id').where('id', '=', parent).forUpdate().execute();
+      await locking
+        .updateTable('runs')
+        .set({ input: jsonb({ runId: parent }) })
+        .where('id', '=', revision)
+        .execute();
+      locked = true;
+      await gate;
+      return ok(undefined);
+    });
+    while (!locked) await pause(10);
+    const forges = new Map([['github', forgeOf(new Map<number, Said>([[5, 'conflicting']]))]]);
+    let watched = false;
+    const watching = watchPulls(database(), {
+      forges,
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+    }).then(() => {
+      watched = true;
+    });
+    await pause(300);
+    expect(watched).toBe(false);
+    open();
+    await starting;
+    await watching;
+    expect(await stateOf(parent)).toEqual({ status: 'waiting', payloads: [] });
   });
 
   test('counts a failed read, an unknown mount and a malformed input as failed, with the run, the stage and the code, and signals nothing', async () => {
