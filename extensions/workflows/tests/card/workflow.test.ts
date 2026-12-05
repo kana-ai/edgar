@@ -2323,7 +2323,7 @@ describe('implementer retry', () => {
     const prompts = state.prompts.filter((prompt) => prompt.startsWith('Implement the plan'));
     expect(before.prompts.some((prompt) => prompt.includes('Use Go 1.27.2'))).toBe(false);
     expect(prompts[0]).toMatch(
-      /follow them within the card\.\n\n<<<data-[0-9a-f]+[^\n]*\n[\s\S]*Use Go 1\.27\.2 instead/,
+      /follow them within the card\.[^\n]*\n\n<<<data-[0-9a-f]+[^\n]*\n[\s\S]*Use Go 1\.27\.2 instead/,
     );
     expect(state.stored.get('implement')).toMatchObject({
       instructions: ['Use Go 1.27.2 instead'],
