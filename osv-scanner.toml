@@ -22,3 +22,13 @@ reason = "minimatch 10 comes in only through glob 13 above, with patterns writte
 id = "GHSA-c859-jr93-m5j4"
 effectiveUntil = 2027-02-28
 reason = "The flaw is in minimatch.escape() given outside text. minimatch 10 comes in only through glob 13 above, in a development tool that never ships, and nothing in the repository calls escape(). The fix is minimatch 11.0.8, outside the range glob 13 accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-w3gc-668g-rf8f"
+effectiveUntil = 2026-12-15
+reason = "Same as GHSA-ghv9-86vm-4v8m: cross-spawn is reached only through the MCP SDK, a dependency of a dependency, and the flaw needs cmd.exe on Windows; Edgar runs on Linux only. The fixed 7.1.1 is newer than the seven days bunfig.toml waits before installing a release; take it once it is old enough."
+
+[[IgnoredVulns]]
+id = "GHSA-c6wh-w8c3-cv3g"
+effectiveUntil = 2027-02-28
+reason = "The flaw needs a glob root or working folder whose path contains braces. glob comes in only through development tools that never ship: glob 13 through the Storybook docs plugin of packages/ui, and glob 7 through kysely-codegen, which generates database types; both run on repository paths without braces. The fix is glob 14, outside the ranges those tools accept."
