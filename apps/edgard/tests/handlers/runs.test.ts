@@ -150,6 +150,28 @@ describe('listItem', () => {
     ]);
   });
 
+  test('names and links the ticket by the card Edgar filed for a machine-written item, over https only', () => {
+    const item = { key: 'prod:05d61afc65ba', url: 'https://logs.example.com/day' };
+    const [filed, scripted] = ['https://linear.app/acme/issue/EDG-12', 'javascript:alert(1)'].map(
+      (url) =>
+        listItem(
+          {
+            run: runRecord({ input: { item }, settings: { filed: { key: 'EDG-12', url } } }),
+            project: 'web',
+            requester: null,
+            steps,
+          },
+          now,
+          true,
+        ),
+    );
+    expect([filed?.ticketKey, filed?.ticketUrl]).toEqual([
+      'EDG-12',
+      'https://linear.app/acme/issue/EDG-12',
+    ]);
+    expect([scripted?.ticketKey, scripted?.ticketUrl]).toEqual(['EDG-12', undefined]);
+  });
+
   test('names what started the run by the first word of its trigger key, else nothing', () => {
     const [retry, bare] = ['retry:run-1:4:0', 'no-prefix'].map(
       (trigger_key) =>
