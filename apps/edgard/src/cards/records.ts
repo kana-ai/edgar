@@ -641,7 +641,7 @@ export function unfinishedOf(): CardPorts['unfinished'] {
 const RunFiled = z.object({ tracker: z.string().min(1), card: z.string().min(1) });
 
 /**
- * Reads the settings of the project's feed of a mount: the run's own feed, or the feed of its tracker's mount.
+ * Reads the mount and settings of the project's feed of a name, the run's own feed.
  * @param open The step's transaction.
  * @param project The run's project.
  * @param name The feed's name.
@@ -653,6 +653,24 @@ async function feedOf(open: DatabaseTransaction, project: string, name: string) 
     .select(['extension', 'settings'])
     .where('project_id', '=', project)
     .where('name', '=', name)
+    .orderBy('created_at', 'desc')
+    .executeTakeFirst();
+}
+
+/**
+ * Reads the settings of the project's live feed of a mount, the newest when it has several, whatever its name.
+ * @param open The step's transaction.
+ * @param project The run's project.
+ * @param mount The mount.
+ * @returns The feed's settings, or undefined when the project reads no feed from that mount.
+ */
+async function boardOf(open: DatabaseTransaction, project: string, mount: string) {
+  return open
+    .selectFrom('feeds')
+    .select('settings')
+    .where('project_id', '=', project)
+    .where('extension', '=', mount)
+    .where('archived_at', 'is', null)
     .orderBy('created_at', 'desc')
     .executeTakeFirst();
 }
@@ -686,7 +704,7 @@ async function moveOf(
   const card = { extension: filed.data.tracker, target: filed.data.card };
   if (FeedMoves.safeParse(source?.settings).data?.statuses !== undefined)
     return { card, settings: source?.settings };
-  const board = await feedOf(open, run.project_id, filed.data.tracker);
+  const board = await boardOf(open, run.project_id, filed.data.tracker);
   return { card, settings: board?.settings };
 }
 

@@ -59,7 +59,7 @@ function baseRun(feed: CommentFeed, options: CommentOptions) {
 }
 
 /**
- * The revise run a page's comments on one run start: one run keyed on the newest comment's id, whose text lists every comment of the page in order, and whose item keeps the revised run's card key, so the run list names the card.
+ * The revise run a page's comments on one run start: one run keyed on the newest comment's id, whose text lists every comment of the page in order, and whose item keeps the revised run's card key, so the run list names the card, and which writes to the card Edgar filed for the revised run, when it filed one.
  * @param workflow The revise workflow.
  * @param revision The run revised, its project's feed and its comments.
  * @param options The release, budget and deadline.
@@ -84,7 +84,12 @@ export function reviseRun(
     triggerKey: `revise:${newest.commentId}`,
     title: clipBytes(`Revise: ${revision.parent.title}`, 4096),
     ticket: revision.parent.ticket,
-    settings: { mode: 'feeder_team', feed: feed.name, tracker: feed.settings.tracker },
+    settings: {
+      mode: 'feeder_team',
+      feed: feed.name,
+      tracker: feed.settings.tracker,
+      ...revision.parent.filed,
+    },
     input: {
       ...thread,
       item: key === undefined ? thread.item : { ...thread.item, key },

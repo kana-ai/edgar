@@ -148,7 +148,7 @@ export async function pollFeed(
     return failed(database, row, parsed.error, { feed: row.name, pages: 0, stored: 0, started: 0 });
   const polled = await pages(database, parsed.value, options);
   if (!polled.ok) return polled;
-  const late = await fileOpenRuns(database, parsed.value);
+  const late = await fileOpenRuns(database, parsed.value, options.kinds);
   if (!late.ok) return late;
   const feeder = options.feeders.get(row.extension)?.feeder;
   const taken = await endTakenRuns(database, parsed.value, feeder, options);

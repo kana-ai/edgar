@@ -21,10 +21,12 @@ describe('mirrorOf', () => {
   const report = {
     title: 'The export button does nothing',
     url: 'https://app.example.com/reports/7',
+    machine: false,
   };
+  const reports = { mount: 'reports', kind: 'app', tracker: 'board', trackerKind: 'cards' };
 
-  test("files a card on a tracker of another mount for any item, a person's report as much as a finding", () => {
-    const filed = mirrorOf({ mount: 'reports', tracker: 'board' }, report, 'project-1:reports:7');
+  test("files a card on a tracker of another kind for any item, a person's report as much as a finding", () => {
+    const filed = mirrorOf(reports, report, 'project-1:reports:7');
     expect(filed?.tracker).toBe('board');
     const desired = z
       .object({ key: z.string(), title: z.string(), body: z.string() })
@@ -34,20 +36,34 @@ describe('mirrorOf', () => {
     expect(desired.body).toContain('https://app.example.com/reports/7');
   });
 
+  test("files nothing for a person's card read through one mount of a system and written back through another of the same system", () => {
+    const second = {
+      mount: 'cards',
+      kind: 'cards',
+      tracker: 'private-cards',
+      trackerKind: 'cards',
+    };
+    expect(mirrorOf(second, report, 'k')).toBeUndefined();
+    expect(mirrorOf(second, { ...report, machine: true }, 'k')?.tracker).toBe('private-cards');
+  });
+
+  test("files only a machine's item when the tracker's kind is not known", () => {
+    const unknown = { ...reports, trackerKind: undefined };
+    expect(mirrorOf(unknown, report, 'k')).toBeUndefined();
+    expect(mirrorOf(unknown, { ...report, machine: true }, 'k')?.tracker).toBe('board');
+  });
+
   test("puts the feeder's label on the card when it sets one, and none otherwise", () => {
-    const labelled = mirrorOf(
-      { mount: 'reports', tracker: 'board', label: 'app-report' },
-      report,
-      'project-1:reports:7',
-    );
+    const labelled = mirrorOf({ ...reports, label: 'app-report' }, report, 'project-1:reports:7');
     expect(JSON.parse(labelled?.desired ?? '{}')).toMatchObject({ labels: ['app-report'] });
-    const plain = mirrorOf({ mount: 'reports', tracker: 'board' }, report, 'project-1:reports:7');
+    const plain = mirrorOf(reports, report, 'project-1:reports:7');
     expect(JSON.parse(plain?.desired ?? '{}')).not.toHaveProperty('labels');
   });
 
   test('files nothing when the feed writes back nowhere or to its own mount, where the item is already a card', () => {
-    expect(mirrorOf({ mount: 'reports', tracker: 'none' }, report, 'k')).toBeUndefined();
-    expect(mirrorOf({ mount: 'board', tracker: 'board' }, report, 'k')).toBeUndefined();
+    const machine = { ...report, machine: true };
+    expect(mirrorOf({ ...reports, tracker: 'none' }, machine, 'k')).toBeUndefined();
+    expect(mirrorOf({ ...reports, tracker: 'reports' }, machine, 'k')).toBeUndefined();
   });
 });
 

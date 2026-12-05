@@ -221,6 +221,32 @@ describe('sourcesOf', () => {
     expect(calls).toEqual(['write cards', 'find cards']);
   });
 
+  test("lets a feeder that sets statuses move the cards it files on a team tracker whose own feeder sets none, and gives every mount's kind", async () => {
+    const projects = [
+      projectWith([
+        {
+          mount: 'notes',
+          workflow: 'card.to-pr',
+          tracker: 'cards',
+          name: 'findings',
+          statuses: { working: 'Doing' },
+        },
+        { mount: 'cards', workflow: 'card.to-pr', tracker: 'cards', name: 'team' },
+      ]),
+    ];
+    const sources = sourcesOf(mounts, context, projects);
+    if (!sources.ok) throw new Error('the sources did not build');
+    calls.length = 0;
+    expect(sources.value.refused).toEqual(['cards']);
+    expect(sources.value.kinds.get('cards')).toBe(board.definition.name);
+    expect(await sources.value.owed.write(owed('cards', 'status'), signal)).toEqual(ok(undefined));
+    expect(await sources.value.owed.write(owed('cards', 'labels'), signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_owed_team_tracker' },
+    });
+    expect(calls).toEqual(['write cards']);
+  });
+
   test("lets a team tracker take a group of Edgar's own labels, which never touches the team's labels", async () => {
     const projects = [projectWith([{ mount: 'cards', workflow: 'card.to-pr', tracker: 'cards' }])];
     const sources = sourcesOf(mounts, context, projects);

@@ -140,6 +140,10 @@ function options(source: Feeder, maxPages: number = 5): PollOptions {
     timeoutSeconds: 5,
     maxPages,
     signal: new AbortController().signal,
+    kinds: new Map([
+      ['cards', 'cards'],
+      ['board', 'board'],
+    ]),
   };
 }
 
@@ -379,9 +383,9 @@ describe('pollFeed', () => {
     expect(desired.body).not.toContain('Please fix it.');
   });
 
-  test('files a card for each open run started before its feed named a tracker, once, and none for an ended run or a replay', async () => {
+  test("files a card for each open run an item started before its feed named a tracker, once, whatever the feed's name, and none for an ended run, a replay or a comment's run", async () => {
     const project = await oneFeed({ trust: 'team' });
-    const source = feeder([ok(page([card('c-1'), card('c-2'), card('c-3')], 'p-1'))]);
+    const source = feeder([ok(page([card('c-1'), card('c-2'), card('c-3'), card('c-4')], 'p-1'))]);
     await pollFeed(database(), options(source.feeder));
     const started = await storedFor(project);
     const byKey = new Map(started.runs.map((run) => [run.trigger_key, run.id]));
@@ -391,13 +395,18 @@ describe('pollFeed', () => {
     await sql`UPDATE runs SET settings = settings || ${jsonb({ replay: 'run-0' })} WHERE id = ${byKey.get('cards:c-3') ?? ''}`.execute(
       database(),
     );
-    await sql`UPDATE feeds SET settings = settings || ${jsonb({ tracker: 'board' })} WHERE project_id = ${project}`.execute(
+    await sql`UPDATE runs SET trigger_key = 'answer:c-4' WHERE id = ${byKey.get('cards:c-4') ?? ''}`.execute(
       database(),
     );
-    const filed = await fileOpenRuns(database(), { extension: 'cards', name: 'cards' });
-    expect(filed).toEqual(ok(1));
-    const again = await fileOpenRuns(database(), { extension: 'cards', name: 'cards' });
-    expect(again).toEqual(ok(0));
+    await sql`UPDATE runs SET settings = settings || ${jsonb({ feed: 'issues' })} WHERE project_id = ${project}`.execute(
+      database(),
+    );
+    await sql`UPDATE feeds SET name = 'issues', settings = settings || ${jsonb({ tracker: 'board' })} WHERE project_id = ${project}`.execute(
+      database(),
+    );
+    const kinds = options(source.feeder).kinds;
+    expect(await fileOpenRuns(database(), { extension: 'cards' }, kinds)).toEqual(ok(1));
+    expect(await fileOpenRuns(database(), { extension: 'cards' }, kinds)).toEqual(ok(0));
     const id = cardIdOf(`${project}:cards:c-1`);
     const stored = await storedFor(project);
     expect(stored.runs.find((run) => run.trigger_key === 'cards:c-1')?.settings).toMatchObject({
@@ -410,6 +419,9 @@ describe('pollFeed', () => {
     expect(stored.runs.find((run) => run.trigger_key === 'cards:c-3')?.settings).not.toHaveProperty(
       'card',
     );
+    expect(
+      stored.runs.find((run) => run.trigger_key === 'answer:c-4')?.settings,
+    ).not.toHaveProperty('card');
     const owed = await database()
       .selectFrom('owed_writes')
       .select(['extension', 'target', 'run_id'])

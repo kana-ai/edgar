@@ -775,7 +775,7 @@ describe('the owe port for a move of a filed card', () => {
 
   const board = {
     extension: 'board',
-    name: 'board',
+    name: 'team-cards',
     settings: { statuses: { working: 'Doing', review: 'Checking' } },
   };
   const card = cardIdOf('filing:scanner:finding-1');

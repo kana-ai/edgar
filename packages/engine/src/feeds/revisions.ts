@@ -6,12 +6,13 @@ import { pullSignal } from '../store/signals';
 import { ofCards } from './family';
 import type { CommentFeed } from './intake';
 
-/** A run a comment may revise: ready to merge or parked after its draft, with the pull request it opened, and its card's short key when its feeder gave one. */
+/** A run a comment may revise: ready to merge or parked after its draft, with the pull request it opened, its card's short key when its feeder gave one, and the card Edgar filed for it on its tracker, which the revision writes to as well. */
 interface Revisable {
   readonly id: string;
   readonly title: string;
   readonly ticket: string | null;
   readonly key: string | undefined;
+  readonly filed: { readonly tracker: string; readonly card: string } | undefined;
 }
 
 /**
@@ -32,7 +33,13 @@ export async function revisableRun(
   const row = await open
     .selectFrom('runs')
     .innerJoin('steps', 'steps.run_id', 'runs.id')
-    .select(['runs.id', 'runs.title', 'runs.ticket'])
+    .select([
+      'runs.id',
+      'runs.title',
+      'runs.ticket',
+      sql<string | null>`runs.settings->>'tracker'`.as('tracker'),
+      sql<string | null>`runs.settings->>'card'`.as('card'),
+    ])
     .where('runs.project_id', '=', feed.project_id)
     .$if(triggered.length > 0, (query) => query.where('runs.workflow', 'not in', triggered))
     .where(pull, 'is not', null)
@@ -56,7 +63,9 @@ export async function revisableRun(
     .executeTakeFirst();
   if (row === undefined) return undefined;
   const { key } = await cardNameOf(open, runId.parse(row.id));
-  return { ...row, key };
+  const { tracker, card, ...run } = row;
+  const filed = tracker === null || card === null ? undefined : { tracker, card };
+  return { ...run, key, filed };
 }
 
 /** The comments of one page that revise one run, the feed of the run's project, the feed items that hold them, and the outcome slot of the newest. */

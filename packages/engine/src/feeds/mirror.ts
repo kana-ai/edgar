@@ -17,7 +17,7 @@ const noTracker = 'none';
 /** The longest title a filed card takes. */
 const titleLength = 200;
 
-/** The card a run files for an item that is no card on its feed's tracker on its feed's tracker: the tracker mount, the id the card is filed under, and the card as the owed `file` write stores it. */
+/** The card a run files for an item that is no card on its feed's tracker: the tracker mount, the id the card is filed under, and the card as the owed `file` write stores it. */
 export interface Mirror {
   readonly tracker: string;
   readonly id: UpstreamId;
@@ -40,30 +40,42 @@ export function trackerCard(
   return target === null ? undefined : { extension: read.data.tracker, target };
 }
 
-/**
- * Tells whether a feed files a card for its items: its tracker is another mount, where its items are no cards.
- * @param feed The feed's mount and tracker.
- * @returns True when the feed files cards.
- */
-function filesCards(feed: { readonly mount: string; readonly tracker: string }): boolean {
-  return feed.tracker !== noTracker && feed.tracker !== feed.mount;
+/** A feed as filing reads it: its mount and that mount's extension kind, its tracker and the tracker mount's kind when known, and the label its feeder sets. */
+export interface FilingFeed {
+  readonly mount: string;
+  readonly kind: string;
+  readonly tracker: string;
+  readonly trackerKind: string | undefined;
+  readonly label?: string | undefined;
 }
 
 /**
- * Plans the card a run files on its feed's tracker when the tracker is another mount, so its item is no card there: a scanner finding, a log incident or a report from an application, as earlier versions filed each finding; the card carries the item's title and link, never its body, and its hidden marker keeps it from waking a run of its own.
- * @param feed The feed's mount, tracker and the label its feeder sets, which the card wears.
- * @param item The item's title and link.
- * @param key The card's key: the run's project and trigger key, the same for a retry.
+ * Tells whether an item is no card on its feed's tracker, so its run files one there: the tracker is another mount, and either a machine wrote the item, or the tracker is another kind of system than the feeder's, such as a GitHub issue or an application report filed on a board; a person's item read through one mount of a system and written back through another mount of the same system is already a card there.
+ * shortcut: a tracker mount whose kind is not known files only machine-written items; pass every mount's kind when a caller builds the poll options.
+ * @param feed The feed.
+ * @param machine Whether a machine wrote the item.
+ * @returns True when the run files a card.
+ */
+export function filesCard(feed: FilingFeed, machine: boolean): boolean {
+  if (feed.tracker === noTracker || feed.tracker === feed.mount) return false;
+  return machine || (feed.trackerKind !== undefined && feed.trackerKind !== feed.kind);
+}
+
+/**
+ * Plans the card a run files on its feed's tracker when its item is no card there, as filesCard decides: a scanner finding, a log incident, an issue or a report from an application, as earlier versions filed each finding; the card carries the item's title and link, never its body, wears the feeder's label, and its hidden marker keeps it from waking a run of its own.
+ * @param feed The feed.
+ * @param item The item's title, link and whether a machine wrote it.
+ * @param key The card's key: the run's project and trigger key.
  * @returns The card, or undefined when the run writes back to its own item or nowhere.
  */
 export function mirrorOf(
-  feed: { readonly mount: string; readonly tracker: string; readonly label?: string | undefined },
-  item: { readonly title: string; readonly url: string },
+  feed: FilingFeed,
+  item: { readonly title: string; readonly url: string; readonly machine: boolean },
   key: string,
 ): Mirror | undefined {
-  if (!filesCards(feed)) return undefined;
-  const title = item.title.trim().slice(0, titleLength) || `A finding from ${feed.mount}`;
-  const body = `EDGAR is working on this finding from ${feed.mount}: ${item.url}\n\n${lineageMarker}card -->`;
+  if (!filesCard(feed, item.machine)) return undefined;
+  const title = item.title.trim().slice(0, titleLength) || `An item from ${feed.mount}`;
+  const body = `EDGAR is working on this item from ${feed.mount}: ${item.url}\n\n${lineageMarker}card -->`;
   const labels = feed.label === undefined ? {} : { labels: [feed.label] };
   return {
     tracker: feed.tracker,

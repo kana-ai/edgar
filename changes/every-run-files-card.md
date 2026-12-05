@@ -7,3 +7,5 @@ A run started before its feeder named a tracker, or while the tracker was `none`
 A filed card now moves through the board like the team's own cards: by the feeder's own `statuses`, or else by the `statuses` of the project's feeder of the tracker's mount, so a feeder of findings needs no columns of its own.
 
 The filed card wears the feeder's `label` when it sets one.
+
+A person's item is filed only when the tracker is another kind of system than the feeder, so a second mount of the same tracker never gets a copy of a person's own card. Answers, revisions and parts of a change never get a card of their own; a revision writes to its parent's filed card.

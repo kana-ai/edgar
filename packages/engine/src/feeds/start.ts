@@ -64,8 +64,14 @@ function runOf(
   const triggerKey = repeat === undefined ? key : repeatKey(key, repeat.n);
   const tracker = feed.settings.tracker;
   const mirror = mirrorOf(
-    { mount: feed.extension, tracker, label: feed.settings.label },
-    item,
+    {
+      mount: feed.extension,
+      kind: feed.kind,
+      tracker,
+      trackerKind: options.kinds?.get(tracker),
+      label: feed.settings.label,
+    },
+    { title: item.title, url: item.url, machine: machineWritten(item) },
     `${feed.project_id}:${triggerKey}`,
   );
   const run: NewRun = {
@@ -329,45 +335,79 @@ async function startRun(
 }
 
 /**
- * Files a card for each open run started by a mount whose run has none yet while its project's feed of that mount files cards, such as a run started before the feed named its tracker; a shared mount's runs count in every project that reads it, each by its own feed's tracker. The run's settings take that tracker and the card, and the card is owed once, as for a new run. A replay files nothing.
+ * Reads, locked for this transaction and skipping any another one holds, the open runs an item of a mount started, or their retries, that have no card while the project's feed of that mount names a tracker other than itself.
+ * @param open The transaction.
+ * @param mount The polled mount.
+ * @returns The runs with their feed's tracker and label, their item's link and its author.
+ */
+async function openRunsWithoutCard(open: DatabaseTransaction, mount: string) {
+  return open
+    .selectFrom('runs')
+    .innerJoin('feeds', (join) =>
+      join
+        .onRef('feeds.project_id', '=', 'runs.project_id')
+        .on(sql<string>`feeds.name`, '=', sql<string>`runs.settings->>'feed'`),
+    )
+    .select([
+      'runs.id',
+      'runs.project_id',
+      'runs.title',
+      'runs.trigger_key',
+      sql<string>`coalesce(runs.input #>> '{item,url}', '')`.as('url'),
+      sql<string>`coalesce(runs.settings #>> '{intake,author,id}', '')`.as('author'),
+      sql<string>`feeds.settings->>'tracker'`.as('tracker'),
+      sql<string | null>`feeds.settings->>'label'`.as('label'),
+    ])
+    .where('feeds.extension', '=', mount)
+    .where('feeds.archived_at', 'is', null)
+    .where(sql<string>`feeds.settings->>'tracker'`, 'not in', [
+      sql<string>`'none'`,
+      sql<string>`feeds.extension`,
+    ])
+    .where(sql<string>`runs.workflow`, '=', sql<string>`feeds.settings->>'workflow'`)
+    .where((where) =>
+      where.or([
+        where(sql<string>`runs.trigger_key`, 'like', sql<string>`feeds.extension || ':%'`),
+        where('runs.retry_of', 'is not', null),
+      ]),
+    )
+    .where('runs.status', 'not in', ['succeeded', 'failed', 'cancelled'])
+    .where(sql<string>`runs.settings->>'card'`, 'is', null)
+    .where(sql<string>`runs.settings->>'replay'`, 'is', null)
+    .forNoKeyUpdate('runs')
+    .skipLocked()
+    .execute();
+}
+
+/**
+ * Files a card for each open run an item of the polled mount started whose run has none yet while its project's feed of that mount files one for it, such as a run started before the feed named its tracker; a shared mount's runs count in every project that reads it, each by its own feed of that mount. Only the runs an item started count, and their retries: an answer, a revision or a part of a change runs on its parent's card. A run another transaction holds is left for the next tick. The run's settings take the feed's tracker and the card, and the card is owed once, as for a new run. A replay files nothing.
  * @param database The typed database.
- * @param feed The polled feed: its mount and name.
+ * @param feed The polled feed: its mount.
+ * @param kinds The extension kind of every mount.
  * @returns How many runs it owed a card for, or the database failure.
  */
 export async function fileOpenRuns(
   database: Database,
-  feed: Pick<PolledFeed, 'extension' | 'name'>,
+  feed: Pick<PolledFeed, 'extension'>,
+  kinds: ReadonlyMap<string, string> = new Map(),
 ): Promise<Result<number, DatabaseFailure>> {
   return transaction(database, async (open) => {
-    const rows = await open
-      .selectFrom('runs')
-      .innerJoin('feeds', (join) =>
-        join
-          .onRef('feeds.project_id', '=', 'runs.project_id')
-          .on(sql<string>`feeds.name`, '=', sql<string>`runs.settings->>'feed'`),
-      )
-      .select([
-        'runs.id',
-        'runs.project_id',
-        'runs.title',
-        'runs.trigger_key',
-        sql<string>`coalesce(runs.input #>> '{item,url}', '')`.as('url'),
-        sql<string>`coalesce(feeds.settings->>'tracker', 'none')`.as('tracker'),
-        sql<string | null>`feeds.settings->>'label'`.as('label'),
-      ])
-      .where('feeds.name', '=', feed.name)
-      .where('feeds.archived_at', 'is', null)
-      .where('runs.status', 'not in', ['succeeded', 'failed', 'cancelled'])
-      .where(sql<string>`runs.settings->>'card'`, 'is', null)
-      .where(sql<string>`runs.settings->>'replay'`, 'is', null)
-      .forUpdate('runs')
-      .execute();
+    const rows = await openRunsWithoutCard(open, feed.extension);
+    const kind = kinds.get(feed.extension) ?? feed.extension;
     const owed = rows.flatMap((row) => {
-      const mirror = mirrorOf(
-        { mount: feed.extension, tracker: row.tracker, label: row.label ?? undefined },
-        row,
-        `${row.project_id}:${row.trigger_key}`,
-      );
+      const filing = {
+        mount: feed.extension,
+        kind,
+        tracker: row.tracker,
+        trackerKind: kinds.get(row.tracker),
+        label: row.label ?? undefined,
+      };
+      const item = {
+        title: row.title,
+        url: row.url,
+        machine: machineWritten({ author: { id: row.author, email: undefined } }),
+      };
+      const mirror = mirrorOf(filing, item, `${row.project_id}:${row.trigger_key}`);
       return mirror === undefined ? [] : [{ run: runId.parse(row.id), mirror }];
     });
     for (const { run, mirror } of owed) {
