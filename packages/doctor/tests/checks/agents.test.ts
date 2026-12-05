@@ -188,4 +188,10 @@ describe('checkModes', () => {
     expect(checkModes(allowed, agents)).toMatchObject([{ status: 'pass' }]);
     expect(checkModes(workspace, undefined)).toMatchObject([{ status: 'skip' }]);
   });
+
+  test('counts no tool only the interactive mode allows, since no card run uses that mode', () => {
+    const agents = [agentOn('triage', 'edgar', ['github__search_code'])];
+    const chat = withModes({ interactive: ['github__search_code'] });
+    expect(checkModes(chat, agents)).toMatchObject([{ status: 'warn' }]);
+  });
 });

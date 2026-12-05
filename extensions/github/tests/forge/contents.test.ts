@@ -19,11 +19,9 @@ function contextWith(answers: readonly (Response | Error)[]) {
 describe('fileText', () => {
   test('decodes a file on the default branch, asking for its path with each part encoded', async () => {
     const { context, sent } = contextWith([await fixture('forge/contents/file')]);
-    const read = await fileText(context, 'octo/example', 'docs/the README', signal);
+    const read = await fileText(context, 'octo/example', 'docs/a#b?c.md', signal);
     expect(read).toEqual({ ok: true, value: 'Hello World!\n' });
-    const url = new URL(sent[0]?.url ?? '');
-    expect(url.pathname).toBe('/repos/octo/example/contents/docs/the%20README');
-    expect(url.search).toBe('');
+    expect(sent[0]?.url).toEndWith('/repos/octo/example/contents/docs/a%23b%3Fc.md');
   });
 
   test('reads a 404, a folder and a file past 1 MiB as no file', async () => {

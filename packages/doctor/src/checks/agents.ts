@@ -101,7 +101,7 @@ export function checkRuntimes(
 }
 
 /**
- * Checks that some run mode allows each tool an agent lists, since a session holds only the tools its agent lists that its run's mode allows, and a tool no mode allows is silently missing; a `[modes]` table that does not resolve is the workspace check's to report.
+ * Checks that some mode an automated run uses, every mode but `interactive`, allows each tool an agent lists, since a session holds only the tools its agent lists that its run's mode allows, and a tool no mode allows is silently missing; a `[modes]` table that does not resolve is the workspace check's to report.
  * @param workspace The workspace, when it loaded.
  * @param agents The agents, or undefined when they did not load.
  * @returns One warning per agent that lists such tools, or one pass, or one skip.
@@ -115,7 +115,8 @@ export function checkModes(
     return [skip(name, 'skipped until the workspace and the agents load')];
   const modes = resolveModes(workspace.file.modes);
   if (!modes.ok) return [skip(name, 'the [modes] table did not resolve')];
-  const allowed = new Set(Object.values(modes.value).flat());
+  const { interactive: _interactive, ...runs } = modes.value;
+  const allowed = new Set(Object.values(runs).flat());
   const found = agents.flatMap(({ frontmatter }) => {
     const tools = frontmatter.tools.filter((tool) => !allowed.has(tool));
     return tools.length === 0 ? [] : [{ agent: frontmatter.name, tools: tools.join(', ') }];
