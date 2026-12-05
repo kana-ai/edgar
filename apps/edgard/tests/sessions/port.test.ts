@@ -407,6 +407,7 @@ function portWith(
     edgar: fakeRuntime('edgar', trace),
     slots: {
       create: (run) => Promise.resolve(ok({ runId: run, path: `/srv/slots/${run}` })),
+      check: (run) => Promise.resolve(ok({ runId: run, path: `/srv/slots/${run}` })),
       remove: (run) => {
         trace.removed.push(run);
         return Promise.resolve();
@@ -901,6 +902,7 @@ describe('repository guidance', () => {
     const { sessions, trace } = portWith((seen) => ({
       slots: {
         create: (run) => Promise.resolve(ok({ runId: run, path: slot })),
+        check: (run) => Promise.resolve(ok({ runId: run, path: slot })),
         remove: () => Promise.resolve(),
       },
       mounts: [mountOf(fakeRuntime('claude-code', seen, undefined, own))],
@@ -1178,6 +1180,7 @@ describe('createAgentPort failures', () => {
               problem(runtimeErrors, 'error_git_failed', { operation: 'clone', target: 'example' }),
             ),
           ),
+        check: (run) => Promise.resolve(ok({ runId: run, path: `/srv/slots/${run}` })),
         remove: () => Promise.resolve(),
       },
     }));
@@ -1337,6 +1340,75 @@ function seenOn(seenCommit: string): () => Partial<PortDependencies> {
       ),
   });
 }
+
+describe('the checkout of a retry', () => {
+  test('opens a session of a retry from a stage past the checkout in the checkout of the run it retried', async () => {
+    const retried = runIdSchema.parse('0190f5e2-7c1a-7000-8000-0000000000ff');
+    const { sessions, trace } = portWith(() => ({
+      repositoryOf: () =>
+        Promise.resolve(
+          ok({
+            repository: { name: 'example', url: 'https://example.com/octo/example.git' },
+            project: 'example',
+            checks: [],
+            stages: {},
+            checkout: retried,
+          }),
+        ),
+    }));
+    await sessions.port.open(requestFor('coder'), signal);
+    expect(trace.specs[0]?.slot).toBe(`/srv/slots/${retried}`);
+  });
+
+  test('puts the checkout of the run it retried back at the commit the retry starts from, before the session opens', async () => {
+    const retried = runIdSchema.parse('0190f5e2-7c1a-7000-8000-0000000000ff');
+    const resumeAt = 'f'.repeat(40);
+    const runsRoot = mkdtempSync(join(tmpdir(), 'edgar-port-runs-'));
+    const { sessions, trace } = portWith(() => ({
+      runsRoot,
+      repositoryOf: () =>
+        Promise.resolve(
+          ok({
+            repository: { name: 'example', url: 'https://example.com/octo/example.git' },
+            project: 'example',
+            checks: [],
+            stages: {},
+            checkout: retried,
+            resumeAt,
+          }),
+        ),
+    }));
+    await sessions.port.open(requestFor('coder'), signal);
+    rmSync(runsRoot, { recursive: true, force: true });
+    expect(trace.git.some((line) => line.endsWith(`reset --quiet --hard ${resumeAt}`))).toBe(true);
+    expect(trace.specs[0]?.slot).toBe(`/srv/slots/${retried}`);
+  });
+
+  test('refuses a session of a retry whose checkout of the run it retried is gone, starting nothing', async () => {
+    const retried = runIdSchema.parse('0190f5e2-7c1a-7000-8000-0000000000ff');
+    const lost = problem(runtimeErrors, 'error_slot_lost', { run: retried, path: '/x' });
+    const { sessions, trace } = portWith(() => ({
+      repositoryOf: () =>
+        Promise.resolve(
+          ok({
+            repository: { name: 'example', url: 'https://example.com/octo/example.git' },
+            project: 'example',
+            checks: [],
+            stages: {},
+            checkout: retried,
+          }),
+        ),
+      slots: {
+        create: () => Promise.resolve(err(lost)),
+        check: () => Promise.resolve(err(lost)),
+        remove: () => Promise.resolve(),
+      },
+    }));
+    const opened = await sessions.port.open(requestFor('coder'), signal);
+    expect(opened.ok ? undefined : opened.error.code).toBe('error_retry_checkout_gone');
+    expect(trace.specs).toEqual([]);
+  });
+});
 
 const pinnedSentence =
   "The code you read is commit abc1234, which was running when the problem was seen; the change itself will be made on the project's current branch, so a plan must name paths that still exist there.";

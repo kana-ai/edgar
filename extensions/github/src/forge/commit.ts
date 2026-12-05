@@ -25,11 +25,11 @@ const Account = z.object({
 });
 
 /**
- * Ends a commit message with the Signed-off-by trailer of the account the forge commits as, the token's user or the App's bot, with the no-reply email GitHub gives that account.
+ * Ends each commit message, the earlier commits' too, with the Signed-off-by trailer of the account the forge commits as, the token's user or the App's bot, with the no-reply email GitHub gives that account.
  * @param context The token and the fetcher.
  * @param request The commit.
  * @param signal Cancels the call.
- * @returns The commit with the trailer, the same commit when it asks for no sign-off, or the failure.
+ * @returns The commit with the trailers, the same commit when it asks for no sign-off, or the failure.
  */
 async function signedOff(
   context: GithubForgeContext,
@@ -50,7 +50,16 @@ async function signedOff(
   if (!account.ok) return account;
   const { id, login, name } = account.value;
   const trailer = `Signed-off-by: ${name ?? login} <${id}+${login}@users.noreply.github.com>`;
-  return ok({ ...request, message: `${request.message.trimEnd()}\n\n${trailer}` });
+  const signed = (message: string): string => `${message.trimEnd()}\n\n${trailer}`;
+  const history = request.history?.map((earlier) => ({
+    ...earlier,
+    message: signed(earlier.message),
+  }));
+  return ok({
+    ...request,
+    message: signed(request.message),
+    ...(history === undefined ? {} : { history }),
+  });
 }
 
 /**
@@ -78,7 +87,7 @@ function inputOf(request: CommitRequest): Readonly<Record<string, unknown>> {
 }
 
 /**
- * Commits files on a branch whose message is final, inline or through the Git Data API by size; a merge commit always goes through the Git Data API, since createCommitOnBranch gives a commit one parent.
+ * Commits files on a branch whose message is final, inline or through the Git Data API by size; a merge commit, and a commit with earlier commits under it, always go through the Git Data API, since createCommitOnBranch makes one commit with one parent.
  * @param context The token and the fetcher.
  * @param request The commit.
  * @param signal Cancels the calls.
@@ -95,7 +104,8 @@ async function sendCommit(
       total + (file.contents === null ? 0 : Math.ceil(file.contents.byteLength / 3) * 4),
     0,
   );
-  if (encoded > maximumInlineBytes || request.merge !== undefined)
+  const layered = (request.history?.length ?? 0) > 0;
+  if (encoded > maximumInlineBytes || request.merge !== undefined || layered)
     return commitByTree(context, request, signal);
   const variables = { input: inputOf(request) };
   const created = await query(

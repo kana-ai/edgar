@@ -7,7 +7,7 @@ import {
   type Registry,
   type SkillCatalog,
 } from '@edgar/agents';
-import { knobProblems, stageProblems } from '@edgar/extension-workflows';
+import { cardWorkflow, knobProblems, stageProblems } from '@edgar/extension-workflows';
 import { repositoryPrivate, type Project, type Workspace } from '@edgar/configuration';
 import {
   describeThrown,
@@ -15,6 +15,7 @@ import {
   fromThrowing,
   ok,
   problem,
+  runId as runIdSchema,
   type Environment,
   type Forge,
   type ExtensionMount,
@@ -38,6 +39,7 @@ import {
   startProxy,
   type GitPortOptions,
   type RuntimeAdapter,
+  type SandboxContract,
   type UnitLimits,
   mountedProviders,
   registryTunnel,
@@ -45,6 +47,7 @@ import {
   startTunnel,
 } from '@edgar/runtime';
 import { chmodSync } from 'node:fs';
+import { basename } from 'node:path';
 import { z } from 'zod';
 import type { SessionSettings } from '../configuration';
 import { errors } from '../error';
@@ -146,25 +149,82 @@ export function repositoryNameOf(url: string): string {
 /** The part of a run's input that names the commit its item was seen on. */
 const SeenInput = z.object({ item: z.object({ seenCommit: z.string().regex(/^[0-9a-f]{40}$/) }) });
 
+/** The part of a retry's input that names the checkout of the run it retried, as a retry from the checks carries it, with the commit its last review round saved. */
+const SlotInput = z.object({
+  slot: z.object({
+    path: z.string().min(1),
+    saved: z
+      .string()
+      .regex(/^[0-9a-f]{40}$/)
+      .optional(),
+  }),
+});
+
+/** The stage of card.to-pr whose retry goes on in the checkout of the run it retried: the checks, whose input's checkout holds every change the run made. The review is entered only by a jump from the checks, so no retry starts there, and a later stage pushed fixes it never saved in the checkout, so a retry from it starts from a fresh one. */
+const checksStage = 4;
+
+/**
+ * Tells whether a retry goes on in the checkout of the run it retried, which only a card.to-pr retry from its checks does; any other workflow's retry, such as one of pr.review from its own checks, gets a fresh checkout.
+ * @param workflow The run's workflow.
+ * @param stage The stage the retry starts from.
+ * @returns Whether it borrows the checkout.
+ */
+export function borrowsCheckout(workflow: string, stage: number | null): boolean {
+  return workflow === cardWorkflow && stage === checksStage;
+}
+
+/**
+ * Names the checkout a card.to-pr retry from the checks works in: the run its input's checkout folder is named by, so the retry goes on from the work and the commits there, and the commit its stage saved last, which the checkout is put back at; none when the stage saved none, so the checkout is taken as it is. None at all for a run that is no retry, a retry from another stage, or one whose input names no checkout.
+ * @param row The run's workflow and input, the run it retried and the stage it retries from.
+ * @param run The run.
+ * @returns The run the checkout belongs to and the commit to start from, or undefined for the run's own.
+ */
+function checkoutRun(
+  row:
+    | {
+        readonly workflow: string;
+        readonly input: unknown;
+        readonly retry_of: string | null;
+        readonly retry_from_stage: number | null;
+      }
+    | undefined,
+  run: RunId,
+): { readonly checkout: RunId; readonly resumeAt?: string } | undefined {
+  if (row === undefined || row.retry_of === null) return undefined;
+  if (!borrowsCheckout(row.workflow, row.retry_from_stage)) return undefined;
+  const slot = SlotInput.safeParse(row.input).data?.slot;
+  const owner = slot === undefined ? undefined : runIdSchema.safeParse(basename(slot.path)).data;
+  if (slot === undefined || owner === undefined || owner === run) return undefined;
+  return { checkout: owner, ...(slot.saved === undefined ? {} : { resumeAt: slot.saved }) };
+}
+
 /** The base commit a replay's input is pinned to. */
 const PinnedInput = z.object({ base: z.string().regex(/^[0-9a-f]{40}$/) });
 
 /**
- * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name, its checks, the timeouts its stages name, and the commit the run's item was seen on when it names one. Its base is the repository's configured branch, or for a replay the commit it is pinned to, so its sessions before the checkout read the tree the replayed run read.
+ * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name, its checks, the timeouts its stages name, the commit the run's item was seen on when it names one, and, for a card.to-pr retry from the checks when the sandbox protects a checkout's history, the run whose checkout it works in; under any other sandbox a retry gets a fresh checkout, since nothing it finds in the old one can be trusted. Its base is the repository's configured branch, or for a replay the commit it is pinned to, so its sessions before the checkout read the tree the replayed run read.
  * @param database The worker's database.
  * @param projects The workspace's projects.
+ * @param sandbox What the sandbox sessions and checks run in promises.
  * @returns A lookup by run, with the project's protected globs when it lists some, refusing a run whose project the workspace no longer has.
  */
 export function repositoryOf(
   database: Database,
   projects: readonly Project[],
+  sandbox: SandboxContract | undefined,
 ): PortDependencies['repositoryOf'] {
   return async (runId) => {
     const found = await transaction(database, async (open) => {
       const row = await open
         .selectFrom('runs')
         .innerJoin('projects', 'projects.id', 'runs.project_id')
-        .select(['projects.slug', 'runs.input'])
+        .select([
+          'projects.slug',
+          'runs.workflow',
+          'runs.input',
+          'runs.retry_of',
+          'runs.retry_from_stage',
+        ])
         .where('runs.id', '=', runId)
         .executeTakeFirst();
       return ok(row === undefined ? undefined : { ...row, replay: await replaying(open, runId) });
@@ -176,6 +236,7 @@ export function repositoryOf(
       return err(problem(errors, 'error_run_not_found', { run: runId }));
     const repository = { name: repositoryNameOf(first.url), url: first.url };
     const seen = SeenInput.safeParse(found.value?.input).data?.item.seenCommit;
+    const owner = sandbox?.protectsCheckoutHistory ? checkoutRun(found.value, runId) : undefined;
     const pinned =
       found.value?.replay === true ? PinnedInput.safeParse(found.value.input) : undefined;
     const base = pinned?.data?.base ?? first.branch;
@@ -188,6 +249,7 @@ export function repositoryOf(
       ...(globs.length === 0 ? {} : { protected: globs }),
       ...(base === undefined ? {} : { base }),
       ...(seen === undefined ? {} : { seenCommit: seen }),
+      ...owner,
     });
   };
 }
@@ -486,9 +548,9 @@ export async function startSessions(
     projectSkills: catalogs.value.projectSkills,
     mounts,
     edgar: unconfiguredEdgar,
-    slots: slots(folders, git, releaseSlot),
+    slots: slots(folders, git, releaseSlot, hostEffects.sandbox),
     git,
-    repositoryOf: repositoryOf(database, workspace.projects),
+    repositoryOf: repositoryOf(database, workspace.projects, hostEffects.sandbox),
     wait: pause,
     now: Date.now,
     listen: startGuard,

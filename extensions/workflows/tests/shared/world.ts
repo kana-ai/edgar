@@ -61,6 +61,15 @@ export const run = runId.parse('01900000-0000-7000-8000-000000000001');
 export const base = 'a'.repeat(40);
 export const made = 'b'.repeat(40);
 
+/**
+ * The local commit the fake slot makes at a save.
+ * @param count How many saves the run made, this one included.
+ * @returns The commit's id.
+ */
+export function savedHead(count: number): string {
+  return count.toString(16).padStart(40, 'e');
+}
+
 /** The pull request the fake forge opens. */
 const pullUrl = 'https://example.com/octo/example/pull/7';
 
@@ -109,6 +118,15 @@ export interface World {
   tree: TreeFacts;
   readonly trees: Map<string, TreeFacts>;
   scan: Result<undefined, { readonly reason: string }>;
+  readonly scanned: { readonly base: string; readonly paths: readonly string[] }[];
+  secretPaths: readonly string[];
+  readonly saves: { readonly message: string; readonly after: string }[];
+  readonly staged: (readonly string[])[];
+  save: Result<string, Problem & CallFailure> | undefined;
+  history: readonly Pick<CommitRequest, 'message' | 'files'>[];
+  protectsCheckoutHistory: boolean;
+  /** What the checkout's ports did, in order: its takeover by a retry and each check run in it. */
+  readonly checkout: string[];
   checks: CheckRun[][];
   commit: Result<{ readonly sha: string }, ProviderError>;
   heads: Map<string, string>;
@@ -261,6 +279,14 @@ export function world(): World {
     },
     trees: new Map(),
     scan: ok(undefined),
+    scanned: [],
+    secretPaths: [],
+    saves: [],
+    staged: [],
+    save: undefined,
+    history: [],
+    protectsCheckoutHistory: true,
+    checkout: [],
     checks: [
       [{ id: '1', name: 'build', verdict: 'pending' }],
       [{ id: '1', name: 'build', verdict: 'passed' }],
@@ -544,7 +570,15 @@ export function ports(state: World): CardPorts {
       state.log.push(`slot:${at}`);
       return ok(`/slots/${run}`);
     },
-    checks: () => async () => ok(state.verifyExit),
+    protectsCheckoutHistory: state.protectsCheckoutHistory,
+    borrow: async () => {
+      state.checkout.push('borrow');
+      return ok(undefined);
+    },
+    checks: () => async () => {
+      state.checkout.push('checks');
+      return ok(state.verifyExit);
+    },
     onBase: async () => {
       state.log.push('base:test');
       return ok(state.onBase);
@@ -560,9 +594,20 @@ export function ports(state: World): CardPorts {
     tree: async (slot) => ok(state.trees.get(slot.base) ?? state.tree),
     read: async (_slot, path) =>
       ok(new TextEncoder().encode(state.contents.get(path) ?? `contents of ${path}`)),
-    scan: async () => {
+    save: async (_slot, { message, after, paths }) => {
+      state.saves.push({ message, after });
+      state.staged.push(paths);
+      return state.save ?? ok(savedHead(state.saves.length));
+    },
+    history: async (_slot, head) => {
+      state.log.push(`history:${head}`);
+      return ok(state.history);
+    },
+    scan: async (slot, paths) => {
       state.log.push('scan');
-      return state.scan;
+      state.scanned.push({ base: slot.base, paths });
+      const secret = paths.some((path) => state.secretPaths.includes(path));
+      return secret ? err({ reason: 'secrets' }) : state.scan;
     },
     evidence: state.evidence,
     sandbox: () => ({

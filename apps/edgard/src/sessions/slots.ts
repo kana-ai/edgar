@@ -10,7 +10,7 @@ import {
   type RunId,
 } from '@edgar/core';
 import type { AgentRequest } from '@edgar/engine';
-import type { DeclaredCheck, Repository } from '@edgar/runtime';
+import { takeOver, type DeclaredCheck, type Repository } from '@edgar/runtime';
 import { createHash } from 'node:crypto';
 import { errors } from '../error';
 import { refused, type PortDependencies, type Stages } from './opening';
@@ -81,7 +81,30 @@ async function pinnedSlot(
 }
 
 /**
- * Borrows the slot a session reads: for an analysis agent of a run whose item names the commit it was seen on, the run's pinned checkout at that commit; otherwise, or when the pinned checkout cannot be made, which is logged with its code, the run's slot at the repository and base commit the workflow chose. The run owns the slot, so a failed open leaves it.
+ * Makes the run's slot, or for a retry from the checks the slot of the run it retried, which must still be there, since a fresh one would hold none of the work, taken over at the commit the retry starts from before the session reads it.
+ * @param dependencies The slots.
+ * @param owner The run, the run whose checkout a retry works in, and the commit it starts from.
+ * @param repository The repository.
+ * @param base The base commit.
+ * @returns The slot, `error_retry_checkout_gone`, or the slot service's failure.
+ */
+async function runSlot(
+  dependencies: PortDependencies,
+  owner: { readonly run: RunId; readonly checkout?: RunId; readonly resumeAt?: string },
+  repository: Repository,
+  base: string | undefined,
+): Promise<Result<{ readonly path: string }, Problem>> {
+  const { run, checkout } = owner;
+  if (checkout !== undefined && !(await dependencies.slots.check(checkout)).ok)
+    return err(problem(errors, 'error_retry_checkout_gone', { run, checkout }));
+  const slot = await dependencies.slots.create(checkout ?? run, repository, base);
+  if (!slot.ok || owner.resumeAt === undefined) return slot;
+  const taken = await takeOver(dependencies.git, slot.value.path, run, { at: owner.resumeAt });
+  return taken.ok ? slot : taken;
+}
+
+/**
+ * Borrows the slot a session reads: for an analysis agent of a run whose item names the commit it was seen on, the run's pinned checkout at that commit; otherwise, or when the pinned checkout cannot be made, which is logged with its code, the run's slot at the repository and base commit the workflow chose, which for a retry from the checks is the slot of the run it retried, refused with `error_retry_checkout_gone` once that slot is gone, since a fresh one would hold none of the work. The run owns the slot, so a failed open leaves it.
  * @param dependencies The repository resolver, the slots, git and the logger.
  * @param request The step's request.
  * @returns The slot path, the commit of the pinned checkout or undefined for the run's slot, the run's project, its protected globs, its check commands and its stages, or why the slot could not be made.
@@ -131,7 +154,7 @@ export async function slotFor(
       code: pinned.error.code,
     });
   }
-  const slot = await dependencies.slots.create(runId, repository, base);
+  const slot = await runSlot(dependencies, { ...target.value, run: runId }, repository, base);
   return slot.ok
     ? ok({ path: slot.value.path, project, pinned: undefined, protected: globs, checks, stages })
     : err(refused(slot.error, 'slot', repository.name));

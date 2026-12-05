@@ -8,6 +8,7 @@ import {
   untrusted,
   type CallFailure,
   type CommitFile,
+  type CommitRequest,
   type Forge,
   type Result,
 } from '@edgar/core';
@@ -186,15 +187,15 @@ export async function branchFound(
 }
 
 /**
- * Lists the protected paths the change touched when the review loop last read its tree, which the question before the pull request puts to a person.
+ * Lists the protected paths the change touched in any review round, since each round's commit is pushed, which the question before the pull request puts to a person.
  * @param state A reviewed state.
  * @returns The touched paths, relative to the checkout.
  */
 export function touchedProtected(
   state: Pick<z.infer<typeof Reviewed>, 'slot' | 'project' | 'rounds'>,
 ): readonly string[] {
-  const changed = state.rounds.at(-1)?.changedPaths ?? [];
-  return protectedPaths(state.slot.path, state.project.protected, changed);
+  const changed = new Set(state.rounds.flatMap((round) => round.changedPaths));
+  return protectedPaths(state.slot.path, state.project.protected, [...changed]);
 }
 
 /** What a push to a branch needs: who asked, the project, the checkout and the branch. */
@@ -265,11 +266,35 @@ async function filesOf(
 }
 
 /**
- * Commits the recorded paths on a branch with the checkout's commit, or the commit it is pushed onto, as the expected head, after the credential scan, signed off when the project's repository asks for it, with each path an earlier push changed that the checkout put back; an empty change, a protected path no person cleared, and a branch that moved, end the run.
+ * The commits a push sends: the change as one commit, or the commits the review rounds saved, each as git holds it, the last on top; a protected path any of them touches that no person cleared ends the run.
+ * @param target The checkout, the project's protected globs and the paths a person cleared.
+ * @param one The change as one commit.
+ * @param history The saved commits, oldest first, none to send the change as one commit.
+ * @returns The top commit with the commits under it, or the stop.
+ */
+function layered(
+  target: Pick<PushTarget, 'slot' | 'project' | 'cleared'>,
+  one: Pick<CommitRequest, 'message' | 'files'>,
+  history: readonly Pick<CommitRequest, 'message' | 'files'>[],
+): Result<Pick<CommitRequest, 'message' | 'files' | 'history'>, CallFailure> {
+  const top = history.at(-1);
+  if (top === undefined) return ok(one);
+  const paths = history.flatMap((commit) => commit.files.map((file) => file.path));
+  const touched = protectedPaths(target.slot.path, target.project.protected, paths).filter(
+    (path) => !(target.cleared ?? []).includes(path),
+  );
+  if (touched.length > 0)
+    return err(stop(problem(errors, 'error_protected_path', { paths: touched.join(', ') })));
+  return ok({ ...top, history: history.slice(0, -1) });
+}
+
+/**
+ * Commits the recorded paths on a branch with the checkout's commit, or the commit it is pushed onto, as the expected head, after the credential scan, signed off when the project's repository asks for it, with each path an earlier push changed that the checkout put back; the commits the review rounds saved go instead of one commit when given, in one move of the branch. An empty change, a protected path no person cleared, and a branch that moved, end the run.
  * @param ports The ports.
  * @param target Who asked, the project, the checkout and the branch.
  * @param message The commit message.
  * @param signal Stops the call.
+ * @param history The commits the review rounds saved, oldest first; none sends the change as one commit.
  * @returns The new head with the paths the branch changes now, or the failure.
  */
 export async function pushed(
@@ -277,6 +302,7 @@ export async function pushed(
   target: PushTarget,
   message: string,
   signal: AbortSignal,
+  history: readonly Pick<CommitRequest, 'message' | 'files'>[] = [],
 ): Promise<Result<Pushed, CallFailure>> {
   const team = teamOnly(target);
   if (!team.ok) return team;
@@ -291,13 +317,14 @@ export async function pushed(
   if (!listed.ok) return listed;
   const { files, changed } = listed.value;
   if (changed.length === 0) return err(stop(problem(errors, 'error_change_empty')));
+  const commits = layered(target, { message, files }, history);
+  if (!commits.ok) return commits;
   const made = await forge.value.commit(
     {
       repository: target.project.repository,
       branch: target.branch,
       expectedHead: target.onto ?? target.slot.base,
-      message,
-      files,
+      ...commits.value,
       signOff: target.project.signOff,
       ...(target.merge === undefined ? {} : { merge: target.merge }),
     },
@@ -353,7 +380,7 @@ export async function pushFound(
 }
 
 /**
- * Commits the recorded paths on the run's branch with the base as the expected head, under the implementer's commit message or else the pull request's title; only the protected paths the question before it showed a person go through; a branch that moved is a conflict that ends the run.
+ * Pushes the change on the run's branch with the base as the expected head, in one move of the branch: the commits the review rounds saved, the change and then each round's fixes, or, when none can be read, one commit under the implementer's commit message or else the pull request's title; only the protected paths the question before it showed a person go through; a branch that moved is a conflict that ends the run.
  * @param ports The ports.
  * @param state The branched state.
  * @param signal Stops the call.
@@ -366,7 +393,10 @@ export async function committed(
 ): Promise<Result<z.infer<typeof Committed>, CallFailure>> {
   const target = { ...state, cleared: touchedProtected(state) };
   const message = state.work.commitMessage ?? pullTitle(state.plan);
-  const head = await pushed(ports, target, message, signal);
+  const { saved } = state.slot;
+  const history = saved === undefined ? ok([]) : await ports.history(state.slot, saved, signal);
+  if (!history.ok) return history;
+  const head = await pushed(ports, target, message, signal, history.value);
   return head.ok ? ok({ ...state, head: head.value.head, held: [...head.value.held] }) : head;
 }
 

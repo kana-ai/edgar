@@ -20,10 +20,12 @@ import {
   stopUnit,
   unitPrefix,
   unitProcesses,
+  unitSandbox,
   type HostFacts,
   type ProcessHandle,
   type RunCommand,
   type RuntimeHost,
+  type SandboxContract,
   type RuntimeAdapter,
   type SessionPipe,
   type SessionSpec,
@@ -65,6 +67,8 @@ export interface HostEffects {
     argv: readonly string[],
     environment: Readonly<Record<string, string>>,
   ) => Promise<Result<string, string>>;
+  /** What the sandbox these effects launch sessions and checks in promises; one that states nothing promises nothing. */
+  readonly sandbox?: SandboxContract;
 }
 
 /** What a runtime host is built from. */
@@ -342,7 +346,7 @@ async function captureCommand(
   return ran.ok ? ran.value : ran.error;
 }
 
-/** The real host effects: a private file write, the launcher spawned plain or piped, and host commands run or read. */
+/** The real host effects: a private file write, the launcher spawned plain or piped, host commands run or read, and the session unit sandbox's contract, since the launcher mounts every checkout's `.git` read-only. */
 export const hostEffects: HostEffects = {
   write: writePrivate,
   spawn: spawnProcess,
@@ -350,6 +354,7 @@ export const hostEffects: HostEffects = {
   run: runCommand,
   capture: captureCommand,
   read: readCommand,
+  sandbox: unitSandbox,
 };
 
 /**

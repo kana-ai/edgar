@@ -36,7 +36,7 @@ export interface PortDependencies {
   readonly projectSkills?: ReadonlyMap<string, SkillCatalog>;
   readonly mounts: readonly ExtensionMount[];
   readonly edgar: RuntimeAdapter;
-  readonly slots: Pick<Slots, 'create' | 'remove'>;
+  readonly slots: Pick<Slots, 'create' | 'check' | 'remove'>;
   readonly git: Pick<GitPort, 'run'>;
   readonly repositoryOf: (runId: RunId) => Promise<
     Result<
@@ -48,6 +48,10 @@ export interface PortDependencies {
         readonly stages: Stages;
         readonly seenCommit?: string;
         readonly protected?: readonly string[];
+        /** The run whose checkout a retry from the checks works in; none for the run's own. */
+        readonly checkout?: RunId;
+        /** The commit a retry's checkout is put back at, the one its stage saved last; none when it saved none, so the checkout is taken as it is. */
+        readonly resumeAt?: string;
       },
       Problem
     >

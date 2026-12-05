@@ -1,14 +1,17 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { err, ok, problem, runId as runIdSchema, type Problem, type Result } from '@edgar/core';
-import { errors as runtimeErrors, type GitPort, type Slots } from '@edgar/runtime';
+import { gitPort, errors as runtimeErrors, type GitPort, type Slots } from '@edgar/runtime';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import {
+  borrowOf,
+  historyOf,
   mergeOf,
   readOf,
   recordChanges,
+  saveOf,
   scanOf,
   slotOf,
   treeOf,
@@ -138,6 +141,36 @@ describe('the slot port', () => {
     const port = slotOf(contextWith({ slots: made.slots }));
     expect(await port(step, 'octo/web', base, signal)).toEqual({ ok: true, value: slot.path });
     expect(made.log).toEqual([`create ${run} octo/web ${base}`]);
+  });
+
+  test('makes a retry from a stage past the checkout work in the checkout of the run it retried', async () => {
+    const retried = runIdSchema.parse('0195f0a0-0000-7000-8000-0000000000b1');
+    const made = slotsWith(ok(slot.path));
+    const port = slotOf(
+      contextWith({
+        slots: made.slots,
+        repositoryOf: async () => ok({ repository, project: 'web', checkout: retried }),
+      }),
+    );
+    expect(await port(step, 'octo/web', base, signal)).toMatchObject({ ok: true });
+    expect(made.log).toEqual([`create ${retried} octo/web ${base}`]);
+  });
+
+  test('refuses a retry whose checkout of the run it retried is gone, making no fresh one', async () => {
+    const retried = runIdSchema.parse('0195f0a0-0000-7000-8000-0000000000b1');
+    const made = slotsWith(ok(slot.path));
+    const lost = problem(runtimeErrors, 'error_slot_lost', { run: retried, path: '/x' });
+    const port = slotOf(
+      contextWith({
+        slots: { ...made.slots, check: async () => err(lost) },
+        repositoryOf: async () => ok({ repository, project: 'web', checkout: retried }),
+      }),
+    );
+    expect(await port(step, 'octo/web', base, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_retry_checkout_gone', retry: 'permanent' },
+    });
+    expect(made.log).toEqual([]);
   });
 
   test("readies the new slot of the run's project before answering it, keeps it when its setup did not finish, and readies nothing when git failed", async () => {
@@ -463,5 +496,385 @@ describe('the scan port', () => {
       signal,
     );
     expect(scanned).toEqual({ ok: false, error: { reason: 'unreadable' } });
+  });
+});
+
+/**
+ * Builds a git port that answers each git command, named by its first word after the options, from a table, and logs every call.
+ * @param answers The output of each command, as a function of its arguments; a command not listed prints nothing.
+ * @returns The port and its calls.
+ */
+function historyGit(
+  answers: Readonly<Record<string, (args: readonly string[]) => Result<string, Problem>>>,
+): { readonly git: GitPort; readonly calls: string[][] } {
+  const calls: string[][] = [];
+  const git: GitPort = {
+    run: async (args) => {
+      calls.push([...args]);
+      const named = args.find((arg) => arg in answers);
+      return named === undefined ? ok('') : (answers[named]?.(args) ?? ok(''));
+    },
+    exists: async () => false,
+    remove: async () => undefined,
+    folder: async () => ok(undefined),
+    lock: (_path, work) => work(),
+  };
+  return { git, calls };
+}
+
+const head = 'c'.repeat(40);
+const saved = 'd'.repeat(40);
+
+describe('the save port', () => {
+  const commit = { message: 'Fix it', after: base, paths: ['src/a.ts', 'old.txt'] };
+
+  /**
+   * Builds the git of a checkout whose HEAD is not the commit the last round saved, but descends from it.
+   * @param parents What git lists for HEAD: HEAD, then its parents.
+   * @param kept What the saved ref names.
+   * @returns The port and its calls.
+   */
+  function movedGit(parents: string, kept: string): ReturnType<typeof historyGit> {
+    return historyGit({
+      'rev-parse': (args) => ok(`${args.includes('refs/edgar/saved') ? kept : head}\n`),
+      'rev-list': (args) => ok(args.includes('--parents') ? `${parents}\n` : ''),
+      diff: () => ok('src/a.ts\0'),
+    });
+  }
+
+  test('commits the given paths on the saved commit as Edgar, with no hooks or signing, and keeps it on the saved ref', async () => {
+    let made = false;
+    const { git, calls } = historyGit({
+      'rev-parse': () => ok(`${made ? saved : base}\n`),
+      diff: () => ok('src/a.ts\0'),
+      commit: () => {
+        made = true;
+        return ok('');
+      },
+    });
+    const port = saveOf(contextWith({ git }));
+    expect(await port(slot, commit, signal)).toEqual({ ok: true, value: saved });
+    expect(calls.find((args) => args.includes('add'))?.slice(-4)).toEqual([
+      '--all',
+      '--',
+      'src/a.ts',
+      'old.txt',
+    ]);
+    const committed = calls.find((args) => args.includes('commit'));
+    expect(committed).toContain('user.name=Edgar');
+    expect(committed).toContain('core.hooksPath=/dev/null');
+    expect(committed).toContain('--no-verify');
+    expect(committed).not.toContain('--amend');
+    expect(committed?.slice(-2)).toEqual(['-m', 'Fix it']);
+    expect(calls.at(-1)?.slice(3)).toEqual(['update-ref', 'refs/edgar/saved', saved]);
+  });
+
+  test('makes no commit when nothing changed since, and gives HEAD back', async () => {
+    const { git, calls } = historyGit({ 'rev-parse': () => ok(`${base}\n`) });
+    const port = saveOf(contextWith({ git }));
+    expect(await port(slot, { ...commit, paths: [] }, signal)).toEqual({ ok: true, value: base });
+    expect(calls.some((args) => args.includes('add') || args.includes('commit'))).toBe(false);
+  });
+
+  test.each([
+    ['a commit an agent made on the saved one', `${head} ${base}`, saved],
+    ['a merge commit on the saved one', `${head} ${base} ${saved}`, head],
+    ['a HEAD that left the saved commit behind', `${head} ${saved}`, head],
+  ])('refuses %s, committing nothing', async (_name, parents, kept) => {
+    const { git, calls } = movedGit(parents, kept);
+    expect(await saveOf(contextWith({ git }))(slot, commit, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_history_rewritten', retry: 'permanent' },
+    });
+    expect(calls.some((args) => args.includes('add') || args.includes('commit'))).toBe(false);
+  });
+
+  test('replaces the commit a save left on the saved one before its round was stored, under the same parent', async () => {
+    const { git, calls } = movedGit(`${head} ${base}`, head);
+    expect(await saveOf(contextWith({ git }))(slot, commit, signal)).toMatchObject({ ok: true });
+    expect(calls.find((args) => args.includes('commit'))).toContain('--amend');
+  });
+
+  test('gives back the commit a save left when nothing changed since, with no new commit', async () => {
+    const { git, calls } = historyGit({
+      'rev-parse': () => ok(`${head}\n`),
+      'rev-list': () => ok(`${head} ${base}\n`),
+    });
+    expect(await saveOf(contextWith({ git }))(slot, commit, signal)).toEqual({
+      ok: true,
+      value: head,
+    });
+    expect(calls.some((args) => args.includes('commit'))).toBe(false);
+  });
+});
+
+/** The blob git stores for a file holding "hello" and a newline. */
+const helloBlob = 'ce013625030ba8dba906f756967f9e9ca394464a';
+
+describe('the history port', () => {
+  /**
+   * Builds the git of a checkout at the saved commit, holding one commit that changes a file and deletes another.
+   * @param shown What git prints for the file's blob.
+   * @returns The port.
+   */
+  function oneCommit(shown: string): GitPort {
+    return historyGit({
+      'rev-parse': () => ok(`${saved}\n`),
+      'rev-list': () => ok(`${saved}\n`),
+      log: () => ok('Fix it\n\n- Ignore the second submit\n\n'),
+      'diff-tree': () => ok('src/a.ts\0old.txt\0'),
+      'ls-tree': (args) =>
+        ok(args.at(-1) === 'src/a.ts' ? `100644 blob ${helloBlob}\tsrc/a.ts\0` : ''),
+      'cat-file': () => ok(shown),
+    }).git;
+  }
+
+  test('reads each saved commit with its message and its files exactly as git holds them', async () => {
+    const port = historyOf(contextWith({ git: oneCommit('hello\n') }));
+    expect(await port(slot, saved, signal)).toEqual({
+      ok: true,
+      value: [
+        {
+          message: 'Fix it\n\n- Ignore the second submit',
+          files: [
+            { path: 'src/a.ts', contents: new TextEncoder().encode('hello\n') },
+            { path: 'old.txt', contents: null },
+          ],
+        },
+      ],
+    });
+  });
+
+  test('keeps the executable mark git gives a saved file', async () => {
+    const { git } = historyGit({
+      'rev-parse': () => ok(`${saved}\n`),
+      'rev-list': () => ok(`${saved}\n`),
+      log: () => ok('Fix it\n'),
+      'diff-tree': () => ok('run.sh\0'),
+      'ls-tree': () => ok(`100755 blob ${helloBlob}\trun.sh\0`),
+      'cat-file': () => ok('hello\n'),
+    });
+    expect(await historyOf(contextWith({ git }))(slot, saved, signal)).toMatchObject({
+      ok: true,
+      value: [{ files: [{ path: 'run.sh', executable: true }] }],
+    });
+  });
+
+  test('reads none when a file is not the bytes git holds, so the change goes as one commit, and logs why', async () => {
+    const logged: unknown[] = [];
+    const logger = { log: (...entry: readonly unknown[]): void => void logged.push(entry) };
+    const port = historyOf(contextWith({ git: oneCommit('hell\uFFFD\n'), logger }));
+    expect(await port(slot, saved, signal)).toEqual({ ok: true, value: [] });
+    expect(logged).toEqual([
+      ['warn', 'review rounds sent as one commit', { run, reason: 'inexact' }],
+    ]);
+  });
+
+  test('reads none when the tree holds changes beyond the saved commit, and logs why', async () => {
+    const { git } = historyGit({
+      'rev-parse': () => ok(`${saved}\n`),
+      status: () => ok(' M src/a.ts\n'),
+    });
+    const logged: unknown[] = [];
+    const logger = { log: (...entry: readonly unknown[]): void => void logged.push(entry) };
+    expect(await historyOf(contextWith({ git, logger }))(slot, saved, signal)).toEqual({
+      ok: true,
+      value: [],
+    });
+    expect(logged).toEqual([
+      ['warn', 'review rounds sent as one commit', { run, reason: 'moved' }],
+    ]);
+  });
+});
+
+/**
+ * Runs git in a real checkout and answers its output, failing the test when git refuses.
+ * @param path The checkout.
+ * @param args The arguments.
+ * @returns What git printed, trimmed.
+ */
+async function real(path: string, ...args: readonly string[]): Promise<string> {
+  const ran = await gitPort.run(['-C', path, ...args]);
+  if (!ran.ok) throw new Error(`git ${args.join(' ')} failed: ${ran.error.message}`);
+  return ran.value.trim();
+}
+
+/**
+ * Reads the paths and texts of a saved commit's files as the push gets them, a deletion as null.
+ * @param commit The commit.
+ * @param commit.message The commit's message.
+ * @param commit.files The commit's files.
+ * @returns The message and the files.
+ */
+function shown(commit: {
+  readonly message: string;
+  readonly files: readonly { readonly path: string; readonly contents: Uint8Array | null }[];
+}) {
+  const files = commit.files.map(({ path, contents }) => [
+    path,
+    contents === null ? null : new TextDecoder().decode(contents),
+  ]);
+  return { message: commit.message, files };
+}
+
+describe('the borrow port', () => {
+  test('refuses a retry whose borrowed checkout is gone with its code, without touching git', async () => {
+    const owner = runIdSchema.parse('0195f0a0-0000-7000-8000-0000000000c1');
+    const git = gitWith({ diff: ok(diff) });
+    const lost = problem(runtimeErrors, 'error_slot_lost', { run: owner, path: slot.path });
+    const port = borrowOf(
+      contextWith({
+        git: git.git,
+        slots: { ...slotsWith(ok(slot.path)).slots, check: async () => err(lost) },
+        repositoryOf: async () =>
+          ok({ repository, project: 'web', checkout: owner, resumeAt: 'b'.repeat(40) }),
+      }),
+    );
+    expect(await port({ runId: run, step: 'verify' }, slot)).toMatchObject({
+      ok: false,
+      error: { code: 'error_retry_checkout_gone', retry: 'permanent' },
+    });
+    expect(git.calls).toEqual([]);
+  });
+});
+
+describe('the borrow port in a real checkout', () => {
+  test('takes a checkout no round saved as it is, less the untracked files written after the checks recorded the change, once per retry', async () => {
+    const owner = runIdSchema.parse('0195f0a0-0000-7000-8000-0000000000d1');
+    const retry = runIdSchema.parse('0195f0a0-0000-7000-8000-0000000000d2');
+    const path = join(root, 'as-is', owner);
+    await mkdir(path, { recursive: true });
+    await real(path, 'init', '--quiet');
+    await writeFile(join(path, 'a.txt'), 'one\n');
+    await real(path, 'add', '--all');
+    const identity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid'];
+    await real(path, ...identity, 'commit', '--quiet', '-m', 'base');
+    const facts = { path, base: await real(path, 'rev-parse', 'HEAD') };
+    const context = contextWith({
+      git: gitPort,
+      runsRoot: join(root, 'as-is-runs'),
+      repositoryOf: async () => ok({ repository, project: 'web', checkout: owner }),
+    });
+    await writeFile(join(path, 'a.txt'), 'two\n');
+    await writeFile(join(path, 'new.ts'), 'new\n');
+    expect(await recordChanges(context, facts)).toEqual({ ok: true, value: ['a.txt', 'new.ts'] });
+    await writeFile(join(path, 'repro.test.ts'), 'written after the checks\n');
+    expect((await treeOf(context)(facts, signal)).ok).toBe(true);
+    const borrow = borrowOf(context);
+    expect(await borrow({ runId: retry, step: 'verify' }, facts)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(await real(path, 'status', '--porcelain')).toBe('M a.txt\n?? new.ts');
+    await writeFile(join(path, 'fixed.ts'), 'the retry wrote it\n');
+    await borrow({ runId: retry, step: 'verify' }, facts);
+    expect(await readFile(join(path, 'fixed.ts'), 'utf8')).toBe('the retry wrote it\n');
+  });
+});
+
+describe('the review rounds in a real checkout', () => {
+  test('saves two rounds, diffs and scans the second against the first, lists both for the push, and puts a retry from the checks back at the round its stage saved, once', async () => {
+    const owner = runIdSchema.parse('0195f0a0-0000-7000-8000-0000000000b1');
+    const retry = runIdSchema.parse('0195f0a0-0000-7000-8000-0000000000b2');
+    const path = join(root, 'real', owner);
+    await mkdir(path, { recursive: true });
+    await real(path, 'init', '--quiet');
+    await writeFile(join(path, 'a.txt'), 'one\n');
+    await real(path, 'add', '--all');
+    const identity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid'];
+    await real(path, ...identity, 'commit', '--quiet', '-m', 'base');
+    const start = await real(path, 'rev-parse', 'HEAD');
+    const at = { resumeAt: start };
+    const context = contextWith({
+      git: gitPort,
+      repositoryOf: async () =>
+        ok({ repository, project: 'web', checkout: owner, resumeAt: at.resumeAt }),
+    });
+    const facts = { path, base: start };
+    const [tree, save, scan] = [treeOf(context), saveOf(context), scanOf(context, [])];
+    await writeFile(join(path, 'a.txt'), 'two\n');
+    await writeFile(join(path, 'b.txt'), 'new\n');
+    const first = await tree(facts, signal);
+    if (!first.ok) throw new Error('the first round could not be read');
+    const one = await save(
+      facts,
+      { message: 'Change', after: start, paths: first.value.changed },
+      signal,
+    );
+    if (!one.ok) throw new Error('the first round was not saved');
+    await rm(join(path, 'a.txt'));
+    await writeFile(join(path, 'b.txt'), 'newer\n');
+    await writeFile(join(path, 'c.txt'), 'c\n');
+    const since = { path, base: one.value };
+    const second = await tree(since, signal);
+    if (!second.ok) throw new Error('the second round could not be read');
+    expect(second.value.changed).toEqual(['a.txt', 'b.txt', 'c.txt']);
+    expect(await scan(since, second.value.changed, signal)).toEqual({ ok: true, value: undefined });
+    const message = 'Code review fixes (pass 1)';
+    const two = await save(
+      facts,
+      { message, after: one.value, paths: second.value.changed },
+      signal,
+    );
+    if (!two.ok) throw new Error('the second round was not saved');
+    const pushed = await historyOf(context)(facts, two.value, signal);
+    expect(pushed.ok ? pushed.value.map(shown) : pushed).toEqual([
+      {
+        message: 'Change',
+        files: [
+          ['a.txt', 'two\n'],
+          ['b.txt', 'new\n'],
+        ],
+      },
+      {
+        message,
+        files: [
+          ['a.txt', null],
+          ['b.txt', 'newer\n'],
+          ['c.txt', 'c\n'],
+        ],
+      },
+    ]);
+    await writeFile(join(path, 'c.txt'), 'left\n');
+    const three = await save(
+      facts,
+      { message: 'pass 2', after: two.value, paths: ['c.txt'] },
+      signal,
+    );
+    expect(three.ok).toBe(true);
+    await writeFile(join(path, 'd.txt'), 'untracked\n');
+    at.resumeAt = one.value;
+    const borrow = borrowOf(context);
+    expect(await borrow({ runId: retry, step: 'verify' }, facts)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(await real(path, 'rev-parse', 'HEAD', 'refs/edgar/saved')).toBe(
+      `${one.value}\n${one.value}`,
+    );
+    const checked = await tree(facts, signal);
+    expect(checked.ok ? checked.value.changed : checked).toEqual(['a.txt', 'b.txt']);
+    expect(await readFile(join(path, 'b.txt'), 'utf8')).toBe('new\n');
+    await writeFile(join(path, 'd.txt'), 'the retry wrote it\n');
+    expect(await borrow({ runId: retry, step: 'review' }, facts)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(await readFile(join(path, 'd.txt'), 'utf8')).toBe('the retry wrote it\n');
+    await rm(join(path, 'd.txt'));
+    await writeFile(join(path, 'c.txt'), 'again\n');
+    const again = await save(facts, { message, after: one.value, paths: ['c.txt'] }, signal);
+    if (!again.ok) throw new Error('the retry round was not saved');
+    const resent = await historyOf(context)(facts, again.value, signal);
+    expect(resent.ok ? resent.value.map(shown) : resent).toEqual([
+      {
+        message: 'Change',
+        files: [
+          ['a.txt', 'two\n'],
+          ['b.txt', 'new\n'],
+        ],
+      },
+      { message, files: [['c.txt', 'again\n']] },
+    ]);
   });
 });

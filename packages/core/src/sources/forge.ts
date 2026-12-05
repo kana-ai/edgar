@@ -6,13 +6,15 @@ import type { FeedComment } from './feeder';
 /** A repository on a forge, as "owner/name". */
 export type RepositoryName = `${string}/${string}`;
 
-/** One file of a commit: its path inside the repository and its new bytes, or null to delete it. */
+/** One file of a commit: its path inside the repository and its new bytes, or null to delete it, and whether it is executable. */
 export interface CommitFile {
   readonly path: string;
   readonly contents: Uint8Array | null;
+  /** True for a file git marks executable; a forge that cannot say keeps a plain file. */
+  readonly executable?: boolean;
 }
 
-/** A commit Edgar asks the forge to make on a branch, refused when the branch moved since `expectedHead`; with `signOff`, the forge ends the message with a Signed-off-by trailer of the account it commits as; with `merge`, it is a merge commit whose parents are `expectedHead` and `merge`, and whose files are the change against `merge`. */
+/** A commit Edgar asks the forge to make on a branch, refused when the branch moved since `expectedHead`; with `signOff`, the forge ends each message with a Signed-off-by trailer of the account it commits as; with `merge`, it is a merge commit whose parents are `expectedHead` and `merge`, and whose files are the change against `merge`; with `history`, never with `merge`, those commits are laid on `expectedHead` first, oldest first, each on the one before, this one goes on top, and the branch moves once, to this one. */
 export interface CommitRequest {
   readonly repository: RepositoryName;
   readonly branch: string;
@@ -21,6 +23,7 @@ export interface CommitRequest {
   readonly files: readonly CommitFile[];
   readonly signOff?: boolean;
   readonly merge?: string;
+  readonly history?: readonly Pick<CommitRequest, 'message' | 'files'>[];
 }
 
 /** A pull request as the forge reports it; `headRepository` is the "owner/name" of the repository its head branch is in, `author` the stable id of the account that opened it and `base` the branch it goes into, each absent when the forge does not say; `mergeCommit` is the commit a merge put on the base branch, set only once the forge says it was merged; `mergeable` is whether it merges into its base, unknown while the forge works it out, and absent from a forge that does not say; `private` is whether the repository it goes into is private, absent from a forge that does not say. */
@@ -276,6 +279,12 @@ export interface Forge {
   /** Withdraws Edgar's own review that asks for changes; a review that no longer asks for changes is success with no write. It never approves. Optional, since not every forge can withdraw a review. */
   readonly dismissReview?: (
     dismissal: ReviewDismissal,
+    signal: AbortSignal,
+  ) => Promise<Result<void, ProviderError>>;
+  /** Closes an open pull request without merging it, as when the run that opened it ends without it; one already closed or merged is success with no write. Optional, since not every forge can close a pull request. */
+  readonly close?: (
+    repository: RepositoryName,
+    pull: number,
     signal: AbortSignal,
   ) => Promise<Result<void, ProviderError>>;
   /** Marks a draft ready for review; a pull request already ready is success. */

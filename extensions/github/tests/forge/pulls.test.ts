@@ -1,6 +1,6 @@
 import { Secret } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
-import { editBody, findPull, label, openDraft, pull, ready } from '../../src/forge/pulls';
+import { close, editBody, findPull, label, openDraft, pull, ready } from '../../src/forge/pulls';
 import { z } from 'zod';
 import { answer, captured, fixture, replay } from '../fixtures/replay';
 
@@ -263,6 +263,70 @@ describe('ready', () => {
       value: undefined,
     });
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe('close', () => {
+  test('closes an open pull request without merging it', async () => {
+    const { context, sent } = contextWith([
+      await fixture('forge/pulls/open'),
+      await fixture('forge/pulls/closed'),
+    ]);
+    expect(await close(context, 'octo/example', 43, signal)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(sent[1]?.init.method).toBe('PATCH');
+    expect(new URL(sent[1]?.url ?? '').pathname).toBe('/repos/octo/example/pulls/43');
+    expect(sent[1]?.body).toEqual({ state: 'closed' });
+  });
+
+  test.each(['closed', 'merged'])(
+    'takes a %s pull request as success, with no write',
+    async (name) => {
+      const { context, sent } = contextWith([await fixture(`forge/pulls/${name}`)]);
+      expect(await close(context, 'octo/example', 44, signal)).toEqual({
+        ok: true,
+        value: undefined,
+      });
+      expect(sent).toHaveLength(1);
+    },
+  );
+
+  test('takes a close GitHub refuses because the pull request was merged meanwhile as success', async () => {
+    const { context, sent } = contextWith([
+      await fixture('forge/pulls/open'),
+      await fixture('errors/invalid'),
+      await fixture('forge/pulls/merged'),
+    ]);
+    expect(await close(context, 'octo/example', 43, signal)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(sent).toHaveLength(3);
+  });
+
+  test('passes a refused close through when the pull request is still open', async () => {
+    const { context } = contextWith([
+      await fixture('forge/pulls/open'),
+      await fixture('errors/invalid'),
+      await fixture('forge/pulls/open'),
+    ]);
+    expect(await close(context, 'octo/example', 43, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_invalid' },
+    });
+  });
+
+  test("passes GitHub's refusal of the close through", async () => {
+    const { context } = contextWith([
+      await fixture('forge/pulls/open'),
+      await fixture('errors/unauthenticated'),
+    ]);
+    expect(await close(context, 'octo/example', 43, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_unauthenticated' },
+    });
   });
 });
 
