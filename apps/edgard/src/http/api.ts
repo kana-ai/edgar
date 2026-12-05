@@ -123,7 +123,7 @@ function sendersOf(
   database: Database,
   logger: Logger,
 ): readonly PersonalSender[] {
-  const host = { ...mountHost(context.environment, database, mounts, logger), ...context };
+  const host = { ...mountHost(context.environment, database, mounts, logger, []), ...context };
   return mounts.flatMap((mount) => {
     const built = mount.notifier?.(host);
     return built?.ok === true && built.value.personal !== undefined ? [built.value.personal] : [];
@@ -303,7 +303,10 @@ function servingOf(
 ): { readonly serving: ExtensionServing; readonly pub: Endpoints['api'] } {
   const { workspace, environment, mounts, database, logger } = api;
   const { release, publicAddress } = api.configuration;
-  const host = { ...mountHost(environment, database, mounts, logger), ...api.context };
+  const host = {
+    ...mountHost(environment, database, mounts, logger, workspace.projects),
+    ...api.context,
+  };
   const declared = workspaceDependencies(workspace, environment, mounts).variables;
   const secrets = shareSecrets(environment, declared);
   const { limits } = workspace.file;

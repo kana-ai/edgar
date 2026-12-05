@@ -1,6 +1,6 @@
 # GitHub
 
-The `github` extension connects EDGAR to GitHub with a token, or as a GitHub App, and fills three slots: a feeder, a tracker and a forge.
+The `github` extension connects EDGAR to GitHub with a token, or as a GitHub App, and fills three slots, a feeder, a tracker and a forge, and offers agents one read-only tool, a code search.
 
 ## What it does
 
@@ -10,6 +10,7 @@ The `github` extension connects EDGAR to GitHub with a token, or as a GitHub App
   - `pulls`: pull requests that people hand to EDGAR for a review. See [Review people's pull requests](#review-peoples-pull-requests).
 - **Tracker.** It writes comments, labels, status and the "seen" reaction back to an issue.
 - **Forge.** It makes branches, commits and draft pull requests, reads and reruns checks, posts reviews and marks a pull request ready. It never merges. See [The forge](#the-forge).
+- **Code search.** A read-only tool, `search_code`, that searches the code of the workspace's repositories. See [Code search for agents](#code-search-for-agents).
 
 ### Issues as work items
 
@@ -97,7 +98,18 @@ A card can ask for a review too. When a card assigned to EDGAR asks only for a r
 - It says which commit a merged pull request merged as, whether an open pull request conflicts with its base, and whether one commit holds another, by GitHub's compare.
 - A merge commit, which brings the base branch into a pull request that conflicts with it, is made through the Git Data API with both parents. It moves the branch without force.
 - It can close a pull request without merging it, and takes one already closed or merged as done. Closing a run's own pull request when a person cancels the run is not yet built.
+- It reads a file of at most 1 MiB on a repository's default branch, so a move by triage or the planner that names a file and a line as its proof is checked before the card moves.
 - The first push of a card run lays every commit its review rounds saved, the change and then each pass of review fixes, through the Git Data API, each on the one before, and moves the branch once, without force, so the pull request's checks run once.
+
+### Code search for agents
+
+Each mount offers the tool `search_code`, which an agent calls as `<mountId>__search_code`, such as `github__search_code`. A session holds it when its `AGENT.md` lists that name under `tools`, its run's mode lists it in [`[modes]`](../reference/configuration.md#modes), and its runtime can offer extension tools. Claude Code and the Claude Agent SDK can; Codex cannot yet. A triage or planner session uses it to find which project's repository holds the code a card names, and the file and line it names as a move's proof.
+
+- It searches only the workspace's repositories: those the mount lists in `repos`, and those the projects' `[[repositories]]` name, unless an entry names another forge mount. It sends one `repo:` qualifier per repository, and refuses a query that holds `repo:`, `org:` or `user:`.
+- It answers at most 10 files, each with its repository, its path and the projects that work on that repository.
+- GitHub searches the default branch only, and at most 10 code searches a minute. The tool keeps to that limit itself. When the minute is used, or GitHub says to wait, it answers `rate_limited` with the seconds to wait, and sends nothing until then.
+- It keeps an answer with hits for its query for 10 minutes, so asking again costs no search. An answer with no hits is never kept, and says that no hits is not proof the code is absent, since GitHub indexes new code with a delay.
+- When GitHub refuses the token for code search, it answers `unavailable`, and when GitHub refuses the query, `invalid`. Neither fails the session. GitHub's documentation does not say whether an App's installation token may search code, so an App mount may answer `unavailable`.
 
 ## Before you start
 
@@ -246,9 +258,9 @@ A mount can rename each variable with its second argument, as in [Extensions](..
 
 ## Hosts it reaches
 
-| Host             | Why                                                        |
-| ---------------- | ---------------------------------------------------------- |
-| `api.github.com` | Every REST call: issues, alerts, pull requests and checks. |
+| Host             | Why                                                                     |
+| ---------------- | ----------------------------------------------------------------------- |
+| `api.github.com` | Every REST call: issues, alerts, pull requests, checks and code search. |
 
 Calls go over https only, and the extension never follows a redirect.
 
@@ -280,6 +292,7 @@ On a mount it also feeds from, `edgard` writes only comments, its "seen" reactio
 - A lost comment is read back from at most 10 pages of 100 comments. More fails with `error_github_readback_incomplete`.
 - A dismissal comment is cut to 280 characters.
 - Reviewing an outside author's pull request is not yet built.
+- Code search sends at most 10 searches a minute per mount and answers at most 10 files. A worker counts only its own searches.
 
 ## Errors
 

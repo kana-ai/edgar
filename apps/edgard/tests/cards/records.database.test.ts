@@ -253,6 +253,25 @@ describe('the project port', () => {
     });
   });
 
+  test('lists every repository of each other project, so a move may prove the code in any of them', async () => {
+    const run = await runOf('web');
+    const api = {
+      folder: '/w/projects/api',
+      file: ProjectFile.parse({
+        project: { name: 'api' },
+        repositories: [
+          { url: 'https://github.com/octo/api.git' },
+          { url: 'https://github.com/octo/api-workers' },
+        ],
+      }),
+    };
+    const project = projectOf({ ...context, projects: [web, api], forges: ['github'] });
+    const read = await project({ runId: run, step: 'seen' });
+    expect(read.ok ? read.value.neighbours : read.error).toEqual([
+      { project: 'api', repository: 'octo/api', repositories: ['octo/api', 'octo/api-workers'] },
+    ]);
+  });
+
   test("reads each stage's agent, timeout, approval and whether it runs", async () => {
     const run = await runOf('web');
     const staged = {

@@ -4,6 +4,7 @@ import { checks, log, rerun } from './checks';
 import { comments, requestReview } from './comments';
 import { commit } from './commit';
 import { contains } from './compare';
+import { fileText } from './contents';
 import { close, editBody, findPull, label, openDraft, pull, ready } from './pulls';
 import { branch, branchProtected, head } from './refs';
 import { dismissReview, replyNote, review } from './reviews';
@@ -12,7 +13,7 @@ import { commitOf } from './tree';
 import type { GithubForgeContext } from './request';
 
 /**
- * Builds the GitHub forge: git's sign-in to github.com for private clones, with the forge's own token, branches, commits, draft pull requests, their labels and body, closing one, a request for Edgar's review by its label and one comment, reviews with line notes and replies in a note's thread, alone or as one review that resolves their threads, the withdrawal of Edgar's own request for changes, checks and what a check reports, every name checked before a request.
+ * Builds the GitHub forge: git's sign-in to github.com for private clones, with the forge's own token, branches, commits, draft pull requests, their labels and body, closing one, the text of a file on a repository's default branch, a request for Edgar's review by its label and one comment, reviews with line notes and replies in a note's thread, alone or as one review that resolves their threads, the withdrawal of Edgar's own request for changes, checks and what a check reports, every name checked before a request.
  * @param context The token and the host's fetcher.
  * @returns The forge.
  */
@@ -42,6 +43,7 @@ export function githubForge(context: GithubForgeContext): Forge {
       contains(context, repository, ancestor, sha, signal),
     ready: (repository, number, signal) => ready(context, repository, number, signal),
     close: (repository, number, signal) => close(context, repository, number, signal),
+    fileText: (repository, path, signal) => fileText(context, repository, path, signal),
     editBody: (edit, signal) => editBody(context, edit, signal),
     review: (request, signal) => review(context, request, signal),
     replyNote: (reply, signal) => replyNote(context, reply, signal),

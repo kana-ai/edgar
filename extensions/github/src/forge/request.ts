@@ -36,7 +36,8 @@ type NameKind =
   | 'check run'
   | 'pull request'
   | 'review'
-  | 'review note';
+  | 'review note'
+  | 'path';
 
 const namePatterns = {
   repository: repositoryPattern,
@@ -48,6 +49,7 @@ const namePatterns = {
   'pull request': /^[1-9][0-9]{0,9}$/,
   review: /^[1-9][0-9]{0,15}$/,
   'review note': /^[1-9][0-9]{0,15}$/,
+  path: /^(?!.*(?:^|\/)\.\.?(?:\/|$))(?=.{1,1000}$)[^/\p{Cc}]+(?:\/[^/\p{Cc}]+)*$/u,
 } as const satisfies Record<NameKind, RegExp>;
 
 /** One forge call: the method, the path with its query, an optional JSON body, the operation and its repository. */

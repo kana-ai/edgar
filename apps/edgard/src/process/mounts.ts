@@ -1,4 +1,4 @@
-import { loadConfiguration, type Workspace } from '@edgar/configuration';
+import { loadConfiguration, type Project, type Workspace } from '@edgar/configuration';
 import {
   err,
   ok,
@@ -7,6 +7,7 @@ import {
   type ExtensionMount,
   type MountContext,
   type Problems,
+  type ProjectRepository,
   type Result,
 } from '@edgar/core';
 import type { Database } from '@edgar/database';
@@ -15,6 +16,7 @@ import { resolveHostModule } from '@edgar/extensions';
 import { runEnvironments, type RunEnvironments } from '../cards/environments';
 import type { SessionSettings } from '../configuration';
 import { hostEffects } from '../sessions/host';
+import { repositoryNameOf } from './sessions';
 import { hostRoom, noStacks, stackEnvironments, type Stacks } from '../stacks/provider';
 import { syncAgents } from './agents';
 import { ownFailures, sourcesOf, syncProjectFeeds, type Sources } from './feeds';
@@ -68,11 +70,12 @@ function stacksOf(
 }
 
 /**
- * Builds what the worker hands every mount: the workspace's variables, the network, its own state on the database, the worker's log, and Edgar's own failures for an edgar-self mount.
+ * Builds what the worker hands every mount: the workspace's variables, the network, its own state on the database, the worker's log, Edgar's own failures for an edgar-self mount, and every repository the workspace's projects work on, which a code search covers even when no feeder lists it.
  * @param environment The workspace's variables.
  * @param database The worker's database.
  * @param mounts The mounted extensions.
  * @param logger The worker's log.
+ * @param projects The workspace's projects, required so no host leaves them out by accident.
  * @returns The host context, the same object for every capability.
  */
 export function mountHost(
@@ -80,8 +83,10 @@ export function mountHost(
   database: Database,
   mounts: readonly ExtensionMount[],
   logger: Logger,
+  projects: readonly Project[],
 ): MountContext {
   return {
+    projects: projectRepositories(projects),
     environment,
     fetch: (target: string, init: RequestInit) => fetch(target, init),
     socket: openSocket,
@@ -93,6 +98,21 @@ export function mountHost(
     },
     failures: ownFailures(mounts, (mountId) => failureLog(database, mountId)),
   };
+}
+
+/**
+ * Lists every repository the workspace's projects work on, with the forge mount each project file names for it.
+ * @param projects The workspace's projects.
+ * @returns One entry per repository of each project, in the workspace's order.
+ */
+function projectRepositories(projects: readonly Project[]): readonly ProjectRepository[] {
+  return projects.flatMap(({ file }) =>
+    file.repositories.map((entry) => ({
+      project: file.project.name,
+      repository: repositoryNameOf(entry.url),
+      forge: entry.forge,
+    })),
+  );
 }
 
 /**
@@ -131,7 +151,7 @@ export async function prepare(
   if (!mounts.ok) return mounts;
   const host = withSecrets(
     mounts.value,
-    mountHost(environment, database, mounts.value, context.logger),
+    mountHost(environment, database, mounts.value, context.logger, workspace.projects),
   );
   if (!host.ok) return host;
   const sources = sourcesOf(mounts.value, host.value, workspace.projects);

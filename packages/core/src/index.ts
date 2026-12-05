@@ -18,6 +18,7 @@ export type {
   Fetcher,
   MountArgument,
   MountContext,
+  ProjectRepository,
   VariableMap,
   VerifiedIdentity,
 } from './extension/types';

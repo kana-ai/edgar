@@ -73,6 +73,14 @@ describe('triagePrompt', () => {
     expect(triagePrompt({ ...state, project })).not.toContain('"move"');
   });
 
+  test('asks a move for a file as its proof, and asks nothing of a card that cannot move', () => {
+    const state = seenState();
+    expect(triagePrompt({ ...state, movable: ['api'] })).toContain(
+      'With "move", also add "proof": {"repository": "owner/name", "path": a file path, "quote": one line of that file',
+    );
+    expect(triagePrompt(state)).not.toContain('"proof"');
+  });
+
   test('tells triage where a moved finding came from, fenced, and offers no second move', () => {
     const moved = { of: run, repository: 'octo/web', reason: 'The image is built elsewhere.' };
     const prompt = triagePrompt({ ...seenState({ moved }), movable: ['api'] });
@@ -116,6 +124,17 @@ describe('planPrompt', () => {
     );
     expect(fenced).toContain(reason);
     expect(fenced).toContain('Use Go 1.27.2 instead');
+  });
+});
+
+describe('a big fix', () => {
+  test('tells triage and the planner to make the upgrade and every change it needs, and to decline only when no code change can fix the card', () => {
+    const state = seenState();
+    const triaged = Triaged.parse({ ...state, reason: 'Do it.', replan: null });
+    for (const prompt of [triagePrompt(state), planPrompt(triaged)]) {
+      expect(prompt).toContain('plans and makes the upgrade and every code change it needs');
+      expect(prompt).toContain('decline only when no code change can fix the card');
+    }
   });
 });
 

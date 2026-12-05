@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { errors } from '../error';
 import { prose } from '../shared/messages';
+import { MoveProof } from '../verdicts/triage';
 
 /** A path relative to the repository root, as a plan names it. */
 export const repositoryPath = z
@@ -45,12 +46,19 @@ export const Plan = z.strictObject({
 /** The saved plan. */
 export type Plan = z.infer<typeof Plan>;
 
-/** What a planner answers instead of a plan when the card should get no code change: the reason people read. */
-export const PlanDecline = z.strictObject({ decline: prose(1000) });
+/** What a planner answers instead of a plan when the card should get no code change: the reason people read, and whether it declines because the work belongs in another project, a flag that cannot be read being left out. */
+export const PlanDecline = z.strictObject({
+  decline: prose(1000),
+  elsewhere: z.union([z.boolean(), z.unknown().transform(() => undefined)]).optional(),
+});
 
-/** What a planner answers instead of a plan when the card's work belongs to another project of the workspace: the project's name and the reason the card is told. */
+/** What a planner answers instead of a plan when the card's work belongs to another project of the workspace: the project's name, the reason the card is told, and the file and line that prove the code is there, a proof that cannot be read being left out, so it never sinks the answer. */
 export const PlanMove = z.strictObject({
-  move: z.strictObject({ project: z.string().min(1).max(100), reason: prose(1000) }),
+  move: z.strictObject({
+    project: z.string().min(1).max(100),
+    reason: prose(1000),
+    proof: z.union([MoveProof, z.unknown().transform(() => undefined)]).optional(),
+  }),
 });
 
 /** What carrying out an option needs beyond Edgar's own work: `nothing`, a value a person types (`input`), or an authority only a person holds. */

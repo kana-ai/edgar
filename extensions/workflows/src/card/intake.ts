@@ -10,8 +10,9 @@ import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
 import { declinedText, plain, sentence, settledText } from '../shared/messages';
-import { moveNamed, movedTo, namedPlace } from './move';
-import { freeze, type PlanAsk } from './plan';
+import { moveNamed, movedTo } from './move';
+import { freeze, type PlanAsk, type PlanDecline, type PlanMove } from './plan';
+import type { PlanChecked } from './proof';
 import { partPlanned, planReply, startParts } from './parts';
 import type { CardPorts } from '../shared/ports';
 import {
@@ -129,6 +130,52 @@ async function relocated(
   return ok(await declined(ports, context, state, `${sentence(reason)} ${over.value}`));
 }
 
+/**
+ * Follows a planner that moves the card or declines it: a move whose proof held moves the card; a move whose proof did not hold, and a decline with "elsewhere": true, go back to the planner once; any other decline ends the run declined.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the move or decline joins.
+ * @param state The triaged state, with the projects the card can go to.
+ * @param plan The planner's move or decline.
+ * @param reply The planner's reply, with why its move's proof did not hold.
+ * @returns The jump back to the planner, or the jump that ends the run.
+ */
+async function movedOrDeclined(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Triaged>,
+  plan: z.infer<typeof PlanMove> | z.infer<typeof PlanDecline>,
+  reply: z.infer<typeof PlanChecked>,
+): Promise<Result<Relocated, CallFailure>> {
+  if ('move' in plan) {
+    const { project, reason } = plan.move;
+    if (reply.disproved === undefined) return relocated(ports, context, state, project, reason);
+    const why = `${sentence(reason)} Its proof did not hold: ${reply.disproved}`;
+    return unproved(ports, context, state, why);
+  }
+  if (plan.elsewhere !== true || state.movable.length === 0)
+    return ok(await declined(ports, context, state, plan.decline));
+  const why = `${sentence(plan.decline)} A card goes to another project only by a move with a proof.`;
+  return unproved(ports, context, state, why);
+}
+
+/**
+ * Sends the planner back once when it moved the card without a proof that held, or declined it because the work belongs in another project, as a move Edgar cannot carry out goes back; a second time the run ends declined with why.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the decline joins.
+ * @param state The triaged state.
+ * @param why What the planner said, and why Edgar did not move the card.
+ * @returns The jump back to the planner, or the jump that ends the run.
+ */
+async function unproved(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Triaged>,
+  why: string,
+): Promise<Result<Relocated, CallFailure>> {
+  if (state.moveRefused === undefined) return ok(new Jump('plan', { ...state, moveRefused: why }));
+  return ok(await declined(ports, context, state, why));
+}
+
 /** The most times one run takes an option of its planner's questions itself before the planner must plan without asking. */
 const ownDecisionLimit = 3;
 
@@ -143,7 +190,7 @@ function wisest(asked: PlanAsk): PlanAsk['options'][number] | undefined {
 }
 
 /**
- * Settles a team card's planner question without asking anyone: an option that moves the card to a project it can go to is taken as a move; an option that needs a person to type a value goes back to the planner once to look it up or plan without it; the wisest option Edgar can carry out itself is taken and kept as its own decision, up to `ownDecisionLimit` times a run; past that, or when every option needs a person, the planner plans once more without asking, and a question after that ends the run with what only a person can do.
+ * Settles a team card's planner question without asking anyone: an option that would move the card to a project it can go to sends the planner back once for a move with a proof, and is then weighed as any other option, never carried out as a move; an option that needs a person to type a value goes back to the planner once to look it up or plan without it; the wisest option Edgar can carry out itself is taken and kept as its own decision, up to `ownDecisionLimit` times a run; past that, or when every option needs a person, the planner plans once more without asking, and a question after that ends the run with what only a person can do.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param state The triaged state, with the projects the card can go to now.
@@ -156,10 +203,12 @@ async function considered(
   state: z.infer<typeof Triaged>,
   asked: PlanAsk,
 ): Promise<Result<Relocated, CallFailure>> {
-  for (const option of asked.options) {
-    const project = moveNamed(`${option.id} ${option.label}`, state.movable);
-    if (project !== undefined)
-      return relocated(ports, context, state, project, plain(option.label));
+  const moving = asked.options.find(
+    (option) => moveNamed(`${option.id} ${option.label}`, state.movable) !== undefined,
+  );
+  if (moving !== undefined && state.moveRefused === undefined) {
+    const why = `Your question offers "${plain(moving.label)}", which would move the card. A card goes to another project only by a move with a proof.`;
+    return ok(new Jump('plan', { ...state, moveRefused: why }));
   }
   const typed = asked.options.some((option) => option.needs === 'input');
   if (typed && state.typedValueRefused === undefined)
@@ -213,7 +262,7 @@ async function answeredReadOnly(
 }
 
 /**
- * Saves the plan and freezes the input and non-secret configuration; an outside author's card gets the plan, or the planner's question, as a read-only answer and the run ends declined there, before any person is asked; a planner's question on a team card is settled as a senior engineer would, by Edgar's own recommendation when it needs nothing from a person, and waits for a person's decision otherwise; a planner that finds the work belongs to another project of the workspace, by a move or by a decline that names exactly one project the card can go to, has the card moved there; a planner that declines otherwise tells the card why and ends the run, and a reply that does not match goes back to the planner once.
+ * Saves the plan and freezes the input and non-secret configuration; an outside author's card gets the plan, or the planner's question, as a read-only answer and the run ends declined there, before any person is asked; a planner's question on a team card is settled as a senior engineer would, by Edgar's own recommendation when it needs nothing from a person, and waits for a person's decision otherwise; a planner that moves the card to another project of the workspace with a proof that held has the card moved there, and one whose move's proof did not hold, or that declines naming exactly one project the card can go to, goes back once to move with a proof or plan here; a planner that declines otherwise tells the card why and ends the run, and a reply that does not match goes back to the planner once.
  * @param ports The ports.
  * @param context The step's context, whose transaction the answer joins.
  * @param reply The planner's reply.
@@ -222,7 +271,7 @@ async function answeredReadOnly(
 export async function planned(
   ports: CardPorts,
   context: LocalContext,
-  reply: Reply,
+  reply: z.infer<typeof PlanChecked>,
 ): Promise<
   Result<
     | z.infer<typeof Planned>
@@ -248,16 +297,8 @@ export async function planned(
     if (outside) return ok(await answeredReadOnly(ports, context, target, plain(plan.ask)));
     return considered(ports, context, await placed(ports, context, state), plan);
   }
-  if ('move' in plan) {
-    const { project, reason } = plan.move;
-    return relocated(ports, context, await placed(ports, context, state), project, reason);
-  }
-  if ('decline' in plan) {
-    const moving = await placed(ports, context, state);
-    const project = namedPlace(plan.decline, moving.movable);
-    if (project !== undefined) return relocated(ports, context, moving, project, plan.decline);
-    return ok(await declined(ports, context, state, plan.decline));
-  }
+  if ('move' in plan || 'decline' in plan)
+    return movedOrDeclined(ports, context, await placed(ports, context, state), plan, reply);
   if (outside) return ok(await answeredReadOnly(ports, context, target, plan.summary));
   const frozen = freeze(state.input, state.project.configuration);
   const planned = { ...state, plan, frozen };

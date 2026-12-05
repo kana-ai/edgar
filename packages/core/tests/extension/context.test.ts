@@ -52,6 +52,7 @@ function contextOf(
     readonly log?: CapabilityContext<unknown, unknown>['log'];
     readonly failures?: (mountId: string) => LogSource;
     readonly secrets?: ReturnType<typeof memorySecrets>;
+    readonly projects?: CapabilityContext<unknown, unknown>['projects'];
   },
 ): CapabilityContext<unknown, unknown> {
   seen.context = undefined;
@@ -143,6 +144,12 @@ describe('the capability context', () => {
       ['memory', 'saved'],
       ['environment', 'set'],
     ]);
+  });
+
+  test("gives the workspace's project repositories the host names, and none when it names none", () => {
+    const projects = [{ project: 'api', repository: 'octo/api', forge: undefined }];
+    expect(contextOf('reader', { projects }).projects).toEqual(projects);
+    expect(contextOf('reader', {}).projects).toEqual([]);
   });
 
   test('writes log lines through the host logger, and drops them when there is none', () => {

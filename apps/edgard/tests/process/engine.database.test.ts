@@ -525,11 +525,30 @@ function namedNotifier(name: string, posted: string[]): Notifier {
 
 describe('mountHost', () => {
   test('gives each mount its own state on the database, which another worker reads', async () => {
-    const host = mountHost({}, current().database, [], createLogger());
+    const host = mountHost({}, current().database, [], createLogger(), []);
     expect(await host.state?.('mail').write('sent', ['op-1'], null)).toEqual(ok({ version: 1 }));
-    const other = mountHost({}, current().database, [], createLogger());
+    const other = mountHost({}, current().database, [], createLogger(), []);
     expect(await other.state?.('mail').read('sent')).toEqual(ok({ value: ['op-1'], version: 1 }));
     expect(await other.state?.('chat').read('sent')).toEqual(ok(null));
+  });
+
+  test("names every repository of the workspace's projects, as owner/name with the forge its project file names, even one no feeder lists", () => {
+    const project = (name: string, repositories: readonly unknown[]) => ({
+      folder: `/w/projects/${name}`,
+      file: ProjectFile.parse({ project: { name }, repositories }),
+    });
+    const projects = [
+      project('api', [{ url: 'https://github.com/octo/api.git' }]),
+      project('web', [
+        { url: 'https://github.com/octo/web', forge: 'oss' },
+        { url: 'https://github.com/octo/assets' },
+      ]),
+    ];
+    expect(mountHost({}, current().database, [], createLogger(), projects).projects).toEqual([
+      { project: 'api', repository: 'octo/api', forge: undefined },
+      { project: 'web', repository: 'octo/web', forge: 'oss' },
+      { project: 'web', repository: 'octo/assets', forge: undefined },
+    ]);
   });
 
   test("writes a mount's log lines to the worker's log, at their level", () => {
@@ -537,7 +556,7 @@ describe('mountHost', () => {
     const logger = createLogger((line) => {
       lines.push(line);
     });
-    const host = mountHost({}, current().database, [], logger);
+    const host = mountHost({}, current().database, [], logger, []);
     host.log?.info('rerun asked', { path: 'actions.rerun_job' });
     host.log?.warn('send not remembered', { code: 'error_test_unavailable' });
     host.log?.error('post failed', {});
