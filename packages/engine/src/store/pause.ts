@@ -216,7 +216,9 @@ export async function pauseState(database: Database): Promise<PauseState> {
     database
       .selectFrom('runs')
       .select([
-        sql<number>`count(*) FILTER (WHERE status = 'pending' AND epoch = 0)::int`.as('waiting'),
+        sql<number>`count(*) FILTER (WHERE status = 'pending' AND NOT EXISTS (SELECT 1 FROM steps s WHERE s.run_id = runs.id))::int`.as(
+          'waiting',
+        ),
         sql<number>`count(*) FILTER (WHERE status IN ('claimed', 'running'))::int`.as('running'),
       ])
       .executeTakeFirstOrThrow(),
