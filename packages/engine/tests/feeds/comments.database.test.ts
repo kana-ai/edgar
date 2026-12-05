@@ -825,3 +825,185 @@ describe('a mention on a mount several projects share', () => {
     expect((await startedFor(second)).runs).toEqual([]);
   });
 });
+
+describe('a comment on a card Edgar filed for a run', () => {
+  const filedOn = (card: string, id: string, overrides: Partial<FeedComment> = {}) =>
+    comment(id, {
+      on: upstreamId.parse(card),
+      onUrl: `https://tracker.example.com/${card}`,
+      body: untrusted('Use the newer client instead.'),
+      source: 'card',
+      ...overrides,
+    });
+
+  /**
+   * Seeds a run of an alert whose card Edgar filed on the mount cards.
+   * @param project The project.
+   * @param card The filed card's id.
+   * @param status The run's status.
+   * @returns The run id.
+   */
+  async function filedRun(
+    project: ProjectId,
+    card: string,
+    status: 'running' | 'succeeded' | 'failed' | 'cancelled',
+  ): Promise<RunId> {
+    const run = await seedRun(database(), project);
+    await placeRun(database(), run, status);
+    await database()
+      .updateTable('runs')
+      .set({
+        ticket: `ALERT-${card}`,
+        settings: jsonb({ mode: 'feeder_team', feed: 'alerts', tracker: 'cards', card }),
+        input: jsonb({ trust: 'team', item: { upstreamId: `ALERT-${card}`, comments: ['old'] } }),
+      })
+      .where('id', '=', run)
+      .execute();
+    return run;
+  }
+
+  /**
+   * Reads the runs a comment on a filed card started as the card's next run.
+   * @param project The project.
+   * @returns Their trigger keys, retried runs, settings and inputs.
+   */
+  async function reopened(project: ProjectId) {
+    return database()
+      .selectFrom('runs')
+      .select(['trigger_key', 'retry_of', 'retry_from_stage', 'ticket', 'settings', 'input'])
+      .where('project_id', '=', project)
+      .where('trigger_key', 'like', 'retry:comment:%')
+      .orderBy('trigger_key')
+      .execute();
+  }
+
+  test('answers the open question of the run waiting on a person', async () => {
+    const project = await oneFeed();
+    const run = await filedRun(project, 'filed-q', 'running');
+    const question = await seedStep(database(), {
+      run_id: run,
+      name: 'prepare',
+      kind: 'wait',
+      status: 'waiting',
+    });
+    await database()
+      .updateTable('runs')
+      .set({ status: 'waiting', waiting_on: 'person', wait_signal: 'review' })
+      .where('id', '=', run)
+      .execute();
+    expect(await poll(project, [filedOn('filed-q', 'f1')])).toBe(0);
+    const signals = await database()
+      .selectFrom('signals')
+      .select(['dedupe_key', 'payload'])
+      .where('run_id', '=', run)
+      .execute();
+    expect(signals).toMatchObject([
+      { dedupe_key: `question:${question}`, payload: { commentId: 'f1', questionId: question } },
+    ]);
+  });
+
+  test('starts one revise run of a ready run, writing to its filed card', async () => {
+    const project = await oneFeed();
+    const parent = await readyRun(project, 'waiting', 'alerts:filed-r');
+    const filed = { tracker: 'cards', card: 'filed-r' };
+    await sql`UPDATE runs SET settings = settings || ${jsonb(filed)} WHERE id = ${parent}`.execute(
+      database(),
+    );
+    expect(await poll(project, [filedOn('filed-r', 'f2')])).toBe(1);
+    const revise = await database()
+      .selectFrom('runs')
+      .select(['settings', 'input'])
+      .where('project_id', '=', project)
+      .where('trigger_key', '=', 'revise:f2')
+      .execute();
+    expect(revise).toMatchObject([{ settings: filed, input: { runId: parent } }]);
+    expect(await reopened(project)).toEqual([]);
+  });
+
+  test.each(['failed', 'cancelled'] as const)(
+    'starts the card once more from a %s run, carrying the comment, once per comment',
+    async (status) => {
+      const project = await oneFeed();
+      const ended = await filedRun(project, `filed-${status}`, status);
+      const said = filedOn(`filed-${status}`, `f3-${status}`);
+      expect(await poll(project, [said])).toBe(1);
+      expect(await poll(project, [said])).toBe(0);
+      expect(await reopened(project)).toEqual([
+        {
+          trigger_key: `retry:comment:f3-${status}`,
+          retry_of: ended,
+          retry_from_stage: 0,
+          ticket: `ALERT-filed-${status}`,
+          settings: {
+            mode: 'feeder_team',
+            feed: 'alerts',
+            tracker: 'cards',
+            card: `filed-${status}`,
+          },
+          input: {
+            trust: 'team',
+            item: {
+              upstreamId: `ALERT-filed-${status}`,
+              comments: ['Use the newer client instead.', 'old'],
+            },
+          },
+        },
+      ]);
+    },
+  );
+
+  test('starts the card once more from a declined run, one run for the comments of one page, keyed on the newest', async () => {
+    const project = await oneFeed();
+    const ended = await filedRun(project, 'filed-d', 'cancelled');
+    await database()
+      .updateTable('runs')
+      .set({ failure: jsonb({ code: 'error_flow_declined' }) })
+      .where('id', '=', ended)
+      .execute();
+    const soon = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOString();
+    const older = filedOn('filed-d', 'f4', { createdAt: soon(60) });
+    const newer = filedOn('filed-d', 'f5', { body: untrusted('Pin it.'), createdAt: soon(120) });
+    expect(await poll(project, [older, newer])).toBe(1);
+    expect(await reopened(project)).toMatchObject([
+      {
+        trigger_key: 'retry:comment:f5',
+        retry_of: ended,
+        input: { item: { comments: ['Pin it.', 'Use the newer client instead.', 'old'] } },
+      },
+    ]);
+    const linked = await database()
+      .selectFrom('feed_items')
+      .select('run_id')
+      .where('upstream_id', 'in', ['comment:f4', 'comment:f5'])
+      .execute();
+    expect(new Set(linked.map((row) => row.run_id)).size).toBe(1);
+  });
+
+  test('starts no run for an outside author, Edgar, an old comment, a succeeded run, an open run, or a card no run filed', async () => {
+    const project = await oneFeed();
+    await filedRun(project, 'filed-x', 'failed');
+    await filedRun(project, 'filed-s', 'succeeded');
+    await filedRun(project, 'filed-o', 'failed');
+    await filedRun(project, 'filed-o', 'running');
+    const comments = [
+      filedOn('filed-x', 'n1', { author: { id: 'author-outside', email: 'x@example.org' } }),
+      filedOn('filed-x', 'n2', { author: { id: 'bot', email: 'edgar@example.com' } }),
+      filedOn('filed-x', 'n3', { createdAt: '2000-01-01T00:00:00.000Z' }),
+      filedOn('filed-s', 'n4'),
+      filedOn('filed-o', 'n5'),
+      filedOn('filed-none', 'n6'),
+    ];
+    expect(await poll(project, comments)).toBe(0);
+    expect(await reopened(project)).toEqual([]);
+  });
+
+  test('starts the card once more in one project only on a mount several projects share', async () => {
+    const { first, second, routes } = await sharedFeeds();
+    const ended = await filedRun(second, 'filed-shared', 'failed');
+    await pollBoth([first, second], [filedOn('filed-shared', 'f6')], routes);
+    expect(await reopened(second)).toMatchObject([
+      { trigger_key: 'retry:comment:f6', retry_of: ended },
+    ]);
+    expect(await reopened(first)).toEqual([]);
+  });
+});

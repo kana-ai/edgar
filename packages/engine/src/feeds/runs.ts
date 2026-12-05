@@ -1,7 +1,9 @@
-import { fence, type FeedComment } from '@edgar/core';
+import { commentCharacters, commentLimit, fence, type FeedComment } from '@edgar/core';
+import { z } from 'zod';
 import type { Workflow } from '../steps/define';
 import type { NewRun } from '../store/runs';
 import type { CommentFeed, CommentOptions } from './intake';
+import type { Reopening } from './reopen';
 import type { Revision } from './revisions';
 import { clean, clipBytes } from './text';
 
@@ -126,5 +128,37 @@ export function answerRun(
       tracker: feed.settings.tracker,
     },
     input: threadInput(feed, comment, trust),
+  };
+}
+
+/** The comments a run's item carries, read from a stored input: none when it holds none or they are not text. */
+const carriedComments = z.array(z.string()).catch([]);
+
+/**
+ * The run a page's team comments on a card Edgar filed start when its run ended without a merged change: a retry of that run from its start, keyed on the newest comment's id, with the same settings, so it writes to the same filed card, and its item carrying the page's comments, newest first and each clipped as a feeder clips a card's comments, ahead of the comments it carried, so triage and the plan read them as the card's newest comments.
+ * @param reopening The ended run, its project's feed and the page's comments on its card.
+ * @param options The release, budget and deadline.
+ * @returns The new run, or undefined for a reopening with no comment.
+ */
+export function reopenRun(reopening: Reopening, options: CommentOptions): NewRun | undefined {
+  const { ended, feed } = reopening;
+  const ordered = [...reopening.comments].sort(
+    (left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt),
+  );
+  const newest = ordered[0];
+  if (newest === undefined) return undefined;
+  const said = ordered.map((comment) =>
+    Array.from(comment.body).slice(0, commentCharacters).join(''),
+  );
+  const comments = [...said, ...carriedComments.parse(ended.item.comments)].slice(0, commentLimit);
+  return {
+    ...baseRun(feed, options),
+    workflow: ended.workflow,
+    triggerKey: `retry:comment:${newest.commentId}`,
+    title: ended.title,
+    ticket: ended.ticket,
+    settings: ended.settings,
+    input: { ...ended.input, item: { ...ended.item, comments } },
+    retry: { of: ended.id, fromStage: 0 },
   };
 }

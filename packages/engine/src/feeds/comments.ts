@@ -5,10 +5,11 @@ import type { Workflow, WorkflowTrigger } from '../steps/define';
 import { createRun } from '../store/runs';
 import type { CommentFeed, CommentOptions } from './intake';
 import { answerQuestion, askingRun } from './questions';
+import { endedRun, type Reopening } from './reopen';
 import { revisableRun, type Revision } from './revisions';
 import { leadOf, ownerOf, type ProjectFeed } from './routes';
 import { keep, link, type Kept } from './rows';
-import { answerRun, reviseRun } from './runs';
+import { answerRun, reopenRun, reviseRun } from './runs';
 import { commentIntake } from './trust';
 
 /** What makes a comment a question for Edgar when its feed names nothing else. */
@@ -17,9 +18,10 @@ export const defaultMentions: readonly string[] = ['@edgar'];
 /** What an assignee write asks a tracker for: the card assigned to Edgar's own account. */
 const adoptDesired = 'self';
 
-/** One page's place for a comment: the revisions so far, by revised run, this comment's outcome slot, and the comments each card's item carries into the run it started in this page. */
+/** One page's place for a comment: the revisions so far, by revised run, the cards picked back up so far, by ended run, this comment's outcome slot, and the comments each card's item carries into the run it started in this page. */
 interface Page {
   readonly revisions: Map<string, Revision>;
+  readonly reopenings: Map<string, Reopening>;
   readonly slot: number;
   readonly woken: ReadonlyMap<string, readonly string[]>;
 }
@@ -60,7 +62,7 @@ function workflowFor(options: CommentOptions, trigger: WorkflowTrigger): Workflo
 }
 
 /**
- * Stores a page's comments once per comment id under the polled feed, then acts on each in every project that reads the mount, with that project's feed, as long as it was written after that feed was created, each run keyed on a comment id: a team member's comment on a run waiting on a person answers its question; the page's team comments on a run ready to merge or parked after its draft start one revise run keyed on the newest of them, listing them all; otherwise a comment that mentions Edgar starts an answer run, unless its card's item carries it into a run the page started, which reads it there; a team member's request to take a card adopts it. On a mount several projects share, a comment acts in one project only. Edgar's own comments and old ones never act, and an outside author never revises or adopts.
+ * Stores a page's comments once per comment id under the polled feed, then acts on each in every project that reads the mount, with that project's feed, as long as it was written after that feed was created, each run keyed on a comment id: a team member's comment on a run waiting on a person answers its question; the page's team comments on a run ready to merge or parked after its draft start one revise run keyed on the newest of them, listing them all; the page's team comments on a card Edgar filed for a run that ended without a merged change, while no run of that card moves, start one retry of that run keyed on the newest of them, carrying them all; otherwise a comment that mentions Edgar starts an answer run, unless its card's item carries it into a run the page started, which reads it there; a team member's request to take a card adopts it. On a mount several projects share, a comment acts in one project only. Edgar's own comments and old ones never act, and an outside author never revises or adopts.
  * @param open The page's transaction.
  * @param feed The comments' feed.
  * @param raws The comments as the feeder read them, oldest first.
@@ -79,10 +81,11 @@ export async function storeComments(
 ): Promise<('skipped' | 'stored' | 'started' | 'signalled')[]> {
   const outcomes: ('skipped' | 'stored' | 'started' | 'signalled')[] = [];
   const revisions = new Map<string, Revision>();
+  const reopenings = new Map<string, Reopening>();
   const speakers = [...feeds.values()].map((found) => ({ ...feed, ...found }));
   for (const raw of raws) {
     const kept = await keep(open, feed, raw, options);
-    const page = { revisions, slot: outcomes.length, woken };
+    const page = { revisions, reopenings, slot: outcomes.length, woken };
     outcomes.push(
       kept === undefined ? 'skipped' : await actEach(open, speakers, kept, page, options),
     );
@@ -94,6 +97,13 @@ export async function storeComments(
     const created = await createRun(open, run);
     await link(open, revision.items, created.runId);
     if (created.created) outcomes[revision.slot] = 'started';
+  }
+  for (const reopening of reopenings.values()) {
+    const run = reopenRun(reopening, options);
+    if (run === undefined) continue;
+    const created = await createRun(open, run);
+    await link(open, reopening.items, created.runId);
+    if (created.created) outcomes[reopening.slot] = 'started';
   }
   return outcomes;
 }
@@ -161,7 +171,7 @@ async function adopt(
  * @param open The page's transaction.
  * @param speakers Each project's feed on the mount, keeping the polled feed's row.
  * @param kept The stored comment.
- * @param page The page's revisions so far, by revised run, this comment's outcome slot, and the comments each card's item carries into the run it started.
+ * @param page The page's revisions and retries so far, by run, this comment's outcome slot, and the comments each card's item carries into the run it started.
  * @param options The workflows, trust rules, release, budget and deadline.
  * @returns stored, started, or signalled.
  */
@@ -185,13 +195,74 @@ async function actEach(
 }
 
 /**
- * Acts on one new comment: a request to take the card adopts it; a team member's comment answers the open question of the run it is about, or joins the page's revision of a revisable run; otherwise a comment that mentions Edgar starts an answer run.
+ * Adds a comment to the page's comments that join one run, such as a revision, keyed on that run, so the page starts one run for them all.
+ * @param entries The page's entries, by run.
+ * @param id The run's id.
+ * @param fresh The entry to start when the page has none for that run yet.
+ * @param kept The stored comment.
+ * @param slot This comment's outcome slot, which the newest takes.
+ * @returns stored, since the run starts once the page is read.
+ */
+function gather<
+  Entry extends { readonly comments: FeedComment[]; readonly items: string[]; slot: number },
+>(entries: Map<string, Entry>, id: string, fresh: Entry, kept: Kept, slot: number): 'stored' {
+  const entry = entries.get(id) ?? fresh;
+  entry.comments.push(kept.comment);
+  entry.items.push(kept.item);
+  entry.slot = slot;
+  entries.set(id, entry);
+  return 'stored';
+}
+
+/**
+ * Acts on a team member's comment about a run: it answers the open question of the run it is about, or joins the page's revision of a revisable run, or, on a card Edgar filed for a run that ended without a merged change, joins the page's retry of that run.
  * @param open The page's transaction.
  * @param feed The comment's feed.
  * @param kept The stored comment.
- * @param page The page's revisions so far, by revised run, this comment's outcome slot, and the comments each card's item carries into the run it started.
+ * @param page The page's revisions and retries so far, by run, and this comment's outcome slot.
+ * @param options The workflows and release.
+ * @returns signalled, stored when it waits for its run, or undefined when no run takes it.
+ */
+async function joinRun(
+  open: DatabaseTransaction,
+  feed: CommentFeed,
+  kept: Kept,
+  page: Page,
+  options: CommentOptions,
+): Promise<'stored' | 'signalled' | undefined> {
+  const { comment, item } = kept;
+  const asking = await askingRun(open, feed, comment);
+  const answered =
+    asking === undefined ? undefined : await answerQuestion(open, feed, asking, comment, options);
+  if (answered !== undefined) {
+    await link(open, [item], answered);
+    return 'signalled';
+  }
+  const triggered = triggeredNames(options);
+  const parent = await revisableRun(open, feed, comment, triggered);
+  if (parent !== undefined && workflowFor(options, 'revise') !== undefined) {
+    const fresh = { parent, feed, comments: [], items: [], slot: 0 };
+    return gather(page.revisions, parent.id, fresh, kept, page.slot);
+  }
+  const ended = await endedRun(open, feed, comment, { workflows: options.workflows, triggered });
+  if (ended === undefined) return undefined;
+  return gather(
+    page.reopenings,
+    ended.id,
+    { ended, feed, comments: [], items: [], slot: 0 },
+    kept,
+    page.slot,
+  );
+}
+
+/**
+ * Acts on one new comment: a request to take the card adopts it; a team member's comment answers the open question of the run it is about, joins the page's revision of a revisable run, or picks back up the card Edgar filed for a run that ended without a merged change; otherwise a comment that mentions Edgar starts an answer run.
+ * @param open The page's transaction.
+ * @param feed The comment's feed.
+ * @param kept The stored comment.
+ * @param page The page's revisions and retries so far, by run, this comment's outcome slot, and the comments each card's item carries into the run it started.
  * @param options The workflows, release, budget and deadline.
- * @returns stored when no run took it or it waits for its revision, started, or signalled.
+ * @returns stored when no run took it or it waits for its run, started, or signalled.
  */
 async function act(
   open: DatabaseTransaction,
@@ -202,29 +273,8 @@ async function act(
 ): Promise<'stored' | 'started' | 'signalled'> {
   const { comment, trust, item } = kept;
   if (comment.adopt === true) return adopt(open, feed, kept, options);
-  const asking = trust === 'team' ? await askingRun(open, feed, comment) : undefined;
-  const answered =
-    asking === undefined ? undefined : await answerQuestion(open, feed, asking, comment, options);
-  if (answered !== undefined) {
-    await link(open, [item], answered);
-    return 'signalled';
-  }
-  const parent =
-    trust === 'team' ? await revisableRun(open, feed, comment, triggeredNames(options)) : undefined;
-  if (parent !== undefined && workflowFor(options, 'revise') !== undefined) {
-    const revision = page.revisions.get(parent.id) ?? {
-      parent,
-      feed,
-      comments: [],
-      items: [],
-      slot: 0,
-    };
-    revision.comments.push(comment);
-    revision.items.push(item);
-    revision.slot = page.slot;
-    page.revisions.set(parent.id, revision);
-    return 'stored';
-  }
+  const joined = trust === 'team' ? await joinRun(open, feed, kept, page, options) : undefined;
+  if (joined !== undefined) return joined;
   const workflow = workflowFor(options, 'answer');
   if (workflow === undefined || !mentioned(comment.body, feed.settings.mentions ?? defaultMentions))
     return 'stored';
