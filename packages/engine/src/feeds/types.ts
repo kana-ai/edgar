@@ -10,7 +10,7 @@ import { z } from 'zod';
 import type { Workflow } from '../steps/define';
 import type { ProjectFeed, RouteNote, Routing } from './routes';
 import { feedSettings } from './sync';
-import type { CommitChecks } from './commits';
+import type { CommitChecks, CommitVerdict } from './commits';
 import type { FixChecks, Sighting } from './recurrence';
 import type { TrustRules } from './trust';
 
@@ -57,10 +57,10 @@ export interface PollTally {
   readonly takenCheck?: string;
 }
 
-/** What the items of one page are routed with: each project's feed on the polled mount, by slug, the project whose repository holds each item's commit, found before the page's transaction, the routes worth logging, the sightings of fixed cards decided before the page's transaction, those told to no card, and the items closed upstream again. */
+/** What the items of one page are routed with: each project's feed on the polled mount, by slug, what the forges said about each item's commit, found before the page's transaction, the routes worth logging, the sightings of fixed cards decided before the page's transaction, those told to no card, and the items closed upstream again. */
 export interface PageRoutes {
   readonly feeds: ReadonlyMap<string, ProjectFeed>;
-  readonly holders: ReadonlyMap<string, string>;
+  readonly holders: ReadonlyMap<string, CommitVerdict>;
   readonly notes: RouteNote[];
   readonly sightings: ReadonlyMap<string, Sighting>;
   readonly untold: UntoldNote[];

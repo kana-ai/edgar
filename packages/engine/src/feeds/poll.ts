@@ -15,7 +15,7 @@ import { fileOpenRuns } from './start';
 import { sightingsOf, type Sighting } from './recurrence';
 import { claimFeed, failed, leaseSeconds } from './claim';
 import { misfitOf, wakes } from './items';
-import { holdersOf } from './commits';
+import { heldBack, holdersOf, ownedOf, type CommitVerdict } from './commits';
 import { commitPage } from './store';
 import {
   type ClaimedFeed,
@@ -78,22 +78,28 @@ async function sightingsFor(
 }
 
 /**
- * Finds the project whose repository holds the commit of each item of a shared mount that labels and text do not route, under the tick's timeout.
+ * Asks which project holds the commit of each item of a shared mount that no project ran yet and no label routes, under the tick's timeout.
+ * @param database The typed database.
  * @param feed The polled feed.
  * @param page The page.
  * @param options The routing, the forges, the timeout and the stop signal.
- * @returns The project by item upstream id.
+ * @returns The verdict by item upstream id, or the database failure.
  */
-function holdersFor(
+async function holdersFor(
+  database: Database,
   feed: PolledFeed,
   page: PollPage,
   options: PollOptions,
-): Promise<ReadonlyMap<string, string>> {
+): Promise<Result<ReadonlyMap<string, CommitVerdict>, DatabaseFailure>> {
+  const routing = options.routes?.get(feed.extension);
+  if (routing === undefined || options.commits === undefined) return ok(new Map());
+  const owned = await ownedOf(database, feed.extension, page, routing);
+  if (!owned.ok) return owned;
   const signal = AbortSignal.any([
     options.signal,
     AbortSignal.timeout(options.timeoutSeconds * 1000),
   ]);
-  return holdersOf(feed, page, options.routes?.get(feed.extension), options.commits, signal);
+  return ok(await holdersOf(feed, page, routing, options.commits, { owned: owned.value, signal }));
 }
 
 /**
@@ -128,8 +134,11 @@ async function pages(
     const sightings = await sightingsFor(database, current, page.value, options);
     if (!sightings.ok) return failed(database, current, sightings.error, summary());
     if (sightings.value === undefined) return ok({ ...summary(), outcome: 'more' });
-    const holders = await holdersFor(current, page.value, options);
-    const decided = { sightings: sightings.value, holders };
+    const holders = await holdersFor(database, current, page.value, options);
+    if (!holders.ok) return failed(database, current, holders.error, summary());
+    if (heldBack(current.extension, page.value, holders.value, options.commits))
+      return ok({ ...summary(), outcome: 'more' });
+    const decided = { sightings: sightings.value, holders: holders.value };
     const more = !page.value.complete && page.value.next !== current.position;
     const last = tally.pages + 1 >= options.maxPages;
     const due = !more ? current.poll_seconds : last ? 0 : leaseSeconds(options);

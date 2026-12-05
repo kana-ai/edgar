@@ -9,7 +9,13 @@ import {
   type ProviderError,
 } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
-import { holdersOf, type CommitChecks } from '../../src/feeds/commits';
+import {
+  commitChecksOf,
+  heldBack,
+  holdersOf,
+  type CommitChecks,
+  type CommitVerdict,
+} from '../../src/feeds/commits';
 import type { Routing } from '../../src/feeds/routes';
 
 const feed = { created_at: new Date('2026-01-01T00:00:00.000Z') };
@@ -77,16 +83,36 @@ function incident(
   };
 }
 
+const limited: ProviderError = {
+  ...unavailable,
+  code: 'error_test_rate_limited',
+  kind: 'rate_limited',
+  retryAt: new Date(Date.parse('2026-12-04T04:10:00.000Z')),
+};
+
+const unseen: ProviderError = {
+  ...unavailable,
+  code: 'error_test_not_found',
+  kind: 'not_found',
+  retry: 'permanent',
+  progress: 'refused',
+};
+
 /**
- * Builds the checks over a forge whose `hasCommit` answers from a table and counts its calls.
- * @param answer What the forge says for each repository; a repository not listed fails.
- * @returns The checks and the calls, as repository and commit.
+ * Builds the checks over a forge that answers from tables and counts its calls, on a clock the test moves.
+ * @param answer What `hasCommit` says for each repository: whether it holds the commit, or a failure; a repository not listed fails as unavailable.
+ * @param reach Whether each repository's branch reaches the commit; a repository not listed fails as unavailable.
+ * @returns The checks, the calls as repository and commit, and the clock.
  */
-function checksOf(answer: Readonly<Record<string, boolean>>) {
+function checksOf(
+  answer: Readonly<Record<string, boolean | ProviderError>>,
+  reach: Readonly<Record<string, boolean>> = {},
+) {
   const calls: string[] = [];
+  const clock = { now: Date.parse('2026-12-04T04:00:00.000Z') };
   const never = async () => err(unavailable);
   const forge: Forge = {
-    head: never,
+    head: async (repository, branch) => ok(`${repository}@${branch}`),
     branch: never,
     commit: never,
     pull: never,
@@ -97,24 +123,46 @@ function checksOf(answer: Readonly<Record<string, boolean>>) {
     ready: never,
     hasCommit: async (repository, commit) => {
       calls.push(`${repository}@${commit}`);
-      const held = answer[repository];
-      return held === undefined ? err(unavailable) : ok(held);
+      const held = answer[repository] ?? unavailable;
+      if (typeof held !== 'boolean') return err(held);
+      return ok(held ? `${commit}${'0'.repeat(40 - commit.length)}` : undefined);
+    },
+    contains: async (repository, ancestor, head) => {
+      calls.push(`reach ${head} ${ancestor}`);
+      const reached = reach[repository];
+      return reached === undefined ? err(unavailable) : ok(reached);
     },
   };
-  const checks: CommitChecks = { forges: new Map([['github', forge]]), known: new Map() };
-  return { checks, calls };
+  const checks = commitChecksOf(new Map([['github', forge]]), () => clock.now);
+  return { checks, calls, clock };
 }
 
 /**
- * Finds the holders of a page's items.
+ * Reads a verdict the way a test compares it: the project for one, else the verdict's kind.
+ * @param verdict The verdict.
+ * @returns The project or the kind.
+ */
+function shown(verdict: CommitVerdict): string {
+  return verdict.kind === 'one' ? verdict.project : verdict.kind;
+}
+
+/**
+ * Asks about the commits of a page's items.
  * @param items The page's items.
  * @param checks The checks.
  * @param routed The routing.
- * @returns The project by item id.
+ * @param owned The items a project already ran.
+ * @returns Each asked item's id with its project, or the verdict's kind.
  */
-function holders(items: readonly FeedItem[], checks: CommitChecks, routed: Routing = routing) {
+async function holders(
+  items: readonly FeedItem[],
+  checks: CommitChecks,
+  routed: Routing = routing,
+  owned: ReadonlySet<string> = new Set(),
+) {
   const page = { items, next: feedPosition.parse('p-1'), complete: true };
-  return holdersOf(feed, page, routed, checks, signal);
+  const verdicts = await holdersOf(feed, page, routed, checks, { owned, signal });
+  return [...verdicts].map(([id, verdict]) => [id, shown(verdict)]);
 }
 
 describe('holdersOf', () => {
@@ -124,7 +172,7 @@ describe('holdersOf', () => {
       'acme/deploy': true,
       'acme/workers': false,
     });
-    expect([...(await holders([incident('i-1')], checks))]).toEqual([['i-1', 'deploy']]);
+    expect(await holders([incident('i-1')], checks)).toEqual([['i-1', 'deploy']]);
     expect(calls).toEqual(['acme/api@3f2a9c1', 'acme/deploy@3f2a9c1', 'acme/workers@3f2a9c1']);
   });
 
@@ -135,17 +183,21 @@ describe('holdersOf', () => {
       'acme/workers': false,
     });
     const found = await holders([incident('i-1'), incident('i-2')], checks);
-    expect([...found.values()]).toEqual(['deploy', 'deploy']);
+    expect(found.map(([, project]) => project)).toEqual(['deploy', 'deploy']);
     expect(calls).toHaveLength(3);
   });
 
   test.each([
-    ['no project holds it', { 'acme/api': false, 'acme/deploy': false, 'acme/workers': false }],
-    ['two projects hold it', { 'acme/api': false, 'acme/deploy': true, 'acme/workers': true }],
-    ['a forge cannot tell', { 'acme/api': false, 'acme/deploy': true }],
-  ])('finds no project when %s', async (_name, answer) => {
+    [
+      'none',
+      'no project holds it',
+      { 'acme/api': false, 'acme/deploy': false, 'acme/workers': false },
+    ],
+    ['unknown', 'a forge cannot tell', { 'acme/api': false, 'acme/deploy': true }],
+    ['unknown', 'a forge cannot see a repository', { 'acme/api': unseen, 'acme/deploy': true }],
+  ])('finds %s when %s', async (verdict, _name, answer) => {
     const { checks } = checksOf(answer);
-    expect((await holders([incident('i-1')], checks)).size).toBe(0);
+    expect(await holders([incident('i-1')], checks)).toEqual([['i-1', verdict]]);
   });
 
   test('finds a project by any of its repositories, and asks about an item whose text names another project, since the commit is proof', async () => {
@@ -165,14 +217,14 @@ describe('holdersOf', () => {
       ),
     };
     const named = incident('i-1', { title: untrusted('workers: cache flush failed') });
-    expect([...(await holders([named], checks, routed))]).toEqual([['i-1', 'deploy']]);
+    expect(await holders([named], checks, routed)).toEqual([['i-1', 'deploy']]);
   });
 
   test('finds no project when one project names no repository a forge can be asked about', async () => {
     const { checks } = checksOf({ 'acme/deploy': true, 'acme/workers': false });
     const unasked = { name: 'api', names: ['api'] };
     const routed = { ...routing, projects: [unasked, ...routing.projects.slice(1)] };
-    expect((await holders([incident('i-1')], checks, routed)).size).toBe(0);
+    expect(await holders([incident('i-1')], checks, routed)).toEqual([['i-1', 'unknown']]);
   });
 
   test.each([
@@ -182,7 +234,98 @@ describe('holdersOf', () => {
     ['is closed', { state: 'closed' as const }, '3f2a9c1'],
   ])('asks no forge about an item that %s', async (_name, overrides, commit) => {
     const { checks, calls } = checksOf({ 'acme/deploy': true });
-    expect((await holders([incident('i-1', overrides, commit)], checks)).size).toBe(0);
+    expect(await holders([incident('i-1', overrides, commit)], checks)).toEqual([]);
     expect(calls).toEqual([]);
+  });
+
+  test('asks no forge about an item a project already ran, since that project keeps it', async () => {
+    const { checks, calls } = checksOf({ 'acme/deploy': true });
+    expect(await holders([incident('i-1')], checks, routing, new Set(['i-1']))).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  test('stops asking a forge that is rate limited until the time it names, for every item and repository', async () => {
+    const { checks, calls, clock } = checksOf({ 'acme/api': limited, 'acme/deploy': true });
+    const found = await holders([incident('i-1'), incident('i-2')], checks);
+    expect(found).toEqual([
+      ['i-1', 'unknown'],
+      ['i-2', 'unknown'],
+    ]);
+    expect(calls).toEqual(['acme/api@3f2a9c1']);
+    clock.now = Date.parse('2026-12-04T04:09:59.000Z');
+    await holders([incident('i-3')], checks);
+    expect(calls).toHaveLength(1);
+    clock.now = Date.parse('2026-12-04T04:10:00.000Z');
+    await holders([incident('i-3')], checks);
+    expect(calls).toHaveLength(2);
+  });
+
+  test('stops asking a forge that failed with no time named for a minute', async () => {
+    const { checks, calls, clock } = checksOf({});
+    await holders([incident('i-1'), incident('i-2')], checks);
+    expect(calls).toHaveLength(1);
+    clock.now += 59_000;
+    await holders([incident('i-3')], checks);
+    expect(calls).toHaveLength(1);
+    clock.now += 1_000;
+    await holders([incident('i-3')], checks);
+    expect(calls).toHaveLength(2);
+  });
+
+  test('never keeps a repository the forge cannot see as not holding the commit: it asks again after a while', async () => {
+    const { checks, calls, clock } = checksOf({ 'acme/api': unseen });
+    await holders([incident('i-1')], checks);
+    await holders([incident('i-2')], checks);
+    expect(calls).toEqual(['acme/api@3f2a9c1']);
+    clock.now += 15 * 60_000;
+    expect(await holders([incident('i-3')], checks)).toEqual([['i-3', 'unknown']]);
+    expect(calls).toHaveLength(2);
+  });
+
+  test.each([
+    ['deploy', 'only one branch reaches it', { 'acme/deploy': true, 'acme/workers': false }],
+    ['several', 'both branches reach it', { 'acme/deploy': true, 'acme/workers': true }],
+    ['several', 'no branch reaches it', { 'acme/deploy': false, 'acme/workers': false }],
+    ['unknown', 'a forge cannot compare', { 'acme/deploy': true }],
+  ])(
+    'finds %s when two repositories hold the commit, as a fork does, and %s',
+    async (verdict, _name, reach) => {
+      const answer = { 'acme/api': false, 'acme/deploy': true, 'acme/workers': true };
+      const { checks, calls } = checksOf(answer, reach);
+      expect(await holders([incident('i-1')], checks)).toEqual([['i-1', verdict]]);
+      expect(calls).toContain(`reach acme/deploy@main 3f2a9c1${'0'.repeat(33)}`);
+    },
+  );
+});
+
+describe('heldBack', () => {
+  const page = (items: readonly FeedItem[]) => ({
+    items,
+    next: feedPosition.parse('p-1'),
+    complete: true,
+  });
+
+  test('holds a page while a forge cannot tell, at most an hour from when its item was first held', () => {
+    const { checks, clock } = checksOf({});
+    const unknown = new Map<string, CommitVerdict>([['i-1', { kind: 'unknown' }]]);
+    const items = [incident('i-1'), incident('i-2')];
+    expect(heldBack('logs', page(items), unknown, checks)).toBe(true);
+    clock.now += 59 * 60_000;
+    expect(heldBack('logs', page(items), unknown, checks)).toBe(true);
+    clock.now += 60_000;
+    expect(heldBack('logs', page(items), unknown, checks)).toBe(false);
+    expect(checks.held.size).toBe(0);
+  });
+
+  test('holds no page whose commits were all answered, and none when routing asks no forge', () => {
+    const { checks } = checksOf({});
+    const answered = new Map<string, CommitVerdict>([
+      ['i-1', { kind: 'one', project: 'deploy' }],
+      ['i-2', { kind: 'several' }],
+    ]);
+    const items = [incident('i-1'), incident('i-2')];
+    expect(heldBack('logs', page(items), answered, checks)).toBe(false);
+    const unknown = new Map<string, CommitVerdict>([['i-1', { kind: 'unknown' }]]);
+    expect(heldBack('logs', page(items), unknown, undefined)).toBe(false);
   });
 });

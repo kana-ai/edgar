@@ -22,6 +22,7 @@ import { jsonb, transaction, type JsonValue } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { z } from 'zod';
+import { commitChecksOf } from '../../src/feeds/commits';
 import { pollFeed } from '../../src/feeds/poll';
 import { fileOpenRuns } from '../../src/feeds/start';
 import type { PollOptions } from '../../src/feeds/types';
@@ -1124,7 +1125,11 @@ describe('pollFeed on a mount several projects share', () => {
       rerun: unanswered,
       ready: unanswered,
       hasCommit: async (repository, commit) =>
-        ok(repository === `acme/${two}` && commit === '3f2a9c1'),
+        ok(
+          repository === `acme/${two}` && commit === '3f2a9c1'
+            ? '3f2a9c1'.padEnd(40, '0')
+            : undefined,
+        ),
     };
     const items = [
       card('c-1', {
@@ -1138,12 +1143,62 @@ describe('pollFeed on a mount several projects share', () => {
     await due(shared.first);
     await due(shared.second);
     const source = feeder([ok(page(items, crypto.randomUUID()))]).feeder;
-    const commits = { forges: new Map([['github', forge]]), known: new Map<string, boolean>() };
-    const tick = { ...options(source), routes, commits };
+    const tick = {
+      ...options(source),
+      routes,
+      commits: commitChecksOf(new Map([['github', forge]])),
+    };
     await pollFeed(database(), tick);
     await pollFeed(database(), tick);
     expect(await keysOf(shared.first)).toEqual(['cards:c-2']);
     expect(await keysOf(shared.second)).toEqual(['cards:c-1']);
+  });
+
+  test('holds an item whose commit no forge can answer for, then routes it by the rules after the commit after an hour, noting why', async () => {
+    const shared = await sharedFeeds();
+    const [one, two] = shared.slugs;
+    const repositories = (slug: string) => [
+      { forge: 'github', name: `acme/${slug}` as const, branch: 'main' },
+    ];
+    const projects = [
+      { name: one, names: [one], repositories: repositories(one) },
+      { name: two, names: [two], repositories: repositories(two) },
+    ];
+    const routes = new Map<string, Routing>([['cards', { projects, defaultProject: one }]]);
+    const forge: Forge = {
+      head: unanswered,
+      branch: unanswered,
+      commit: unanswered,
+      pull: unanswered,
+      findPull: unanswered,
+      openDraft: unanswered,
+      checks: unanswered,
+      rerun: unanswered,
+      ready: unanswered,
+      hasCommit: unanswered,
+    };
+    const items = [
+      card('c-1', {
+        labels: ['incident'],
+        title: untrusted('cache flush failed'),
+        commit: '3f2a9c1',
+      }),
+    ];
+    const clock = { now: Date.parse('2026-12-04T04:00:00.000Z') };
+    const commits = commitChecksOf(new Map([['github', forge]]), () => clock.now);
+    const pages = [ok(page(items, crypto.randomUUID())), ok(page(items, crypto.randomUUID()))];
+    const tick = { ...options(feeder(pages).feeder), routes, commits };
+    await due(shared.first);
+    const held = await pollFeed(database(), tick);
+    expect(held.ok && held.value?.outcome).toBe('more');
+    expect([...(await keysOf(shared.first)), ...(await keysOf(shared.second))]).toEqual([]);
+    clock.now += 60 * 60_000;
+    await due(shared.first);
+    const fell = await pollFeed(database(), tick);
+    expect(await keysOf(shared.first)).toEqual(['cards:c-1']);
+    expect(fell.ok ? fell.value?.routing : undefined).toEqual([
+      { item: 'c-1', project: one, rule: 'default', commit: 'unknown' },
+    ]);
   });
 
   test('starts no run for an item that routes nowhere, and notes it once from the lead project', async () => {

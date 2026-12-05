@@ -103,29 +103,27 @@ describe('contains', () => {
 });
 
 describe('hasCommit', () => {
-  test('reads a commit GitHub finds in the repository as held, asking for one file per page', async () => {
+  test('reads a commit GitHub finds in the repository as held, with its full id, asking for one file per page', async () => {
     const { context, sent } = contextWith([await fixture('forge/commits/found')]);
     expect(await hasCommit(context, 'octo/example', '3f2a9c1', signal)).toEqual({
       ok: true,
-      value: true,
+      value: '3f2a9c11c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7',
     });
     const url = new URL(sent[0]?.url ?? '');
     expect(url.pathname).toBe('/repos/octo/example/commits/3f2a9c1');
     expect(url.searchParams.get('per_page')).toBe('1');
   });
 
-  test.each([
-    ['a commit it does not know there (422)', 'forge/commits/unknown'],
-    ['a repository it cannot see (404)', 'errors/missing'],
-  ])('reads %s as not held', async (_name, answer) => {
-    const { context } = contextWith([await fixture(answer)]);
+  test('reads a commit it does not know there (422) as not held', async () => {
+    const { context } = contextWith([await fixture('forge/commits/unknown')]);
     expect(await hasCommit(context, 'octo/example', '3f2a9c1', signal)).toEqual({
       ok: true,
-      value: false,
+      value: undefined,
     });
   });
 
   test.each([
+    ['a repository it cannot see (404)', 'errors/missing', 'error_github_not_found'],
     ['a refused token', 'errors/unauthenticated', 'error_github_unauthenticated'],
     ['a rate limit', 'errors/limited', 'error_github_rate_limited'],
   ])('passes %s through as a failure, never as not held', async (_name, answer, code) => {

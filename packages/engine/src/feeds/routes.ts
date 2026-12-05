@@ -34,8 +34,11 @@ export interface Route {
   readonly conflict?: true;
 }
 
-/** An item of a shared mount the log should name: one that routed nowhere, or whose labels named two projects. */
-export type RouteNote = Route & { readonly item: string };
+/** An item of a shared mount the log should name: one that routed nowhere, whose labels named two projects, or that named a commit no forge tied to one project, with what the forges said: `none`, `several`, `unknown`, or `unasked` when no forge was asked. */
+export type RouteNote = Route & {
+  readonly item: string;
+  readonly commit?: 'none' | 'several' | 'unknown' | 'unasked';
+};
 
 /** What a project runs an item of its mount with: its project, its feed's name and settings, and when that feed was made. */
 export interface ProjectFeed {

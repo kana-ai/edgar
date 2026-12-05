@@ -40,8 +40,8 @@ export async function contains(
 
 const Found = z.object({ sha: Sha });
 
-/** The codes of a commit read that mean the repository does not hold the commit: GitHub answers 422 for an id it does not know there, and 404 when it cannot see the repository. */
-const absent: ReadonlySet<string> = new Set(['error_github_invalid', 'error_github_not_found']);
+/** The codes of a commit read that mean the repository does not hold the commit: GitHub answers 422 for an id it does not know there. A 404, a repository it cannot see, is passed through, since it says nothing about the commit. */
+const absent: ReadonlySet<string> = new Set(['error_github_invalid']);
 
 /**
  * Asks GitHub whether a repository holds a commit, by reading it with one changed file per page so the answer stays small.
@@ -49,14 +49,14 @@ const absent: ReadonlySet<string> = new Set(['error_github_invalid', 'error_gith
  * @param repository The repository as owner/name.
  * @param commit The commit, as a full sha or a short id of at least 7 hex digits.
  * @param signal Cancels the call.
- * @returns True when GitHub finds the commit there, false when it answers that it does not, or any other failure.
+ * @returns The commit's full id when GitHub finds it there, undefined when it answers that it does not, or any other failure.
  */
 export async function hasCommit(
   context: GithubForgeContext,
   repository: string,
   commit: string,
   signal: AbortSignal,
-): Promise<Result<boolean, ProviderError>> {
+): Promise<Result<string | undefined, ProviderError>> {
   const operation = 'repos.commits.get';
   const named = validNames(operation, [
     ['repository', repository],
@@ -65,6 +65,6 @@ export async function hasCommit(
   if (!named.ok) return named;
   const path = `/repos/${repository}/commits/${commit}?per_page=1`;
   const found = await send(context, { method: 'GET', path, operation, repository }, Found, signal);
-  if (found.ok) return ok(true);
-  return absent.has(found.error.code) ? ok(false) : found;
+  if (found.ok) return ok(found.value.sha);
+  return absent.has(found.error.code) ? ok(undefined) : found;
 }

@@ -11,7 +11,8 @@ import type { DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { enqueueSilence } from '../delivery/silence';
 import { storeComments } from './comments';
-import { feedsOf, ownerOf, routeOf, type RouteNote } from './routes';
+import type { CommitVerdict } from './commits';
+import { feedsOf, ownerOf, routeOf, type Route, type RouteNote } from './routes';
 import { sightingKey, tell, type Sighting } from './recurrence';
 import { intake, rulesOf, trustOf } from './trust';
 import { cancelClosed } from './cancel';
@@ -29,10 +30,31 @@ import type {
   UntoldNote,
 } from './types';
 
-/** What a page's items are decided with before its transaction: the sightings of fixed cards, and the project whose repository holds each item's commit. */
+/** What a page's items are decided with before its transaction: the sightings of fixed cards, and what the forges said about each item's commit. */
 export interface Decided {
   readonly sightings: ReadonlyMap<string, Sighting>;
-  readonly holders: ReadonlyMap<string, string>;
+  readonly holders: ReadonlyMap<string, CommitVerdict>;
+}
+
+/**
+ * The note an item's route is worth: one that routed nowhere or by a label conflict, and one that named a commit yet routed by a rule after the commit, with what the forges said.
+ * @param route The route, undefined when the project that ran the card keeps it.
+ * @param item The item.
+ * @param verdict What the forges said about its commit, if they were asked.
+ * @returns The note, or undefined.
+ */
+function noteOf(
+  route: Route | undefined,
+  item: StoredItem,
+  verdict: CommitVerdict | undefined,
+): RouteNote | undefined {
+  if (route === undefined) return undefined;
+  const fellBack = item.commit !== undefined && route.rule !== 'label' && route.rule !== 'commit';
+  const commit = verdict === undefined || verdict.kind === 'one' ? 'unasked' : verdict.kind;
+  if (fellBack) return { ...route, item: item.upstreamId, commit };
+  if (route.project === undefined || route.conflict === true)
+    return { ...route, item: item.upstreamId };
+  return undefined;
 }
 
 /**
@@ -80,12 +102,12 @@ async function renewed(
 }
 
 /**
- * Finds the feed that runs an item: the polled feed on a mount no other project feeds from; on a shared mount, the project that already ran the card keeps it, and otherwise its route decides, with the project whose repository holds its commit. A route to nowhere or by a label conflict is worth logging.
+ * Finds the feed that runs an item: the polled feed on a mount no other project feeds from; on a shared mount, the project that already ran the card keeps it, and otherwise its route decides, with the project whose repository holds its commit. A route to nowhere, by a label conflict, or past a commit no forge tied to one project is worth logging.
  * @param open The page's transaction.
  * @param feed The polled feed.
  * @param item The item, its text cleaned.
  * @param options The routing of each shared mount.
- * @param page Each project's feed on the mount, and the project whose repository holds each item's commit.
+ * @param page Each project's feed on the mount, and what the forges said about each item's commit.
  * @returns The target, its feed keeping the polled feed's row, cursor and mount.
  */
 async function targetOf(
@@ -98,14 +120,14 @@ async function targetOf(
   const routing = options.routes?.get(feed.extension);
   if (routing === undefined) return { feed, note: undefined };
   const owner = await ownerOf(open, feed.extension, item.upstreamId, routing);
-  const route =
-    owner === undefined ? routeOf(item, routing, page.holders.get(item.upstreamId)) : undefined;
+  const verdict = page.holders.get(item.upstreamId);
+  const holder = verdict?.kind === 'one' ? verdict.project : undefined;
+  const route = owner === undefined ? routeOf(item, routing, holder) : undefined;
   const project = owner ?? route?.project;
   const found = project === undefined ? undefined : page.feeds.get(project);
-  const noted = route !== undefined && (route.project === undefined || route.conflict === true);
   return {
     feed: found === undefined ? undefined : { ...feed, ...found },
-    note: noted ? { ...route, item: item.upstreamId } : undefined,
+    note: noteOf(route, item, verdict),
   };
 }
 
