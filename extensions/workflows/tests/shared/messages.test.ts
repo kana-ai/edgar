@@ -253,7 +253,7 @@ describe('revisedText', () => {
         kind: 'pushed',
         link: 'the link',
         held: { upheld: [], untested: ['The new constant'], stopped: false },
-        draft: true,
+        standing: 'draft',
       }),
     ).toBe(
       [

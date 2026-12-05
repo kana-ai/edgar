@@ -6016,6 +6016,56 @@ describe('what the verifier and CI keep stays bounded and true of the pushed hea
   });
 });
 
+describe('a change whose paths cannot be read', () => {
+  test('marks every check defined in the repository as edited, and the verifier hears that what each printed proves nothing', async () => {
+    const pushedHead = 'e'.repeat(40);
+    const held = {
+      untested: [{ what: 'The reader tests', why: 'No check ran them' }],
+      risk: 'medium',
+      riskReason: 'No check ran the reader tests',
+      verdict: 'hold',
+      question: 'Did the reader tests run',
+      recommendation: 'ship',
+    };
+    const state = world();
+    state.replies.vet = JSON.stringify(held);
+    state.replies.revet = JSON.stringify(held);
+    state.checks = [[{ id: '1', name: 'build', verdict: 'passed' }]];
+    state.pulls = [
+      {
+        repository: 'octo/example',
+        number: 7,
+        state: 'pushed',
+        url: pullUrl,
+        head: pushedHead,
+        vetting: held,
+        verify: { verdict: 'passed', checks: [{ name: 'unit', verdict: 'passed', exitCode: 0 }] },
+      },
+    ];
+    state.effects.merge = [
+      (next) => {
+        next.heads.set(`edgar/${run}`, pushedHead);
+        next.treeFailures.push(base);
+      },
+    ];
+    state.ciEvidence = ok([
+      { ...evidenceOf('jest', 'Tests: 41 passed', 'PASS'), definedBy: ['.github/workflows/'] },
+      { ...evidenceOf('lint', 'Clean'), definedBy: ['.github/workflows/'] },
+      evidenceOf('scanner', 'No findings'),
+    ]);
+    await drive(flow(state), state, team);
+    const prompt = state.prompts.at(-1) ?? '';
+    expect(prompt).toContain(
+      '## jest: passed, and this change edits the files that define this check',
+    );
+    expect(prompt).toContain(
+      '## lint: passed, and this change edits the files that define this check',
+    );
+    expect(prompt).toContain('## scanner: passed\n');
+    expect(prompt).toContain('what it printed proves nothing');
+  });
+});
+
 /**
  * What CI reported on one check, as a forge serves it.
  * @param name The check's name.

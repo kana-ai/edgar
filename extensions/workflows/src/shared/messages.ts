@@ -656,13 +656,13 @@ export interface RevisedSaid {
   readonly noticed: readonly { readonly what: string; readonly where: string }[];
 }
 
-/** What happened to the reviser's edits: pushed to the pull request, with what the verifier held for a person to check; nothing to push; held back by failing checks, with those that fail on the base commit too apart; or held back for another reason, such as a protected path or a broken check environment. */
+/** What happened to the reviser's edits: pushed to the pull request, with what the verifier held for a person to check and how the pull request stands after the push; nothing to push; held back by failing checks, with those that fail on the base commit too apart; or held back for another reason, such as a protected path or a broken check environment. */
 export type RevisedOutcome =
   | {
       readonly kind: 'pushed';
       readonly link: string;
       readonly held: HeldFor;
-      readonly draft: boolean;
+      readonly standing: PullStanding;
     }
   | { readonly kind: 'unchanged' }
   | { readonly kind: 'asked'; readonly question: string }
@@ -709,9 +709,22 @@ function heldSentences(held: HeldFor): string[] {
 const stillDraft =
   'The pull request stays a draft until the checks on that commit pass and I decide again on it.';
 
+/** What a pushed revision's reply says when how the pull request stands could not be read: only when it is decided again. */
+const decidesAgain = 'I decide again once the checks on that commit pass.';
+
 /** What a pushed revision's reply says of a pull request that is ready: when it is decided again. */
 const decidedAgain =
   "I decide again once the checks on that commit pass, and turn the pull request back into a draft if it needs a person's check.";
+
+/** How a pull request stands just after a revision pushed to it: a draft, ready, or unknown when the forge could not say. */
+export type PullStanding = 'draft' | 'ready' | 'unknown';
+
+/** What a pushed revision's reply says for each way the pull request can stand. */
+const standingText = {
+  draft: stillDraft,
+  ready: decidedAgain,
+  unknown: decidesAgain,
+} as const satisfies Record<PullStanding, string>;
 
 /**
  * The first line of a revise run's reply: what happened to the edits, and, once pushed, that the pull request is decided again only once the checks pass on the pushed commit.
@@ -724,7 +737,7 @@ function revisedHead(outcome: RevisedOutcome): string {
       return [
         `I pushed the change to ${outcome.link}.`,
         ...heldSentences(outcome.held),
-        outcome.draft ? stillDraft : decidedAgain,
+        standingText[outcome.standing],
       ].join(' ');
     case 'unchanged':
       return 'I made no change to the code.';

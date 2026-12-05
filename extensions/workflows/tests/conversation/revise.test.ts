@@ -7,7 +7,16 @@ import { ranOf } from '../../src/shared/messages';
 import { PullPushed } from '../../src/shared/state';
 import { cardToPr } from '../../src/card/workflow';
 import { checksSeconds } from '../../src/shared/define';
-import { drive, made, ports, run, threadPorts, world, type World } from '../shared/world';
+import {
+  drive,
+  made,
+  ports,
+  run,
+  threadPorts,
+  unexpected,
+  world,
+  type World,
+} from '../shared/world';
 
 const card = {
   trust: 'team',
@@ -991,4 +1000,42 @@ describe('the words a revision says about its pull request', () => {
     expect(prompt).toContain('Edgar checks, commits and pushes your edits itself.');
     expect(prompt).toContain('never how the edits are committed, pushed or checked');
   });
+
+  test('a pull request a person marks ready during the revision is read again after the push, so the reply does not say it stays a draft', async () => {
+    const state = await revisable();
+    state.effects.revise = [
+      (next) => {
+        next.open = { ...readyPull, draft: false };
+      },
+    ];
+    await drive(flow(state), state, comment);
+    expect(replyOf(state)).not.toContain('stays a draft');
+    expect(replyOf(state).split('\n')[0]).toEndWith(
+      "I decide again once the checks on that commit pass, and turn the pull request back into a draft if it needs a person's check.",
+    );
+  });
+
+  test('a pull request whose state cannot be read after the push still gets its reply, which claims neither draft nor ready', async () => {
+    const state = await revisable();
+    state.effects.revise = [
+      (next) => {
+        next.pullRead = err(unexpected);
+      },
+    ];
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    const first = replyOf(state).split('\n')[0] ?? '';
+    expect(first).toEndWith('I decide again once the checks on that commit pass.');
+    expect(first).not.toContain('draft');
+  });
 });
+
+/** The revised pull request as the forge holds it. */
+const readyPull = {
+  number: 7,
+  url: pull.url,
+  head: `edgar/${run}`,
+  headSha: made,
+  draft: true,
+  state: 'open',
+} as const;
