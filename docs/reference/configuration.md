@@ -214,9 +214,9 @@ Optional. It lets several projects read one feeder mount, the way a single queue
 
 Each item of a shared mount starts one run, in one project, by these rules in order:
 
-1. A label equal to a project's name or alias, case aside, with or without a `svc:` prefix. When labels name two projects, EDGAR does not guess: the item falls to rule 3, and the poll logs `items not routed by name`.
-2. Exactly one project name or alias standing alone in the item's title and body.
-3. The one project whose repository holds the commit the item names, such as the build commit a log line carries. EDGAR asks the forge of each project that reads the mount about its first repository, once per project and commit while the worker runs. When no project or several hold it, when the forge cannot tell, or when a project has no forge that can tell, this rule passes. Feeders set the commit from what they read, such as the `commitPattern` of `google-cloud-logging`.
+1. A label equal to a project's name or alias, case aside, with or without a `svc:` prefix. When labels name two projects, EDGAR does not guess: the item falls to rule 2, then to rule 4, and the poll logs `items not routed by name`.
+2. The one project whose repositories hold the commit the item names, such as the build commit a log line carries. A forge's answer is proof, so it comes before the text. EDGAR asks the forge of every repository of each project that reads the mount, at most 10 repositories a project, once per repository and commit while the worker runs. When no project or several hold it, when a forge cannot tell, or when a project has a repository no forge can be asked about, this rule passes. Feeders set the commit from what they read, such as the `commitPattern` of `google-cloud-logging`.
+3. Exactly one project name or alias standing alone in the item's title and body.
 4. A `default:<name>` label that names a project or alias that reads the mount. Feeders set it from their own options, such as the `defaultProject` of `aikido` and `vanta`.
 5. The default project, when it reads the mount.
 6. Otherwise no run starts, and the poll logs `items not routed by name` once for that version of the item.

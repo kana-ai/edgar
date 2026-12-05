@@ -18,9 +18,21 @@ const signal = new AbortController().signal;
 
 const routing: Routing = {
   projects: [
-    { name: 'api', names: ['api'], repository: { forge: 'github', name: 'acme/api' } },
-    { name: 'deploy', names: ['deploy'], repository: { forge: 'github', name: 'acme/deploy' } },
-    { name: 'workers', names: ['workers'], repository: { forge: 'github', name: 'acme/workers' } },
+    {
+      name: 'api',
+      names: ['api'],
+      repositories: [{ forge: 'github', name: 'acme/api', branch: 'main' }],
+    },
+    {
+      name: 'deploy',
+      names: ['deploy'],
+      repositories: [{ forge: 'github', name: 'acme/deploy', branch: 'main' }],
+    },
+    {
+      name: 'workers',
+      names: ['workers'],
+      repositories: [{ forge: 'github', name: 'acme/workers', branch: 'main' }],
+    },
   ],
   defaultProject: 'api',
 };
@@ -136,6 +148,26 @@ describe('holdersOf', () => {
     expect((await holders([incident('i-1')], checks)).size).toBe(0);
   });
 
+  test('finds a project by any of its repositories, and asks about an item whose text names another project, since the commit is proof', async () => {
+    const { checks } = checksOf({
+      'acme/api': false,
+      'acme/deploy': false,
+      'acme/deploy-jobs': true,
+      'acme/workers': false,
+    });
+    const jobs = { forge: 'github', name: 'acme/deploy-jobs' as const, branch: 'main' };
+    const routed = {
+      ...routing,
+      projects: routing.projects.map((project) =>
+        project.name === 'deploy'
+          ? { ...project, repositories: [...(project.repositories ?? []), jobs] }
+          : project,
+      ),
+    };
+    const named = incident('i-1', { title: untrusted('workers: cache flush failed') });
+    expect([...(await holders([named], checks, routed))]).toEqual([['i-1', 'deploy']]);
+  });
+
   test('finds no project when one project names no repository a forge can be asked about', async () => {
     const { checks } = checksOf({ 'acme/deploy': true, 'acme/workers': false });
     const unasked = { name: 'api', names: ['api'] };
@@ -147,7 +179,6 @@ describe('holdersOf', () => {
     ['names no commit', {}, null],
     ['names a commit shorter than 7 hex digits', {}, '3f2a9c'],
     ['carries a label a project answers to', { labels: ['incident', 'svc:workers'] }, '3f2a9c1'],
-    ['names one project in its text', { title: untrusted('workers: stats failed') }, '3f2a9c1'],
     ['is closed', { state: 'closed' as const }, '3f2a9c1'],
   ])('asks no forge about an item that %s', async (_name, overrides, commit) => {
     const { checks, calls } = checksOf({ 'acme/deploy': true });

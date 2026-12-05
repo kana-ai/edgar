@@ -3,12 +3,19 @@ import { errors } from '../error';
 import type { ProjectFile, WorkspaceFile } from '../schema/files';
 import { repositoryForge } from './forges';
 
-/** How items of one feeder mount that several projects share go to one project: the projects in workspace order, each with its folded names and, when a forge can be picked for it, its first repository and that forge's mount, and the default project. */
+/** A repository routing may ask a forge about: the forge mount it is pushed through, its owner/name, and the branch EDGAR works on there. */
+interface RoutedRepository {
+  readonly forge: string;
+  readonly name: RepositoryName;
+  readonly branch: string;
+}
+
+/** How items of one feeder mount that several projects share go to one project: the projects in workspace order, each with its folded names and, when a forge can be picked for every one of them, its repositories, and the default project. */
 export interface MountRouting {
   readonly projects: readonly {
     readonly name: string;
     readonly names: readonly string[];
-    readonly repository?: { readonly forge: string; readonly name: RepositoryName };
+    readonly repositories?: readonly RoutedRepository[];
   }[];
   readonly defaultProject?: string | undefined;
 }
@@ -107,26 +114,43 @@ interface RoutedProject extends Routed {
 }
 
 /**
- * The first repository of a project, as owner/name, with the forge mount it is pushed through, so routing can ask that forge whether it holds a commit.
- * @param project The project.
+ * A repository as routing asks a forge about it: its forge mount, its owner/name and its branch, the default branch read as `main` as runs do.
+ * @param project The project's name.
+ * @param repository The repository entry.
  * @param forges The ids of the mounts that are forges.
- * @returns The repository and its forge, or nothing when no forge can be picked or its URL is not owner/name.
+ * @returns The repository, or undefined when no forge can be picked or its URL is not owner/name.
  */
-function repositoryOf(
-  project: RoutedProject,
+function routedOf(
+  project: string,
+  repository: RoutedProject['file']['repositories'][number],
   forges: readonly string[],
-): Pick<MountRouting['projects'][number], 'repository'> {
-  const [first] = project.file.repositories;
-  if (first === undefined) return {};
-  const forge = repositoryForge(project.file.project.name, first, forges);
-  const parts = new URL(first.url).pathname
+): RoutedRepository | undefined {
+  const forge = repositoryForge(project, repository, forges);
+  const parts = new URL(repository.url).pathname
     .replace(/\.git$/, '')
     .split('/')
     .filter(Boolean);
   const [owner, name, ...rest] = parts;
   if (!forge.ok || forge.value === undefined || owner === undefined || name === undefined)
-    return {};
-  return rest.length > 0 ? {} : { repository: { forge: forge.value, name: `${owner}/${name}` } };
+    return undefined;
+  const branch = repository.branch ?? 'main';
+  return rest.length > 0 ? undefined : { forge: forge.value, name: `${owner}/${name}`, branch };
+}
+
+/**
+ * Every repository of a project, so routing can ask each one's forge whether it holds a commit; none when any one cannot be asked, since a commit there could not be found.
+ * @param project The project.
+ * @param forges The ids of the mounts that are forges.
+ * @returns The repositories, or nothing.
+ */
+function repositoriesOf(
+  project: RoutedProject,
+  forges: readonly string[],
+): Pick<MountRouting['projects'][number], 'repositories'> {
+  const name = project.file.project.name;
+  const routed = project.file.repositories.map((entry) => routedOf(name, entry, forges));
+  const asked = routed.flatMap((entry) => (entry === undefined ? [] : [entry]));
+  return asked.length === routed.length ? { repositories: asked } : {};
 }
 
 /**
@@ -150,7 +174,7 @@ export function routesOf(
         projects: found.map((project) => ({
           name: project.file.project.name,
           names: namesOf(project),
-          ...repositoryOf(project, forges),
+          ...repositoriesOf(project, forges),
         })),
         ...(defaultProject === undefined ? {} : { defaultProject }),
       },

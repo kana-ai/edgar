@@ -1,6 +1,6 @@
 import type { FeedItem, Forge, PollPage } from '@edgar/core';
 import { cleanedOf, misfitOf, wakes } from './items';
-import { routeOf, type Routing } from './routes';
+import { routeOf, type RoutedRepository, type Routing } from './routes';
 import type { ClaimedFeed } from './types';
 
 /** What routing asks about an item's commit: the forges by mount, and the answers already known by forge mount, repository and commit, kept for the feeder's life since whether a repository holds a commit never changes. */
@@ -18,21 +18,24 @@ const commitShape = /^[0-9a-f]{7,40}$/;
 const knownLimit = 10_000;
 
 /**
- * Asks one project's forge whether its repository holds a commit, or reads the answer already known.
- * @param project The project, with the repository a forge mount can be asked about.
+ * shortcut: a project with more repositories than this is not asked, so one item costs a bounded number of calls; raise it if a workspace needs more.
+ */
+const repositoryLimit = 10;
+
+/**
+ * Asks a repository's forge whether it holds a commit, or reads the answer already known.
+ * @param repository The repository and its forge mount.
  * @param commit The commit id.
  * @param checks The forges and the known answers.
  * @param signal Cancels the call.
- * @returns Whether it holds the commit, or undefined when the project names no repository a forge can be asked about or the forge cannot tell.
+ * @returns Whether it holds the commit, or undefined when the forge cannot tell.
  */
 async function holds(
-  project: Routing['projects'][number],
+  repository: RoutedRepository,
   commit: string,
   checks: CommitChecks,
   signal: AbortSignal,
 ): Promise<boolean | undefined> {
-  const repository = project.repository;
-  if (repository === undefined) return undefined;
   const key = `${repository.forge}:${repository.name}:${commit}`;
   const known = checks.known.get(key);
   if (known !== undefined) return known;
@@ -43,6 +46,31 @@ async function holds(
   if (checks.known.size >= knownLimit) checks.known.clear();
   checks.known.set(key, answer.value);
   return answer.value;
+}
+
+/**
+ * Tells whether any repository of a project holds a commit, asking each one's forge once at most.
+ * @param project The project, with the repositories a forge mount can be asked about.
+ * @param commit The commit id.
+ * @param checks The forges and the known answers.
+ * @param signal Cancels the calls.
+ * @returns True when one holds it, false when none does, or undefined when the project names no repositories to ask, has too many, or a forge cannot tell.
+ */
+async function projectHolds(
+  project: Routing['projects'][number],
+  commit: string,
+  checks: CommitChecks,
+  signal: AbortSignal,
+): Promise<boolean | undefined> {
+  const repositories = project.repositories ?? [];
+  if (repositories.length === 0 || repositories.length > repositoryLimit) return undefined;
+  let unsure = false;
+  for (const repository of repositories) {
+    const held = await holds(repository, commit, checks, signal);
+    if (held === true) return true;
+    unsure ||= held === undefined;
+  }
+  return unsure ? undefined : false;
 }
 
 /**
@@ -61,7 +89,7 @@ async function holderOf(
 ): Promise<string | undefined> {
   const found: string[] = [];
   for (const project of routing.projects) {
-    const held = await holds(project, commit, checks, signal);
+    const held = await projectHolds(project, commit, checks, signal);
     if (held === undefined) return undefined;
     if (held) found.push(project.name);
   }
@@ -70,7 +98,7 @@ async function holderOf(
 }
 
 /**
- * Finds, before a page's transaction, the project whose repository holds the commit of each item of a shared mount that would wake a run and that neither labels nor text route, so no forge call runs while the transaction is open.
+ * Finds, before a page's transaction, the project whose repository holds the commit of each item of a shared mount that would wake a run and that no label routes, so no forge call runs while the transaction is open.
  * @param feed The polled feed.
  * @param page The page.
  * @param routing The mount's routing, or undefined when one project reads it.
@@ -89,7 +117,7 @@ export async function holdersOf(
   if (routing === undefined || checks === undefined) return holders;
   for (const item of page.items.filter((each) => askable(feed, each))) {
     const decided = routeOf(cleanedOf(item), routing).rule;
-    if (decided === 'label' || decided === 'text' || item.commit === undefined) continue;
+    if (decided === 'label' || item.commit === undefined) continue;
     const holder = await holderOf(item.commit, routing, checks, signal);
     if (holder !== undefined) holders.set(item.upstreamId, holder);
   }

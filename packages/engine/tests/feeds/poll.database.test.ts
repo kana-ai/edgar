@@ -1105,10 +1105,12 @@ describe('pollFeed on a mount several projects share', () => {
   test('starts an item no label or name routes in the project whose repository holds its commit, and leaves an item with no commit to the default', async () => {
     const shared = await sharedFeeds();
     const [one, two] = shared.slugs;
-    const repository = (slug: string) => ({ forge: 'github', name: `acme/${slug}` as const });
+    const repositories = (slug: string) => [
+      { forge: 'github', name: `acme/${slug}` as const, branch: 'main' },
+    ];
     const projects = [
-      { name: one, names: [one], repository: repository(one) },
-      { name: two, names: [two], repository: repository(two) },
+      { name: one, names: [one], repositories: repositories(one) },
+      { name: two, names: [two], repositories: repositories(two) },
     ];
     const routes = new Map<string, Routing>([['cards', { projects, defaultProject: one }]]);
     const forge: Forge = {

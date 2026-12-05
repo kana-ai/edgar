@@ -33,15 +33,16 @@ describe('routeOf', () => {
     expect(routeOf(shaped, routing)).toEqual({ project: 'api', rule: 'default' });
   });
 
-  test('lets a label or a name in the text win over the commit', () => {
+  test('lets a label win over the commit, and the commit win over a name in the text', () => {
     expect(routeOf(item(['web'], 'Something fails'), routing, 'deploy')).toEqual({
       project: 'web',
       rule: 'label',
     });
     expect(routeOf(item([], 'web fails'), routing, 'deploy')).toEqual({
-      project: 'web',
-      rule: 'text',
+      project: 'deploy',
+      rule: 'commit',
     });
+    expect(routeOf(item([], 'web fails'), routing)).toEqual({ project: 'web', rule: 'text' });
   });
 
   test('routes labels that name two projects by the commit, still noting the conflict', () => {

@@ -110,7 +110,7 @@ A mount can rename the variable with its second argument, as in [Extensions](../
 
 Each incident is labelled `svc:<project>` with the project `services` gives the service that wrote it, or with the service's own name, and `default:<project>` when `defaultProject` is set. The engine routes a shared mount's items by these labels, so several projects can share one mount through [`[routing]`](../reference/configuration.md#routing): add the feeder to each project whose services write to it. The service is the resource's `service_name`, `module_id`, `function_name`, `container_name` or `job_name` label, in that order, else the resource type.
 
-A virtual machine's entries carry none of those labels, so their service is the resource type, such as `gce_instance`, which names no project. When your programs write their build commit into each line, such as `git: 3f2a9c1`, set `commitPattern` to find it. The engine then asks each project's forge which repository holds that commit, and routes the incident there before it falls back to `defaultProject`.
+A virtual machine's entries carry none of those labels, so their service is the resource type, such as `gce_instance`, which names no project. When your programs write their build commit into each line, such as `git: 3f2a9c1`, set `commitPattern` to find it. The engine then asks the forge of each project's repositories which one holds that commit, and routes the incident there, before a project name in the text and before `defaultProject`.
 
 ```ts
 googleCloudLogging({
