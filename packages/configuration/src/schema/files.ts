@@ -315,8 +315,16 @@ export const WorkspaceFile = z.strictObject({
   limits: LimitsSection.default(DEFAULT_LIMITS),
   reminders: RemindersSection.optional(),
   agents: z
-    .strictObject({ skills: z.array(skillName).max(32).default([]) })
-    .default({ skills: [] }),
+    .strictObject({
+      skills: z.array(skillName).max(32).default([]),
+      skills_on_demand: z.boolean('set skills_on_demand to true or false').default(false),
+      tool_output_cap: z
+        .int('set tool_output_cap to a whole number of characters')
+        .min(1000, 'set tool_output_cap to at least 1000 characters')
+        .max(150_000, 'set tool_output_cap to at most 150000 characters')
+        .optional(),
+    })
+    .default({ skills: [], skills_on_demand: false }),
   routing: z.strictObject({ default_project: ProjectName.optional() }).optional(),
   checks: ChecksSection.optional(),
   workflows: WorkflowKnobs.default({}),

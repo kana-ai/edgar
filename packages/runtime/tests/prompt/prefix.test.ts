@@ -124,4 +124,73 @@ describe('composeTurn', () => {
       '``````',
     ]);
   });
+
+  describe('with skills on demand', () => {
+    const readable: PrefixInput = {
+      ...input,
+      skills: [
+        {
+          name: 'testing',
+          description: 'Run the tests.',
+          path: '/slot/skills/testing',
+          headings: ['Setup', 'Reruns'],
+        },
+        {
+          name: 'commits',
+          description: 'Write commits.',
+          path: '/slot/skills/commits',
+          headings: [],
+        },
+      ],
+    };
+
+    /**
+     * Reads a prefix back as text.
+     * @param prefix The input to build from.
+     * @returns The prefix text.
+     */
+    function textOf(prefix: PrefixInput): string {
+      return new TextDecoder().decode(buildPrefix(prefix).bytes);
+    }
+
+    test('lists each skill with its purpose and sections, and drops the order to read them all', () => {
+      const text = textOf({ ...readable, skillsOnDemand: true });
+      expect(text).toContain(
+        [
+          '# Skills',
+          "Read a skill's SKILL.md, or only the sections you need, when your instructions name it or the task needs it; do not read every skill up front.",
+          '- commits: Write commits. (read /slot/skills/commits/SKILL.md)',
+          '- testing: Run the tests. (read /slot/skills/testing/SKILL.md; sections: Setup, Reruns)',
+          '',
+        ].join('\n'),
+      );
+      expect(text).not.toContain('Read every listed skill');
+    });
+
+    test("keeps today's bytes when off, whether the flag is false or missing", () => {
+      const today = [
+        'You review changes.',
+        '',
+        '# Skills',
+        "Read every listed skill's SKILL.md before you start, and follow it where your instructions name it.",
+        '- commits: Write commits. (read /slot/skills/commits/SKILL.md)',
+        '- testing: Run the tests. (read /slot/skills/testing/SKILL.md)',
+        '',
+        '# Tools',
+        '- fs.read',
+        '- fs.search',
+        '',
+        '# Workspace',
+        '- branch: main',
+        '- language: TypeScript',
+        '',
+      ].join('\n');
+      expect(textOf(readable)).toBe(today);
+      expect(textOf({ ...readable, skillsOnDemand: false })).toBe(today);
+    });
+
+    test('gives a session with no readable skill the same prefix either way', () => {
+      expect(textOf({ ...input, skillsOnDemand: true })).toBe(textOf(input));
+    });
+  });
 });

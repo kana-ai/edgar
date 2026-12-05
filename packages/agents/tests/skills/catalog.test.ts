@@ -46,9 +46,27 @@ describe('loadSkills', () => {
         Object.keys(handle).toSorted((left, right) => left.localeCompare(right)),
       ),
     ).toEqual([
-      ['copy', 'description', 'name', 'read'],
-      ['copy', 'description', 'name', 'read'],
+      ['copy', 'description', 'headings', 'name', 'read'],
+      ['copy', 'description', 'headings', 'name', 'read'],
     ]);
+  });
+
+  test('keeps the section headings of a skill and skips a heading inside a code fence', async () => {
+    const body = [
+      '# Title',
+      '## Setup',
+      'Text.',
+      '### Fast path ###',
+      '```md',
+      '## Not a heading',
+      '```',
+      '#### Too deep',
+      '## Finish',
+    ].join('\n');
+    const root = await workspace({ 'skills/plan/SKILL.md': skillText('plan', body) });
+    const catalog = await loadSkills(root);
+    const [handle] = catalog.ok ? catalog.value : [];
+    expect(handle?.headings).toEqual(['Setup', 'Fast path', 'Finish']);
   });
 
   test('reads the text only when the skill is used', async () => {
