@@ -3,6 +3,7 @@ import {
   cardIdOf,
   err,
   feedPosition,
+  isBackground,
   microUsd,
   ok,
   runId,
@@ -670,6 +671,19 @@ describe('pollFeed', () => {
     expect(JSON.stringify(notices)).not.toContain(unavailable.message);
     expect(stored.cursor).toMatchObject({ position: null, version: 1, failures: 4 });
     expect(stored.runs).toEqual([]);
+  });
+
+  test('reads a page as background work, so an extension may keep what is left of a shared quota for steps', async () => {
+    await oneFeed();
+    const background: boolean[] = [];
+    const marking: Feeder = {
+      poll: async (_position, signal) => {
+        background.push(isBackground(signal));
+        return err(unavailable);
+      },
+    };
+    await pollFeed(database(), options(marking));
+    expect(background).toEqual([true]);
   });
 
   test('puts a poll a rate limit refused off until the reset, counting no failure and telling nobody', async () => {

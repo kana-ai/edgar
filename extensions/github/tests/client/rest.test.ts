@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { FetchRefused, Secret } from '@edgar/core';
+import { FetchRefused, inBackground, Secret } from '@edgar/core';
 import { z } from 'zod';
 import {
   apiVersion,
@@ -37,6 +37,56 @@ async function call(
   );
   return { result, sent: fake.sent };
 }
+
+describe('rest under a held quota', () => {
+  const reset = new Date('2099-01-01T00:00:00.000Z');
+
+  /**
+   * Sends one GET through a credential whose quota is held for background calls only.
+   * @param signal The call's signal.
+   * @returns The result and what was sent.
+   */
+  async function heldCall(signal: AbortSignal) {
+    const fake = replay([await fixture('issues')]);
+    const token = {
+      ...fixedCredential(new Secret('ghp_token')),
+      held: (_resource: string, background: boolean) => (background ? reset : undefined),
+    };
+    const result = await rest(
+      {
+        fetch: fake.fetch,
+        token,
+        method: 'GET',
+        path: '/repos/acme/app/pulls/1',
+        operation: 'pulls.get',
+        target: 'acme/app',
+      },
+      signal,
+    );
+    return { result, sent: fake.sent };
+  }
+
+  test('sends nothing for a background call and answers rate limited until the reset', async () => {
+    const { result, sent } = await heldCall(inBackground(new AbortController().signal));
+    expect(sent).toEqual([]);
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        code: 'error_github_rate_limited',
+        kind: 'rate_limited',
+        retry: 'temporary',
+        progress: 'not_sent',
+        retryAt: reset,
+        operation: 'pulls.get',
+      },
+    });
+  });
+
+  test("sends a step's call while only background calls are held", async () => {
+    const { result, sent } = await heldCall(new AbortController().signal);
+    expect([result.ok, sent.length]).toEqual([true, 1]);
+  });
+});
 
 describe('rest', () => {
   test('calls the API host once with the bearer token, the pinned version, the user agent and no redirects', async () => {

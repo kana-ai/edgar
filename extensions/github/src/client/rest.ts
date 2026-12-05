@@ -2,6 +2,7 @@ import {
   err,
   fromPromise,
   fromThrowing,
+  isBackground,
   ok,
   problem,
   type Fetcher,
@@ -9,7 +10,7 @@ import {
   type Result,
   type Secret,
 } from '@edgar/core';
-import type { QuotaMeter } from './quota';
+import { resourceOf, type QuotaGate, type QuotaMeter } from './quota';
 import { z } from 'zod';
 import { errors } from '../error';
 import {
@@ -18,6 +19,7 @@ import {
   githubFailure,
   graphqlFailure,
   notSent,
+  quotaHeld,
   unanswered,
   type Call,
 } from './mapping';
@@ -46,6 +48,8 @@ export interface GithubCredential {
   readonly grants?: () => Promise<Result<Readonly<Record<string, string>>, ProviderError>>;
   /** Counts each answered call against the quota of the installation or token, absent when nothing counts. */
   readonly meter?: QuotaMeter;
+  /** Says until when the quota refuses a call, background or not, absent when nothing is refused. */
+  readonly held?: QuotaGate;
 }
 
 /** One REST call: the method, the path with its query, an optional JSON body and the ETag of a cached answer. */
@@ -146,15 +150,20 @@ function headersOf(request: RestRequest, token: Secret): Record<string, string> 
 }
 
 /**
- * Sends a REST call to GitHub with a timeout; a redirect comes back as a failure, never followed. When GitHub refuses a token that can be renewed with a 401, the call is sent once more with a new token, which is safe since GitHub did nothing with it.
+ * Sends a REST call to GitHub with a timeout; a redirect comes back as a failure, never followed. When GitHub refuses a token that can be renewed with a 401, the call is sent once more with a new token, which is safe since GitHub did nothing with it. While the quota is held, as its gate says for a call whose signal marks it background or not, nothing is sent and the call is rate limited until the reset.
  * @param request The call.
- * @param signal Cancels the call.
+ * @param signal Cancels the call, and marks it background work when `inBackground` made it.
  * @returns The answer, with a 304 as an answer with no body, or the classified failure.
  */
 export async function rest(
   request: RestRequest,
   signal: AbortSignal,
 ): Promise<Result<RestAnswer, ProviderError>> {
+  const until = request.token.held?.(resourceOf(request.path), isBackground(signal));
+  if (until !== undefined) {
+    const read = request.repeatable ?? request.method === 'GET';
+    return err(quotaHeld({ operation: request.operation, target: request.target, read }, until));
+  }
   const token = await request.token.current();
   if (!token.ok) return token;
   const first = await sendOnce(request, token.value, signal);

@@ -15,7 +15,7 @@ import { createPrivateKey, sign } from 'node:crypto';
 import { z } from 'zod';
 import { errors } from '../error';
 import { appOperation, appTokenOperation, badAnswer, notSent, type Call } from './mapping';
-import { quotaMeter, type QuotaMeter, type QuotaWindows } from './quota';
+import { quotaGate, quotaMeter, type QuotaWindows } from './quota';
 import { rest, type GithubCredential } from './rest';
 
 /** The App sign-in variables; with GITHUB_TOKEN they are the two ways a mount signs in, and exactly one is set. */
@@ -330,23 +330,25 @@ function credentialFrom(
 /** One credential per parsed variables object, so every call of a capability shares one installation token. */
 const credentials = new WeakMap<GithubVariables, GithubCredential>();
 
-/** Each mount's rate-limit windows, shared by its feeder, tracker and forge, whose variables are parsed apart. */
+/** Each installation's rate-limit windows, or each token mount's, shared by the feeders, trackers and forges of its mounts, whose variables are parsed apart. */
 const windows = new Map<string, QuotaWindows>();
 
 /**
- * Builds a quota meter over the mount's shared windows, logging to the capability's own log.
- * @param log Where its lines go.
+ * Finds the windows of a capability's quota: its App installation's, which every mount of the installation shares, or its mount's for a token.
+ * @param variables The parsed variables.
  * @param mount The mount.
- * @returns The meter.
+ * @returns The windows.
  */
-function meterOf(log: Logger, mount: string): QuotaMeter {
-  const known = windows.get(mount) ?? new Map();
-  windows.set(mount, known);
-  return quotaMeter(log, mount, known);
+function windowsOf(variables: GithubVariables, mount: string): QuotaWindows {
+  const installation = variables.GITHUB_APP_INSTALLATION_ID;
+  const key = installation === undefined ? `mount:${mount}` : `installation:${installation}`;
+  const known = windows.get(key) ?? new Map();
+  windows.set(key, known);
+  return known;
 }
 
 /**
- * Finds the credential of a capability's context, building it on first use, with its mount's quota meter when the context has a log.
+ * Finds the credential of a capability's context, building it on first use, with its quota's meter and gate when the context has a log.
  * @param context The capability's variables, fetcher, mount and log.
  * @returns The credential.
  */
@@ -359,10 +361,12 @@ export function credentialOf(context: {
   const known = credentials.get(context.environment);
   if (known !== undefined) return known;
   const built = credentialFrom(context.environment, context.fetch, Date.now);
+  const mount = context.mountId ?? 'github';
+  const shared = windowsOf(context.environment, mount);
   const made =
     context.log === undefined
       ? built
-      : { ...built, meter: meterOf(context.log, context.mountId ?? 'github') };
+      : { ...built, meter: quotaMeter(context.log, mount, shared), held: quotaGate(shared) };
   credentials.set(context.environment, made);
   return made;
 }

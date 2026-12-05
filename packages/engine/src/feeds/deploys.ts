@@ -1,4 +1,5 @@
 import {
+  inBackground,
   ok,
   runId,
   type FleetRelease,
@@ -215,7 +216,7 @@ async function watchOne(
 }
 
 /**
- * One deploy watch pass: each run waiting on `deploy.live` whose check is due is claimed, so one worker checks it per interval however many workers watch, and is told once when its merged fix runs on every fleet of its environment, or when its wait is overdue; the provider is asked once per service and environment in a pass.
+ * One deploy watch pass, whose provider and forge calls are background work: each run waiting on `deploy.live` whose check is due is claimed, so one worker checks it per interval however many workers watch, and is told once when its merged fix runs on every fleet of its environment, or when its wait is overdue; the provider is asked once per service and environment in a pass.
  * @param database The typed database.
  * @param options The releases, forges, release, stop signal, pass size, clock, known answers and check interval.
  * @returns The tally, or the database failure of the claim.
@@ -230,9 +231,10 @@ export async function watchDeploys(
   const tally = { checked: 0, live: 0, overdue: 0 };
   const failures: WatchFailure[] = [];
   const placements: Placements = new Map();
+  const quiet = { ...options, signal: inBackground(options.signal) };
   for (const row of rows.value) {
     if (options.signal.aborted) break;
-    const outcome = await watchOne(database, row, options, placements);
+    const outcome = await watchOne(database, row, quiet, placements);
     tally.checked += 1;
     if (typeof outcome === 'object') failures.push({ ...outcome, runId: row.runId });
     else if (outcome !== 'waiting') tally[outcome] += 1;

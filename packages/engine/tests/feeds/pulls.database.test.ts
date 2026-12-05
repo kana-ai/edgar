@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import {
   err,
+  isBackground,
   microUsd,
   projectId,
   ok,
@@ -459,16 +460,18 @@ describe('watchPulls across workers', () => {
       .execute();
   }
 
-  test('checks each waiting run once per interval however many workers watch, and a run whose check failed comes back after the interval', async () => {
+  test('checks each waiting run once per interval however many workers watch, as background work, and a run whose check failed comes back after the interval', async () => {
     await forgetPullWaits();
     const open = await waitingOn({ mount: 'github', repository: 'acme/app', number: 3 });
     const failing = await waitingOn({ mount: 'github', repository: 'acme/app', number: 9 });
     const reads: number[] = [];
+    const background: boolean[] = [];
     const counted = forgeOf(new Map<number, Said>([[3, 'open']]));
     const forge: Forge = {
       ...counted,
       pull: async (repository, number, signal) => {
         reads.push(number);
+        background.push(isBackground(signal));
         return counted.pull(repository, number, signal);
       },
     };
@@ -484,6 +487,7 @@ describe('watchPulls across workers', () => {
     const third = await watchPulls(database(), worker());
     expect([first, second, third].map((pass) => pass.ok && pass.value.checked)).toEqual([2, 0, 2]);
     expect(reads.sort((left, right) => left - right)).toEqual([3, 3, 9, 9]);
+    expect(background).toEqual([true, true, true, true]);
   });
 
   test('counts failed checks in a row across workers, so the reason is kept once the bound is reached whichever worker checks', async () => {

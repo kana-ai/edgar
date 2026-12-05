@@ -1,4 +1,5 @@
 import {
+  inBackground,
   ok,
   runId,
   upstreamId,
@@ -121,10 +122,7 @@ export async function endTakenRuns(
     run.ticket === null ? [] : [{ run: runId.parse(run.id), ticket: upstreamId.parse(run.ticket) }],
   );
   if (runs.length === 0) return ok(undefined);
-  const signal = AbortSignal.any([
-    options.signal,
-    AbortSignal.timeout(options.timeoutSeconds * 1000),
-  ]);
+  const signal = inBackground(options.signal, AbortSignal.timeout(options.timeoutSeconds * 1000));
   const tickets = [...new Set(runs.map((each) => each.ticket))];
   const assigned = await feeder.assignees(tickets, signal);
   if (!assigned.ok) return assigned;
