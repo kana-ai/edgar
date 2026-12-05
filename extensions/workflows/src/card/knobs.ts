@@ -8,11 +8,12 @@ import { cardWorkflow } from './catalog';
 /** The knobs of every workflow a file names, by workflow name, as `[workflows."<name>"]` tables give them. */
 type FileKnobs = Readonly<Record<string, Readonly<Record<string, unknown>>>>;
 
-/** card.to-pr's knobs as `[workflows."card.to-pr"]` names them: how many times round 1's changed lines a review round may grow to, and how many new files beyond the plan, tests not counted, it may touch, before the plan goes back to the planner, and whether the bouncer runs on a review round that raised no findings. */
+/** card.to-pr's knobs as `[workflows."card.to-pr"]` names them: how many times round 1's changed lines a review round may grow to, and how many new files beyond the plan, tests not counted, it may touch, before the plan goes back to the planner, whether the bouncer runs on a review round that raised no findings, and whether it decides each finding by reading before it reproduces. */
 const CardKnobs = z.strictObject({
   review_growth_ratio: z.number().min(1).max(10).optional(),
   review_extra_files: z.int().min(0).max(50).optional(),
   bounce_without_findings: z.boolean().optional(),
+  bounce_reads_first: z.boolean().optional(),
 });
 
 /** What a problem names in place of a key for an empty table of a workflow that takes no knobs. */
@@ -74,5 +75,6 @@ export function knobsOf(
     growthRatio: parsed.data.review_growth_ratio ?? reviewLimits.maxGrowthRatio,
     extraFiles: parsed.data.review_extra_files ?? reviewLimits.maxExtraFiles,
     bounceWithoutFindings: parsed.data.bounce_without_findings ?? true,
+    bounceReadsFirst: parsed.data.bounce_reads_first ?? false,
   });
 }

@@ -11,7 +11,7 @@ import {
   Reviewable,
   Reviewed,
 } from '../shared/state';
-import { changedLines, smallChangeLines } from '../verdicts/review';
+import { changedLines, diffStat, smallChangeLines } from '../verdicts/review';
 import { bounded } from './claim';
 import { current } from './guards';
 import { prose } from '../shared/messages';
@@ -36,7 +36,7 @@ function unproven({
 }
 
 /**
- * Reads the reviewer's findings; a reviewer that could not read the change skips the bouncer, so its word is recorded as a round with no review and never dropped, and a second review of a small change that finds nothing skips it too, keeping the first round's risk, since the bouncer would only rate the change again.
+ * Reads the reviewer's findings, with the size of the diff it read for the bouncer; a reviewer that could not read the change skips the bouncer, so its word is recorded as a round with no review and never dropped, and a second review of a small change that finds nothing skips it too, keeping the first round's risk, since the bouncer would only rate the change again.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply The reviewer's reply.
@@ -66,7 +66,7 @@ export async function reviewed(
   if ('findings' in listed) {
     const findings = listed.findings.map(unproven);
     const risk = keptRisk(verified.rounds, diff, findings.length);
-    if (risk === undefined) return ok({ ...verified, findings });
+    if (risk === undefined) return ok({ ...verified, findings, diffStat: diffStat(diff) });
     const clean = { findings: [], upheld: [], dropped: [], unreviewed: null, risk };
     return ok(new Jump('round', { ...verified, ...clean }));
   }
@@ -203,7 +203,15 @@ export async function judged(
   if (!project.ok) return project;
   const tree = await ports.tree(state.slot, signal);
   if (!tree.ok) return tree;
-  const { findings: _findings, upheld, dropped, unreviewed, risk, ...rest } = state;
+  const {
+    findings: _findings,
+    diffStat: _diffStat,
+    upheld,
+    dropped,
+    unreviewed,
+    risk,
+    ...rest
+  } = state;
   const facts = {
     round: state.rounds.length + 1,
     changedPaths: [...tree.value.changed],

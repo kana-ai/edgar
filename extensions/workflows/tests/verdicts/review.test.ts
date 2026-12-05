@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   changedLines,
+  diffStat,
   isTestFile,
   nextRound,
   parkReason,
@@ -262,5 +263,24 @@ describe('changedLines', () => {
       '+added',
     ].join('\n');
     expect(changedLines(diff)).toBe(3);
+  });
+});
+
+describe('diffStat', () => {
+  test('counts the files by their headers and the added and removed lines, never the file headers', () => {
+    const text = [
+      'diff --git a/src/a.ts b/src/a.ts',
+      '--- a/src/a.ts',
+      '+++ b/src/a.ts',
+      '@@ -1,2 +1,2 @@',
+      '-old',
+      '+new',
+      '+added',
+      'diff --git a/src/b.ts b/src/b.ts',
+      '--- a/src/b.ts',
+      '+++ b/src/b.ts',
+      '-gone',
+    ].join('\n');
+    expect(diffStat({ text, cut: true })).toEqual({ files: 2, added: 2, removed: 2, cut: true });
   });
 });

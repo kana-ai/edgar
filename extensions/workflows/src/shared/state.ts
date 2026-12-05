@@ -145,11 +145,13 @@ export const ProjectFacts = z.strictObject({
       growthRatio: z.number().min(1).max(10),
       extraFiles: z.int().min(0).max(50),
       bounceWithoutFindings: z.boolean().default(true),
+      bounceReadsFirst: z.boolean().default(false),
     })
     .default({
       growthRatio: reviewLimits.maxGrowthRatio,
       extraFiles: reviewLimits.maxExtraFiles,
       bounceWithoutFindings: true,
+      bounceReadsFirst: false,
     }),
 });
 /** What the workflow needs to know about the run's project. */
@@ -471,8 +473,19 @@ export const bouncerFindingLimit = 20;
 /** The most findings one round upholds: every finding the reviewer listed and every problem the bouncer added, so a review that posts them all can always store them. */
 export const upheldLimit = reviewerFindingLimit + bouncerFindingLimit;
 
-/** After the reviewer listed its findings. */
-export const Findings = Verified.extend({ findings: z.array(Finding).max(reviewerFindingLimit) });
+/** The size of the diff the reviewer read: the files it changes, the lines it adds and removes, and whether it was cut, so the counts cover only its first part. */
+export const DiffStat = z.strictObject({
+  files: z.int().min(0),
+  added: z.int().min(0),
+  removed: z.int().min(0),
+  cut: z.boolean(),
+});
+
+/** After the reviewer listed its findings, with the size of the diff it read, which a state stored before the size was kept lacks. */
+export const Findings = Verified.extend({
+  findings: z.array(Finding).max(reviewerFindingLimit),
+  diffStat: DiffStat.exactOptional(),
+});
 
 /** After the bouncer upheld the findings it reproduced and dropped the rest, with a reason each, and rated the risk of the change as it will ship; `unreviewed` is why the reviewer could not read the change, which no bouncer sees, drops or rates, and a round stored before the risk has none. */
 export const Bounced = Findings.extend({

@@ -2,7 +2,7 @@ import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { approveQuestion } from '../../src/shared/messages';
 import { stageProblems } from '../../src/card/settings';
-import type { StageSettings } from '../../src/shared/state';
+import { Findings, type StageSettings } from '../../src/shared/state';
 import { cardToPr } from '../../src/card/workflow';
 import { drive, ports, world, type World } from '../shared/world';
 
@@ -19,6 +19,10 @@ const team = {
     state: 'open',
   },
 };
+
+/** How the bounce prompt opens when the project turns `bounce_reads_first` on. */
+const readFirst =
+  'Decide each finding by reading the code and the diff first, and reproduce it in a throwaway copy only when reading cannot decide it. Do not edit the checkout.';
 
 /** A stage as a project names it with nothing changed. */
 const running: StageSettings = { approval: 'none', enabled: true };
@@ -157,6 +161,33 @@ describe('stage settings in a run', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(driven.reached.filter((step) => step === 'bounce')).toHaveLength(1);
+  });
+
+  test('with bounce_reads_first on, the bouncer is told to read before it reproduces, with the base and the size of the diff', async () => {
+    const state = world();
+    state.project = {
+      ...state.project,
+      knobs: { ...state.project.knobs, bounceReadsFirst: true },
+    };
+    await drive(flow(state), state, team);
+    const bounce = state.prompts.find((prompt) => prompt.includes('{"upheld": [')) ?? '';
+    const { base } = Findings.parse(state.stored.get('bounce')).slot;
+    expect(bounce.startsWith(readFirst)).toBe(true);
+    expect(bounce).toContain(
+      `The change is the checkout against its base commit; read it with \`git diff ${base}\` instead of building it again. Files changed: 1. Lines added: 1. Lines removed: 0.`,
+    );
+    expect(bounce).not.toContain('Reproduce each finding in a throwaway copy');
+  });
+
+  test('with bounce_reads_first off, the bouncer is told to reproduce every finding as before', async () => {
+    const state = world();
+    await drive(flow(state), state, team);
+    const bounce = state.prompts.find((prompt) => prompt.includes('{"upheld": [')) ?? '';
+    expect(
+      bounce.startsWith('Reproduce each finding in a throwaway copy before you uphold it.'),
+    ).toBe(true);
+    expect(bounce).not.toContain(readFirst);
+    expect(bounce).not.toContain('Files changed:');
   });
 
   test('a disabled review is skipped, and the pull request says no reviewer read the change', async () => {

@@ -733,20 +733,44 @@ export function applyPrompt(state: Posted): string {
 }
 
 /**
+ * Opens the bounce prompt: reproduce every finding, or, when the project turns `bounce_reads_first` on, decide each by reading first, with the base to read the change against and the size of the diff the reviewer read, when it was kept.
+ * @param state The state with the reviewer's findings.
+ * @returns The opening paragraphs.
+ */
+function bounceOpening(state: z.infer<typeof Findings>): string[] {
+  if (!state.project.knobs.bounceReadsFirst)
+    return [
+      'Reproduce each finding in a throwaway copy before you uphold it. Do not edit the checkout.',
+    ];
+  const stat = state.diffStat;
+  const size =
+    stat === undefined
+      ? ''
+      : ` Files changed: ${stat.files}. Lines added: ${stat.added}. Lines removed: ${stat.removed}.${stat.cut ? ' The diff was cut, so these count only its first part.' : ''}`;
+  return [
+    'Decide each finding by reading the code and the diff first, and reproduce it in a throwaway copy only when reading cannot decide it. Do not edit the checkout.',
+    `The change is the checkout against its base commit; read it with \`git diff ${state.slot.base}\` instead of building it again.${size}`,
+  ];
+}
+
+/**
  * The bounce prompt, with the card, the plan, the reviewer's findings and the earlier rounds.
  * @param state The state with the reviewer's findings.
  * @returns The prompt.
  */
 export function bouncePrompt(state: z.infer<typeof Findings>): string {
   const findings = state.findings.flatMap(explained);
+  const evidence = state.project.knobs.bounceReadsFirst
+    ? '"evidence" says what decided it: the file and lines you read, or the command you ran and what it showed, so the fixer starts from it. Give it for every finding you uphold.'
+    : '"evidence" says how you reproduced it and what you saw, so the fixer starts from it.';
   return [
-    'Reproduce each finding in a throwaway copy before you uphold it. Do not edit the checkout.',
+    ...bounceOpening(state),
     planned(state),
     fence(untrusted(findings.join('\n') || 'No findings.'), 'the reviewer'),
     ...history(state.rounds),
     ...earlierChanges(state.rounds),
     'Rate the risk of the change as it will ship once the upheld findings are fixed: how likely merging it gives the people who own the code something they do not want, or breaks something. Say why in riskReason, in one sentence.',
-    'Reply with one JSON object: {"upheld": [{"id": string, "evidence": string}], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, "summary": string, "evidence": string}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding above in upheld or dropped. "evidence" says how you reproduced it and what you saw, so the fixer starts from it. Put in "own" each blocking problem you found yourself and reproduced, or leave it [].',
+    `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string}], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, "summary": string, "evidence": string}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding above in upheld or dropped. ${evidence} Put in "own" each blocking problem you found yourself and reproduced, or leave it [].`,
     card(state),
   ].join('\n\n');
 }

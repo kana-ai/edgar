@@ -155,6 +155,9 @@ describe('protected paths in triage and the plan', () => {
   });
 });
 
+/** The size of a diff a reviewer read, as the bounce step keeps it. */
+const stat = { files: 2, added: 30, removed: 4, cut: false };
+
 /** A finding as card.to-pr's reviewer reports it, with none of the fields a line note needs. */
 const plain = { id: 'f1', path: 'src/button.ts', summary: 'Submits twice.' };
 
@@ -266,7 +269,7 @@ describe("card.to-pr's review prompts", () => {
 
   test('the bounce prompt asks how each finding was reproduced, and the bounce and fix prompts list a plain finding as before', () => {
     const { diff: _diff, ...verified } = reviewable();
-    const findings = Findings.parse({ ...verified, findings: [plain] });
+    const findings = Findings.parse({ ...verified, findings: [plain], diffStat: stat });
     expect(steady(bouncePrompt(findings))).toBe(
       [
         'Reproduce each finding in a throwaway copy before you uphold it. Do not edit the checkout.',
@@ -340,6 +343,42 @@ describe("card.to-pr's review prompts", () => {
         '',
         'Reply with one JSON object: {"changed": string, "fixes": [{"id": string, "message": string}]} saying what you changed, with each finding you fixed in "fixes" by its id and one line of at most 72 characters for the commit, or {"refusal": string} with the reason when a finding cannot or should not be fixed; your edits stay, and a refusal sends the change back to the planner with your reason and the findings.',
       ].join('\n'),
+    );
+  });
+});
+
+describe('the bounce prompt with bounce_reads_first on', () => {
+  /**
+   * The bounce prompt of a project that turns `bounce_reads_first` on, for a diff of this size.
+   * @param diffStat The size of the diff the reviewer read.
+   * @returns The prompt.
+   */
+  function readingFirst(diffStat: typeof stat): string {
+    const { diff: _diff, project, ...verified } = reviewable();
+    const knobs = { ...project.knobs, bounceReadsFirst: true };
+    const state = { ...verified, project: { ...project, knobs }, findings: [plain], diffStat };
+    return steady(bouncePrompt(Findings.parse(state)));
+  }
+
+  test('asks to read before reproducing, gives the base and the size of the diff, and keeps evidence for every finding', () => {
+    const prompt = readingFirst(stat);
+    expect(prompt.split('\n')[0]).toBe(
+      'Decide each finding by reading the code and the diff first, and reproduce it in a throwaway copy only when reading cannot decide it. Do not edit the checkout.',
+    );
+    expect(prompt).toContain(
+      `The change is the checkout against its base commit; read it with \`git diff ${'a'.repeat(40)}\` instead of building it again. Files changed: 2. Lines added: 30. Lines removed: 4.`,
+    );
+    expect(prompt).toContain(
+      '"evidence" says what decided it: the file and lines you read, or the command you ran and what it showed, so the fixer starts from it. Give it for every finding you uphold.',
+    );
+    expect(prompt).not.toContain(
+      'Reproduce each finding in a throwaway copy before you uphold it.',
+    );
+  });
+
+  test('says the size covers only the part of the diff the reviewer read when the diff was cut', () => {
+    expect(readingFirst({ ...stat, cut: true })).toContain(
+      'Lines removed: 4. The diff was cut, so these count only its first part.',
     );
   });
 });

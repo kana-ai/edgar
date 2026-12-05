@@ -98,7 +98,12 @@ describe('knobsOf', () => {
   test("keeps the workflow's own knobs when no file sets any", () => {
     expect(knobsOf('web', {}, {})).toEqual({
       ok: true,
-      value: { growthRatio: 1.5, extraFiles: 2, bounceWithoutFindings: true },
+      value: {
+        growthRatio: 1.5,
+        extraFiles: 2,
+        bounceWithoutFindings: true,
+        bounceReadsFirst: false,
+      },
     });
   });
 
@@ -108,12 +113,18 @@ describe('knobsOf', () => {
         review_growth_ratio: 2,
         review_extra_files: 4,
         bounce_without_findings: false,
+        bounce_reads_first: true,
       },
     };
     const own = { 'card.to-pr': { review_extra_files: 1 } };
     expect(knobsOf('web', workspace, own)).toEqual({
       ok: true,
-      value: { growthRatio: 2, extraFiles: 1, bounceWithoutFindings: false },
+      value: {
+        growthRatio: 2,
+        extraFiles: 1,
+        bounceWithoutFindings: false,
+        bounceReadsFirst: true,
+      },
     });
   });
 
@@ -130,13 +141,13 @@ describe('knobs in a run', () => {
     const state = growing();
     state.project = {
       ...state.project,
-      knobs: { growthRatio: 1.2, extraFiles: 2, bounceWithoutFindings: true },
+      knobs: { ...state.project.knobs, growthRatio: 1.2 },
     };
     state.effects.triage = [
       (next) => {
         next.project = {
           ...next.project,
-          knobs: { growthRatio: 1.5, extraFiles: 2, bounceWithoutFindings: true },
+          knobs: { ...next.project.knobs, growthRatio: 1.5 },
         };
       },
     ];

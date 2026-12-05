@@ -1,6 +1,10 @@
 import type { z } from 'zod';
 import { sentence } from '../shared/messages';
-import type { Finding as FindingSchema, RoundFacts as RoundSchema } from '../shared/state';
+import type {
+  DiffStat as DiffStatSchema,
+  Finding as FindingSchema,
+  RoundFacts as RoundSchema,
+} from '../shared/state';
 
 /** The review loop's limits: growth as the project's `[workflows."card.to-pr"]` knobs set it, and the rounds after which only findings that shrink keep it going, which `review_passes` sets. */
 export type ReviewLimits = {
@@ -28,6 +32,24 @@ export function changedLines(diff: string): number {
   return diff.split('\n').filter((line) => /^[+-]/.test(line) && !/^(\+\+\+|---) /.test(line))
     .length;
 }
+
+/**
+ * Measures the diff a reviewer read: the files it changes, by their headers, and the lines it adds and removes.
+ * @param diff The diff as the reviewer read it.
+ * @returns The size, cut when the diff was.
+ */
+export function diffStat(diff: { readonly text: string; readonly cut: boolean }): DiffStat {
+  const lines = diff.text.split('\n');
+  return {
+    files: lines.filter((line) => line.startsWith('diff --git ')).length,
+    added: lines.filter((line) => /^\+(?!\+\+ )/.test(line)).length,
+    removed: lines.filter((line) => /^-(?!-- )/.test(line)).length,
+    cut: diff.cut,
+  };
+}
+
+/** The size of the diff a reviewer read. */
+export type DiffStat = z.infer<typeof DiffStatSchema>;
 
 /** One reviewer finding. */
 export type Finding = z.infer<typeof FindingSchema>;
