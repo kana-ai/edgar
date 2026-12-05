@@ -450,7 +450,7 @@ function moveNote({ input, movable, project }: z.infer<typeof Seen>): string[] {
 function proofNote({ input, movable }: z.infer<typeof Seen>): string[] {
   if (input.moved !== undefined || movable.length === 0) return [];
   return [
-    'With "move", also add "proof": {"repository": "owner/name", "path": a file path, "quote": one line of that file, copied exactly, that shows the code, command or image the card names}, from a repository of the project you move the card to, as you found it, such as with a code search tool. Edgar reads that file on the repository\'s default branch before it moves the card. A move without a proof, or with a file or line Edgar does not find there, goes back to you once, and is worked here when its proof still does not hold. When your reason is that the code is in another project, decide "move" with a proof, or "work", never "nothing" or "person"; a decline that says so, or sets "elsewhere": true, goes back to you once and is worked when you give it again.',
+    'With "move", also add "proof": {"repository": "owner/name", "path": a file path, "quote": one line of that file, copied exactly, at least 12 characters besides spaces, that shows the code, command or image the card names}, from a repository of the project you move the card to, as you found it, such as with a code search tool. Edgar reads that file on the repository\'s default branch before it moves the card. A move without a proof, or with a file or line Edgar does not find there, goes back to you once, and is worked here when its proof still does not hold. When you would decline because the code is in another project, decide "move" with a proof, or "work". A "nothing" or "person" that sets "elsewhere": true goes back to you once, and is worked when you give it again.',
   ];
 }
 
@@ -462,7 +462,7 @@ function proofNote({ input, movable }: z.infer<typeof Seen>): string[] {
 function planProofNote({ movable }: z.infer<typeof Triaged>): string[] {
   if (movable.length === 0) return [];
   return [
-    'With "move", also add "proof" inside it: {"repository": "owner/name", "path": a file path, "quote": one line of that file, copied exactly, that shows the code}, from a repository of the project you move the card to. Edgar reads that file on its default branch before it moves the card. A move without a proof that holds, or a decline because the work belongs in one of those projects, goes back to you once; a second ends the run without a change.',
+    'With "move", also add "proof" inside it: {"repository": "owner/name", "path": a file path, "quote": one line of that file, copied exactly, that shows the code}, from a repository of the project you move the card to. Edgar reads that file on its default branch before it moves the card. A quote needs at least 12 characters besides spaces. When you would decline because the work belongs in one of those projects, move it with a proof instead; a decline with "elsewhere": true, a move without a proof that holds, or a question with an option that moves the card goes back to you once, and a second such move or decline ends the run without a change.',
   ];
 }
 

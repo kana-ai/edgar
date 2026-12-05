@@ -10,7 +10,7 @@ import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
 import { declinedText, plain, sentence, settledText } from '../shared/messages';
-import { moveNamed, movedTo, namedPlace } from './move';
+import { moveNamed, movedTo } from './move';
 import { freeze, type PlanAsk, type PlanDecline, type PlanMove } from './plan';
 import type { PlanChecked } from './proof';
 import { partPlanned, planReply, startParts } from './parts';
@@ -131,7 +131,7 @@ async function relocated(
 }
 
 /**
- * Follows a planner that moves the card or declines it: a move whose proof held moves the card; a move whose proof did not hold, and a decline that names exactly one project the card can go to, go back to the planner once; any other decline ends the run declined.
+ * Follows a planner that moves the card or declines it: a move whose proof held moves the card; a move whose proof did not hold, and a decline with "elsewhere": true, go back to the planner once; any other decline ends the run declined.
  * @param ports The ports.
  * @param context The step's context, whose transaction the move or decline joins.
  * @param state The triaged state, with the projects the card can go to.
@@ -152,9 +152,9 @@ async function movedOrDeclined(
     const why = `${sentence(reason)} Its proof did not hold: ${reply.disproved}`;
     return unproved(ports, context, state, why);
   }
-  const project = namedPlace(plan.decline, state.movable);
-  if (project === undefined) return ok(await declined(ports, context, state, plan.decline));
-  const why = `${sentence(plan.decline)} A card goes to ${project} only by a move with a proof.`;
+  if (plan.elsewhere !== true || state.movable.length === 0)
+    return ok(await declined(ports, context, state, plan.decline));
+  const why = `${sentence(plan.decline)} A card goes to another project only by a move with a proof.`;
   return unproved(ports, context, state, why);
 }
 
@@ -190,7 +190,7 @@ function wisest(asked: PlanAsk): PlanAsk['options'][number] | undefined {
 }
 
 /**
- * Settles a team card's planner question without asking anyone: an option that moves the card to a project it can go to is taken as a move; an option that needs a person to type a value goes back to the planner once to look it up or plan without it; the wisest option Edgar can carry out itself is taken and kept as its own decision, up to `ownDecisionLimit` times a run; past that, or when every option needs a person, the planner plans once more without asking, and a question after that ends the run with what only a person can do.
+ * Settles a team card's planner question without asking anyone: an option that would move the card to a project it can go to sends the planner back once for a move with a proof, and is then weighed as any other option, never carried out as a move; an option that needs a person to type a value goes back to the planner once to look it up or plan without it; the wisest option Edgar can carry out itself is taken and kept as its own decision, up to `ownDecisionLimit` times a run; past that, or when every option needs a person, the planner plans once more without asking, and a question after that ends the run with what only a person can do.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param state The triaged state, with the projects the card can go to now.
@@ -203,10 +203,12 @@ async function considered(
   state: z.infer<typeof Triaged>,
   asked: PlanAsk,
 ): Promise<Result<Relocated, CallFailure>> {
-  for (const option of asked.options) {
-    const project = moveNamed(`${option.id} ${option.label}`, state.movable);
-    if (project !== undefined)
-      return relocated(ports, context, state, project, plain(option.label));
+  const moving = asked.options.find(
+    (option) => moveNamed(`${option.id} ${option.label}`, state.movable) !== undefined,
+  );
+  if (moving !== undefined && state.moveRefused === undefined) {
+    const why = `Your question offers "${plain(moving.label)}", which would move the card. A card goes to another project only by a move with a proof.`;
+    return ok(new Jump('plan', { ...state, moveRefused: why }));
   }
   const typed = asked.options.some((option) => option.needs === 'input');
   if (typed && state.typedValueRefused === undefined)

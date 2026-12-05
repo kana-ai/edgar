@@ -371,6 +371,13 @@ describe('a move carries a proof Edgar checks', () => {
     expect(driven.reached).toContain('plan');
   });
 
+  test('a quote of fewer than 12 characters besides spaces proves nothing, even when the file holds it', async () => {
+    const state = movable(proven('src/build/image.go', 'octo/api', 'return  pu'));
+    await drive(flow(state), state, team);
+    expect(state.moves).toEqual([]);
+    expect(state.prompts[1]).toContain('The quote is too short to prove anything');
+  });
+
   test('a path the forge refuses is no proof, and the move is not carried out', async () => {
     const state = movable(proven('src/build/image.go'));
     state.fileRead = err({ ...unexpected, kind: 'rejected' as const, retry: 'permanent' as const });
@@ -429,10 +436,10 @@ describe('a decline because the code is elsewhere', () => {
     expect(state.notified.map((entry) => entry.key)).not.toContain('declined');
   });
 
-  test('a decline that names a project the card can go to goes back once, and stands when given again unflagged', async () => {
-    const state = declinable(declining('This belongs to api.'));
+  test('a decline that only names a project the card can go to stands at once, since a name is also a plain word', async () => {
+    const state = declinable(declining('The API already validates this.'));
     const driven = await drive(flow(state), state, team);
-    expect(state.log.filter((entry) => entry === 'agent:triage')).toHaveLength(2);
+    expect(state.log.filter((entry) => entry === 'agent:triage')).toHaveLength(1);
     expect(driven.cancelled?.code).toBe('error_flow_declined');
   });
 

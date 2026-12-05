@@ -414,22 +414,30 @@ describe('work that belongs to another project of the workspace is moved there, 
     expect(comments(state).at(-1)).toContain('The page lives in web.');
   });
 
-  test('a decline that names one project the card can go to sends the planner back once for a move with a proof, and a move with one then moves it', async () => {
+  test('a decline with "elsewhere" sends the planner back once for a move with a proof, and a move with one then moves it', async () => {
     const reason = 'The dev container is started by kana-cli.';
     const move = JSON.stringify({ move: { project: 'kana-cli', reason, proof } });
-    const state = movableWorld(JSON.stringify({ decline: elsewhere }), move);
+    const state = movableWorld(JSON.stringify({ decline: elsewhere, elsewhere: true }), move);
     const driven = await drive(flow(state), state, team);
     expectMoved(state, driven, reason);
     const again = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1] ?? '';
-    expect(again).toContain('A card goes to kana-cli only by a move with a proof.');
+    expect(again).toContain('A card goes to another project only by a move with a proof.');
   });
 
-  test('a decline that names one project the card can go to, given twice, ends the run declined and moves nothing', async () => {
-    const decline = JSON.stringify({ decline: elsewhere });
+  test('a decline with "elsewhere", given twice, ends the run declined and moves nothing', async () => {
+    const decline = JSON.stringify({ decline: elsewhere, elsewhere: true });
     const state = movableWorld(decline, decline);
     const driven = await drive(flow(state), state, team);
     expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
     expect(state.moves).toEqual([]);
+  });
+
+  test('a decline that only names a project the card can go to stands at once, since a name is also a plain word', async () => {
+    const state = movableWorld(JSON.stringify({ decline: elsewhere }));
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(1);
   });
 
   test('a planner move whose file does not hold the quoted line goes back once with why, and a second one ends the run declined', async () => {
@@ -468,7 +476,7 @@ describe('work that belongs to another project of the workspace is moved there, 
     expect([state.moves, longer.moves]).toEqual([[], []]);
   });
 
-  test("an option of the planner's question that moves the card to a project it can go to is taken as a move, over the recommended one", async () => {
+  test("an option of the planner's question that would move the card sends the planner back once for a move with a proof, and never moves the card unchecked", async () => {
     const state = movableWorld(
       JSON.stringify({
         ask: 'Move this card to the kana-cli project, or close it?',
@@ -484,8 +492,10 @@ describe('work that belongs to another project of the workspace is moved there, 
       }),
     );
     const driven = await drive(flow(state), state, team);
-    expectMoved(state, driven, 'Move this card to the kana-cli project');
-    expect(state.decided).toEqual([]);
+    const again = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1] ?? '';
+    expect(again).toContain('which would move the card');
+    expect(state.moves).toEqual([]);
+    expect(driven.failure).toBeUndefined();
   });
 
   test('a run that waits at the planner question with a move option, and gets it as its answer, moves the card there', async () => {

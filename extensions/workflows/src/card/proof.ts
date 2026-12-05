@@ -24,6 +24,9 @@ export interface ProofFacts {
   readonly movable: readonly string[];
 }
 
+/** The fewest characters besides white space a quote holds, so a few common letters never prove a file. */
+const quoteMinimum = 12;
+
 /** The most characters a reason a proof did not hold takes, so it fits the reply it is kept with. */
 const reasonLimit = 280;
 
@@ -89,6 +92,8 @@ async function quoteMissing(
 ): Promise<string | undefined> {
   const path = rootPath(proof.path);
   if (path === '') return 'The proof names no file.';
+  if (proof.quote.replace(/\s/g, '').length < quoteMinimum)
+    return `The quote is too short to prove anything: quote one whole, distinctive line of at least ${quoteMinimum} characters besides spaces.`;
   const read = await reader(repository, path, signal);
   if (!read.ok)
     return outage(read.error) ? undefined : `Edgar could not read ${path} in ${repository}.`;

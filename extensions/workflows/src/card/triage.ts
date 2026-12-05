@@ -12,7 +12,7 @@ import {
 } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { closeOffered, closed } from './close';
-import { handedOver, namedPlace } from './move';
+import { handedOver } from './move';
 import { disproof } from './proof';
 import { forgeOf } from './push';
 import {
@@ -377,7 +377,7 @@ const elsewhereAsk =
   'decision: a decline because the code is in another project is not allowed. Decide "move" with "proof" when you found the code in one of the projects listed, or "work".';
 
 /**
- * Tells whether triage declined a card that could move because its code is in another project: it said so with "elsewhere", or its reason names exactly one project the card can go to.
+ * Tells whether triage declined a card that could move because its code is in another project, which it says with "elsewhere": true; a reason that only names a project is not read as such, since a name such as "api" is also a plain word.
  * @param verdict Triage's decision.
  * @param seen The state, with the projects the card can go to.
  * @returns True for such a decline.
@@ -385,7 +385,7 @@ const elsewhereAsk =
 function declinedElsewhere(verdict: TriageVerdict, seen: z.infer<typeof Seen>): boolean {
   if (verdict.decision !== 'nothing' && verdict.decision !== 'person') return false;
   if (seen.movable.length === 0) return false;
-  return verdict.elsewhere === true || namedPlace(verdict.reason, seen.movable) !== undefined;
+  return verdict.elsewhere === true;
 }
 
 /**
@@ -438,7 +438,7 @@ function ruling(
     decision === 'move' && reply.disproved !== undefined
       ? `Triage moved the card to ${verdict.project ?? 'another project'}, but Edgar could not prove the code is there: ${reply.disproved} So the card is worked here.`
       : undefined,
-    declinedElsewhere(verdict, seen) && verdict.elsewhere === true ? elsewhereNote : undefined,
+    declinedElsewhere(verdict, seen) ? elsewhereNote : undefined,
   ];
   const note = notes.find((entry) => entry !== undefined);
   return note === undefined
@@ -447,7 +447,7 @@ function ruling(
 }
 
 /**
- * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run, unless a commit it cites could not be confirmed on the default branch, or the card is a scanner finding and the decline cites no fact, when the card is worked instead; "person" asks a person on a team card, whether to close the finding in its scanner when triage proposed that and its mount can, else whether to work on it after all or stop, and on an outside author's card tells the card why and ends the run; "review" tells the card the review it asked for is on the pull request and ends the run done, or goes to a person when Edgar could not ask for it; "move" hands a finding to the project it names, or works it here when it cannot go there, and goes back to triage once first when its proof did not hold, and is worked here when it still does not; a "nothing" or "person" because the code is in another project goes back once for a move with a proof, and is worked when triage says so again; "wait" waits on time for the earlier run it names and triages again, telling nobody, and is worked with its reason when that run planned, ended or is not listed, or the run waited `waitLimit` times. No person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "person", so it waits on a person and is never declined.
+ * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run, unless a commit it cites could not be confirmed on the default branch, or the card is a scanner finding and the decline cites no fact, when the card is worked instead; "person" asks a person on a team card, whether to close the finding in its scanner when triage proposed that and its mount can, else whether to work on it after all or stop, and on an outside author's card tells the card why and ends the run; "review" tells the card the review it asked for is on the pull request and ends the run done, or goes to a person when Edgar could not ask for it; "move" hands a finding to the project it names, or works it here when it cannot go there, and goes back to triage once first when its proof did not hold, and is worked here when it still does not; a "nothing" or "person" with "elsewhere": true goes back once for a move with a proof or work, and is worked when triage gives it again; "wait" waits on time for the earlier run it names and triages again, telling nobody, and is worked with its reason when that run planned, ended or is not listed, or the run waited `waitLimit` times. No person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "person", so it waits on a person and is never declined.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or question joins.
  * @param reply Triage's reply.
