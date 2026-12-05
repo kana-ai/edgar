@@ -30,13 +30,14 @@ export function bounded(hunks: readonly ChangedLines[]): ChangedLines[] {
 }
 
 /**
- * Whether two changed ranges of one file touch the same base lines: two replaced ranges that share a line, an insertion after a line that a replaced range holds, or two insertions after the same line.
+ * Whether two changed ranges of one file touch the same base lines: two replaced ranges that share a line, an insertion after a line that a replaced range holds, or two insertions of the same lines after the same line; two insertions of different lines at one spot, such as two new entries at the end of a list, do not overlap.
  * @param left One range.
  * @param right The other range.
  * @returns True when they overlap.
  */
 function crosses(left: LineRange, right: LineRange): boolean {
-  if (left.count === 0 && right.count === 0) return left.start === right.start;
+  if (left.count === 0 && right.count === 0)
+    return left.start === right.start && left.added === right.added;
   if (left.count === 0) return right.start <= left.start && left.start < right.start + right.count;
   if (right.count === 0) return crosses(right, left);
   return left.start < right.start + right.count && right.start < left.start + left.count;

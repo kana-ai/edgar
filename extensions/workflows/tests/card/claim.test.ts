@@ -23,15 +23,28 @@ const team = {
 
 /** The lines of package.json and yarn.lock an upgrade of one package replaces. */
 const minimatch = [
-  { path: 'package.json', ranges: [{ start: 42, count: 1 }] },
-  { path: 'yarn.lock', ranges: [{ start: 1201, count: 4 }] },
+  { path: 'package.json', ranges: [{ start: 42, count: 1, added: '1a1a1a1a1a1a1a1a' }] },
+  { path: 'yarn.lock', ranges: [{ start: 1201, count: 4, added: '2b2b2b2b2b2b2b2b' }] },
 ];
 
 /** The lines an upgrade of another package replaces in the same two files. */
 const semver = [
-  { path: 'package.json', ranges: [{ start: 47, count: 1 }] },
-  { path: 'yarn.lock', ranges: [{ start: 1810, count: 4 }] },
+  { path: 'package.json', ranges: [{ start: 47, count: 1, added: '3c3c3c3c3c3c3c3c' }] },
+  { path: 'yarn.lock', ranges: [{ start: 1810, count: 4, added: '4d4d4d4d4d4d4d4d' }] },
 ];
+
+/**
+ * A change that inserts lines after one line of package.json, such as a new entry at the end of a list.
+ * @param added The hash of the lines it inserts.
+ * @returns The changed lines.
+ */
+function appended(added: string): ClaimedChange['hunks'] {
+  return [{ path: 'package.json', ranges: [{ start: 51, count: 0, added }] }];
+}
+
+/** The hashes of two different inserted lines. */
+const tarLine = '5e5e5e5e5e5e5e5e';
+const zlibLine = '6f6f6f6f6f6f6f6f';
 
 /** The pull request of the run that claimed its branch first. */
 const otherPull = 'https://example.com/octo/example/pull/3';
@@ -73,17 +86,23 @@ describe('overlapping', () => {
   });
 
   test('a line inserted inside a changed range overlaps it, and one inserted after the line before it does not', () => {
-    const range = [{ path: 'yarn.lock', ranges: [{ start: 10, count: 3 }] }];
-    const inserted = (line: number) => [{ path: 'yarn.lock', ranges: [{ start: line, count: 0 }] }];
+    const range = [{ path: 'yarn.lock', ranges: [{ start: 10, count: 3, added: tarLine }] }];
+    const inserted = (line: number) => [
+      { path: 'yarn.lock', ranges: [{ start: line, count: 0, added: zlibLine }] },
+    ];
     expect(overlapping(range, inserted(10))).toBe(true);
     expect(overlapping(inserted(12), range)).toBe(true);
     expect(overlapping(range, inserted(9))).toBe(false);
     expect(overlapping(range, inserted(13))).toBe(false);
-    expect(overlapping(inserted(4), inserted(4))).toBe(true);
+  });
+
+  test('two insertions after the same line overlap only when they insert the same lines', () => {
+    expect(overlapping(appended(tarLine), appended(zlibLine))).toBe(false);
+    expect(overlapping(appended(tarLine), appended(tarLine))).toBe(true);
   });
 
   test('the same lines of another file never overlap, and a file kept whole overlaps any change to it', () => {
-    const other = [{ path: 'README.md', ranges: [{ start: 42, count: 1 }] }];
+    const other = [{ path: 'README.md', ranges: [{ start: 42, count: 1, added: tarLine }] }];
     expect(overlapping(minimatch, other)).toBe(false);
     expect(overlapping([{ path: 'yarn.lock', ranges: [] }], semver)).toBe(true);
   });
@@ -94,13 +113,14 @@ describe('bounded', () => {
     const many = Array.from({ length: changedRangesLimit + 1 }, (_, index) => ({
       start: index * 10 + 1,
       count: 1,
+      added: tarLine,
     }));
     expect(bounded([{ path: 'yarn.lock', ranges: many }])).toEqual([
       { path: 'yarn.lock', ranges: [] },
     ]);
     const files = Array.from({ length: changedFilesLimit + 5 }, (_, index) => ({
       path: `src/${index}.ts`,
-      ranges: [{ start: 1, count: 1 }],
+      ranges: [{ start: 1, count: 1, added: tarLine }],
     }));
     expect(bounded(files).map((file) => file.path)).toEqual(
       files.slice(0, changedFilesLimit).map((file) => file.path),
@@ -134,6 +154,23 @@ describe('the claim before the branch', () => {
     expect(ended?.desired).toContain(otherPull);
     expect(ended?.desired).toContain('Bump minimatch to 3.1.2');
     expect(state.notified).toEqual([]);
+  });
+
+  test('pushes a change that inserts other lines at the same spot another claimed run inserts at', async () => {
+    const state = world();
+    state.claims = [claimant(appended(tarLine))];
+    const driven = await drive(flow(state, appended(zlibLine)), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.log).toContain('forge:branch');
+    expect(state.drafts).toHaveLength(1);
+  });
+
+  test('ends a change that inserts the very lines another claimed run inserts at the same spot as covered', async () => {
+    const state = world();
+    state.claims = [claimant(appended(tarLine))];
+    const driven = await drive(flow(state, appended(tarLine)), state, team);
+    expect(driven.cancelled?.code).toBe('error_change_covered');
+    expect(state.log).not.toContain('forge:branch');
   });
 
   test('never ends a run that already claimed its branch', async () => {

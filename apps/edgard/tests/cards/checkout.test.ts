@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { err, ok, problem, runId as runIdSchema, type Problem, type Result } from '@edgar/core';
 import { gitPort, errors as runtimeErrors, type GitPort, type Slots } from '@edgar/runtime';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -390,16 +391,21 @@ describe('the tree port', () => {
       slot,
       signal,
     );
+    const added = (...lines: readonly string[]) =>
+      createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 16);
     expect(tree.ok && tree.value.hunks).toEqual([
-      { path: 'gone.txt', ranges: [{ start: 1, count: 1 }] },
-      { path: 'keep.txt', ranges: [{ start: 2, count: 1 }] },
-      { path: 'café menu.txt', ranges: [{ start: 0, count: 0 }] },
+      { path: 'gone.txt', ranges: [{ start: 1, count: 1, added: '' }] },
+      { path: 'keep.txt', ranges: [{ start: 2, count: 1, added: added('B', 'c') }] },
+      {
+        path: 'café menu.txt',
+        ranges: [{ start: 0, count: 0, added: added('--- a/not a header', 'file') }],
+      },
       {
         path: 'package.json',
         ranges: [
-          { start: 42, count: 1 },
-          { start: 43, count: 0 },
-          { start: 91, count: 2 },
+          { start: 42, count: 1, added: added('    "minimatch": "3.1.2",') },
+          { start: 43, count: 0, added: added('    "tar": "6.2.1",') },
+          { start: 91, count: 2, added: '' },
         ],
       },
     ]);

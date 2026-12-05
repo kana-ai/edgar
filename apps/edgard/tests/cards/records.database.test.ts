@@ -1256,8 +1256,8 @@ describe('the pace port', () => {
 describe('the claims port', () => {
   /** The lines an upgrade of one package changes in package.json and yarn.lock. */
   const minimatch = [
-    { path: 'package.json', ranges: [{ start: 42, count: 1 }] },
-    { path: 'yarn.lock', ranges: [{ start: 1201, count: 4 }] },
+    { path: 'package.json', ranges: [{ start: 42, count: 1, added: '1a1a1a1a1a1a1a1a' }] },
+    { path: 'yarn.lock', ranges: [{ start: 1201, count: 4, added: '2b2b2b2b2b2b2b2b' }] },
   ];
 
   /**

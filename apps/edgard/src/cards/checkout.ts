@@ -63,10 +63,11 @@ interface DiffLine {
   readonly text: string;
 }
 
-/** One range of base lines a change replaces: its first base line and how many base lines it replaces, 0 for lines inserted after that line. */
+/** One range of base lines a change replaces: its first base line, how many base lines it replaces, 0 for lines inserted after that line, and the lines it adds. */
 interface BaseRange {
   start: number;
   count: number;
+  readonly added: string[];
 }
 
 /** One changed file of the slot against its base, filled while the diff is read: its path, its lines added and removed, its diff lines, and the base ranges it replaces. */
@@ -158,19 +159,37 @@ function headerLine(file: ChangedFile, line: string): void {
  * Adds one changed line to the base ranges the file replaces, as a diff with no context gives them: a change right after another extends its range, a removed line starts a range at itself, and an added line starts an insertion after the line before it, line 0 for a file that was empty, whose hunk git starts at 0.
  * @param file The file being read; updated.
  * @param numbers Where the hunk's reading stands; updated.
- * @param removed Whether the line is removed rather than added.
+ * @param line The changed line: removed when it starts with a minus, else added.
  */
-function rangeLine(file: ChangedFile, numbers: HunkPosition, removed: boolean): void {
+function rangeLine(file: ChangedFile, numbers: HunkPosition, line: string): void {
+  const removed = line.startsWith('-');
   const last = file.ranges.at(-1);
   if (!numbers.changing || last === undefined) {
     const before = Math.max(0, numbers.old - 1);
-    file.ranges.push(removed ? { start: numbers.old, count: 1 } : { start: before, count: 0 });
+    const added = removed ? [] : [line.slice(1)];
+    file.ranges.push({ start: removed ? numbers.old : before, count: removed ? 1 : 0, added });
     numbers.changing = true;
     return;
   }
-  if (!removed) return;
+  if (!removed) {
+    last.added.push(line.slice(1));
+    return;
+  }
   if (last.count === 0) last.start = numbers.old;
   last.count += 1;
+}
+
+/**
+ * Names the lines a range adds by the first 16 hex characters of the sha256 of them joined by newlines, so two insertions at one spot tell the same lines from others without storing them.
+ * @param range The range.
+ * @returns The range as a round stores it, with the hash, empty when it adds no line.
+ */
+function storedRange(range: BaseRange): { start: number; count: number; added: string } {
+  const added =
+    range.added.length === 0
+      ? ''
+      : createHash('sha256').update(range.added.join('\n')).digest('hex').slice(0, 16);
+  return { start: range.start, count: range.count, added };
 }
 
 /**
@@ -182,7 +201,7 @@ function rangeLine(file: ChangedFile, numbers: HunkPosition, removed: boolean): 
 function hunkLine(file: ChangedFile, numbers: HunkPosition, line: string): void {
   const marker = line.charAt(0);
   const text = line.slice(1);
-  if (marker === '+' || marker === '-') rangeLine(file, numbers, marker === '-');
+  if (marker === '+' || marker === '-') rangeLine(file, numbers, line);
   if (marker === '+') {
     file.lines.push({ kind: 'add', number: numbers.new, text });
     file.added += 1;
@@ -413,7 +432,7 @@ async function recordedOf(
 }
 
 /**
- * Builds the port that reads the slot's tree against its base, with the base lines each changed file replaces. With no changes file no check has run yet, so nothing but the agents wrote the tree and every changed path counts as recorded.
+ * Builds the port that reads the slot's tree against its base, with the base lines each changed file replaces and a hash of the lines each range adds. With no changes file no check has run yet, so nothing but the agents wrote the tree and every changed path counts as recorded.
  * shortcut: the abort signal is not passed to git, which reads a local checkout only.
  * @param context Git and the runs folder.
  * @returns The port.
@@ -434,7 +453,10 @@ export function treeOf(context: CheckoutContext): CardPorts['tree'] {
         value: createHash('sha256').update(diff.value.text).digest('hex'),
       },
       text: diff.value.text,
-      hunks: diff.value.files.map(({ path, ranges }) => ({ path, ranges })),
+      hunks: diff.value.files.map(({ path, ranges }) => ({
+        path,
+        ranges: ranges.map(storedRange),
+      })),
     });
   };
 }

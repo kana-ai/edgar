@@ -275,7 +275,9 @@ export function world(): World {
       diffLines: 20,
       fingerprint: { kind: 'computed', value: 'tree-1' },
       text: 'diff --git a/src/button.ts b/src/button.ts\n+  if (busy) return;\n',
-      hunks: [{ path: 'src/button.ts', ranges: [{ start: 3, count: 0 }] }],
+      hunks: [
+        { path: 'src/button.ts', ranges: [{ start: 3, count: 0, added: '7a7a7a7a7a7a7a7a' }] },
+      ],
     },
     trees: new Map(),
     scan: ok(undefined),
