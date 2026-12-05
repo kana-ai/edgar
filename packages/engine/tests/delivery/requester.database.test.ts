@@ -377,3 +377,41 @@ describe("a reply to one person's own request", () => {
     expect(await routed(await runOf(person), ready)).toEqual(['notifier']);
   });
 });
+
+describe('a finish after a review done', () => {
+  /**
+   * Reads the kinds of the notices queued for a run's person.
+   * @param run The run.
+   * @returns The kinds, in the order they were queued.
+   */
+  async function personalKinds(run: RunId): Promise<readonly string[]> {
+    const rows = await fresh.database
+      .selectFrom('outbox')
+      .select(sql<string>`payload->>'kind'`.as('kind'))
+      .where('run_id', '=', run)
+      .where('subscriber', 'like', 'person:%')
+      .orderBy('id')
+      .execute();
+    return rows.map((row) => row.kind);
+  }
+
+  test('tells the person once: the review done, with no plain finish after it', async () => {
+    const run = await runOf(await askerOf({ linked: true, chat: true }));
+    await routed(run, reviewDone);
+    await end(run, 'succeeded');
+    expect(await personalKinds(run)).toEqual(['review_done']);
+  });
+
+  test('still tells the person a run failed after its review done', async () => {
+    const run = await runOf(await askerOf({ linked: true, chat: true }));
+    await routed(run, reviewDone);
+    await end(run, 'failed');
+    expect(new Set(await personalKinds(run))).toEqual(new Set(['review_done', 'ended']));
+  });
+
+  test('still tells the person a run finished when no review done was sent', async () => {
+    const run = await runOf(await askerOf({ linked: true, chat: true }));
+    await end(run, 'succeeded');
+    expect(await personalKinds(run)).toEqual(['ended']);
+  });
+});

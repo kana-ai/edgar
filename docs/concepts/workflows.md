@@ -112,7 +112,7 @@ Each notice kind is either a reply to one person's own request or an announcemen
 | `question`, `ask`, `declined`, `ended`     | Where the notifier posts. The person who asked for the run gets it in chat instead, when they hear that event there. |
 | `pulls_ready`, `question_update`, `health` | Where the notifier posts.                                                                                            |
 
-A reply to one person's own request follows what they chose for a finished run in Settings › Notifications. It goes as a chat direct message when they hear finished runs in chat and linked a chat account, and otherwise by email to the address they signed in with. When they turned both off, or nobody asked for the run, it is sent nowhere: the run already said it on the card or the pull request, and the outbox keeps the notice as skipped.
+A reply to one person's own request follows what they chose for a finished run in Settings › Notifications. It goes as a chat direct message when they hear finished runs in chat and linked a chat account, and otherwise by email to the address they signed in with. When they turned both off, or nobody asked for the run, it is sent nowhere: the run already said it on the card or the pull request, and the outbox keeps the notice as skipped. A run whose review done reached its person does not also tell them it finished; a failure or cancel after it is still told. A comment author the forge gives no address for, such as a GitHub user with no public email, records nobody, as a run that person opened by an issue does.
 
 Only remote steps on the host call the forge. An agent never holds the push credentials.
 

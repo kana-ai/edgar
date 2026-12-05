@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import { memberId, type Notice, type NotifyEvent, type RunId } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { z } from 'zod';
@@ -94,7 +95,23 @@ export async function tellRequester(
 }
 
 /**
- * Tells the person who started a run, once and once more after each time it was sent back, that it finished, left its work unfinished, failed or was cancelled, naming its card by its key and title, and why when the caller knows; a cancel they made themselves tells them nothing.
+ * Tells whether a run already queued a review done, the reply that tells its person the change they asked for is made, so its plain finish would only repeat it.
+ * @param open The caller's transaction.
+ * @param run The run.
+ * @returns Whether it did.
+ */
+async function toldDone(open: DatabaseTransaction, run: RunId): Promise<boolean> {
+  const row = await open
+    .selectFrom('outbox')
+    .select('id')
+    .where('run_id', '=', run)
+    .where(sql<boolean>`payload->>'kind' = 'review_done'`)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/**
+ * Tells the person who started a run, once and once more after each time it was sent back, that it finished, left its work unfinished, failed or was cancelled, except a finish a review done already told them, naming its card by its key and title, and why when the caller knows; a cancel they made themselves tells them nothing.
  * @param open The transaction that ends the run, or that of the step that left its work unfinished.
  * @param run The run.
  * @param to How it ended.
@@ -119,6 +136,7 @@ export async function tellRequesterEnded(
     title: row?.title.trim() ?? '',
     source: undefined,
   };
+  if (to === 'succeeded' && (await toldDone(open, run))) return;
   const { event, outcome, text } = endedText[to];
   await tellRequester(open, run, {
     event,
