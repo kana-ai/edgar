@@ -190,13 +190,16 @@ A worker looks once a minute. Each reminder is queued once, however many workers
 
 ### [agents]
 
-| Key      | Type                            | Default | Meaning                                                    |
-| -------- | ------------------------------- | ------- | ---------------------------------------------------------- |
-| `skills` | list of skill names, at most 32 | `[]`    | Skills every agent loads, first in its list and once each. |
+| Key                | Type                            | Default | Meaning                                                                                                                                                                                                                                                                                           |
+| ------------------ | ------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `skills`           | list of skill names, at most 32 | `[]`    | Skills every agent loads, first in its list and once each.                                                                                                                                                                                                                                        |
+| `skills_on_demand` | true or false                   | `false` | With `true`, a session's prompt lists each skill with its purpose and its section headings and tells the agent to read a skill, or only the sections it needs, when its instructions name it or the task needs it. With `false`, the prompt tells it to read every listed skill before it starts. |
+| `tool_output_cap`  | whole number, 1000 to 150000    | unset   | The most characters of a shell command's output a Claude Code session keeps in its context, set as `BASH_MAX_OUTPUT_LENGTH` in the session's settings. Unset leaves Claude Code's own limit. Other runtimes ignore it.                                                                            |
 
 - A listed skill that does not exist fails with `error_skill_unknown`, naming `edgar.toml` and the closest skill name.
 - An agent that these push past 32 skills fails with `error_agent_skills_exceeded`.
 - The list applies when a worker syncs its agents and when a session starts.
+- `skills_on_demand` and `tool_output_cap` apply to sessions that start after a worker restarts. With no skill copied into the session's slot, `skills_on_demand` changes nothing.
 - Limit: a change to `[agents] skills` shows in new sessions at once, but the agent rows a worker already synced are not marked as changed.
 
 ### [routing]

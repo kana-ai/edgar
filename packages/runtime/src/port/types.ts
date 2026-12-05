@@ -46,6 +46,8 @@ export interface SessionSpec {
   readonly slot: string | null;
   readonly project?: string;
   readonly protected?: readonly string[];
+  /** The most characters of a shell command's output the session keeps in its context; none keeps the runtime's own limit. */
+  readonly toolOutputCap?: number;
   readonly guardSocket: string;
   readonly budget: SessionBudget;
   readonly deadline: Date;

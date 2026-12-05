@@ -14,12 +14,14 @@ import { splitDocument } from '../definitions/document';
 import type { SkillName } from '../definitions/names';
 import { errors } from '../error';
 import { readDefinition, readDefinitions } from './loader';
-import { parseSkill, type SkillFrontmatter } from './skill';
+import { parseSkill, type ParsedSkill } from './skill';
 
 /** An opaque handle to one skill: its name and description, a way to read its text when it is used, and a way to copy its folder where a session can read it. */
 export interface SkillHandle {
   readonly name: SkillName;
   readonly description: string;
+  /** The second and third level headings of the skill's text, read once when the catalog loads. */
+  readonly headings: readonly string[];
   readonly read: () => Promise<Result<string, Problems>>;
   /** Copies the skill's whole folder to `<skills>/<name>`, replacing what is there; a link or file in place of `skills` is removed, never followed. */
   readonly copy: (skills: string) => Promise<Result<void, Problem>>;
@@ -102,14 +104,15 @@ async function copyFolder(
 /**
  * Builds the handle of one skill; its path stays inside the handle.
  * @param root The workspace root.
- * @param frontmatter The skill's front matter.
+ * @param frontmatter The skill's front matter and headings.
  * @returns The handle.
  */
-function handleOf(root: string, frontmatter: SkillFrontmatter): SkillHandle {
+function handleOf(root: string, frontmatter: ParsedSkill): SkillHandle {
   const folder = `skills/${frontmatter.name}`;
   return {
     name: frontmatter.name,
     description: frontmatter.description,
+    headings: frontmatter.headings,
     read: async () => {
       const text = await readDefinition(root, folder, 'SKILL.md');
       if (!text.ok) return text;

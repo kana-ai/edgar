@@ -65,6 +65,8 @@ export interface PortDependencies {
   readonly proxy: Omit<ModelProxy, 'stop'>;
   readonly host: Omit<HostDependencies, 'proxy'>;
   readonly workspace: Readonly<Record<string, string>>;
+  /** The workspace's `[agents]` switches; none keeps skills read up front and the runtime's own output limit. */
+  readonly agents?: { readonly skillsOnDemand: boolean; readonly toolOutputCap?: number };
   readonly runsRoot: string;
   readonly logger: Logger;
   readonly modeOf: (runId: RunId) => Promise<Result<RunAccess, Problem>>;

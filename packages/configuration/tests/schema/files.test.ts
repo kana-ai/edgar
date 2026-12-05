@@ -730,7 +730,18 @@ describe('[agents] in a workspace file', () => {
   test('forces no skills when the section is absent', () => {
     expect(parseTomlFile('edgar.toml', workspace, WorkspaceFile)).toMatchObject({
       ok: true,
-      value: { agents: { skills: [] } },
+      value: { agents: { skills: [], skills_on_demand: false } },
+    });
+    expect(parseTomlFile('edgar.toml', workspace, WorkspaceFile)).not.toHaveProperty(
+      'value.agents.tool_output_cap',
+    );
+  });
+
+  test('keeps the switches for skills on demand and for the tool output cap', () => {
+    const text = `${workspace}[agents]\nskills_on_demand = true\ntool_output_cap = 20000\n`;
+    expect(parseTomlFile('edgar.toml', text, WorkspaceFile)).toMatchObject({
+      ok: true,
+      value: { agents: { skills_on_demand: true, tool_output_cap: 20_000 } },
     });
   });
 
@@ -744,6 +755,9 @@ describe('[agents] in a workspace file', () => {
 
   test.each([
     ['a skill name with capitals', 'skills = ["Standards"]'],
+    ['a tool output cap below 1000', 'tool_output_cap = 999'],
+    ['a tool output cap above 150000', 'tool_output_cap = 150001'],
+    ['a text for skills on demand', 'skills_on_demand = "yes"'],
     [
       'more than 32 skills',
       `skills = [${Array.from({ length: 33 }, (_value, index) => `"s${index}"`).join(', ')}]`,

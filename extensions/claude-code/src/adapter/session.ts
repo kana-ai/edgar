@@ -66,7 +66,7 @@ export function shellToolOf(spec: SessionSpec): string {
 }
 
 /**
- * Builds the settings of a session: the guard as the PreToolUse hook, which blocks the call when it fails or times out, and, for a session with a checkout, a PermissionRequest hook that answers Claude Code's question about an edit of a file it protects, which nobody else answers in a session.
+ * Builds the settings of a session: the output cap as `BASH_MAX_OUTPUT_LENGTH` when the spec carries one, the guard as the PreToolUse hook, which blocks the call when it fails or times out, and, for a session with a checkout, a PermissionRequest hook that answers Claude Code's question about an edit of a file it protects, which nobody else answers in a session.
  * @param options The runtime options.
  * @param spec The session.
  * @returns The settings.
@@ -91,6 +91,9 @@ function settingsOf(options: ClaudeCodeOptions, spec: SessionSpec) {
       PreToolUse: [{ matcher: '*', onFailure: 'block', hooks: [hook(guard)] }],
       ...permission,
     },
+    ...(spec.toolOutputCap === undefined
+      ? {}
+      : { env: { BASH_MAX_OUTPUT_LENGTH: String(spec.toolOutputCap) } }),
   };
 }
 
