@@ -191,13 +191,16 @@ describe('claimRuns', () => {
     expect(older).not.toBe(resumed);
   });
 
-  test('while new work is paused claims only runs already under way, not even an urgent new one, and the waiting ones once resumed', async () => {
+  test('while new work is paused claims only runs already under way, not even an urgent new one, nor one a deploy adopted before it started, and the waiting ones once resumed', async () => {
     await quiet();
     const project = await seedProject(database());
     const fresh = await seedRun(database(), project);
     await prioritize(fresh, 0);
+    const adopted = await seedRun(database(), await seedProject(database()));
+    await database().updateTable('runs').set({ epoch: 1 }).where('id', '=', adopted).execute();
     const resumed = await seedRun(database(), project);
     await database().updateTable('runs').set({ epoch: 2 }).where('id', '=', resumed).execute();
+    await seedStep(database(), { run_id: resumed, name: 'mark', kind: 'local', status: 'pending' });
     const member = await database()
       .insertInto('members')
       .values({ identity: `pause-${fresh}`, email: 'ops@example.com', display_name: 'Ops' })
@@ -214,7 +217,9 @@ describe('claimRuns', () => {
     const after = await claim();
     expect(paused.ok && paused.value.map((run) => run.fence.runId)).toEqual([resumed]);
     expect(second.ok && second.value).toEqual([]);
-    expect(after.ok && after.value.map((run) => run.fence.runId)).toEqual([fresh]);
+    expect(after.ok && after.value.map((run) => run.fence.runId).toSorted()).toEqual(
+      [fresh, adopted].toSorted(),
+    );
   });
 
   test('while new work is paused claims the runs of the one card the pause allows, its retry included, and no other card, nor the same card in another project', async () => {
@@ -328,6 +333,7 @@ describe('claimRuns', () => {
     const fresh = await seedRun(database(), project);
     const resumed = await seedRun(database(), project);
     await database().updateTable('runs').set({ epoch: 2 }).where('id', '=', resumed).execute();
+    await seedStep(database(), { run_id: resumed, name: 'mark', kind: 'local', status: 'pending' });
     await transaction(database(), (open) => holdClaims(open, null, 'Deploying'));
     const worker = await seedWorker(database());
     const claim = () =>
@@ -372,6 +378,12 @@ describe('claimRuns', () => {
       await quiet();
       const resumed = await seedRun(database(), first);
       await database().updateTable('runs').set({ epoch: 2 }).where('id', '=', resumed).execute();
+      await seedStep(database(), {
+        run_id: resumed,
+        name: 'mark',
+        kind: 'local',
+        status: 'pending',
+      });
       const waiting = await seedRun(database(), second);
       const held = await claim(spent + 1_000_000);
       const raised = await claim(spent + 2_000_000);
