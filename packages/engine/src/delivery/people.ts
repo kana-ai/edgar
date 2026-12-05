@@ -184,3 +184,24 @@ export async function askerOf(
   if (!recipient.ok) return recipient;
   return ok(recipient.value?.chatUser === undefined ? undefined : recipient.value);
 }
+
+/**
+ * Finds the member a run is on behalf of, so it uses their own keys: the first of the requester's granted emails that a member who is not archived signed in with.
+ * @param reader The caller's transaction.
+ * @param emails The requester's granted emails, best first, lowercase as grants and members hold them.
+ * @returns The member, or null for nobody.
+ */
+export async function requesterOf(
+  reader: Database,
+  emails: readonly string[],
+): Promise<MemberId | null> {
+  if (emails.length === 0) return null;
+  const rows = await reader
+    .selectFrom('members')
+    .select(['id', 'email'])
+    .where('email', 'in', emails)
+    .where('archived_at', 'is', null)
+    .execute();
+  const found = emails.flatMap((email) => rows.filter((row) => row.email === email));
+  return found[0] === undefined ? null : memberId.parse(found[0].id);
+}

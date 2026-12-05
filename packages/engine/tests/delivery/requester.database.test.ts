@@ -409,6 +409,14 @@ describe('a finish after a review done', () => {
     expect(new Set(await personalKinds(run))).toEqual(new Set(['review_done', 'ended']));
   });
 
+  test('still tells the person a run finished after it was sent back, when its review done came before', async () => {
+    const run = await runOf(await askerOf({ linked: true, chat: true }));
+    await routed(run, reviewDone);
+    await sendBack(fresh.database, run);
+    await end(run, 'succeeded');
+    expect(await personalKinds(run)).toEqual(['review_done', 'ended']);
+  });
+
   test('still tells the person a run finished when no review done was sent', async () => {
     const run = await runOf(await askerOf({ linked: true, chat: true }));
     await end(run, 'succeeded');

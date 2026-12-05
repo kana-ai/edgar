@@ -102,7 +102,7 @@ Comment text is fenced as untrusted and is never an instruction.
 
 ### Who hears a notice
 
-A run started by a person's comment (a revise run, a filed card's run picked back up, or an answer run) records that person as the one who asked for it: the current member who signed in with the comment author's address, case aside. When the comments of one page start one run, it is the author of the newest. A comment from someone who is not a member records nobody.
+A run started by a person's comment (a revise run, a filed card's run picked back up, or an answer run) records that person as the one who asked for it, by the same grants that put the author on the team: the current member who signed in with the author's first granted email. On GitHub that is the email of the grant whose `github_id` is the author's id, then their verified address, so a GitHub user with no public email is still found; elsewhere it is the comment author's address, case aside. When the comments of one page start one run, it is the author of the newest. An author who is not on the team, such as a viewer, records nobody, and so does one who is not a member.
 
 Each notice kind is either a reply to one person's own request or an announcement for the workspace:
 
@@ -112,7 +112,7 @@ Each notice kind is either a reply to one person's own request or an announcemen
 | `question`, `ask`, `declined`, `ended`     | Where the notifier posts. The person who asked for the run gets it in chat instead, when they hear that event there. |
 | `pulls_ready`, `question_update`, `health` | Where the notifier posts.                                                                                            |
 
-A reply to one person's own request follows what they chose for a finished run in Settings › Notifications. It goes as a chat direct message when they hear finished runs in chat and linked a chat account, and otherwise by email to the address they signed in with. When they turned both off, or nobody asked for the run, it is sent nowhere: the run already said it on the card or the pull request, and the outbox keeps the notice as skipped. A run whose review done reached its person does not also tell them it finished; a failure or cancel after it is still told. A comment author the forge gives no address for, such as a GitHub user with no public email, records nobody, as a run that person opened by an issue does.
+A reply to one person's own request follows what they chose for a finished run in Settings › Notifications. It goes as a chat direct message when they hear finished runs in chat and linked a chat account. Otherwise it goes by email to the address they signed in with, even when they chose chat only but linked no chat account, so the message still reaches the person who asked. When they turned both off, or nobody asked for the run, it is sent nowhere: the run already said it on the card or the pull request, and the outbox keeps the notice as skipped. A run whose review done reached its person does not also tell them it finished; a failure or cancel after it is still told.
 
 Only remote steps on the host call the forge. An agent never holds the push credentials.
 

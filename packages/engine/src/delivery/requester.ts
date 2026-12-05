@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { enqueueNotice, type QueuedNotice } from './notify';
 import { personalRoute, routeOf } from './people';
 import { enqueuePersonal } from './personal';
-import { stopKey } from './turn';
+import { stopKey, thisTurn } from './turn';
 
 /** The part of a run's input that names its card by its short key and its link. */
 const RunKey = z.object({
@@ -95,7 +95,7 @@ export async function tellRequester(
 }
 
 /**
- * Tells whether a run already queued a review done, the reply that tells its person the change they asked for is made, so its plain finish would only repeat it.
+ * Tells whether a run already queued a review done in its current turn, the reply that tells its person the change they asked for is made, so its plain finish would only repeat it; one from before a person sent the run back does not count.
  * @param open The caller's transaction.
  * @param run The run.
  * @returns Whether it did.
@@ -106,6 +106,7 @@ async function toldDone(open: DatabaseTransaction, run: RunId): Promise<boolean>
     .select('id')
     .where('run_id', '=', run)
     .where(sql<boolean>`payload->>'kind' = 'review_done'`)
+    .where(thisTurn(run))
     .executeTakeFirst();
   return row !== undefined;
 }

@@ -95,12 +95,14 @@ function keysOf(input: unknown): string[] {
  * @param comments The page's comments.
  * @param flows The workflows the worker runs.
  * @param items The page's items.
+ * @param kind The extension the feeder comes from, which decides how an author's id maps to a grant.
  * @returns The options.
  */
 function options(
   comments: readonly FeedComment[],
   flows: readonly Workflow[] = workflows,
   items: readonly FeedItem[] = [],
+  kind = 'cards',
 ): PollOptions {
   const page = {
     items,
@@ -109,10 +111,15 @@ function options(
     complete: true,
   };
   return {
-    feeders: new Map([['cards', { feeder: { poll: async () => ok(page) }, kind: 'cards' }]]),
+    feeders: new Map([['cards', { feeder: { poll: async () => ok(page) }, kind }]]),
     workflows: flows,
     access: {
-      grants: [{ email: 'team@example.com', role: 'operator' }],
+      grants: [
+        { email: 'team@example.com', role: 'operator' },
+        { email: 'lead@example.com', role: 'operator' },
+        { email: 'octo@example.com', role: 'operator', github_id: 4242 },
+        { email: 'viewer@example.com', role: 'viewer' },
+      ],
       bots: ['edgar@example.com'],
     },
     release,
@@ -121,7 +128,7 @@ function options(
     timeoutSeconds: 5,
     maxPages: 1,
     signal: new AbortController().signal,
-    kinds: new Map([['cards', 'cards']]),
+    kinds: new Map([['cards', kind]]),
   };
 }
 
@@ -215,6 +222,7 @@ async function retries(retry: RunId, of: RunId): Promise<void> {
  * @param comments The page's comments.
  * @param flows The workflows the worker runs.
  * @param items The page's items.
+ * @param kind The extension the feeder comes from.
  * @returns The tick's started count.
  */
 async function poll(
@@ -222,11 +230,12 @@ async function poll(
   comments: readonly FeedComment[],
   flows: readonly Workflow[] = workflows,
   items: readonly FeedItem[] = [],
+  kind = 'cards',
 ): Promise<number> {
   await sql`UPDATE cursors SET due_at = now() - interval '1 second' FROM feeds WHERE feeds.id = cursors.feed_id AND feeds.project_id = ${project} AND feeds.archived_at IS NULL`.execute(
     database(),
   );
-  const tick = await pollFeed(database(), options(comments, flows, items));
+  const tick = await pollFeed(database(), options(comments, flows, items, kind));
   return tick.ok ? (tick.value?.started ?? -1) : -1;
 }
 
@@ -1058,13 +1067,18 @@ describe('a comment on a card Edgar filed for a run', () => {
     const project = await oneFeed();
     await filedRun(project, 'filed-who', { status: 'failed' });
     const member = await signIn('team@example.com');
-    const older = filedOn('filed-who', `w-${crypto.randomUUID()}`, { createdAt: soon(60) });
+    const lead = await signIn('lead@example.com');
+    const older = filedOn('filed-who', `w-${crypto.randomUUID()}`, {
+      author: { id: 'author-lead', email: 'Lead@Example.com' },
+      createdAt: soon(60),
+    });
     const newer = filedOn('filed-who', `w-${crypto.randomUUID()}`, {
       author: { id: 'author-team', email: 'Team@Example.COM' },
       createdAt: soon(120),
     });
     expect(await poll(project, [newer, older])).toBe(1);
     await leave(member);
+    await leave(lead);
     expect(await requesters(project, 'retry:comment:')).toEqual([
       { trigger_key: `retry:comment:${newer.commentId}`, requested_by: member },
     ]);
@@ -1365,32 +1379,42 @@ describe('the person a comment run records as its requester', () => {
     ]);
   });
 
-  test('an answer run records the member a mention came from, and nobody for an author who is no member', async () => {
+  test('an answer run records the team member a mention came from, and nobody for a member off the team or a stranger', async () => {
     const project = await oneFeed();
-    const email = `acme-${crypto.randomUUID()}@example.com`;
-    const member = await signIn(email);
+    const member = await signIn('team@example.com');
+    const viewer = await signIn('viewer@example.com');
     const card = upstreamId.parse(`CARD-${crypto.randomUUID()}`);
     const asks = untrusted('@edgar why is this slow?');
-    const known = comment(`ask-${crypto.randomUUID()}`, {
-      on: card,
-      author: { id: 'author-known', email: email.toUpperCase() },
-      body: asks,
-    });
-    const stranger = comment(`ask-${crypto.randomUUID()}`, {
-      on: card,
-      author: { id: 'author-stranger', email: `stranger-${crypto.randomUUID()}@example.org` },
-      body: asks,
-    });
-    expect(await poll(project, [known, stranger])).toBe(2);
+    const from = (id: string, email: string) =>
+      comment(`ask-${crypto.randomUUID()}`, { on: card, author: { id, email }, body: asks });
+    const known = from('author-team', 'TEAM@example.com');
+    const watching = from('author-viewer', 'viewer@example.com');
+    const stranger = from('author-stranger', `stranger-${crypto.randomUUID()}@example.org`);
+    expect(await poll(project, [known, watching, stranger])).toBe(3);
     await leave(member);
-    const found = await requesters(project, 'answer:');
-    expect(
-      found.toSorted((left, right) => left.trigger_key.localeCompare(right.trigger_key)),
-    ).toEqual(
+    await leave(viewer);
+    const byKey = (left: { trigger_key: string }, right: { trigger_key: string }) =>
+      left.trigger_key.localeCompare(right.trigger_key);
+    expect((await requesters(project, 'answer:')).toSorted(byKey)).toEqual(
       [
         { trigger_key: `answer:${known.commentId}`, requested_by: member },
+        { trigger_key: `answer:${watching.commentId}`, requested_by: null },
         { trigger_key: `answer:${stranger.commentId}`, requested_by: null },
-      ].toSorted((left, right) => left.trigger_key.localeCompare(right.trigger_key)),
+      ].toSorted(byKey),
     );
+  });
+
+  test('a revise run from a GitHub author with no address records the member whose grant names their id', async () => {
+    const project = await oneFeed();
+    await readyRun(project);
+    const member = await signIn('octo@example.com');
+    const review = comment(`gh-${crypto.randomUUID()}`, {
+      author: { id: '4242', email: undefined },
+    });
+    expect(await poll(project, [review], workflows, [], 'github')).toBe(1);
+    await leave(member);
+    expect(await requesters(project, 'revise:')).toEqual([
+      { trigger_key: `revise:${review.commentId}`, requested_by: member },
+    ]);
   });
 });

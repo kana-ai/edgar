@@ -60,3 +60,16 @@ export function sameTurn(run: RunId, message: string): RawBuilder<boolean> {
       AND step_events.at <= greatest(outbox.created_at, own.created_at)
   )`;
 }
+
+/**
+ * Says, inside a query over a run's messages, whether each was queued in the run's current turn: no person sent the run back after it.
+ * shortcut: dated by the start of its transaction like `sameTurn`, so a message and a return that begin in the same moment count as one turn; number the messages by turn once that happens.
+ * @param run The run.
+ * @returns The condition.
+ */
+export function thisTurn(run: RunId): RawBuilder<boolean> {
+  return sql<boolean>`NOT EXISTS (
+    SELECT FROM step_events
+    WHERE step_events.run_id = ${run} AND ${sentBack} AND step_events.at > outbox.created_at
+  )`;
+}
