@@ -1086,7 +1086,7 @@ function earlierVerdict(state: z.infer<typeof Drafted>): string {
 }
 
 /**
- * Lists CI's checks on the head with their verdicts, each marked when it passed only on a rerun or fails the same way on the base commit, then each check the head before reported that never reported on this one.
+ * Lists CI's checks on the head with their verdicts, each marked when it passed only on a rerun or fails the same way on the base commit, then each check the head before reported that had not reported on this one when CI decided.
  * @param state The drafted state CI decided ready.
  * @returns One line per check.
  */
@@ -1099,13 +1099,14 @@ function ciChecks(state: z.infer<typeof Drafted>): string {
       `- ${check.name}: ${check.verdict}${flaky.has(check.name) ? ', after a rerun' : ''}${onBase.has(check.name) ? `, and ${failsOnBaseText}` : ''}`,
   );
   const missing = (ready?.unreported ?? []).map(
-    (name) => `- ${name}: never reported on this commit, though it ran on the commit before`,
+    (name) =>
+      `- ${name}: had not reported on this commit when CI decided, though it ran on the commit before`,
   );
   return [...lines, ...missing].join('\n') || '- none kept';
 }
 
-/** The most characters of what CI reported that the verifier's prompt carries. */
-const evidenceLimit = 40_000;
+/** The most characters of what CI reported that the verifier's prompt carries: all the state keeps, with each check's headings. */
+const evidenceLimit = 48_000;
 
 /**
  * What CI reported on the head, check by check: its verdict, its own report, its annotations and the end of its test job's log, cut within the limit; empty when the forge served none for this head.
@@ -1117,7 +1118,7 @@ function ciEvidence(state: z.infer<typeof Drafted>): string {
   if (reports?.head !== state.head) return '';
   const parts = reports.checks.map((check) =>
     [
-      `## ${check.name}: ${check.verdict}`,
+      `## ${check.name}: ${check.verdict}${check.edited === true ? `, ${editedText}` : ''}`,
       ...(check.report === '' ? [] : [check.report]),
       ...(check.annotations.length === 0 ? [] : ['Annotations:', ...check.annotations]),
       ...(check.log === null ? [] : ['End of its job log:', check.log]),
@@ -1154,9 +1155,12 @@ function ownChecks(state: z.infer<typeof Drafted>): string {
     : "Edgar's own checks passed on it";
 }
 
+/** How a check is marked whose defining files the change edits. */
+const editedText = 'and this change edits the files that define this check';
+
 /** How the verifier weighs CI's evidence in its second look. */
 const evidenceRule =
-  'A passing check whose report or log shows that the tests of the files this change touches ran, and were not skipped, counts as tested: remove those items from "untested". When the evidence is missing, or does not show that a test ran, you may keep "hold", but then "question" names exactly what a person checks, such as which test file to run or which line of which log to read. Never hold only because you could not read a log: say which evidence is missing.';
+  'A passing check whose report or log shows that the tests of the files this change touches ran, and were not skipped, counts as tested: remove those items from "untested". A check marked that this change edits the files that define it could print anything the change wrote: what it printed proves nothing, so count only that it passed, and never as proof that a test ran. When the evidence is missing, or does not show that a test ran, you may keep "hold", but then "question" names exactly what a person checks, such as which test file to run or which line of which log to read. Never hold only because you could not read a log: say which evidence is missing.';
 
 /**
  * The parts of the second look that show CI's evidence: the checks with their verdicts, and what each reported, or that the forge served only pass or fail; none in a repository with no CI.
@@ -1170,7 +1174,7 @@ function ciParts(state: z.infer<typeof Drafted>): string[] {
     fence(untrusted(ciChecks(state)), 'the CI checks'),
     ...(reported === ''
       ? ["CI's reports and logs could not be read for this commit: only pass or fail is known."]
-      : [`What CI reported on ${state.head}:`, fence(untrusted(reported), 'what CI reported')]),
+      : [`What CI reported on ${state.head}:`, whole(reported, 'what CI reported')]),
   ];
 }
 

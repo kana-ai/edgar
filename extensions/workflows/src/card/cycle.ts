@@ -44,6 +44,8 @@ import { comment, halted, moved } from './tracker';
 import { carried } from '../shared/reply';
 import {
   Drafted,
+  keptName,
+  keptNames,
   later,
   stop,
   type Halt,
@@ -249,7 +251,7 @@ async function rerun(
   const refused: string[] = [];
   const asked: string[] = [];
   const rerunning = () => [...state.ci.rerunning, ...asked].slice(-200);
-  const names = checks.head.map((check) => check.name);
+  const names = keptNames(checks.head.map((check) => check.name));
   const spent = (head: string) => {
     const expected = head === state.head ? state.ci.expected : names;
     return ok({ ...state, head, ci: { ...state.ci, reruns, rerunning: rerunning(), expected } });
@@ -318,12 +320,12 @@ const settleMinutes = 10;
  * @returns The names, none once every one reported.
  */
 function unreportedOf(state: DraftedState, head: readonly CheckRun[]): string[] {
-  const names = new Set(head.map((check) => check.name));
+  const names = new Set(head.map((check) => keptName(check.name)));
   return state.ci.expected.filter((name) => !names.has(name));
 }
 
 /**
- * Whether the head still waits for a check the head before reported, since a check another app starts can register a while after the push: at most `settleMinutes`, and never past `ci_wait_minutes`.
+ * Whether the head still waits for a check the head before reported, since a check another app starts can register a while after the push: at most `settleMinutes`, and never past `ci_wait_minutes`. A check that ran on the head before only for some paths or events may never come, so the wait stays bounded.
  * @param ports The ports, for the time and the limit.
  * @param state The drafted state.
  * @param missing The checks not reported yet.
@@ -335,7 +337,7 @@ function settling(ports: CardPorts, state: DraftedState, missing: readonly strin
 }
 
 /**
- * One CI cycle on the head commit: waits for its checks within `ci_wait_minutes`, or three minutes for a first check before it takes the repository as having no CI, and for the checks the head before reported to start on this one, at most `settleMinutes`; re-runs base and flaky checks up to `max_repairs` times each, and records the ready or stop decision, or a real failure for the fixer, with the names this head reported; a cycle after the decision passes the state on.
+ * One CI cycle on the head commit: waits for its checks within `ci_wait_minutes`, or three minutes for a first check before it takes the repository as having no CI, and, before it decides ready, for the checks the head before reported to start on this one, at most `settleMinutes`, while a real failure goes to the fixer at once; re-runs base and flaky checks up to `max_repairs` times each, and records the ready or stop decision, or a real failure for the fixer, with the names this head reported; a cycle after the decision passes the state on.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The drafted state.
@@ -358,19 +360,19 @@ export async function cycled(
   const head = await finished(forge.value, state, state.head, signal);
   if (!head.ok) return head;
   if (head.value === 'pending') return pending(ports, state);
-  const missing = unreportedOf(state, head.value);
-  if (settling(ports, state, missing)) return pending(ports, state);
   const ci = await based(forge.value, state, head.value, signal);
   if (!ci.ok) return ci;
   if (ci.value === 'pending') return pending(ports, state);
-  const reported = { ...ci.value, reported: head.value.map((check) => check.name) };
+  const reported = { ...ci.value, reported: keptNames(head.value.map((check) => check.name)) };
   const action = decideCi(inputOf(ports, state, head.value, ci.value)).action;
+  const missing = unreportedOf(state, head.value);
+  if (action.kind === 'ready' && settling(ports, state, missing)) return pending(ports, state);
   const decided = { forge: forge.value, head: head.value, missing };
   return acted(ports, { ...state, ci: reported }, action, decided, { key, signal });
 }
 
 /**
- * Carries out the CI decision on a head: waits, re-runs, records ready with the checks it read and those that never reported, or records the stop or the real failure for the fixer.
+ * Carries out the CI decision on a head: waits, re-runs, records ready with the checks it read and those that had not reported when CI decided, or records the stop or the real failure for the fixer.
  * @param ports The ports.
  * @param state The drafted state, with the CI progress so far.
  * @param action The decision.
@@ -949,7 +951,7 @@ export async function reslotted(
 }
 
 /**
- * The head a handed-over push is checked out at: the head it recorded, or a later push the branch holds on top of it. A branch read that does not hold the recorded head, as a read the forge served before the push reached it, never takes the run back to an older head, and neither does a forge that cannot compare commits.
+ * The head a handed-over push is checked out at: the head it recorded, or the head the branch has now when that holds the recorded one, as a later push does. A branch head the recorded one holds, as a read the forge served before the push reached it, never takes the run back to an older head, and neither does a forge that cannot compare commits. A branch head that neither holds nor is held by the recorded one means the branch was rewritten, as by a force push: the run goes on at the branch's head, which `reslotted` holds as unjudged, and never at a commit the branch no longer has.
  * @param forge The forge.
  * @param state The state after the hand-over, at the recorded head.
  * @param signal Stops the reads.
@@ -968,7 +970,10 @@ async function pushedHead(
   if (read.value === state.head || forge.contains === undefined) return ok(state.head);
   const later = await forge.contains(repository, state.head, read.value, signal);
   if (!later.ok) return later;
-  return ok(later.value ? read.value : state.head);
+  if (later.value) return ok(read.value);
+  const stale = await forge.contains(repository, read.value, state.head, signal);
+  if (!stale.ok) return stale;
+  return ok(stale.value ? state.head : read.value);
 }
 
 /**

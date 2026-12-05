@@ -349,16 +349,27 @@ describe('the place port', () => {
       readied.push(calls.some((args) => args.includes('rev-parse')));
       return true;
     };
-    const port = placeOf(contextWith({ git, prepare }));
+    const made = slotsWith(ok(slot.path));
+    const mirrors: string[] = [];
+    const slots = {
+      ...made.slots,
+      fetchMirror: async () => {
+        mirrors.push(made.log.join());
+        return ok('');
+      },
+    };
+    const port = placeOf(contextWith({ git, prepare, slots }));
     expect(await port(step, 'octo/web', moved, signal)).toEqual({ ok: true, value: slot.path });
     expect(calls.map((args) => args.slice(2))).toEqual([
       ['fetch', '--quiet', 'origin'],
       ['reset', '--quiet', '--hard', moved],
-      ['clean', '--quiet', '--force', '-d'],
+      ['clean', '--quiet', '-d', '--force'],
       ['update-ref', 'refs/edgar/saved', moved],
       ['rev-parse', 'HEAD'],
     ]);
     expect(readied).toEqual([true]);
+    expect(made.log).toEqual([`create ${run} octo/web `]);
+    expect(mirrors).toEqual([`create ${run} octo/web `]);
   });
 
   test('refuses a checkout whose HEAD is another commit after the reset, for the step to retry, and readies nothing', async () => {

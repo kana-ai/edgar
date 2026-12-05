@@ -100,7 +100,7 @@ export interface RevisePorts extends ThreadPorts {
 /** A team member's comment on a run's pull request or card; it always names the run it revises. */
 const ReviseInput = ThreadInput.extend({ runId: z.string().min(1) });
 
-/** What card.revise reads from the revised run, with what Edgar last left its pull request as, absent before it first decided; other keys are ignored, so a run from an older release still revises. */
+/** What card.revise reads from the revised run; other keys are ignored, so a run from an older release still revises. */
 const Parent = z.object({
   input: RunInput,
   plan: Plan,
@@ -111,10 +111,9 @@ const Parent = z.object({
     private: z.boolean().optional(),
   }),
   instructions: z.array(z.string()).optional(),
-  marked: z.enum(['draft', 'ready']).optional(),
 });
 
-/** After the comment was taken: the revised run's card, plan, branch and pull request, the instructions people gave that run, which a state from before they were kept lacks, what Edgar last left the pull request as, absent when it never decided or for a state from before it was kept, and the project now. */
+/** After the comment was taken: the revised run's card, plan, branch and pull request, the instructions people gave that run, which a state from before they were kept lacks, whether the pull request is a draft as the forge has it once the checkout is made, absent before then or for a state from before it was kept, and the project now. */
 const Taken = z.strictObject({
   input: ReviseInput,
   card: RunInput,
@@ -123,7 +122,7 @@ const Taken = z.strictObject({
   branch: z.string().min(1),
   pull: Parent.shape.pull,
   instructions: z.array(z.string()).exactOptional(),
-  marked: Parent.shape.marked.exactOptional(),
+  draft: z.boolean().exactOptional(),
   reask,
 });
 
@@ -254,10 +253,9 @@ async function taken(
     return err(stop(problem(errors, 'error_flow_state_invalid', { step: 'parent' })));
   const project = await ports.project(context);
   if (!project.ok) return project;
-  const { plan, branch, pull, instructions = [], marked } = parent.data;
+  const { plan, branch, pull, instructions = [] } = parent.data;
   const card = parent.data.input;
-  const taken = { input, card, project: project.value, plan, branch, pull, instructions };
-  return ok(marked === undefined ? taken : { ...taken, marked });
+  return ok({ input, card, project: project.value, plan, branch, pull, instructions });
 }
 
 /**
@@ -288,7 +286,7 @@ async function failingOf(
 }
 
 /**
- * Makes the run's checkout at the pull request's head as pushed now, and finds the failing check the comment is about.
+ * Makes the run's checkout at the pull request's head as pushed now, reads whether the pull request is a draft now, so the reply says truly how it stands, and finds the failing check the comment is about.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The taken state.
@@ -310,12 +308,15 @@ async function checkedOut(
   if (!head.ok) return head;
   if (head.value === undefined)
     return err(stop(problem(errors, 'error_base_missing', { repository, branch: state.branch })));
+  const pull = await forge.value.pull(repository, state.pull.number, signal);
+  if (!pull.ok) return pull;
   const path = await ports.slot(context, repository, head.value, signal);
   if (!path.ok) return path;
   const failing = await failingOf(ports, forge.value, state, head.value, signal);
   if (!failing.ok) return failing;
   const slot = { path: path.value, base: head.value };
-  return ok({ ...state, slot, failing: failing.value, talk: [], pending: null });
+  const draft = pull.value.draft;
+  return ok({ ...state, slot, draft, failing: failing.value, talk: [], pending: null });
 }
 
 /**
@@ -916,7 +917,7 @@ function heldFor(vetting: z.infer<typeof Vetting> | undefined): HeldFor {
 function outcomeOf(state: z.infer<typeof Revised>): RevisedOutcome {
   if (state.head !== null) {
     const link = pullLink(state.project.repository, state.pull);
-    return { kind: 'pushed', link, held: heldFor(state.vetting), draft: state.marked !== 'ready' };
+    return { kind: 'pushed', link, held: heldFor(state.vetting), draft: state.draft !== false };
   }
   if (state.asked !== undefined) return { kind: 'asked', question: state.asked };
   const checks = state.verify?.checks ?? [];

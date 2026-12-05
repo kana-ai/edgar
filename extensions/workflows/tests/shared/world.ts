@@ -137,8 +137,8 @@ export interface World {
   commit: Result<{ readonly sha: string }, ProviderError>;
   heads: Map<string, string>;
   onMain: Set<string>;
-  /** Commits a later push made on top of the run's head, which the forge says hold it. */
-  readonly later: Set<string>;
+  /** Which commit holds which other, each as `commit>ancestor`, as a later push holds the head it was made on. */
+  readonly holds: Set<string>;
   /** The checks of one commit by its id, read in place of the batches for that commit. */
   readonly shaChecks: Map<string, CheckRun[]>;
   /** What the forge answers when asked what CI reported on a commit. */
@@ -322,7 +322,7 @@ export function world(): World {
     commit: ok({ sha: made }),
     heads: new Map([['main', base]]),
     onMain: new Set(),
-    later: new Set(),
+    holds: new Set(),
     shaChecks: new Map(),
     ciEvidence: ok([]),
     open: undefined,
@@ -532,7 +532,7 @@ function forge(state: World): Forge {
       logged(
         state,
         `forge:contains:${ancestor.slice(0, 7)}`,
-        state.onMain.has(ancestor) || state.later.has(commit),
+        state.onMain.has(ancestor) || state.holds.has(`${commit}>${ancestor}`),
       ),
     label: async (_repository, number, labels) => {
       state.log.push('forge:label');

@@ -26,6 +26,7 @@ import {
   Branched,
   Committed,
   Drafted,
+  keptNames,
   noCatchUp,
   stop,
   type Halt,
@@ -465,11 +466,11 @@ export function fresh(
 /**
  * The check names a head reported when CI decided on it, or, for a state from before they were kept, those its ready decision read.
  * @param ci The head's CI progress.
- * @returns The names, once each.
+ * @returns The names, once each, as many as the progress keeps.
  */
 function reportedOf(ci: z.infer<typeof Drafted>['ci']): string[] {
   const read = (ci.ready?.checks ?? []).map((check) => check.name);
-  return [...new Set([...ci.reported, ...read])];
+  return keptNames([...ci.reported, ...read]);
 }
 
 /** Why a catch-up whose merge leaves nothing of the change is not pushed. */

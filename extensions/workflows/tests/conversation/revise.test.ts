@@ -163,7 +163,7 @@ describe('cardRevise', () => {
       parentId: 'c-0',
       item: comment.item,
       text: [
-        'I pushed the change to [octo/example#7](https://example.com/octo/example/pull/7). The pull request stays a draft until CI passes on that commit and I decide again on it.',
+        'I pushed the change to [octo/example#7](https://example.com/octo/example/pull/7). The pull request stays a draft until the checks on that commit pass and I decide again on it.',
         '',
         'Done:',
         '- Moved the delay into a named constant.',
@@ -550,7 +550,7 @@ describe("a revision passes the first change's gates, then hands its push to the
     );
     const reply = state.replied.get('reply:c-1')?.text ?? '';
     expect(reply.split('\n')[0]).toBe(
-      `I pushed the change to [octo/example#7](${pull.url}). My verifier held it for a person to check before the merge, since nothing proved this: The new constant. The pull request stays a draft until CI passes on that commit and I decide again on it.`,
+      `I pushed the change to [octo/example#7](${pull.url}). My verifier held it for a person to check before the merge, since nothing proved this: The new constant. The pull request stays a draft until the checks on that commit pass and I decide again on it.`,
     );
     expect(summaryOf(state)).toBe(
       'Applied the changes asked for in review. My verifier held it for a person to check before the merge, since nothing proved this: The new constant.',
@@ -666,7 +666,7 @@ describe("a revision passes the first change's gates, then hands its push to the
       },
     });
     expect(replyOf(state).split('\n')[0]).toBe(
-      `I pushed the change to [octo/example#7](${pull.url}). It is held for a person to check before the merge, since my review still upholds: Double submit on Enter (src/button.ts). The pull request stays a draft until CI passes on that commit and I decide again on it.`,
+      `I pushed the change to [octo/example#7](${pull.url}). It is held for a person to check before the merge, since my review still upholds: Double submit on Enter (src/button.ts). The pull request stays a draft until the checks on that commit pass and I decide again on it.`,
     );
     expect(replyOf(state)).not.toContain('nothing proved');
     expect(summaryOf(state)).toContain('since my review still upholds: Double submit on Enter');
@@ -959,21 +959,27 @@ describe("a revision passes the first change's gates, then hands its push to the
 });
 
 describe('the words a revision says about its pull request', () => {
-  test('a pushed revision says the pull request stays a draft until CI passes on that commit and a fresh decision', async () => {
+  test('a pushed revision on a draft says the pull request stays a draft until the checks on that commit pass and a fresh decision', async () => {
     const state = await revisable();
     await drive(flow(state), state, comment);
     expect(replyOf(state).split('\n')[0]).toEndWith(
-      'The pull request stays a draft until CI passes on that commit and I decide again on it.',
+      'The pull request stays a draft until the checks on that commit pass and I decide again on it.',
     );
   });
 
-  test('on a pull request Edgar left ready, the reply says it is decided again once CI passes, and may become a draft', async () => {
+  test('on a pull request that is ready now, as the forge has it, the reply says it is decided again once the checks pass, and may become a draft', async () => {
     const state = await revisable();
-    const opened = z.record(z.string(), z.unknown()).parse(state.parent);
-    state.parent = { ...opened, marked: 'ready' };
+    state.open = {
+      number: 7,
+      url: pull.url,
+      head: `edgar/${run}`,
+      headSha: made,
+      draft: false,
+      state: 'open',
+    };
     await drive(flow(state), state, comment);
     expect(replyOf(state).split('\n')[0]).toEndWith(
-      "I decide again once CI passes on that commit, and turn the pull request back into a draft if it needs a person's check.",
+      "I decide again once the checks on that commit pass, and turn the pull request back into a draft if it needs a person's check.",
     );
     expect(replyOf(state)).not.toContain('stays a draft');
   });

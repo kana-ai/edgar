@@ -705,16 +705,16 @@ function heldSentences(held: HeldFor): string[] {
   return [...upheld, `${verifier}, since nothing proved this: ${list(held.untested)}.`];
 }
 
-/** What a pushed revision's reply says of a pull request that was a draft: when it can become ready. */
+/** What a pushed revision's reply says of a pull request that is a draft: when it can become ready; the checks are CI's, or Edgar's own in a repository with none. */
 const stillDraft =
-  'The pull request stays a draft until CI passes on that commit and I decide again on it.';
+  'The pull request stays a draft until the checks on that commit pass and I decide again on it.';
 
-/** What a pushed revision's reply says of a pull request that was ready: when it is decided again. */
+/** What a pushed revision's reply says of a pull request that is ready: when it is decided again. */
 const decidedAgain =
-  "I decide again once CI passes on that commit, and turn the pull request back into a draft if it needs a person's check.";
+  "I decide again once the checks on that commit pass, and turn the pull request back into a draft if it needs a person's check.";
 
 /**
- * The first line of a revise run's reply: what happened to the edits, and, once pushed, that the pull request is decided again only once CI passes on the pushed commit.
+ * The first line of a revise run's reply: what happened to the edits, and, once pushed, that the pull request is decided again only once the checks pass on the pushed commit.
  * @param outcome What happened to the edits.
  * @returns The line.
  */

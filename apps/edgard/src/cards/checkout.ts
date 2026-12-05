@@ -14,6 +14,7 @@ import {
   type RunId,
 } from '@edgar/core';
 import {
+  atCommit,
   readWithin,
   savedRef,
   scanDiff,
@@ -284,32 +285,49 @@ function gitFailure(found: Problem): Problem & CallFailure {
  * @returns The port.
  */
 export function slotOf(context: CheckoutContext): CardPorts['slot'] {
-  return async (step, repository, base, signal) => {
-    const found = await context.repositoryOf(step.runId);
-    if (!found.ok) return err(failure(found.error));
-    const {
-      repository: { name },
-      project,
-    } = found.value;
-    if (name !== repository)
-      return err(
-        failure(
-          problem(errors, 'error_checkout_repository_changed', {
-            expected: repository,
-            found: name,
-          }),
-        ),
-      );
-    const { checkout } = found.value;
-    if (checkout !== undefined && !(await context.slots.check(checkout)).ok)
-      return err(
-        failure(problem(errors, 'error_retry_checkout_gone', { run: step.runId, checkout })),
-      );
-    const made = await context.slots.create(checkout ?? step.runId, found.value.repository, base);
-    if (!made.ok) return err(gitFailure(made.error));
-    await context.prepare?.(made.value.path, project, signal, step.runId);
-    return ok(made.value.path);
-  };
+  return (step, repository, base, signal) => slotted(context, step, repository, base, signal);
+}
+
+/**
+ * Makes the run's checkout as `slotOf` does, at a full commit id, or, with none, as it is or as first cloned.
+ * @param context The slot service and the run's repository.
+ * @param step The step's context.
+ * @param repository The repository the run works on.
+ * @param base The full commit id, or none to leave the checkout where it is.
+ * @param signal Stops the setup.
+ * @returns The checkout's path, or the failure.
+ */
+async function slotted(
+  context: CheckoutContext,
+  step: Parameters<CardPorts['slot']>[0],
+  repository: string,
+  base: string | undefined,
+  signal: AbortSignal,
+): Promise<Result<string, CallFailure>> {
+  const found = await context.repositoryOf(step.runId);
+  if (!found.ok) return err(failure(found.error));
+  const {
+    repository: { name },
+    project,
+  } = found.value;
+  if (name !== repository)
+    return err(
+      failure(
+        problem(errors, 'error_checkout_repository_changed', {
+          expected: repository,
+          found: name,
+        }),
+      ),
+    );
+  const { checkout } = found.value;
+  if (checkout !== undefined && !(await context.slots.check(checkout)).ok)
+    return err(
+      failure(problem(errors, 'error_retry_checkout_gone', { run: step.runId, checkout })),
+    );
+  const made = await context.slots.create(checkout ?? step.runId, found.value.repository, base);
+  if (!made.ok) return err(gitFailure(made.error));
+  await context.prepare?.(made.value.path, project, signal, step.runId);
+  return ok(made.value.path);
 }
 
 /**
@@ -396,7 +414,7 @@ export function mergeOf(context: CheckoutContext): CardPorts['merge'] {
 }
 
 /**
- * Puts a checkout exactly at a commit over anything it held, as a retry's takeover does: it fetches its mirror, resets HEAD and every tracked file there, removes untracked files, moves the saved ref there, and then reads HEAD back.
+ * Puts a checkout exactly at a commit over anything it held, as a retry's takeover does: it fetches from its mirror, resets HEAD and every tracked file there, removes untracked files and moves the saved ref there, and then reads HEAD back.
  * @param git The git port.
  * @param path The checkout.
  * @param head The full commit id.
@@ -404,13 +422,7 @@ export function mergeOf(context: CheckoutContext): CardPorts['merge'] {
  */
 async function placedAt(git: GitPort, path: string, head: string): Promise<Result<void, Problem>> {
   const at = ['-C', path];
-  const steps = [
-    ['fetch', '--quiet', 'origin'],
-    ['reset', '--quiet', '--hard', head],
-    ['clean', '--quiet', '--force', '-d'],
-    ['update-ref', savedRef, head],
-  ];
-  for (const args of steps) {
+  for (const args of [['fetch', '--quiet', 'origin'], ...atCommit(head)]) {
     const ran = await git.run([...at, ...args]);
     if (!ran.ok) return ran;
   }
@@ -422,19 +434,20 @@ async function placedAt(git: GitPort, path: string, head: string): Promise<Resul
 }
 
 /**
- * Builds the port that puts the run's checkout exactly at a commit, from the run's mirror fetched fresh, over anything it held, and readies it only then, so a step that judges a pull request's head never reads an older tree; HEAD is read back and must be that commit. A commit the mirror does not hold yet is a git failure the step retries.
+ * Builds the port that puts the run's checkout exactly at a commit, from the run's mirror fetched fresh once, over anything it held, and readies it only then, so a step that judges a pull request's head never reads an older tree; HEAD is read back and must be that commit. A commit the mirror does not hold yet is a git failure the step retries.
+ * shortcut: a checkout first cloned here fetches the mirror twice, once to clone and once to place; place runs after a run made its checkout, so that is rare.
  * @param context The slot service, git and the run's repository.
  * @returns The port.
  */
 export function placeOf(context: CheckoutContext): CardPorts['place'] {
   const { prepare, ...unready } = context;
   return async (step, repository, head, signal) => {
+    const path = await slotted(unready, step, repository, undefined, signal);
+    if (!path.ok) return path;
     const found = await context.repositoryOf(step.runId);
     if (!found.ok) return err(failure(found.error));
     const fetched = await context.slots.fetchMirror(found.value.repository);
     if (!fetched.ok) return err(gitFailure(fetched.error));
-    const path = await slotOf(unready)(step, repository, head, signal);
-    if (!path.ok) return path;
     const placed = await placedAt(context.git, path.value, head);
     if (!placed.ok) return err(failure(placed.error, 'temporary'));
     await prepare?.(path.value, found.value.project, signal, step.runId);

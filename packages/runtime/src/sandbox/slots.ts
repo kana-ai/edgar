@@ -212,7 +212,7 @@ export async function takeOver(
  * @param at The full commit id.
  * @returns The calls.
  */
-function atCommit(at: string): readonly (readonly string[])[] {
+export function atCommit(at: string): readonly (readonly string[])[] {
   return [
     ['reset', '--quiet', '--hard', at],
     ['clean', '--quiet', '-d', '--force'],
