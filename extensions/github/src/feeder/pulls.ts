@@ -233,7 +233,7 @@ async function sweepComments(
     mentioning(comment) ? [{ number, comment: comment.id }] : [],
   );
   const comments = onPulls.flatMap(({ comment }) =>
-    mentioning(comment) ? [] : (toComment(repository, comment) ?? []),
+    mentioning(comment) ? [] : (toComment(repository, comment, viewer) ?? []),
   );
   const { asked, fresh } = keptMentions(saved?.asked ?? [], found);
   const mentions = { repository, since: read.value.since ?? since, asked };

@@ -386,6 +386,24 @@ describe('reviewFeeder', () => {
     ]);
   });
 
+  test("tells who a comment on a pull request addresses only once the token's account was read", async () => {
+    const said = await comments(['@jf where is this from?', 'Thanks.', 'Thanks.']);
+    const unread = await review([answer(200, []), answer(200, said), answer(200, [])]);
+    const read = await review(
+      [answer(200, []), answer(200, edgar), answer(200, said), answer(200, [])],
+      { review_mentions: true },
+    );
+    /**
+     * Reads the first comment a polled page hands on.
+     * @param page The page.
+     * @returns The comment, or undefined on a failure.
+     */
+    const first = (page: typeof read.page) => (page.ok ? page.value.comments?.[0] : undefined);
+    expect(first(unread.page)).toMatchObject({ body: '@jf where is this from?' });
+    expect(first(unread.page)?.addressesOthers).toBe(undefined);
+    expect(first(read.page)?.addressesOthers).toBe(true);
+  });
+
   test('closes the item of a merged or closed pull request', async () => {
     const pulls = [
       await openPull({ ...labelled, state: 'closed', merged_at: '2026-01-02T03:00:00Z' }),
