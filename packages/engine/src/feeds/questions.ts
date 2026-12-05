@@ -7,7 +7,7 @@ import { sendSignal } from '../store/signals';
 import { filedCard, startedBy } from './family';
 import type { CommentFeed, CommentOptions } from './intake';
 import { threadInput } from './runs';
-import { longestInstruction } from './text';
+import { clipUnits, longestInstruction } from './text';
 
 /** The answers a question offers, as its row keeps them. */
 const QuestionOptions = z.array(z.object({ optionId: z.string(), label: z.string() }));
@@ -59,11 +59,13 @@ export function replyAnswer(
   const picked = options.find((option) =>
     [option.label, option.optionId].some((name) => folded(name) === words),
   );
-  const rest = lines
-    .slice(picked === undefined ? first : first + 1)
-    .join('\n')
-    .trim()
-    .slice(0, longestInstruction);
+  const rest = clipUnits(
+    lines
+      .slice(picked === undefined ? first : first + 1)
+      .join('\n')
+      .trim(),
+    longestInstruction,
+  );
   if (picked === undefined) return { text: rest };
   return rest === '' ? { answer: picked.optionId } : { answer: picked.optionId, text: rest };
 }

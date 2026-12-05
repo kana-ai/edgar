@@ -870,6 +870,7 @@ describe('a comment on a card Edgar filed for a run', () => {
     readonly workflow?: string;
     readonly author?: string;
     readonly input?: JsonValue;
+    readonly feed?: string;
   }
 
   /**
@@ -884,7 +885,7 @@ describe('a comment on a card Edgar filed for a run', () => {
     await placeRun(database(), run, filed.status ?? 'failed');
     const ticket = filed.ticket ?? `ALERT-${card}`;
     const author = { id: 'author-team', email: filed.author ?? 'team@example.com' };
-    const settings = { mode: 'feeder_team', feed: 'cards', tracker: 'cards', card };
+    const settings = { mode: 'feeder_team', feed: filed.feed ?? 'cards', tracker: 'cards', card };
     await database()
       .updateTable('runs')
       .set({
@@ -1088,6 +1089,66 @@ describe('a comment on a card Edgar filed for a run', () => {
     );
     const comments = ['filed-g', 'filed-w', 'filed-p'].map((card, n) => filedOn(card, `g${n}`));
     expect(await poll(project, comments)).toBe(0);
+    expect(await reopened(project)).toEqual([]);
+  });
+
+  test('carries a long reply cut whole at the limit, never in the middle of a character', async () => {
+    const project = await oneFeed();
+    await filedRun(project, 'filed-l');
+    const body = untrusted(`${'x'.repeat(3999)}\u{1F600}tail`);
+    expect(await poll(project, [filedOn('filed-l', 'l1', { body })])).toBe(1);
+    expect(await reopened(project)).toMatchObject([{ input: { instruction: 'x'.repeat(3999) } }]);
+  });
+
+  test('drops the instruction of the run it retries when the reply holds no text', async () => {
+    const project = await oneFeed();
+    const input = {
+      trust: 'team',
+      item: { upstreamId: 'ALERT-filed-e' },
+      instruction: 'Old words.',
+    };
+    await filedRun(project, 'filed-e', { input });
+    expect(await poll(project, [filedOn('filed-e', 'e1', { body: untrusted('   ') })])).toBe(1);
+    const [run] = await reopened(project);
+    expect(keysOf(run?.input)).toEqual(['item', 'trust']);
+  });
+
+  test('starts no run once a later run of the same item succeeded, though the card it filed differs', async () => {
+    const project = await oneFeed();
+    await filedRun(project, 'filed-m1');
+    const recurrence = 'cards:ALERT-filed-m1:recurrence:1';
+    const later = { status: 'succeeded', key: recurrence, ticket: 'ALERT-filed-m1' } as const;
+    await filedRun(project, 'filed-m2', later);
+    expect(await poll(project, [filedOn('filed-m1', 'm1')])).toBe(0);
+    expect(await reopened(project)).toEqual([]);
+  });
+
+  test('still starts the card once more when the run of its item that succeeded came before it', async () => {
+    const project = await oneFeed();
+    const first = {
+      status: 'succeeded',
+      key: 'cards:ALERT-filed-k',
+      ticket: 'ALERT-filed-k',
+    } as const;
+    await filedRun(project, 'filed-k0', first);
+    const recurrence = { key: 'cards:ALERT-filed-k:recurrence:1', ticket: 'ALERT-filed-k' };
+    const ended = await filedRun(project, 'filed-k1', recurrence);
+    expect(await poll(project, [filedOn('filed-k1', 'k1')])).toBe(1);
+    expect(await reopened(project)).toMatchObject([{ retry_of: ended }]);
+  });
+
+  test('starts no run when the feed that started the run is archived, even if its name is reused', async () => {
+    const project = await oneFeed();
+    const feeders = [
+      { mount: 'cards', name: 'cards', poll_seconds: 60, workflow: 'test.flow', tracker: 'none' },
+      { mount: 'legacy', name: 'old', poll_seconds: 60, workflow: 'test.flow', tracker: 'cards' },
+    ];
+    for (const listed of [feeders, feeders.slice(0, 1)])
+      await transaction(database(), async (open) =>
+        ok(await syncFeeds(open, [{ projectId: project, feeders: listed }])),
+      );
+    await filedRun(project, 'filed-z', { feed: 'old' });
+    expect(await poll(project, [filedOn('filed-z', 'z1')])).toBe(0);
     expect(await reopened(project)).toEqual([]);
   });
 

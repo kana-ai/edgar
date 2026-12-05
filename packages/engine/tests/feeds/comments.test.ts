@@ -50,4 +50,9 @@ describe('replyAnswer', () => {
   test('keeps at most 4000 characters of an instruction', () => {
     expect(replyAnswer(`stop\n${'x'.repeat(5000)}`, options)?.text).toHaveLength(4000);
   });
+
+  test('never cuts a character in two at the limit', () => {
+    const text = replyAnswer(`stop\n${'x'.repeat(3999)}\u{1F600}tail`, options)?.text ?? '';
+    expect(text).toBe('x'.repeat(3999));
+  });
 });

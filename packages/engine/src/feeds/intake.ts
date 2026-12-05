@@ -25,5 +25,5 @@ export interface CommentOptions {
   readonly budget: MicroUsd;
   readonly deadlineSeconds: number;
   readonly routes?: ReadonlyMap<string, Routing> | undefined;
-  readonly kinds?: ReadonlyMap<string, string> | undefined;
+  readonly kinds: ReadonlyMap<string, string>;
 }
