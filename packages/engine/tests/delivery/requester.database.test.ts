@@ -3,7 +3,8 @@ import { memberId, ok, type MemberId, type RunId } from '@edgar/core';
 import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
-import { tellRequester, tellRequesterEnded } from '../../src/delivery/requester';
+import type { QueuedNotice } from '../../src/delivery/notify';
+import { enqueueRunNotice, tellRequester, tellRequesterEnded } from '../../src/delivery/requester';
 import { cancelRun } from '../../src/store/cancel';
 import { release, seedProject, seedRun, sendBack } from '../seed';
 
@@ -266,5 +267,113 @@ describe('notices for the person who started a run', () => {
       .orderBy('id')
       .execute();
     expect(told.map((row) => row.outcome)).toEqual(['stopped', 'stopped', 'finished']);
+  });
+});
+
+/** A review done on one pull request, as card.revise and pr.review queue it. */
+const reviewDone: QueuedNotice = {
+  kind: 'review_done',
+  card: undefined,
+  summary: 'Applied the changes asked for in review.',
+  behalf: undefined,
+  pulls: [
+    {
+      repository: 'acme/web',
+      number: 7,
+      url: 'https://forge.example.com/acme/web/pull/7',
+      title: 'Fix the login page',
+    },
+  ],
+  risk: undefined,
+};
+
+/** How the person who asked for a run hears notices in a test. */
+interface Asker {
+  readonly linked: boolean;
+  readonly chat?: boolean;
+  readonly email?: boolean;
+  readonly left?: boolean;
+}
+
+/**
+ * Inserts a person under a fresh name, with their chat account, choices for finished runs, and whether they left.
+ * @param asker How they hear notices.
+ * @returns Their member id.
+ */
+async function askerOf(asker: Asker): Promise<MemberId> {
+  const person = await personNamed(`acme-${crypto.randomUUID()}`);
+  await fresh.database
+    .updateTable('members')
+    .set({
+      chat_user: asker.linked ? `U${crypto.randomUUID().slice(0, 8)}` : null,
+      chat_handle: asker.linked ? 'acme' : null,
+      ...(asker.left === true ? { archived_at: sql`created_at + interval '1 second'` } : {}),
+    })
+    .where('id', '=', person)
+    .execute();
+  const choices = (['chat', 'email'] as const).flatMap((channel) => {
+    const enabled = asker[channel];
+    return enabled === undefined
+      ? []
+      : [{ member_id: person, event: 'finished', channel, enabled }];
+  });
+  if (choices.length > 0)
+    await fresh.database.insertInto('member_notifications').values(choices).execute();
+  return person;
+}
+
+/**
+ * Queues a run's notice as a workflow's notify port does, and reads every row it queued.
+ * @param run The run.
+ * @param notice The notice.
+ * @returns Each row's subscriber and dedupe key.
+ */
+async function routed(run: RunId, notice: QueuedNotice) {
+  const dedupeKey = `${run}:${notice.kind}:${crypto.randomUUID()}`;
+  await transaction(fresh.database, async (open) => {
+    await enqueueRunNotice(open, { runId: run, dedupeKey, notice });
+    return ok(undefined);
+  });
+  const rows = await fresh.database
+    .selectFrom('outbox')
+    .select(['subscriber', 'dedupe_key'])
+    .where('run_id', '=', run)
+    .execute();
+  expect(rows.every((row) => row.dedupe_key === dedupeKey)).toBe(true);
+  return rows.map((row) => row.subscriber);
+}
+
+describe("a reply to one person's own request", () => {
+  test.each([
+    ['in chat when they linked an account', { linked: true }, 'chat'],
+    ['by email when they linked no chat account', { linked: false }, 'email'],
+    ['by email when they turned chat off', { linked: true, chat: false, email: true }, 'email'],
+    ['nowhere when they turned both off', { linked: true, chat: false, email: false }, undefined],
+  ] as const)(
+    'is queued for the person who asked %s, and never for the channel',
+    async (_case, asker, channel) => {
+      const person = await askerOf(asker);
+      const run = await runOf(person);
+      expect(await routed(run, reviewDone)).toEqual(
+        channel === undefined ? ['notifier'] : [`person:${person}:${channel}`],
+      );
+    },
+  );
+
+  test('is kept as a notifier row, which delivery skips, when nobody asked for the run or they left', async () => {
+    const left = await askerOf({ linked: true, left: true });
+    expect(await routed(await runOf(null), reviewDone)).toEqual(['notifier']);
+    expect(await routed(await runOf(left), reviewDone)).toEqual(['notifier']);
+  });
+
+  test('leaves an announcement where the notifier posts, whoever asked for the run', async () => {
+    const person = await askerOf({ linked: true });
+    const ready: QueuedNotice = {
+      ...reviewDone,
+      kind: 'pulls_ready',
+      change: undefined,
+      source: undefined,
+    };
+    expect(await routed(await runOf(person), ready)).toEqual(['notifier']);
   });
 });

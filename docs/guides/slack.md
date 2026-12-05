@@ -4,7 +4,7 @@ The `slack` extension lets EDGAR talk with people in Slack, and fills two slots:
 
 ## What it does
 
-- **Notifier.** It posts pull requests ready for review, reviews done, questions, approvals, cards only a person can resolve, and how a run ended. It also sends a person their own notices as direct messages.
+- **Notifier.** It posts pull requests ready for review, questions, approvals, cards only a person can resolve, and how a run ended. It also sends a person their own notices as direct messages, such as a review done of a change they asked for.
 - **Channel.** It hears answers (a button, a reply in the thread, or a direct message) and asks (a mention or a direct message). EDGAR answers an ask in the thread, or files it as work.
 
 It listens with Socket Mode, so EDGAR needs no public URL. The channel runs only when `SLACK_APP_TOKEN` is set.
@@ -59,6 +59,8 @@ Mention EDGAR in a channel it is in, or send it a direct message, with a questio
 
 A person who links their Slack account in Settings › Notifications, or with `edgar account notifications chat link`, gets their own notices as direct messages from the EDGAR app. That includes notices about EDGAR's own health, such as a daily summary, which are never posted in a channel. EDGAR finds their account with `users.lookupByEmail` on the address they signed in with. It sends them one direct message to confirm the link, and keeps only the account's user id and handle, once Slack took that message.
 
+A review done goes only to the person who asked for the run, as a direct message when they linked their Slack account and hear finished runs in chat, and by email otherwise. It is never posted in the `requests` channel; see [Who hears a notice](../concepts/workflows.md#who-hears-a-notice).
+
 A question and a card only a person can resolve go to the person who started the run, as a direct message instead of a post in the `questions` channel. How a run ended goes to that person too, and never falls back to a channel. Its buttons and updates are in that message's thread, and a reply typed in the thread is heard as the answer. The `questions` channel gets a question or a card only a person can resolve instead when:
 
 - nobody asked for the run, such as a card a scanner filed;
@@ -106,12 +108,12 @@ Every mount with a notifier posts every notice. Only the first one, in mount ord
 
 ## Options
 
-| Option          | Type            | Default | Allowed values         | What it does                                              |
-| --------------- | --------------- | ------- | ---------------------- | --------------------------------------------------------- |
-| `requests`      | string          | none    | a channel id           | Where pull requests ready for review and reviews done go. |
-| `questions`     | string          | none    | a channel id           | Where questions, approvals and other asks go.             |
-| `domains`       | list of strings | `[]`    | up to 50 email domains | The email domains of your team.                           |
-| `reminderHours` | integer         | `8`     | 1 to 168               | Hours an open question waits before a reminder.           |
+| Option          | Type            | Default | Allowed values         | What it does                                    |
+| --------------- | --------------- | ------- | ---------------------- | ----------------------------------------------- |
+| `requests`      | string          | none    | a channel id           | Where pull requests ready for review go.        |
+| `questions`     | string          | none    | a channel id           | Where questions, approvals and other asks go.   |
+| `domains`       | list of strings | `[]`    | up to 50 email domains | The email domains of your team.                 |
+| `reminderHours` | integer         | `8`     | 1 to 168               | Hours an open question waits before a reminder. |
 
 - A channel id starts with `C` or `G`. A notice for a channel you left unset fails with `error_slack_channel_unset`.
 - The `questions` channel gets questions, approvals and cards only a person can resolve. Those of a run someone asked for go to that person instead, as in [Direct messages for one person](#direct-messages-for-one-person).

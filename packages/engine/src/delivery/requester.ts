@@ -1,7 +1,8 @@
 import { memberId, type Notice, type NotifyEvent, type RunId } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { z } from 'zod';
-import type { QueuedNotice } from './notify';
+import { enqueueNotice, type QueuedNotice } from './notify';
+import { personalRoute, routeOf } from './people';
 import { enqueuePersonal } from './personal';
 import { stopKey } from './turn';
 
@@ -36,6 +37,28 @@ const endedText = {
     readonly text: string;
   }
 >;
+
+/**
+ * Queues a run's notice for whoever it is for, in the transaction of the fact behind it: an announcement goes where the notifier posts; a reply to one person's own request, such as a review done, goes only to the person who asked for the run, on the one channel their choices and linked chat account allow, and one that reaches nobody is kept as a notifier row that delivery skips, so the outbox shows it went nowhere.
+ * @param open The caller's transaction.
+ * @param queued The run, its dedupe key and the notice.
+ * @returns Once the notice is queued.
+ */
+export async function enqueueRunNotice(
+  open: DatabaseTransaction,
+  queued: { readonly runId: RunId; readonly dedupeKey: string; readonly notice: QueuedNotice },
+): Promise<void> {
+  const route = routeOf(queued.notice.kind);
+  const to =
+    route.to === 'person' ? await personalRoute(open, queued.runId, route.event) : undefined;
+  if (route.to === 'workspace' || to === undefined) return enqueueNotice(open, queued);
+  await enqueuePersonal(open, {
+    ...queued,
+    event: route.event,
+    people: [to.member],
+    channel: to.channel,
+  });
+}
 
 /**
  * Queues a notice for the person who started a run, on the channels they chose for its event, in the transaction of the fact behind it; a run nobody started, such as one a feeder found, tells nobody, and neither does a change the person made themselves.

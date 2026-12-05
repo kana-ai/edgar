@@ -1,4 +1,4 @@
-import { commentCharacters, type FeedComment } from '@edgar/core';
+import { commentCharacters, memberId, type FeedComment, type MemberId } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { owe } from '../delivery/owe';
 import type { Workflow, WorkflowTrigger } from '../steps/define';
@@ -76,7 +76,7 @@ function workflowFor(options: CommentOptions, trigger: WorkflowTrigger): Workflo
 }
 
 /**
- * Stores a page's comments once per comment id under the polled feed, then acts on each in every project that reads the mount, with that project's feed, as long as it was written after that feed was created, each run keyed on a comment id: a team member's comment on a run waiting on a person answers its question; the page's team comments other than talk between people (a reply in a thread a person started without asking Edgar, or a comment that opens by addressing another person, neither mentioning Edgar) on a run ready to merge or parked after its draft start one revise run keyed on the newest of them, listing them all; the page's team comments on a card Edgar filed for a run that ended without a merged change, while no run of that card moves, start one retry of that run keyed on the newest of them, carrying them all; otherwise a comment that mentions Edgar starts an answer run, unless its card's item carries it into a run the page started, which reads it there; a team member's request to take a card adopts it. On a mount several projects share, a comment acts in one project only. Edgar's own comments and old ones never act, and an outside author never revises or adopts.
+ * Stores a page's comments once per comment id under the polled feed, then acts on each in every project that reads the mount, with that project's feed, as long as it was written after that feed was created, each run keyed on a comment id: a team member's comment on a run waiting on a person answers its question; the page's team comments other than talk between people (a reply in a thread a person started without asking Edgar, or a comment that opens by addressing another person, neither mentioning Edgar) on a run ready to merge or parked after its draft start one revise run keyed on the newest of them, listing them all; the page's team comments on a card Edgar filed for a run that ended without a merged change, while no run of that card moves, start one retry of that run keyed on the newest of them, carrying them all; otherwise a comment that mentions Edgar starts an answer run, unless its card's item carries it into a run the page started, which reads it there; a team member's request to take a card adopts it. Each run a comment starts records as its requester the current member who signed in with the address of its newest comment's author, so what it says back reaches that person. On a mount several projects share, a comment acts in one project only. Edgar's own comments and old ones never act, and an outside author never revises or adopts.
  * @param open The page's transaction.
  * @param feed The comments' feed.
  * @param raws The comments as the feeder read them, oldest first.
@@ -108,18 +108,52 @@ export async function storeComments(
   for (const revision of revisions.values()) {
     const run = workflow === undefined ? undefined : reviseRun(workflow, revision, options);
     if (run === undefined) continue;
-    const created = await createRun(open, run);
+    const requestedBy = await memberOf(open, newest(revision.comments));
+    const created = await createRun(open, { ...run, requestedBy });
     await link(open, revision.items, created.runId);
     if (created.created) outcomes[revision.slot] = 'started';
   }
   for (const reopening of reopenings.values()) {
     const run = reopenRun(reopening, options);
     if (run === undefined) continue;
-    const created = await createRun(open, run);
+    const requestedBy = await memberOf(open, newest(reopening.comments));
+    const created = await createRun(open, { ...run, requestedBy });
     await link(open, reopening.items, created.runId);
     if (created.created) outcomes[reopening.slot] = 'started';
   }
   return outcomes;
+}
+
+/**
+ * Picks the newest of the comments a run is keyed on, as the run's own trigger key does.
+ * @param comments The comments.
+ * @returns The newest, or undefined for none.
+ */
+function newest(comments: readonly FeedComment[]): FeedComment | undefined {
+  return comments
+    .toSorted((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt))
+    .at(-1);
+}
+
+/**
+ * Finds the person a comment's author is, so the run it starts records who asked: the current member who signed in with the author's address, case aside.
+ * @param open The page's transaction.
+ * @param comment The comment, if any.
+ * @returns The member, or null for an author with no address or no such member.
+ */
+async function memberOf(
+  open: DatabaseTransaction,
+  comment: FeedComment | undefined,
+): Promise<MemberId | null> {
+  const email = comment?.author.email?.toLowerCase();
+  if (email === undefined) return null;
+  const row = await open
+    .selectFrom('members')
+    .select('id')
+    .where('email', '=', email)
+    .where('archived_at', 'is', null)
+    .executeTakeFirst();
+  return row === undefined ? null : memberId.parse(row.id);
 }
 
 /**
@@ -295,7 +329,8 @@ async function act(
     return 'stored';
   if (carried(page, comment)) return 'stored';
   if (!(await speaksFor(open, feed, comment.on, options))) return 'stored';
-  const created = await createRun(open, answerRun(feed, comment, trust, workflow, options));
+  const run = answerRun(feed, comment, trust, workflow, options);
+  const created = await createRun(open, { ...run, requestedBy: await memberOf(open, comment) });
   await link(open, [item], created.runId);
   return created.created ? 'started' : 'stored';
 }

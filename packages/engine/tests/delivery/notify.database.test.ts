@@ -516,6 +516,31 @@ describe('notifier mounts after the first', () => {
     ]);
   });
 
+  test("get no copy of a reply to one person's own request, which the first notifier skips too, so it never reaches a channel or a list", async () => {
+    const done: QueuedNotice = {
+      kind: 'review_done',
+      card: undefined,
+      summary: 'Applied the changes asked for in review.',
+      behalf: undefined,
+      pulls: [],
+      risk: undefined,
+    };
+    const key = `review_done:${crypto.randomUUID()}`;
+    await queue([
+      [key, done],
+      ['question-1', question],
+    ]);
+    const [first, mail] = [fakeNotifier(), fakeNotifier()];
+    await drainBoth(first.notifier, mail.notifier);
+    expect(first.posts.map((post) => post.notice.kind)).toEqual(['question']);
+    expect(mail.posts.map((post) => post.notice.kind)).toEqual(['question']);
+    expect((await lanes()).map((row) => [row.subscriber, row.dedupe_key, row.status])).toEqual([
+      ['notifier', key, 'skipped'],
+      ['notifier', 'question-1', 'delivered'],
+      ['notifier:mail', 'question-1', 'delivered'],
+    ]);
+  });
+
   test("get no copy of a question's update, whose thread belongs to the first notifier", async () => {
     await queue([
       ['question-1', question],
