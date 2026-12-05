@@ -6,8 +6,10 @@
 # folder under CACHE_ROOT, the one extra path it may write. Each --read-only path, such as a
 # project's protected file, is a path in the slot's working tree the session may not write. With
 # --no-network the unit has only a loopback of its own and an empty /run, and its command never starts
-# where the kernel did not give it both. The unit stops whenever the EDGAR service that called the
-# launcher stops or restarts.
+# where the kernel did not give it both. For the unit's life, the files it may write belong to its
+# agent user, so it can do in its checkout all a developer can, such as chmod or touch a tracked file;
+# they go back to the service user once it stops. The unit stops whenever the EDGAR service that called
+# the launcher stops or restarts.
 # Usage: edgar-session-run <session-id> <ro|rw> <slot> <memory-max-bytes> <tasks-max> <runtime-max-seconds> [--cache <folder>] [--read-only <path>]... [--no-network] -- <command...>
 #        edgar-session-run stop <session-id>
 #        edgar-session-run remove <run-id>
@@ -35,6 +37,14 @@ limit() {
   [[ $3 =~ ^[1-9][0-9]{0,17}$ ]] || refuse "the cap of $1 in $config is not a positive whole number"
   [[ $2 =~ ^[1-9][0-9]{0,17}$ ]] || refuse "$1 is not a positive whole number"
   (($2 <= $3)) || refuse "$1 is above its cap of $3"
+}
+
+# Gives the files the session may write to a user: its home's content, and with rw the working tree, never the
+# slot folder, .git or the home folder, which edgard keeps. chown -R walks by folder, never through a link.
+hand() {
+  find "$home" -mindepth 1 -maxdepth 1 -exec chown -R -h -- "$1" {} + || return 1
+  [[ $access == rw ]] || return 0
+  find "$slot" -mindepth 1 -maxdepth 1 ! -name .git -exec chown -R -h -- "$1" {} +
 }
 
 owned_private() {
@@ -175,6 +185,8 @@ setfacl -R -P "${acl[@]}" -m "u:$agent:rwX,d:u:$agent:rwX,u:$SUDO_UID:rwX,d:u:$S
 if [[ -n $cache ]]; then
   setfacl -R -P "${acl[@]}" -m "u:$agent:rwX,d:u:$agent:rwX" -- "$cache" || refuse "cannot grant the cache to $agent"
 fi
+# Only now, with every other agent user's grant gone and none of this one's processes left, may it own the files.
+hand "$agent" || refuse "cannot give the slot to $agent"
 
 if [[ $access == rw ]]; then
   paths=(--property="ReadWritePaths=$slot" --property="ReadOnlyPaths=$git" --property="ReadWritePaths=$home")
@@ -222,4 +234,6 @@ systemd-run \
   --property="RuntimeMaxSec=$runtime" \
   --property="EnvironmentFile=$private" \
   -- "${program[@]}" || code=$?
+# The unit is gone, and its processes with it; a slot left with the agent user still works through the grant.
+hand "$SUDO_UID" || printf 'edgar-session-run: cannot give the slot back to uid %s\n' "$SUDO_UID" >&2
 exit "$code"

@@ -1,0 +1,3 @@
+### Fixed
+
+- A session that may write its checkout can now do all a developer can do there. Before, the files EDGAR checked out stayed with EDGAR's own user, so a session's install or build failed with "operation not permitted" when it made a tracked script executable or set a file's time, as Yarn does for a workspace's `bin`. Now the launcher gives the working tree and the session's home to the session's agent user while the session runs, and gives them back when it stops, so EDGAR still commits, scans and resets the checkout itself. Install `packages/runtime/host/edgar-session-run` again to have it, as [Self-hosting](docs/operating/self-hosting.md#4-agent-sessions) says. See [Sessions and sandbox](docs/concepts/sessions-and-sandbox.md).
