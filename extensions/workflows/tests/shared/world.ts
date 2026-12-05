@@ -53,6 +53,7 @@ import type { RevisePorts } from '../../src/conversation/revise';
 import type { ThreadReply } from '../../src/conversation/thread';
 import type { OtherCard, ProjectFacts, RunInput } from '../../src/shared/state';
 import type { CheckExit } from '../../src/verdicts/verify';
+import { replyJson } from '../../src/shared/reply';
 
 /** The run every flow test drives. */
 export const run = runId.parse('01900000-0000-7000-8000-000000000001');
@@ -102,6 +103,7 @@ const database = new Kysely<Tables>({
 export interface World {
   project: ProjectFacts;
   replies: Record<string, string>;
+  unasked: string[];
   closed: {
     readonly number: number;
     readonly state: 'merged' | 'closed';
@@ -165,7 +167,8 @@ export interface World {
   pullHead: string | undefined;
   readonly labeled: { readonly number: number; readonly labels: readonly string[] }[];
   label: Result<void, ProviderError>;
-  pullRead: Result<PullRequest, ProviderError>;
+  /** What the forge answers when asked for a pull request; the run's own pull request as it is now when unset. */
+  pullRead: Result<PullRequest, ProviderError> | undefined;
   readonly reviewsAsked: {
     readonly repository: string;
     readonly number: number;
@@ -176,6 +179,8 @@ export interface World {
   fileRead: Result<string | undefined, ProviderError>;
   readonly prompts: string[];
   parent: unknown;
+  /** The pushes a revision or a review handed over to the run that opened the pull request, in order. */
+  readonly handed: { readonly pushed: unknown }[];
   logTail: Result<string, ProviderError>;
   rerun: Result<void, ProviderError>;
   newRunOnRerun: boolean;
@@ -233,6 +238,7 @@ export function world(): World {
         fullFirstReview: false,
       },
     },
+    unasked: [],
     replies: {
       triage: JSON.stringify({ decision: 'work', reason: 'The button submits twice.', facts: [] }),
       plan: JSON.stringify({
@@ -333,12 +339,13 @@ export function world(): World {
     pullHead: undefined,
     labeled: [],
     label: ok(undefined),
-    pullRead: err(unexpected),
+    pullRead: undefined,
     reviewsAsked: [],
     reviewAsked: ok(undefined),
     fileRead: ok('func buildImage() {\n  return push(image)\n}\n'),
     prompts: [],
     parent: undefined,
+    handed: [],
     logTail: ok('error: unused variable x'),
     rerun: ok(undefined),
     newRunOnRerun: true,
@@ -384,6 +391,34 @@ export function world(): World {
 async function logged<T>(state: World, entry: string, value: T): Promise<Result<T, ProviderError>> {
   state.log.push(entry);
   return ok(value);
+}
+
+/**
+ * The run's own pull request as the forge holds it now: the one it opened, or, for a run driven from a later step, an open draft.
+ * @param state The world.
+ * @returns The pull request.
+ */
+function ownPull(state: World): PullRequest {
+  return (
+    state.open ?? {
+      number: 7,
+      url: pullUrl,
+      head: `edgar/${run}`,
+      headSha: made,
+      draft: true,
+      state: 'open',
+    }
+  );
+}
+
+/**
+ * Reads Edgar's own pull request as the forge has it now, at the head its branch has.
+ * @param state The world.
+ * @returns The pull request.
+ */
+function livePull(state: World): PullRequest {
+  const pull = ownPull(state);
+  return { ...pull, headSha: state.heads.get(pull.head) ?? pull.headSha };
 }
 
 /**
@@ -433,7 +468,7 @@ function forge(state: World): Forge {
       if (answer.ok) state.heads.set(request.branch, answer.value.sha);
       return answer;
     },
-    pull: async () => state.pullRead,
+    pull: async () => state.pullRead ?? ok(livePull(state)),
     findPull: async () => logged(state, 'forge:findPull', state.open),
     openDraft: async (request) => {
       state.drafts.push(request);
@@ -461,7 +496,14 @@ function forge(state: World): Forge {
       state.log.push(`forge:log:${check}`);
       return state.logTail;
     },
-    ready: async () => logged(state, 'forge:ready', undefined),
+    ready: async () => {
+      state.open = { ...ownPull(state), draft: false };
+      return logged(state, 'forge:ready', undefined);
+    },
+    toDraft: async () => {
+      state.open = { ...ownPull(state), draft: true };
+      return logged(state, 'forge:toDraft', undefined);
+    },
     editBody: async (request) => {
       state.edits.push(request);
       return logged(state, 'forge:editBody', undefined);
@@ -647,6 +689,10 @@ export function ports(state: World): CardPorts {
     publicAddress: state.publicAddress,
     now: () => state.now,
     admin: async (_context, account) => ok(state.admins.has(account)),
+    handOver: async (_context, pushed) => {
+      state.log.push(`handOver:${pushed.url}`);
+      state.handed.push({ pushed });
+    },
     reviewLevel: async (_context, account) => ok(state.levels.get(account) ?? defaultReviewLevel),
   };
 }
@@ -687,11 +733,20 @@ async function runStep(
         ? step.call(context, input, key, signal)
         : first;
     }
-    case 'agent':
+    case 'agent': {
       state.effects[step.name]?.shift()?.(state);
       state.log.push(`agent:${step.name}`);
-      state.prompts.push(step.task(input).prompt);
-      return ok({ text: state.replies[step.name] ?? '' });
+      const { prompt } = step.task(input);
+      state.prompts.push(prompt);
+      const text = state.replies[step.name] ?? '';
+      const checked = shapeChecked.includes(step.name) ? undocumented(prompt, text) : [];
+      const extra = checked.filter((field) => !state.unasked.includes(field));
+      if (extra.length > 0)
+        throw new Error(
+          `the ${step.name} reply has fields its prompt never asks for: ${extra.join(', ')}`,
+        );
+      return ok({ text });
+    }
     case 'wait':
       state.effects[step.name]?.shift()?.(state);
       if (step.on === 'person') return ok(state.answers.shift());
@@ -700,6 +755,32 @@ async function runStep(
       step satisfies never;
       throw new Error('unreachable');
   }
+}
+
+/** The agent steps whose fake replies must name only the fields their prompt's JSON documents, besides those a test lists in `unasked` to prove a field the real agent may still send is dropped or read: the review loop's, whose findings the revise gates and card.to-pr both decide on. */
+const shapeChecked: readonly string[] = ['review', 'bounce'];
+
+/**
+ * Names the fields of a fake agent reply that the JSON its prompt documents never names, so no test feeds a step a reply shape the real agent is never asked for.
+ * @param prompt The prompt the step sent.
+ * @param text The fake reply.
+ * @returns Each such field, none for a reply that is not JSON or a prompt that documents none.
+ */
+function undocumented(prompt: string, text: string): string[] {
+  const shape = prompt.split('\n\n').find((part) => part.startsWith('Reply with one JSON object'));
+  const parsed = replyJson(text);
+  if (shape === undefined || !parsed.ok) return [];
+  const keys = new Set<string>();
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) value.forEach(walk);
+    else if (typeof value === 'object' && value !== null)
+      for (const [key, inner] of Object.entries(value)) {
+        keys.add(key);
+        walk(inner);
+      }
+  };
+  walk(parsed.value);
+  return [...keys].filter((key) => !shape.includes(`"${key}"`));
 }
 
 /**

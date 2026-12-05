@@ -1,8 +1,8 @@
 import {
   ok,
-  projectId,
   runId,
   type Forge,
+  type Problem,
   type PullRequest,
   type RepositoryName,
   type Result,
@@ -18,10 +18,10 @@ import { sql } from 'kysely';
 import { z } from 'zod';
 import { owe } from '../delivery/owe';
 import { cardClosedSignal, pullSignal, sendSignal } from '../store/signals';
-import { storeComments } from './comments';
+import { settleKept, StoredFeed, storeComments, takeHeld } from './comments';
 import type { CommentFeed, CommentOptions } from './intake';
 import { faultOf, troubled, type WatchFailure, type WatchFault } from './faults';
-import { feedSettings } from './sync';
+import { revisionUnderWay } from './revisions';
 
 const repositoryPattern = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9_.-]{1,100}$/;
 
@@ -59,7 +59,7 @@ export interface WatchOptions {
   readonly streaks?: Map<string, number>;
 }
 
-/** A run waiting on a signal: its id, its waiting step's input and start, its project, and the feed that started it. */
+/** A run waiting on a signal: its id, its waiting step's input, when it first waited at that step, its project, and the feed that started it. */
 interface WaitingRow {
   readonly runId: string;
   readonly input: unknown;
@@ -68,19 +68,8 @@ interface WaitingRow {
   readonly since: Date;
 }
 
-/** The feed row a run's comments are stored under. */
-const RunFeed = z.object({
-  feed_id: z.string(),
-  project_id: projectId,
-  extension: z.string(),
-  name: z.string(),
-  slug: z.string(),
-  created_at: z.date(),
-  settings: feedSettings,
-});
-
 /**
- * Reads the runs waiting on a signal with the input of their waiting step and their project's name, least recently changed first.
+ * Reads the runs waiting on a signal with the input of their waiting step, when the run first waited at that step, so a wait it came back to after deciding again still reads every comment since the first, and their project's name, least recently changed first.
  * @param database The typed database.
  * @param signal The signal they wait on.
  * @param limit The most runs to read.
@@ -103,7 +92,9 @@ export function waitingRuns(database: Database, signal: string, limit: number) {
           'steps.input as input',
           'runs.project_id as projectId',
           'projects.slug as project',
-          'steps.created_at as since',
+          sql<Date>`(select min(earlier.created_at) from steps earlier where earlier.run_id = runs.id and earlier.name = steps.name)`.as(
+            'since',
+          ),
           sql<string | null>`runs.settings->>'feed'`.as('feed'),
         ])
         .where('runs.status', '=', 'waiting')
@@ -165,13 +156,13 @@ async function feedOfRun(
     .where('feeds.archived_at', 'is', null)
     .orderBy('feeds.created_at', 'desc')
     .executeTakeFirst();
-  const parsed = RunFeed.safeParse(found);
+  const parsed = StoredFeed.safeParse(found);
   if (!parsed.success) return undefined;
   return { ...parsed.data, kind, settings: { ...parsed.data.settings, mentions: [] } };
 }
 
 /**
- * Reads the comments on a watched pull request written since its wait began and hands them to the comment intake under the feed that started the run, so a review there revises the run even when its card came from another tracker, with the forge's mount, so the reply goes to the pull request; a comment is stored once by its id, so each pass may read it again.
+ * Reads the comments on a watched pull request written since the run first waited for it, so a comment written while the run decided again after a push is read on its next wait, and hands them to the comment intake under the feed that started the run, so a review there revises the run even when its card came from another tracker, with the forge's mount, so the reply goes to the pull request; a comment is stored once by its id, so each pass may read it again.
  * @param database The typed database.
  * @param row The waiting run.
  * @param watch The pull request it watches.
@@ -252,6 +243,26 @@ async function toldClosed(
 }
 
 /**
+ * Starts the revision a resting run owes for the comments kept while it was busy, once.
+ * @param database The typed database.
+ * @param row The waiting run.
+ * @param options The comment intake, when there is one.
+ * @returns Nothing, or the fault when the store failed.
+ */
+async function taken(
+  database: Database,
+  row: WaitingRow,
+  options: WatchOptions,
+): Promise<WatchFault | undefined> {
+  const { intake } = options;
+  if (intake === undefined) return undefined;
+  const started = await transaction(database, async (open) =>
+    ok(await takeHeld(open, runId.parse(row.runId), intake.comments)),
+  );
+  return started.ok ? undefined : faultOf('comments_store', started.error);
+}
+
+/**
  * Reads one watched pull request and signals its run once the forge says it was merged, closed or conflicts with its base.
  * @param database The typed database.
  * @param row The waiting run and its step input.
@@ -273,23 +284,31 @@ async function watchOne(
   if (word === undefined)
     return (
       (await toldClosed(database, row, watch.data)) ??
+      (await taken(database, row, options)) ??
       (await heard(database, row, watch.data, forge, options)) ??
       'open'
     );
-  const sent = await transaction(database, (open) =>
-    sendSignal(open, {
-      runId: runId.parse(row.runId),
-      name: pullSignal,
-      ...word,
-      sender: { kind: 'engine', id: 'pulls' },
-      release: options.release,
-    }),
+  const sent = await transaction(
+    database,
+    async (open): Promise<Result<'open' | 'closed', Problem>> => {
+      const run = runId.parse(row.runId);
+      if (pull.value.state === 'open' && (await revisionUnderWay(open, run, true)))
+        return ok('open');
+      const signalled = await sendSignal(open, {
+        runId: run,
+        name: pullSignal,
+        ...word,
+        sender: { kind: 'engine', id: 'pulls' },
+        release: options.release,
+      });
+      return signalled.ok ? ok('closed') : signalled;
+    },
   );
-  return sent.ok ? 'closed' : faultOf('send', sent.error);
+  return sent.ok ? sent.value : faultOf('send', sent.error);
 }
 
 /**
- * One watch pass: each run waiting on `pull.closed` gets the forge's word on its pull request; merged, closed or a conflict sends the signal once, so the run goes on and decides; on one still open, the comments written since the wait began go to the comment intake.
+ * One watch pass: first the comments kept for busy runs that nothing else will take are acted on, as `settleKept` says, each run on its own so one that fails is reported and never stops the pass (when even the list of those runs cannot be read, the read of waiting runs right after reports the database failure); then each run waiting on `pull.closed` gets the forge's word on its pull request; merged, closed or a conflict sends the signal once, so the run goes on and decides; on one still open, the comments kept for it are taken and the comments written since the wait began go to the comment intake.
  * @param database The typed database.
  * @param options The forges, release, stop signal and pass size.
  * @returns The tally, or the database failure of the read.
@@ -298,10 +317,15 @@ export async function watchPulls(
   database: Database,
   options: WatchOptions,
 ): Promise<Result<PullTally, DatabaseFailure>> {
+  const { intake } = options;
+  const failures: WatchFailure[] = [];
+  if (intake !== undefined) {
+    const settled = await settleKept(database, intake.comments);
+    if (settled.ok) failures.push(...settled.value.failures);
+  }
   const rows = await waitingRuns(database, pullSignal, options.limit);
   if (!rows.ok) return rows;
   const tally = { checked: 0, closed: 0, failed: 0 };
-  const failures: WatchFailure[] = [];
   for (const row of rows.value) {
     if (options.signal.aborted) break;
     const outcome = await watchOne(database, row, options);

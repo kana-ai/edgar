@@ -470,7 +470,7 @@ A project has at most 10 notices. A notice shows its line even when the merge ri
 
 ### [stages]
 
-Optional. One table per agent step, such as `[stages.implement]`, named after the step. A table applies to the step of that name in every workflow. The agent steps are `triage`, `analyze`, `plan`, `implement`, `review`, `bounce`, `fix`, `vet`, `ci-fix` and `catch-up` in `card.to-pr`; `discuss` and `fix` in `pr.review`; `revise` in `card.revise`; `answer` in `card.answer`; `write` in `document.write`; and `investigate` in `window.investigate`.
+Optional. One table per agent step, such as `[stages.implement]`, named after the step. A table applies to the step of that name in every workflow. The agent steps are `triage`, `analyze`, `plan`, `implement`, `review`, `bounce`, `fix`, `vet`, `ci-fix` and `catch-up` in `card.to-pr`; `discuss` and `fix` in `pr.review`; `revise`, `review`, `bounce`, `fix` and `vet` in `card.revise`, whose gates on a revision are those of `card.to-pr`; `answer` in `card.answer`; `write` in `document.write`; and `investigate` in `window.investigate`. The `revet` step of `card.to-pr`, where the verifier judges a held change again once CI passed, has no table of its own: it runs with the agent and timeout of `[stages.vet]`.
 
 | Key               | Type                   | Default            | Meaning                                                                                                                                               |
 | ----------------- | ---------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -498,9 +498,9 @@ Every agent step has this limit, 240 minutes when its stage names none, which is
 
 Optional. Gates a person must clear before EDGAR acts on this project. They only add to the four gates a person always holds: merging to the default branch, a production deploy, secrets or access, and a destructive operation. No setting removes one of those four.
 
-| Key   | Type                                | Default | What it does                                                                                                                                                                                                              |
-| ----- | ----------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `add` | list of `push_branch` and `open_pr` | `[]`    | Once the checks pass and the review is done, the run asks a person before it pushes a branch. An answer of "Open the pull request" goes on to the branch and the pull request, and stop ends the run with nothing pushed. |
+| Key   | Type                                | Default | What it does                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ----- | ----------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `add` | list of `push_branch` and `open_pr` | `[]`    | Once the checks pass and the review is done, the run asks a person before it pushes a branch. An answer of "Open the pull request" goes on to the branch and the pull request, and stop ends the run with nothing pushed. A `card.revise` run asks again before it pushes a revision, with the reviewed diff, since a comment is not this approval; stop pushes nothing and says so in the comment's thread. |
 
 ```toml
 [approvals]

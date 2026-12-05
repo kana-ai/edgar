@@ -33,6 +33,7 @@ import {
   checkedOut,
   closed,
   fixesFound,
+  handedFixes,
   passed,
   pullChecked,
   pushedFixes,
@@ -196,7 +197,7 @@ function talkSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The push of the fixes, the way back to a head the branch moved to meanwhile, the review posted as the fix's summary when it was not posted yet, else the word in each applied note's thread with the withdrawal of the request for changes once no blocker is open, the way back to the author's answers while findings stay open, the summary on the pull request, and the last step.
+ * The push of the fixes, its hand-over to the card run whose branch it went to, the way back to a head the branch moved to meanwhile, the review posted as the fix's summary when it was not posted yet, else the word in each applied note's thread with the withdrawal of the request for changes once no blocker is open, the way back to the author's answers while findings stay open, the summary on the pull request, and the last step.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -214,6 +215,14 @@ function replySteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       target: (state) => state.input.item.upstreamId,
       call: (context, state, _key, signal) => pushedFixes(ports, context, state, signal),
       lookup: (context, _key, signal) => fixesFound(ports, context, signal),
+    }),
+    defineLocalStep({
+      name: 'handed',
+      stage: 6,
+      kind: 'local',
+      input: Posted,
+      output: Posted,
+      run: (context, state) => handedFixes(ports, context, state),
     }),
     idempotent(
       'threaded',

@@ -10,6 +10,7 @@ import { z } from 'zod';
 import type { Plan } from '../card/plan';
 import type { QuestionOption } from './ports';
 import type { EvidenceEntry, RunInput } from './state';
+import { advisoryText, failsOnBaseText } from '../verdicts/verify';
 
 /**
  * Adds sentences to a question, just before where to answer.
@@ -209,10 +210,63 @@ export function pullLink(
   return `[${repository}#${pull.number}](${pull.url})`;
 }
 
+/** What Edgar's own checks ran on a change, as the run keeps it: verify's checks, how many the project lists, the base proof, the test written for the fault, whether the head is a push handed over with no check of Edgar run on it, as a review's fixes are, and how many pushes were handed over, since the checks of a push ran on what it changed, not on the whole change. */
+export interface RanFacts {
+  readonly verify: {
+    readonly checks: readonly {
+      readonly name: string;
+      readonly verdict: string;
+      readonly failsOnBase?: true | undefined;
+      readonly advisory?: true | undefined;
+    }[];
+  };
+  readonly project: { readonly checks: readonly unknown[] };
+  readonly proof: 'fails_on_base' | 'not_a_bug';
+  readonly test: { readonly name: string } | null;
+  readonly unchecked?: true;
+  readonly handed?: number | undefined;
+}
+
 /**
- * The comment a card gets when its pull request opens, fitted to what checked it and naming the images it shows at the top, on behalf of whoever the card is a request of, by name and never by address, since a card comment cannot tag a chat user.
+ * Says in one sentence what Edgar's own checks ran on a change, the one sentence the card comment, the pull request's body, the questions to a person and the verifier all read: each check that ran with its verdict, each that could not run apart, or why none ran, then the test written for the fault when it failed on the base commit.
+ * @param facts What ran.
+ * @returns The sentence, and whether any check ran on the change.
+ */
+export function ranOf(facts: RanFacts): { readonly text: string; readonly any: boolean } {
+  const ran = facts.verify.checks
+    .filter((check) => check.verdict !== 'unavailable')
+    .map(
+      (check) =>
+        `${plain(check.name)} ${check.verdict}${check.failsOnBase === true ? `, and ${failsOnBaseText}` : ''}${check.advisory === true ? `, ${advisoryText}` : ''}`,
+    );
+  const missed = facts.verify.checks
+    .filter((check) => check.verdict === 'unavailable')
+    .map((check) => `${plain(check.name)}${check.advisory === true ? `, ${advisoryText},` : ''}`);
+  const couldNot = missed.length === 0 ? '' : `${missed.join('; ')} could not run`;
+  const why =
+    facts.unchecked === true
+      ? 'the head was pushed with no check of mine run on it'
+      : couldNot !== ''
+        ? couldNot
+        : facts.project.checks.length === 0
+          ? 'the project lists none'
+          : "none of the project's checks covers the paths it changes";
+  const what = facts.handed === undefined ? 'this change' : 'the latest push';
+  const checks =
+    ran.length === 0
+      ? `No check of mine ran on ${what}: ${why}.`
+      : `My checks ran on ${what}: ${ran.join('; ')}.${couldNot === '' ? '' : ` ${sentence(couldNot)}`}`;
+  const fault =
+    facts.proof === 'fails_on_base' && facts.test !== null
+      ? ` The test written for the fault, ${plain(facts.test.name)}, failed on the base commit, as it must.`
+      : '';
+  return { text: `${checks}${fault}`, any: ran.length > 0 };
+}
+
+/**
+ * The comment a card gets when its pull request opens: what Edgar's checks ran, in the words the body and the verifier read, then the CI, naming the images it shows at the top, on behalf of whoever the card is a request of, by name and never by address, since a card comment cannot tag a chat user.
  * @param link The pull request's link.
- * @param verify Whether Edgar's checks passed, or the project lists none.
+ * @param ran What Edgar's checks ran, from `ranOf`.
  * @param ci Whether the repository runs CI.
  * @param behalf The name of whoever the card is a request of, when the feeder named one.
  * @param images How many images the run kept, such as screenshots, which the pull request shows at the top.
@@ -220,34 +274,31 @@ export function pullLink(
  */
 export function openedText(
   link: string,
-  verify: 'passed' | 'no_checks',
+  ran: { readonly text: string; readonly any: boolean },
   ci: 'expected' | 'none',
   behalf: string | undefined,
   images = 0,
 ): string {
-  const checked = {
-    passed: {
-      expected: 'My checks passed; CI is running.',
-      none: 'My checks passed; this repository has no CI.',
-    },
-    no_checks: {
-      expected: 'The project lists no checks for me to run; CI is running.',
-      none: 'The project lists no checks and this repository has no CI, so nothing has tested it.',
-    },
-  } as const;
+  const after =
+    ci === 'expected'
+      ? 'CI is running.'
+      : ran.any
+        ? 'This repository has no CI.'
+        : 'This repository has no CI, so nothing has tested it.';
   const shown = behalf?.split('@')[0]?.trim() ?? '';
   const forWhom = shown === '' ? '' : ` on behalf of ${shown}`;
   const shows =
     images === 0
       ? ''
       : ` It shows ${images} ${images === 1 ? 'image' : 'images'} of the change at the top.`;
-  return `I opened a pull request for this${forWhom}: ${link}. ${checked[verify][ci]}${shows} It needs a review and a merge.`;
+  return `I opened a pull request for this${forWhom}: ${link}. ${ran.text} ${after}${shows} It needs a review and a merge.`;
 }
 
 /**
  * The comment a card gets when CI stopped its pull request, which stays a draft.
  * @param link The pull request's link.
  * @param stopped Why CI stopped, and the failing checks.
+ * @param ran What Edgar's checks ran, from `ranOf`, which a repository with no CI rests on.
  * @returns The comment.
  */
 export function ciStoppedText(
@@ -256,9 +307,10 @@ export function ciStoppedText(
     readonly reason: 'real_failures' | 'unverified' | 'timed_out';
     readonly checks: readonly string[];
   },
+  ran: string,
 ): string {
   if (stopped.reason === 'unverified')
-    return `I left my pull request ${link} as a draft: this repository has no CI and the project lists no checks, so nothing has tested it.`;
+    return `I left my pull request ${link} as a draft: this repository has no CI, so nothing has tested it. ${ran}`;
   if (stopped.reason === 'timed_out')
     return `I left my pull request ${link} as a draft: its CI did not finish within the time this workspace allows${stopped.checks.length === 0 ? '' : ` (still waiting on ${stopped.checks.join(', ')})`}.`;
   return `CI failed on my pull request ${link}: ${stopped.checks.join(', ')}. It stays a draft until those checks pass.`;
@@ -269,10 +321,39 @@ export function ciStoppedText(
  * @param link The pull request's link.
  * @param riskReason The verifier's reason for the risk.
  * @param question What the verifier said a person must judge, when it said.
+ * @param how Whether it opened as a draft, stays one after a push a revision handed over, or stays ready on a forge that cannot turn it back.
  * @returns The comment, one line.
  */
-export function heldText(link: string, riskReason: string, question: string | undefined): string {
-  return `I opened my pull request ${link} as a draft ${heldBecause(riskReason, question)}`;
+export function heldText(
+  link: string,
+  riskReason: string,
+  question: string | undefined,
+  how: 'opened' | 'kept' | 'ready',
+): string {
+  const because = heldBecause(riskReason, question);
+  switch (how) {
+    case 'opened':
+      return `I opened my pull request ${link} as a draft ${because}`;
+    case 'kept':
+      return `My pull request ${link} stays a draft after the latest push ${because}`;
+    case 'ready':
+      return `My pull request ${link} should be a draft ${because} This forge cannot turn it back into one, so it stays ready for review.`;
+    default:
+      how satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
+/**
+ * The comment a card gets when Edgar's fresh decision on a new head changed a draft or ready a person had set on an earlier one.
+ * @param link The pull request's link.
+ * @param person What the person had left the pull request as.
+ * @returns The comment, one line.
+ */
+export function overrodeText(link: string, person: 'draft' | 'ready'): string {
+  return person === 'draft'
+    ? `A person had made my pull request ${link} a draft. A new push reached it since, and I decided again on that push: it is ready for review now.`
+    : `A person had marked my pull request ${link} ready for review. A new push reached it since, and I decided again on that push: it is a draft again until a person checks it.`;
 }
 
 /**
@@ -552,28 +633,118 @@ export function approveQuestion(stage: string): Asking {
 export const triageOffReason =
   'Triage is turned off for this project, so Edgar works every card it is given.';
 
-/** The question a change waits on when its project asks a person to approve before Edgar pushes a branch or opens a pull request. */
-export const approvalQuestion: Asking = {
-  prompt: `My change is ready: my checks passed and the review is done. This project asks a person to approve before I push a branch or open a pull request. Should I open the pull request, or stop? ${answerWhere}`,
-  brief: briefOf(
-    'Should I open the pull request, or stop?',
-    'My change is ready, and this project asks a person to approve before I open a pull request',
-  ),
-};
+/**
+ * The question a change waits on when its project asks a person to approve before Edgar pushes a branch or opens a pull request, saying what Edgar's own checks ran in the words of `ranOf`.
+ * @param ran What Edgar's checks ran, from `ranOf`.
+ * @returns The question.
+ */
+export function approvalQuestion(ran: string): Asking {
+  return {
+    prompt: `My change is ready and the review is done. ${ran} This project asks a person to approve before I push a branch or open a pull request. Should I open the pull request, or stop? ${answerWhere}`,
+    brief: briefOf(
+      'Should I open the pull request, or stop?',
+      'My change is ready, and this project asks a person to approve before I open a pull request',
+    ),
+  };
+}
 
 /** What the reviser said it did with a comment, as the thread reply lists it. */
 export interface RevisedSaid {
   readonly done: readonly { readonly change: string }[];
   readonly answered: readonly { readonly answer: string }[];
-  readonly refused: readonly { readonly reason: string }[];
+  readonly refused: readonly { readonly reason: string; readonly point?: string }[];
   readonly noticed: readonly { readonly what: string; readonly where: string }[];
 }
 
-/** What happened to the reviser's edits: pushed to the pull request, nothing to push, or held back by a failing check. */
+/** What happened to the reviser's edits: pushed to the pull request, with what the verifier held for a person to check; nothing to push; held back by failing checks, with those that fail on the base commit too apart; or held back for another reason, such as a protected path or a broken check environment. */
 export type RevisedOutcome =
-  | { readonly kind: 'pushed'; readonly link: string }
+  | { readonly kind: 'pushed'; readonly link: string; readonly held: HeldFor }
   | { readonly kind: 'unchanged' }
-  | { readonly kind: 'failed'; readonly checks: readonly string[] };
+  | { readonly kind: 'asked'; readonly question: string }
+  | {
+      readonly kind: 'failed';
+      readonly checks: readonly string[];
+      readonly onBase: readonly string[];
+    }
+  | { readonly kind: 'refused'; readonly reason: string };
+
+/** Why a pushed revision is held for a person, by where the hold came from: what the review still upholds, and what the verifier said no check proved. */
+export interface HeldFor {
+  readonly upheld: readonly string[];
+  readonly untested: readonly string[];
+  readonly stopped: boolean;
+}
+
+/**
+ * Says why a pushed revision is held, each in the words of where its hold came from: the review's upheld findings are never called unproven, and the verifier's list is never called upheld.
+ * @param held What the review upholds and what the verifier held.
+ * @returns The sentences, none when nothing holds it.
+ */
+function heldSentences(held: HeldFor): string[] {
+  const list = (lines: readonly string[]) => lines.map(withoutStop).join('; ');
+  const upheld =
+    held.upheld.length > 0
+      ? [
+          `It is held for a person to check before the merge, since my review still upholds: ${list(held.upheld)}.`,
+        ]
+      : held.stopped
+        ? [
+            'It is held for a person to check before the merge, since my review stopped short of clean.',
+          ]
+        : [];
+  if (held.untested.length === 0) return upheld;
+  const verifier =
+    upheld.length === 0
+      ? 'My verifier held it for a person to check before the merge'
+      : 'My verifier also held it';
+  return [...upheld, `${verifier}, since nothing proved this: ${list(held.untested)}.`];
+}
+
+/**
+ * The first line of a revise run's reply: what happened to the edits.
+ * @param outcome What happened to the edits.
+ * @returns The line.
+ */
+function revisedHead(outcome: RevisedOutcome): string {
+  switch (outcome.kind) {
+    case 'pushed':
+      return [`I pushed the change to ${outcome.link}.`, ...heldSentences(outcome.held)].join(' ');
+    case 'unchanged':
+      return 'I made no change to the code.';
+    case 'asked':
+      return `I did not push my edits: I still had a question: ${sentence(outcome.question)}`;
+    case 'failed':
+      return `I made the change but did not push it, because these checks did not pass: ${outcome.checks.join(', ')}.${outcome.onBase.length === 0 ? '' : ` ${outcome.onBase.join(', ')} also fail on the base commit, so they did not count against it.`}`;
+    case 'refused':
+      return `I did not push my edits: ${sentence(outcome.reason)}`;
+    default:
+      outcome satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
+/**
+ * A line without its closing stop, so it reads inside a longer sentence.
+ * @param line The line.
+ * @returns The line without a trailing stop.
+ */
+function withoutStop(line: string): string {
+  return line.trim().replace(/[.!?]+$/, '');
+}
+
+/**
+ * The points a revise reply lists as not done: each the reviser refused, named by its point when it gave one, then, when nothing was pushed, each change it made, since none of them reached the pull request.
+ * @param said The reviser's lists.
+ * @param pushed Whether the edits were pushed.
+ * @returns One line each.
+ */
+function notDoneLines(said: RevisedSaid, pushed: boolean): string[] {
+  const refused = said.refused.map((entry) =>
+    entry.point === undefined ? entry.reason : `${withoutStop(entry.point)}: ${entry.reason}`,
+  );
+  if (pushed) return refused;
+  return [...said.done.map((entry) => `${withoutStop(entry.change)}, not pushed`), ...refused];
+}
 
 /**
  * The reply a revise run posts in the comment's thread: what happened to the edits, then each list the reviser gave.
@@ -582,28 +753,17 @@ export type RevisedOutcome =
  * @returns The reply.
  */
 export function revisedText(said: RevisedSaid, outcome: RevisedOutcome): string {
-  const head =
-    outcome.kind === 'failed'
-      ? `I made the change but did not push it, because these checks did not pass: ${outcome.checks.join(', ')}.`
-      : outcome.kind === 'pushed'
-        ? `I pushed the change to ${outcome.link}.`
-        : 'I made no change to the code.';
+  const pushed = outcome.kind === 'pushed';
   const list = (title: string, lines: readonly string[]) =>
     lines.length === 0 ? [] : ['', title, ...lines.map((line) => `- ${sentence(line)}`)];
   return [
-    head,
-    ...list(
-      'Done:',
-      said.done.map((entry) => entry.change),
-    ),
+    revisedHead(outcome),
+    ...list('Done:', pushed ? said.done.map((entry) => entry.change) : []),
     ...list(
       'Answers:',
       said.answered.map((entry) => entry.answer),
     ),
-    ...list(
-      'Not done:',
-      said.refused.map((entry) => entry.reason),
-    ),
+    ...list('Not done:', notDoneLines(said, pushed)),
     ...list(
       'I noticed these and left them alone:',
       said.noticed.map((entry) => `${entry.what} (${entry.where})`),
@@ -664,17 +824,27 @@ export function pullsReady(
 }
 
 /**
+ * The review notice's summary: the changes applied, or, when any point was not done, that only part was, with each point not done and its reason, so a point left undone is never folded into the changes applied; then why the push is held for a person, in the words of where the hold came from.
+ * @param notDone Each point not done, with its reason.
+ * @param held What the review still upholds and what the verifier held; empty lists when nothing holds the push.
+ * @returns The summary.
+ */
+export function reviewDoneSummary(notDone: readonly string[], held: HeldFor): string {
+  const done =
+    notDone.length === 0
+      ? 'Applied the changes asked for in review.'
+      : `Applied part of the changes asked for in review. Not done: ${notDone.map(sentence).join(' ')}`;
+  return [done, ...heldSentences(held)].join(' ');
+}
+
+/**
  * The Slack notice that a review of a pull request was acted on and the change pushed, as earlier versions said, on behalf of whoever the card is a request of.
  * @param input The revised run's input, whose item is the card.
  * @param pull The pull request the change was pushed to.
- * @param summary What was done, a revise's own words when left out.
+ * @param summary What was done, which every caller writes, so a notice never claims more than was done.
  * @returns The notice.
  */
-export function reviewDone(
-  input: RunInput,
-  pull: NoticePull,
-  summary = 'Applied the changes asked for in review.',
-): QueuedNotice {
+export function reviewDone(input: RunInput, pull: NoticePull, summary: string): QueuedNotice {
   return {
     kind: 'review_done',
     card: cardOf(input.item),

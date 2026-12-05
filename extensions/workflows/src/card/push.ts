@@ -16,7 +16,7 @@ import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '../error';
 import { pullText, pullTitle, type CardReference, type CiState } from './body';
-import { heldBecause, pullsLimitedText } from '../shared/messages';
+import { heldBecause, pullsLimitedText, ranOf } from '../shared/messages';
 import { partsOf } from './parts';
 import type { CardPorts, FiledCard, PartPull, SlotFacts } from '../shared/ports';
 import { current, teamOnly } from './guards';
@@ -88,12 +88,24 @@ function cardReference(
 }
 
 /**
+ * Says that Edgar left a person's draft or ready as it is, and what it decided instead.
+ * @param decided Edgar's decision.
+ * @returns The sentence.
+ */
+function leftText(decided: 'draft' | 'ready'): string {
+  return decided === 'ready'
+    ? 'A person made this pull request a draft after my last decision, so I left it as it is; my checks and review would mark it ready for review.'
+    : 'A person marked this pull request ready for review after my last decision, so I left it as it is; I would keep it a draft for the reason above.';
+}
+
+/**
  * The title and body of the run's pull request; what changed is the verifier's account of the diff, or the plan's summary when it gave none; the body gives why it stays a draft when the verifier held it, the analyst's cause, or else triage's reason, the verifier's risk, the CI as it stands, what the verifier found untested, and the card's link when the project says its repository is private and the forge agreed when the pull request opened, so the body opened with has no link and the update after CI adds it.
  * @param state A vetted state, with its pull request once one is open.
  * @param ports The run limits, with the diff lines past which the body calls the change large, and the address the body links kept images under.
  * @param ci The CI as the body reports it.
  * @param pulls The pull requests the other parts of a change across repositories opened so far, none before they are read.
  * @param filed The card filed for the run's machine-written item, which the title and body name in place of the item.
+ * @param left Edgar's decision, when a person set the pull request otherwise since Edgar's last one, which the body then states.
  * @returns The title and body.
  */
 export function textOf(
@@ -102,6 +114,7 @@ export function textOf(
   ci: CiState,
   pulls: readonly PartPull[] = [],
   filed?: FiledCard,
+  left?: 'draft' | 'ready',
 ): {
   readonly title: string;
   readonly body: string;
@@ -113,6 +126,8 @@ export function textOf(
     cardTitle: untrusted(state.input.item.title),
     verify: { verdict: state.verify.verdict, checks },
     ci,
+    ran: ranOf(state),
+    test: state.test,
     proof: state.proof,
     rounds: state.rounds,
     untested: state.vetting.untested,
@@ -132,6 +147,7 @@ export function textOf(
     publicAddress: ports.publicAddress,
     reviewOff: state.project.stages.review?.enabled === false,
     decisions: state.decisions ?? [],
+    left: left === undefined ? null : leftText(left),
     held:
       state.vetting.verdict === 'hold'
         ? `I chose to open this as a draft ${heldBecause(state.vetting.riskReason, state.vetting.question)}`
@@ -426,7 +442,7 @@ export async function commitFound(
  * @param ports The ports, for the time.
  * @returns The progress.
  */
-function fresh(ports: Pick<CardPorts, 'now'>): z.infer<typeof Drafted>['ci'] {
+export function fresh(ports: Pick<CardPorts, 'now'>): z.infer<typeof Drafted>['ci'] {
   const startedAt = ports.now().toISOString();
   return {
     startedAt,

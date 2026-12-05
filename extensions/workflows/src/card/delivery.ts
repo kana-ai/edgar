@@ -1,9 +1,11 @@
+import { ok } from '@edgar/core';
 import {
   defaultRetryPolicy,
   defineLocalStep,
   defineRemoteStep,
   defineWaitStep,
   DeployHeard,
+  Jump,
   deploySignal,
   DeployWatch,
   pullSignal,
@@ -13,13 +15,24 @@ import {
 import { z } from 'zod';
 import { cardAgents, cardAnswers, deployWaitSeconds, mergeWaitSeconds } from './catalog';
 import { claimed } from './claim';
-import { behind, cycled, ended, merged, opened, readied, rechecked, watched } from './cycle';
+import {
+  behind,
+  cycled,
+  ended,
+  merged,
+  opened,
+  readied,
+  rechecked,
+  reslotted,
+  watched,
+} from './cycle';
 import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';
 import { deployed } from './deploy';
 import { again, conflicted, resolved, unstuck } from './catchup';
 import { recycled, repaired, unparked } from './ci';
 import type { CardPorts } from '../shared/ports';
-import { catchUpPrompt, repairPrompt } from '../shared/prompts';
+import { catchUpPrompt, repairPrompt, revetPrompt } from '../shared/prompts';
+import { revetDue, revetted } from './revet';
 import {
   branched,
   branchFound,
@@ -42,6 +55,7 @@ import {
   Moved,
   PullClosed,
   PullConflict,
+  PullPushed,
   Vetted,
 } from '../shared/state';
 import { Reply } from '../shared/reply';
@@ -155,7 +169,7 @@ export function draftSteps(ports: CardPorts): readonly Step<unknown, unknown>[] 
 }
 
 /**
- * The CI cycles: each rerun is counted, and the third cycle repeats until the reruns `max_repairs` allows are spent or CI decides; a real failure goes on to the fixer, and a decided stage to ready.
+ * The CI cycles: each rerun is counted, and the third cycle repeats until the reruns `max_repairs` allows are spent or CI decides; a real failure goes on to the fixer, and a decided stage to the verifier's second look before ready.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -176,7 +190,7 @@ export function ciSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       name: 'ci-next',
       stage: 7,
       kind: 'local',
-      jumps: ['ci-3', 'ready', 'ci-park'],
+      jumps: ['ci-3', 'revet-gate', 'ci-park'],
       input: Drafted,
       output: Drafted,
       run: (context, state) => recycled(ports, context, state),
@@ -249,7 +263,7 @@ function parkSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 7,
       kind: 'local',
       show: true,
-      jumps: ['ci-fix', 'ended'],
+      jumps: ['ci-fix', 'ready', 'ended'],
       input: cardAnswers['ci-park'],
       output: z.union([Drafted, Halt]),
       run: (context, answer) => unparked(ports, context, answer),
@@ -303,19 +317,79 @@ export function catchUpSteps(ports: CardPorts): readonly Step<unknown, unknown>[
 }
 
 /**
- * Ready, and the wait for a person to merge.
+ * The verifier's second look at a change it held, once the repository's CI passed on the head: the gate that skips it without a session for any other change or a head already judged, the verifier with the vet stage's agent and timeout, and the reading of its answer, which goes on to ready.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function revetSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    defineLocalStep({
+      name: 'revet-gate',
+      stage: 7,
+      kind: 'local',
+      jumps: ['ready'],
+      input: Drafted,
+      output: Drafted,
+      run: async (_context, state) => revetDue(state),
+    }),
+    agentStep('revet', 7, cardAgents.verify, Drafted, revetPrompt, 'vet'),
+    carry('revetted', 7, Drafted, (context, reply) => revetted(ports, context, reply), ['revet']),
+  ];
+}
+
+/**
+ * A push a revision or a review of the pull request handed over: a checkout of its head, then CI from the start, so the verifier and ready decide afresh on that head as on the first; a pull request merged or closed meanwhile goes back to the merge wait, which hears it.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function handedSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    idempotent(
+      'pushed-slot',
+      7,
+      { input: Drafted, output: z.union([Drafted, PullWatch]) },
+      (state) => state.head,
+      (context, state, signal) => reslotted(ports, context, state, signal),
+      checksSeconds,
+    ),
+    defineLocalStep({
+      name: 'pushed-next',
+      stage: 7,
+      kind: 'local',
+      jumps: ['ci-1', 'merge'],
+      input: z.union([Drafted, PullWatch]),
+      output: z.union([Drafted, PullWatch]),
+      run: async (_context, state) =>
+        ok('pull' in state ? new Jump('ci-1', state) : new Jump('merge', state)),
+    }),
+  ];
+}
+
+/**
+ * A handed-over push, the verifier's second look, ready, which goes straight back to the merge wait for a pull request merged or closed meanwhile, and the wait for a person to merge.
  * @param ports The ports.
  * @returns The steps.
  */
 export function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   return [
+    ...handedSteps(ports),
+    ...revetSteps(ports),
     idempotent(
       'ready',
       7,
-      { input: Drafted, output: Drafted },
+      { input: Drafted, output: z.union([Drafted, PullWatch]) },
       (state) => String(state.pull.number),
       (context, state, signal) => readied(ports, context, state, signal),
     ),
+    defineLocalStep({
+      name: 'ready-next',
+      stage: 7,
+      kind: 'local',
+      jumps: ['merge'],
+      input: z.union([Drafted, PullWatch]),
+      output: z.union([Drafted, PullWatch]),
+      run: async (_context, state) => ok('pull' in state ? state : new Jump('merge', state)),
+    }),
     defineLocalStep({
       name: 'watch',
       stage: 8,
@@ -335,7 +409,7 @@ export function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] 
       timeoutSeconds: mergeWaitSeconds,
       outlivesDeadline: true,
       input: PullWatch,
-      output: z.union([PullClosed, PullConflict]),
+      output: z.union([PullClosed, PullConflict, PullPushed]),
     }),
   ];
 }
@@ -352,9 +426,9 @@ export function endSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 8,
       kind: 'local',
       show: true,
-      jumps: ['ended', 'catch-up-merge'],
-      input: z.union([PullClosed, PullConflict]),
-      output: z.union([DeployWatch, PullClosed, Halt, Drafted]),
+      jumps: ['ended', 'catch-up-merge', 'pushed-slot', 'merge'],
+      input: z.union([PullClosed, PullConflict, PullPushed]),
+      output: z.union([DeployWatch, PullClosed, Halt, Drafted, PullWatch]),
       run: (context, closed) => merged(ports, context, closed),
     }),
     defineWaitStep({

@@ -28,6 +28,7 @@ const defaultTimeoutMinutes = 240;
  * @param agent The agent.
  * @param input The input's schema.
  * @param prompt Builds the prompt from the input.
+ * @param settingsKey The `[stages]` entry whose agent and timeout it runs with; the step's own name when left out.
  * @returns The agent step.
  */
 export function agentStep<
@@ -41,6 +42,7 @@ export function agentStep<
   agent: string,
   input: z.ZodType<I>,
   prompt: (value: I) => string,
+  settingsKey: string = name,
 ): AgentStep<I, Reply> {
   return defineAgentStep({
     name,
@@ -51,7 +53,7 @@ export function agentStep<
     input,
     output: Reply,
     task: (value) => {
-      const settings = value.project?.stages[name];
+      const settings = value.project?.stages[settingsKey];
       const kept = settings === undefined ? defaultTimeoutMinutes : settings.timeoutMinutes;
       const timeoutMinutes = value.project === undefined ? undefined : kept;
       return {

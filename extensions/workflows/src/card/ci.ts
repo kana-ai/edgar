@@ -12,11 +12,11 @@ import { FixAnswer } from './loop';
 import { ask, heard, optionsOf } from './questions';
 
 /**
- * Sends a CI stage on after its cycles: undecided goes back to its last cycle, so a check gets every rerun `max_repairs` allows; a real failure goes on to the fixer, up to `max_repairs` fixes, then owes one question and parks on a person; a decided stage goes on to ready.
+ * Sends a CI stage on after its cycles: undecided goes back to its last cycle, so a check gets every rerun `max_repairs` allows; a real failure goes on to the fixer, up to `max_repairs` fixes, then owes one question and parks on a person; a decided stage goes on to the verifier's second look, which leads to ready.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param state The drafted state after a cycle.
- * @returns The state for the fixer, or a jump to the last cycle, to ready or to the park.
+ * @returns The state for the fixer, or a jump to the last cycle, to the second look or to the park.
  */
 export async function recycled(
   ports: CardPorts,
@@ -24,12 +24,12 @@ export async function recycled(
   state: z.infer<typeof Drafted>,
 ): Promise<
   Result<
-    z.infer<typeof Drafted> | Jump<'ci-3' | 'ready' | 'ci-park', z.infer<typeof Drafted>>,
+    z.infer<typeof Drafted> | Jump<'ci-3' | 'revet-gate' | 'ci-park', z.infer<typeof Drafted>>,
     CallFailure
   >
 > {
   const { failing } = state.ci;
-  if (failing === null) return ok(new Jump(settled(state.ci) ? 'ready' : 'ci-3', state));
+  if (failing === null) return ok(new Jump(settled(state.ci) ? 'revet-gate' : 'ci-3', state));
   if (state.repairs < ports.limits.maxRepairs) return ok(state);
   const asked = ciFailingQuestion(failing.check, state.repairs);
   const options = optionsOf(RetryOption.options);
@@ -88,7 +88,7 @@ export async function repaired(
 }
 
 /**
- * Follows a person's answer to a parked CI repair: one more round goes back to the fixer with the person's instruction kept; stop tells the card the pull request stays a draft and ends the run.
+ * Follows a person's answer to a parked CI repair: one more round goes back to the fixer with the person's instruction kept; stop tells the card the pull request stays a draft and ends the run, unless a revision handed over the push CI failed on: then the pull request is marked a draft with CI stopped, and the run goes back to the merge wait, so a later comment can still revise it.
  * @param ports The ports.
  * @param context The step's context.
  * @param answer The person's answer.
@@ -99,13 +99,24 @@ export async function unparked(
   context: LocalContext,
   answer: z.infer<typeof RetryAnswer>,
 ): Promise<
-  Result<Jump<'ci-fix' | 'ended', z.infer<typeof Drafted> | z.infer<typeof Halt>>, CallFailure>
+  Result<
+    Jump<'ci-fix' | 'ready' | 'ended', z.infer<typeof Drafted> | z.infer<typeof Halt>>,
+    CallFailure
+  >
 > {
   const state = await carried(ports, context, 'ci-park', Drafted);
   if (!state.ok) return state;
   if (answer.answer === 'one_more_round') {
     await moved(ports, context, state.value, 'working');
     return ok(new Jump('ci-fix', heard(state.value, answer.text)));
+  }
+  if (state.value.handed !== undefined) {
+    const { ci } = state.value;
+    const stopped: NonNullable<typeof ci.stopped> = {
+      reason: 'real_failures',
+      checks: [ci.failing?.check ?? 'CI'],
+    };
+    return ok(new Jump('ready', { ...state.value, ci: { ...ci, failing: null, stopped } }));
   }
   const found = problem(errors, 'error_flow_stopped', { step: 'the question about failing CI' });
   const link = pullLink(state.value.project.repository, state.value.pull);

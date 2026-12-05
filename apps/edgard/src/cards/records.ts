@@ -40,6 +40,8 @@ import {
   filedCard,
   notReplay,
   owe,
+  pullRuns,
+  pullSignal,
   PullWatch,
   replaying,
   sendSignal,
@@ -673,6 +675,39 @@ export function decideOf(): CardPorts['decide'] {
     });
     if (!sent.ok)
       throw new Error('the decision could not be kept on its own run', { cause: sent.error });
+  };
+}
+
+/**
+ * Builds the port that hands a push to a pull request, from a revision or a review, to the run that opened it: the newest unfinished card run in the sender's project holding that pull request, found as the comment intake finds the run a comment revises, gets the merge wait's signal, kept once per pushed head in the step's own transaction, which the wait takes as it takes the forge's word; a run on a release that cannot read it refuses it and goes on waiting, and a pull request no such run holds, such as a person's, hears nothing.
+ * @returns The port.
+ */
+export function handOverOf(): CardPorts['handOver'] {
+  return async (context, pushed) => {
+    const sender = await context.transaction
+      .selectFrom('runs')
+      .select(['project_id', 'release'])
+      .where('id', '=', context.runId)
+      .executeTakeFirstOrThrow();
+    const target = await pullRuns(context.transaction, sender.project_id, pushed.url)
+      .select('runs.id')
+      .where('runs.workflow', '=', cardWorkflow)
+      .where('runs.id', '!=', context.runId)
+      .limit(1)
+      .executeTakeFirst();
+    if (target === undefined) return;
+    const sent = await sendSignal(context.transaction, {
+      runId: runId.parse(target.id),
+      name: pullSignal,
+      dedupeKey: `${pushed.number}:pushed:${pushed.head}`,
+      payload: pushed,
+      sender: { kind: 'engine', id: 'hand-over' },
+      release: sender.release,
+    });
+    if (!sent.ok)
+      throw new Error('the push could not be handed to the run that opened the pull request', {
+        cause: sent.error,
+      });
   };
 }
 

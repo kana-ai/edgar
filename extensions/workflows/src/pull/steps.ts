@@ -30,6 +30,7 @@ import {
 import { bounded, verified } from '../card/checks';
 import { comment, halted } from '../card/tracker';
 import { FixAnswer } from '../card/loop';
+import { unjudged } from '../card/revet';
 import { carried, reread, type Reply } from '../shared/reply';
 import { plain, reviewDone } from '../shared/messages';
 import type { CardPorts, MergeFacts, SlotFacts, TreeFacts } from '../shared/ports';
@@ -822,6 +823,32 @@ export async function pushedFixes(
   if (head.error.kind === 'conflict')
     return ok({ ...state, review: { ...state.review, moved: true } });
   return head;
+}
+
+/**
+ * Hands the fixes pushed to a pull request to the run that opened it, found by the pull request, held, since no verifier judged them, with no check of Edgar's run on them, so it waits for CI on the new head and decides afresh whether the pull request is ready; a pull request no run opened, such as a person's, hears nothing, and a round that pushed nothing hands nothing over.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the hand-over joins.
+ * @param state The posted state after the push.
+ * @returns The same state.
+ */
+export async function handedFixes(
+  ports: CardPorts,
+  context: LocalContext,
+  state: Posted,
+): Promise<Result<Posted, CallFailure>> {
+  const { pull, review } = state;
+  if (review.pushed === undefined) return ok(state);
+  const { number, url } = pull;
+  await ports.handOver(context, {
+    repository: state.project.repository,
+    number,
+    state: 'pushed',
+    url,
+    head: review.pushed,
+    vetting: unjudged,
+  });
+  return ok(state);
 }
 
 /**

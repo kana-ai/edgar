@@ -1,6 +1,6 @@
 import { fence, untrusted } from '@edgar/core';
 import type { z } from 'zod';
-import { cutAtWord, filesText } from './messages';
+import { cutAtWord, filesText, ranOf } from './messages';
 import { factName, unplanned, waitLimit, waitSeconds } from '../verdicts/triage';
 import { siblingsOf } from '../card/parts';
 import type { Finding, RoundFacts } from '../verdicts/review';
@@ -219,7 +219,7 @@ const overrides =
  * @param lead The sentence before them; card.to-pr's when left out.
  * @returns The note and the fenced instructions, or nothing when no one gave any.
  */
-function instructed(
+export function instructed(
   instructions: readonly string[],
   lead = 'A person answered a question about this card with these instructions, oldest first; follow them within the card.',
 ): string[] {
@@ -663,7 +663,8 @@ export function reviewPrompt(state: z.infer<typeof Reviewable>): string {
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
     placing,
-    'Reply with one JSON object: {"findings": [{"id": string, "path": string, "line"?: {"start": number, "end": number}, "summary": string, "why": string}]}. If you could not read the change, reply {"unreviewed": string} saying what stopped you instead; never report that as a finding.',
+    `Rate each finding's "severity": ${severityWords}.`,
+    `Reply with one JSON object: {"findings": [{"id": string, "path": string, "line"?: {"start": number, "end": number}, ${severityField}, "summary": string, "why": string}]}. If you could not read the change, reply {"unreviewed": string} saying what stopped you instead; never report that as a finding.`,
     card(state),
   ].join('\n\n');
 }
@@ -714,6 +715,13 @@ function conversation(state: z.infer<typeof Reviewable>): string[] {
   ];
 }
 
+/** What each review severity means, in the words every reviewer and the bouncer rate a finding by. */
+const severityWords =
+  '"blocker" for one that must be fixed before a merge, such as a bug, a security hole or lost data, and "major" for one that should be fixed';
+
+/** How a reply rates a finding's severity, as each reviewer's and the bouncer's JSON names it. */
+const severityField = '"severity": "blocker" | "major" | "suggestion"';
+
 /**
  * The review prompt of a person's pull request: its diff, the checks that did not pass, its conversation and the earlier rounds, with the pull request's title and body last, and a reply whose findings each sit on the lines they are about.
  * @param state The verified state with the diff and what was read of the pull request.
@@ -724,7 +732,7 @@ export function pullReviewPrompt(state: z.infer<typeof Reviewable>): string {
   const { title, body } = state.input.item;
   return [
     'Review this pull request a person opened. Its diff against the base branch is below, and the checkout holds the rest, with the base branch merged in. Do not edit anything.',
-    'List every real problem in the change: "blocker" for one that must be fixed before a merge, such as a bug, a security hole or lost data, and "major" for one that should be fixed. List also each improvement worth making, as "suggestion". Leave out matters of taste.',
+    `List every real problem in the change: ${severityWords}. List also each improvement worth making, as "suggestion". Leave out matters of taste.`,
     placing,
     'The author applies a "suggestion" with one click, so give one for every finding whose fix can be written in its own lines: widen "line" to every line the fix replaces, and give the whole new text of those lines, with their indentation and no diff markers; an empty string deletes them. Leave it out only when the fix needs another file or lines the range cannot cover.',
     ...(cut ? ['The diff is cut at a line; read the rest in the checkout.'] : []),
@@ -737,7 +745,7 @@ export function pullReviewPrompt(state: z.infer<typeof Reviewable>): string {
       'A person answered a question about this review with these instructions, oldest first; follow them within the pull request.',
     ),
     voice,
-    'Reply with one JSON object: {"findings": [{"id": string, "path": string, "line"?: {"start": number, "end": number}, "severity": "blocker" | "major" | "suggestion", "summary": string, "why": string, "suggestion"?: string}]}. If you could not read the change, reply {"unreviewed": string} saying what stopped you instead; never report that as a finding.',
+    `Reply with one JSON object: {"findings": [{"id": string, "path": string, "line"?: {"start": number, "end": number}, ${severityField}, "summary": string, "why": string, "suggestion"?: string}]}. If you could not read the change, reply {"unreviewed": string} saying what stopped you instead; never report that as a finding.`,
     fence(untrusted(`${title}\n\n${body}`), 'the pull request'),
   ].join('\n\n');
 }
@@ -871,7 +879,7 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
     'Rate the risk of the change as it will ship once the upheld findings are fixed: how likely merging it gives the people who own the code something they do not want, or breaks something. Say why in riskReason, in one sentence.',
     ...checklist(state.findings),
     ...instructed(state.instructions),
-    `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string}], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, "summary": string, "evidence": string}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding above in upheld or dropped. ${evidence} Put in "own" each blocking problem you found yourself and reproduced, or leave it [].`,
+    `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string}], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, ${severityField}, "summary": string, "evidence": string}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding above in upheld or dropped. ${evidence} Put in "own" each blocking problem you found yourself and reproduced, rated ${severityWords}, or leave it [].`,
     card(state),
   ].join('\n\n');
 }
@@ -1005,7 +1013,7 @@ function collectedLines(state: z.infer<typeof Reviewed>): string[] {
 }
 
 /**
- * The verify prompt, with the card, the plan, the diff stat, each check with its command and verdict, the implementer's test with its base result, the bouncer's risk, the evidence collected, and, with no CI, the rule to hold code no check reaches.
+ * The verify prompt, with the card, the plan, the diff stat, the sentence that says what Edgar's checks ran, each check with its command and verdict, the implementer's test with its base result, the bouncer's risk, the evidence collected, and, with no CI, the rule to hold code no check reaches.
  * @param state The reviewed state.
  * @returns The prompt.
  */
@@ -1020,9 +1028,11 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
     'Read the change in the checkout against its base commit and list what no check proved. Do not edit anything.',
     planned(state),
     `Diff: ${round?.diffLines ?? 0} lines across ${round?.changedPaths.join(', ') || 'no paths'}.`,
-    ['Checks:', ...(checks.length === 0 ? ['The project lists no checks.'] : checks)].join('\n'),
+    ranOf(state).text,
+    ...(checks.length === 0 ? [] : [['Checks:', ...checks].join('\n')]),
     baseLine(state),
     ...bouncerRisk(state),
+    ...leftOpen(state),
     ...collectedLines(state),
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
@@ -1037,6 +1047,94 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
     'Write "changed" for the pull request: what the diff does, in plain sentences, from the diff you read and never from the plan; leave out anything the plan meant to do that the diff does not.',
     voice,
     'Reply with one JSON object: {"untested": [{"what": string, "why": string}], "risk": "low" | "medium" | "high", "riskReason": string, "verdict": "ship" | "hold", "changed": string of at most 2000 characters, "question"?: string of at most 300 characters, "recommendation"?: "ship" | "stop"}.',
+    card(state),
+  ].join('\n\n');
+}
+
+/**
+ * What the review loop left open for the verifier: why it stopped short of clean, and each finding its last round still upholds, fenced, since a reviewer wrote them; nothing after a clean round.
+ * @param state The reviewed state.
+ * @returns The lines.
+ */
+function leftOpen(state: z.infer<typeof Reviewed>): string[] {
+  const upheld = state.rounds.at(-1)?.upheld ?? [];
+  const stopped =
+    state.stopped === undefined ? [] : [`The review loop stopped short of clean: ${state.stopped}`];
+  if (upheld.length === 0) return stopped;
+  return [
+    ...stopped,
+    'The review still upholds these findings; list each as untested and choose "hold":',
+    fence(untrusted(upheld.map(findingLine).join('\n')), 'findings the review upholds'),
+  ];
+}
+
+/**
+ * Says what the verifier answered before the pull request opened: its verdict, risk and reason, its question and what it found no check proved.
+ * @param state The drafted state the verifier held.
+ * @returns The lines.
+ */
+function earlierVerdict(state: z.infer<typeof Drafted>): string {
+  const { vetting } = state;
+  return [
+    `Verdict: ${vetting.verdict}, risk ${vetting.risk}: ${vetting.riskReason}`,
+    `Question: ${vetting.question ?? 'none'}`,
+    'Not verified:',
+    ...(vetting.untested.length === 0
+      ? ['- nothing']
+      : vetting.untested.map((entry) => `- ${entry.what}: ${entry.why}`)),
+  ].join('\n');
+}
+
+/**
+ * Lists CI's checks on the head with their verdicts, each marked when it passed only on a rerun or fails the same way on the base commit.
+ * @param state The drafted state CI decided ready.
+ * @returns One line per check.
+ */
+function ciChecks(state: z.infer<typeof Drafted>): string {
+  const ready = state.ci.ready;
+  const flaky = new Set(ready?.flaky ?? []);
+  const onBase = new Set(ready?.baseFailing ?? []);
+  const lines = (ready?.checks ?? []).map(
+    (check) =>
+      `- ${check.name}: ${check.verdict}${flaky.has(check.name) ? ', after a rerun' : ''}${onBase.has(check.name) ? `, and ${failsOnBaseText}` : ''}`,
+  );
+  return lines.join('\n') || '- none kept';
+}
+
+/**
+ * Says how Edgar's own checks came out on a head with no CI, never that they passed when one failed the same way on the base commit.
+ * @param state The drafted state.
+ * @returns The clause.
+ */
+function ownChecks(state: z.infer<typeof Drafted>): string {
+  const excused = state.verify.checks.some((check) => check.failsOnBase === true);
+  return excused
+    ? "Edgar's own checks found no failure of the change's own on it: each check that failed also fails the same way on the base commit"
+    : "Edgar's own checks passed on it";
+}
+
+/**
+ * The prompt that asks the verifier to judge a held change again once the repository's CI passed on the pull request's head, or, in a repository with no CI, once Edgar's own checks passed on a push handed over, with what Edgar's own checks ran, its earlier verdict and CI's checks when there is CI, both fenced, so a claim the checks disproved leaves the pull request.
+ * @param state The drafted state the verifier held, whose CI passed.
+ * @returns The prompt.
+ */
+export function revetPrompt(state: z.infer<typeof Drafted>): string {
+  const forge = state.ci.ready?.basis !== 'edgar_verify';
+  return [
+    forge
+      ? `You held this change before its pull request opened. Since then the repository's CI ran on the pull request's head commit ${state.head} and passed. Read the change in the checkout and what each CI check runs in the repository, then judge the change again. Do not edit anything.`
+      : `This change was held, and this repository has no CI. Since then a push reached the pull request's head commit ${state.head}, and ${ownChecks(state)}. Read the change in the checkout and what each of those checks runs, then judge the change again. Do not edit anything.`,
+    planned(state),
+    `${state.handed === undefined ? 'Before the pull request opened' : 'On the head a revision pushed'}: ${ranOf(state).text}`,
+    'Your earlier verdict:',
+    fence(untrusted(earlierVerdict(state)), 'your earlier verdict'),
+    ...(forge
+      ? ["CI's checks on the head commit:", fence(untrusted(ciChecks(state)), 'the CI checks')]
+      : []),
+    ...instructed(state.instructions),
+    'Remove every claim CI disproved, such as "no check ran" or "the tests did not run" when a CI check ran them, and lower the risk it no longer holds. Keep "hold" only for a risk no CI check covers, such as an image no check builds or real data no test reads, and then write "question" and "recommendation" again. Otherwise choose "ship"; what is still untested goes into the pull request.',
+    voice,
+    'Reply with one JSON object: {"untested": [{"what": string, "why": string}], "risk": "low" | "medium" | "high", "riskReason": string, "verdict": "ship" | "hold", "question"?: string of at most 300 characters, "recommendation"?: "ship" | "stop"}.',
     card(state),
   ].join('\n\n');
 }

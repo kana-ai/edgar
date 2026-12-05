@@ -17,12 +17,14 @@ export type CiState =
       readonly checks: readonly string[];
     };
 
-/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, why no test fails on the base commit, or null, triage's reason as the cause, the verifier's risk, the card the title and the first line name, when the repository is private, the other parts of a change across repositories, what the evidence providers gave, and the address their kept images are linked under, or null, whether the project turns review off, the decisions before the plan, and why the pull request stays a draft and what to check when the verifier held it, or null. */
+/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the sentence that says what Edgar's checks ran, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, why no test fails on the base commit, or null, triage's reason as the cause, the verifier's risk, the card the title and the first line name, when the repository is private, the other parts of a change across repositories, what the evidence providers gave, and the address their kept images are linked under, or null, whether the project turns review off, the decisions before the plan, and why the pull request stays a draft and what to check when the verifier held it, or null. */
 export interface BodyInput {
   readonly plan: Plan;
   readonly cardTitle: UntrustedText;
   readonly verify: VerifyOutcome;
   readonly ci: CiState;
+  readonly ran: { readonly text: string; readonly any: boolean };
+  readonly test: { readonly name: string } | null;
   readonly proof: 'fails_on_base' | 'not_a_bug';
   readonly rounds: readonly RoundFacts[];
   readonly untested: readonly { readonly what: string; readonly why: string }[];
@@ -44,6 +46,7 @@ export interface BodyInput {
     readonly by?: 'edgar';
   }[];
   readonly held: string | null;
+  readonly left: string | null;
 }
 
 const typePrefix =
@@ -175,14 +178,21 @@ function checkLine(check: BodyInput['verify']['checks'][number]): string {
 }
 
 /**
- * What was verified: the base proof when it holds, then each check that passed.
+ * What was verified: the test written for the fault failing before the change, said to be gone after it only when that test itself passed among the checks on the change, then each check that passed.
  * @param input The body input.
  * @returns One list item each.
  */
 function verifiedItems(input: BodyInput): string[] {
-  const proved = input.proof === 'fails_on_base' && input.verify.verdict === 'passed';
+  const { test } = input;
+  const reproduced = input.proof === 'fails_on_base' && test !== null;
+  const gone =
+    reproduced &&
+    input.verify.checks.some((check) => check.name === test.name && check.verdict === 'passed');
+  const proof = gone
+    ? fault
+    : `The test written for the fault, ${test?.name ?? ''}, failed before the change.`;
   return [
-    ...(proved ? [`- **${fault}**`] : []),
+    ...(reproduced ? [`- **${plain(proof)}**`] : []),
     ...input.verify.checks.filter((check) => check.verdict === 'passed').map(checkLine),
   ];
 }
@@ -204,16 +214,12 @@ function gapItems(input: BodyInput): string[] {
 }
 
 /**
- * Says when Edgar ran no checks, then the CI.
+ * Says what Edgar's checks ran, in the sentence the card comment and the verifier read too, then the CI.
  * @param input The body input.
  * @returns The lines.
  */
 function checkedLines(input: BodyInput): string[] {
-  const none = input.verify.checks.length === 0;
-  return [
-    ...(none ? ['Edgar ran no checks: the project lists none.', ''] : []),
-    ...ciLines(input.ci, !none),
-  ];
+  return [input.ran.text, '', ...ciLines(input.ci, input.ran.any)];
 }
 
 /**
@@ -510,6 +516,7 @@ export function pullText(input: BodyInput): { readonly title: string; readonly b
     '',
     ...(gist === undefined ? [] : [gist, '']),
     ...(input.held === null ? [] : [input.held, '']),
+    ...(input.left === null ? [] : [input.left, '']),
     ...(input.closes === null ? [] : [`Closes #${input.closes}.`, '']),
     ...partLines(input.parts),
     ...evidenceLines(input.evidence, input.publicAddress),

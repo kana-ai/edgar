@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import {
   err,
   microUsd,
+  projectId,
   ok,
   untrusted,
   upstreamId,
@@ -11,7 +12,7 @@ import {
   type PullRequest,
   type RunId,
 } from '@edgar/core';
-import { transaction } from '@edgar/database';
+import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import type { WatchFailure } from '../../src/feeds/faults';
@@ -187,6 +188,17 @@ async function closedComments() {
     .execute();
 }
 
+/**
+ * Waits a while, so another transaction can get as far as it will.
+ * @param milliseconds How long.
+ * @returns Once the time passed.
+ */
+async function pause(milliseconds: number): Promise<void> {
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, milliseconds);
+  });
+}
+
 describe('watchPulls', () => {
   test('tells an open pull request once that its card closed upstream, and says nothing on one that merged', async () => {
     await forgetPullWaits();
@@ -269,6 +281,81 @@ describe('watchPulls', () => {
       payloads: [{ number: 4, state: 'conflicting', head: 'a'.repeat(40) }],
     });
     expect(await stateOf(computing)).toEqual({ status: 'waiting', payloads: [] });
+  });
+
+  test('leaves a run waiting on a conflict while a revision of it is under way, and wakes it once the revision ended', async () => {
+    await forgetPullWaits();
+    const parent = await waitingOn({ mount: 'github', repository: 'octo/example', number: 4 });
+    const { project_id: project } = await database()
+      .selectFrom('runs')
+      .select('project_id')
+      .where('id', '=', parent)
+      .executeTakeFirstOrThrow();
+    const revision = await seedRun(database(), projectId.parse(project), 'revise:c9');
+    await database()
+      .updateTable('runs')
+      .set({ input: jsonb({ runId: parent }) })
+      .where('id', '=', revision)
+      .execute();
+    const forges = new Map([['github', forgeOf(new Map<number, Said>([[4, 'conflicting']]))]]);
+    const options = { forges, release, signal: new AbortController().signal, limit: 50 };
+    await watchPulls(database(), options);
+    expect(await stateOf(parent)).toEqual({ status: 'waiting', payloads: [] });
+    await placeRun(database(), revision, 'running');
+    await database()
+      .updateTable('runs')
+      .set({ status: 'succeeded', finished_at: new Date() })
+      .where('id', '=', revision)
+      .execute();
+    await watchPulls(database(), options);
+    expect(await stateOf(parent)).toMatchObject({
+      status: 'pending',
+      payloads: [{ number: 4, state: 'conflicting' }],
+    });
+  });
+
+  test('a conflict read while another transaction starts a revision of the run waits for it, then leaves the run waiting', async () => {
+    await forgetPullWaits();
+    const parent = await waitingOn({ mount: 'github', repository: 'octo/example', number: 5 });
+    const { project_id: project } = await database()
+      .selectFrom('runs')
+      .select('project_id')
+      .where('id', '=', parent)
+      .executeTakeFirstOrThrow();
+    let open = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    let locked = false;
+    const revision = await seedRun(database(), projectId.parse(project), 'revise:c10');
+    const starting = transaction(database(), async (locking) => {
+      await locking.selectFrom('runs').select('id').where('id', '=', parent).forUpdate().execute();
+      await locking
+        .updateTable('runs')
+        .set({ input: jsonb({ runId: parent }) })
+        .where('id', '=', revision)
+        .execute();
+      locked = true;
+      await gate;
+      return ok(undefined);
+    });
+    while (!locked) await pause(10);
+    const forges = new Map([['github', forgeOf(new Map<number, Said>([[5, 'conflicting']]))]]);
+    let watched = false;
+    const watching = watchPulls(database(), {
+      forges,
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+    }).then(() => {
+      watched = true;
+    });
+    await pause(300);
+    expect(watched).toBe(false);
+    open();
+    await starting;
+    await watching;
+    expect(await stateOf(parent)).toEqual({ status: 'waiting', payloads: [] });
   });
 
   test('counts a failed read, an unknown mount and a malformed input as failed, with the run, the stage and the code, and signals nothing', async () => {
@@ -429,6 +516,43 @@ describe('watchPulls reading comments', () => {
       .execute();
     return rows.map((row) => row.trigger_key);
   }
+
+  test('reads the comments written since the run first waited for the merge, so one written while it decided afresh after a push is read', async () => {
+    const project = await cardRunWaiting();
+    const run = await database()
+      .selectFrom('runs')
+      .select('id')
+      .where('project_id', '=', project)
+      .executeTakeFirstOrThrow();
+    const first = new Date(Date.now() - 3_600_000);
+    await database()
+      .updateTable('steps')
+      .set({ iteration: 1 })
+      .where('run_id', '=', run.id)
+      .where('name', '=', 'merge')
+      .execute();
+    await seedStep(database(), {
+      run_id: run.id,
+      seq: 5,
+      name: 'merge',
+      kind: 'wait',
+      status: 'succeeded',
+      created_at: first,
+      started_at: first,
+      finished_at: first,
+      input: JSON.stringify({ mount: 'github', repository: 'acme/app', number: 7 }),
+    });
+    const asked: Date[] = [];
+    const forge: Forge = {
+      ...forgeOf(new Map([[7, 'computing']])),
+      comments: async (_repository, _number, since) => {
+        asked.push(since);
+        return ok([]);
+      },
+    };
+    await watchPulls(database(), { ...reading([]), forges: new Map([['github', forge]]) });
+    expect(asked.map((since) => since.getTime())).toEqual([first.getTime()]);
+  });
 
   test("starts one revise run for a team member's review on the pull request of a run whose card came from another tracker", async () => {
     const project = await cardRunWaiting();

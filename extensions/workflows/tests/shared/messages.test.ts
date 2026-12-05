@@ -6,12 +6,16 @@ import {
   declinedNotice,
   declinedText,
   heldBecause,
+  heldText,
   holdQuestion,
   openedText,
   ownBrief,
   plain,
   questionNotice,
+  ranOf,
   refusedText,
+  reviewDoneSummary,
+  revisedText,
   withEvidence,
 } from '../../src/shared/messages';
 import { RunInput } from '../../src/shared/state';
@@ -136,31 +140,192 @@ describe('model text in a message', () => {
 });
 
 describe('openedText', () => {
+  const ran = { text: 'My checks ran on this change: unit passed.', any: true };
+  const none = { text: 'No check of mine ran on this change: the project lists none.', any: false };
+
   test('names whose request the card is, by name, when a person asked for it', () => {
-    expect(
-      openedText('[acme/web#7](https://example.com/7)', 'passed', 'none', 'Ada Lovelace'),
-    ).toBe(
-      'I opened a pull request for this on behalf of Ada Lovelace: [acme/web#7](https://example.com/7). My checks passed; this repository has no CI. It needs a review and a merge.',
+    expect(openedText('[acme/web#7](https://example.com/7)', ran, 'none', 'Ada Lovelace')).toBe(
+      'I opened a pull request for this on behalf of Ada Lovelace: [acme/web#7](https://example.com/7). My checks ran on this change: unit passed. This repository has no CI. It needs a review and a merge.',
+    );
+  });
+
+  test('says nothing tested a change no check ran on in a repository with no CI', () => {
+    expect(openedText('link', none, 'none', undefined)).toBe(
+      'I opened a pull request for this: link. No check of mine ran on this change: the project lists none. This repository has no CI, so nothing has tested it. It needs a review and a merge.',
     );
   });
 
   test('names a person known only by address by the part before the @, and nobody for a blank name', () => {
-    expect(openedText('link', 'passed', 'none', 'ada@example.com')).toStartWith(
+    expect(openedText('link', ran, 'none', 'ada@example.com')).toStartWith(
       'I opened a pull request for this on behalf of ada: link.',
     );
-    expect(openedText('link', 'passed', 'none', ' ')).toStartWith(
+    expect(openedText('link', ran, 'none', ' ')).toStartWith(
       'I opened a pull request for this: link.',
     );
   });
 
   test('points to the images of the change at the top of the pull request when the run kept some', () => {
-    expect(openedText('link', 'passed', 'expected', undefined, 2)).toBe(
-      'I opened a pull request for this: link. My checks passed; CI is running. It shows 2 images of the change at the top. It needs a review and a merge.',
+    expect(openedText('link', ran, 'expected', undefined, 2)).toBe(
+      'I opened a pull request for this: link. My checks ran on this change: unit passed. CI is running. It shows 2 images of the change at the top. It needs a review and a merge.',
     );
-    expect(openedText('link', 'passed', 'expected', undefined, 1)).toContain(
+    expect(openedText('link', ran, 'expected', undefined, 1)).toContain(
       'It shows 1 image of the change at the top.',
     );
-    expect(openedText('link', 'passed', 'expected', undefined, 0)).not.toContain('image');
+    expect(openedText('link', ran, 'expected', undefined, 0)).not.toContain('image');
+  });
+});
+
+describe('ranOf', () => {
+  const facts = {
+    verify: { checks: [{ name: 'unit', verdict: 'passed' }] },
+    project: { checks: [{}] },
+    proof: 'not_a_bug',
+    test: null,
+  } as const;
+
+  test('names each check that ran with its verdict, and the base result of a check failing there too', () => {
+    const checks = [
+      { name: 'unit', verdict: 'passed' },
+      { name: 'lint', verdict: 'failed', failsOnBase: true },
+    ] as const;
+    expect(ranOf({ ...facts, verify: { checks } })).toEqual({
+      text: 'My checks ran on this change: unit passed; lint failed, and fails the same way on the base commit.',
+      any: true,
+    });
+  });
+
+  test.each([
+    [[], 'the project lists none'],
+    [[{}], "none of the project's checks covers the paths it changes"],
+  ])('says why no check ran', (checks, why) => {
+    expect(ranOf({ ...facts, verify: { checks: [] }, project: { checks } })).toEqual({
+      text: `No check of mine ran on this change: ${why}.`,
+      any: false,
+    });
+  });
+
+  test('adds the test written for the fault when it failed on the base commit', () => {
+    expect(ranOf({ ...facts, proof: 'fails_on_base', test: { name: 'button' } }).text).toBe(
+      'My checks ran on this change: unit passed. The test written for the fault, button, failed on the base commit, as it must.',
+    );
+  });
+});
+
+describe('ranOf with a check that could not run', () => {
+  const facts = { project: { checks: [{}] }, proof: 'not_a_bug', test: null } as const;
+
+  test('never says a check that could not run ran, and counts it as no check that ran', () => {
+    const checks = [{ name: 'lint', verdict: 'unavailable', advisory: true }] as const;
+    expect(ranOf({ ...facts, verify: { checks } })).toEqual({
+      text: 'No check of mine ran on this change: lint, advisory, so it does not block the change, could not run.',
+      any: false,
+    });
+  });
+
+  test('names the checks that ran apart from one that could not', () => {
+    const checks = [
+      { name: 'unit', verdict: 'passed' },
+      { name: 'e2e', verdict: 'unavailable' },
+    ] as const;
+    expect(ranOf({ ...facts, verify: { checks } }).text).toBe(
+      'My checks ran on this change: unit passed. E2e could not run.',
+    );
+  });
+
+  test('says a head pushed with none of my checks run on it had none', () => {
+    expect(ranOf({ ...facts, verify: { checks: [] }, unchecked: true }).text).toBe(
+      'No check of mine ran on this change: the head was pushed with no check of mine run on it.',
+    );
+  });
+});
+
+describe('revisedText', () => {
+  const said = {
+    done: [{ change: 'Moved the delay into a named constant' }],
+    answered: [],
+    refused: [{ point: 'Rename the module', reason: 'Renaming it would break two callers' }],
+    noticed: [],
+  };
+
+  test('lists the changes as done once pushed, with what the verifier held for a person', () => {
+    expect(
+      revisedText(said, {
+        kind: 'pushed',
+        link: 'the link',
+        held: { upheld: [], untested: ['The new constant'], stopped: false },
+      }),
+    ).toBe(
+      [
+        'I pushed the change to the link. My verifier held it for a person to check before the merge, since nothing proved this: The new constant.',
+        '',
+        'Done:',
+        '- Moved the delay into a named constant.',
+        '',
+        'Not done:',
+        '- Rename the module: Renaming it would break two callers.',
+      ].join('\n'),
+    );
+  });
+
+  test.each([
+    ['nothing to push', { kind: 'unchanged' } as const, 'I made no change to the code.'],
+    [
+      'failing checks, with those that fail on the base commit apart',
+      { kind: 'failed', checks: ['unit'], onBase: ['lint'] } as const,
+      'I made the change but did not push it, because these checks did not pass: unit. lint also fail on the base commit, so they did not count against it.',
+    ],
+    [
+      'a refusal that is not a check',
+      {
+        kind: 'refused',
+        reason: 'The change touches paths the project marks protected: a.ts.',
+      } as const,
+      'I did not push my edits: The change touches paths the project marks protected: a.ts.',
+    ],
+    [
+      'a question the reviser still had',
+      { kind: 'asked', question: 'Which delay' } as const,
+      'I did not push my edits: I still had a question: Which delay.',
+    ],
+  ])('lists nothing as done when nothing was pushed: %s', (_name, outcome, head) => {
+    expect(revisedText(said, outcome)).toBe(
+      [
+        head,
+        '',
+        'Not done:',
+        '- Moved the delay into a named constant, not pushed.',
+        '- Rename the module: Renaming it would break two callers.',
+      ].join('\n'),
+    );
+  });
+});
+
+describe('reviewDoneSummary', () => {
+  test('names each point not done and why the push is held, in the words of where each hold came from', () => {
+    const held = {
+      upheld: ['Double submit (a.ts)'],
+      untested: ['The new constant'],
+      stopped: false,
+    };
+    expect(reviewDoneSummary(['Rename the module: it breaks callers'], held)).toBe(
+      'Applied part of the changes asked for in review. Not done: Rename the module: it breaks callers. It is held for a person to check before the merge, since my review still upholds: Double submit (a.ts). My verifier also held it, since nothing proved this: The new constant.',
+    );
+    expect(reviewDoneSummary([], { upheld: [], untested: [], stopped: false })).toBe(
+      'Applied the changes asked for in review.',
+    );
+    expect(reviewDoneSummary([], { upheld: [], untested: [], stopped: true })).toBe(
+      'Applied the changes asked for in review. It is held for a person to check before the merge, since my review stopped short of clean.',
+    );
+  });
+});
+
+describe('heldText', () => {
+  test.each([
+    ['opened', 'I opened my pull request the link as a draft because'],
+    ['kept', 'My pull request the link stays a draft after the latest push because'],
+    ['ready', 'My pull request the link should be a draft because'],
+  ] as const)('says how a held pull request stands: %s', (how, start) => {
+    expect(heldText('the link', 'No check ran', undefined, how)).toStartWith(start);
   });
 });
 

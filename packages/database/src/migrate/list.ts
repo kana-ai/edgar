@@ -64,6 +64,7 @@ import * as orphanRetries from '../../migrations/0062_orphan_retries';
 import * as accessTokens from '../../migrations/0063_access_tokens';
 import * as pauseAllowance from '../../migrations/0064_pause_allowance';
 import * as outboxRunIndex from '../../migrations/0065_outbox_run_index';
+import * as takenSignals from '../../migrations/0066_taken_signals';
 
 /** Every migration by name, imported statically so a bundled release carries them. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -132,4 +133,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0063_access_tokens': accessTokens,
   '0064_pause_allowance': pauseAllowance,
   '0065_outbox_run_index': outboxRunIndex,
+  '0066_taken_signals': takenSignals,
 };

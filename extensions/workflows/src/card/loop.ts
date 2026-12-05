@@ -228,29 +228,23 @@ async function stuck(
   return halted(ports, context, state, blockedText(reason), found);
 }
 
+/** What a workflow that reviews a change does after a review round or a fixer's reply, decided once for card.to-pr and card.revise: fix, check the change again, go on clean to the verifier, or stop short of clean with why. */
+export type LoopNext =
+  | { readonly kind: 'fix'; readonly state: z.infer<typeof Reviewed> }
+  | { readonly kind: 'verify'; readonly state: z.infer<typeof Proved> }
+  | { readonly kind: 'clean'; readonly state: z.infer<typeof Reviewed> }
+  | { readonly kind: 'stuck'; readonly state: z.infer<typeof Reviewed>; readonly reason: string };
+
 /**
- * Decides after a review round with nextRound, first adding the files the change touched beyond the plan to its paths: blocking findings go on to the fixer, also past `review_passes` while they shrink every round; clean jumps to the evidence, which the verifier's stage follows, unless the round reviewed only a fix's changes, which first gets one full review; a review that could not read the change gets one more round by itself, and any other stop short of clean, growth, a tree seen before, the same findings again or rounds spent with findings that did not shrink, plans the change again with what the loop learned; nobody is asked.
- * @param ports The ports.
- * @param context The step's context.
+ * Decides after a review round with nextRound, first adding the files the change touched beyond the plan to its paths: blocking findings go on to the fixer, also past `review_passes` while they shrink every round; clean goes on to the verifier, unless the round reviewed only a fix's changes, which first gets one full review; a review that could not read the change gets one more round by itself, and any other stop short of clean, growth, a tree seen before, the same findings again or rounds spent with findings that did not shrink, is stuck with what the loop learned.
+ * @param ports The ports, for the review passes.
  * @param state The reviewed state.
- * @returns The jump to the fixer, the evidence, verify, the planner or the end.
+ * @returns What the loop does next.
  */
-export async function decided(
-  ports: CardPorts,
-  context: LocalContext,
+export function afterRound(
+  ports: Pick<CardPorts, 'limits'>,
   state: z.infer<typeof Reviewed>,
-): Promise<
-  Result<
-    Jump<
-      'collect' | 'fix' | 'verify' | 'plan' | 'ended',
-      | z.infer<typeof Reviewed>
-      | z.infer<typeof Proved>
-      | z.infer<typeof Triaged>
-      | z.infer<typeof Halt>
-    >,
-    CallFailure
-  >
-> {
+): LoopNext {
   const { growthRatio, extraFiles } = state.project.knobs;
   const limits = {
     ...reviewLimits,
@@ -260,44 +254,112 @@ export async function decided(
   };
   const next = nextRound(state.rounds, limits, state.plan.paths);
   const wider = widened(state);
-  if (next.continue) return ok(new Jump('fix', wider));
+  if (next.continue) return { kind: 'fix', state: wider };
   const { stop } = next;
-  if (stop.kind === 'clean') return ok(cleared(wider, limits.passes));
+  if (stop.kind === 'clean') return cleared(wider, limits.passes);
   if (stop.kind === 'unreviewed' && state.extraRound !== true)
-    return ok(oneMoreRound({ ...wider, extraRound: true }));
-  const reason = parkReason(stop, state.rounds.at(-1)?.upheld ?? []);
-  return ok(await stuck(ports, context, wider, reason));
+    return oneMoreRound({ ...wider, extraRound: true });
+  return {
+    kind: 'stuck',
+    state: wider,
+    reason: parkReason(stop, state.rounds.at(-1)?.upheld ?? []),
+  };
 }
 
 /**
- * Follows a clean round: on to the evidence, or, when the round reviewed only what the last fix changed, back to verify for one full review of the whole change before the verifier; that review counts as a round like any other, and since only rounds before the last `review_passes` allows review only a fix, it never adds a round past that limit.
+ * Decides after the fixer's reply: a fixed change goes back to verify, which runs the checks again before the next review, with what the fixer said kept on the round; a refusal keeps the fixer's edits and is stuck with the refusal.
+ * @param state The reviewed state the fixer worked on.
+ * @param said The fixer's reply.
+ * @returns Verify, or stuck.
+ */
+export function afterFix(
+  state: z.infer<typeof Reviewed>,
+  said: z.infer<typeof FixAnswer>,
+): Extract<LoopNext, { readonly kind: 'verify' | 'stuck' }> {
+  if ('refusal' in said)
+    return {
+      kind: 'stuck',
+      state,
+      reason: `My fixer could not fix every finding: ${said.refusal}`,
+    };
+  const { verify: _verify, rounds, ...proved } = state;
+  return { kind: 'verify', state: { ...proved, rounds: withChanged(rounds, said) } };
+}
+
+/**
+ * Follows the review loop in card.to-pr: the fixer, verify, the evidence before the verifier, or, stuck, the planner with what the loop learned, and the end once the run planned again as often as it may; nobody is asked.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the comment joins.
+ * @param next What the loop does next.
+ * @returns The jump.
+ */
+async function followed(
+  ports: CardPorts,
+  context: LocalContext,
+  next: LoopNext,
+): Promise<
+  Jump<
+    'collect' | 'fix' | 'verify' | 'plan' | 'ended',
+    | z.infer<typeof Reviewed>
+    | z.infer<typeof Proved>
+    | z.infer<typeof Triaged>
+    | z.infer<typeof Halt>
+  >
+> {
+  switch (next.kind) {
+    case 'fix':
+      return new Jump('fix', next.state);
+    case 'verify':
+      return new Jump('verify', next.state);
+    case 'clean':
+      return new Jump('collect', next.state);
+    case 'stuck':
+      return stuck(ports, context, next.state, next.reason);
+    default:
+      next satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
+/**
+ * Decides after a review round of card.to-pr with afterRound and follows it.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The reviewed state.
+ * @returns The jump to the fixer, the evidence, verify, the planner or the end.
+ */
+export async function decided(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Reviewed>,
+): Promise<Result<Awaited<ReturnType<typeof followed>>, CallFailure>> {
+  return ok(await followed(ports, context, afterRound(ports, state)));
+}
+
+/**
+ * Follows a clean round: on to the verifier, or, when the round reviewed only what the last fix changed, back to verify for one full review of the whole change before the verifier; that review counts as a round like any other, and since only rounds before the last `review_passes` allows review only a fix, it never adds a round past that limit.
  * @param state The reviewed state.
  * @param passes The rounds `review_passes` allows.
- * @returns The jump to the evidence or to verify.
+ * @returns Clean, or verify.
  */
-function cleared(
-  state: z.infer<typeof Reviewed>,
-  passes: number,
-): Jump<'collect' | 'verify', z.infer<typeof Reviewed> | z.infer<typeof Proved>> {
+function cleared(state: z.infer<typeof Reviewed>, passes: number): LoopNext {
   const { rounds, project, slot } = state;
   const before = rounds.slice(0, -1);
   if (!reviewsFixOnly(before, passes, project.knobs.fullFirstReview, slot.saved))
-    return new Jump('collect', state);
+    return { kind: 'clean', state };
   const { verify: _verify, ...proved } = state;
-  return new Jump('verify', proved);
+  return { kind: 'verify', state: proved };
 }
 
 /**
  * One more round of the review loop: back to the fixer, or to verify and a new review when the last review could not read the change.
  * @param state The reviewed state.
- * @returns The jump to the fixer or to verify.
+ * @returns Fix, or verify.
  */
-function oneMoreRound(
-  state: z.infer<typeof Reviewed>,
-): Jump<'fix' | 'verify', z.infer<typeof Reviewed> | z.infer<typeof Proved>> {
-  if ((state.rounds.at(-1)?.unreviewed ?? null) === null) return new Jump('fix', state);
+function oneMoreRound(state: z.infer<typeof Reviewed>): LoopNext {
+  if ((state.rounds.at(-1)?.unreviewed ?? null) === null) return { kind: 'fix', state };
   const { verify: _verify, ...proved } = state;
-  return new Jump('verify', proved);
+  return { kind: 'verify', state: proved };
 }
 
 /**
@@ -328,13 +390,9 @@ export async function fixed(
   const read = reread('fix', reply, FixAnswer, stored.value);
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
-  const { value: said, state } = read.value;
-  if ('refusal' in said)
-    return ok(
-      await stuck(ports, context, state, `My fixer could not fix every finding: ${said.refusal}`),
-    );
-  const { verify: _verify, rounds, ...proved } = state;
-  return ok(new Jump('verify', { ...proved, rounds: withChanged(rounds, said) }));
+  const next = afterFix(read.value.state, read.value.value);
+  if (next.kind === 'verify') return ok(new Jump('verify', next.state));
+  return ok(await stuck(ports, context, next.state, next.reason));
 }
 
 /**

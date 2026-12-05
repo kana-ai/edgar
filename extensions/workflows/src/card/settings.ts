@@ -4,7 +4,7 @@ import type { z } from 'zod';
 import { errors } from '../error';
 import { ask, heard, optionsOf } from './questions';
 import { afterTriage } from './triage';
-import { cleared } from './vetting';
+import { cleared, unvetted } from './vetting';
 import { approveQuestion, stoppedText, triageOffReason } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import {
@@ -128,7 +128,7 @@ export async function triageGate(
  * @param state The state the stage starts with.
  * @returns The jump to the stage, the state the approval waits with, or undefined for a stage turned off.
  */
-async function gate<S extends z.infer<typeof Slotted>>(
+export async function gate<S extends z.infer<typeof Slotted>>(
   ports: CardPorts,
   context: LocalContext,
   stage: ApprovableStage,
@@ -239,11 +239,7 @@ export async function vetGate(
   const gated = await gate(ports, context, 'vet', state);
   if (gated !== undefined) return ok(gated);
   const { reask: _reask, ...reviewed } = state;
-  const { risk, riskReason } = reviewed.plan;
-  const next = await cleared(ports, context, {
-    ...reviewed,
-    vetting: { untested: [], risk, riskReason, verdict: 'ship' },
-  });
+  const next = await cleared(ports, context, { ...reviewed, vetting: unvetted(reviewed) });
   if (!next.ok) return next;
   return ok(next.value instanceof Jump ? next.value : new Jump('hold', next.value));
 }

@@ -14,6 +14,7 @@ import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { authorOnlyText, doneText, movedText, unlinkedText } from '../../src/pull/answers';
 import { Posted } from '../../src/pull/state';
+import { unjudged } from '../../src/card/revet';
 import { pullReview } from '../../src/pull/workflow';
 import type { TreeFacts } from '../../src/shared/ports';
 import { bouncerFindingLimit, reviewerFindingLimit, upheldLimit } from '../../src/shared/state';
@@ -1238,6 +1239,7 @@ describe('pullReview', () => {
       'verify',
       'passed',
       'push',
+      'handed',
       'threaded',
       'replied',
       'ended',
@@ -2542,6 +2544,7 @@ describe('pullReview', () => {
       'fix',
       'fixed',
       'push',
+      'handed',
       'threaded',
       'replied',
       'ended',
@@ -2592,4 +2595,48 @@ describe('pullReview', () => {
       expect(state.commits.every((commit) => commit.branch === 'move-button')).toBe(true);
     },
   );
+});
+
+describe("a review's push to a pull request", () => {
+  test('is handed over by its pull request, held and with no check of Edgar run on it, so the run that opened it, if any, waits for CI and judges the new head again', async () => {
+    const state = world();
+    reviewing(state, [onHunk, offHunk]);
+    state.effects.fix = [fixTo('tree-2')];
+    const workflow = flow(
+      state,
+      (pull) => ({ ...pull, head: 'move-button' }),
+      [],
+      [],
+      'just_fix_it',
+    );
+    const driven = await drive(workflow, state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.handed).toEqual([
+      {
+        pushed: {
+          repository: 'octo/example',
+          number: 12,
+          state: 'pushed',
+          url: team.item.url,
+          head: made,
+          vetting: unjudged,
+        },
+      },
+    ]);
+    expect(state.log.indexOf('forge:commit')).toBeLessThan(
+      state.log.indexOf(`handOver:${team.item.url}`),
+    );
+  });
+
+  test('a round that pushed nothing hands nothing over', async () => {
+    const state = world();
+    reviewing(state, [onHunk, offHunk]);
+    await drive(
+      flow(state, (pull) => pull, [], [], 'just_fix_it'),
+      state,
+      team,
+    );
+    expect(state.log).not.toContain('forge:commit');
+    expect(state.handed).toEqual([]);
+  });
 });
