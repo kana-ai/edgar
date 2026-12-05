@@ -3,7 +3,7 @@ import type { DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { cardNameOf } from '../delivery/endings';
 import type { RunStatus } from '../machine/run';
-import { pullSignal } from '../store/signals';
+import { pullSignal, sendSignal, writerSignal } from '../store/signals';
 import { filedCard, ofCards } from './family';
 import type { CommentFeed } from './intake';
 
@@ -13,11 +13,27 @@ const endedStatuses: readonly RunStatus[] = ['succeeded', 'failed', 'cancelled']
 /** The link of the pull request a step's output holds. */
 const pullUrl = sql<string>`steps.output->'pull'->>'url'`;
 
-/** Whether a revision of the run is still unfinished, so it alone writes to the pull request's branch. */
-const revising = sql<boolean>`exists (select 1 from runs revision where revision.project_id = runs.project_id and revision.input->>'runId' = runs.id::text and revision.trigger_key like 'revise:%' and revision.status not in ('succeeded', 'failed', 'cancelled'))`;
+/**
+ * Whether another run still writes to the run's pull request branch: a revision of it, or a review that claimed the branch, unfinished.
+ * @param except A writer whose own claim does not count.
+ * @returns The condition.
+ */
+function writing(except?: RunId) {
+  const other = except === undefined ? sql`` : sql`and writer.id <> ${except}`;
+  return sql<boolean>`(exists (select 1 from runs revision where revision.project_id = runs.project_id and revision.input->>'runId' = runs.id::text and revision.trigger_key like 'revise:%' and revision.status not in ('succeeded', 'failed', 'cancelled')) or exists (select 1 from signals claim join runs writer on writer.id::text = claim.payload->>'runId' where claim.run_id = runs.id and claim.name = ${writerSignal} and writer.status not in ('succeeded', 'failed', 'cancelled') ${other}))`;
+}
 
-/** Whether the run rests: waiting for its pull request's merge or parked, with no revision of it unfinished, so a revision started now is the only writer to its branch. */
-const resting = sql<boolean>`(runs.status = 'parked' or (runs.status = 'waiting' and runs.wait_signal = ${pullSignal})) and not ${revising}`;
+/**
+ * Whether the run rests: waiting for its pull request's merge or parked, with no other writer to its branch unfinished, so a writer that starts now is the only one.
+ * @param except A writer whose own claim does not count.
+ * @returns The condition.
+ */
+function restingFor(except?: RunId) {
+  return sql<boolean>`(runs.status = 'parked' or (runs.status = 'waiting' and runs.wait_signal = ${pullSignal})) and not ${writing(except)}`;
+}
+
+/** Whether a revision of the run, or a review that claimed its branch, is still unfinished, so it alone writes to the pull request's branch. */
+const revising = writing();
 
 /**
  * Selects the steps of a project's unfinished runs whose output holds a pull request, newest run and step first, whatever the run is doing, so a run deciding again after a push still counts; the comment intake finds the run a comment revises from it, and a hand-over the run that opened the pull request it pushed to.
@@ -110,13 +126,18 @@ async function revisableOf(
  * Locks a run's row for the rest of the transaction, then reads whether it rests in a statement of its own, so the read sees every revision a transaction that held the lock before committed.
  * @param open The transaction.
  * @param run The run.
+ * @param except A writer whose own claim does not count, as a review's earlier one.
  * @returns True when it rests.
  */
-async function restsLocked(open: DatabaseTransaction, run: RunId): Promise<boolean> {
+async function restsLocked(
+  open: DatabaseTransaction,
+  run: RunId,
+  except?: RunId,
+): Promise<boolean> {
   await open.selectFrom('runs').select('id').where('id', '=', run).forUpdate().execute();
   const row = await open
     .selectFrom('runs')
-    .select(resting.as('resting'))
+    .select(restingFor(except).as('resting'))
     .where('id', '=', run)
     .executeTakeFirst();
   return row?.resting === true;
@@ -190,11 +211,11 @@ export async function revisableById(
 }
 
 /**
- * Tells whether a run has a revision still unfinished, so a catch-up of its own would race that revision's push; locked, it first locks the run's row for the rest of the transaction, as a revision's start does, so no revision can start between this read and what the caller sends.
+ * Tells whether a run has a revision, or a review that claimed its branch, still unfinished, so a catch-up of its own, or its return to an earlier stage, would race that writer's push; locked, it first locks the run's row for the rest of the transaction, as a revision's start does, so no revision can start between this read and what the caller sends.
  * @param open The transaction.
  * @param run The run.
  * @param locked Whether to lock the run's row first.
- * @returns True while a revision of it is unfinished.
+ * @returns True while a revision or a claiming review of it is unfinished.
  */
 export async function revisionUnderWay(
   open: DatabaseTransaction,
@@ -218,4 +239,32 @@ export interface Revision {
   readonly comments: FeedComment[];
   readonly items: string[];
   slot: number;
+}
+
+/**
+ * Claims the branch of the pull request a run opened for a review that is about to push fixes to it, by the same lock and rest test a revision starts under: only while the run rests and no other writer is unfinished, the claim kept on the run until the review ends, so no revision, catch-up or other review writes to the branch meanwhile; a review's own earlier claim does not count against it.
+ * @param open The transaction.
+ * @param parent The run that opened the pull request.
+ * @param writer The review's run.
+ * @param release The review's release.
+ * @returns True when the branch is the review's to write to.
+ */
+export async function claimWriter(
+  open: DatabaseTransaction,
+  parent: RunId,
+  writer: RunId,
+  release: string,
+): Promise<boolean> {
+  if (!(await restsLocked(open, parent, writer))) return false;
+  const sent = await sendSignal(open, {
+    runId: parent,
+    name: writerSignal,
+    dedupeKey: writer,
+    payload: { runId: writer },
+    sender: { kind: 'engine', id: 'writer' },
+    release,
+  });
+  if (!sent.ok)
+    throw new Error('the branch could not be claimed for a review', { cause: sent.error });
+  return true;
 }

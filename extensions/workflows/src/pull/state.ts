@@ -35,6 +35,9 @@ export const exchangeLimit = 10;
 /** How many times a run catches up with a branch someone else pushed to, before it gives up the fix. */
 export const catchUpLimit = 3;
 
+/** The most times a review waits for the run that opened the pull request to settle before it pushes: twelve waits of five minutes, an hour. */
+export const writerWaitLimit = 12;
+
 /** A finding as the review posted it, under the id the review gives it, such as F1, with the forge id of its note when it went on lines, absent for one in the review's text. */
 const PostedFinding = Finding.extend({ note: z.string().min(1).max(100).exactOptional() });
 
@@ -57,7 +60,7 @@ const Landed = z.strictObject({
   commit: commitId.exactOptional(),
 });
 
-/** The review Edgar posts and what came of it: its id and link, absent until it is posted, its findings, the exchanges so far with the discussion's turns, the revised suggestions still to post, when the pull request's comments were last read for an answer no question waited for, the findings the author applied by a reply under their notes until that read joins them with the author's other answers, and, once the author chose, the ids this round applies with their words and whether the branch moved before the fix or the push; across rounds, the findings applied so far, the newest commit Edgar pushed onto the head it checked out, which the next round goes onto and the moved check compares with, absent again once the run caught up with a newer head, and the tree's fingerprint that push left; why the last answer was refused, which the next question starts with; the findings the author left open, which no question asks about again; the findings the review asks a person about rather than fixing at once, absent on a review that asked about every finding before it fixed any; why a fix made before the review was posted was not pushed; whether the question closed with no answer; and, once the run caught up with a branch someone else pushed to, the head the review read and how many times it caught up. */
+/** The review Edgar posts and what came of it: its id and link, absent until it is posted, its findings, the exchanges so far with the discussion's turns, the revised suggestions still to post, when the pull request's comments were last read for an answer no question waited for, the findings the author applied by a reply under their notes until that read joins them with the author's other answers, and, once the author chose, the ids this round applies with their words and whether the branch moved before the fix or the push; across rounds, the findings applied so far, the newest commit Edgar pushed onto the head it checked out, which the next round goes onto and the moved check compares with, absent again once the run caught up with a newer head, and the tree's fingerprint that push left; why the last answer was refused, which the next question starts with; the findings the author left open, which no question asks about again; the findings the review asks a person about rather than fixing at once, absent on a review that asked about every finding before it fixed any; why a fix made before the review was posted was not pushed; whether the question closed with no answer; once the run caught up with a branch someone else pushed to, the head the review read and how many times it caught up; and how many times it waited for the run that opened the pull request to settle before its push. */
 const Discussion = z.strictObject({
   id: z.string().min(1).max(100).exactOptional(),
   url: z.string().max(2048).exactOptional(),
@@ -81,6 +84,7 @@ const Discussion = z.strictObject({
   lapsed: z.literal(true).exactOptional(),
   reviewed: commitId.exactOptional(),
   catchUps: z.int().min(1).max(catchUpLimit).exactOptional(),
+  waits: z.int().min(1).max(writerWaitLimit).exactOptional(),
 });
 
 /** After the review was posted on the pull request: the reviewed state with the pull request, the change's diff the discussion reads, and the review. */

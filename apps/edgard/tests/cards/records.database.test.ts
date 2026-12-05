@@ -20,6 +20,7 @@ import {
   commentOf,
   decideOf,
   filedOf,
+  claimWriterOf,
   handOverOf,
   notifyOf,
   othersOf,
@@ -632,6 +633,52 @@ describe('the hand-over port', () => {
     );
     await handOver(review);
     expect(await signalsOn([ended, other, review])).toEqual([]);
+  });
+
+  /**
+   * Claims the pull request's branch for a review's push, in its own transaction.
+   * @param review The review's run.
+   * @returns Whether the branch is free, claimed or busy.
+   */
+  async function claim(review: RunId) {
+    const claimed = await transaction(fresh.database, async (open) =>
+      ok(await claimWriterOf()({ runId: review, step: 'writer', transaction: open }, url)),
+    );
+    if (!claimed.ok) throw new Error('the branch could not be claimed');
+    return claimed.value;
+  }
+
+  test("claims the branch of the card run that rests holding the pull request for a review, finds it busy while that run works, and free on a person's pull request", async () => {
+    const parent = await holding('claiming', { workflow: cardWorkflow, status: 'waiting' }, url);
+    await fresh.database
+      .updateTable('runs')
+      .set({ wait_signal: 'pull.closed' })
+      .where('id', '=', parent)
+      .execute();
+    const review = await holding('claiming', { workflow: 'pr.review', status: 'running' }, url);
+    expect(await claim(review)).toBe('claimed');
+    expect(await signalsOn([parent])).toEqual([
+      {
+        run_id: parent,
+        name: 'pull.writer',
+        dedupe_key: review,
+        payload: { runId: review },
+        sent_by: 'writer',
+      },
+    ]);
+    await holding('claiming-busy', { workflow: cardWorkflow, status: 'running' }, url);
+    const waiting = await holding(
+      'claiming-busy',
+      { workflow: 'pr.review', status: 'running' },
+      url,
+    );
+    expect(await claim(waiting)).toBe('busy');
+    const person = await holding(
+      'claiming-person',
+      { workflow: 'pr.review', status: 'running' },
+      url,
+    );
+    expect(await claim(person)).toBe('free');
   });
 
   test('keeps nothing on a card run of another project that holds a pull request at the same link', async () => {

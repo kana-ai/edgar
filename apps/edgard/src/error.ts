@@ -175,6 +175,12 @@ export const errors = {
       'Run #{busy}, a retry of the same card, is still going, and a retry of run #{run} from stage #{stage} would work in the same checkout.',
     fix: 'Wait for run #{busy} to end, or cancel it, then retry.',
   },
+  error_run_branch_busy: {
+    kind: 'conflict',
+    description:
+      'A revision or a review of run #{run} is still pushing to its pull request, so the run cannot start again at stage #{stage} now: two runs would write to one branch.',
+    fix: 'Wait for the revision or the review to end, then try again.',
+  },
   error_run_trust_changed: {
     kind: 'conflict',
     description:

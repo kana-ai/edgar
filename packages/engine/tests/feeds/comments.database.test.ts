@@ -15,6 +15,7 @@ import { jsonb, transaction, type JsonValue } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { settleKept, takeHeld } from '../../src/feeds/comments';
+import { claimWriter } from '../../src/feeds/revisions';
 import { pollFeed } from '../../src/feeds/poll';
 import { heldSignal } from '../../src/store/signals';
 import type { PollOptions } from '../../src/feeds/types';
@@ -247,6 +248,30 @@ async function pause(milliseconds: number): Promise<void> {
   await new Promise<void>((resolve) => {
     setTimeout(resolve, milliseconds);
   });
+}
+
+/**
+ * Claims a run's branch for a review about to push to it, as the review's claim step does.
+ * @param parent The run that opened the pull request.
+ * @param writer The review's run.
+ * @returns True when the branch is the review's.
+ */
+async function claiming(parent: RunId, writer: RunId): Promise<boolean> {
+  const claimed = await transaction(database(), async (open) =>
+    ok(await claimWriter(open, parent, writer, release)),
+  );
+  if (!claimed.ok) throw new Error('the branch could not be claimed');
+  return claimed.value;
+}
+
+/**
+ * Ends a run that ran, as the run machine would.
+ * @param run The run.
+ * @returns Once it succeeded.
+ */
+async function ended(run: RunId): Promise<void> {
+  await placeRun(database(), run, 'running');
+  await moveTo(run, 'succeeded');
 }
 
 /**
@@ -592,6 +617,36 @@ describe('comments', () => {
     expect(await taking(parent)).toBe(true);
     const keys = (await startedFor(project)).runs.map((run) => run.trigger_key);
     expect(keys).toEqual(['revise:c7', 'revise:c8']);
+  });
+
+  test("claims a run's branch for a review only while the run rests with no revision or other review writing, its own earlier claim aside", async () => {
+    const project = await oneFeed();
+    const busy = await readyRun(project, 'running', 'cards:CARD-2');
+    const review = await seedRun(database(), project, 'pull:7');
+    expect(await claiming(busy, review)).toBe(false);
+    const parent = await readyRun(project);
+    expect(await poll(project, [comment('w1')])).toBe(1);
+    expect(await claiming(parent, review)).toBe(false);
+    await revisionsDone(project);
+    expect(await claiming(parent, review)).toBe(true);
+    expect(await claiming(parent, review)).toBe(true);
+    const other = await seedRun(database(), project, 'pull:7:again');
+    expect(await claiming(parent, other)).toBe(false);
+    await ended(review);
+    expect(await claiming(parent, other)).toBe(true);
+  });
+
+  test('keeps a comment that comes while a review claimed the branch, and starts its revision once the review ended', async () => {
+    const project = await oneFeed();
+    const parent = await readyRun(project);
+    const review = await seedRun(database(), project, 'pull:7');
+    expect(await claiming(parent, review)).toBe(true);
+    expect(await poll(project, [comment('w2')])).toBe(0);
+    expect(await heldOn(parent)).toEqual(['w2']);
+    expect(await taking(parent)).toBe(false);
+    await ended(review);
+    expect(await taking(parent)).toBe(true);
+    expect((await startedFor(project)).runs.map((run) => run.trigger_key)).toEqual(['revise:w2']);
   });
 
   test.each(['failed', 'succeeded'] as const)(

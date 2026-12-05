@@ -19,6 +19,9 @@ import { append, commit, type JournalActor } from './guard';
 /** The signal that keeps a team member's comment for a run that was busy when it came, so the run's revision starts from it once the run rests in its merge wait; no step waits on it. */
 export const heldSignal = 'comment.held';
 
+/** The signal a review keeps on the run that opened a pull request when it is about to push fixes to that pull request's branch, so no revision, catch-up or other review writes to the branch until the review ends; no step waits on it. */
+export const writerSignal = 'pull.writer';
+
 /** The signal a run waits on until a person merges or closes its pull request, the pull request conflicts with its base, or a revision or a review hands over a push to it. */
 export const pullSignal = 'pull.closed';
 

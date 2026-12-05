@@ -32,6 +32,7 @@ import {
 import { jsonb, transaction, type Database, type DatabaseTransaction } from '@edgar/database';
 import {
   cardStage,
+  claimWriter,
   enqueueRunNotice,
   tellRequester,
   tellRequesterEnded,
@@ -679,25 +680,49 @@ export function decideOf(): CardPorts['decide'] {
 }
 
 /**
+ * Finds the run that opened a pull request, as a push to it is handed over: the newest unfinished card run in the sender's project holding it, the sender aside.
+ * @param context The step's context.
+ * @param url The pull request's link.
+ * @returns The sender's project and release, and the run, absent for a pull request no such run holds.
+ */
+async function openerOf(context: LocalContext, url: string) {
+  const sender = await context.transaction
+    .selectFrom('runs')
+    .select(['project_id', 'release'])
+    .where('id', '=', context.runId)
+    .executeTakeFirstOrThrow();
+  const found = await pullRuns(context.transaction, sender.project_id, url)
+    .select('runs.id')
+    .where('runs.workflow', '=', cardWorkflow)
+    .where('runs.id', '!=', context.runId)
+    .limit(1)
+    .executeTakeFirst();
+  return { sender, target: found === undefined ? undefined : runId.parse(found.id) };
+}
+
+/**
+ * Builds the port that claims a pull request's branch for a review's push: free when no unfinished card run holds the pull request, such as a person's; otherwise claimed or busy by the engine's own lock and rest test, the one a revision starts under.
+ * @returns The port.
+ */
+export function claimWriterOf(): CardPorts['claimWriter'] {
+  return async (context, url) => {
+    const { sender, target } = await openerOf(context, url);
+    if (target === undefined) return 'free';
+    const claimed = await claimWriter(context.transaction, target, context.runId, sender.release);
+    return claimed ? 'claimed' : 'busy';
+  };
+}
+
+/**
  * Builds the port that hands a push to a pull request, from a revision or a review, to the run that opened it: the newest unfinished card run in the sender's project holding that pull request, found as the comment intake finds the run a comment revises, gets the merge wait's signal, kept once per pushed head in the step's own transaction, which the wait takes as it takes the forge's word; a run on a release that cannot read it refuses it and goes on waiting, and a pull request no such run holds, such as a person's, hears nothing.
  * @returns The port.
  */
 export function handOverOf(): CardPorts['handOver'] {
   return async (context, pushed) => {
-    const sender = await context.transaction
-      .selectFrom('runs')
-      .select(['project_id', 'release'])
-      .where('id', '=', context.runId)
-      .executeTakeFirstOrThrow();
-    const target = await pullRuns(context.transaction, sender.project_id, pushed.url)
-      .select('runs.id')
-      .where('runs.workflow', '=', cardWorkflow)
-      .where('runs.id', '!=', context.runId)
-      .limit(1)
-      .executeTakeFirst();
+    const { sender, target } = await openerOf(context, pushed.url);
     if (target === undefined) return;
     const sent = await sendSignal(context.transaction, {
-      runId: runId.parse(target.id),
+      runId: target,
       name: pullSignal,
       dedupeKey: `${pushed.number}:pushed:${pushed.head}`,
       payload: pushed,

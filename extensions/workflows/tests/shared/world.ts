@@ -104,6 +104,7 @@ export interface World {
   project: ProjectFacts;
   replies: Record<string, string>;
   unasked: string[];
+  writers: ('free' | 'claimed' | 'busy')[];
   closed: {
     readonly number: number;
     readonly state: 'merged' | 'closed';
@@ -239,6 +240,7 @@ export function world(): World {
       },
     },
     unasked: [],
+    writers: [],
     replies: {
       triage: JSON.stringify({ decision: 'work', reason: 'The button submits twice.', facts: [] }),
       plan: JSON.stringify({
@@ -689,6 +691,10 @@ export function ports(state: World): CardPorts {
     publicAddress: state.publicAddress,
     now: () => state.now,
     admin: async (_context, account) => ok(state.admins.has(account)),
+    claimWriter: async () => {
+      state.log.push('claimWriter');
+      return state.writers.shift() ?? 'free';
+    },
     handOver: async (_context, pushed) => {
       state.log.push(`handOver:${pushed.url}`);
       state.handed.push({ pushed });

@@ -1238,6 +1238,7 @@ describe('pullReview', () => {
       'fixed',
       'verify',
       'passed',
+      'writer',
       'push',
       'handed',
       'threaded',
@@ -2543,6 +2544,9 @@ describe('pullReview', () => {
       'caught-up',
       'fix',
       'fixed',
+      'writer',
+      'writer-wait',
+      'writer-again',
       'push',
       'handed',
       'threaded',
@@ -2625,6 +2629,56 @@ describe("a review's push to a pull request", () => {
     ]);
     expect(state.log.indexOf('forge:commit')).toBeLessThan(
       state.log.indexOf(`handOver:${team.item.url}`),
+    );
+  });
+
+  test('waits while the run that opened the pull request is busy, five minutes at a time, and pushes once it claims the branch', async () => {
+    const state = world();
+    reviewing(state, [onHunk, offHunk]);
+    state.effects.fix = [fixTo('tree-2')];
+    state.writers = [...Array.from({ length: 12 }, (): 'busy' => 'busy'), 'claimed'];
+    const workflow = flow(
+      state,
+      (pull) => ({ ...pull, head: 'move-button' }),
+      [],
+      [],
+      'just_fix_it',
+    );
+    const driven = await drive(workflow, state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.filter((name) => name === 'writer-wait')).toHaveLength(12);
+    expect(state.log.filter((line) => line === 'claimWriter')).toHaveLength(13);
+    expect(state.log.lastIndexOf('claimWriter')).toBeLessThan(state.log.indexOf('forge:commit'));
+    expect(state.commits).toHaveLength(1);
+    expect(state.handed).toHaveLength(1);
+    expect(workflow.steps.find((step) => step.name === 'writer-wait')).toMatchObject({
+      kind: 'wait',
+      on: 'time',
+      timeoutSeconds: 300,
+      stage: 6,
+    });
+  });
+
+  test('gives the fixes up with why after an hour of a busy run, and pushes nothing', async () => {
+    const state = world();
+    reviewing(state, [onHunk, offHunk]);
+    state.effects.fix = [fixTo('tree-2')];
+    state.writers = Array.from({ length: 13 }, (): 'busy' => 'busy');
+    const workflow = flow(
+      state,
+      (pull) => ({ ...pull, head: 'move-button' }),
+      [],
+      [],
+      'just_fix_it',
+    );
+    const driven = await drive(workflow, state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.filter((name) => name === 'writer-wait')).toHaveLength(12);
+    expect(driven.reached).not.toContain('push');
+    expect(state.commits).toEqual([]);
+    expect(state.handed).toEqual([]);
+    expect(state.reviews.at(-1)?.body).toContain(
+      'the run that opened this pull request kept working on it',
     );
   });
 

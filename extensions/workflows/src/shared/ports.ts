@@ -120,6 +120,11 @@ export interface CardPorts {
   readonly decide: (context: LocalContext, decided: DecidedAnswer) => Promise<void>;
   /** Owes a push Edgar made to a pull request from another run, a revision or a review, to the newest unfinished run of the project that opened that pull request, found by its link, in the step's own transaction, so that run decides afresh on the pushed head; a push already handed over is kept once, and a pull request no unfinished run opened, such as a person's, hears nothing. */
   readonly handOver: (context: LocalContext, pushed: PullPushed) => Promise<void>;
+  /** Claims a pull request's branch for this run's push, in the step's own transaction, by the lock and rest test a revision starts under: free when no unfinished run of the project opened it, such as a person's; claimed while that run rests with no other writer, kept until this run ends; busy otherwise, so the push waits. */
+  readonly claimWriter: (
+    context: LocalContext,
+    url: string,
+  ) => Promise<'free' | 'claimed' | 'busy'>;
   /** Tells whether the run is a replay, in a local step's own transaction: a replay ends before the branch with its change and findings kept, asks the forge for nothing that writes, and writes nothing outward. */
   readonly replay: (context: StepContext) => Promise<Result<boolean, CallFailure>>;
   /** Tells whether the item the run came from is from a mount that can close findings in its scanner. */
