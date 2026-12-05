@@ -666,6 +666,31 @@ describe('comments', () => {
     },
   );
 
+  test('never answers the question of a run started after a comment was kept, though that run waits on a person', async () => {
+    const project = await oneFeed();
+    const parent = await readyRun(project, 'running');
+    const onCard = { on: upstreamId.parse('CARD-1'), source: 'card' } as const;
+    await poll(project, [comment('stale', onCard)]);
+    expect(await heldOn(parent)).toEqual(['stale']);
+    await moveTo(parent, 'failed');
+    const next = await seedRun(database(), project, 'cards:CARD-1:recurrence:1');
+    await seedStep(database(), { run_id: next, name: 'prepare', kind: 'wait', status: 'waiting' });
+    await placeRun(database(), next, 'running');
+    await database()
+      .updateTable('runs')
+      .set({ status: 'waiting', ticket: 'CARD-1', waiting_on: 'person', wait_signal: 'review' })
+      .where('id', '=', next)
+      .execute();
+    await settling();
+    const answers = await database()
+      .selectFrom('signals')
+      .select('dedupe_key')
+      .where('run_id', '=', next)
+      .execute();
+    expect(answers).toEqual([]);
+    expect(await keptStates(parent)).toEqual([{ dedupe_key: 'stale', status: 'taken' }]);
+  });
+
   test('a run whose kept comments fail to settle is reported and stays kept, and the other runs settle', async () => {
     const project = await oneFeed();
     const failing = await readyRun(project, 'running');

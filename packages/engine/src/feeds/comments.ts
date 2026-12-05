@@ -408,7 +408,7 @@ async function settleRun(
 }
 
 /**
- * Acts on the comments kept for a run that ended as comments written now, oldest first, after marking them taken, so each is acted on once: they revise another run that holds the pull request or the card, pick back up a card Edgar filed, or start an answer run for a mention.
+ * Acts on the comments kept for a run that ended as comments written now, oldest first, after marking them taken, so each is acted on once: they revise another run that holds the pull request or the card, pick back up a card Edgar filed, or start an answer run for a mention, and never answer the question of a run, which was asked after they were written.
  * @param open The transaction.
  * @param run The run that ended.
  * @param options The workflows, trust rules, release, budget, deadline and each mount's extension kind.
@@ -424,7 +424,12 @@ async function actedAgain(
   const outcomes: ('skipped' | 'stored' | 'started' | 'signalled')[] = [];
   for (const entry of kept) {
     const feed = await heldFeed(open, entry.feed, entry.mount, options);
-    const comment: Kept = { comment: heldComment(entry), trust: 'team', item: entry.item };
+    const comment: Kept = {
+      comment: heldComment(entry),
+      trust: 'team',
+      item: entry.item,
+      late: true,
+    };
     const slot = { ...page, slot: outcomes.length };
     outcomes.push(feed === undefined ? 'skipped' : await act(open, feed, comment, slot, options));
   }
@@ -624,7 +629,7 @@ function gather<
 }
 
 /**
- * Acts on a team member's comment about a run: it answers the open question of the run it is about, or, unless it is talk between people, joins the page's revision of a revisable run that rests, or is kept for one that is busy, or, on a card Edgar filed for a run that ended without a merged change, joins the page's retry of that run.
+ * Acts on a team member's comment about a run: it answers the open question of the run it is about, unless it was kept while its run was busy, since that question came after it, or, unless it is talk between people, joins the page's revision of a revisable run that rests, or is kept for one that is busy, or, on a card Edgar filed for a run that ended without a merged change, joins the page's retry of that run.
  * @param open The page's transaction.
  * @param feed The comment's feed.
  * @param kept The stored comment.
@@ -640,7 +645,7 @@ async function joinRun(
   options: CommentOptions,
 ): Promise<'stored' | 'signalled' | undefined> {
   const { comment, item } = kept;
-  const asking = await askingRun(open, feed, comment);
+  const asking = kept.late === true ? undefined : await askingRun(open, feed, comment);
   const answered =
     asking === undefined ? undefined : await answerQuestion(open, feed, asking, comment, options);
   if (answered !== undefined) {
