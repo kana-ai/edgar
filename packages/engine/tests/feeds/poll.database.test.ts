@@ -673,6 +673,20 @@ describe('pollFeed', () => {
     expect(stored.runs).toEqual([]);
   });
 
+  test('keeps the last real failure when a rate limit refuses a poll while failures in a row are counting', async () => {
+    const project = await oneFeed();
+    const answers = [err(unavailable), err(unavailable), err(rateLimited)];
+    for (const answer of answers) {
+      await due(project);
+      await pollFeed(database(), options(feeder([answer]).feeder));
+    }
+    const stored = await storedFor(project);
+    expect(stored.cursor).toMatchObject({
+      failures: 2,
+      last_failure: { code: 'error_tracker_unavailable' },
+    });
+  });
+
   test('reads a page as background work, so an extension may keep what is left of a shared quota for steps', async () => {
     await oneFeed();
     const background: boolean[] = [];

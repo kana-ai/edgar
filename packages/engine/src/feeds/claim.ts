@@ -124,7 +124,7 @@ async function recordFailure(
 }
 
 /**
- * Puts off a feed whose poll a rate limit refused, without counting a failure or telling anyone: the cursor stays where it is and keeps the refusal as its last failure, whose message names the reset, so an Admin sees the feed is held back, and the feed is due again when the limit resets, at least one interval and at most an hour from now.
+ * Puts off a feed whose poll a rate limit refused, without counting a failure or telling anyone: the cursor stays where it is and keeps the refusal as its last failure, so an Admin sees the feed is held back, unless failures in a row are counting, whose last failure it keeps, and the feed is due again when the limit resets, at least one interval and at most an hour from now.
  * @param database The typed database.
  * @param feed The claimed feed.
  * @param failure The refusal, with when the vendor said the call may be sent again, if it said.
@@ -140,7 +140,7 @@ async function recordLimited(
     await open
       .updateTable('cursors')
       .set({
-        last_failure: stampedFailure(failure),
+        last_failure: sql<JsonValue>`CASE WHEN failures = 0 THEN ${stampedFailure(failure)} ELSE last_failure END`,
         due_at: sql<Date>`greatest(now() + make_interval(secs => ${feed.poll_seconds}), least(${reset}::timestamptz, now() + make_interval(secs => ${backoffCapSeconds})))`,
       })
       .where('feed_id', '=', feed.feed_id)
