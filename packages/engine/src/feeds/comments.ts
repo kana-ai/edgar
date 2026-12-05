@@ -1,14 +1,22 @@
 import {
   commentCharacters,
+  ok,
   projectId,
   runId,
   untrusted,
   upstreamId,
   type FeedComment,
   type MemberId,
+  type Result,
   type RunId,
 } from '@edgar/core';
-import type { DatabaseTransaction } from '@edgar/database';
+import {
+  read,
+  transaction,
+  type Database,
+  type DatabaseFailure,
+  type DatabaseTransaction,
+} from '@edgar/database';
 import { owe } from '../delivery/owe';
 import { requesterOf } from '../delivery/people';
 import type { Workflow, WorkflowTrigger } from '../steps/define';
@@ -17,6 +25,7 @@ import { heldSignal, sendSignal } from '../store/signals';
 import { z } from 'zod';
 import { sql } from 'kysely';
 import { feedSettings } from './sync';
+import { faultOf, type WatchFailure } from './faults';
 import type { CommentFeed, CommentOptions } from './intake';
 import { answerQuestion, askingRun } from './questions';
 import { endedRun, type Reopening } from './reopen';
@@ -275,15 +284,29 @@ async function keptFor(open: DatabaseTransaction, run: RunId): Promise<Waiting[]
 }
 
 /**
- * Marks kept comments taken, so no later pass acts on them again.
+ * Claims kept comments: marks taken those still kept, so no later or concurrent pass acts on them again, and returns only the ones this call took.
  * @param open The transaction.
- * @param kept The kept comments.
- * @returns Once they are marked.
+ * @param kept The kept comments read.
+ * @returns The comments this call took, in their order.
  */
-async function taken(open: DatabaseTransaction, kept: readonly Waiting[]): Promise<void> {
-  if (kept.length === 0) return;
-  const ids = kept.map((entry) => entry.signal);
-  await open.updateTable('signals').set({ status: 'taken' }).where('id', 'in', ids).execute();
+async function claimed(
+  open: DatabaseTransaction,
+  kept: readonly Waiting[],
+): Promise<readonly Waiting[]> {
+  if (kept.length === 0) return [];
+  const rows = await open
+    .updateTable('signals')
+    .set({ status: 'taken' })
+    .where(
+      'id',
+      'in',
+      kept.map((entry) => entry.signal),
+    )
+    .where('status', '=', 'kept')
+    .returning('id')
+    .execute();
+  const ids = new Set(rows.map((row) => row.id));
+  return kept.filter((entry) => ids.has(entry.signal));
 }
 
 /**
@@ -305,28 +328,54 @@ export async function takeHeld(
   if (last === undefined) return false;
   const feed = await heldFeed(open, last.feed, last.mount, options);
   if (feed === undefined) return false;
-  await taken(open, kept);
+  const mine = await claimed(open, kept);
+  if (mine.length === 0) return false;
   const revision: Revision = {
     parent: revisable,
     feed,
-    comments: kept.map(heldComment),
-    items: kept.map((entry) => entry.item),
+    comments: mine.map(heldComment),
+    items: mine.map((entry) => entry.item),
     slot: 0,
   };
   return startRevision(open, revision, options);
 }
 
 /**
- * Acts on every comment kept for a busy run once nothing will take it there: a run that rests while parked, or a retry of it that does, starts its revision from them; a run that ended, with no retry of it still going, has them acted on as comments now, oldest first, so a team reply restarts a card Edgar filed and a mention is answered; comments for a run still busy, or resting in its merge wait, whose pull watch takes them, wait.
- * @param open The transaction.
+ * Acts on every comment kept for a busy run once nothing will take it there: a run that rests while parked, or a retry of it that does, starts its revision from them; a run that ended, with no retry of it still going, has them acted on as comments now, oldest first, so a team reply restarts a card Edgar filed and a mention is answered; comments for a run still busy, or resting in its merge wait, whose pull watch takes them, wait. Each run settles in its own transaction, so one that fails is reported and the others, and the watch pass after them, go on.
+ * @param database The typed database.
  * @param options The workflows, trust rules, release, budget, deadline and each mount's extension kind.
- * @returns How many runs the comments started.
+ * @returns How many runs the comments started and each run whose comments could not be settled, with why; or the database failure of reading which runs have kept comments.
  */
 export async function settleKept(
-  open: DatabaseTransaction,
+  database: Database,
   options: CommentOptions,
-): Promise<number> {
-  const rows = await open
+): Promise<Result<KeptTally, DatabaseFailure>> {
+  const rows = await read(database, (open) => keptRuns(open));
+  if (!rows.ok) return rows;
+  let started = 0;
+  const failures: WatchFailure[] = [];
+  for (const row of rows.value) {
+    const settled = await transaction(database, async (open) =>
+      ok(await settleRun(open, row, options)),
+    );
+    if (settled.ok) started += settled.value;
+    else failures.push({ ...faultOf('kept', settled.error), runId: row.id });
+  }
+  return ok({ started, failures });
+}
+
+/** What one sweep of kept comments did: the runs it started, and each run whose comments failed to settle. */
+export type KeptTally = { readonly started: number; readonly failures: readonly WatchFailure[] };
+
+/**
+ * The runs with comments kept for them that nothing else takes now: parked or ended, oldest kept comment first.
+ * @param reader The database.
+ * @returns Each run and its state.
+ */
+async function keptRuns(
+  reader: Database,
+): Promise<readonly { readonly id: RunId; readonly status: string }[]> {
+  const rows = await reader
     .selectFrom('signals')
     .innerJoin('runs', 'runs.id', 'signals.run_id')
     .select(['runs.id', 'runs.status'])
@@ -336,16 +385,26 @@ export async function settleKept(
     .groupBy(['runs.id', 'runs.status'])
     .orderBy(sql`min(signals.created_at)`)
     .execute();
-  let started = 0;
-  for (const row of rows) {
-    const run = runId.parse(row.id);
-    const attempt =
-      row.status === 'parked' ? { id: run, status: 'parked' } : await liveAttempt(open, run);
-    if (attempt === undefined) started += await actedAgain(open, run, options);
-    else if (attempt.status === 'parked' && (await takeHeld(open, attempt.id, options)))
-      started += 1;
-  }
-  return started;
+  return rows.map((row) => ({ id: runId.parse(row.id), status: row.status }));
+}
+
+/**
+ * Settles the comments kept for one run, as `settleKept` says.
+ * @param open The run's own transaction.
+ * @param row The run and its state.
+ * @param options The workflows, trust rules, release, budget, deadline and each mount's extension kind.
+ * @returns How many runs its comments started.
+ */
+async function settleRun(
+  open: DatabaseTransaction,
+  row: { readonly id: RunId; readonly status: string },
+  options: CommentOptions,
+): Promise<number> {
+  const attempt =
+    row.status === 'parked' ? { id: row.id, status: 'parked' } : await liveAttempt(open, row.id);
+  if (attempt === undefined) return actedAgain(open, row.id, options);
+  if (attempt.status !== 'parked') return 0;
+  return (await takeHeld(open, attempt.id, options)) ? 1 : 0;
 }
 
 /**
@@ -360,8 +419,7 @@ async function actedAgain(
   run: RunId,
   options: CommentOptions,
 ): Promise<number> {
-  const kept = await keptFor(open, run);
-  await taken(open, kept);
+  const kept = await claimed(open, await keptFor(open, run));
   const page = { revisions: new Map(), reopenings: new Map(), woken: new Map() };
   const outcomes: ('skipped' | 'stored' | 'started' | 'signalled')[] = [];
   for (const entry of kept) {
@@ -620,8 +678,7 @@ async function firstKept(
   parent: Revisable,
   feed: CommentFeed,
 ): Promise<Revision> {
-  const kept = await keptFor(open, runId.parse(parent.id));
-  await taken(open, kept);
+  const kept = await claimed(open, await keptFor(open, runId.parse(parent.id)));
   const items = kept.map((entry) => entry.item);
   return { parent, feed, comments: kept.map(heldComment), items, slot: 0 };
 }

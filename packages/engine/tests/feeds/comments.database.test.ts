@@ -254,11 +254,10 @@ async function pause(milliseconds: number): Promise<void> {
  * @returns How many runs they started.
  */
 async function settling(): Promise<number> {
-  const settled = await transaction(database(), async (open) =>
-    ok(await settleKept(open, options([]))),
-  );
-  if (!settled.ok) throw new Error('the kept comments could not be settled');
-  return settled.value;
+  const settled = await settleKept(database(), options([]));
+  if (!settled.ok || settled.value.failures.length > 0)
+    throw new Error('the kept comments could not be settled');
+  return settled.value.started;
 }
 
 /**
@@ -611,6 +610,30 @@ describe('comments', () => {
       expect(await settling()).toBe(0);
     },
   );
+
+  test('a run whose kept comments fail to settle is reported and stays kept, and the other runs settle', async () => {
+    const project = await oneFeed();
+    const failing = await readyRun(project, 'running');
+    await poll(project, [comment('boom', { body: untrusted('@edgar why the delay?') })]);
+    await moveTo(failing, 'failed');
+    const settles = await readyRun(project, 'running', 'card:second');
+    await poll(project, [comment('fine', { body: untrusted('@edgar and this one?') })]);
+    await moveTo(settles, 'failed');
+    await sql`CREATE FUNCTION refuse_boom() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW.trigger_key = 'answer:boom' THEN RAISE EXCEPTION 'refused'; END IF; RETURN NEW; END $$`.execute(
+      database(),
+    );
+    await sql`CREATE TRIGGER refuse_boom BEFORE INSERT ON runs FOR EACH ROW EXECUTE FUNCTION refuse_boom()`.execute(
+      database(),
+    );
+    const settled = await settleKept(database(), options([]));
+    await sql`DROP TRIGGER refuse_boom ON runs`.execute(database());
+    await sql`DROP FUNCTION refuse_boom()`.execute(database());
+    expect(settled.ok && settled.value.started).toBe(1);
+    expect(settled.ok && settled.value.failures).toMatchObject([{ runId: failing, stage: 'kept' }]);
+    expect(await keptStates(failing)).toEqual([{ dedupe_key: 'boom', status: 'kept' }]);
+    expect(await keptStates(settles)).toEqual([{ dedupe_key: 'fine', status: 'taken' }]);
+  });
 
   test('carries the comments kept for a run to the retry that holds its pull request, which takes them once it rests', async () => {
     const project = await oneFeed();

@@ -308,7 +308,7 @@ async function watchOne(
 }
 
 /**
- * One watch pass: first the comments kept for busy runs that nothing else will take are acted on, as `settleKept` says; then each run waiting on `pull.closed` gets the forge's word on its pull request; merged, closed or a conflict sends the signal once, so the run goes on and decides; on one still open, the comments kept for it are taken and the comments written since the wait began go to the comment intake.
+ * One watch pass: first the comments kept for busy runs that nothing else will take are acted on, as `settleKept` says, each run on its own so one that fails is reported and never stops the pass (when even the list of those runs cannot be read, the read of waiting runs right after reports the database failure); then each run waiting on `pull.closed` gets the forge's word on its pull request; merged, closed or a conflict sends the signal once, so the run goes on and decides; on one still open, the comments kept for it are taken and the comments written since the wait began go to the comment intake.
  * @param database The typed database.
  * @param options The forges, release, stop signal and pass size.
  * @returns The tally, or the database failure of the read.
@@ -318,16 +318,14 @@ export async function watchPulls(
   options: WatchOptions,
 ): Promise<Result<PullTally, DatabaseFailure>> {
   const { intake } = options;
+  const failures: WatchFailure[] = [];
   if (intake !== undefined) {
-    const settled = await transaction(database, async (open) =>
-      ok(await settleKept(open, intake.comments)),
-    );
-    if (!settled.ok) return settled;
+    const settled = await settleKept(database, intake.comments);
+    if (settled.ok) failures.push(...settled.value.failures);
   }
   const rows = await waitingRuns(database, pullSignal, options.limit);
   if (!rows.ok) return rows;
   const tally = { checked: 0, closed: 0, failed: 0 };
-  const failures: WatchFailure[] = [];
   for (const row of rows.value) {
     if (options.signal.aborted) break;
     const outcome = await watchOne(database, row, options);
