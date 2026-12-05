@@ -299,7 +299,8 @@ export async function run(
   const summary = startedText(release, context.processes ?? 1);
   await announce(database, { state: 'started', release, summary }, context);
   const budget = options.runBudget;
-  const feeds = { ...pollBounds, budget, feeders: sources.feeders, workflows, release, signal };
+  const { feeders, kinds } = sources;
+  const feeds = { ...pollBounds, budget, feeders, kinds, workflows, release, signal };
   const held = new Map<string, boolean>();
   const fixes = { releases: sources.releases, forges: sources.forges, held };
   const polled = {

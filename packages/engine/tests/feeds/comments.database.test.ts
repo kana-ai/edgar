@@ -248,6 +248,23 @@ async function startedFor(project: ProjectId) {
 }
 
 describe('comments', () => {
+  test('gives a revise run the card Edgar filed for the run it revises, so its writes reach that card', async () => {
+    const project = await oneFeed();
+    const parent = await readyRun(project);
+    const filed = { tracker: 'board', card: 'card-filed-1' };
+    await sql`UPDATE runs SET settings = settings || ${jsonb(filed)} WHERE id = ${parent}`.execute(
+      database(),
+    );
+    expect(await poll(project, [comment('c71')])).toBe(1);
+    const revise = await database()
+      .selectFrom('runs')
+      .select('settings')
+      .where('project_id', '=', project)
+      .where('trigger_key', '=', 'revise:c71')
+      .executeTakeFirst();
+    expect(revise?.settings).toMatchObject(filed);
+  });
+
   test("starts one revise run per team member's comment on a ready run's pull request, in the flows' input shape", async () => {
     const project = await oneFeed();
     const parent = await readyRun(project);
