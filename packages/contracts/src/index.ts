@@ -128,6 +128,7 @@ export {
   PauseInput,
   AllowInput,
   AllowedCard,
+  DisallowInput,
   Settings,
   SettingsApplied,
   SettingsChange,

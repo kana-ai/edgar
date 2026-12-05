@@ -333,6 +333,19 @@ describe('move', () => {
   });
 });
 
+/**
+ * Lists the card families the open pause lets start.
+ * @returns Each family's project id and ticket.
+ */
+async function allowances() {
+  return fresh.database
+    .selectFrom('pause_allowances')
+    .innerJoin('pauses', 'pauses.id', 'pause_allowances.pause_id')
+    .select(['pause_allowances.project_id as project', 'pause_allowances.ticket'])
+    .where('pauses.resumed_at', 'is', null)
+    .execute();
+}
+
 describe('a move while work is paused', () => {
   test("carries the allowance of the moving card to the project it moves to, and leaves another card's allowance alone", async () => {
     const { mount, run } = await found();
@@ -340,30 +353,31 @@ describe('a move while work is paused', () => {
     const other = await found();
     await transaction(fresh.database, (open) => pauseWork(open, null, 'Proving a card'));
     await transaction(fresh.database, (open) => allowCard(open, null, run));
+    await transaction(fresh.database, (open) => allowCard(open, null, other.run));
     const started = await inStep(run, async (context) =>
       moveOf()(context, { project: to.slug, input: inputOf(run) }),
     );
-    expect(started).toEqual(ok(true));
-    const followed = await fresh.database
-      .selectFrom('pauses')
-      .select(['allowed_project_id', 'allowed_ticket'])
-      .where('resumed_at', 'is', null)
-      .executeTakeFirstOrThrow();
-    expect(followed).toEqual({ allowed_project_id: to.id, allowed_ticket: 'finding-1' });
-    await transaction(fresh.database, (open) => allowCard(open, null, other.run));
-    const unrelated = await found();
-    await inStep(unrelated.run, async (context) =>
-      moveOf()(context, {
-        project: (await projectWith(unrelated.mount)).slug,
-        input: inputOf(unrelated.run),
-      }),
-    );
-    const kept = await fresh.database
-      .selectFrom('pauses')
-      .select(['allowed_project_id', 'allowed_ticket'])
-      .where('resumed_at', 'is', null)
-      .executeTakeFirstOrThrow();
-    expect(kept).toEqual({ allowed_project_id: other.from.id, allowed_ticket: 'finding-1' });
+    const listed = await allowances();
     await transaction(fresh.database, (open) => resumeWork(open, null));
+    expect(started).toEqual(ok(true));
+    expect(listed).toHaveLength(2);
+    expect(new Set(listed.map((row) => row.project))).toEqual(new Set([to.id, other.from.id]));
+    expect(listed.map((row) => row.ticket)).toEqual(['finding-1', 'finding-1']);
+  });
+
+  test('a card moving to a project where the same card is allowed already keeps one allowance there', async () => {
+    const { mount, run } = await found();
+    const to = await projectWith(mount);
+    const twin = await seedRun(fresh.database, to.id, { ticket: 'finding-1' });
+    await transaction(fresh.database, (open) => pauseWork(open, null, 'Proving a card'));
+    await transaction(fresh.database, (open) => allowCard(open, null, run));
+    await transaction(fresh.database, (open) => allowCard(open, null, runId.parse(twin)));
+    const started = await inStep(run, async (context) =>
+      moveOf()(context, { project: to.slug, input: inputOf(run) }),
+    );
+    const listed = await allowances();
+    await transaction(fresh.database, (open) => resumeWork(open, null));
+    expect(started).toEqual(ok(true));
+    expect(listed).toEqual([{ project: to.id, ticket: 'finding-1' }]);
   });
 });

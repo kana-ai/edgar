@@ -222,7 +222,7 @@ describe('claimRuns', () => {
     );
   });
 
-  test('while new work is paused claims the runs of the one card the pause allows, its retry included, and no other card, nor the same card in another project', async () => {
+  test('while new work is paused claims the runs of every card the pause allows, a retry included, and no other card, nor an allowed card in another project', async () => {
     await quiet();
     const [home, other] = await Promise.all([seedProject(database()), seedProject(database())]);
     const card = `card-${crypto.randomUUID()}`;
@@ -230,11 +230,13 @@ describe('claimRuns', () => {
     const retry = await seedRun(database(), home);
     const elsewhere = await seedRun(database(), home);
     const twin = await seedRun(database(), other);
+    const second = await seedRun(database(), other);
     const tickets = [
       [first, card],
       [retry, card],
       [elsewhere, `card-${crypto.randomUUID()}`],
       [twin, card],
+      [second, `card-${crypto.randomUUID()}`],
     ] as const;
     for (const [run, ticket] of tickets)
       await database().updateTable('runs').set({ ticket }).where('id', '=', run).execute();
@@ -245,6 +247,7 @@ describe('claimRuns', () => {
       .execute();
     await transaction(database(), (open) => pauseWork(open, null, 'Proving a fix'));
     await transaction(database(), (open) => allowCard(open, null, first));
+    await transaction(database(), (open) => allowCard(open, null, second));
     const worker = await seedWorker(database());
     const claim = async () => {
       const claimed = await transaction(database(), async (open) =>
@@ -256,7 +259,7 @@ describe('claimRuns', () => {
     const two = await claim();
     const three = await claim();
     await transaction(database(), (open) => resumeWork(open, null));
-    expect(new Set([...one, ...two])).toEqual(new Set([first, retry]));
+    expect(new Set([...one, ...two])).toEqual(new Set([first, retry, second]));
     expect(three).toEqual([]);
   });
 
@@ -280,6 +283,12 @@ describe('claimRuns', () => {
       allowCard(open, null, runId.parse(crypto.randomUUID())),
     );
     const cardless = await transaction(database(), (open) => allowCard(open, null, bare));
+    const missingTakeBack = await transaction(database(), (open) =>
+      disallowCard(open, null, runId.parse(crypto.randomUUID())),
+    );
+    const cardlessTakeBack = await transaction(database(), (open) =>
+      disallowCard(open, null, bare),
+    );
     const allowed = await transaction(database(), (open) => allowCard(open, null, first));
     const worker = await seedWorker(database());
     const claim = async () => {
@@ -296,6 +305,8 @@ describe('claimRuns', () => {
     expect(!unpausedClear.ok && unpausedClear.error.code).toBe('error_work_not_paused');
     expect(!missing.ok && missing.error.code).toBe('error_run_not_found');
     expect(!cardless.ok && cardless.error.code).toBe('error_run_without_card');
+    expect(!missingTakeBack.ok && missingTakeBack.error.code).toBe('error_run_not_found');
+    expect(!cardlessTakeBack.ok && cardlessTakeBack.error.code).toBe('error_run_without_card');
     expect([allowed.ok, cleared.ok]).toEqual([true, true]);
     expect(before).toEqual([first]);
     expect(after).toEqual([]);

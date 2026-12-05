@@ -249,7 +249,7 @@ describe('adoptRuns', () => {
     expect(after).toEqual({ status: 'pending', workflow_fingerprint: current.fingerprint });
   });
 
-  test('closes the person wait of the card a pause allows, and leaves the wait of another card as it is', async () => {
+  test('closes the person wait of each card a pause allows, and leaves the wait of another card as it is', async () => {
     const asked = defineWaitStep({
       name: 'merge',
       stage: 0,
@@ -262,8 +262,9 @@ describe('adoptRuns', () => {
     });
     const current = flow([prepare, asked, pace]);
     const allowed = await waitingRun(current);
+    const also = await waitingRun(current);
     const other = await waitingRun(current);
-    for (const run of [allowed, other])
+    for (const run of [allowed, also, other])
       await database()
         .updateTable('runs')
         .set({ waiting_on: 'person', wake_at: null, ticket: `card-${crypto.randomUUID()}` })
@@ -271,20 +272,22 @@ describe('adoptRuns', () => {
         .execute();
     await transaction(database(), (open) => pauseWork(open, null, 'test'));
     const allowing = await transaction(database(), (open) => allowCard(open, null, allowed));
+    const allowingAlso = await transaction(database(), (open) => allowCard(open, null, also));
     const tally = await adoptRuns(database(), { release, workflows: [current] });
     const after = await database()
       .selectFrom('runs')
       .select(['id', 'status', 'workflow_fingerprint'])
-      .where('id', 'in', [allowed, other])
+      .where('id', 'in', [allowed, also, other])
       .execute();
     await transaction(database(), (open) => resumeWork(open, null));
-    expect(allowing.ok).toBe(true);
-    expect(tally).toEqual({ ok: true, value: { adopted: 1, failed: 0 } });
-    expect(after.find((row) => row.id === allowed)).toEqual({
-      id: allowed,
-      status: 'pending',
-      workflow_fingerprint: current.fingerprint,
-    });
+    expect([allowing.ok, allowingAlso.ok]).toEqual([true, true]);
+    expect(tally).toEqual({ ok: true, value: { adopted: 2, failed: 0 } });
+    for (const run of [allowed, also])
+      expect(after.find((row) => row.id === run)).toEqual({
+        id: run,
+        status: 'pending',
+        workflow_fingerprint: current.fingerprint,
+      });
     expect(after.find((row) => row.id === other)).toEqual({
       id: other,
       status: 'waiting',

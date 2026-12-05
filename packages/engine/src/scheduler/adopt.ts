@@ -105,7 +105,7 @@ interface HeldRun {
 }
 
 /**
- * Tells whether a pause holds a run back from adoption: adopting it would close its wait and queue it again under a new epoch, which the pause does not hold back, so while new work is paused it keeps its old fingerprint and the first pass after the pause ends adopts it; a run of the one card the pause allows is not held, since the pause lets that card start.
+ * Tells whether a pause holds a run back from adoption: adopting it would close its wait and queue it again under a new epoch, which the pause does not hold back, so while new work is paused it keeps its old fingerprint and the first pass after the pause ends adopts it; a run of any card family the pause allows is not held, since the pause lets that card start.
  * @param open The run's transaction.
  * @param workflow The definition this release runs.
  * @param steps The run's step rows.
@@ -124,7 +124,7 @@ async function heldByPause(
     .select('id')
     .where('resumed_at', 'is', null)
     .where(
-      sql<boolean>`(allowed_project_id IS DISTINCT FROM ${run.project_id}::uuid OR allowed_ticket IS DISTINCT FROM ${run.ticket}::text)`,
+      sql<boolean>`NOT EXISTS (SELECT 1 FROM pause_allowances a WHERE a.pause_id = pauses.id AND a.project_id = ${run.project_id}::uuid AND a.ticket = ${run.ticket}::text)`,
     )
     .executeTakeFirst();
   return paused !== undefined;

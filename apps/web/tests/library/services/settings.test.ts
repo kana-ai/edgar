@@ -198,7 +198,7 @@ describe('pauseOf', () => {
     resumedBy: null,
     resumedAt: null,
   };
-  const answer = { paused: entry, allowed: null, waiting: 3, running: 2, lately: [entry] };
+  const answer = { paused: entry, allowed: [], waiting: 3, running: 2, lately: [entry] };
 
   test('shows who paused today, at what clock, why and how many runs wait', () => {
     expect(pauseOf(answer, now, 'UTC')).toEqual({
@@ -215,7 +215,7 @@ describe('pauseOf', () => {
 
   test('shows nothing paused once resumed', () => {
     expect(
-      pauseOf({ paused: null, allowed: null, waiting: 0, running: 1, lately: [entry] }, now, 'UTC'),
+      pauseOf({ paused: null, allowed: [], waiting: 0, running: 1, lately: [entry] }, now, 'UTC'),
     ).toEqual({});
   });
 });
