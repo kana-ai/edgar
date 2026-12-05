@@ -72,7 +72,7 @@ const conclusions: ReadonlyMap<string, CheckVerdict> = new Map(
  * @param conclusion The run's conclusion, null until it completes.
  * @returns The verdict.
  */
-function verdictOf(status: string, conclusion: string | null): CheckVerdict {
+export function verdictOf(status: string, conclusion: string | null): CheckVerdict {
   if (status !== 'completed') return pendingStatuses.has(status) ? 'pending' : 'unavailable';
   return conclusions.get(conclusion ?? '') ?? 'unavailable';
 }
@@ -164,8 +164,8 @@ const Owner = z.object({ app: z.object({ slug: z.string().max(200) }).nullable()
  * @param runs Every run on the commit.
  * @returns One run per name, in the order the names first appear.
  */
-function newest(runs: readonly CheckRun[]): readonly CheckRun[] {
-  const byName = new Map<string, CheckRun>();
+export function newest<T extends CheckRun>(runs: readonly T[]): readonly T[] {
+  const byName = new Map<string, T>();
   for (const run of runs) {
     const kept = byName.get(run.name);
     if (kept === undefined || Number(run.id) > Number(kept.id)) byName.set(run.name, run);

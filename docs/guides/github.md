@@ -258,11 +258,13 @@ A mount can rename each variable with its second argument, as in [Extensions](..
 
 ## Hosts it reaches
 
-| Host             | Why                                                                     |
-| ---------------- | ----------------------------------------------------------------------- |
-| `api.github.com` | Every REST call: issues, alerts, pull requests, checks and code search. |
+| Host                              | Why                                                                             |
+| --------------------------------- | ------------------------------------------------------------------------------- |
+| `api.github.com`                  | Every REST call: issues, alerts, pull requests, checks and code search.         |
+| `*.blob.core.windows.net`         | The end of a GitHub Actions test job's log, at the address GitHub gives for it. |
+| `*.actions.githubusercontent.com` | The same logs, when GitHub serves them from its Actions hosts.                  |
 
-Calls go over https only, and the extension never follows a redirect.
+Calls go over https only, and the extension never follows a redirect. For a job's log, GitHub answers with the address to download it from; the extension reads that address only on the log hosts above, with no token, and keeps only the log's last 6,000 characters.
 
 ## What it writes back
 

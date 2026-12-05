@@ -154,6 +154,15 @@ export interface CheckRun {
   readonly verdict: CheckVerdict;
 }
 
+/** What CI reported about one check run on a commit, for a reader that judges whether the change was tested: its name and verdict, the report it wrote about itself, its annotations as `path:line: message` lines, and the end of its job's log when the check ran a job whose log the forge serves, else null. Every text is the forge's, bounded by the forge, and untrusted. */
+export interface CheckEvidence {
+  readonly name: string;
+  readonly verdict: CheckVerdict;
+  readonly report: string;
+  readonly annotations: readonly string[];
+  readonly log: string | null;
+}
+
 /** How git signs in to a forge's host to clone or fetch a private repository: the host, the user name, and the token, asked for at each call that reaches the host so a short-lived one is never stale. */
 export interface GitAccess {
   readonly host: string;
@@ -224,6 +233,12 @@ export interface Forge {
     check: string,
     signal: AbortSignal,
   ) => Promise<Result<string, ProviderError>>;
+  /** What CI reported on exactly this commit, one entry per check name, the newest run of each: each check's report, annotations and, for a check that ran tests in a job, the end of its log; optional, since not every forge serves more than pass or fail. */
+  readonly evidence?: (
+    repository: RepositoryName,
+    sha: string,
+    signal: AbortSignal,
+  ) => Promise<Result<readonly CheckEvidence[], ProviderError>>;
   /** A commit's parents, first parent first, and its message, so a lost answer to a push can be told from someone else's push; optional, since not every forge can read a commit. */
   readonly commitOf?: (
     repository: RepositoryName,
