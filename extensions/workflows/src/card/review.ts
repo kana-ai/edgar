@@ -90,10 +90,14 @@ function keptRisk(
   return rounds.at(-1)?.risk;
 }
 
-/** A finding the bouncer upheld: its id alone, or its id with how the bouncer reproduced it. */
+/** A finding the bouncer upheld: its id alone, or its id with how the bouncer reproduced it, as evidence or, as its agent definition also words it, as the reason. */
 const Upheld = z.union([
   z.string(),
-  z.strictObject({ id: z.string(), evidence: Finding.shape.evidence }),
+  z.strictObject({
+    id: z.string(),
+    evidence: Finding.shape.evidence,
+    reason: Finding.shape.evidence,
+  }),
 ]);
 
 /**
@@ -105,12 +109,30 @@ function upheldId(upheld: z.infer<typeof Upheld>): string {
   return typeof upheld === 'string' ? upheld : upheld.id;
 }
 
+/**
+ * Names how the bouncer reproduced a finding it upheld, from its evidence or else its reason.
+ * @param upheld The upheld entry.
+ * @returns The id with the evidence, or nothing when the entry gave none.
+ */
+function upheldEvidence(upheld: z.infer<typeof Upheld>): [string, string][] {
+  if (typeof upheld === 'string') return [];
+  const evidence = upheld.evidence ?? upheld.reason;
+  return evidence === undefined ? [] : [[upheld.id, evidence]];
+}
+
+/** The merge risk as the review standard names it, `moderate` being the prompt's `medium`. */
+const Risk = z
+  .enum(['low', 'moderate', 'medium', 'high'])
+  .transform((level) => (level === 'moderate' ? 'medium' : level));
+
+/** The bouncer's verdicts, with the `significant_paths` its review standard asks it to return read and left unused, since card.to-pr names no watched folders. */
 const Verdicts = z.strictObject({
   upheld: z.array(Upheld),
   dropped: z.array(z.strictObject({ id: z.string(), reason: z.string().min(1) })),
   own: z.array(Finding).max(bouncerFindingLimit).default([]),
-  risk: BouncerRisk.shape.level,
+  risk: Risk,
   riskReason: BouncerRisk.shape.reason,
+  significant_paths: z.array(z.string()).exactOptional(),
 });
 
 /**
@@ -156,11 +178,7 @@ export async function bounced(
   if (read.value instanceof Jump) return ok(read.value);
   const { value: verdicts, state } = read.value;
   const kept = new Set(verdicts.upheld.map(upheldId));
-  const evidence = new Map(
-    verdicts.upheld.flatMap((entry) =>
-      typeof entry === 'string' || entry.evidence === undefined ? [] : [[entry.id, entry.evidence]],
-    ),
-  );
+  const evidence = new Map(verdicts.upheld.flatMap(upheldEvidence));
   const reasons = new Map(verdicts.dropped.map((entry) => [entry.id, entry.reason]));
   const findings = state.findings;
   const taken = new Set(ids);

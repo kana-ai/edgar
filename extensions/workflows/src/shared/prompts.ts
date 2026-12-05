@@ -733,6 +733,19 @@ export function applyPrompt(state: Posted): string {
 }
 
 /**
+ * Lists every reviewer finding's id as the checklist the bouncer's reply must cover, fenced since the reviewer wrote them, so a verdict that leaves one out is not sent back for it.
+ * @param findings The reviewer's findings.
+ * @returns The note and the fenced ids, or nothing when the reviewer raised none.
+ */
+function checklist(findings: z.infer<typeof Findings>['findings']): string[] {
+  if (findings.length === 0) return [];
+  return [
+    'Checklist: your reply names each id below exactly once, in "upheld" or "dropped", spelled as given. A reply that leaves one out comes back to you.',
+    whole(findings.map((finding) => `- ${finding.id}`).join('\n'), 'the checklist'),
+  ];
+}
+
+/**
  * Opens the bounce prompt: reproduce every finding, or, when the project turns `bounce_reads_first` on, decide each by reading first, with the base to read the change against and the size of the diff the reviewer read, when it was kept.
  * @param state The state with the reviewer's findings.
  * @returns The opening paragraphs.
@@ -770,6 +783,7 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
     ...history(state.rounds),
     ...earlierChanges(state.rounds),
     'Rate the risk of the change as it will ship once the upheld findings are fixed: how likely merging it gives the people who own the code something they do not want, or breaks something. Say why in riskReason, in one sentence.',
+    ...checklist(state.findings),
     `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string}], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, "summary": string, "evidence": string}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding above in upheld or dropped. ${evidence} Put in "own" each blocking problem you found yourself and reproduced, or leave it [].`,
     card(state),
   ].join('\n\n');
