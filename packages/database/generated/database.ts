@@ -320,6 +320,13 @@ export interface OwedWrites {
   version: Generated<number>;
 }
 
+export interface PauseAllowances {
+  created_at: Generated<Timestamp>;
+  pause_id: string;
+  project_id: string;
+  ticket: string;
+}
+
 export interface Pauses {
   allowed_project_id: string | null;
   allowed_ticket: string | null;
@@ -575,6 +582,7 @@ export interface DB {
   memory_scopes: MemoryScopes;
   outbox: Outbox;
   owed_writes: OwedWrites;
+  pause_allowances: PauseAllowances;
   pauses: Pauses;
   prices: Prices;
   projects: Projects;
