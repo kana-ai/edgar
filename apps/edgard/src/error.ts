@@ -366,7 +366,7 @@ export const errors = {
   error_retry_checkout_gone: {
     kind: 'conflict',
     description:
-      'Run #{run} retries from a stage past the checkout, but the checkout of run #{checkout} it goes on in is gone from this worker.',
+      'Run #{run} retries from the checks, but the checkout of run #{checkout} it goes on in is gone from this worker.',
     fix: 'Retry the run from the start.',
   },
   error_changes_unwritable: {

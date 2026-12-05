@@ -81,7 +81,7 @@ async function pinnedSlot(
 }
 
 /**
- * Makes the run's slot, or for a retry from a stage past the checkout the slot of the run it retried, which must still be there, since a fresh one would hold none of the work, taken over at the commit the retry starts from before the session reads it.
+ * Makes the run's slot, or for a retry from the checks the slot of the run it retried, which must still be there, since a fresh one would hold none of the work, taken over at the commit the retry starts from before the session reads it.
  * @param dependencies The slots.
  * @param owner The run, the run whose checkout a retry works in, and the commit it starts from.
  * @param repository The repository.
@@ -99,12 +99,12 @@ async function runSlot(
     return err(problem(errors, 'error_retry_checkout_gone', { run, checkout }));
   const slot = await dependencies.slots.create(checkout ?? run, repository, base);
   if (!slot.ok || owner.resumeAt === undefined) return slot;
-  const taken = await takeOver(dependencies.git, slot.value.path, run, owner.resumeAt);
+  const taken = await takeOver(dependencies.git, slot.value.path, run, { at: owner.resumeAt });
   return taken.ok ? slot : taken;
 }
 
 /**
- * Borrows the slot a session reads: for an analysis agent of a run whose item names the commit it was seen on, the run's pinned checkout at that commit; otherwise, or when the pinned checkout cannot be made, which is logged with its code, the run's slot at the repository and base commit the workflow chose, which for a retry from a stage past the checkout is the slot of the run it retried, refused with `error_retry_checkout_gone` once that slot is gone, since a fresh one would hold none of the work. The run owns the slot, so a failed open leaves it.
+ * Borrows the slot a session reads: for an analysis agent of a run whose item names the commit it was seen on, the run's pinned checkout at that commit; otherwise, or when the pinned checkout cannot be made, which is logged with its code, the run's slot at the repository and base commit the workflow chose, which for a retry from the checks is the slot of the run it retried, refused with `error_retry_checkout_gone` once that slot is gone, since a fresh one would hold none of the work. The run owns the slot, so a failed open leaves it.
  * @param dependencies The repository resolver, the slots, git and the logger.
  * @param request The step's request.
  * @returns The slot path, the commit of the pinned checkout or undefined for the run's slot, the run's project, its protected globs, its check commands and its stages, or why the slot could not be made.

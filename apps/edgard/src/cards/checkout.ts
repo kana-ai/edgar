@@ -41,7 +41,7 @@ export interface CheckoutContext {
         readonly repository: Repository;
         readonly base?: string;
         readonly project: string;
-        /** The run whose checkout a retry from a stage past the checkout works in; none for the run's own. */
+        /** The run whose checkout a retry from the checks works in; none for the run's own. */
         readonly checkout?: RunId;
         /** The commit a retry's checkout is put back at, the one its stage saved last; none when it saved none, so the checkout is taken as it is. */
         readonly resumeAt?: string;
@@ -222,7 +222,7 @@ function gitFailure(found: Problem): Problem & CallFailure {
 }
 
 /**
- * Builds the port that makes the run's checkout at a full commit id, from the mirror of the run's repository; idempotent per run, and for a retry from a stage past the checkout it is the checkout of the run it retried, refused with `error_retry_checkout_gone` once that checkout is gone. A checkout whose setup did not finish is kept: the setup logged why, and the checks that need it fail and say so.
+ * Builds the port that makes the run's checkout at a full commit id, from the mirror of the run's repository; idempotent per run, and for a retry from the checks it is the checkout of the run it retried, refused with `error_retry_checkout_gone` once that checkout is gone. A checkout whose setup did not finish is kept: the setup logged why, and the checks that need it fail and say so.
  * @param context The slot service and the run's repository.
  * @returns The port.
  */
@@ -256,7 +256,7 @@ export function slotOf(context: CheckoutContext): CardPorts['slot'] {
 }
 
 /**
- * Builds the port that takes over the checkout a retry goes on in before its first step reads it, once per retry, at the commit its stage saved last, or as it is when the stage saved none; refused with `error_retry_checkout_gone` once that checkout is gone, and a run in its own checkout is left as it is.
+ * Builds the port that takes over the checkout a retry goes on in before its first step reads it, once per retry, at the commit its stage saved last, or as it is when the stage saved none, less the untracked files the run before wrote after its checks recorded the change; refused with `error_retry_checkout_gone` once that checkout is gone, and a run in its own checkout is left as it is.
  * @param context The slots, git and the run's repository.
  * @returns The port.
  */
@@ -270,8 +270,11 @@ export function borrowOf(context: CheckoutContext): CardPorts['borrow'] {
       return err(
         failure(problem(errors, 'error_retry_checkout_gone', { run: step.runId, checkout })),
       );
-    if (resumeAt === undefined) return ok(undefined);
-    const taken = await takeOver(context.git, slot.path, step.runId, resumeAt);
+    const recorded =
+      resumeAt === undefined ? await recordedOf(context.runsRoot, slot) : ok(undefined);
+    if (!recorded.ok) return err(failure(recorded.error));
+    const start = resumeAt === undefined ? { keep: recorded.value } : { at: resumeAt };
+    const taken = await takeOver(context.git, slot.path, step.runId, start);
     return taken.ok ? taken : err(gitFailure(taken.error));
   };
 }

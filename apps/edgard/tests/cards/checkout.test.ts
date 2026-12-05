@@ -619,20 +619,30 @@ describe('the history port', () => {
     });
   });
 
-  test('reads none when a file is not the bytes git holds, so the change goes as one commit', async () => {
-    const port = historyOf(contextWith({ git: oneCommit('hell\uFFFD\n') }));
+  test('reads none when a file is not the bytes git holds, so the change goes as one commit, and logs why', async () => {
+    const logged: unknown[] = [];
+    const logger = { log: (...entry: readonly unknown[]): void => void logged.push(entry) };
+    const port = historyOf(contextWith({ git: oneCommit('hell\uFFFD\n'), logger }));
     expect(await port(slot, saved, signal)).toEqual({ ok: true, value: [] });
+    expect(logged).toEqual([
+      ['warn', 'review rounds sent as one commit', { run, reason: 'inexact' }],
+    ]);
   });
 
-  test('reads none when the tree holds changes beyond the saved commit', async () => {
+  test('reads none when the tree holds changes beyond the saved commit, and logs why', async () => {
     const { git } = historyGit({
       'rev-parse': () => ok(`${saved}\n`),
       status: () => ok(' M src/a.ts\n'),
     });
-    expect(await historyOf(contextWith({ git }))(slot, saved, signal)).toEqual({
+    const logged: unknown[] = [];
+    const logger = { log: (...entry: readonly unknown[]): void => void logged.push(entry) };
+    expect(await historyOf(contextWith({ git, logger }))(slot, saved, signal)).toEqual({
       ok: true,
       value: [],
     });
+    expect(logged).toEqual([
+      ['warn', 'review rounds sent as one commit', { run, reason: 'moved' }],
+    ]);
   });
 });
 
@@ -684,6 +694,40 @@ describe('the borrow port', () => {
       error: { code: 'error_retry_checkout_gone', retry: 'permanent' },
     });
     expect(git.calls).toEqual([]);
+  });
+});
+
+describe('the borrow port in a real checkout', () => {
+  test('takes a checkout no round saved as it is, less the untracked files written after the checks recorded the change, once per retry', async () => {
+    const owner = runIdSchema.parse('0195f0a0-0000-7000-8000-0000000000d1');
+    const retry = runIdSchema.parse('0195f0a0-0000-7000-8000-0000000000d2');
+    const path = join(root, 'as-is', owner);
+    await mkdir(path, { recursive: true });
+    await real(path, 'init', '--quiet');
+    await writeFile(join(path, 'a.txt'), 'one\n');
+    await real(path, 'add', '--all');
+    const identity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid'];
+    await real(path, ...identity, 'commit', '--quiet', '-m', 'base');
+    const facts = { path, base: await real(path, 'rev-parse', 'HEAD') };
+    const context = contextWith({
+      git: gitPort,
+      runsRoot: join(root, 'as-is-runs'),
+      repositoryOf: async () => ok({ repository, project: 'web', checkout: owner }),
+    });
+    await writeFile(join(path, 'a.txt'), 'two\n');
+    await writeFile(join(path, 'new.ts'), 'new\n');
+    expect(await recordChanges(context, facts)).toEqual({ ok: true, value: ['a.txt', 'new.ts'] });
+    await writeFile(join(path, 'repro.test.ts'), 'written after the checks\n');
+    expect((await treeOf(context)(facts, signal)).ok).toBe(true);
+    const borrow = borrowOf(context);
+    expect(await borrow({ runId: retry, step: 'verify' }, facts)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(await real(path, 'status', '--porcelain')).toBe('M a.txt\n?? new.ts');
+    await writeFile(join(path, 'fixed.ts'), 'the retry wrote it\n');
+    await borrow({ runId: retry, step: 'verify' }, facts);
+    expect(await readFile(join(path, 'fixed.ts'), 'utf8')).toBe('the retry wrote it\n');
   });
 });
 

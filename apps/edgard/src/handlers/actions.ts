@@ -25,7 +25,7 @@ import { sql } from 'kysely';
 import { z } from 'zod';
 import { errors } from '../error';
 import type { Handler, HandlerContext } from '../http/pipeline';
-import { borrowingStages } from '../process/sessions';
+import { borrowsCheckout } from '../process/sessions';
 import { hostEffects } from '../sessions/host';
 import { chatTriggerPrefix } from './format';
 import { findRun, type RunRecord } from './record';
@@ -280,7 +280,7 @@ async function retryStart(
 const retryDepth = 20;
 
 /**
- * Finds a run of the run's retry chain that has not ended, other than the one this same retry made: under a sandbox that protects the checkout's history, a retry from the checks or the review works in the checkout of the chain's first run, so two at once would share it. The first run's row is locked first, so two retries of one chain decide one after the other.
+ * Finds a run of the run's retry chain that has not ended, other than the one this same retry made: under a sandbox that protects the checkout's history, a card.to-pr retry from the checks works in the checkout of the chain's first run, so two at once would share it. The first run's row is locked first, so two retries of one chain decide one after the other.
  * @param open The transaction.
  * @param run The run retried.
  * @param triggerKey The retry's own key, whose run a repeat of the retry finds.
@@ -385,7 +385,7 @@ async function retryAllowed(
 }
 
 /**
- * Builds the retry handler: a retry of a replay needs an Admin, as a replay does; a failed or cancelled run starts again as a new run of the same pinned workflow, from its start or from a stage it reached, with a fresh budget and the deadline window the run kept, never one a wait or an answer stretched. Its trust is decided again from its item with the grants as they stand now, so an author an Admin added or removed since counts; a retry from a later stage whose trust changed is refused, since the stages before ran under the old trust. A run still going or waiting for a person is left alone, so a retry never ships or fails it, and, under a sandbox that protects the checkout's history, a retry from the checks or the review is refused while another run of the same retry chain has not ended, since both would work in one checkout. A repeat of the same retry finds the run the first made.
+ * Builds the retry handler: a retry of a replay needs an Admin, as a replay does; a failed or cancelled run starts again as a new run of the same pinned workflow, from its start or from a stage it reached, with a fresh budget and the deadline window the run kept, never one a wait or an answer stretched. Its trust is decided again from its item with the grants as they stand now, so an author an Admin added or removed since counts; a retry from a later stage whose trust changed is refused, since the stages before ran under the old trust. A run still going or waiting for a person is left alone, so a retry never ships or fails it, and, under a sandbox that protects the checkout's history, a card.to-pr retry from the checks is refused while another run of the same retry chain has not ended, since both would work in one checkout. A repeat of the same retry finds the run the first made.
  * @param dependencies The database, release, `[access]` and mounts.
  * @returns The handler.
  */
@@ -410,7 +410,8 @@ export function createRunsRetry(dependencies: RetryDependencies): Handler<'runsR
       const member = context.scope.principal;
       const triggerKey = `${retryPrefixOf(run)}retry:${run.id}:${input.expectedVersion}:${stage}`;
       const shared =
-        borrowingStages.has(stage) && hostEffects.sandbox?.protectsCheckoutHistory === true;
+        borrowsCheckout(run.workflow, stage) &&
+        hostEffects.sandbox?.protectsCheckoutHistory === true;
       const busy = shared ? await busyRetry(open, run, triggerKey) : undefined;
       if (busy !== undefined)
         return err(

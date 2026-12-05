@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { resolveModes } from '@edgar/agents';
 import { ProjectFile } from '@edgar/configuration';
+import { cardWorkflow, pullReviewWorkflow } from '@edgar/extension-workflows';
 import { runId as runIdSchema } from '@edgar/core';
 import { jsonb } from '@edgar/database';
 import { unitSandbox } from '@edgar/runtime';
@@ -109,8 +110,9 @@ describe('the sessions wiring', () => {
     };
     const later = await seedRun(fresh.database, project, {
       input,
+      workflow: cardWorkflow,
       retry_of: first,
-      retry_from_stage: 5,
+      retry_from_stage: 4,
     });
     const fresher = await seedRun(fresh.database, project, {
       input: { item: {} },
@@ -178,6 +180,7 @@ describe('the sessions wiring', () => {
     const first = await seedRun(fresh.database, project);
     const retry = await seedRun(fresh.database, project, {
       input: { slot: { path: `/srv/slots/${first}`, base: 'a'.repeat(40) } },
+      workflow: cardWorkflow,
       retry_of: first,
       retry_from_stage: 4,
     });
@@ -190,6 +193,23 @@ describe('the sessions wiring', () => {
     expect(found.ok ? 'resumeAt' in found.value : undefined).toBe(false);
   });
 
+  test('gives a retry of another workflow from its own checks a fresh checkout, such as one of pr.review', async () => {
+    const project = await seedProject(fresh.database, 'pulled');
+    const first = await seedRun(fresh.database, project, { workflow: pullReviewWorkflow });
+    const retry = await seedRun(fresh.database, project, {
+      input: { slot: { path: `/srv/slots/${first}`, base: 'a'.repeat(40), saved: 'b'.repeat(40) } },
+      workflow: pullReviewWorkflow,
+      retry_of: first,
+      retry_from_stage: 4,
+    });
+    const found = await repositoryOf(
+      fresh.database,
+      projectsNamed('pulled'),
+      unitSandbox,
+    )(runIdSchema.parse(retry));
+    expect(found.ok ? 'checkout' in found.value : undefined).toBe(false);
+  });
+
   test('gives a retry from a stage after the review a fresh checkout, since what it pushed was never saved there', async () => {
     const project = await seedProject(fresh.database, 'pushed');
     const first = await seedRun(fresh.database, project);
@@ -198,6 +218,7 @@ describe('the sessions wiring', () => {
     for (const stage of [6, 7, 8]) {
       const retry = await seedRun(fresh.database, project, {
         input: { slot },
+        workflow: cardWorkflow,
         retry_of: first,
         retry_from_stage: stage,
       });

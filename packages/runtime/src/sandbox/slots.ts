@@ -181,32 +181,64 @@ async function atBase(
 const takenKey = 'edgar.taken';
 
 /**
- * Puts a slot a retry goes on in back at the commit the retry starts from, once per retry: HEAD and every tracked file there, untracked files removed, ignored ones such as installed dependencies kept, and the saved ref on that commit, so work the run before left after it, such as a round it saved later, is gone before the retry's first step reads the slot. Only edgard runs it, never a session.
+ * Takes over a slot a retry goes on in, once per retry, before the retry's first step reads it. At a commit, HEAD and every tracked file go back there, untracked files are removed and the saved ref moves there, so work the run before left after it, such as a round it saved later, is gone. Kept as it is, only the untracked files outside the kept paths are removed, such as a check's output or a reproduction written after the change was recorded. Ignored files, such as installed dependencies, stay either way. Only edgard runs it, never a session.
  * @param git The git port.
  * @param path The slot.
  * @param retry The retry.
- * @param at The full id of the commit the retry starts from.
+ * @param start The full id of the commit the retry starts from, or the paths of the change to keep, every untracked file when none were recorded.
  * @returns Nothing, or git's failure.
  */
 export async function takeOver(
   git: Pick<GitPort, 'run'>,
   path: string,
   retry: string,
-  at: string,
+  start: { readonly at: string } | { readonly keep: readonly string[] | undefined },
 ): Promise<Result<void, Problem>> {
-  const slot = ['-C', path];
+  const slot = ['-C', path, '--literal-pathspecs'];
   const taken = await git.run([...slot, 'config', '--get', takenKey]);
   if (taken.ok && taken.value.trim() === retry) return ok(undefined);
-  for (const args of [
-    ['reset', '--quiet', '--hard', at],
-    ['clean', '--quiet', '-d', '--force'],
-    ['update-ref', savedRef, at],
-    ['config', takenKey, retry],
-  ]) {
+  const steps = 'at' in start ? ok(atCommit(start.at)) : await outside(git, slot, start.keep);
+  if (!steps.ok) return steps;
+  for (const args of [...steps.value, ['config', takenKey, retry]]) {
     const ran = await git.run([...slot, ...args]);
     if (!ran.ok) return ran;
   }
   return ok(undefined);
+}
+
+/**
+ * Lists the git calls that put a slot back at a commit.
+ * @param at The full commit id.
+ * @returns The calls.
+ */
+function atCommit(at: string): readonly (readonly string[])[] {
+  return [
+    ['reset', '--quiet', '--hard', at],
+    ['clean', '--quiet', '-d', '--force'],
+    ['update-ref', savedRef, at],
+  ];
+}
+
+/**
+ * Lists the git call that removes a slot's untracked files outside the kept paths; none when every untracked file is kept. The index goes back to HEAD first, since a diff of the slot marks every new file in it.
+ * @param git The git port.
+ * @param slot The slot's arguments.
+ * @param keep The paths to keep, or undefined to keep every file.
+ * @returns The calls, or git's failure.
+ */
+async function outside(
+  git: Pick<GitPort, 'run'>,
+  slot: readonly string[],
+  keep: readonly string[] | undefined,
+): Promise<Result<readonly (readonly string[])[], Problem>> {
+  if (keep === undefined) return ok([]);
+  const unmarked = await git.run([...slot, 'reset', '--quiet']);
+  if (!unmarked.ok) return unmarked;
+  const listed = await git.run([...slot, 'ls-files', '--others', '--exclude-standard', '-z']);
+  if (!listed.ok) return listed;
+  const kept = new Set(keep);
+  const gone = listed.value.split('\0').filter((file) => file !== '' && !kept.has(file));
+  return ok(gone.length === 0 ? [] : [['clean', '--quiet', '--force', '--', ...gone]]);
 }
 
 /**
@@ -264,6 +296,24 @@ async function withHome(git: GitPort, slot: SlotHandle): Promise<Result<SlotHand
   return made;
 }
 
+/**
+ * Finds a run's slot: its folder must be a git checkout.
+ * @param git The git port.
+ * @param runId The run.
+ * @param path The slot's folder.
+ * @returns The slot, or `error_slot_lost`.
+ */
+async function checkedSlot(
+  git: GitPort,
+  runId: RunId,
+  path: string,
+): Promise<Result<SlotHandle, Problem>> {
+  const inside = await git.run(['-C', path, 'rev-parse', '--is-inside-work-tree']);
+  return inside.ok && inside.value.trim() === 'true'
+    ? ok({ runId, path })
+    : err(problem(errors, 'error_slot_lost', { run: runId, path }));
+}
+
 /** Removes a run's slot in place of the git port, on a host where plain folder removal cannot. */
 type Release = (runId: RunId) => Promise<void>;
 
@@ -295,13 +345,8 @@ export function slots(
     inFlight.set(repository.name, started);
     return started;
   };
-  const check = async (runId: RunId): Promise<Result<SlotHandle, Problem>> => {
-    const path = pathOf(runId);
-    const inside = await git.run(['-C', path, 'rev-parse', '--is-inside-work-tree']);
-    return inside.ok && inside.value.trim() === 'true'
-      ? ok({ runId, path })
-      : err(problem(errors, 'error_slot_lost', { run: runId, path }));
-  };
+  const check = (runId: RunId): Promise<Result<SlotHandle, Problem>> =>
+    checkedSlot(git, runId, pathOf(runId));
   const create = async (
     runId: RunId,
     repository: Repository,

@@ -192,7 +192,7 @@ describe('the commits of the review rounds', () => {
     ]);
   });
 
-  test('numbers a pass after the passes the run saved, not after its round, across a plan made again or a retry', async () => {
+  test('numbers a pass after the passes the run saved, not after its round, across a plan made again', async () => {
     const first = world();
     twoRounds(first);
     await drive(flow(first), first, team);
