@@ -32,6 +32,7 @@ export { cardToPr } from './card/workflow';
 export { stageProblems } from './card/settings';
 export { knobProblems, knobsOf } from './card/knobs';
 export { windowAgents, windowFile, windowInvestigate } from './investigate/window';
+export { collectorPrint } from './investigate/lines';
 export { pullReview, pullReviewWorkflow } from './pull/workflow';
 export {
   evidenceLines,

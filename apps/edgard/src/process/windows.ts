@@ -1,4 +1,10 @@
-import type { OpenIncident, WindowFinding, WindowPorts } from '@edgar/extension-workflows';
+import {
+  collectorPrint,
+  type OpenIncident,
+  type WindowFinding,
+  type WindowInput,
+  type WindowPorts,
+} from '@edgar/extension-workflows';
 import { repositoryPrivate, type Project } from '@edgar/configuration';
 import {
   codeBlock,
@@ -8,13 +14,16 @@ import {
   ok,
   problem,
   projectId,
+  sourceMarker,
   type CallFailure,
+  type Filing,
   type LogSource,
   type MicroUsd,
   type Problem,
   type Result,
   type Tracker,
 } from '@edgar/core';
+import { sql } from 'kysely';
 import { z } from 'zod';
 import { transaction, type Database, type DatabaseFailure } from '@edgar/database';
 import {
@@ -117,17 +126,22 @@ async function openIncidents(
 }
 
 /** The part of a window run's input its cards name. */
-const RunWindow = z.object({ since: z.string().max(64), until: z.string().max(64) });
+const RunWindow = z.object({
+  source: z.string().max(64),
+  since: z.string().max(64),
+  until: z.string().max(64),
+});
 
-/** What a window run's cards may show: whether the project's first repository is private, and the run's window. */
+/** What a window run's cards may show: whether the project's first repository is private, the run's log source, if known, and its window. */
 interface CardFacts {
   readonly private: boolean;
+  readonly source: string | undefined;
   readonly since: string;
   readonly until: string;
 }
 
 /**
- * Reads what a window run's cards may show: the window from the run's input, and whether its project's first repository is private; a run whose project or window cannot be read counts as public.
+ * Reads what a window run's cards may show: the source and window from the run's input, and whether its project's first repository is private; a run whose project or window cannot be read counts as public.
  * @param context The step's context, whose transaction the read joins.
  * @param projects The workspace's projects.
  * @returns The facts.
@@ -143,6 +157,7 @@ async function cardFacts(context: LocalContext, projects: readonly Project[]): P
   const project = projects.find((entry) => entry.file.project.name === row?.slug);
   return {
     private: project !== undefined && repositoryPrivate(project),
+    source: window.success ? window.data.source : undefined,
     since: window.success ? window.data.since : 'unknown',
     until: window.success ? window.data.until : 'unknown',
   };
@@ -168,22 +183,55 @@ function findingText(finding: WindowFinding, facts: CardFacts): string {
   ].join('\n\n');
 }
 
+/** What filing a finding reads beyond the finding: the workspace's projects, which say whether a card may show log lines, and the log sources, which say how their cards are filed. */
+interface FilingSetup {
+  readonly projects: readonly Project[];
+  readonly logs: ReadonlyMap<string, LogSource>;
+}
+
 /**
- * Queues one finding on a tracker in the step's transaction: a finding seen again becomes a comment on its incident's card, and a new one a new card with the incident label and the incident's marker, keyed by the run and the fingerprint; a card already queued for them is left as it is, so filing it again, as a retried stage does, never queues a second card.
+ * Writes the card a new finding files: its title, its text with the source's marker when the source is known and the incident's marker last, the incident label and the source's own label, and the source's team and assignee, assigned to nobody when it names no one.
+ * @param finding The finding.
+ * @param text What the finding says for people.
+ * @param source The run's log source, if known.
+ * @param filing How the source files its cards, if it says.
+ * @returns The card, as the JSON its file write owes.
+ */
+function cardOf(
+  finding: WindowFinding,
+  text: string,
+  source: string | undefined,
+  filing: Filing | undefined,
+): string {
+  const markers = [
+    ...(source === undefined ? [] : [sourceMarker(source)]),
+    incidentMarker(finding.fingerprint),
+  ];
+  return JSON.stringify({
+    title: finding.title,
+    body: `${text}\n\n${markers.join('\n')}`,
+    labels: filing?.label === undefined ? [incidentLabel] : [incidentLabel, filing.label],
+    ...(filing?.team === undefined ? {} : { team: filing.team }),
+    ...(filing?.assignee === undefined ? { assign: false } : { assignee: filing.assignee }),
+  });
+}
+
+/**
+ * Queues one finding on a tracker in the step's transaction: a finding seen again becomes a comment on its incident's card, and a new one a new card filed as its source says, keyed by the run and the fingerprint; a card already queued for them is left as it is, so filing it again, as a retried stage does, never queues a second card.
  * @param context The step's context.
  * @param tracker The tracker's mount id.
  * @param finding The finding.
- * @param projects The workspace's projects, which say whether the card may show log lines.
+ * @param setup The workspace's projects and the log sources.
  * @returns Once queued.
  */
 async function fileFinding(
   context: LocalContext,
   tracker: string,
   finding: WindowFinding,
-  projects: readonly Project[],
+  setup: FilingSetup,
 ): Promise<void> {
   const runId = context.runId;
-  const facts = await cardFacts(context, projects);
+  const facts = await cardFacts(context, setup.projects);
   if (finding.status === 'seen_again' && finding.incident !== null) {
     const slot = `comment:window-${runId}`;
     const desired = `Seen again. ${findingText(finding, facts)}`;
@@ -205,14 +253,41 @@ async function fileFinding(
     .where('slot', '=', 'file')
     .executeTakeFirst();
   if (owed !== undefined) return;
-  const body = `${findingText(finding, facts)}\n\n${incidentMarker(finding.fingerprint)}`;
-  const card = { title: finding.title, body, labels: [incidentLabel], assign: false };
-  const desired = JSON.stringify(card);
+  const filing = facts.source === undefined ? undefined : setup.logs.get(facts.source)?.filing;
+  const desired = cardOf(finding, findingText(finding, facts), facts.source, filing);
   await owe(context.transaction, { extension: tracker, target, slot: 'file', desired, runId });
 }
 
 /**
- * Builds every outside effect of window.investigate and window.file: the stored inputs, the logs read through the mounted log sources, the open incidents listed on the tracker, and each finding queued for it.
+ * Counts the new cards the window runs of a log source in a run's project filed on a tracker on the window's day, the day's collector left out: the file writes those runs owe.
+ * @param database The worker's database.
+ * @param run The run that asks, whose project is counted.
+ * @param input The window.
+ * @returns The count, or the database failure.
+ */
+async function filedOn(
+  database: Database,
+  run: string,
+  input: WindowInput,
+): Promise<Result<number, DatabaseFailure>> {
+  const day = input.until.slice(0, 10);
+  const collector = collectorPrint(input.source, day);
+  return transaction(database, async (open) => {
+    const counted = await sql<{ readonly filed: number }>`
+      SELECT count(*)::int AS filed FROM runs r JOIN owed_writes w ON w.run_id = r.id AND w.slot = 'file'
+      WHERE r.project_id = (SELECT project_id FROM runs WHERE id = ${run})
+        AND r.created_at >= ${`${day}T00:00:00.000Z`}::timestamptz
+        AND r.workflow IN ('window.file', 'window.investigate')
+        AND r.input->>'source' = ${input.source} AND left(r.input->>'until', 10) = ${day}
+        AND w.extension = ${input.tracker} AND w.target <> r.id::text || ':' || ${collector}`.execute(
+      open,
+    );
+    return ok(counted.rows[0]?.filed ?? 0);
+  });
+}
+
+/**
+ * Builds every outside effect of window.investigate and window.file: the stored inputs, the logs read through the mounted log sources, the open incidents listed on the tracker, the cards a source filed today, and each finding queued for it.
  * @param database The worker's database.
  * @param logs The log sources the `[[investigate]]` entries read, by mount id.
  * @param trackers Every tracker built, by mount id.
@@ -232,9 +307,10 @@ export function windowPorts(
       const incidents = trackers.get(tracker)?.incidents;
       return incidents === undefined ? unsupported(tracker) : openIncidents({ incidents }, signal);
     },
+    filedToday: async (context, input) => filedOn(database, context.runId, input),
     file: async (context, tracker, finding) => {
       if (trackers.get(tracker)?.file === undefined) return unsupported(tracker);
-      await fileFinding(context, tracker, finding, projects);
+      await fileFinding(context, tracker, finding, { projects, logs });
       return ok(undefined);
     },
   };

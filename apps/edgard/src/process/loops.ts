@@ -4,6 +4,7 @@ import type { AccessSection } from '@edgar/configuration';
 import { read, type Database, type DatabaseFailure } from '@edgar/database';
 import type { Check } from '@edgar/doctor';
 import {
+  breakOnCrashes,
   commitChecksOf,
   pollFeed,
   runSchedules,
@@ -281,7 +282,7 @@ function deployLoop(
 }
 
 /**
- * Starts the engine, the feed poll loop, the pull watch and the hearing of replies on a prepared database, with a heartbeat.
+ * Starts the engine, the feed poll loop, the pull watch, the crash breaker and the hearing of replies on a prepared database, with a heartbeat.
  * @param options The engine's database, URL, release, slots, sources, `[access]`, triage cap, money caps, and the runs' slot environments and stacks.
  * @param context Where the engine logs, and where a bug goes.
  * @returns The engine, or the database failure that kept it from starting.
@@ -316,6 +317,7 @@ export async function run(
     sweepOf(root, database, context, options, signal),
     windowLoop(database, options.projects, { ...feeds, ...sources }, logger),
     spendLoop(database, options.spend, signal, logger),
+    watchLoop('crash', () => breakOnCrashes(database), signal, logger),
     ...peopleLoops(database, options.reminders, context, signal),
     scheduleLoop(database, sources.schedules, signal, logger),
   ];

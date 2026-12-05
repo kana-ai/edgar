@@ -43,7 +43,28 @@ const Filed = z.strictObject({
 type Filed = z.infer<typeof Filed>;
 
 /**
- * Reads the window on the host: the log lines within their byte caps and gaps, and the tracker's open incidents.
+ * Reads how many new cards the window's day still allows its source: none counted when the source sets no daily cap, else the cap less the cards filed that day.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param input The window.
+ * @param cap The source's daily cap, if any.
+ * @param signal Cancels the read.
+ * @returns The room, undefined with no cap, or the failure.
+ */
+async function roomOf(
+  ports: WindowPorts,
+  context: StepContext,
+  input: WindowInput,
+  cap: number | undefined,
+  signal: AbortSignal,
+): Promise<Result<number | undefined, CallFailure>> {
+  if (cap === undefined) return ok(undefined);
+  const filed = await ports.filedToday(context, input, signal);
+  return filed.ok ? ok(Math.max(0, cap - filed.value)) : filed;
+}
+
+/**
+ * Reads the window on the host: the log lines within their byte caps and gaps, the tracker's open incidents, and the room the source's daily cap leaves.
  * @param ports The ports.
  * @param context The step's context.
  * @param input The window.
@@ -63,7 +84,10 @@ async function gathered(
   if (!read.ok) return read;
   const open = await ports.incidents(context, input.tracker, signal);
   if (!open.ok) return open;
-  return ok({ ...read.value, open: open.value.slice(0, openShown) });
+  const room = await roomOf(ports, context, input, source.filing?.dailyCap, signal);
+  if (!room.ok) return room;
+  const evidence = { ...read.value, open: open.value.slice(0, openShown) };
+  return ok(room.value === undefined ? evidence : { ...evidence, room: room.value });
 }
 
 /**

@@ -1,19 +1,38 @@
 # EDGAR self
 
-The `edgar-self` extension turns EDGAR's own failed runs into incidents, so EDGAR can triage and fix its own bugs. It fills two slots: `logs`, EDGAR's failed runs as log lines to read as evidence, and a `feeder` that groups them into incidents, as work items.
+The `edgar-self` extension turns EDGAR's own faults into incidents or tracker tickets, so EDGAR or a person can fix them. It fills two slots: `logs`, EDGAR's failed runs as log lines to read as evidence, and a `feeder` that groups them into incidents, as work items.
 
 ## What it does
 
-- A run counts when it failed and its failure kind is `internal`: a bug in EDGAR or in an extension, such as an answer EDGAR cannot read or a status no mapping table knows. A run that failed because a step could not read the input EDGAR stored for it (`error_step_input_invalid`) counts too. Expected failures, such as a refused token or a service that did not answer, never count.
+- A run counts when it failed on EDGAR's own fault:
+  - its failure kind is `internal`: a bug in EDGAR or in an extension, such as an answer EDGAR cannot read or a status no mapping table knows;
+  - a step could not read the input EDGAR stored for it (`error_step_input_invalid`);
+  - an agent's reply could not be read, even after EDGAR asked it again (`error_flow_answer_invalid`);
+  - the agent runtime failed (an `error_runtime_*` code), unless it refused the key, refused access, or hit a rate limit or a money cap;
+  - an outside call failed after its retries ran out (retry state `exhausted`).
+- A failure a retry may still clear (retry state `temporary`) never counts. A rate limit that later cleared failed no run, so it never counts either. Expected failures, such as a refused token, never count.
 - It writes one line per failed run: the workflow and its last failed step, such as `card.to-pr/verify`, then the error code and the message. The message is fenced as untrusted, since it can quote a vendor's answer.
-- Lines with the same workflow, step and code are one incident while they keep coming within 60 minutes. The incident counts them.
-- An incident closes once 60 minutes pass with no new occurrence.
+- Lines with the same workflow, step and code are one incident, whatever their messages say. The incident counts them. Codes name their extension, such as `error_github_*`, so one extension's fault is never another's incident.
+- A fault the [register of known decisions](#known-decisions) names counts nowhere.
+- An own fault is never posted to chat. It becomes a ticket or an incident, as below.
 
 `edgard` reads these runs from its own database and gives them only to mounts of this extension.
 
 ### It never feeds on itself
 
-A run that a feed of this mount started never counts, nor its retries, nor the runs that revise it. So an incident run that fails does not raise a new incident.
+A run that a feed of this mount started never counts, nor its retries, nor the runs that revise it. A run that works on a ticket this mount filed never counts either: every such ticket carries a hidden marker that names the mount, so a fault while EDGAR works on its own fault ticket files nothing.
+
+### Known decisions
+
+Some faults are known and are not defects. List them in `knownDecisions`, by error code or by incident fingerprint (the 16 hex characters in the ticket's hidden `edgar:incident` marker). A listed fault is left out of the lines, so it files no ticket and raises no incident:
+
+```ts
+edgarSelf({ knownDecisions: ['error_runtime_timed_out', '0123456789abcdef'] });
+```
+
+### Crash breaker
+
+Separately from this extension, every `edgard` worker counts its own process crashes: a worker that hit a bug marks the run it held as crashed before its process ends. When 4 worker processes crashed within 30 minutes, EDGAR pauses new work as `the server`, as `edgar pause` does. The admins hear of it once, through the paused health notice. Runs under way carry on, and `edgar resume` starts new work again. Crashes from before a resume are not counted again. A failed run is not a crash.
 
 ## Before you start
 
@@ -57,7 +76,7 @@ The feeder is machine-written, so `trust = "team"` is accepted. A person still m
 
 ### Only open tickets
 
-To have EDGAR open a ticket for each of its own bugs and leave it to a person, set no feeder. Add an `[[investigate]]` entry with `agent = false` to any project whose first repository is private:
+To have EDGAR open a ticket for each of its own faults and leave it to a person, set no feeder. Add an `[[investigate]]` entry with `agent = false` to any project whose first repository is private:
 
 ```toml
 [[investigate]]
@@ -67,13 +86,30 @@ every_minutes = 360
 agent = false
 ```
 
-Each kind of bug gets one card with the `incident` label, assigned to nobody. A bug seen again while its card is open becomes a comment on it. No run works on the card and no agent reads it. See [`[[investigate]]`](../reference/configuration.md#investigate).
+Each kind of fault gets one ticket with the `incident` label. A fault seen again while its ticket is open becomes a comment on it, so 900 runs that failed the same way make one ticket and its comments. No run works on the ticket and no agent reads it.
+
+The extension's options say where the tickets go:
+
+```ts
+edgarSelf({ dailyCap: 10, team: 'OPS', assignee: 'oncall@acme.example', label: 'edgar-fault' });
+```
+
+- `team` names the tracker team. Without it, the tracker picks; on Linear, that is the mount's first team.
+- `assignee` names the person by email. Without it, a ticket is assigned to nobody.
+- `label` adds one label beside `incident`.
+- `dailyCap` is the most new tickets a day, by the window's day in UTC. Comments on open tickets do not count. Past the cap, every new fault of that day goes onto one collector ticket instead, titled `edgar-self is unhealthy: more faults than the daily cap on <day>`, which lists each fault and how often it was seen. A later window of the same day adds a comment to that ticket.
+
+See [`[[investigate]]`](../reference/configuration.md#investigate).
 
 ## Options
 
-| Option     | Type   | Default | Allowed values                | What it does                  |
-| ---------- | ------ | ------- | ----------------------------- | ----------------------------- |
-| `dailyCap` | number | `5`     | A whole number from 1 to 1000 | The most new incidents a day. |
+| Option           | Type     | Default | Allowed values                          | What it does                                              |
+| ---------------- | -------- | ------- | --------------------------------------- | --------------------------------------------------------- |
+| `dailyCap`       | number   | `10`    | A whole number from 1 to 1000           | The most new incidents, and the most new tickets, a day.  |
+| `knownDecisions` | string[] | `[]`    | Up to 200 error codes or fingerprints   | Faults that are known and not defects. They file nothing. |
+| `team`           | string   | none    | A tracker team key, 1 to 100 characters | The team a ticket goes to. Without it, the tracker picks. |
+| `assignee`       | string   | none    | An email address                        | The person a ticket is assigned to. Without it, nobody.   |
+| `label`          | string   | none    | 1 to 200 characters                     | One more label a ticket wears, beside `incident`.         |
 
 ## Environment variables
 
@@ -88,7 +124,10 @@ None. The extension reaches no network.
 - A run counts once it ended at least a minute ago, so a run that committed late is not skipped.
 - One read takes at most 200 failed runs.
 - A new feed starts at the newest failure and raises none from before.
-- Past `dailyCap` new incidents in a day, the rest are logged as dropped.
+- Past `dailyCap` new incidents in a day, the feeder logs the rest as dropped. Past `dailyCap` new tickets in a day, the rest go onto the day's collector ticket.
+- A ticket is counted against the cap once it is queued, before the tracker files it.
+- The fingerprint holds the source mount, the workflow and step, and the code. A run's stored failure does not name the extension that raised it, so two extensions that share a code share an incident.
+- The crash breaker counts only workers that marked their crash. A process killed from outside, such as by the system running out of memory, marks nothing and is not counted.
 - Name the feeder in one project only. Each feed raises the same incidents.
 - Engine pass failures are only logged, not stored, so they are not read.
 - At most 12 incidents are tracked open at once. An incident that falls off that list is not closed.
@@ -107,7 +146,9 @@ The extension has no error catalog of its own. It returns these codes from EDGAR
 
 ## Troubleshooting
 
-- **No incidents appear.** Only runs that failed with a bug count. A run that failed on a refused token or an outage is not a bug. Also check that the feeder names `mount = "edgar-self"`.
+- **No incidents appear.** Only runs that failed on EDGAR's own fault count. A run that failed on a refused token, or on an outage a retry could still clear, is not one. Check `knownDecisions` too, and that the feeder names `mount = "edgar-self"`.
+- **New tickets stop late in the day.** The day's `dailyCap` was reached. The rest are on the day's collector ticket.
+- **New work paused by itself.** The crash breaker saw 4 worker crashes within 30 minutes. Read the worker logs, then run `edgar resume`.
 - **The same incident shows up in two projects.** Name the feeder in one project only.
 - **Incidents start read-only runs.** Set `trust = "team"` on the feeder, as [above](#let-incidents-open-pull-requests).
 - **An old incident never closes.** More than 12 were open at once, and it fell off the list. EDGAR no longer closes it; a person does.

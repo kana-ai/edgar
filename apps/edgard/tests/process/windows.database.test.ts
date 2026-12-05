@@ -1,10 +1,18 @@
-import { windowFile, windowInvestigate, type WindowFinding } from '@edgar/extension-workflows';
+import {
+  collectorPrint,
+  windowFile,
+  windowInvestigate,
+  type WindowFinding,
+} from '@edgar/extension-workflows';
 import { ProjectFile, type Project } from '@edgar/configuration';
 import {
   incidentMarker,
+  markedIncident,
   microUsd,
   cardRequestOf,
   ok,
+  sourceMarker,
+  type LogSource,
   projectId,
   runId,
   upstreamId,
@@ -400,6 +408,53 @@ describe('windowPorts', () => {
       expect(text.includes('\n````\n2026-11-28T05:01:00.000Z to')).toBe(hidden);
     }
     expect(body).toContain(incidentMarker(print));
+  });
+
+  test('files a new card as its source says, and counts the cards the source filed on the window day, the collector left out', async () => {
+    const run = await windowRunOf('routed');
+    const quiet: LogSource = {
+      read: async () => ok({ entries: [], cursor: null, gaps: [], bytes: 0, complete: true }),
+      filing: { dailyCap: 10, team: 'OPS', assignee: 'dana@acme.example', label: 'edgar-fault' },
+    };
+    const ports = windowPorts(
+      current().database,
+      new Map([['logs', quiet]]),
+      new Map([['cards', filingTracker().tracker]]),
+      [investigating('routed')],
+    );
+    const input = {
+      source: 'logs',
+      tracker: 'cards',
+      since: '2026-11-28T04:45:00.000Z',
+      until: '2026-11-28T05:00:00.000Z',
+    };
+    const asking = { runId: run, step: 'evidence' };
+    expect(await ports.filedToday(asking, input, signal)).toEqual(ok(0));
+    const collector = { ...finding('new'), fingerprint: collectorPrint('logs', '2026-11-28') };
+    await transaction(current().database, async (open) => {
+      const context = { runId: run, step: 'filed', transaction: open };
+      await ports.file(context, 'cards', finding('new'));
+      await ports.file(context, 'cards', collector);
+      return ok(undefined);
+    });
+    expect(await ports.filedToday(asking, input, signal)).toEqual(ok(1));
+    const nextDay = { ...input, until: '2026-11-29T00:15:00.000Z' };
+    expect(await ports.filedToday(asking, nextDay, signal)).toEqual(ok(0));
+    const row = await current()
+      .database.selectFrom('owed_writes')
+      .select('desired')
+      .where('target', '=', `${run}:${print}`)
+      .executeTakeFirstOrThrow();
+    const desired = typeof row.desired === 'string' ? row.desired : '';
+    const card = cardRequestOf(desired, 'key');
+    expect(card).toMatchObject({
+      labels: ['incident', 'edgar-fault'],
+      team: 'OPS',
+      assignee: 'dana@acme.example',
+    });
+    expect(card?.assign).toBeUndefined();
+    expect(card?.body).toContain(sourceMarker('logs'));
+    expect(markedIncident(card?.body ?? '')).toBe(print);
   });
 
   test('refuses to list or file on a tracker that cannot file or list cards', async () => {

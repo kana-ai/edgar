@@ -67,6 +67,7 @@ import * as outboxRunIndex from '../../migrations/0065_outbox_run_index';
 import * as takenSignals from '../../migrations/0066_taken_signals';
 import * as watchChecks from '../../migrations/0067_watch_checks';
 import * as pauseAllowances from '../../migrations/0068_pause_allowances';
+import * as filedCardsIndex from '../../migrations/0069_filed_cards_index';
 
 /** Every migration by name, imported statically so a bundled release carries them. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -138,4 +139,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0066_taken_signals': takenSignals,
   '0067_watch_checks': watchChecks,
   '0068_pause_allowances': pauseAllowances,
+  '0069_filed_cards_index': filedCardsIndex,
 };
