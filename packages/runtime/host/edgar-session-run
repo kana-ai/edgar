@@ -8,7 +8,7 @@
 # --no-network the unit has only a loopback of its own and an empty /run, and its command never starts
 # where the kernel did not give it both. For the unit's life, the files it may write belong to its
 # agent user, so it can do in its checkout all a developer can, such as chmod or touch a tracked file;
-# they go back to the service user once it stops. The unit stops whenever the EDGAR service that called
+# they go back to the service user once it stops, or when the next session on the slot starts if its launcher was cut off. The unit stops whenever the EDGAR service that called
 # the launcher stops or restarts.
 # Usage: edgar-session-run <session-id> <ro|rw> <slot> <memory-max-bytes> <tasks-max> <runtime-max-seconds> [--cache <folder>] [--read-only <path>]... [--no-network] -- <command...>
 #        edgar-session-run stop <session-id>
@@ -39,12 +39,22 @@ limit() {
   (($2 <= $3)) || refuse "$1 is above its cap of $3"
 }
 
-# Gives the files the session may write to a user: its home's content, and with rw the working tree, never the
-# slot folder, .git or the home folder, which edgard keeps. chown -R walks by folder, never through a link.
+# Gives a tree to a user: each file under it not yet theirs, never the folder itself and never through a link. find walks by
+# open folder and -execdir runs chown -h inside the folder find holds, with ./name, so a folder or name the service user swaps
+# for a link mid-walk is never followed out of the tree. Usage: give <owner for chown> <-uid|-user> <the same owner> <folder> [prune].
+give() {
+  if [[ -n ${5:-} ]]; then
+    find "$4" -mindepth 1 -path "$5" -prune -o ! "$2" "$3" -execdir chown -h -- "$1" {} +
+  else
+    find "$4" -mindepth 1 ! "$2" "$3" -execdir chown -h -- "$1" {} +
+  fi
+}
+
+# Gives the files a session may write to a user: its home's content, and for rw the working tree but .git, which edgard keeps.
 hand() {
-  find "$home" -mindepth 1 -maxdepth 1 -exec chown -R -h -- "$1" {} + || return 1
-  [[ $access == rw ]] || return 0
-  find "$slot" -mindepth 1 -maxdepth 1 ! -name .git -exec chown -R -h -- "$1" {} +
+  give "$1" "$2" "$3" "$home" || return 1
+  [[ $4 == rw ]] || return 0
+  give "$1" "$2" "$3" "$slot" "$git"
 }
 
 owned_private() {
@@ -79,6 +89,7 @@ if [[ ${1:-} == remove ]]; then
   [[ -e $slot || -L $slot ]] || exit 0
   [[ -d $slot && ! -L $slot && $(realpath -e -- "$slot" 2>/dev/null) == "$slot" ]] || refuse 'the slot is not its own real folder'
   rm -rf --one-file-system -- "$slot"
+  rm -f -- "$private_root/slot-$(printf '%s' "$slot" | sha256sum | cut -c1-32).lock"
   exit 0
 fi
 
@@ -142,7 +153,7 @@ limit memory-max-bytes "$memory" "$memory_cap"
 limit tasks-max "$tasks" "$tasks_cap"
 limit runtime-max-seconds "$runtime" "$runtime_cap"
 
-[[ ${SUDO_UID:-} =~ ^[0-9]+$ ]] || refuse 'run it through sudo'
+[[ ${SUDO_UID:-} =~ ^[0-9]+$ && ${SUDO_GID:-} =~ ^[0-9]+$ ]] || refuse 'run it through sudo'
 # The unit stops with the EDGAR service that started it, so no session outlives its worker and holds its ports. Through sudo the
 # launcher stays in that service's cgroup, so the name comes from the kernel, never from the caller.
 # Only a service of the system manager, in system.slice or an EDGAR slice, counts; the same shape as workerUnitOf in sandbox/host.ts.
@@ -153,6 +164,10 @@ worker=${BASH_REMATCH[4]}
 env_file=$session_root/$id.env
 owned_private "$env_file" 'the environment file' "$SUDO_UID" 600
 install -d -m 700 -o root -g root -- "$private_root"
+# One launcher at a time per slot, held until its unit's files are given back: a caller that gave up on a unit may start the
+# next one on the same slot while this launcher still gives the files back.
+exec {slot_lock}>"$private_root/slot-$(printf '%s' "$slot" | sha256sum | cut -c1-32).lock"
+flock -w 300 "$slot_lock" || refuse 'another session on this slot did not finish giving its files back'
 
 for ((n = 1; n <= pool_size; n++)); do
   id -u "$user_prefix$n" >/dev/null 2>&1 || refuse "the pool user $user_prefix$n does not exist"
@@ -180,13 +195,17 @@ acl=()
 for ((n = 1; n <= pool_size; n++)); do
   if [[ $user_prefix$n != "$agent" ]]; then acl+=(-x "u:$user_prefix$n,d:u:$user_prefix$n"); fi
 done
+# Files a unit left with its agent user, when its launcher was killed before it gave them back, are the service user's again
+# first, so the grants below run as the service user, never as root: setfacl follows a link swapped in by name, and as the
+# service user that reaches only what it may already change.
+hand "+$SUDO_UID" -uid "$SUDO_UID" rw || refuse 'cannot give the slot back to the service user'
+if [[ -n $cache ]]; then give "+$SUDO_UID" -uid "$SUDO_UID" "$cache" || refuse 'cannot give the cache back to the service user'; fi
+as_service=(setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --clear-groups --)
 # The service user keeps what the session writes readable to itself, in a folder other users cannot read too.
-setfacl -R -P "${acl[@]}" -m "u:$agent:rwX,d:u:$agent:rwX,u:$SUDO_UID:rwX,d:u:$SUDO_UID:rwX" -- "$slot" || refuse "cannot grant the slot to $agent"
+"${as_service[@]}" setfacl -R -P "${acl[@]}" -m "u:$agent:rwX,d:u:$agent:rwX,u:$SUDO_UID:rwX,d:u:$SUDO_UID:rwX" -- "$slot" || refuse "cannot grant the slot to $agent"
 if [[ -n $cache ]]; then
-  setfacl -R -P "${acl[@]}" -m "u:$agent:rwX,d:u:$agent:rwX" -- "$cache" || refuse "cannot grant the cache to $agent"
+  "${as_service[@]}" setfacl -R -P "${acl[@]}" -m "u:$agent:rwX,d:u:$agent:rwX" -- "$cache" || refuse "cannot grant the cache to $agent"
 fi
-# Only now, with every other agent user's grant gone and none of this one's processes left, may it own the files.
-hand "$agent" || refuse "cannot give the slot to $agent"
 
 if [[ $access == rw ]]; then
   paths=(--property="ReadWritePaths=$slot" --property="ReadOnlyPaths=$git" --property="ReadWritePaths=$home")
@@ -206,6 +225,9 @@ if [[ -n $isolated ]]; then
   check="own=\$\$(/usr/bin/readlink /proc/self/ns/net) && [[ \$\$own == net:* && \$\$1 == net:* && \$\$own != \"\$\$1\" && ! -e \$\$2 ]] || { echo 'edgar-session-run: this host does not take the network away' >&2; exit 64; }; shift 2; exec \"\$\$@\""
   program=(/bin/bash -p -c "$check" edgar-session-run "$host_network" "$private_root" "${program[@]}")
 fi
+
+# Only now, with every other agent user's grant gone, none of this one's processes left and nothing left to refuse, may it own the files.
+hand "$agent" -user "$agent" "$access" || { hand "+$SUDO_UID" -uid "$SUDO_UID" rw; refuse "cannot give the slot to $agent"; }
 
 code=0
 systemd-run \
@@ -235,5 +257,5 @@ systemd-run \
   --property="EnvironmentFile=$private" \
   -- "${program[@]}" || code=$?
 # The unit is gone, and its processes with it; a slot left with the agent user still works through the grant.
-hand "$SUDO_UID" || printf 'edgar-session-run: cannot give the slot back to uid %s\n' "$SUDO_UID" >&2
+hand "+$SUDO_UID" -uid "$SUDO_UID" "$access" || printf 'edgar-session-run: cannot give the slot back to uid %s\n' "$SUDO_UID" >&2
 exit "$code"

@@ -97,7 +97,12 @@ describe('slots', () => {
       ...cloneConfig,
     ]);
     expect(
-      ['core.hooksPath=/dev/null', 'core.fsmonitor=false', 'core.pager=cat'].filter(
+      [
+        'core.hooksPath=/dev/null',
+        'core.fsmonitor=false',
+        'core.trustctime=false',
+        'core.pager=cat',
+      ].filter(
         (entry) => !cloneConfig.includes(entry),
       ),
     ).toEqual([]);
