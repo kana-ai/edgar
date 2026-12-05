@@ -1,4 +1,5 @@
 import { AccessSection } from '@edgar/configuration';
+import { cardWorkflow, pullReviewWorkflow } from '@edgar/extension-workflows';
 import { routes } from '@edgar/contracts';
 import { jsonb, type JsonValue } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
@@ -89,6 +90,30 @@ async function parkedRun(): Promise<string> {
     ...finished,
   });
   await seedStep(database, run, { name: 'review', seq: 1, stage: 1 });
+  return run;
+}
+
+/**
+ * Seeds a cancelled card.to-pr run of alpha that went through stage 0 into a later stage, the checks unless named.
+ * @param fields More of the run's columns.
+ * @param reached The first step of the stage it reached, and that stage.
+ * @param reached.name The step's name.
+ * @param reached.stage The stage.
+ * @returns The run id.
+ */
+async function checkedRun(
+  fields: Parameters<typeof seedRun>[2] = {},
+  reached: { readonly name: string; readonly stage: number } = { name: 'verify', stage: 4 },
+): Promise<string> {
+  const run = await seedRun(database, alpha, {
+    status: 'cancelled',
+    workflow: cardWorkflow,
+    ...finished,
+    ...fields,
+  });
+  const done = { status: 'succeeded', ...finished } as const;
+  await seedStep(database, run, { name: 'plan', seq: 0, stage: 0, ...done });
+  await seedStep(database, run, { ...reached, seq: 1, ...done });
   return run;
 }
 
@@ -441,6 +466,101 @@ describe('runsRetry', () => {
       retry_of: run,
       retry_from_stage: 1,
       input: { plan: 'kept' },
+    });
+  });
+
+  test('refuses a retry from the checks while another run of its retry chain has not ended, and starts it once that run ended', async () => {
+    const run = await checkedRun();
+    const going = await seedRun(database, alpha, {
+      workflow: cardWorkflow,
+      retry_of: run,
+      retry_from_stage: 4,
+    });
+    const later = routes.runsRetry.input.parse({ runId: run, expectedVersion: 0, fromStage: 5 });
+    const refused = await retry(later, operator);
+    const fromStart = await retry(
+      routes.runsRetry.input.parse({ runId: run, expectedVersion: 0 }),
+      operator,
+    );
+    expect(refused).toMatchObject({
+      ok: false,
+      error: { code: 'error_run_retry_busy', kind: 'conflict' },
+    });
+    expect(fromStart.ok).toBe(true);
+    await database
+      .updateTable('runs')
+      .set({ status: 'cancelled', ...finished })
+      .where('id', 'in', [going, fromStart.ok ? fromStart.value.runId : going])
+      .execute();
+    expect((await retry(later, operator)).ok).toBe(true);
+  });
+
+  test('starts a retry from a later stage, or one of another workflow from its checks, while another run of its retry chain goes on, since each gets a fresh checkout', async () => {
+    const vetted = await checkedRun({}, { name: 'collect', stage: 6 });
+    const pulled = await checkedRun({ workflow: pullReviewWorkflow });
+    for (const [run, stage, workflow] of [
+      [vetted, 6, cardWorkflow],
+      [pulled, 4, pullReviewWorkflow],
+    ] as const) {
+      await seedRun(database, alpha, { workflow, retry_of: run, retry_from_stage: stage });
+      const later = routes.runsRetry.input.parse({
+        runId: run,
+        expectedVersion: 0,
+        fromStage: stage + 1,
+      });
+      expect((await retry(later, operator)).ok).toBe(true);
+    }
+  });
+
+  test('decides two retries of one retry chain one after the other, so only one starts', async () => {
+    const run = await checkedRun();
+    const again = await checkedRun({ input: { plan: 'kept' }, retry_of: run, retry_from_stage: 4 });
+    const both = await Promise.all(
+      [run, again].map((each) =>
+        retry(
+          routes.runsRetry.input.parse({ runId: each, expectedVersion: 0, fromStage: 5 }),
+          operator,
+        ),
+      ),
+    );
+    expect(both.map((each) => (each.ok ? 'started' : each.error.code)).toSorted()).toEqual([
+      'error_run_retry_busy',
+      'started',
+    ]);
+  });
+
+  test('reaches a retry from the checks of a card run, and not from its review, which the checks always jump to', async () => {
+    const run = await seedRun(database, alpha, { status: 'cancelled', ...finished });
+    const done = { status: 'succeeded', ...finished } as const;
+    await seedStep(database, run, { name: 'implement', seq: 0, stage: 3, ...done });
+    await seedStep(database, run, { name: 'verify', seq: 1, stage: 4, ...done });
+    await seedStep(database, run, { name: 'checked', seq: 2, stage: 4, kind: 'local', ...done });
+    await seedStep(database, run, { name: 'stage-review', seq: 3, stage: 5, ...done });
+    await seedStep(database, run, { name: 'round', seq: 4, stage: 5, ...done });
+    await seedStep(database, run, { name: 'verify', seq: 5, stage: 4, iteration: 1, ...done });
+    await database
+      .updateTable('steps')
+      .set({ jump_to: 'stage-review' })
+      .where('run_id', '=', run)
+      .where('seq', '=', 2)
+      .execute();
+    await database
+      .updateTable('steps')
+      .set({ input: JSON.stringify({ round: 'latest' }) })
+      .where('run_id', '=', run)
+      .where('seq', '=', 5)
+      .execute();
+    const from = (stage: number) =>
+      retry(
+        routes.runsRetry.input.parse({ runId: run, expectedVersion: 0, fromStage: stage }),
+        operator,
+      );
+    const review = await from(6);
+    const checks = await from(5);
+    expect(review.ok ? 'started' : review.error.code).toBe('error_run_stage_unreached');
+    expect(await runOf(checks.ok ? checks.value.runId : '')).toMatchObject({
+      retry_from_stage: 4,
+      input: { round: 'latest' },
     });
   });
 

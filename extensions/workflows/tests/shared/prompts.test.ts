@@ -326,7 +326,7 @@ describe("card.to-pr's review prompts", () => {
         '',
         'Text people read (a title, a summary, a reason) speaks as Edgar in the first person: "I". Never call yourself an agent, a role or "the automated engineer". Keep it short and plain, readable by someone who does not write code, with no internal ids.',
         '',
-        'Reply with one JSON object: {"changed": string} saying what you changed, or {"refusal": string} with the reason when a finding cannot or should not be fixed; your edits stay, and a refusal sends the change back to the planner with your reason and the findings.',
+        'Reply with one JSON object: {"changed": string, "fixes": [{"id": string, "message": string}]} saying what you changed, with each finding you fixed in "fixes" by its id and one line of at most 72 characters for the commit, or {"refusal": string} with the reason when a finding cannot or should not be fixed; your edits stay, and a refusal sends the change back to the planner with your reason and the findings.',
       ].join('\n'),
     );
   });

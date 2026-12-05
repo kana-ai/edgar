@@ -68,6 +68,7 @@ import { verified } from './checks';
 import { implemented, proved, slotted } from './implement';
 import { analyzed, consulted, planned, seen } from './intake';
 import { bounced, judged, reviewed } from './review';
+import { savedRound } from './history';
 import { Reply } from '../shared/reply';
 
 /**
@@ -335,11 +336,13 @@ function gateSteps(ports: CardPorts, key: ApprovableStage): readonly Step<unknow
  * One review round up to its facts: the review and bounce gates, reviewer, bouncer and the round's record; each workflow that reviews decides after it.
  * @param ports The ports.
  * @param prompt Builds the reviewer's prompt; card.to-pr's when left out.
+ * @param record Records the round; the facts alone when left out.
  * @returns The steps.
  */
 export function roundSteps(
   ports: CardPorts,
   prompt: typeof reviewPrompt = reviewPrompt,
+  record: typeof judged = judged,
 ): readonly Step<unknown, unknown>[] {
   return [
     ...gateSteps(ports, 'review'),
@@ -365,19 +368,19 @@ export function roundSteps(
       5,
       { input: Bounced, output: Reviewed },
       (state) => state.slot.path,
-      (context, state, signal) => judged(ports, context, state, signal),
+      (context, state, signal) => record(ports, context, state, signal),
     ),
   ];
 }
 
 /**
- * One review round: reviewer, bouncer, the round's facts and the decision after them, which goes on to the fixer, the evidence or, for a loop stuck short of clean, back to the planner.
+ * One review round: reviewer, bouncer, the round's facts with the local commit that saves the change or its fixes, and the decision after them, which goes on to the fixer, the evidence or, for a loop stuck short of clean, back to the planner.
  * @param ports The ports.
  * @returns The steps.
  */
 function reviewSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   return [
-    ...roundSteps(ports),
+    ...roundSteps(ports, reviewPrompt, savedRound),
     defineLocalStep({
       name: 'decided',
       stage: 5,

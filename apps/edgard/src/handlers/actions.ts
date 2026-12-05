@@ -25,6 +25,8 @@ import { sql } from 'kysely';
 import { z } from 'zod';
 import { errors } from '../error';
 import type { Handler, HandlerContext } from '../http/pipeline';
+import { borrowsCheckout } from '../process/sessions';
+import { hostEffects } from '../sessions/host';
 import { chatTriggerPrefix } from './format';
 import { findRun, type RunRecord } from './record';
 
@@ -274,6 +276,46 @@ async function retryStart(
   }
 }
 
+/** How many retries deep a retry chain is followed, as the slot sweep does. */
+const retryDepth = 20;
+
+/**
+ * Finds a run of the run's retry chain that has not ended, other than the one this same retry made: under a sandbox that protects the checkout's history, a card.to-pr retry from the checks works in the checkout of the chain's first run, so two at once would share it. The first run's row is locked first, so two retries of one chain decide one after the other.
+ * @param open The transaction.
+ * @param run The run retried.
+ * @param triggerKey The retry's own key, whose run a repeat of the retry finds.
+ * @returns The id of the run still going, or undefined.
+ */
+async function busyRetry(
+  open: DatabaseTransaction,
+  run: RunRecord,
+  triggerKey: string,
+): Promise<string | undefined> {
+  const root = await sql<{ readonly id: string }>`
+    WITH RECURSIVE up (id, retry_of, depth) AS (
+      SELECT id, retry_of, 0 FROM runs WHERE id = ${run.id}
+      UNION ALL
+      SELECT runs.id, runs.retry_of, up.depth + 1 FROM runs JOIN up ON runs.id = up.retry_of
+      WHERE up.depth < ${retryDepth}
+    )
+    SELECT runs.id::text AS id FROM runs
+    WHERE runs.id = (SELECT id FROM up ORDER BY depth DESC LIMIT 1)
+    FOR UPDATE OF runs`.execute(open);
+  const first = root.rows[0]?.id ?? run.id;
+  const found = await sql<{ readonly id: string }>`
+    WITH RECURSIVE down (id, depth) AS (
+      SELECT ${first}::uuid, 0
+      UNION ALL
+      SELECT runs.id, down.depth + 1 FROM runs JOIN down ON runs.retry_of = down.id
+      WHERE down.depth < ${retryDepth}
+    )
+    SELECT runs.id::text AS id FROM down JOIN runs ON runs.id = down.id
+    WHERE runs.status NOT IN ('succeeded', 'failed', 'cancelled')
+      AND runs.trigger_key <> ${triggerKey}
+    LIMIT 1`.execute(open);
+  return found.rows[0]?.id;
+}
+
 /**
  * Keeps a retried Chat answer marked as one, so the run list and the Chat facts leave it out as they left out the run it retries.
  * @param run The run retried.
@@ -343,7 +385,7 @@ async function retryAllowed(
 }
 
 /**
- * Builds the retry handler: a retry of a replay needs an Admin, as a replay does; a failed or cancelled run starts again as a new run of the same pinned workflow, from its start or from a stage it reached, with a fresh budget and the deadline window the run kept, never one a wait or an answer stretched. Its trust is decided again from its item with the grants as they stand now, so an author an Admin added or removed since counts; a retry from a later stage whose trust changed is refused, since the stages before ran under the old trust. A run still going or waiting for a person is left alone, so a retry never ships or fails it. A repeat of the same retry finds the run the first made.
+ * Builds the retry handler: a retry of a replay needs an Admin, as a replay does; a failed or cancelled run starts again as a new run of the same pinned workflow, from its start or from a stage it reached, with a fresh budget and the deadline window the run kept, never one a wait or an answer stretched. Its trust is decided again from its item with the grants as they stand now, so an author an Admin added or removed since counts; a retry from a later stage whose trust changed is refused, since the stages before ran under the old trust. A run still going or waiting for a person is left alone, so a retry never ships or fails it, and, under a sandbox that protects the checkout's history, a card.to-pr retry from the checks is refused while another run of the same retry chain has not ended, since both would work in one checkout. A repeat of the same retry finds the run the first made.
  * @param dependencies The database, release, `[access]` and mounts.
  * @returns The handler.
  */
@@ -366,11 +408,20 @@ export function createRunsRetry(dependencies: RetryDependencies): Handler<'runsR
       if (decided.value.changed && stage !== 0)
         return err(problem(errors, 'error_run_trust_changed', { run: run.id, stage: stage + 1 }));
       const member = context.scope.principal;
+      const triggerKey = `${retryPrefixOf(run)}retry:${run.id}:${input.expectedVersion}:${stage}`;
+      const shared =
+        borrowsCheckout(run.workflow, stage) &&
+        hostEffects.sandbox?.protectsCheckoutHistory === true;
+      const busy = shared ? await busyRetry(open, run, triggerKey) : undefined;
+      if (busy !== undefined)
+        return err(
+          problem(errors, 'error_run_retry_busy', { run: run.id, busy, stage: stage + 1 }),
+        );
       const created = await createRun(open, {
         projectId: projectId.parse(run.project_id),
         workflow: { name: run.workflow, fingerprint: run.workflow_fingerprint },
         release: dependencies.release,
-        triggerKey: `${retryPrefixOf(run)}retry:${run.id}:${input.expectedVersion}:${stage}`,
+        triggerKey,
         title: run.title,
         ticket: run.ticket,
         requestedBy: member.kind === 'member' ? member.member : null,

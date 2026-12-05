@@ -106,6 +106,16 @@ describe('commitByTree', () => {
     });
   });
 
+  test('keeps an executable file executable in the tree', async () => {
+    const { context, sent } = contextWith(await gitData());
+    const executable = {
+      ...request,
+      files: [{ path: 'run.sh', contents: new Uint8Array([1, 2, 3]), executable: true }],
+    };
+    expect(await commitByTree(context, executable, signal)).toMatchObject({ ok: true });
+    expect(sent[2]?.body).toMatchObject({ tree: [{ path: 'run.sh', mode: '100755' }] });
+  });
+
   test("makes a merge commit whose parents are the expected head and the merged commit, on the merged commit's tree, and moves the branch only from the expected head", async () => {
     const merge = 'aa218f56b14c9653891f9e74264a383fa43fefbd';
     const { context, sent } = contextWith(await gitData());
@@ -116,6 +126,39 @@ describe('commitByTree', () => {
     ]);
     expect(sent[3]?.body).toMatchObject({ parents: [expectedHead, merge] });
     expect(sent[5]?.body).toMatchObject({
+      variables: { input: { refUpdates: [{ beforeOid: expectedHead, afterOid: madeSha }] } },
+    });
+  });
+
+  test('lays the earlier commits first, each on the one before, and moves the branch once, to the top commit', async () => {
+    const names = [
+      'base',
+      'blob',
+      'tree',
+      'commit',
+      'blob',
+      'tree',
+      'commit',
+      'repository',
+      'swapped',
+    ];
+    const answers = await Promise.all(names.map((name) => fixture(`forge/commit/${name}`)));
+    const { context, sent } = contextWith(answers);
+    const earlier = { message: 'The change', files: [request.files[0]] };
+    expect(await commitByTree(context, { ...request, history: [earlier] }, signal)).toEqual({
+      ok: true,
+      value: { sha: madeSha },
+    });
+    expect(sent.map((each) => `${each.init.method} ${new URL(each.url).pathname}`)).toEqual([
+      `GET /repos/octo/example/git/commits/${expectedHead}`,
+      ...writes.slice(0, 3),
+      ...writes,
+    ]);
+    expect(sent[3]?.body).toMatchObject({ message: 'The change', parents: [expectedHead] });
+    expect(sent[5]?.body).toMatchObject({ base_tree: 'cd8274d15fa3ae2ab983129fb037999f264ba9a7' });
+    expect(sent[6]?.body).toMatchObject({ message: 'Add the large file', parents: [madeSha] });
+    expect(sent.filter((each) => new URL(each.url).pathname === '/graphql')).toHaveLength(2);
+    expect(sent[8]?.body).toMatchObject({
       variables: { input: { refUpdates: [{ beforeOid: expectedHead, afterOid: madeSha }] } },
     });
   });

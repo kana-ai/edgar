@@ -118,6 +118,28 @@ describe('commit', () => {
     });
   });
 
+  test('sends a commit with earlier commits under it through the Git Data API, each signed off', async () => {
+    const account = answer(200, { id: 583231, login: 'octocat', name: 'Octo Cat' });
+    const names = ['base', 'blob', 'tree', 'commit', 'blob', 'tree', 'commit', 'repository'];
+    const answers = await Promise.all(names.map((name) => fixture(`forge/commit/${name}`)));
+    const { context, sent } = contextWith([
+      account,
+      ...answers,
+      await fixture('forge/commit/swapped'),
+    ]);
+    const history = [{ message: 'The change', files: [request.files[0]] }];
+    const result = await commit(context, { ...request, history, signOff: true }, signal);
+    expect(result).toMatchObject({ ok: true });
+    const trailer = 'Signed-off-by: Octo Cat <583231+octocat@users.noreply.github.com>';
+    expect(sent[4]?.body).toMatchObject({ message: `The change\n\n${trailer}` });
+    expect(sent[7]?.body).toMatchObject({
+      message: `Fix the greeting\n\nSays hello to everyone.\n\n${trailer}`,
+    });
+    expect(sent.map((each) => JSON.stringify(each.body ?? '')).join()).not.toContain(
+      'createCommitOnBranch',
+    );
+  });
+
   test('falls back to the Git Data API above the inline bound', async () => {
     const large = new Uint8Array(maximumInlineBytes);
     const { context, sent } = contextWith([
