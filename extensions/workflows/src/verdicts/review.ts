@@ -1,6 +1,10 @@
 import type { z } from 'zod';
 import { sentence } from '../shared/messages';
-import type { Finding as FindingSchema, RoundFacts as RoundSchema } from '../shared/state';
+import type {
+  DiffStat as DiffStatSchema,
+  Finding as FindingSchema,
+  RoundFacts as RoundSchema,
+} from '../shared/state';
 
 /** The review loop's limits: growth as the project's `[workflows."card.to-pr"]` knobs set it, and the rounds after which only findings that shrink keep it going, which `review_passes` sets. */
 export type ReviewLimits = {
@@ -28,6 +32,46 @@ export function changedLines(diff: string): number {
   return diff.split('\n').filter((line) => /^[+-]/.test(line) && !/^(\+\+\+|---) /.test(line))
     .length;
 }
+
+/**
+ * Measures the change's whole diff against the base: the files it changes, by their headers, and the lines its hunks add and remove, so a file's own `---` and `+++` header lines never count and a hunk line that starts with them does.
+ * @param diff The diff against the base.
+ * @returns The size, cut when the diff was.
+ */
+export function diffStat(diff: { readonly text: string; readonly cut: boolean }): DiffStat {
+  const stat = { files: 0, added: 0, removed: 0, cut: diff.cut };
+  let inHunk = false;
+  for (const line of diff.text.split('\n')) {
+    if (line.startsWith('diff --git ')) {
+      stat.files += 1;
+      inHunk = false;
+    } else if (line.startsWith('@@')) inHunk = true;
+    else if (inHunk && line.startsWith('+')) stat.added += 1;
+    else if (inHunk && line.startsWith('-')) stat.removed += 1;
+  }
+  return stat;
+}
+
+/**
+ * Tells whether the next review round reviews only what the last fix changed: the project turns `full_first_review` on, a round saved the checkout, the last round upheld findings for the fixer, and the next round comes before the one `review_passes` allows last, which, like every round after it, reviews the whole change.
+ * @param rounds The rounds before the next one.
+ * @param passes The rounds `review_passes` allows.
+ * @param fullFirst Whether the project turns `full_first_review` on.
+ * @param saved The commit the last round saved, if any.
+ * @returns True when the next round reviews only the fix.
+ */
+export function reviewsFixOnly(
+  rounds: readonly RoundFacts[],
+  passes: number,
+  fullFirst: boolean,
+  saved: string | undefined,
+): boolean {
+  const fixed = (rounds.at(-1)?.upheld.length ?? 0) > 0;
+  return fullFirst && saved !== undefined && fixed && rounds.length + 1 < passes;
+}
+
+/** The size of the change's whole diff against the base. */
+export type DiffStat = z.infer<typeof DiffStatSchema>;
 
 /** One reviewer finding. */
 export type Finding = z.infer<typeof FindingSchema>;
@@ -151,7 +195,7 @@ function shrinking(history: readonly RoundFacts[]): boolean {
 }
 
 /**
- * Decides the next review round from recorded facts only. Clean wins, then growth, a tree seen before and the same findings again, then the round limit, past which only findings that shrink every round keep the loop going. Takes the plan's paths beside the design's two arguments, since growth is measured against them.
+ * Decides the next review round from recorded facts only. Clean wins, then growth, a tree seen before and the same findings again, then the round limit, past which only findings that shrink every round keep the loop going. A round that upheld nothing, as one whose reviewer could not read the change or one that reviewed only a fix, sends no fixer, so the next round reviews the same tree: the tree, the findings and their count are compared only with the rounds that upheld some, while every round counts toward the limit. Takes the plan's paths beside the design's two arguments, since growth is measured against them.
  * @param history The rounds so far, numbered from 1 in order; anything else is a bug and throws.
  * @param limits The loop's limits.
  * @param planPaths The plan's expected paths.
@@ -171,9 +215,10 @@ export function nextRound(
   if (last.reReviewed && last.upheld.length === 0)
     return { continue: false, stop: { kind: 'clean' } };
   const plan = new Set(planPaths);
-  const stop = growth(history, limits, plan) ?? noProgress(history) ?? repeated(history);
+  const fixed = [...history.slice(0, -1).filter((facts) => facts.upheld.length > 0), last];
+  const stop = growth(history, limits, plan) ?? noProgress(fixed) ?? repeated(fixed);
   if (stop !== undefined) return { continue: false, stop };
-  if (history.length >= limits.passes && !shrinking(history))
+  if (history.length >= limits.passes && !shrinking(fixed))
     return { continue: false, stop: { kind: 'passes', rounds: history.length } };
   return { continue: true };
 }

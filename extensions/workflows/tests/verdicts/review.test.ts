@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   changedLines,
+  diffStat,
   isTestFile,
   nextRound,
   parkReason,
@@ -178,6 +179,42 @@ describe('nextRound', () => {
     expect(nextRound(history, reviewLimits, plan)).toEqual({ continue: true });
   });
 
+  test('a review after a round that upheld nothing, on the same tree, goes to the fixer, since no fix ran between them', () => {
+    const tree: RoundFacts['fingerprint'] = { kind: 'computed', value: 'tree-2' };
+    const history = [
+      fresh(1, { upheld: [finding, { ...finding, id: 'f2', summary: 'Resets early.' }] }),
+      round(2, { upheld: [], fingerprint: tree }),
+      fresh(3, { fingerprint: tree }),
+    ];
+    expect(nextRound(history, reviewLimits, plan)).toEqual({ continue: true });
+  });
+
+  test('past review_passes, findings shrink against the last round that upheld any, and a fix that changed nothing still stops', () => {
+    const tree: RoundFacts['fingerprint'] = { kind: 'computed', value: 'tree-2' };
+    const same = [
+      fresh(1),
+      round(2, { upheld: [], fingerprint: tree }),
+      fresh(3, { fingerprint: tree }),
+    ];
+    expect(nextRound(same, reviewLimits, plan)).toEqual({
+      continue: false,
+      stop: { kind: 'passes', rounds: 3 },
+    });
+    const back = [...same, fresh(4, { fingerprint: tree })];
+    expect(nextRound(back, reviewLimits, plan)).toEqual({
+      continue: false,
+      stop: { kind: 'no_progress', fingerprint: 'tree-2' },
+    });
+  });
+
+  test('a round that upholds what the last round with findings upheld repeats it, even with a round that upheld nothing between them', () => {
+    const history = [round(1), round(2, { upheld: [] }), round(3)];
+    expect(nextRound(history, reviewLimits, plan)).toEqual({
+      continue: false,
+      stop: { kind: 'repeated' },
+    });
+  });
+
   test('a history out of order is a bug', () => {
     expect(() => nextRound([round(2)], reviewLimits, plan)).toThrow();
   });
@@ -262,5 +299,37 @@ describe('changedLines', () => {
       '+added',
     ].join('\n');
     expect(changedLines(diff)).toBe(3);
+  });
+});
+
+describe('diffStat', () => {
+  test('counts the files by their headers and the added and removed lines, never the file headers', () => {
+    const text = [
+      'diff --git a/src/a.ts b/src/a.ts',
+      '--- a/src/a.ts',
+      '+++ b/src/a.ts',
+      '@@ -1,2 +1,2 @@',
+      '-old',
+      '+new',
+      '+added',
+      'diff --git a/src/b.ts b/src/b.ts',
+      '--- a/src/b.ts',
+      '+++ b/src/b.ts',
+      '@@ -1,1 +0,0 @@',
+      '-gone',
+    ].join('\n');
+    expect(diffStat({ text, cut: true })).toEqual({ files: 2, added: 2, removed: 2, cut: true });
+  });
+
+  test('counts a removed line that starts with two dashes and an added line that starts with two pluses', () => {
+    const text = [
+      'diff --git a/q.sql b/q.sql',
+      '--- a/q.sql',
+      '+++ b/q.sql',
+      '@@ -1,1 +1,1 @@',
+      '--- an old comment',
+      '+++ x',
+    ].join('\n');
+    expect(diffStat({ text, cut: false })).toEqual({ files: 1, added: 1, removed: 1, cut: false });
   });
 });

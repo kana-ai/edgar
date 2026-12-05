@@ -260,15 +260,17 @@ function whole(text: string, source: string): string {
 }
 
 /**
- * Lists a finding for a prompt with why it matters and how the bouncer reproduced it, when they are known.
+ * Lists a finding for a prompt with why it matters and how the bouncer reproduced it, when they are known; with `bounce_reads_first` on the bouncer may only have read the code, so that reads as its evidence.
  * @param finding The finding.
+ * @param readFirst Whether the project turns `bounce_reads_first` on.
  * @returns Its lines.
  */
-function explained(finding: Finding): string[] {
+function explained(finding: Finding, readFirst: boolean): string[] {
+  const label = readFirst ? 'Evidence' : 'Reproduced';
   return [
     `- ${findingLine(finding)}`,
     ...(finding.why === undefined ? [] : [`  Why: ${finding.why}`]),
-    ...(finding.evidence === undefined ? [] : [`  Reproduced: ${finding.evidence}`]),
+    ...(finding.evidence === undefined ? [] : [`  ${label}: ${finding.evidence}`]),
   ];
 }
 
@@ -561,18 +563,38 @@ export function implementPrompt(state: z.infer<typeof Slotted>): string {
 }
 
 /**
+ * Opens the review prompt: review the whole change, and when the project turns `full_first_review` on, list every finding in round 1, or after a fix review only what the fixer changed since the last round.
+ * @param state The verified state with the diff.
+ * @returns The opening paragraphs.
+ */
+function reviewOpening(state: z.infer<typeof Reviewable>): string[] {
+  if (state.delta !== undefined)
+    return [
+      'Review only what changed since the last review round: the fixes for the findings it upheld and every line they changed. Those changes are below, and the checkout holds the rest. Report a finding only on lines these changes touch, or on code they break. Do not edit anything.',
+    ];
+  const whole =
+    'Review the change against its base commit: its diff is below, and the checkout holds the rest. Do not edit anything.';
+  if (!state.project.knobs.fullFirstReview || state.rounds.length > 0) return [whole];
+  return [
+    whole,
+    'This is the first review: list every finding you can see now, not only the first few, since each one held back costs a whole round.',
+  ];
+}
+
+/**
  * The review prompt, with the card, the plan, the change's diff and the earlier rounds; the diff is there so a reviewer that cannot run a shell still reads the change.
  * @param state The verified state with the diff.
  * @returns The prompt.
  */
 export function reviewPrompt(state: z.infer<typeof Reviewable>): string {
-  const { text, cut } = state.diff;
+  const { text, cut } = state.delta ?? state.diff;
+  const source = state.delta === undefined ? 'the diff' : 'the changes since the last round';
   return [
-    'Review the change against its base commit: its diff is below, and the checkout holds the rest. Do not edit anything.',
+    ...reviewOpening(state),
     planned(state),
     ...analysed(state),
     ...(cut ? ['The diff is cut at a line; read the rest in the checkout.'] : []),
-    fence(untrusted(text || 'The diff is empty.'), 'the diff', { maxBytes: diffLimit * 3 }),
+    fence(untrusted(text || 'The diff is empty.'), source, { maxBytes: diffLimit * 3 }),
     ...history(state.rounds),
     ...earlierChanges(state.rounds),
     ...refused(state, earlierRefusal),
@@ -733,20 +755,59 @@ export function applyPrompt(state: Posted): string {
 }
 
 /**
+ * Lists every reviewer finding's id as the checklist the bouncer's reply must cover, fenced since the reviewer wrote them, so a verdict that leaves one out is not sent back for it.
+ * @param findings The reviewer's findings.
+ * @returns The note and the fenced ids, or nothing when the reviewer raised none.
+ */
+function checklist(findings: z.infer<typeof Findings>['findings']): string[] {
+  if (findings.length === 0) return [];
+  return [
+    'Checklist: your reply names each id below exactly once, in "upheld" or "dropped", spelled as given. A reply that leaves one out comes back to you.',
+    whole(findings.map((finding) => `- ${finding.id}`).join('\n'), 'the checklist'),
+  ];
+}
+
+/**
+ * Opens the bounce prompt: reproduce every finding, or, when the project turns `bounce_reads_first` on, decide each by reading first, with the base to read the change against and the size of the change's whole diff, when it was kept.
+ * @param state The state with the reviewer's findings.
+ * @returns The opening paragraphs.
+ */
+function bounceOpening(state: z.infer<typeof Findings>): string[] {
+  if (!state.project.knobs.bounceReadsFirst)
+    return [
+      'Reproduce each finding in a throwaway copy before you uphold it. Do not edit the checkout.',
+    ];
+  const stat = state.diffStat;
+  const size =
+    stat === undefined
+      ? ''
+      : ` Files changed: ${stat.files}. Lines added: ${stat.added}. Lines removed: ${stat.removed}.${stat.cut ? ' The diff was cut, so these count only its first part.' : ''}`;
+  return [
+    'Decide each finding by reading the code and the diff first, and reproduce it in a throwaway copy only when reading cannot decide it. Do not edit the checkout.',
+    `The change is the checkout against its base commit; read it with \`git diff ${state.slot.base}\` instead of building it again.${size}`,
+  ];
+}
+
+/**
  * The bounce prompt, with the card, the plan, the reviewer's findings and the earlier rounds.
  * @param state The state with the reviewer's findings.
  * @returns The prompt.
  */
 export function bouncePrompt(state: z.infer<typeof Findings>): string {
-  const findings = state.findings.flatMap(explained);
+  const readFirst = state.project.knobs.bounceReadsFirst;
+  const findings = state.findings.flatMap((finding) => explained(finding, readFirst));
+  const evidence = readFirst
+    ? '"evidence" says what decided it: the file and lines you read, or the command you ran and what it showed, so the fixer starts from it. Give it for every finding you uphold.'
+    : '"evidence" says how you reproduced it and what you saw, so the fixer starts from it.';
   return [
-    'Reproduce each finding in a throwaway copy before you uphold it. Do not edit the checkout.',
+    ...bounceOpening(state),
     planned(state),
     fence(untrusted(findings.join('\n') || 'No findings.'), 'the reviewer'),
     ...history(state.rounds),
     ...earlierChanges(state.rounds),
     'Rate the risk of the change as it will ship once the upheld findings are fixed: how likely merging it gives the people who own the code something they do not want, or breaks something. Say why in riskReason, in one sentence.',
-    'Reply with one JSON object: {"upheld": [{"id": string, "evidence": string}], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, "summary": string, "evidence": string}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding above in upheld or dropped. "evidence" says how you reproduced it and what you saw, so the fixer starts from it. Put in "own" each blocking problem you found yourself and reproduced, or leave it [].',
+    ...checklist(state.findings),
+    `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string}], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, "summary": string, "evidence": string}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding above in upheld or dropped. ${evidence} Put in "own" each blocking problem you found yourself and reproduced, or leave it [].`,
     card(state),
   ].join('\n\n');
 }
@@ -757,7 +818,10 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
  * @returns The prompt.
  */
 export function fixPrompt(state: z.infer<typeof Reviewed>): string {
-  const findings = (state.rounds.at(-1)?.upheld ?? []).flatMap(explained);
+  const readFirst = state.project.knobs.bounceReadsFirst;
+  const findings = (state.rounds.at(-1)?.upheld ?? []).flatMap((finding) =>
+    explained(finding, readFirst),
+  );
   return [
     'Fix each upheld review finding in the checkout. Change only what the findings need; when a finding needs a file outside the plan, change it too, and Edgar adds it to the plan.',
     planned(state),

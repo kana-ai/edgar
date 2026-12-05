@@ -11,7 +11,7 @@ import {
   Reviewable,
   Reviewed,
 } from '../shared/state';
-import { changedLines, smallChangeLines } from '../verdicts/review';
+import { changedLines, diffStat, smallChangeLines } from '../verdicts/review';
 import { bounded } from './claim';
 import { current } from './guards';
 import { prose } from '../shared/messages';
@@ -36,7 +36,7 @@ function unproven({
 }
 
 /**
- * Reads the reviewer's findings; a reviewer that could not read the change skips the bouncer, so its word is recorded as a round with no review and never dropped, and a second review of a small change that finds nothing skips it too, keeping the first round's risk, since the bouncer would only rate the change again.
+ * Reads the reviewer's findings, with the size of the change's whole diff for the bouncer; a reviewer that could not read the change skips the bouncer, so its word is recorded as a round with no review and never dropped, and a second review of a small change that finds nothing skips it too, keeping the first round's risk, since the bouncer would only rate the change again.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply The reviewer's reply.
@@ -62,11 +62,11 @@ export async function reviewed(
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: listed, state } = read.value;
-  const { diff, ...verified } = state;
+  const { diff, delta: _delta, ...verified } = state;
   if ('findings' in listed) {
     const findings = listed.findings.map(unproven);
     const risk = keptRisk(verified.rounds, diff, findings.length);
-    if (risk === undefined) return ok({ ...verified, findings });
+    if (risk === undefined) return ok({ ...verified, findings, diffStat: diffStat(diff) });
     const clean = { findings: [], upheld: [], dropped: [], unreviewed: null, risk };
     return ok(new Jump('round', { ...verified, ...clean }));
   }
@@ -90,10 +90,14 @@ function keptRisk(
   return rounds.at(-1)?.risk;
 }
 
-/** A finding the bouncer upheld: its id alone, or its id with how the bouncer reproduced it. */
+/** A finding the bouncer upheld: its id alone, or its id with how the bouncer reproduced it, as evidence or, as its agent definition also words it, as the reason. */
 const Upheld = z.union([
   z.string(),
-  z.strictObject({ id: z.string(), evidence: Finding.shape.evidence }),
+  z.strictObject({
+    id: z.string(),
+    evidence: Finding.shape.evidence,
+    reason: Finding.shape.evidence,
+  }),
 ]);
 
 /**
@@ -105,20 +109,39 @@ function upheldId(upheld: z.infer<typeof Upheld>): string {
   return typeof upheld === 'string' ? upheld : upheld.id;
 }
 
+/**
+ * Names how the bouncer reproduced a finding it upheld, from its evidence or else its reason.
+ * @param upheld The upheld entry.
+ * @returns The id with the evidence, or nothing when the entry gave none.
+ */
+function upheldEvidence(upheld: z.infer<typeof Upheld>): [string, string][] {
+  if (typeof upheld === 'string') return [];
+  const evidence = upheld.evidence ?? upheld.reason;
+  return evidence === undefined ? [] : [[upheld.id, evidence]];
+}
+
+/** The merge risk as the review standard names it, `moderate` being the prompt's `medium`. */
+const Risk = z
+  .enum(['low', 'moderate', 'medium', 'high'])
+  .transform((level) => (level === 'moderate' ? 'medium' : level));
+
+/** The bouncer's verdicts, with the `significant_paths` its review standard asks it to return read and left unused, since card.to-pr names no watched folders. */
 const Verdicts = z.strictObject({
   upheld: z.array(Upheld),
   dropped: z.array(z.strictObject({ id: z.string(), reason: z.string().min(1) })),
   own: z.array(Finding).max(bouncerFindingLimit).default([]),
-  risk: BouncerRisk.shape.level,
+  risk: Risk,
   riskReason: BouncerRisk.shape.reason,
+  significant_paths: z.array(z.string()).exactOptional(),
 });
 
 /**
- * The bouncer's verdict shape for one round: every reviewer finding must be upheld or dropped by its id, so one left out goes back to the bouncer instead of counting as dropped.
+ * The bouncer's verdict shape for one round: every reviewer finding must be upheld or dropped by its id, so one left out goes back to the bouncer instead of counting as dropped, and when the project turns `bounce_reads_first` on, every finding it upholds must carry its evidence, so one with none goes back too.
  * @param ids The ids of the reviewer's findings.
+ * @param evidenced Whether every upheld finding must carry its evidence.
  * @returns The schema.
  */
-function verdictsFor(ids: readonly string[]) {
+function verdictsFor(ids: readonly string[], evidenced: boolean) {
   return Verdicts.superRefine((value, check) => {
     const named = new Set([
       ...value.upheld.map(upheldId),
@@ -131,11 +154,39 @@ function verdictsFor(ids: readonly string[]) {
           path: ['upheld'],
           message: `${id} is neither upheld nor dropped`,
         });
+    if (!evidenced) return;
+    for (const entry of value.upheld)
+      if (upheldEvidence(entry).length === 0)
+        check.addIssue({
+          code: 'custom',
+          path: ['upheld'],
+          message: `${upheldId(entry)} is upheld without evidence`,
+        });
   });
 }
 
+/** Why a finding the bouncer upheld without evidence, once it was asked again, is dropped. */
+const noProof = 'The bouncer upheld it without evidence: no proof, no uphold.';
+
 /**
- * Reads the bouncer's verdicts: a finding it upheld stays, one it dropped goes with the reason recorded, so a finding it did not reproduce never holds the loop open, the problems it found itself are upheld beside the reviewer's, and its risk of the change as it will ship is kept for the verifier; a reply that leaves a finding or the risk out goes back to the bouncer.
+ * Sorts the bouncer's verdicts by reviewer finding: the ids it upheld, with their evidence, and the reason of each it dropped; when every upheld finding must carry its evidence, one upheld without it is dropped as unproven, which only a reply asked again can give, since the first is sent back for it.
+ * @param verdicts The bouncer's verdicts.
+ * @param evidenced Whether every upheld finding must carry its evidence.
+ * @returns The ids kept, the evidence by id, and the drop reasons by id.
+ */
+function sortedVerdicts(verdicts: z.infer<typeof Verdicts>, evidenced: boolean) {
+  const evidence = new Map(verdicts.upheld.flatMap(upheldEvidence));
+  const named = verdicts.upheld.map(upheldId);
+  const kept = new Set(named.filter((id) => !evidenced || evidence.has(id)));
+  const reasons = new Map([
+    ...named.filter((id) => !kept.has(id)).map((id): [string, string] => [id, noProof]),
+    ...verdicts.dropped.map((entry): [string, string] => [entry.id, entry.reason]),
+  ]);
+  return { kept, evidence, reasons };
+}
+
+/**
+ * Reads the bouncer's verdicts: a finding it upheld stays, one it dropped goes with the reason recorded, so a finding it did not reproduce never holds the loop open, the problems it found itself are upheld beside the reviewer's, and its risk of the change as it will ship is kept for the verifier; a reply that leaves a finding or the risk out goes back to the bouncer. With `bounce_reads_first` on, a reply that upholds a finding without evidence goes back too, and a reply asked again that still does drops that finding, so missing evidence never ends the run.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply The bouncer's reply.
@@ -151,17 +202,13 @@ export async function bounced(
   const stored = await carried(ports, context, 'bounce', Findings);
   if (!stored.ok) return stored;
   const ids = stored.value.findings.map((finding) => finding.id);
-  const read = reread('bounce', reply, verdictsFor(ids), stored.value);
+  const evidenced = stored.value.project.knobs.bounceReadsFirst;
+  const required = evidenced && stored.value.reask?.step !== 'bounce';
+  const read = reread('bounce', reply, verdictsFor(ids, required), stored.value);
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: verdicts, state } = read.value;
-  const kept = new Set(verdicts.upheld.map(upheldId));
-  const evidence = new Map(
-    verdicts.upheld.flatMap((entry) =>
-      typeof entry === 'string' || entry.evidence === undefined ? [] : [[entry.id, entry.evidence]],
-    ),
-  );
-  const reasons = new Map(verdicts.dropped.map((entry) => [entry.id, entry.reason]));
+  const { kept, evidence, reasons } = sortedVerdicts(verdicts, evidenced);
   const findings = state.findings;
   const taken = new Set(ids);
   const own = verdicts.own.map((finding) =>
@@ -203,7 +250,15 @@ export async function judged(
   if (!project.ok) return project;
   const tree = await ports.tree(state.slot, signal);
   if (!tree.ok) return tree;
-  const { findings: _findings, upheld, dropped, unreviewed, risk, ...rest } = state;
+  const {
+    findings: _findings,
+    diffStat: _diffStat,
+    upheld,
+    dropped,
+    unreviewed,
+    risk,
+    ...rest
+  } = state;
   const facts = {
     round: state.rounds.length + 1,
     changedPaths: [...tree.value.changed],

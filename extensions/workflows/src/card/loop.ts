@@ -12,7 +12,7 @@ import {
   stoppedText,
 } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
-import { nextRound, parkReason, reviewLimits } from '../verdicts/review';
+import { nextRound, parkReason, reviewLimits, reviewsFixOnly } from '../verdicts/review';
 import {
   Reviewed,
   Slotted,
@@ -229,7 +229,7 @@ async function stuck(
 }
 
 /**
- * Decides after a review round with nextRound, first adding the files the change touched beyond the plan to its paths: blocking findings go on to the fixer, also past `review_passes` while they shrink every round; clean jumps to the evidence, which the verifier's stage follows; a review that could not read the change gets one more round by itself, and any other stop short of clean, growth, a tree seen before, the same findings again or rounds spent with findings that did not shrink, plans the change again with what the loop learned; nobody is asked.
+ * Decides after a review round with nextRound, first adding the files the change touched beyond the plan to its paths: blocking findings go on to the fixer, also past `review_passes` while they shrink every round; clean jumps to the evidence, which the verifier's stage follows, unless the round reviewed only a fix's changes, which first gets one full review; a review that could not read the change gets one more round by itself, and any other stop short of clean, growth, a tree seen before, the same findings again or rounds spent with findings that did not shrink, plans the change again with what the loop learned; nobody is asked.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The reviewed state.
@@ -262,11 +262,29 @@ export async function decided(
   const wider = widened(state);
   if (next.continue) return ok(new Jump('fix', wider));
   const { stop } = next;
-  if (stop.kind === 'clean') return ok(new Jump('collect', wider));
+  if (stop.kind === 'clean') return ok(cleared(wider, limits.passes));
   if (stop.kind === 'unreviewed' && state.extraRound !== true)
     return ok(oneMoreRound({ ...wider, extraRound: true }));
   const reason = parkReason(stop, state.rounds.at(-1)?.upheld ?? []);
   return ok(await stuck(ports, context, wider, reason));
+}
+
+/**
+ * Follows a clean round: on to the evidence, or, when the round reviewed only what the last fix changed, back to verify for one full review of the whole change before the verifier; that review counts as a round like any other, and since only rounds before the last `review_passes` allows review only a fix, it never adds a round past that limit.
+ * @param state The reviewed state.
+ * @param passes The rounds `review_passes` allows.
+ * @returns The jump to the evidence or to verify.
+ */
+function cleared(
+  state: z.infer<typeof Reviewed>,
+  passes: number,
+): Jump<'collect' | 'verify', z.infer<typeof Reviewed> | z.infer<typeof Proved>> {
+  const { rounds, project, slot } = state;
+  const before = rounds.slice(0, -1);
+  if (!reviewsFixOnly(before, passes, project.knobs.fullFirstReview, slot.saved))
+    return new Jump('collect', state);
+  const { verify: _verify, ...proved } = state;
+  return new Jump('verify', proved);
 }
 
 /**

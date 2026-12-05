@@ -1960,6 +1960,57 @@ describe('the bouncer', () => {
   });
 });
 
+describe("the bouncer's verdict as its agent definition writes it", () => {
+  const judged = { upheld: [], dropped: [{ id: 'f1', reason: 'Could not reproduce.' }], ...rated };
+
+  test('the bounce prompt lists every reviewer finding id as a checklist the reply must cover', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({
+      findings: [
+        { id: 'F1', path: 'src/button.ts', summary: 'Double submit on Enter.' },
+        { id: 'F21', path: 'src/form.ts', summary: 'The form resets early.' },
+      ],
+    });
+    state.replies.bounce = JSON.stringify({ upheld: [], dropped: [], ...rated });
+    await drive(flow(state), state, team);
+    const bounce = state.prompts.find((prompt) => prompt.includes('{"upheld": [')) ?? '';
+    expect(bounce).toContain(
+      'Checklist: your reply names each id below exactly once, in "upheld" or "dropped", spelled as given.',
+    );
+    expect(bounce).toMatch(/Data from the checklist\.[^\n]*\n- F1\n- F21\n/);
+  });
+
+  test('a merge risk of "moderate", as the review standard names it, reads as medium without asking again', async () => {
+    const state = world();
+    state.replies.bounce = JSON.stringify({ ...judged, risk: 'moderate' });
+    await drive(flow(state), state, team);
+    expect(state.prompts.some((prompt) => prompt.includes('did not match'))).toBe(false);
+    const vet = state.prompts.find((prompt) => prompt.includes('list what no check proved')) ?? '';
+    expect(vet).toContain('medium: Only the click handler changes');
+  });
+
+  test('the significant_paths list the review standard asks the bouncer to return is read without asking again', async () => {
+    const state = world();
+    state.replies.bounce = JSON.stringify({ ...judged, significant_paths: [] });
+    const driven = await drive(flow(state), state, team);
+    expect(state.prompts.some((prompt) => prompt.includes('did not match'))).toBe(false);
+    expect(driven.reached.filter((step) => step === 'bounce')).toHaveLength(1);
+  });
+
+  test('an upheld finding whose reproduction is given as its reason keeps it as evidence for the fixer', async () => {
+    const state = world();
+    state.replies.bounce = JSON.stringify({
+      upheld: [{ id: 'f1', reason: 'Pressed Enter twice: two requests.' }],
+      dropped: [],
+      ...rated,
+    });
+    await drive(flow(state), state, team);
+    expect(state.prompts.some((prompt) => prompt.includes('did not match'))).toBe(false);
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each upheld review finding'));
+    expect(fix).toContain('  Reproduced: Pressed Enter twice: two requests.');
+  });
+});
+
 describe('long texts', () => {
   test('a reason, summary or note past its limit is cut at a word, and the run goes on without asking again', async () => {
     const state = world();
