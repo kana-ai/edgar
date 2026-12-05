@@ -523,6 +523,20 @@ export async function catalogsOf(
 }
 
 /**
+ * Reads the `[agents]` switches a session's prompt and runtime follow.
+ * @param agents The workspace file's `[agents]` section.
+ * @returns Whether skills are read on demand, and the output cap when one is set.
+ */
+function agentSettingsOf(
+  agents: Workspace['file']['agents'],
+): NonNullable<PortDependencies['agents']> {
+  return {
+    skillsOnDemand: agents.skills_on_demand,
+    ...(agents.tool_output_cap === undefined ? {} : { toolOutputCap: agents.tool_output_cap }),
+  };
+}
+
+/**
  * Starts a worker's agent sessions: the registry, the model proxy, git with the forge token, the slots, the guard and its judge.
  * @param settings Where sessions live and the guard command.
  * @param context The workspace, its variables, the database, the mounts, the logger and the runs' slot environments.
@@ -560,6 +574,7 @@ export async function startSessions(
     proxy,
     host: await hostOf(settings, registryProxyUrl, context.environments),
     workspace: { workspace: workspace.file.workspace.name },
+    agents: agentSettingsOf(workspace.file.agents),
     runsRoot: settings.runsRoot,
     logger,
     modeOf: modeOf(database, catalogs.value.modes),

@@ -54,6 +54,7 @@ function agentOf(name: string, skills: readonly string[]): AgentDefinition {
 function skillOf(name: string, description: string): SkillHandle {
   return {
     name: skillName.parse(name),
+    headings: [],
     description,
     read: async () => ok(''),
     copy: async () => ok(undefined),

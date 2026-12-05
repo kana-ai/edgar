@@ -49,6 +49,7 @@ const shared = () =>
         {
           name: skillName.parse('team-rules'),
           description: 'Rules.',
+          headings: [],
           read: () => Promise.resolve(ok('')),
           copy: () => Promise.resolve(ok(undefined)),
         },
