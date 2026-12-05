@@ -26,6 +26,7 @@ export { cardRevise, reviseAgents, type RevisePorts } from './conversation/revis
 export type { ThreadChannel, ThreadInput, ThreadPorts, ThreadReply } from './conversation/thread';
 export { stageLabel } from './card/stages';
 export { commentSlot } from './card/tracker';
+export { overlapping } from './card/claim';
 export { cardAgents, cardAnswers, cardWorkflow, triageCap } from './card/catalog';
 export { cardToPr } from './card/workflow';
 export { stageProblems } from './card/settings';
@@ -43,6 +44,7 @@ export {
 } from './investigate/evidence';
 export type {
   CardPorts,
+  ClaimedChange,
   MergeFacts,
   PartPull,
   PullPace,
@@ -51,7 +53,7 @@ export type {
   TreeFacts,
   WindowPorts,
 } from './shared/ports';
-export type { ProjectFacts, RunInput } from './shared/state';
+export { ChangedLines, type ProjectFacts, type RunInput } from './shared/state';
 export {
   isTestFile,
   nextRound,

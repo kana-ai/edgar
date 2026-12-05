@@ -637,11 +637,12 @@ export async function behind(
   return ok({ ...state, head: head.value, slot: { path, base: base.value }, catchUp });
 }
 
-/** The halts that end a run cancelled, not failed: a card Edgar would not work, a card a person decided needs no change, and an outside author's card it only answered. */
+/** The halts that end a run cancelled, not failed: a card Edgar would not work, a card a person decided needs no change, an outside author's card it only answered, and a change another open run already makes. */
 const declinedCodes: ReadonlySet<string> = new Set([
   'error_flow_declined',
   'error_flow_decided',
   'error_flow_read_only',
+  'error_change_covered',
 ]);
 
 /** What ends a run succeeded: the forge's word, the review handed on, the move, or the change a replay's verifier read. */
@@ -652,7 +653,7 @@ type Done =
   | z.infer<typeof Vetted>;
 
 /**
- * The last step: a merged pull request, a card whose review Edgar asked for, a finding moved to another project, and a replay the verifier read, end the run succeeded, a card triage or the planner declined, a card a person decided needs no change, or an outside author's card answered read-only, ends it cancelled with the reason, and any other halt ends it with its problem after its comment was owed.
+ * The last step: a merged pull request, a card whose review Edgar asked for, a finding moved to another project, and a replay the verifier read, end the run succeeded, a card triage or the planner declined, a card a person decided needs no change, an outside author's card answered read-only, or a change another open run already makes, ends it cancelled with the reason, and any other halt ends it with its problem after its comment was owed.
  * @param outcome The forge's word, the review handed on, the move, the replay's vetted change, or the halt an earlier step handed on.
  * @returns The forge's word, the review's link, the move or the vetted change, the cancel, or the stop.
  */

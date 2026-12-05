@@ -336,6 +336,18 @@ export function declinedText(step: 'triage' | 'plan', reason: string): string {
 }
 
 /**
+ * The comment a card gets when another open run already changes the same lines, so this run pushes nothing.
+ * @param title The other run's card title.
+ * @param pull The other run's pull request address, when it has one.
+ * @returns The comment.
+ */
+export function coveredText(title: string, pull: string | undefined): string {
+  const where =
+    pull === undefined ? 'Its pull request is not open yet.' : `Its pull request is ${pull}.`;
+  return `I stopped before pushing anything: the run for "${plain(title)}" already changes the same lines of the same files, so a second pull request would only repeat it. ${where} Once it merges, start a new run from this card if anything is left to do.`;
+}
+
+/**
  * The comment a card gets when the planner declines after a person decided: nothing changes, by their decision.
  * @param reason The planner's reason.
  * @returns The comment.

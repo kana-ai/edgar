@@ -16,7 +16,7 @@ import type {
 import type { LocalContext, QueuedNotice, StepContext } from '@edgar/engine';
 import type { OpenIncident, WindowFinding } from '../investigate/evidence';
 import type { Fingerprint } from '../verdicts/review';
-import type { OtherCard, ProjectFacts, RunInput } from './state';
+import type { ChangedLines, OtherCard, ProjectFacts, RunInput } from './state';
 import type { CheckExit, ProjectCheck, RunCheck } from '../verdicts/verify';
 
 /** A run's checkout: its folder and the base commit it was made at. */
@@ -25,13 +25,21 @@ export interface SlotFacts {
   readonly base: string;
 }
 
-/** What the slot's tree holds against the base: the paths recorded before the checks, the paths changed now, the diff size, the tree's fingerprint and the diff as git printed it. */
+/** What the slot's tree holds against the base: the paths recorded before the checks, the paths changed now, the diff size, the tree's fingerprint, the diff as git printed it, and the base lines each changed file's change replaces. */
 export interface TreeFacts {
   readonly recorded: readonly string[];
   readonly changed: readonly string[];
   readonly diffLines: number;
   readonly fingerprint: Fingerprint;
   readonly text: string;
+  readonly hunks: readonly ChangedLines[];
+}
+
+/** The change of another open run of the project that claimed its branch, or pushed one: its card's title, its pull request's address once it has one, and the lines its latest round changes. */
+export interface ClaimedChange {
+  readonly title: string;
+  readonly pull?: string;
+  readonly hunks: readonly ChangedLines[];
 }
 
 /** What merging the base into a checkout of the pull request's head left: the checkout's folder, and the paths git could not merge, none when it merged cleanly. */
@@ -126,6 +134,8 @@ export interface CardPorts {
   readonly limits: RunLimits;
   /** Lists the project's other open cards Edgar has runs for, newest first, at most 50, in the step's own transaction. */
   readonly others: (context: LocalContext) => Promise<readonly OtherCard[]>;
+  /** Takes the project's branch claim lock until the step's transaction ends, then lists the changes of the project's other open runs that claimed their branch or pushed one, whatever their start, never a replay's. */
+  readonly claims: (context: LocalContext) => Promise<readonly ClaimedChange[]>;
   /** Starts the run of one part of a change across repositories, on the same card in another project of the workspace, in the step's own transaction; a repeat for the same part finds the run the first made. */
   readonly startPart: (
     context: LocalContext,

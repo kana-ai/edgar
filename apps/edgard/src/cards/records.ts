@@ -1,6 +1,7 @@
 import { gatesFor } from '@edgar/agents';
 import {
   cardWorkflow,
+  ChangedLines,
   knobsOf,
   type AnswerPorts,
   type CardPorts,
@@ -51,6 +52,7 @@ import { sql } from 'kysely';
 import { z } from 'zod';
 import { errors } from '../error';
 import { enqueueAsk } from '../process/asks';
+import type { Logger } from '../process/logger';
 import { repositoryNameOf } from '../process/sessions';
 
 /** What a run's records are read from: the database, the loaded workspace's projects, and the mounted forges by mount id. */
@@ -565,6 +567,58 @@ export function othersOf(): CardPorts['others'] {
           ...(paths.success ? { paths: paths.data } : {}),
         },
       ];
+    });
+  };
+}
+
+/** The changed lines of a claimed run's latest round, as its step output stores them. */
+const ClaimedLines = z.array(ChangedLines);
+
+/** The most claimed runs of one project the claim step reads. */
+const claimsLimit = 200;
+
+/**
+ * Builds the port that takes the project's branch claim lock for the step's transaction, then lists the open card runs of the project, other than this one, never a replay and never one whose pull request merged while it waits for the deploy, that claimed their branch or pushed one, whatever their start, oldest first: each by its title, the address of its newest pull request and the changed lines of its latest round, which a run stored before they were kept lacks, and lines that cannot be read are logged and read as none. The lock and the read are two statements, so the read sees every claim committed while the lock was awaited.
+ * @param logger Hears of stored lines that cannot be read.
+ * @returns The port.
+ */
+export function claimsOf(logger: Logger): CardPorts['claims'] {
+  return async (context) => {
+    await sql`SELECT pg_advisory_xact_lock(hashtextextended('edgar.branch.claim:' || project_id::text, 0))
+      FROM runs WHERE id = ${context.runId}`.execute(context.transaction);
+    const claimed = await sql<{
+      readonly id: string;
+      readonly title: string;
+      readonly pull: string | null;
+      readonly hunks: unknown;
+    }>`
+      SELECT r.id, r.title,
+        (SELECT s.output->'pull'->>'url' FROM steps s
+          WHERE s.run_id = r.id AND s.output->'pull'->>'url' IS NOT NULL
+          ORDER BY s.seq DESC, s.iteration DESC LIMIT 1) AS pull,
+        (SELECT s.output->'rounds'->-1->'hunks' FROM steps s
+          WHERE s.run_id = r.id AND jsonb_typeof(s.output->'rounds') = 'array'
+          ORDER BY s.seq DESC, s.iteration DESC LIMIT 1) AS hunks
+      FROM runs r JOIN runs own ON own.id = ${context.runId}
+      WHERE r.project_id = own.project_id AND r.id <> own.id AND r.workflow = ${cardWorkflow}
+        AND r.status NOT IN ('succeeded', 'failed', 'cancelled') AND ${notReplay('r')}
+        AND EXISTS (SELECT 1 FROM steps s WHERE s.run_id = r.id
+          AND (s.output->'claimed' = 'true'::jsonb OR jsonb_typeof(s.output->'branch') = 'string'))
+        AND NOT EXISTS (SELECT 1 FROM steps s WHERE s.run_id = r.id AND s.name = 'merge'
+          AND s.status = 'succeeded' AND s.output->>'state' = 'merged')
+      ORDER BY r.created_at, r.id LIMIT ${claimsLimit}`.execute(context.transaction);
+    return claimed.rows.map((row) => {
+      const hunks = ClaimedLines.safeParse(row.hunks);
+      if (!hunks.success && row.hunks !== null)
+        logger.log('warn', 'claimed lines unreadable', {
+          run: row.id,
+          code: hunks.error.issues[0]?.code,
+        });
+      return {
+        title: row.title,
+        ...(row.pull === null ? {} : { pull: row.pull }),
+        hunks: hunks.success ? hunks.data : [],
+      };
     });
   };
 }

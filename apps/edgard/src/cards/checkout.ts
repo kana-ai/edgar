@@ -63,12 +63,28 @@ interface DiffLine {
   readonly text: string;
 }
 
-/** One changed file of the slot against its base, filled while the diff is read: its path, its lines added and removed, and its diff lines. */
+/** One range of base lines a change replaces: its first base line, how many base lines it replaces, 0 for lines inserted after that line, and the lines it adds. */
+interface BaseRange {
+  start: number;
+  count: number;
+  readonly added: string[];
+}
+
+/** One changed file of the slot against its base, filled while the diff is read: its path, its lines added and removed, its diff lines, the base ranges it replaces, and whether the change adds or deletes it whole. */
 interface ChangedFile {
   path: string;
   added: number;
   removed: number;
   readonly lines: DiffLine[];
+  readonly ranges: BaseRange[];
+  whole: boolean;
+}
+
+/** Where the reading of a hunk stands: the next old and new line numbers, and whether the line before was a change, so the next change extends its range. */
+interface HunkPosition {
+  old: number;
+  new: number;
+  changing: boolean;
 }
 
 /** The slot's diff against its base, as git printed it and parsed by file. */
@@ -131,24 +147,63 @@ function pathOf(header: string): string {
 }
 
 /**
- * Reads one line of a file's header, which names the file; the new name wins, and the old one names a deletion.
+ * Reads one line of a file's header, which names the file; the new name wins, the old one names a deletion, and either side missing marks the file added or deleted whole.
  * @param file The file being read; updated.
  * @param line The header line.
  */
 function headerLine(file: ChangedFile, line: string): void {
+  if (line === '--- /dev/null' || line === '+++ /dev/null') file.whole = true;
   if (line.startsWith('--- ') && line !== '--- /dev/null') file.path = pathOf(line.slice(4));
   if (line.startsWith('+++ ') && line !== '+++ /dev/null') file.path = pathOf(line.slice(4));
 }
 
 /**
- * Reads one line of a hunk into the file's lines and counts.
+ * Adds one changed line to the base ranges the file replaces, as a diff with no context gives them: a change right after another extends its range, a removed line starts a range at itself, and an added line starts an insertion after the line before it, line 0 for a file that was empty, whose hunk git starts at 0.
  * @param file The file being read; updated.
- * @param numbers The next old and new line numbers; updated.
+ * @param numbers Where the hunk's reading stands; updated.
+ * @param line The changed line: removed when it starts with a minus, else added.
+ */
+function rangeLine(file: ChangedFile, numbers: HunkPosition, line: string): void {
+  const removed = line.startsWith('-');
+  const last = file.ranges.at(-1);
+  if (!numbers.changing || last === undefined) {
+    const before = Math.max(0, numbers.old - 1);
+    const added = removed ? [] : [line.slice(1)];
+    file.ranges.push({ start: removed ? numbers.old : before, count: removed ? 1 : 0, added });
+    numbers.changing = true;
+    return;
+  }
+  if (!removed) {
+    last.added.push(line.slice(1));
+    return;
+  }
+  if (last.count === 0) last.start = numbers.old;
+  last.count += 1;
+}
+
+/**
+ * Names the lines a range adds by the first 16 hex characters of the sha256 of them joined by newlines, so two insertions at one spot tell the same lines from others without storing them.
+ * @param range The range.
+ * @returns The range as a round stores it, with the hash, empty when it adds no line.
+ */
+function storedRange(range: BaseRange): { start: number; count: number; added: string } {
+  const added =
+    range.added.length === 0
+      ? ''
+      : createHash('sha256').update(range.added.join('\n')).digest('hex').slice(0, 16);
+  return { start: range.start, count: range.count, added };
+}
+
+/**
+ * Reads one line of a hunk into the file's lines, counts and base ranges.
+ * @param file The file being read; updated.
+ * @param numbers Where the hunk's reading stands; updated.
  * @param line The hunk line.
  */
-function hunkLine(file: ChangedFile, numbers: { old: number; new: number }, line: string): void {
+function hunkLine(file: ChangedFile, numbers: HunkPosition, line: string): void {
   const marker = line.charAt(0);
   const text = line.slice(1);
+  if (marker === '+' || marker === '-') rangeLine(file, numbers, line);
   if (marker === '+') {
     file.lines.push({ kind: 'add', number: numbers.new, text });
     file.added += 1;
@@ -159,6 +214,7 @@ function hunkLine(file: ChangedFile, numbers: { old: number; new: number }, line
     numbers.old += 1;
   } else if (marker === ' ') {
     file.lines.push({ kind: 'context', number: numbers.new, text });
+    numbers.changing = false;
     numbers.old += 1;
     numbers.new += 1;
   }
@@ -173,17 +229,17 @@ function hunkLine(file: ChangedFile, numbers: { old: number; new: number }, line
 function parseDiff(text: string): readonly ChangedFile[] {
   const files: ChangedFile[] = [];
   let file: ChangedFile | undefined;
-  let numbers: { old: number; new: number } | undefined;
+  let numbers: HunkPosition | undefined;
   for (const line of text.split('\n')) {
     if (line.startsWith('diff --git ')) {
-      file = { path: '', added: 0, removed: 0, lines: [] };
+      file = { path: '', added: 0, removed: 0, lines: [], ranges: [], whole: false };
       numbers = undefined;
       files.push(file);
       continue;
     }
     if (file === undefined) continue;
     const hunk = hunkHeader.exec(line);
-    if (hunk !== null) numbers = { old: Number(hunk[1]), new: Number(hunk[2]) };
+    if (hunk !== null) numbers = { old: Number(hunk[1]), new: Number(hunk[2]), changing: false };
     else if (numbers === undefined) headerLine(file, line);
     else hunkLine(file, numbers, line);
   }
@@ -191,7 +247,7 @@ function parseDiff(text: string): readonly ChangedFile[] {
 }
 
 /**
- * Diffs the slot's working tree against its base, untracked files included: they are marked intent-to-add first in the slot's index, which sessions can only read. Text conversion and external diff tools are off, binary files are diffed as text, and paths are literal.
+ * Diffs the slot's working tree against its base, untracked files included: they are marked intent-to-add first in the slot's index, which sessions can only read. Text conversion and external diff tools are off, binary files are diffed as text, paths are literal, and a blank context line keeps its leading space, so no blank line shifts the line numbers.
  * @param git The git port.
  * @param slot The slot.
  * @param paths The paths to diff; none means every path.
@@ -207,7 +263,8 @@ export async function diffOf(
   if (!intended.ok) return intended;
   const options = ['--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--text'];
   const wanted = paths.length === 0 ? ['.'] : paths;
-  const text = await git.run([...at, 'diff', ...options, slot.base, '--', ...wanted]);
+  const blank = ['-c', 'diff.suppressBlankEmpty=false'];
+  const text = await git.run([...at, ...blank, 'diff', ...options, slot.base, '--', ...wanted]);
   if (!text.ok) return text;
   return ok({ text: text.value, files: parseDiff(text.value) });
 }
@@ -378,7 +435,22 @@ async function recordedOf(
 }
 
 /**
- * Builds the port that reads the slot's tree against its base. With no changes file no check has run yet, so nothing but the agents wrote the tree and every changed path counts as recorded.
+ * The base ranges each file the push sends replaces, as a round stores them: a file added or deleted whole has no range, which stands for the whole file, and a file a check wrote, which is never pushed, is left out.
+ * @param files The changed files.
+ * @param pushed The paths the push sends: those recorded before the checks.
+ * @returns The changed lines of each pushed file.
+ */
+function hunksOf(
+  files: readonly ChangedFile[],
+  pushed: readonly string[],
+): { path: string; ranges: ReturnType<typeof storedRange>[] }[] {
+  return files
+    .filter((file) => pushed.includes(file.path))
+    .map((file) => ({ path: file.path, ranges: file.whole ? [] : file.ranges.map(storedRange) }));
+}
+
+/**
+ * Builds the port that reads the slot's tree against its base, with the base lines each pushed file replaces and a hash of the lines each range adds. With no changes file no check has run yet, so nothing but the agents wrote the tree and every changed path counts as recorded.
  * shortcut: the abort signal is not passed to git, which reads a local checkout only.
  * @param context Git and the runs folder.
  * @returns The port.
@@ -399,6 +471,7 @@ export function treeOf(context: CheckoutContext): CardPorts['tree'] {
         value: createHash('sha256').update(diff.value.text).digest('hex'),
       },
       text: diff.value.text,
+      hunks: hunksOf(diff.value.files, recorded.value ?? changed),
     });
   };
 }

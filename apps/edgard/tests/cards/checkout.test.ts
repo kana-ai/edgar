@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { err, ok, problem, runId as runIdSchema, type Problem, type Result } from '@edgar/core';
 import { gitPort, errors as runtimeErrors, type GitPort, type Slots } from '@edgar/runtime';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -361,6 +362,76 @@ describe('the tree port', () => {
     expect(after.ok && after.value.changed).toContain('built.js');
     expect(before.ok && after.ok && before.value.fingerprint).not.toEqual(
       after.ok && after.value.fingerprint,
+    );
+  });
+
+  test('reads the base lines each file of the change replaces, as a diff with no context gives them, and a file added or deleted whole', async () => {
+    const upgrade = [
+      'diff --git a/package.json b/package.json',
+      'index 1111111..2222222 100644',
+      '--- a/package.json',
+      '+++ b/package.json',
+      '@@ -40,7 +40,8 @@',
+      '   "resolutions": {',
+      '     "lodash": "4.17.21",',
+      '-    "minimatch": "3.0.4",',
+      '+    "minimatch": "3.1.2",',
+      '     "semver": "7.5.4",',
+      '+    "tar": "6.2.1",',
+      '     "ws": "8.17.1"',
+      '   }',
+      '@@ -90,3 +91,2 @@',
+      ' a',
+      '-b',
+      '-c',
+      '\\ No newline at end of file',
+      '',
+    ].join('\n');
+    const unchecked = { path: join(root, 'slots', '0195f0a0-0000-7000-8000-0000000000a5'), base };
+    const tree = await treeOf(contextWith({ git: gitWith({ diff: ok(`${diff}${upgrade}`) }).git }))(
+      unchecked,
+      signal,
+    );
+    const added = (...lines: readonly string[]) =>
+      createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 16);
+    expect(tree.ok && tree.value.hunks).toEqual([
+      { path: 'gone.txt', ranges: [] },
+      { path: 'keep.txt', ranges: [{ start: 2, count: 1, added: added('B', 'c') }] },
+      { path: 'café menu.txt', ranges: [] },
+      {
+        path: 'package.json',
+        ranges: [
+          { start: 42, count: 1, added: added('    "minimatch": "3.1.2",') },
+          { start: 43, count: 0, added: added('    "tar": "6.2.1",') },
+          { start: 91, count: 2, added: '' },
+        ],
+      },
+    ]);
+  });
+
+  test('keeps the changed lines only of the paths recorded before the checks, which are the paths pushed', async () => {
+    const context = contextWith();
+    const other = { path: join(root, 'slots', '0195f0a0-0000-7000-8000-0000000000a4'), base };
+    expect((await recordChanges(context, other)).ok).toBe(true);
+    const later = `${diff}diff --git a/built.js b/built.js\nnew file mode 100644\n--- /dev/null\n+++ b/built.js\n@@ -0,0 +1 @@\n+out\n`;
+    const tree = await treeOf(contextWith({ git: gitWith({ diff: ok(later) }).git }))(
+      other,
+      signal,
+    );
+    expect(tree.ok && tree.value.changed).toContain('built.js');
+    expect(tree.ok && tree.value.hunks.map((file) => file.path)).toEqual([
+      'gone.txt',
+      'keep.txt',
+      'café menu.txt',
+    ]);
+  });
+
+  test('diffs with blank context lines kept as a space, so no blank line shifts the ranges', async () => {
+    const answers = gitWith({ diff: ok(diff) });
+    await treeOf(contextWith({ git: answers.git }))(slot, signal);
+    const diffCall = answers.calls.find((call) => call.includes('diff')) ?? [];
+    expect(diffCall.slice(0, diffCall.indexOf('diff')).join(' ')).toContain(
+      '-c diff.suppressBlankEmpty=false',
     );
   });
 
