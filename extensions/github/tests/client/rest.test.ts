@@ -88,6 +88,53 @@ describe('rest under a held quota', () => {
   });
 });
 
+describe('rest with kept answers', () => {
+  test('reads an unchanged answer again as a conditional read, and hands back the kept answer for the 304', async () => {
+    const fake = replay([await fixture('issues'), await fixture('unchanged')]);
+    const token = { ...fixedCredential(new Secret('ghp_token')), answers: new Map() };
+    const read = () =>
+      rest(
+        {
+          fetch: fake.fetch,
+          token,
+          method: 'GET',
+          path: '/repos/acme/app/issues',
+          operation: 'issues.list',
+          target: 'acme/app',
+        },
+        new AbortController().signal,
+      );
+    const first = await read();
+    const second = await read();
+    expect(sent(fake)).toEqual([null, first.ok ? first.value.etag : 'unread']);
+    expect(second).toEqual(first);
+  });
+
+  test('keeps nothing for a call that names its own ETag or writes', async () => {
+    const fake = replay([await fixture('issues'), answer(201, { id: 1 })]);
+    const token = { ...fixedCredential(new Secret('ghp_token')), answers: new Map() };
+    const base = {
+      fetch: fake.fetch,
+      token,
+      path: '/repos/acme/app/issues',
+      operation: 'issues.list',
+      target: 'acme/app',
+    };
+    await rest({ ...base, method: 'GET', etag: null }, new AbortController().signal);
+    await rest({ ...base, method: 'POST', body: {} }, new AbortController().signal);
+    expect(token.answers.size).toBe(0);
+  });
+});
+
+/**
+ * Reads the If-None-Match header of every call a fake fetcher saw.
+ * @param fake The fake fetcher.
+ * @returns Each call's header, null when it sent none.
+ */
+function sent(fake: ReturnType<typeof replay>): (string | null)[] {
+  return fake.sent.map((call) => call.headers.get('if-none-match'));
+}
+
 describe('rest', () => {
   test('calls the API host once with the bearer token, the pinned version, the user agent and no redirects', async () => {
     const { result, sent } = await call([await fixture('issues')]);

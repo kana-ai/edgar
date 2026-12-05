@@ -50,7 +50,12 @@ export interface GithubCredential {
   readonly meter?: QuotaMeter;
   /** Says until when the quota refuses a call, background or not, absent when nothing is refused. */
   readonly held?: QuotaGate;
+  /** The last answer with an ETag to each GET this credential sent without one of its own, by path, so the next read of an unchanged answer costs a 304 that GitHub does not charge; absent when nothing is kept. */
+  readonly answers?: Map<string, RestAnswer>;
 }
+
+/** How many answers one credential keeps for conditional reads; the oldest goes first. */
+const keptAnswers = 200;
 
 /** One REST call: the method, the path with its query, an optional JSON body and the ETag of a cached answer. */
 export interface RestRequest {
@@ -150,7 +155,7 @@ function headersOf(request: RestRequest, token: Secret): Record<string, string> 
 }
 
 /**
- * Sends a REST call to GitHub with a timeout; a redirect comes back as a failure, never followed. When GitHub refuses a token that can be renewed with a 401, the call is sent once more with a new token, which is safe since GitHub did nothing with it. While the quota is held, as its gate says for a call whose signal marks it background or not, nothing is sent and the call is rate limited until the reset.
+ * Sends a REST call to GitHub with a timeout; a redirect comes back as a failure, never followed. A GET that names no ETag of its own is sent as a conditional read when the credential kept an answer for it, and an unchanged answer comes back as the kept one. When GitHub refuses a token that can be renewed with a 401, the call is sent once more with a new token, which is safe since GitHub did nothing with it. While the quota is held, as its gate says for a call whose signal marks it background or not, nothing is sent and the call is rate limited until the reset.
  * @param request The call.
  * @param signal Cancels the call, and marks it background work when `inBackground` made it.
  * @returns The answer, with a 304 as an answer with no body, or the classified failure.
@@ -164,14 +169,51 @@ export async function rest(
     const read = request.repeatable ?? request.method === 'GET';
     return err(quotaHeld({ operation: request.operation, target: request.target, read }, until));
   }
+  const kept = keptAnswerOf(request);
+  const sent = kept === undefined ? request : { ...request, etag: kept.etag };
   const token = await request.token.current();
   if (!token.ok) return token;
-  const first = await sendOnce(request, token.value, signal);
+  const first = await sendOnce(sent, token.value, signal);
   const renew = request.token.renew;
   if (first.ok || first.error.code !== 'error_github_unauthenticated' || renew === undefined)
-    return first;
+    return remembered(request, kept, first);
   const renewed = await renew(token.value);
-  return renewed.ok ? sendOnce(request, renewed.value, signal) : renewed;
+  if (!renewed.ok) return renewed;
+  return remembered(request, kept, await sendOnce(sent, renewed.value, signal));
+}
+
+/**
+ * Finds the answer kept for a GET that names no ETag of its own, so it can be sent as a conditional read.
+ * @param request The call.
+ * @returns The kept answer, or undefined when the call is no such GET or nothing is kept for it.
+ */
+function keptAnswerOf(request: RestRequest): RestAnswer | undefined {
+  if (request.method !== 'GET' || request.etag !== undefined) return undefined;
+  return request.token.answers?.get(request.path);
+}
+
+/**
+ * Turns a 304 to a conditional read into the answer kept for it, and keeps a new answer with an ETag to a GET that named none, dropping the oldest past the bound.
+ * @param request The call.
+ * @param kept The answer kept for it, if the read was conditional.
+ * @param answer What GitHub answered.
+ * @returns The kept answer for a 304 to a conditional read, otherwise GitHub's answer.
+ */
+function remembered(
+  request: RestRequest,
+  kept: RestAnswer | undefined,
+  answer: Result<RestAnswer, ProviderError>,
+): Result<RestAnswer, ProviderError> {
+  const answers = request.token.answers;
+  if (!answer.ok || answers === undefined) return answer;
+  if (kept !== undefined && answer.value.status === 304) return ok(kept);
+  if (request.method !== 'GET' || request.etag !== undefined) return answer;
+  answers.delete(request.path);
+  if (answer.value.status !== 200 || answer.value.etag === null) return answer;
+  answers.set(request.path, answer.value);
+  const oldest = answers.keys().next();
+  if (answers.size > keptAnswers && oldest.done !== true) answers.delete(oldest.value);
+  return answer;
 }
 
 /**

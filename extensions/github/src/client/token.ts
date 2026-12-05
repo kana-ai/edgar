@@ -348,7 +348,7 @@ function windowsOf(variables: GithubVariables, mount: string): QuotaWindows {
 }
 
 /**
- * Finds the credential of a capability's context, building it on first use, with its quota's meter and gate when the context has a log.
+ * Finds the credential of a capability's context, building it on first use, with its quota's meter and gate, and the answers it keeps for conditional reads, when the context has a log.
  * @param context The capability's variables, fetcher, mount and log.
  * @returns The credential.
  */
@@ -366,7 +366,12 @@ export function credentialOf(context: {
   const made =
     context.log === undefined
       ? built
-      : { ...built, meter: quotaMeter(context.log, mount, shared), held: quotaGate(shared) };
+      : {
+          ...built,
+          meter: quotaMeter(context.log, mount, shared),
+          held: quotaGate(shared),
+          answers: new Map(),
+        };
   credentials.set(context.environment, made);
   return made;
 }
