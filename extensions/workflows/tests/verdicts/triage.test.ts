@@ -117,6 +117,14 @@ describe('parseTriage', () => {
       expect(verdict.issues).toEqual([{ path: 'decision', code: 'invalid_value' }]);
     },
   );
+  test('a move keeps the file it names as its proof, and leaves out a proof it cannot read', () => {
+    const move = { decision: 'move', reason: 'It is in api.', project: 'api' } as const;
+    const proof = { repository: 'octo/api', path: 'src/stats.go', quote: 'func ingest()' } as const;
+    expect(parseTriage({ ...move, proof }).proof).toEqual(proof);
+    const bad = parseTriage({ ...move, proof: { repository: 'not a repository', path: '' } });
+    expect([bad.decision, bad.proof, bad.issues]).toEqual(['move', undefined, []]);
+  });
+
   test('a wait keeps the run it names', () => {
     const run = 'https://example.com/octo/example/issues/9';
     const verdict = parseTriage({ decision: 'wait', reason: 'Its run has not planned.', run });

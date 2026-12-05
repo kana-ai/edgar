@@ -816,7 +816,15 @@ describe('cardToPr', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(5, 10)).toEqual(['plan', 'planned', 'plan', 'planned', 'slot']);
+    expect(driven.reached.slice(5, 12)).toEqual([
+      'plan',
+      'plan-confirmed',
+      'planned',
+      'plan',
+      'plan-confirmed',
+      'planned',
+      'slot',
+    ]);
     const plans = state.prompts.filter((prompt) => prompt.startsWith('Triage chose'));
     expect(plans).toHaveLength(2);
     expect(plans[0]).not.toContain('Your last reply');
@@ -834,7 +842,14 @@ describe('cardToPr', () => {
       title: 't'.repeat(201),
     });
     const driven = await drive(flow(state), state, team);
-    expect(driven.reached.slice(5)).toEqual(['plan', 'planned', 'plan', 'planned']);
+    expect(driven.reached.slice(5)).toEqual([
+      'plan',
+      'plan-confirmed',
+      'planned',
+      'plan',
+      'plan-confirmed',
+      'planned',
+    ]);
     expect(driven.failure?.code).toBe('error_flow_answer_invalid');
     expect(JSON.stringify(driven.failure)).toContain('title');
     expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
@@ -1515,6 +1530,7 @@ describe('who may push', () => {
     await drive(workflow, state, team);
     const remote = workflow.steps.filter((step) => step.kind === 'remote');
     expect(remote.map((step) => (step.kind === 'remote' ? step.delivery : undefined))).toEqual([
+      'idempotent',
       'idempotent',
       'idempotent',
       'idempotent',
@@ -2229,7 +2245,7 @@ describe('implementer retry', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(9, 18)).toEqual([
+    expect(driven.reached.slice(10, 19)).toEqual([
       'implement',
       'implemented',
       'base',
@@ -2323,7 +2339,7 @@ describe('implementer retry', () => {
     const prompts = state.prompts.filter((prompt) => prompt.startsWith('Implement the plan'));
     expect(before.prompts.some((prompt) => prompt.includes('Use Go 1.27.2'))).toBe(false);
     expect(prompts[0]).toMatch(
-      /follow them within the card\.\n\n<<<data-[0-9a-f]+[^\n]*\n[\s\S]*Use Go 1\.27\.2 instead/,
+      /follow them within the card\.[^\n]*\n\n<<<data-[0-9a-f]+[^\n]*\n[\s\S]*Use Go 1\.27\.2 instead/,
     );
     expect(state.stored.get('implement')).toMatchObject({
       instructions: ['Use Go 1.27.2 instead'],
@@ -4357,7 +4373,13 @@ describe('every obstacle in the review loop leads on', () => {
     expect(driven.cancelled).toBeUndefined();
     expect(state.asked).toEqual([]);
     const fixed = driven.reached.indexOf('fixed');
-    expect(driven.reached.slice(fixed, fixed + 4)).toEqual(['fixed', 'plan', 'planned', 'slot']);
+    expect(driven.reached.slice(fixed, fixed + 5)).toEqual([
+      'fixed',
+      'plan',
+      'plan-confirmed',
+      'planned',
+      'slot',
+    ]);
     expect(state.log.filter((entry) => entry.startsWith('slot:'))).toEqual([`slot:${base}`]);
     expect(state.log).toContain('forge:ready');
     expect(state.drafts[0]?.body).not.toContain('as a draft');

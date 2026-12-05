@@ -8,6 +8,7 @@ import { advisoryText, failsOnBaseDifferentlyText, failsOnBaseText } from '../ve
 import type { Posted } from '../pull/state';
 import {
   diffLimit,
+  moveLimit,
   reaskReplyLimit,
   type Drafted,
   type Findings,
@@ -25,20 +26,28 @@ import {
 export const voice =
   'Text people read (a title, a summary, a reason) speaks as Edgar in the first person: "I". Never call yourself an agent, a role or "the automated engineer". Keep it short and plain, readable by someone who does not write code, with no internal ids.';
 
+/** What triage and the planner do when a fix is big: make it, and let review and CI judge it. */
+const bigFix =
+  'When a fix needs a major upgrade or larger code changes, Edgar plans and makes the upgrade and every code change it needs; the review loop and CI judge it. The size of a fix is never a reason to decline it or hand it to a person: decline only when no code change can fix the card.';
+
 /**
  * Fences the card's title and body for a prompt, and after it each other card of its batch, which the same change fixes.
  * @param state Any state with the card's run input.
- * @returns The fenced cards.
+ * @returns The fenced cards, then the instruction a team member wrote on the card when they asked Edgar again, so every agent that reads the card reads it too.
  */
 export function card(state: Pick<z.infer<typeof Seen>, 'input'>): string {
   const { item, riders } = state.input;
   const own = fence(untrusted(`${item.title}\n\n${item.body}`), 'the card');
-  if (riders.length === 0) return own;
-  return [
-    own,
-    `The same change also fixes these ${riders.length} other cards of the same kind; plan, change and test the code for every one of them.`,
-    ...riders.map((rider) => fence(untrusted(`${rider.title}\n\n${rider.body}`), 'another card')),
-  ].join('\n\n');
+  const others =
+    riders.length === 0
+      ? []
+      : [
+          `The same change also fixes these ${riders.length} other cards of the same kind; plan, change and test the code for every one of them.`,
+          ...riders.map((rider) =>
+            fence(untrusted(`${rider.title}\n\n${rider.body}`), 'another card'),
+          ),
+        ];
+  return [own, ...others, ...askedAgain(state)].join('\n\n');
 }
 
 /**
@@ -200,6 +209,10 @@ function refused(state: z.infer<typeof Slotted>, lead: string): string[] {
   return [lead, fence(untrusted(cutAtWord(refusal.message, earlierLimit)), 'the last refusal')];
 }
 
+/** Why a person's words win: they come after every note, skill and memory an agent reads, so an agent never refuses them for an older decision. */
+const overrides =
+  'They come after, and override, any earlier decision written in notes, skills or memory: where they disagree, follow the person and say so.';
+
 /**
  * Fences the instructions people gave with their answers.
  * @param instructions The instructions, oldest first.
@@ -211,7 +224,7 @@ function instructed(
   lead = 'A person answered a question about this card with these instructions, oldest first; follow them within the card.',
 ): string[] {
   if (instructions.length === 0) return [];
-  return [lead, fence(untrusted(instructions.join('\n\n')), 'the person')];
+  return [`${lead} ${overrides}`, fence(untrusted(instructions.join('\n\n')), 'the person')];
 }
 
 /**
@@ -354,6 +367,7 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
   return [
     ...recurrenceNote(state.input),
     'This card was assigned to Edgar, so Edgar works on it: "work" is the default, and no person is asked first. Decide "nothing" only when the card asks for no code change at all, and "person" when no code change can resolve it and a person must act instead, such as recording a justification or changing a setting outside the code. Say why, and for "person" say what the person must do. Decide "review" only when the card asks for nothing but a review of one existing pull request in a repository of this workspace, not for a change: Edgar then asks for that review on the pull request and ends the run. When the card asks for a review but names no pull request, only another card, decide "person" and ask in the reason for the pull request\'s link on the card.',
+    bigFix,
     voice,
     'Reply with one JSON object: {"decision": "work" | "nothing" | "person" | "review", "reason": string, "facts": []}, for "person" also "ask": one sentence of at most 180 characters with what the person must do, written to them, which is all a chat channel shows of your answer, so name the thing to act on and never end it in "?"; and for "review" also "pull": {"repository": "owner/name", "number": number}, the pull request to review; a "review" without it counts as "person". When you decide "nothing" because the change is already made, list in "facts" each commit that made it, as {"kind": "commit", "repository": "owner/name", "sha": its full 40-character id}. Only commits can be checked here: Edgar checks that each is on the default branch, and works the card when one is not, or when a decline rests on any other fact, which it cannot check. A scanner finding is declined only with such a commit: a "nothing" for a finding that cites none is worked, so read the code and decide "work", or "person" with the one act only a person can do. A reply that cannot be read counts as "person".',
     ...closeNote(state.input),
@@ -362,9 +376,9 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
       state,
       'When the card asks only for a change to one of them, decide "person" and say which file a person must change.',
     ),
+    ...proofNote(state),
     card(state),
     ...discussion(state),
-    ...askedAgain(state),
     ...otherCards(
       state,
       'When this card asks for the same change as one of them, its run already fixes every package this card fixes to a version that also ends the findings of this card, or the pull request Edgar opened for one of them already makes it, decide "nothing" and name that card and its link in the reason.',
@@ -411,6 +425,9 @@ function closeNote(input: RunInput): string[] {
   ];
 }
 
+/** What triage and the planner of a moved card are told about moving it again. */
+const moveAgainText = `A card moves at most ${moveLimit} times and never back to a project that already ran it.`;
+
 /**
  * Lists the projects a card can go to, each with its repository.
  * @param state The seen state.
@@ -437,10 +454,34 @@ function moveNote(state: z.infer<typeof Seen>): string[] {
   const rule =
     movable.length === 0
       ? 'It cannot be moved again, so decide it here.'
-      : `It may move again only when you proved that the code, command or image it names is not in this repository and found where it is: then decide "move", add "project": its name, and name that repository and the path in your reason. Otherwise decide it here. It can go to:\n${placesOf(state)}`;
+      : `${moveAgainText} When you checked that the code, command or image it names is not in this repository and found it in one of these, decide "move" and add "project": its name, with a proof as below; otherwise decide it here. It can go to:\n${placesOf(state)}`;
   return [
     `Edgar moved this finding here from ${input.moved.repository}, for the reason below. ${rule}`,
     fence(untrusted(input.moved.reason), 'the earlier triage'),
+  ];
+}
+
+/**
+ * Tells triage that a move names the file that shows the code is in the project it moves to, which Edgar checks before the card moves.
+ * @param state The seen state.
+ * @returns The note, or nothing for a card that cannot be moved.
+ */
+function proofNote({ movable }: z.infer<typeof Seen>): string[] {
+  if (movable.length === 0) return [];
+  return [
+    'With "move", also add "proof": {"repository": "owner/name", "path": a file path, "quote": one line of that file, copied exactly, at least 12 characters besides spaces, that shows the code, command or image the card names}, from a repository of the project you move the card to, as you found it, such as with a code search tool. Edgar reads that file on the repository\'s default branch before it moves the card. A move without a proof, or with a file or line Edgar does not find there, goes back to you once, and is worked here when its proof still does not hold. When you would decline because the code is in another project, decide "move" with a proof, or "work". A "nothing" or "person" that sets "elsewhere": true goes back to you once, and is worked when you give it again.',
+  ];
+}
+
+/**
+ * Tells the planner that a move names the file and line that show the work belongs in the project it moves to, which Edgar checks before the card moves.
+ * @param state The triaged state.
+ * @returns The note, or nothing for a card that cannot be moved.
+ */
+function planProofNote({ movable }: z.infer<typeof Triaged>): string[] {
+  if (movable.length === 0) return [];
+  return [
+    'With "move", also add "proof" inside it: {"repository": "owner/name", "path": a file path, "quote": one line of that file, copied exactly, that shows the code}, from a repository of the project you move the card to. Edgar reads that file on its default branch before it moves the card. A quote needs at least 12 characters besides spaces. When you would decline because the work belongs in one of those projects, move it with a proof instead; a decline with "elsewhere": true, a move without a proof that holds, or a question with an option that moves the card goes back to you once, and a second such move or decline ends the run without a change.',
   ];
 }
 
@@ -509,7 +550,7 @@ function planMoveNote(state: z.infer<typeof Triaged>): string[] {
     input.moved === undefined
       ? []
       : [
-          `${from} Move it again only when you proved the work is not in this repository and found where it is, and name that repository and the path in the reason.`,
+          `${from} ${moveAgainText} Move it again only when the work is not in this repository, with a proof as below.`,
         ];
   return [
     ...refused,
@@ -540,11 +581,13 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
           ...instructed(replan.instructions),
         ]),
     ...decided(state),
+    bigFix,
     'Plan the change. The title is imperative, at most 72 characters, with no type prefix. riskReason says in one sentence why the risk is what it is. Set breaking to true only when people who use the project must change what they do, and then say in migration what they change.',
     voice,
     'Reply with one JSON object: {"title": string, "type": "bug-fix" | "improvement" | "security-fix" | "performance-fix", "paths": [repository paths], "tests": [tests to add], "risk": "low" | "medium" | "high", "riskReason": string, "summary": string, "breaking": boolean, "migration"?: string}. If the card should get no code change after all, reply {"decline": string} with the reason instead.',
     'When a person must decide before you can plan, such as a trade-off, a risk only a person may accept, or a choice between valid options, reply {"ask": string, "options": [{"id": string, "label": string, "needs": "nothing" | "input" | "money" | "access" | "production" | "risk" | "irreversible"}], "recommended": string} instead: the question in plain words, 2 to 6 options, each id lowercase letters, digits and dashes, each label a short choice a person picks, and in recommended the id of the option you recommend. needs says what carrying an option out takes beyond your own work: "nothing" when Edgar can do it in this change with no further fact, "input" when a person must type, name or choose a value, or the one authority only a person holds: spending money, granting access, changing production, accepting a risk, or an act that cannot be undone. Edgar never asks a person: it takes the option you recommend when it needs "nothing", else another option that needs "nothing", and you plan with it; when no option needs "nothing", the run ends without a change. So weigh every option, including a smaller change that still fixes the card, and recommend the wisest one Edgar can carry out itself. Avoid "input" options: look a value such as a version or a tag up with your tools, or plan without it. Say which option you recommend in the question by its label, never by its place, such as "the first", since chat shows the question without the list. Do not say where or how to answer; Edgar says that. Use "decline" only when the card needs no code change at all, never to ask a question.',
     ...planMoveNote(state),
+    ...planProofNote(state),
     ...neighbourLines(state),
     ...protectedNote(
       state,
@@ -552,7 +595,6 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
     ),
     card(state),
     ...discussion(state),
-    ...askedAgain(state),
     ...otherCards(
       state,
       'Plan only what this card needs beyond them, and decline when one of them already makes the change.',
@@ -828,6 +870,7 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
     ...earlierChanges(state.rounds),
     'Rate the risk of the change as it will ship once the upheld findings are fixed: how likely merging it gives the people who own the code something they do not want, or breaks something. Say why in riskReason, in one sentence.',
     ...checklist(state.findings),
+    ...instructed(state.instructions),
     `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string}], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, "summary": string, "evidence": string}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding above in upheld or dropped. ${evidence} Put in "own" each blocking problem you found yourself and reproduced, or leave it [].`,
     card(state),
   ].join('\n\n');
@@ -852,6 +895,7 @@ export function fixPrompt(state: z.infer<typeof Reviewed>): string {
     ...instructed(state.instructions),
     voice,
     'Reply with one JSON object: {"changed": string, "fixes": [{"id": string, "message": string}]} saying what you changed, with each finding you fixed in "fixes" by its id and one line of at most 72 characters for the commit, or {"refusal": string} with the reason when a finding cannot or should not be fixed; your edits stay, and a refusal sends the change back to the planner with your reason and the findings.',
+    card(state),
   ].join('\n\n');
 }
 

@@ -90,7 +90,7 @@ function names(text: string, word: string): boolean {
  * @param places The projects the card can go to.
  * @returns The project, or undefined.
  */
-export function namedPlace(text: string, places: readonly string[]): string | undefined {
+function namedPlace(text: string, places: readonly string[]): string | undefined {
   const named = places.filter((place) => names(text, place));
   return named.length === 1 ? named[0] : undefined;
 }

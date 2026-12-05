@@ -1,3 +1,4 @@
+import { ok } from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { planReply } from '../../src/card/parts';
@@ -316,6 +317,9 @@ describe('a run that still waits at the planner question it asked before Edgar s
 const elsewhere =
   'No change is needed in acme-api. As decided, the fix belongs in the acme-cli project.';
 
+/** A proof that the dev container is started in acme-cli, which the world's forge finds. */
+const proof = { repository: 'octo/acme-cli', path: 'cmd/up.go', quote: 'return push(image)' };
+
 /**
  * A world where the card's work can go to the acme-cli project, whose planner replies with each reply given in turn, the last one from then on.
  * @param replies The planner's replies, in order.
@@ -378,7 +382,7 @@ function expectMoved(
 describe('work that belongs to another project of the workspace is moved there, never declined', () => {
   test('a planner reply of move to a project the card can go to moves it there, as triage does', async () => {
     const reason = 'The dev container is started by acme-cli.';
-    const state = movableWorld(JSON.stringify({ move: { project: 'acme-cli', reason } }));
+    const state = movableWorld(JSON.stringify({ move: { project: 'acme-cli', reason, proof } }));
     const driven = await drive(flow(state), state, team);
     expectMoved(state, driven, reason);
     expect(driven.reached.slice(-2)).toEqual(['planned', 'ended']);
@@ -410,10 +414,63 @@ describe('work that belongs to another project of the workspace is moved there, 
     expect(comments(state).at(-1)).toContain('The page lives in web.');
   });
 
-  test('a decline that names one project the card can go to moves it there instead of cancelling the run', async () => {
+  test('a decline with "elsewhere" sends the planner back once for a move with a proof, and a move with one then moves it', async () => {
+    const reason = 'The dev container is started by acme-cli.';
+    const move = JSON.stringify({ move: { project: 'acme-cli', reason, proof } });
+    const state = movableWorld(JSON.stringify({ decline: elsewhere, elsewhere: true }), move);
+    const driven = await drive(flow(state), state, team);
+    expectMoved(state, driven, reason);
+    const again = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1] ?? '';
+    expect(again).toContain('A card goes to another project only by a move with a proof.');
+  });
+
+  test('a decline with "elsewhere", given twice, ends the run declined and moves nothing', async () => {
+    const decline = JSON.stringify({ decline: elsewhere, elsewhere: true });
+    const state = movableWorld(decline, decline);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
+    expect(state.moves).toEqual([]);
+  });
+
+  test('a decline that only names a project the card can go to stands at once, since a name is also a plain word', async () => {
     const state = movableWorld(JSON.stringify({ decline: elsewhere }));
     const driven = await drive(flow(state), state, team);
-    expectMoved(state, driven, elsewhere);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(1);
+  });
+
+  test('a planner move whose file does not hold the quoted line goes back once with why, and a second one ends the run declined', async () => {
+    const move = JSON.stringify({
+      move: { project: 'acme-cli', reason: 'It is in acme-cli.', proof },
+    });
+    const state = movableWorld(move, move);
+    state.project.neighbours = [{ project: 'acme-cli', repository: 'octo/acme-cli' }];
+    state.fileRead = ok('package main\n');
+    const driven = await drive(flow(state), state, team);
+    expect(state.log).toContain('forge:fileText:octo/acme-cli:cmd/up.go');
+    const again = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1] ?? '';
+    expect(again).toContain('cmd/up.go in octo/acme-cli does not hold the quoted line');
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.moves).toEqual([]);
+  });
+
+  test('a planner move with no proof goes back once, and is never carried out unchecked', async () => {
+    const move = JSON.stringify({ move: { project: 'acme-cli', reason: 'It is in acme-cli.' } });
+    const state = movableWorld(move, move);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.moves).toEqual([]);
+  });
+
+  test('a planner of a moved card moves it again only with a proof that holds: a move without one goes back once, then the run is declined, never moved', async () => {
+    const from = { of: run, repository: 'octo/web', reason: elsewhere, hops: 1 };
+    const move = JSON.stringify({ move: { project: 'acme-cli', reason: 'It is in acme-cli.' } });
+    const state = movableWorld(move, move);
+    const driven = await drive(flow(state), state, { ...team, moved: from });
+    expect(driven.reached.filter((step) => step === 'plan-confirmed')).toHaveLength(2);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.moves).toEqual([]);
   });
 
   test('a decline that names several projects the card can go to, or a longer name that only starts with one, is declined as it stands', async () => {
@@ -429,7 +486,7 @@ describe('work that belongs to another project of the workspace is moved there, 
     expect([state.moves, longer.moves]).toEqual([[], []]);
   });
 
-  test("an option of the planner's question that moves the card to a project it can go to is taken as a move, over the recommended one", async () => {
+  test("an option of the planner's question that would move the card sends the planner back once for a move with a proof, and never moves the card unchecked", async () => {
     const state = movableWorld(
       JSON.stringify({
         ask: 'Move this card to the acme-cli project, or close it?',
@@ -445,8 +502,10 @@ describe('work that belongs to another project of the workspace is moved there, 
       }),
     );
     const driven = await drive(flow(state), state, team);
-    expectMoved(state, driven, 'Move this card to the acme-cli project');
-    expect(state.decided).toEqual([]);
+    const again = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1] ?? '';
+    expect(again).toContain('which would move the card');
+    expect(state.moves).toEqual([]);
+    expect(driven.failure).toBeUndefined();
   });
 
   test('a run that waits at the planner question with a move option, and gets it as its answer, moves the card there', async () => {
@@ -465,12 +524,14 @@ describe('work that belongs to another project of the workspace is moved there, 
   test('a run of a card Edgar moved here may move it on: its planner is told to move only with proof, and its move counts one more', async () => {
     const from = { of: run, repository: 'octo/web', reason: elsewhere };
     const reason = 'The container is stopped in cmd/delete.go of the other project.';
-    const state = movableWorld(JSON.stringify({ move: { project: 'acme-cli', reason } }));
+    const state = movableWorld(JSON.stringify({ move: { project: 'acme-cli', reason, proof } }));
     const driven = await drive(flow(state), state, { ...team, moved: from });
     expect(driven.reached.slice(-2)).toEqual(['planned', 'ended']);
     expect(state.moves).toMatchObject([{ project: 'acme-cli', input: { moved: { hops: 2 } } }]);
     const plan = state.prompts.find((prompt) => prompt.includes('Plan the change.')) ?? '';
-    expect(plan).toContain('Move it again only when you proved');
+    expect(plan).toContain(
+      'A card moves at most 3 times and never back to a project that already ran it.',
+    );
     expect(plan).toContain('{"move"');
   });
 
