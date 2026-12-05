@@ -227,6 +227,7 @@ export function world(): World {
         extraFiles: 2,
         bounceWithoutFindings: true,
         bounceReadsFirst: false,
+        fullFirstReview: false,
       },
     },
     replies: {

@@ -62,7 +62,7 @@ export async function reviewed(
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: listed, state } = read.value;
-  const { diff, ...verified } = state;
+  const { diff, delta: _delta, ...verified } = state;
   if ('findings' in listed) {
     const findings = listed.findings.map(unproven);
     const risk = keptRisk(verified.rounds, diff, findings.length);

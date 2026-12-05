@@ -185,7 +185,7 @@ export async function reviewGate(
 > {
   const gated = await gate(ports, context, 'review', state);
   if (gated !== undefined) return ok(gated);
-  const { diff: _diff, reask: _reask, ...verified } = state;
+  const { diff: _diff, delta: _delta, reask: _reask, ...verified } = state;
   const round = { ...verified, findings: [], upheld: [], dropped: [], unreviewed: null };
   return ok(new Jump('round', round));
 }

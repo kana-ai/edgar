@@ -561,18 +561,38 @@ export function implementPrompt(state: z.infer<typeof Slotted>): string {
 }
 
 /**
+ * Opens the review prompt: review the whole change, and when the project turns `full_first_review` on, list every finding in round 1, or after a fix review only what the fixer changed since the last round.
+ * @param state The verified state with the diff.
+ * @returns The opening paragraphs.
+ */
+function reviewOpening(state: z.infer<typeof Reviewable>): string[] {
+  if (state.delta !== undefined)
+    return [
+      'Review only what changed since the last review round: the fixes for the findings it upheld and every line they changed. Those changes are below, and the checkout holds the rest. Report a finding only on lines these changes touch, or on code they break. Do not edit anything.',
+    ];
+  const whole =
+    'Review the change against its base commit: its diff is below, and the checkout holds the rest. Do not edit anything.';
+  if (!state.project.knobs.fullFirstReview || state.rounds.length > 0) return [whole];
+  return [
+    whole,
+    'This is the first review: list every finding you can see now, not only the first few, since each one held back costs a whole round.',
+  ];
+}
+
+/**
  * The review prompt, with the card, the plan, the change's diff and the earlier rounds; the diff is there so a reviewer that cannot run a shell still reads the change.
  * @param state The verified state with the diff.
  * @returns The prompt.
  */
 export function reviewPrompt(state: z.infer<typeof Reviewable>): string {
-  const { text, cut } = state.diff;
+  const { text, cut } = state.delta ?? state.diff;
+  const source = state.delta === undefined ? 'the diff' : 'the changes since the last round';
   return [
-    'Review the change against its base commit: its diff is below, and the checkout holds the rest. Do not edit anything.',
+    ...reviewOpening(state),
     planned(state),
     ...analysed(state),
     ...(cut ? ['The diff is cut at a line; read the rest in the checkout.'] : []),
-    fence(untrusted(text || 'The diff is empty.'), 'the diff', { maxBytes: diffLimit * 3 }),
+    fence(untrusted(text || 'The diff is empty.'), source, { maxBytes: diffLimit * 3 }),
     ...history(state.rounds),
     ...earlierChanges(state.rounds),
     ...refused(state, earlierRefusal),

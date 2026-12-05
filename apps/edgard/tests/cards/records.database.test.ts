@@ -240,6 +240,7 @@ describe('the project port', () => {
           extraFiles: 2,
           bounceWithoutFindings: true,
           bounceReadsFirst: false,
+          fullFirstReview: false,
         },
         analyze: false,
         neighbours: [],
@@ -297,6 +298,7 @@ describe('the project port', () => {
           extraFiles: 4,
           bounceWithoutFindings: true,
           bounceReadsFirst: false,
+          fullFirstReview: false,
         },
       },
     });

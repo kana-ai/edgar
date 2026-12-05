@@ -1,0 +1,3 @@
+### Added
+
+- A `full_first_review` knob under `[workflows."card.to-pr"]`. Set it to `true` and round 1 asks the reviewer for every finding it can see, not only the first few, and each round after a fix reviews only what the fixer changed since the round before. A round like that which finds nothing is followed by one full review of the whole change before the verifier, and every round still counts toward `review_passes`. The changes are read against the commit the round before saved, so it needs a sandbox that protects the checkout's history; under any other, every round reviews the whole change. It is `false` by default, and the review prompts are then the same as before.

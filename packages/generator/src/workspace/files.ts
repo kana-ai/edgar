@@ -75,6 +75,7 @@ const knobDefaults = [
   '# review_extra_files = 2',
   '# bounce_without_findings = true',
   '# bounce_reads_first = false',
+  '# full_first_review = false',
   '',
 ];
 

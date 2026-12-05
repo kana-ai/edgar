@@ -146,12 +146,14 @@ export const ProjectFacts = z.strictObject({
       extraFiles: z.int().min(0).max(50),
       bounceWithoutFindings: z.boolean().default(true),
       bounceReadsFirst: z.boolean().default(false),
+      fullFirstReview: z.boolean().default(false),
     })
     .default({
       growthRatio: reviewLimits.maxGrowthRatio,
       extraFiles: reviewLimits.maxExtraFiles,
       bounceWithoutFindings: true,
       bounceReadsFirst: false,
+      fullFirstReview: false,
     }),
 });
 /** What the workflow needs to know about the run's project. */
@@ -459,9 +461,13 @@ const Verified = Proved.extend({
 /** How much of the change's diff the reviewer's prompt carries, in characters. */
 export const diffLimit = 60_000;
 
-/** After the checks, with the change's diff against the base for the reviewer, cut at a line within the limit. */
+/** A diff for the reviewer, cut at a line within the limit. */
+const ReviewDiff = z.strictObject({ text: z.string().max(diffLimit), cut: z.boolean() });
+
+/** After the checks, with the change's diff against the base for the reviewer, cut at a line within the limit, and, for a round after a fix when the project turns `full_first_review` on, the diff against the commit the last round saved, which a state from before it lacks. */
 export const Reviewable = Verified.extend({
-  diff: z.strictObject({ text: z.string().max(diffLimit), cut: z.boolean() }),
+  diff: ReviewDiff,
+  delta: ReviewDiff.exactOptional(),
 });
 
 /** The most findings a reviewer lists in one round. */

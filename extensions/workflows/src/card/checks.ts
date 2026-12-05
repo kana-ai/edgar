@@ -134,6 +134,26 @@ export async function verified(
   return judged(ports, rememberBase(state, outcome), outcome, signal);
 }
 
+/**
+ * Reads what the fixer changed since the commit the last review round saved, for a round after a fix when the project turns `full_first_review` on, so the reviewer reviews only that; a checkout no round saved, a round with nothing to fix and the knob off read nothing.
+ * @param ports The ports.
+ * @param state The proved state.
+ * @param signal Stops the read of the tree.
+ * @returns The diff since the last round, nothing, or the failure.
+ */
+async function sinceLastRound(
+  ports: CardPorts,
+  state: z.infer<typeof Proved>,
+  signal: AbortSignal,
+): Promise<Result<{ readonly delta?: z.infer<typeof Reviewable>['diff'] }, CallFailure>> {
+  const { path, saved } = state.slot;
+  const fixed = (state.rounds.at(-1)?.upheld.length ?? 0) > 0;
+  if (!state.project.knobs.fullFirstReview || saved === undefined || !fixed) return ok({});
+  const tree = await ports.tree({ path, base: saved }, signal);
+  if (!tree.ok) return tree;
+  return ok({ delta: bounded(tree.value.text) });
+}
+
 /** The mark of a check that fails on the base commit another way, so the environment the checks run in is broken. */
 const brokenOnBase: { readonly failsOnBaseDifferently: true } = { failsOnBaseDifferently: true };
 
@@ -166,7 +186,10 @@ async function judged(
   if (verdict === 'passed' || verdict === 'no_checks') {
     const tree = await ports.tree(state.slot, signal);
     if (!tree.ok) return tree;
-    return ok({ ...state, verify: { verdict, checks }, diff: bounded(tree.value.text) });
+    const delta = await sinceLastRound(ports, state, signal);
+    if (!delta.ok) return delta;
+    const diff = bounded(tree.value.text);
+    return ok({ ...state, verify: { verdict, checks }, diff, ...delta.value });
   }
   const named = checks
     .filter(

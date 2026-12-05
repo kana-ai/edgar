@@ -107,6 +107,7 @@ describe('the root edgar.toml', () => {
       'review_extra_files',
       'bounce_without_findings',
       'bounce_reads_first',
+      'full_first_review',
     ]);
   });
 

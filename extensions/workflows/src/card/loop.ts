@@ -229,7 +229,7 @@ async function stuck(
 }
 
 /**
- * Decides after a review round with nextRound, first adding the files the change touched beyond the plan to its paths: blocking findings go on to the fixer, also past `review_passes` while they shrink every round; clean jumps to the evidence, which the verifier's stage follows; a review that could not read the change gets one more round by itself, and any other stop short of clean, growth, a tree seen before, the same findings again or rounds spent with findings that did not shrink, plans the change again with what the loop learned; nobody is asked.
+ * Decides after a review round with nextRound, first adding the files the change touched beyond the plan to its paths: blocking findings go on to the fixer, also past `review_passes` while they shrink every round; clean jumps to the evidence, which the verifier's stage follows, unless the round reviewed only a fix's changes, which first gets one full review; a review that could not read the change gets one more round by itself, and any other stop short of clean, growth, a tree seen before, the same findings again or rounds spent with findings that did not shrink, plans the change again with what the loop learned; nobody is asked.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The reviewed state.
@@ -262,11 +262,26 @@ export async function decided(
   const wider = widened(state);
   if (next.continue) return ok(new Jump('fix', wider));
   const { stop } = next;
-  if (stop.kind === 'clean') return ok(new Jump('collect', wider));
+  if (stop.kind === 'clean') return ok(cleared(wider));
   if (stop.kind === 'unreviewed' && state.extraRound !== true)
     return ok(oneMoreRound({ ...wider, extraRound: true }));
   const reason = parkReason(stop, state.rounds.at(-1)?.upheld ?? []);
   return ok(await stuck(ports, context, wider, reason));
+}
+
+/**
+ * Follows a clean round: on to the evidence, or, when the project turns `full_first_review` on and the round reviewed only what the last fix changed, back to verify for one full review of the whole change before the verifier, which counts as a round like any other.
+ * @param state The reviewed state.
+ * @returns The jump to the evidence or to verify.
+ */
+function cleared(
+  state: z.infer<typeof Reviewed>,
+): Jump<'collect' | 'verify', z.infer<typeof Reviewed> | z.infer<typeof Proved>> {
+  const afterFix = (state.rounds.at(-2)?.upheld.length ?? 0) > 0;
+  const delta = state.project.knobs.fullFirstReview && state.slot.saved !== undefined && afterFix;
+  if (!delta) return new Jump('collect', state);
+  const { verify: _verify, ...proved } = state;
+  return new Jump('verify', proved);
 }
 
 /**

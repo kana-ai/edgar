@@ -103,6 +103,7 @@ describe('knobsOf', () => {
         extraFiles: 2,
         bounceWithoutFindings: true,
         bounceReadsFirst: false,
+        fullFirstReview: false,
       },
     });
   });
@@ -116,7 +117,7 @@ describe('knobsOf', () => {
         bounce_reads_first: true,
       },
     };
-    const own = { 'card.to-pr': { review_extra_files: 1 } };
+    const own = { 'card.to-pr': { review_extra_files: 1, full_first_review: true } };
     expect(knobsOf('web', workspace, own)).toEqual({
       ok: true,
       value: {
@@ -124,6 +125,7 @@ describe('knobsOf', () => {
         extraFiles: 1,
         bounceWithoutFindings: false,
         bounceReadsFirst: true,
+        fullFirstReview: true,
       },
     });
   });
