@@ -134,7 +134,7 @@ function sharedConditionsOf(where: RunsWhere, filter: ListFilter): Expression<Sq
 }
 
 /**
- * Builds the condition of a search: the ticket, the card's short key or the title holds the text, in any case; `%`, `_` and `\` in the text match themselves.
+ * Builds the condition of a search: the ticket, the card's short key, the key of the card Edgar filed for the run or the title holds the text, in any case; `%`, `_` and `\` in the text match themselves.
  * @param where The where-builder.
  * @param text The text searched for.
  * @returns The condition.
@@ -144,7 +144,8 @@ function searchOf(where: RunsWhere, text: string): Expression<SqlBool> {
   return where.or([
     where('ticket', 'ilike', pattern),
     where('title', 'ilike', pattern),
-    where(sql<string>`input #>> '{item,key}'`, 'ilike', pattern),
+    where(sql<string>`runs.input #>> '{item,key}'`, 'ilike', pattern),
+    where(sql<string>`runs.settings #>> '{filed,key}'`, 'ilike', pattern),
   ]);
 }
 

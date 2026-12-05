@@ -1,4 +1,3 @@
-import { sql } from 'kysely';
 import type { OutputOf } from '@edgar/contracts';
 import type { AgentDefinition, Registry, SkillCatalog } from '@edgar/agents';
 import { err, ok, problem, type Problem, type Problems, type Result } from '@edgar/core';
@@ -8,7 +7,7 @@ import { errors } from '../error';
 import type { Handler, ParsedOf } from '../http/pipeline';
 import { decodeCursor, encodeCursor, type Position } from './cursor';
 import { seesCosts, visibleProjects, type Visible } from './projects';
-import { cents, named, originKey, startOf, type NamingDependencies } from './format';
+import { cardKey, cents, named, originKey, startOf, type NamingDependencies } from './format';
 
 /** What the agent handlers read: the database, the workspace's agent registry loaded anew on each call, and the skills edgar.toml forces on every agent. */
 export interface AgentsDependencies {
@@ -288,7 +287,7 @@ async function sessionRows(database: Database, visible: Visible, name: string, p
         'runs.status',
         'runs.trigger_key',
         originKey,
-        sql<string | null>`runs.input #>> '{item,key}'`.as('ticket_key'),
+        cardKey.as('ticket_key'),
         select
           .cast<number>(
             select.fn.coalesce(select.fn.sum('usage.cost_micro_usd'), select.lit(0)),
