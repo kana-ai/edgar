@@ -1,7 +1,7 @@
 import { moveLimit, type CardPorts } from '@edgar/extension-workflows';
 import { err, memberId, microUsd, ok, problem, projectId, runId } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
-import { createRun, feedSettings, replaying, type FeedSettings } from '@edgar/engine';
+import { createRun, feedSettings, followCard, replaying, type FeedSettings } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
 import { failure } from './records';
@@ -168,7 +168,7 @@ export function movableOf(): CardPorts['movable'] {
 }
 
 /**
- * Builds the port that moves a run's finding: a run of the same workflow, item, title, budget and deadline starts in the other project, under that project's own feed and the finding's own key, so replies, closes and later versions of the finding follow it there. A replay is refused with error_replay_not_movable, since a move would start a real run.
+ * Builds the port that moves a run's finding: a run of the same workflow, item, title, budget and deadline starts in the other project, under that project's own feed and the finding's own key, so replies, closes and later versions of the finding follow it there, and so does an open pause's allowance of the card. A replay is refused with error_replay_not_movable, since a move would start a real run.
  * @returns The port.
  */
 export function moveOf(): CardPorts['move'] {
@@ -198,6 +198,13 @@ export function moveOf(): CardPorts['move'] {
       actor: { kind: 'engine', id: 'move' },
     });
     if (!run.created) return ok(false);
+    if (parent.ticket !== null)
+      await followCard(
+        open,
+        { project: parent.project_id, ticket: parent.ticket },
+        place.projectId,
+        run.runId,
+      );
     await open
       .updateTable('feed_items')
       .set({ run_id: run.runId })
