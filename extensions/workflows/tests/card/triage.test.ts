@@ -240,3 +240,146 @@ describe('triaged with a move', () => {
     expect(JSON.stringify(state.stored.get('plan'))).toContain('from octo/web before');
   });
 });
+
+describe('triage waits for an earlier run of the project to plan', () => {
+  const earlier = 'https://example.com/octo/example/issues/9';
+  const unplanned = {
+    title: 'Move minimatch past 3.0.5',
+    url: earlier,
+    targets: ['api|npm|minimatch'],
+  };
+  const finding = { ...team, item: { ...team.item, targets: ['api|npm|minimatch'] } };
+  const reason = 'The earlier minimatch card may cover this one, and its run has not planned yet.';
+  const waiting = (named = earlier) =>
+    JSON.stringify({ decision: 'wait', reason, facts: [], run: named });
+
+  /**
+   * Builds a world whose triage waits for the earlier unplanned run.
+   * @returns The world.
+   */
+  function waited(): World {
+    const state = world();
+    state.others = [unplanned];
+    state.replies.triage = waiting();
+    return state;
+  }
+
+  test('waits on time, then reads the other cards again and triages once more', async () => {
+    const state = waited();
+    state.effects['triage-wait'] = [
+      (next) => {
+        next.others = [{ ...unplanned, paths: ['package-lock.json'] }];
+        next.replies.triage = JSON.stringify({
+          decision: 'work',
+          reason: 'Only Dockerfile.base is left.',
+          facts: [],
+        });
+      },
+    ];
+    const workflow = flow(state);
+    const driven = await drive(workflow, state, finding);
+    const from = driven.reached.indexOf('triage');
+    expect(driven.reached.slice(from, from + 9)).toEqual([
+      'triage',
+      'confirmed',
+      'triaged',
+      'triage-wait',
+      'triage-again',
+      'triage',
+      'confirmed',
+      'triaged',
+      'plan',
+    ]);
+    expect(workflow.steps.find((step) => step.name === 'triage-wait')).toMatchObject({
+      kind: 'wait',
+      on: 'time',
+      timeoutSeconds: 600,
+      stage: 0,
+    });
+    expect(state.prompts[0]).toContain('decide "wait"');
+    expect(state.prompts[1]).toContain('plans to change: package-lock.json');
+    expect(state.stored.get('plan')).toMatchObject({
+      reason: 'Only Dockerfile.base is left.',
+      waits: 1,
+    });
+  });
+
+  test('once the earlier run planned, triage decides as it always does', async () => {
+    const state = waited();
+    state.effects['triage-wait'] = [
+      (next) => {
+        next.others = [{ ...unplanned, paths: ['package-lock.json', 'Dockerfile.base'] }];
+        next.replies.triage = JSON.stringify({
+          decision: 'nothing',
+          reason: 'Its run fixes every copy.',
+          facts: [],
+        });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.reached.filter((name) => name === 'triage-wait')).toHaveLength(1);
+    expect(driven.reached.at(-1)).toBe('ended');
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.prompts[1]).toContain('"wait" is no longer allowed');
+  });
+
+  test('waits at most six times, and reads the seventh wait as work with its reason kept', async () => {
+    const state = waited();
+    const driven = await drive(flow(state), state, finding);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.filter((name) => name === 'triage-wait')).toHaveLength(6);
+    expect(driven.reached.filter((name) => name === 'triage')).toHaveLength(7);
+    expect(driven.reached).toContain('plan');
+    expect(state.stored.get('plan')).toMatchObject({ reason, waits: 6 });
+    expect(state.prompts[6]).toContain('"wait" is no longer allowed');
+    expect(state.prompts[5]).not.toContain('"wait" is no longer allowed');
+  });
+
+  test.each([
+    [
+      'a run that is not among the other cards',
+      [unplanned],
+      'https://example.com/octo/example/issues/3',
+    ],
+    ['a run that ended', [], earlier],
+    ['a run that planned', [{ ...unplanned, paths: ['package-lock.json'] }], earlier],
+    [
+      'a run that opened its pull request',
+      [
+        {
+          ...unplanned,
+          pull: { title: 'Move minimatch', url: 'https://example.com/octo/example/pull/4' },
+        },
+      ],
+      earlier,
+    ],
+  ])('reads a wait for %s as work', async (_name, others, named) => {
+    const state = world();
+    state.others = others;
+    state.replies.triage = waiting(named);
+    const driven = await drive(flow(state), state, finding);
+    expect(driven.reached).not.toContain('triage-wait');
+    expect(driven.reached).toContain('plan');
+    expect(state.stored.get('plan')).toMatchObject({ reason });
+  });
+
+  test('the wait tells nobody: no comment on the card, no notice', async () => {
+    const state = waited();
+    const seen: { slots: readonly string[]; notices: number }[] = [];
+    state.effects.triage = [
+      () => undefined,
+      (next) => {
+        seen.push({ slots: next.owed.map((write) => write.slot), notices: next.notified.length });
+        next.replies.triage = JSON.stringify({
+          decision: 'work',
+          reason: 'Only Dockerfile.base is left.',
+          facts: [],
+        });
+      },
+    ];
+    const driven = await drive(flow(state), state, finding);
+    expect(driven.reached.filter((name) => name === 'triage-wait')).toHaveLength(1);
+    expect(seen).toEqual([{ slots: ['reaction:seen'], notices: 0 }]);
+    expect(state.asked).toEqual([]);
+  });
+});

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { FactRef } from '@edgar/agents';
 import { PullWatch } from '@edgar/engine';
 import { prose } from '../shared/messages';
+import type { OtherCard } from '../shared/state';
 
 /** A fact triage cites, or undefined for one that does not match any kind of fact, so one bad fact never sinks the decision. */
 const CitedFact = z.union([FactRef, z.unknown().transform(() => undefined)]);
@@ -16,20 +17,25 @@ export const ProposedClose = z.strictObject({
   reason: silenceReason.exclude(['accepted']),
 });
 
-/** What triage decides about a card assigned to Edgar: "work" goes on to a plan, "nothing" ends the run with the reason on the card, "person" ends it and tells a person where questions go, "review" asks for a review of the pull request it names and ends the run, and "move" hands a finding to the project it names; "person" may say in `ask`, in one sentence, what the person must do, and in `close` how to close the finding the card is in its scanner, a close that cannot be read being left out, so it never sinks the decision; it never asks first, since an assigned card means go. Its reason is cut at a word past 1000 characters, since no step branches on it, and an answer that leaves its facts out cites none. */
+/** What triage decides about a card assigned to Edgar: "work" goes on to a plan, "nothing" ends the run with the reason on the card, "person" ends it and tells a person where questions go, "review" asks for a review of the pull request it names and ends the run, "move" hands a finding to the project it names, and "wait" waits for the earlier run it names in `run`, by its card's link, to plan, then triages again; "person" may say in `ask`, in one sentence, what the person must do, and in `close` how to close the finding the card is in its scanner, a close that cannot be read being left out, so it never sinks the decision; it never asks first, since an assigned card means go. Its reason is cut at a word past 1000 characters, since no step branches on it, and an answer that leaves its facts out cites none. */
 export const TriageAnswer = z
   .strictObject({
-    decision: z.enum(['work', 'nothing', 'person', 'review', 'move']),
+    decision: z.enum(['work', 'nothing', 'person', 'review', 'move', 'wait']),
     reason: prose(1000),
     facts: z.array(CitedFact).max(20).default([]),
     pull: ReviewedPull.optional(),
     project: z.string().max(100).optional(),
+    run: z.string().min(1).max(600).optional(),
     ask: prose(1000).optional(),
     close: z.union([ProposedClose, z.unknown().transform(() => undefined)]).optional(),
   })
   .refine((answer) => answer.decision !== 'review' || answer.pull !== undefined, {
     path: ['pull'],
     message: 'A review names its pull request.',
+  })
+  .refine((answer) => answer.decision !== 'wait' || answer.run !== undefined, {
+    path: ['run'],
+    message: 'A wait names the run it waits for.',
   });
 /** A triage answer that matched its schema. */
 export type TriageAnswer = z.infer<typeof TriageAnswer>;
@@ -40,13 +46,14 @@ export interface TriageIssue {
   readonly code: string;
 }
 
-/** The triage decision Edgar acts on: the facts it cited that could be read, how many could not, the pull request a review names, the project a move names, and the schema issues when the answer was malformed. */
+/** The triage decision Edgar acts on: the facts it cited that could be read, how many could not, the pull request a review names, the project a move names, the run a wait names, and the schema issues when the answer was malformed. */
 export interface TriageVerdict {
   readonly decision: TriageAnswer['decision'];
   readonly reason: string;
   readonly facts: readonly FactRef[];
   readonly pull?: z.infer<typeof ReviewedPull>;
   readonly project?: string;
+  readonly run?: string;
   readonly ask?: string;
   readonly close?: z.infer<typeof ProposedClose>;
   readonly unreadable: number;
@@ -82,7 +89,7 @@ export function factName(fact: FactRef): string {
 export function parseTriage(value: unknown): TriageVerdict {
   const parsed = TriageAnswer.safeParse(value);
   if (parsed.success) {
-    const { decision, reason, facts: cited, pull, project, ask, close } = parsed.data;
+    const { decision, reason, facts: cited, pull, project, run, ask, close } = parsed.data;
     const facts = cited.flatMap((fact) => (fact === undefined ? [] : [fact]));
     const unreadable = cited.length - facts.length;
     return {
@@ -91,6 +98,7 @@ export function parseTriage(value: unknown): TriageVerdict {
       facts,
       ...(pull === undefined ? {} : { pull }),
       ...(project === undefined ? {} : { project }),
+      ...(run === undefined ? {} : { run }),
       ...(ask === undefined ? {} : { ask }),
       ...(close === undefined ? {} : { close }),
       unreadable,
@@ -120,4 +128,33 @@ export function parseTriage(value: unknown): TriageVerdict {
  */
 export function seenWrite(target: UpstreamId, operation: string, queuedAt: Date): OwedWrite {
   return { operationId: operation, target, slot: 'reaction:seen', desired: 'eyes', queuedAt };
+}
+
+/** The most times one run waits for an earlier run of its project to plan; past it, triage decides from what it reads. */
+export const waitLimit = 6;
+
+/** How long one wait for an earlier run lasts, in seconds. */
+export const waitSeconds = 600;
+
+/**
+ * Lists the other cards whose runs have not planned yet: no planned paths and no pull request.
+ * @param others The project's other open cards Edgar has runs for.
+ * @returns Those cards, in the same order.
+ */
+export function unplanned(others: readonly OtherCard[]): readonly OtherCard[] {
+  return others.filter((other) => other.paths === undefined && other.pull === undefined);
+}
+
+/**
+ * Tells whether triage may wait for the run it names: the run has waited fewer than `waitLimit` times, and the named card is still open with a run that has not planned.
+ * @param state The other cards as triage read them, and how many times the run waited.
+ * @param run The link of the card whose run triage waits for.
+ * @returns True when the wait is allowed.
+ */
+export function waitable(
+  state: { readonly others: readonly OtherCard[]; readonly waits?: number },
+  run: string | undefined,
+): boolean {
+  if ((state.waits ?? 0) >= waitLimit) return false;
+  return unplanned(state.others).some((other) => other.url === run);
 }

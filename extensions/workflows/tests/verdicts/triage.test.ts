@@ -117,6 +117,17 @@ describe('parseTriage', () => {
       expect(verdict.issues).toEqual([{ path: 'decision', code: 'invalid_value' }]);
     },
   );
+  test('a wait keeps the run it names', () => {
+    const run = 'https://example.com/octo/example/issues/9';
+    const verdict = parseTriage({ decision: 'wait', reason: 'Its run has not planned.', run });
+    expect(verdict).toMatchObject({ decision: 'wait', run, issues: [] });
+  });
+
+  test('a wait that names no run is malformed, so the card is worked', () => {
+    const verdict = parseTriage({ decision: 'wait', reason: 'Its run has not planned.' });
+    expect(verdict.decision).toBe('work');
+    expect(verdict.issues.map((issue) => issue.path)).toEqual(['run']);
+  });
 });
 
 describe('seenWrite', () => {

@@ -1,6 +1,7 @@
 import type { CallFailure, Problem, Result } from '@edgar/core';
 import {
   defineLocalStep,
+  defineWaitStep,
   defineWorkflow,
   type Jump,
   type LocalContext,
@@ -66,10 +67,11 @@ import {
 } from '../shared/state';
 import { verified } from './checks';
 import { implemented, proved, slotted } from './implement';
-import { analyzed, consulted, planned, seen } from './intake';
+import { analyzed, consulted, planned, reseen, seen } from './intake';
 import { bounced, judged, reviewed } from './review';
 import { savedRound } from './history';
 import { Reply } from '../shared/reply';
+import { waitSeconds } from '../verdicts/triage';
 
 /**
  * The gate that skips triage when the project turns it off, triage, the check of the commits a decline cites, and the reading of triage's answer.
@@ -100,10 +102,38 @@ function triageSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       name: 'triaged',
       stage: 0,
       kind: 'local',
-      jumps: ['analyze', 'plan', 'ended', 'triage'],
+      jumps: ['analyze', 'plan', 'ended', 'triage', 'triage-wait'],
       input: Confirmed,
       output: z.union([Triaged, Asking, Halt, Handed, Moved, Seen]),
       run: (context, reply) => triaged(ports, context, reply),
+    }),
+  ];
+}
+
+/**
+ * The wait triage takes for an earlier run of the project that may fix the same thing and has not planned yet, and the step after it, which reads the other cards again and goes back to triage.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function triageWaitSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    defineWaitStep({
+      name: 'triage-wait',
+      stage: 0,
+      kind: 'wait',
+      on: 'time',
+      timeoutSeconds: waitSeconds,
+      input: Seen,
+      output: z.unknown(),
+    }),
+    defineLocalStep({
+      name: 'triage-again',
+      stage: 0,
+      kind: 'local',
+      jumps: ['triage'],
+      input: z.unknown(),
+      output: Seen,
+      run: (context) => reseen(ports, context),
     }),
   ];
 }
@@ -130,7 +160,7 @@ function decisionSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The steps from the card to the run's checkout: seen, triage, the question triage may ask a person first, the decision the planner may ask a person for, the analysis a project may turn on, plan, slot.
+ * The steps from the card to the run's checkout: seen, triage, the question triage may ask a person first, the wait triage may take for an earlier run to plan, the decision the planner may ask a person for, the analysis a project may turn on, plan, slot.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -157,6 +187,7 @@ function changeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       output: z.union([Triaged, Halt]),
       run: (context, answer) => asked(ports, context, answer),
     }),
+    ...triageWaitSteps(ports),
     ...decisionSteps(ports),
     agentStep('analyze', 1, cardAgents.analyze, Triaged, analyzePrompt),
     carry('analyzed', 1, Triaged, (context, reply) => analyzed(ports, context, reply), ['analyze']),
