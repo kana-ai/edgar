@@ -1,6 +1,6 @@
 import { Secret } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
-import { contains } from '../../src/forge/compare';
+import { contains, hasCommit } from '../../src/forge/compare';
 import { fixture, replay } from '../fixtures/replay';
 
 const token = 'ghp_forge_token_never_logged';
@@ -98,6 +98,49 @@ describe('contains', () => {
       ok: false,
       error: { code: 'error_github_name_invalid' },
     });
+    expect(sent).toHaveLength(0);
+  });
+});
+
+describe('hasCommit', () => {
+  test('reads a commit GitHub finds in the repository as held, with its full id, asking for one file per page', async () => {
+    const { context, sent } = contextWith([await fixture('forge/commits/found')]);
+    expect(await hasCommit(context, 'octo/example', '3f2a9c1', signal)).toEqual({
+      ok: true,
+      value: '3f2a9c11c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7',
+    });
+    const url = new URL(sent[0]?.url ?? '');
+    expect(url.pathname).toBe('/repos/octo/example/commits/3f2a9c1');
+    expect(url.searchParams.get('per_page')).toBe('1');
+  });
+
+  test('reads a commit it does not know there (422) as not held', async () => {
+    const { context } = contextWith([await fixture('forge/commits/unknown')]);
+    expect(await hasCommit(context, 'octo/example', '3f2a9c1', signal)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+  });
+
+  test.each([
+    ['a repository it cannot see (404)', 'errors/missing', 'error_github_not_found'],
+    ['a refused token', 'errors/unauthenticated', 'error_github_unauthenticated'],
+    ['a rate limit', 'errors/limited', 'error_github_rate_limited'],
+  ])('passes %s through as a failure, never as not held', async (_name, answer, code) => {
+    const { context } = contextWith([await fixture(answer)]);
+    expect(await hasCommit(context, 'octo/example', '3f2a9c1', signal)).toMatchObject({
+      ok: false,
+      error: { code },
+    });
+  });
+
+  test('refuses a commit id that is not 7 to 40 lowercase hex digits without a request', async () => {
+    const { context, sent } = contextWith([]);
+    for (const named of ['3f2a9c', '3F2A9C1', '../evil'])
+      expect(await hasCommit(context, 'octo/example', named, signal)).toMatchObject({
+        ok: false,
+        error: { code: 'error_github_name_invalid' },
+      });
     expect(sent).toHaveLength(0);
   });
 });

@@ -4,6 +4,7 @@ import type { AccessSection } from '@edgar/configuration';
 import { read, type Database, type DatabaseFailure } from '@edgar/database';
 import type { Check } from '@edgar/doctor';
 import {
+  commitChecksOf,
   pollFeed,
   runSchedules,
   serveCards,
@@ -303,12 +304,8 @@ export async function run(
   const feeds = { ...pollBounds, budget, feeders, kinds, workflows, release, signal };
   const held = new Map<string, boolean>();
   const fixes = { releases: sources.releases, forges: sources.forges, held };
-  const polled = {
-    ...feeds,
-    access: { grants: access.grants, bots: [] },
-    routes,
-    fixes,
-  };
+  const commits = commitChecksOf(sources.forges);
+  const polled = { ...feeds, access: { grants: access.grants, bots: [] }, routes, fixes, commits };
   const feeding = feedLoops(database, polled, access, logger);
   const watch = {
     ...watchOf(sources, polled, release, signal),

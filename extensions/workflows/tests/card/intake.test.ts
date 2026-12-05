@@ -463,6 +463,16 @@ describe('work that belongs to another project of the workspace is moved there, 
     expect(state.moves).toEqual([]);
   });
 
+  test('a planner of a moved card moves it again only with a proof that holds: a move without one goes back once, then the run is declined, never moved', async () => {
+    const from = { of: run, repository: 'octo/web', reason: elsewhere, hops: 1 };
+    const move = JSON.stringify({ move: { project: 'acme-cli', reason: 'It is in acme-cli.' } });
+    const state = movableWorld(move, move);
+    const driven = await drive(flow(state), state, { ...team, moved: from });
+    expect(driven.reached.filter((step) => step === 'plan-confirmed')).toHaveLength(2);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.moves).toEqual([]);
+  });
+
   test('a decline that names several projects the card can go to, or a longer name that only starts with one, is declined as it stands', async () => {
     const state = movableWorld(
       JSON.stringify({ decline: 'It belongs in acme-cli or in api, not here.' }),
@@ -511,19 +521,31 @@ describe('work that belongs to another project of the workspace is moved there, 
     expect(driven.reached.slice(-2)).toEqual(['plan-answered', 'ended']);
   });
 
-  test('a run of a card Edgar moved here never moves it back or on: its planner is told to plan here, and a move or a decline naming the other project does not move it', async () => {
-    const from = { of: run, repository: 'octo/acme-api', reason: elsewhere };
-    const move = JSON.stringify({ move: { project: 'acme-api', reason: 'It is in acme-api.' } });
+  test('a run of a card Edgar moved here may move it on: its planner is told to move only with proof, and its move counts one more', async () => {
+    const from = { of: run, repository: 'octo/web', reason: elsewhere };
+    const reason = 'The container is stopped in cmd/delete.go of the other project.';
+    const state = movableWorld(JSON.stringify({ move: { project: 'acme-cli', reason, proof } }));
+    const driven = await drive(flow(state), state, { ...team, moved: from });
+    expect(driven.reached.slice(-2)).toEqual(['planned', 'ended']);
+    expect(state.moves).toMatchObject([{ project: 'acme-cli', input: { moved: { hops: 2 } } }]);
+    const plan = state.prompts.find((prompt) => prompt.includes('Plan the change.')) ?? '';
+    expect(plan).toContain(
+      'A card moves at most 3 times and never back to a project that already ran it.',
+    );
+    expect(plan).toContain('{"move"');
+  });
+
+  test('a run of a card that made every move it may make never moves it: its planner is told to plan here, and a move or a decline naming another project does not move it', async () => {
+    const from = { of: run, repository: 'octo/web', reason: elsewhere, hops: 3 };
+    const move = JSON.stringify({ move: { project: 'acme-cli', reason: 'It is in acme-cli.' } });
     const state = movableWorld(move, world().replies.plan ?? '');
-    state.movable = ['acme-api'];
     const driven = await drive(flow(state), state, { ...team, moved: from });
     expect(driven.reached).toContain('verify');
     expect(state.moves).toEqual([]);
     const prompts = state.prompts.filter((prompt) => prompt.includes('Plan the change.'));
     expect(prompts[0]).toContain('It cannot be moved again');
     expect(prompts[0]).not.toContain('{"move"');
-    const declining = movableWorld(JSON.stringify({ decline: 'The fix belongs in acme-api.' }));
-    declining.movable = ['acme-api'];
+    const declining = movableWorld(JSON.stringify({ decline: 'The fix belongs in acme-cli.' }));
     const declined = await drive(flow(declining), declining, { ...team, moved: from });
     expect(declined.cancelled?.code).toBe('error_flow_declined');
     expect(declining.moves).toEqual([]);

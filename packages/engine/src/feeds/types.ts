@@ -10,6 +10,7 @@ import { z } from 'zod';
 import type { Workflow } from '../steps/define';
 import type { ProjectFeed, RouteNote, Routing } from './routes';
 import { feedSettings } from './sync';
+import type { CommitChecks, CommitVerdict } from './commits';
 import type { FixChecks, Sighting } from './recurrence';
 import type { TrustRules } from './trust';
 
@@ -19,7 +20,7 @@ interface MountedFeeder {
   readonly kind: string;
 }
 
-/** What one poll tick needs: the feeders by mount, the workflows this release runs, who is on the team, what each run gets, the bounds of the tick, the routing of each mount several projects share, and what a sighting of a fixed card is checked against, with no checks a sighting linking to its card's run as any new version does; and the extension kind of every mount, so a run files a card only for an item that is no card on its tracker. */
+/** What one poll tick needs: the feeders by mount, the workflows this release runs, who is on the team, what each run gets, the bounds of the tick, the routing of each mount several projects share, and what a sighting of a fixed card is checked against, with no checks a sighting linking to its card's run as any new version does; the forges a shared mount's routing asks which project's repository holds an item's commit, none asking nothing; and the extension kind of every mount, so a run files a card only for an item that is no card on its tracker. */
 export interface PollOptions {
   readonly feeders: ReadonlyMap<string, MountedFeeder>;
   readonly workflows: readonly Workflow[];
@@ -32,6 +33,7 @@ export interface PollOptions {
   readonly signal: AbortSignal;
   readonly routes?: ReadonlyMap<string, Routing> | undefined;
   readonly fixes?: FixChecks | undefined;
+  readonly commits?: CommitChecks | undefined;
   readonly kinds: ReadonlyMap<string, string>;
 }
 
@@ -42,7 +44,7 @@ export interface UntoldNote {
   readonly reason: string;
 }
 
-/** What one tick did to one feed: pages committed, items stored, runs started, how it ended, the items of a shared mount that routed nowhere or whose labels named two projects, the sightings told to no card, and the items closed upstream again on a person's earlier word, when there were any; `takenCheck` is the code of the failure that kept the tick from learning which waiting cards a person took. */
+/** What one tick did to one feed: pages committed, items stored, runs started, how it ended, the items of a shared mount that routed nowhere or whose labels named two projects, the sightings told to no card, the items closed upstream again on a person's earlier word, and the mount held back for a forge's answer, when there were any; `takenCheck` is the code of the failure that kept the tick from learning which waiting cards a person took. */
 export interface PollTally {
   readonly feed: string;
   readonly pages: number;
@@ -53,11 +55,13 @@ export interface PollTally {
   readonly untold?: readonly UntoldNote[];
   readonly renewed?: readonly string[];
   readonly takenCheck?: string;
+  readonly held?: { readonly mount: string; readonly since: string; readonly reason: string };
 }
 
-/** What the items of one page are routed with: each project's feed on the polled mount, by slug, the routes worth logging, the sightings of fixed cards decided before the page's transaction, those told to no card, and the items closed upstream again. */
+/** What the items of one page are routed with: each project's feed on the polled mount, by slug, what the forges said about each item's commit, found before the page's transaction, the routes worth logging, the sightings of fixed cards decided before the page's transaction, those told to no card, and the items closed upstream again. */
 export interface PageRoutes {
   readonly feeds: ReadonlyMap<string, ProjectFeed>;
+  readonly holders: ReadonlyMap<string, CommitVerdict>;
   readonly notes: RouteNote[];
   readonly sightings: ReadonlyMap<string, Sighting>;
   readonly untold: UntoldNote[];

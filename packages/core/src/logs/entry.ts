@@ -35,7 +35,7 @@ export type LogCursor = Brand<string, 'LogCursor'>;
 /** Parses a log cursor. */
 export const logCursor = branded(z.string().min(1).max(1024), 'LogCursor');
 
-/** One log line: where it came from, when, how serious, and its text, which is always untrusted; `environment` names where it ran and `commit` the full commit id of the build that wrote it, each only when the source's entry says so. */
+/** One log line: where it came from, when, how serious, and its text, which is always untrusted; `environment` names where it ran and `commit` the commit id of the build that wrote it, full or at least 7 hex digits, each only when the source's entry says so. */
 export interface LogEntry {
   readonly source: string;
   readonly service: string;

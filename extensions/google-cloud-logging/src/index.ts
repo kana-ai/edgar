@@ -1,6 +1,7 @@
 import { defineExtension, incidentFeeder, projectName, secret, severity } from '@edgar/core';
 import { z } from 'zod';
 import { tokenSource } from './auth/token';
+import { commitPattern } from './logs/entry';
 import { cloudSource } from './logs/source';
 
 export { loggingScope, signAssertion, tokenSource, type TokenSource } from './auth/token';
@@ -24,6 +25,7 @@ export const googleCloudLogging = defineExtension({
       .refine((map) => Object.keys(map).length <= 200, 'map at most 200 services')
       .default({}),
     defaultProject: projectName.optional(),
+    commitPattern: commitPattern.optional(),
   }),
   environment: z.object({ GOOGLE_APPLICATION_CREDENTIALS_JSON: secret }),
   hosts: ['logging.googleapis.com', 'oauth2.googleapis.com'],

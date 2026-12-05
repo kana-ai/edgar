@@ -3,14 +3,17 @@ import { Jump, type LocalContext } from '@edgar/engine';
 import type { z } from 'zod';
 import { movedText, sentence } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
-import type { Moved, Seen } from '../shared/state';
+import { moveLimit, movesLeft, type Moved, type Seen } from '../shared/state';
 import { comment } from './tracker';
 
 /** What became of a move: the jump that ends the run, or why the card cannot go there. */
 type MoveOutcome = Jump<'ended', z.infer<typeof Moved>> | string;
 
+/** Why a finding that made every move it may make stays where it is. */
+export const movesSpentText = `Edgar already moved it ${moveLimit} times, the most it moves one card.`;
+
 /**
- * Moves a finding to the project named, once: the other project's run starts in this step's own transaction, the card hears where it went, and this run ends done. A project the finding cannot go to, and a finding that was moved before, are not moved, so no finding goes round.
+ * Moves a finding to the project named: the other project's run starts in this step's own transaction, carrying one more move, the card hears where it went, and this run ends done. A project the finding cannot go to, which includes every project that ran it, and a finding that already made `moveLimit` moves, are not moved, so no finding goes round.
  * @param ports The ports.
  * @param context The step's context, whose transaction the run and the comment join.
  * @param seen The seen state, with the projects the finding can go to.
@@ -25,13 +28,13 @@ export async function movedTo(
   reason: string,
   project: string | undefined,
 ): Promise<Result<MoveOutcome, CallFailure>> {
-  const from = seen.input.moved;
-  if (from !== undefined) return ok(`Edgar moved it here from ${from.repository} before.`);
+  if (!movesLeft(seen.input)) return ok(movesSpentText);
   if (project === undefined || !seen.movable.includes(project))
     return ok('It cannot be moved to the project named.');
+  const hops = (seen.input.moved?.hops ?? 0) + 1;
   const input = {
     ...seen.input,
-    moved: { of: context.runId, repository: seen.project.repository, reason },
+    moved: { of: context.runId, repository: seen.project.repository, reason, hops },
   };
   const started = await ports.move(context, { project, input });
   if (!started.ok) return started;

@@ -26,6 +26,9 @@ import {
 } from './entry';
 import { fingerprint, headline } from './fingerprint';
 
+/** A full commit id, the only kind a sighting carries. */
+const fullCommit = /^[0-9a-f]{40}$/;
+
 /** The start of the author id of every item an incident feeder makes; trust reads it to tell an incident from an item a person wrote. */
 export const incidentAuthor = 'logs:';
 
@@ -216,7 +219,7 @@ function serviceLabels(service: string, placement: Placement = { places: {} }): 
 }
 
 /**
- * Builds the feed item of one incident: its kind and opening time as id, its kind as fingerprint, its last sighting as version and as when it was seen, its first sighting and how many lines it holds, the environment and build commit of its newest line when that line names them, the routing labels of the service that wrote it, and every log text untrusted and fenced.
+ * Builds the feed item of one incident: its kind and opening time as id, its kind as fingerprint, its last sighting as version and as when it was seen, its first sighting and how many lines it holds, the environment and build commit of its newest line when that line names them, the commit as a sighting only when it is a full id, the routing labels of the service that wrote it, and every log text untrusted and fenced.
  * @param touched The incident.
  * @param gaps What the sweep skipped, named in the body.
  * @param options The feeder options.
@@ -252,7 +255,8 @@ function itemOf(touched: Touched, gaps: readonly Gap[], options: IncidentOptions
     firstSeenAt: iso(opened),
     seenCount: count,
     ...(environment === undefined ? {} : { environment }),
-    ...(commit === undefined ? {} : { seenCommit: commit }),
+    ...(commit === undefined ? {} : { commit }),
+    ...(commit !== undefined && fullCommit.test(commit) ? { seenCommit: commit } : {}),
   };
 }
 

@@ -59,11 +59,15 @@ const PartOf = z.strictObject({
   siblings: z.array(PullWatch.shape.repository).min(1).max(3),
 });
 
-/** Where a moved finding came from: the run that moved it, its project's repository, and triage's reason there. */
+/** The most moves one finding makes in all, each to a project that never ran it. */
+export const moveLimit = 3;
+
+/** Where a moved finding came from: the run that moved it, its project's repository, triage's reason there, and how many moves the finding made so far, one for a run stored before moves were counted. */
 const MovedFrom = z.strictObject({
   of: runId,
   repository: PullWatch.shape.repository,
   reason: z.string().max(1000),
+  hops: z.int().min(1).default(1),
 });
 
 /** The input a card.to-pr run starts with; `base` replays the run from an older commit when given, and `riders` are the other findings of a batch the same change fixes, none for a run stored before batches; `recurrenceOf` names the run whose fix did not hold, when the card was seen again on a build that holds it; `part` is set on a run that is one part of a change another run planned, and `moved` on a run of a finding another project's run moved here; `instruction` is what a team member wrote on the card when they asked Edgar to work on it again after a run ended without a merged change. */
@@ -79,6 +83,15 @@ export const RunInput = z.strictObject({
 });
 /** The input a card.to-pr run starts with. */
 export type RunInput = z.infer<typeof RunInput>;
+
+/**
+ * Tells whether a run's finding may still move: it was never moved, or moved fewer than `moveLimit` times.
+ * @param input The run input.
+ * @returns True when it may.
+ */
+export function movesLeft(input: Pick<RunInput, 'moved'>): boolean {
+  return (input.moved?.hops ?? 0) < moveLimit;
+}
 
 /** One stage's settings as a run keeps them from the project's `[stages]`: the agent that runs it in place of the workflow's own, the minutes one turn may run, absent on a run kept before timeouts were, whose sessions read the project file, whether a person approves before it starts, and whether it runs at all. */
 export const StageSettings = z.strictObject({

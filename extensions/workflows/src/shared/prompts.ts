@@ -8,6 +8,7 @@ import { advisoryText, failsOnBaseDifferentlyText, failsOnBaseText } from '../ve
 import type { Posted } from '../pull/state';
 import {
   diffLimit,
+  moveLimit,
   reaskReplyLimit,
   type Drafted,
   type Findings,
@@ -424,21 +425,39 @@ function closeNote(input: RunInput): string[] {
   ];
 }
 
+/** What triage and the planner of a moved card are told about moving it again. */
+const moveAgainText = `A card moves at most ${moveLimit} times and never back to a project that already ran it.`;
+
 /**
- * Tells triage how to move a card that belongs to another project, and, once it was moved, where it came from.
+ * Lists the projects a card can go to, each with its repository.
+ * @param state The seen state.
+ * @returns One line per project.
+ */
+function placesOf({ movable, project }: z.infer<typeof Seen>): string {
+  const at = new Map(project.neighbours.map((entry) => [entry.project, entry.repository]));
+  return movable.map((name) => `- ${name}: ${at.get(name) ?? 'repository not listed'}`).join('\n');
+}
+
+/**
+ * Tells triage how to move a card that belongs to another project, and, once it was moved, where it came from, and that it moves again only with proof, or stays once it made every move it may make.
  * @param state The seen state.
  * @returns The note, or nothing for a card that cannot be moved and was not.
  */
-function moveNote({ input, movable, project }: z.infer<typeof Seen>): string[] {
-  if (input.moved !== undefined)
-    return [
-      `Edgar moved this finding here from ${input.moved.repository}, for the reason below. It cannot be moved again, so decide it here.`,
-      fence(untrusted(input.moved.reason), 'the earlier triage'),
-    ];
-  if (movable.length === 0) return [];
-  const at = new Map(project.neighbours.map((entry) => [entry.project, entry.repository]));
+function moveNote(state: z.infer<typeof Seen>): string[] {
+  const { input, movable } = state;
+  if (input.moved === undefined)
+    return movable.length === 0
+      ? []
+      : [
+          `This card may belong to another project of this workspace. When you checked that the code, command or image it names is not in this repository and belongs to one of these, decide "move" and add "project": its name; Edgar moves it there and works it, and nobody is asked. Never decide "nothing" or "person" only because it belongs to one of these:\n${placesOf(state)}`,
+        ];
+  const rule =
+    movable.length === 0
+      ? 'It cannot be moved again, so decide it here.'
+      : `${moveAgainText} When you checked that the code, command or image it names is not in this repository and found it in one of these, decide "move" and add "project": its name, with a proof as below; otherwise decide it here. It can go to:\n${placesOf(state)}`;
   return [
-    `This card may belong to another project of this workspace. When you checked that the code, command or image it names is not in this repository and belongs to one of these, decide "move" and add "project": its name; Edgar moves it there and works it, and nobody is asked. Never decide "nothing" or "person" only because it belongs to one of these:\n${movable.map((name) => `- ${name}: ${at.get(name) ?? 'repository not listed'}`).join('\n')}`,
+    `Edgar moved this finding here from ${input.moved.repository}, for the reason below. ${rule}`,
+    fence(untrusted(input.moved.reason), 'the earlier triage'),
   ];
 }
 
@@ -447,8 +466,8 @@ function moveNote({ input, movable, project }: z.infer<typeof Seen>): string[] {
  * @param state The seen state.
  * @returns The note, or nothing for a card that cannot be moved.
  */
-function proofNote({ input, movable }: z.infer<typeof Seen>): string[] {
-  if (input.moved !== undefined || movable.length === 0) return [];
+function proofNote({ movable }: z.infer<typeof Seen>): string[] {
+  if (movable.length === 0) return [];
   return [
     'With "move", also add "proof": {"repository": "owner/name", "path": a file path, "quote": one line of that file, copied exactly, at least 12 characters besides spaces, that shows the code, command or image the card names}, from a repository of the project you move the card to, as you found it, such as with a code search tool. Edgar reads that file on the repository\'s default branch before it moves the card. A move without a proof, or with a file or line Edgar does not find there, goes back to you once, and is worked here when its proof still does not hold. When you would decline because the code is in another project, decide "move" with a proof, or "work". A "nothing" or "person" that sets "elsewhere": true goes back to you once, and is worked when you give it again.',
   ];
@@ -511,15 +530,15 @@ function decided(state: z.infer<typeof Triaged>): string[] {
 }
 
 /**
- * Tells the planner to move a card whose work belongs to another project of the workspace, never to decline it, why Edgar could not move it where the planner said, and, once Edgar moved it here, that it stays.
+ * Tells the planner to move a card whose work belongs to another project of the workspace, never to decline it, why Edgar could not move it where the planner said, and, once Edgar moved it here, that it moves again only with proof, or stays once it made every move it may make.
  * @param state The triaged state.
  * @returns The note, or nothing for a card that cannot be moved and was not.
  */
-function planMoveNote({ input, movable, moveRefused, project }: z.infer<typeof Triaged>): string[] {
-  if (input.moved !== undefined)
-    return [
-      `Edgar moved this card here from ${input.moved.repository}. It cannot be moved again, so plan the change in this repository.`,
-    ];
+function planMoveNote(state: z.infer<typeof Triaged>): string[] {
+  const { input, movable, moveRefused } = state;
+  const from = `Edgar moved this card here from ${input.moved?.repository ?? ''}.`;
+  if (input.moved !== undefined && movable.length === 0)
+    return [`${from} It cannot be moved again, so plan the change in this repository.`];
   const refused =
     moveRefused === undefined
       ? []
@@ -527,10 +546,16 @@ function planMoveNote({ input, movable, moveRefused, project }: z.infer<typeof T
           `Edgar could not move this card where you said: ${moveRefused} Plan the change here, or move it only to a project listed below. Another move Edgar cannot carry out ends the run without a change.`,
         ];
   if (movable.length === 0) return refused;
-  const at = new Map(project.neighbours.map((entry) => [entry.project, entry.repository]));
+  const again =
+    input.moved === undefined
+      ? []
+      : [
+          `${from} ${moveAgainText} Move it again only when the work is not in this repository, with a proof as below.`,
+        ];
   return [
     ...refused,
-    `When the work this card needs belongs in one of these projects of this workspace and not in this repository, reply {"move": {"project": its name, "reason": string}} instead of a plan, the reason in one or two sentences the card is told. Edgar moves the card there, where a new run does the work, and nobody is asked. Never decline or ask because the work belongs in one of these:\n${movable.map((name) => `- ${name}: ${at.get(name) ?? 'repository not listed'}`).join('\n')}`,
+    ...again,
+    `When the work this card needs belongs in one of these projects of this workspace and not in this repository, reply {"move": {"project": its name, "reason": string}} instead of a plan, the reason in one or two sentences the card is told. Edgar moves the card there, where a new run does the work, and nobody is asked. Never decline or ask because the work belongs in one of these:\n${placesOf(state)}`,
   ];
 }
 

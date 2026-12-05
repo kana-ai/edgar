@@ -3,7 +3,7 @@ import { credentialOf } from '../client/token';
 import { checks, log, rerun } from './checks';
 import { comments, requestReview } from './comments';
 import { commit } from './commit';
-import { contains } from './compare';
+import { contains, hasCommit } from './compare';
 import { fileText } from './contents';
 import { close, editBody, findPull, label, openDraft, pull, ready } from './pulls';
 import { branch, branchProtected, head } from './refs';
@@ -41,6 +41,7 @@ export function githubForge(context: GithubForgeContext): Forge {
       branchProtected(context, repository, name, signal),
     contains: (repository, ancestor, sha, signal) =>
       contains(context, repository, ancestor, sha, signal),
+    hasCommit: (repository, sha, signal) => hasCommit(context, repository, sha, signal),
     ready: (repository, number, signal) => ready(context, repository, number, signal),
     close: (repository, number, signal) => close(context, repository, number, signal),
     fileText: (repository, path, signal) => fileText(context, repository, path, signal),

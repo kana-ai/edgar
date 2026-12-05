@@ -1,5 +1,5 @@
 import { cardWorkflow, triageCap, windowFile, windowInvestigate } from '@edgar/extension-workflows';
-import { routesOf, type Workspace } from '@edgar/configuration';
+import { routesOf, type MountRouting, type Workspace } from '@edgar/configuration';
 import {
   err,
   ok,
@@ -7,12 +7,14 @@ import {
   type Problem,
   type Problems,
   type Result,
+  type Forge,
   type Tracker,
 } from '@edgar/core';
 import type { Database, DatabaseURL } from '@edgar/database';
 import {
   checkTriggers,
   builtInWorkflows,
+  commitGaps,
   runBudgetOf,
   spendCapsOf,
   unknownWorkflowRuns,
@@ -147,12 +149,47 @@ export async function warnStranded(
 }
 
 /**
+ * Builds the routing of each shared mount, naming each project's repositories with the forge mount they are pushed through.
+ * @param workspace The workspace.
+ * @param prepared The mounts built.
+ * @returns The routing by mount.
+ */
+function routesFor(workspace: Workspace, prepared: Prepared): ReadonlyMap<string, MountRouting> {
+  return routesOf(workspace.file, workspace.projects, [...prepared.sources.forges.keys()]);
+}
+
+/**
+ * Warns once at start about each shared mount where routing by commit is off because a project's commits cannot be asked about, when another project's could, so the gap is not silent; a mount where no project's can is logged as information.
+ * @param routes The routing of each shared mount.
+ * @param forges The forges by mount.
+ * @param logger The logger.
+ */
+function warnCommitRouting(
+  routes: ReadonlyMap<string, MountRouting>,
+  forges: ReadonlyMap<string, Forge>,
+  logger: Logger,
+): void {
+  for (const [mount, routing] of routes) {
+    const { gaps, askable } = commitGaps(routing, forges);
+    if (gaps.length === 0) continue;
+    logger.log(askable ? 'warn' : 'info', 'commit routing off', {
+      mount,
+      projects: gaps,
+      fix: 'Give each project that reads the mount only owner/name repositories pushed through a forge mount that can look up commits, such as github, or route its items by label.',
+    });
+  }
+}
+
+/**
  * Warns once at start about the runs no worker of this release can carry, on a worker that runs the card workflows and so knows them all, and about the feeders this worker leaves unpolled and the `[[investigate]]` entries it leaves unrun, as a worker without agent sessions does, since their items and windows would otherwise wait for a worker that never comes, with no word; and on a worker that runs them, about the entries whose tracker cannot file findings, whose windows never start a run.
  * @param database The typed database.
  * @param projects The workspace's projects.
  * @param workflows The workflows this worker runs.
  * @param logger The logger.
- * @param trackers Every tracker built, by mount id.
+ * @param sources Every tracker and forge built, by mount id, and the routing of each shared mount, whose commit routing is warned about too.
+ * @param sources.trackers Every tracker built.
+ * @param sources.forges Every forge built.
+ * @param sources.routes The routing of each shared mount.
  * @returns Nothing, once every warning is logged.
  */
 async function warnUnserved(
@@ -160,8 +197,13 @@ async function warnUnserved(
   projects: Workspace['projects'],
   workflows: readonly Workflow[],
   logger: Logger,
-  trackers: ReadonlyMap<string, Tracker>,
+  sources: {
+    readonly trackers: ReadonlyMap<string, Tracker>;
+    readonly forges: ReadonlyMap<string, Forge>;
+    readonly routes: ReadonlyMap<string, MountRouting>;
+  },
 ): Promise<void> {
+  warnCommitRouting(sources.routes, sources.forges, logger);
   const names = workflows.map((workflow) => workflow.name);
   if (names.includes(cardWorkflow)) await warnStranded(database, names, logger);
   const unserved = unservedFeeders(projects, names);
@@ -176,7 +218,8 @@ async function warnUnserved(
       entries: unrun,
       fix: 'Give this worker the session variables, so it runs window.investigate, or start a worker that has them.',
     });
-  const unfiled = unrun.length > 0 ? [] : unfiledWindows(projects, filingTrackers(trackers));
+  const unfiled =
+    unrun.length > 0 ? [] : unfiledWindows(projects, filingTrackers(sources.trackers));
   if (unfiled.length > 0)
     logger.log('warn', 'investigate entries not filed', {
       entries: unfiled,
@@ -244,8 +287,8 @@ export async function launch(
     await sessions.value?.stop();
     return err([workflows.error]);
   }
-  const { trackers } = prepared.value.sources;
-  await warnUnserved(database, workspace.projects, workflows.value, context.logger, trackers);
+  const sources = { ...prepared.value.sources, routes: routesFor(workspace, prepared.value) };
+  await warnUnserved(database, workspace.projects, workflows.value, context.logger, sources);
   const started = await run(
     {
       database,
@@ -258,7 +301,7 @@ export async function launch(
       agents: sessions.value?.agents,
       workflows: workflows.value,
       cap: triageCap(workspace.file.limits.triage_concurrency),
-      routes: routesOf(workspace.file, workspace.projects),
+      routes: sources.routes,
       chatAnswerUsd: workspace.file.limits.chat_answer_usd,
       environments: prepared.value.environments,
       stacks: prepared.value.stacks,

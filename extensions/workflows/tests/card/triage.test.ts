@@ -1,6 +1,7 @@
 import { err, ok, operationId, type Forge, type PullRequest } from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
+import { movesSpentText } from '../../src/card/move';
 import { cardToPr } from '../../src/card/workflow';
 import type { CardPorts } from '../../src/shared/ports';
 import { drive, ports, run, unexpected, world, type World } from '../shared/world';
@@ -242,16 +243,42 @@ describe('triaged with a move', () => {
     expect(state.notified.map((entry) => entry.key)).not.toContain('declined');
   });
 
-  test('never moves a finding twice', async () => {
+  test('moves a finding moved once again, counting a run stored before moves were counted as one move', async () => {
     const state = world();
     state.movable = ['api'];
     state.replies.triage = moving('api');
     const before = { of: run, repository: 'octo/web', reason: 'It is not here.' };
     const driven = await drive(flow(state), state, { ...team, moved: before });
+    expect(driven.reached.slice(-2)).toEqual(['triaged', 'ended']);
+    expect(state.stored.get('ended')).toEqual({ moved: { project: 'api' } });
+    expect(state.moves).toMatchObject([
+      {
+        project: 'api',
+        input: { moved: { of: run, repository: 'octo/example', hops: 2 } },
+      },
+    ]);
+  });
+
+  test('keeps the projects a finding can go to until its third move, and moves it the third time', async () => {
+    const state = world();
+    state.movable = ['api'];
+    state.replies.triage = moving('api');
+    const before = { of: run, repository: 'octo/web', reason: 'It is not here.', hops: 2 };
+    await drive(flow(state), state, { ...team, moved: before });
+    expect(JSON.stringify(state.stored.get('triage'))).toContain('"movable":["api"]');
+    expect(state.moves).toMatchObject([{ project: 'api', input: { moved: { hops: 3 } } }]);
+  });
+
+  test('never moves a finding that made every move it may make: no projects are offered, and a move is worked here with why', async () => {
+    const state = world();
+    state.movable = ['api'];
+    state.replies.triage = moving('api');
+    const before = { of: run, repository: 'octo/web', reason: 'It is not here.', hops: 3 };
+    const driven = await drive(flow(state), state, { ...team, moved: before });
     expect(driven.reached).toContain('plan');
     expect(state.moves).toEqual([]);
     expect(JSON.stringify(state.stored.get('triage'))).toContain('"movable":[]');
-    expect(JSON.stringify(state.stored.get('plan'))).toContain('from octo/web before');
+    expect(JSON.stringify(state.stored.get('plan'))).toContain(movesSpentText);
   });
 });
 
@@ -361,6 +388,20 @@ describe('a move carries a proof Edgar checks', () => {
       );
     },
   );
+
+  test('a moved finding moves again only with a proof that holds: a file without the quote goes back once, and is worked here when it fails again', async () => {
+    const before = { of: run, repository: 'octo/web', reason: 'It is not here.', hops: 2 };
+    const failing = movable(proven('README.md'));
+    failing.fileRead = ok('# api\n');
+    const driven = await drive(flow(failing), failing, { ...team, moved: before });
+    expect(triages(failing)).toBe(2);
+    expect(failing.prompts[0]).toContain('With "move", also add "proof"');
+    expect(failing.moves).toEqual([]);
+    expect(driven.reached).toContain('plan');
+    const holding = movable(proven('src/build/image.go'));
+    await drive(flow(holding), holding, { ...team, moved: before });
+    expect(holding.moves).toMatchObject([{ project: 'api', input: { moved: { hops: 3 } } }]);
+  });
 
   test('a move after a reply that was sent back for its format is checked too, and worked here when its proof fails', async () => {
     const state = movable('not json', proven('README.md'));

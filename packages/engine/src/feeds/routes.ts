@@ -1,24 +1,44 @@
-import { defaultLabel, projectId, projectLabel, type ProjectId } from '@edgar/core';
+import {
+  defaultLabel,
+  projectId,
+  projectLabel,
+  type ProjectId,
+  type RepositoryName,
+} from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { feedSettings, type FeedSettings } from './sync';
 
-/** How a feeder mount that several projects share hands each item to one project: the projects that feed from it, in workspace order, each with the names it answers to, and the default project. */
+/** A repository a forge mount can be asked about: the mount, its owner/name, and the branch EDGAR works on there. */
+export interface RoutedRepository {
+  readonly forge: string;
+  readonly name: RepositoryName;
+  readonly branch: string;
+}
+
+/** How a feeder mount that several projects share hands each item to one project: the projects that feed from it, in workspace order, each with the names it answers to and, when every one can be asked about, its repositories, and the default project. */
 export interface Routing {
-  readonly projects: readonly { readonly name: string; readonly names: readonly string[] }[];
+  readonly projects: readonly {
+    readonly name: string;
+    readonly names: readonly string[];
+    readonly repositories?: readonly RoutedRepository[] | undefined;
+  }[];
   readonly defaultProject?: string | undefined;
 }
 
 /** Where an item goes and by which rule; `conflict` is set when its labels named more than one project, so no label decided. */
 export interface Route {
   readonly project: string | undefined;
-  readonly rule: 'label' | 'text' | 'item-default' | 'default' | 'only' | 'nowhere';
+  readonly rule: 'label' | 'text' | 'commit' | 'item-default' | 'default' | 'only' | 'nowhere';
   readonly conflict?: true;
 }
 
-/** An item of a shared mount the log should name: one that routed nowhere, or whose labels named two projects. */
-export type RouteNote = Route & { readonly item: string };
+/** An item of a shared mount the log should name: one that routed nowhere, whose labels named two projects, or that named a commit no forge tied to one project, with what the forges said: `none`, `several`, `unknown`, or `unasked` when no forge was asked. */
+export type RouteNote = Route & {
+  readonly item: string;
+  readonly commit?: 'none' | 'several' | 'unknown' | 'unasked';
+};
 
 /** What a project runs an item of its mount with: its project, its feed's name and settings, and when that feed was made. */
 export interface ProjectFeed {
@@ -88,7 +108,7 @@ function itemDefaultOf(labels: ReadonlySet<string>, routing: Routing): string | 
 }
 
 /**
- * The route when neither labels nor text decide: the project the item's default label names, else the default project when it feeds from the mount, else the only project, else nowhere.
+ * The route when neither labels, the commit nor text decide: the project the item's default label names, else the default project when it feeds from the mount, else the only project, else nowhere.
  * @param routing The mount's routing.
  * @param labels The item's folded labels.
  * @param conflict Whether the labels named more than one project.
@@ -110,12 +130,13 @@ function fallback(routing: Routing, labels: ReadonlySet<string>, conflict: boole
 }
 
 /**
- * Routes an item to one project the way a single queue does: a label equal to a project's name or alias, with or without svc:, wins; else exactly one name in the title and body; else the project a default:<name> label names; else the default project; else the only project. Labels that name two projects refuse to guess and fall back the same way, flagged as a conflict.
+ * Routes an item to one project the way a single queue does: a label equal to a project's name or alias, with or without svc:, wins; else the one project whose repository holds the item's commit, since a forge's answer is proof and the text is not; else exactly one name in the title and body; else the project a default:<name> label names; else the default project; else the only project. Labels that name two projects refuse to guess: the commit still decides, else they fall back the same way, flagged as a conflict.
  * @param item The item's labels, title and body.
  * @param routing The mount's routing.
+ * @param holder The one project whose repository holds the item's commit, as a forge answered before the page's transaction, if any.
  * @returns The route.
  */
-export function routeOf(item: Routable, routing: Routing): Route {
+export function routeOf(item: Routable, routing: Routing, holder?: string): Route {
   const labels = new Set(item.labels.map(foldLabel));
   const byLabel = routing.projects.filter((project) =>
     project.names.some((name) => labels.has(name.toLowerCase())),
@@ -123,7 +144,13 @@ export function routeOf(item: Routable, routing: Routing): Route {
   const [labelled, ...moreLabelled] = byLabel;
   if (labelled !== undefined && moreLabelled.length === 0)
     return { project: labelled.name, rule: 'label' };
-  if (moreLabelled.length > 0) return fallback(routing, labels, true);
+  const byCommit: Route | undefined =
+    holder === undefined ? undefined : { project: holder, rule: 'commit' };
+  if (moreLabelled.length > 0)
+    return byCommit === undefined
+      ? fallback(routing, labels, true)
+      : { ...byCommit, conflict: true };
+  if (byCommit !== undefined) return byCommit;
   const text = `${item.title}\n${item.body}`.toLowerCase();
   const byText = routing.projects.filter((project) =>
     project.names.some((name) => named(text, name)),

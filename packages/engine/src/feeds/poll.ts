@@ -15,6 +15,7 @@ import { fileOpenRuns } from './start';
 import { sightingsOf, type Sighting } from './recurrence';
 import { claimFeed, failed, leaseSeconds } from './claim';
 import { misfitOf, wakes } from './items';
+import { heldBack, holdersOf, ownedOf, type CommitVerdict } from './commits';
 import { commitPage } from './store';
 import {
   type ClaimedFeed,
@@ -77,6 +78,43 @@ async function sightingsFor(
 }
 
 /**
+ * Asks which project holds the commit of each item of a shared mount that no project ran yet and no label routes, under the tick's timeout.
+ * @param database The typed database.
+ * @param feed The polled feed.
+ * @param page The page.
+ * @param options The routing, the forges, the timeout and the stop signal.
+ * @returns The verdict by item upstream id, or the database failure.
+ */
+async function holdersFor(
+  database: Database,
+  feed: PolledFeed,
+  page: PollPage,
+  options: PollOptions,
+): Promise<Result<ReadonlyMap<string, CommitVerdict>, DatabaseFailure>> {
+  const routing = options.routes?.get(feed.extension);
+  if (routing === undefined || options.commits === undefined) return ok(new Map());
+  const owned = await ownedOf(database, feed.extension, page, routing);
+  if (!owned.ok) return owned;
+  const signal = AbortSignal.any([
+    options.signal,
+    AbortSignal.timeout(options.timeoutSeconds * 1000),
+  ]);
+  return ok(await holdersOf(feed, page, routing, options.commits, { owned: owned.value, signal }));
+}
+
+/**
+ * Describes a mount held back for a forge's answer, for the log.
+ * @param extension The held mount.
+ * @param options The tick's options, whose commit checks know when the mount was first held.
+ * @returns The mount, when it was first held, and why.
+ */
+function heldOf(extension: string, options: PollOptions): NonNullable<PollTally['held']> {
+  const since = options.commits?.held.get(extension) ?? Date.now();
+  const reason = 'a forge mount is paused, so the commits of its items cannot be looked up';
+  return { mount: extension, since: new Date(since).toISOString(), reason };
+}
+
+/**
  * Reads pages from the claimed feed and commits each, until it is caught up, its cursor repeats, another poller wins, a call fails, or the page bound is reached.
  * @param database The typed database.
  * @param feed The claimed feed.
@@ -107,8 +145,12 @@ async function pages(
     if (!page.ok) return failed(database, current, page.error, summary());
     const sightings = await sightingsFor(database, current, page.value, options);
     if (!sightings.ok) return failed(database, current, sightings.error, summary());
-    const decided = sightings.value;
-    if (decided === undefined) return ok({ ...summary(), outcome: 'more' });
+    if (sightings.value === undefined) return ok({ ...summary(), outcome: 'more' });
+    const holders = await holdersFor(database, current, page.value, options);
+    if (!holders.ok) return failed(database, current, holders.error, summary());
+    if (heldBack(current.extension, page.value, holders.value, options.commits))
+      return ok({ ...summary(), outcome: 'more', held: heldOf(current.extension, options) });
+    const decided = { sightings: sightings.value, holders: holders.value };
     const more = !page.value.complete && page.value.next !== current.position;
     const last = tally.pages + 1 >= options.maxPages;
     const due = !more ? current.poll_seconds : last ? 0 : leaseSeconds(options);

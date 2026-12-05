@@ -11,7 +11,8 @@ import type { DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { enqueueSilence } from '../delivery/silence';
 import { storeComments } from './comments';
-import { feedsOf, ownerOf, routeOf, type RouteNote } from './routes';
+import type { CommitVerdict } from './commits';
+import { feedsOf, ownerOf, routeOf, type Route, type RouteNote } from './routes';
 import { sightingKey, tell, type Sighting } from './recurrence';
 import { intake, rulesOf, trustOf } from './trust';
 import { cancelClosed } from './cancel';
@@ -28,6 +29,33 @@ import type {
   Target,
   UntoldNote,
 } from './types';
+
+/** What a page's items are decided with before its transaction: the sightings of fixed cards, and what the forges said about each item's commit. */
+export interface Decided {
+  readonly sightings: ReadonlyMap<string, Sighting>;
+  readonly holders: ReadonlyMap<string, CommitVerdict>;
+}
+
+/**
+ * The note an item's route is worth: one that routed nowhere or by a label conflict, and one that named a commit yet routed by a rule after the commit, with what the forges said.
+ * @param route The route, undefined when the project that ran the card keeps it.
+ * @param item The item.
+ * @param verdict What the forges said about its commit, if they were asked.
+ * @returns The note, or undefined.
+ */
+function noteOf(
+  route: Route | undefined,
+  item: StoredItem,
+  verdict: CommitVerdict | undefined,
+): RouteNote | undefined {
+  if (route === undefined) return undefined;
+  const fellBack = item.commit !== undefined && route.rule !== 'label' && route.rule !== 'commit';
+  const commit = verdict === undefined || verdict.kind === 'one' ? 'unasked' : verdict.kind;
+  if (fellBack) return { ...route, item: item.upstreamId, commit };
+  if (route.project === undefined || route.conflict === true)
+    return { ...route, item: item.upstreamId };
+  return undefined;
+}
 
 /**
  * Owes closing a newer record of findings a person closed upstream again, with the same words, when the polled mount can close findings and a delivered decision covers every finding the item holds; the newest of those decisions gives the words, and the close is decided now, so the scanner takes the newer record.
@@ -74,12 +102,12 @@ async function renewed(
 }
 
 /**
- * Finds the feed that runs an item: the polled feed on a mount no other project feeds from; on a shared mount, the project that already ran the card keeps it, and otherwise its route decides. A route to nowhere or by a label conflict is worth logging.
+ * Finds the feed that runs an item: the polled feed on a mount no other project feeds from; on a shared mount, the project that already ran the card keeps it, and otherwise its route decides, with the project whose repository holds its commit. A route to nowhere, by a label conflict, or past a commit no forge tied to one project is worth logging.
  * @param open The page's transaction.
  * @param feed The polled feed.
  * @param item The item, its text cleaned.
  * @param options The routing of each shared mount.
- * @param page Each project's feed on the mount.
+ * @param page Each project's feed on the mount, and what the forges said about each item's commit.
  * @returns The target, its feed keeping the polled feed's row, cursor and mount.
  */
 async function targetOf(
@@ -92,13 +120,14 @@ async function targetOf(
   const routing = options.routes?.get(feed.extension);
   if (routing === undefined) return { feed, note: undefined };
   const owner = await ownerOf(open, feed.extension, item.upstreamId, routing);
-  const route = owner === undefined ? routeOf(item, routing) : undefined;
+  const verdict = page.holders.get(item.upstreamId);
+  const holder = verdict?.kind === 'one' ? verdict.project : undefined;
+  const route = owner === undefined ? routeOf(item, routing, holder) : undefined;
   const project = owner ?? route?.project;
   const found = project === undefined ? undefined : page.feeds.get(project);
-  const noted = route !== undefined && (route.project === undefined || route.conflict === true);
   return {
     feed: found === undefined ? undefined : { ...feed, ...found },
-    note: noted ? { ...route, item: item.upstreamId } : undefined,
+    note: noteOf(route, item, verdict),
   };
 }
 
@@ -156,7 +185,7 @@ async function storeItem(
  * @param items The items that fit their columns.
  * @param comments The page's comments.
  * @param options The tick's options.
- * @param sightings The page's sightings of fixed cards.
+ * @param decided The page's sightings of fixed cards, and the project whose repository holds each item's commit.
  * @returns How many items and comments were stored and runs started, and the routes worth logging.
  */
 async function storeAll(
@@ -165,7 +194,7 @@ async function storeAll(
   items: readonly FeedItem[],
   comments: readonly FeedComment[],
   options: PollOptions,
-  sightings: ReadonlyMap<string, Sighting>,
+  decided: Decided,
 ): Promise<PageTally> {
   const notes: RouteNote[] = [];
   const untold: UntoldNote[] = [];
@@ -174,7 +203,7 @@ async function storeAll(
   const routing = options.routes?.get(feed.extension);
   const names = options.workflows.map((workflow) => workflow.name);
   const feeds = await feedsOf(open, feed, routing, names);
-  const page = { feeds, notes, sightings, untold, renewed };
+  const page = { feeds, notes, ...decided, untold, renewed };
   const outcomes = [];
   const woken = new Map<string, readonly string[]>();
   for (const item of items) {
@@ -197,7 +226,7 @@ async function storeAll(
  * @param page The page.
  * @param dueSeconds When the feed is due again: the lease while the tick pages on, 0 when it stops with pages left, else its interval.
  * @param options The tick's options.
- * @param sightings The page's sightings of fixed cards, decided before this transaction.
+ * @param decided The page's sightings of fixed cards, and the project whose repository holds each item's commit, decided before this transaction.
  * @returns How many items were stored and runs started with the routes worth logging, or undefined when another poller moved the cursor.
  */
 export async function commitPage(
@@ -206,7 +235,7 @@ export async function commitPage(
   page: PollPage,
   dueSeconds: number,
   options: PollOptions,
-  sightings: ReadonlyMap<string, Sighting>,
+  decided: Decided,
 ): Promise<Result<PageTally | undefined, never>> {
   const checked = page.items.map((item) => ({ item, misfit: misfitOf(item) }));
   const skipped = checked.find((entry) => entry.misfit !== undefined);
@@ -227,5 +256,5 @@ export async function commitPage(
     .executeTakeFirst();
   if (moved.numUpdatedRows !== 1n) return ok(undefined);
   const fitting = checked.flatMap((entry) => (entry.misfit === undefined ? [entry.item] : []));
-  return ok(await storeAll(open, feed, fitting, page.comments ?? [], options, sightings));
+  return ok(await storeAll(open, feed, fitting, page.comments ?? [], options, decided));
 }

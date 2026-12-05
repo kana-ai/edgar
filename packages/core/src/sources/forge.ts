@@ -232,6 +232,12 @@ export interface Forge {
   ) => Promise<
     Result<{ readonly parents: readonly string[]; readonly message: string }, ProviderError>
   >;
+  /** Whether a repository holds a commit, named by its full id or a short one of at least 7 hex digits: its full id when it does, undefined when the forge does not know it there; optional, since not every forge can tell. */
+  readonly hasCommit?: (
+    repository: RepositoryName,
+    commit: string,
+    signal: AbortSignal,
+  ) => Promise<Result<string | undefined, ProviderError>>;
   /** Whether the forge protects a branch, such as against force pushes or with required reviews; optional, since not every forge can tell. */
   readonly branchProtected?: (
     repository: RepositoryName,

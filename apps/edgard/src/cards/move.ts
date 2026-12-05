@@ -1,4 +1,4 @@
-import type { CardPorts } from '@edgar/extension-workflows';
+import { moveLimit, type CardPorts } from '@edgar/extension-workflows';
 import { err, memberId, microUsd, ok, problem, projectId, runId } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { createRun, feedSettings, replaying, type FeedSettings } from '@edgar/engine';
@@ -70,7 +70,22 @@ async function activeFeeds(open: DatabaseTransaction, extension: string, key: st
 }
 
 /**
- * Reads a run and the other projects its team item can be moved to: those whose active feed reads the same mount into the same workflow and tracker, takes the item as the team's, and never ran it. A retry moves as the run the item started does, which it follows back through what it retries; a batch, and a run the item never started, have none.
+ * Tells whether an item has been moved as often as one card may be: the projects that ran its key, the first included, are more than the moves allowed, so a new version of the item, whose run starts with no moves counted, cannot start the count again.
+ * @param open The transaction.
+ * @param key The item's key.
+ * @returns True when it cannot move again.
+ */
+async function movesSpent(open: DatabaseTransaction, key: string): Promise<boolean> {
+  const ran = await open
+    .selectFrom('runs')
+    .select((select) => select.fn.count<string>('project_id').distinct().as('projects'))
+    .where('trigger_key', '=', key)
+    .executeTakeFirstOrThrow();
+  return Number(ran.projects) > moveLimit;
+}
+
+/**
+ * Reads a run and the other projects its team item can be moved to: those whose active feed reads the same mount into the same workflow and tracker, takes the item as the team's, and never ran it, while the item has moves left. A retry moves as the run the item started does, which it follows back through what it retries; a batch, and a run the item never started, have none.
  * @param open The transaction.
  * @param run The run.
  * @returns The run, its settings and the places, none when the finding cannot be moved.
@@ -94,7 +109,7 @@ async function placesOf(open: DatabaseTransaction, run: string) {
   const key = `${own?.extension ?? ''}:${parent.ticket}`;
   if (own === undefined) return none;
   const origin = await startedBy(open, parent, key);
-  if (origin === undefined) return none;
+  if (origin === undefined || (await movesSpent(open, key))) return none;
   const rows = await activeFeeds(open, own.extension, key);
   const written = CardAuthor.safeParse(parent.settings);
   const author =

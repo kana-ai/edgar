@@ -1,0 +1,16 @@
+{
+  "status": 422,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4977",
+    "x-ratelimit-reset": "1795840320",
+    "x-ratelimit-resource": "core",
+    "x-github-api-version-selected": "2022-11-28"
+  },
+  "body": {
+    "message": "No commit found for SHA: 3f2a9c1",
+    "documentation_url": "https://docs.github.com/rest/commits/commits#get-a-commit",
+    "status": "422"
+  }
+}

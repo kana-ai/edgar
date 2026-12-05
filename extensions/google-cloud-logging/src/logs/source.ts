@@ -22,10 +22,11 @@ import { CloudEntry, googleSeverity, insertShape, logEntryOf, stampShape } from 
 /** Google Cloud Logging's entries:list endpoint. */
 export const listEndpoint = 'https://logging.googleapis.com/v2/entries:list';
 
-/** What the Google Cloud Logging source reads: the project and a standing filter. */
+/** What the Google Cloud Logging source reads: the project, a standing filter, and the pattern that finds a build's commit id in an entry's text. */
 export interface CloudOptions {
   readonly projectId: string;
   readonly filter?: string | undefined;
+  readonly commitPattern?: string | undefined;
 }
 
 /** What the source is built from: its options, the guarded fetcher, the token source and the clock. */
@@ -214,11 +215,13 @@ async function readPages(
  * Reads entries after the cursor, oldest first.
  * @param context The fetcher, the tokens, the project and the clock.
  * @param query The query.
+ * @param pattern The compiled `commitPattern`, if the workspace set one.
  * @returns The page, or the classified failure.
  */
 async function readEntries(
   context: CloudContext,
   query: LogQuery,
+  pattern: RegExp | undefined,
 ): Promise<Result<LogPage, ProviderError>> {
   const at = readCursor(query.cursor);
   if (!at.ok) return at;
@@ -235,7 +238,7 @@ async function readEntries(
   const next = advance(at.value, taken);
   const where = `project ${context.options.projectId}`;
   return ok({
-    entries: taken.map(logEntryOf),
+    entries: taken.map((entry) => logEntryOf(entry, pattern)),
     cursor:
       next.cursor === undefined
         ? (query.cursor ?? null)
@@ -255,5 +258,7 @@ async function readEntries(
  * @returns The log source.
  */
 export function cloudSource(context: CloudContext): LogSource {
-  return { read: (query) => readEntries(context, query) };
+  const named = context.options.commitPattern;
+  const pattern = named === undefined ? undefined : new RegExp(named, 'u');
+  return { read: (query) => readEntries(context, query, pattern) };
 }
