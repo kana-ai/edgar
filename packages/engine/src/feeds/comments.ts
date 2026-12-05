@@ -244,7 +244,7 @@ async function joinRun(
     const fresh = { parent, feed, comments: [], items: [], slot: 0 };
     return gather(page.revisions, parent.id, fresh, kept, page.slot);
   }
-  const ended = await endedRun(open, feed, comment, { workflows: options.workflows, triggered });
+  const ended = await endedRun(open, feed, comment, { ...options, triggered });
   if (ended === undefined) return undefined;
   return gather(
     page.reopenings,

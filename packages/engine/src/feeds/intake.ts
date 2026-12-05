@@ -17,7 +17,7 @@ export interface CommentFeed {
   readonly settings: FeedSettings;
 }
 
-/** What a comment's runs get: the workflows this release runs, who is on the team, the release, the budget, the deadline, and the routing of each mount several projects share. */
+/** What a comment's runs get: the workflows this release runs, who is on the team, the release, the budget, the deadline, the routing of each mount several projects share, and the extension kind of every mount, which decides a run's trust again when a comment picks its card back up. */
 export interface CommentOptions {
   readonly workflows: readonly Workflow[];
   readonly access: Omit<TrustRules, 'project' | 'kind' | 'teamIncidents' | 'teamAuthors'>;
@@ -25,4 +25,5 @@ export interface CommentOptions {
   readonly budget: MicroUsd;
   readonly deadlineSeconds: number;
   readonly routes?: ReadonlyMap<string, Routing> | undefined;
+  readonly kinds?: ReadonlyMap<string, string> | undefined;
 }

@@ -34,7 +34,7 @@ The `analyst` runs only when the project sets `analyze = true` under [`[project]
 
 - A feeder picks `card.to-pr` or `pr.review` with its `workflow` key in the project file. Each item it reads starts one run of that workflow. See [`[[feeders]]`](../reference/configuration.md#feeders).
 - A team member's comment on the pull request or card of a run that waits for its merge starts `card.revise`. An outside author never starts it.
-- A team member's comment on the card EDGAR filed for a run whose item is no card on its tracker acts as a comment on the run. When that run ended without a merged change, it starts the card again: a retry of the run from its start that carries the comment. See [`[[feeders]]`](../reference/configuration.md#feeders).
+- A team member's comment on the card EDGAR filed for a run whose item is no card on its tracker acts as a comment on the run. When that run ended without a merged change and no run of the card or its item still moves, any such reply starts the card again: a retry of the run from its start, with the reply as the team's instruction. See [`[[feeders]]`](../reference/configuration.md#feeders).
 - Any other comment that names one of the feeder's `mentions`, such as `@edgar`, starts `card.answer`. So does a question in chat.
 - Each window of an [`[[investigate]]`](../reference/configuration.md#investigate) entry starts one `window.investigate` run, or one `window.file` run when the entry sets `agent = false`.
 - An extension route starts `document.write`.

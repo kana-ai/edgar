@@ -7,6 +7,7 @@ import { sendSignal } from '../store/signals';
 import { filedCard, startedBy } from './family';
 import type { CommentFeed, CommentOptions } from './intake';
 import { threadInput } from './runs';
+import { longestInstruction } from './text';
 
 /** The answers a question offers, as its row keeps them. */
 const QuestionOptions = z.array(z.object({ optionId: z.string(), label: z.string() }));
@@ -40,9 +41,6 @@ function folded(text: string): string {
 export function answerWords(line: string): string {
   return folded(line.replaceAll(/(^|\s)@[\w.-]+/g, ' '));
 }
-
-/** The longest instruction a person wait takes beside or instead of an answer. */
-const longestInstruction = 4000;
 
 /**
  * Reads a reply to a question with answers as the web app sends an answer, dropping the lines it quotes: when its first line names one of the answers by its label or its id, with any @handle, case and marks aside, that answer, with the lines after it as the person's instruction; otherwise the whole reply as an instruction, which the waiting step takes or refuses.

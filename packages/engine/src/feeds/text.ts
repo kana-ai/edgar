@@ -23,3 +23,6 @@ export function clipBytes(text: string, max: number): string {
 export function clean(text: string): string {
   return text.replaceAll(nul, '');
 }
+
+/** The longest instruction a person wait takes beside or instead of an answer, and a run that picks a card back up carries. */
+export const longestInstruction = 4000;

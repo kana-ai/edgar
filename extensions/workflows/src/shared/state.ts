@@ -66,7 +66,7 @@ const MovedFrom = z.strictObject({
   reason: z.string().max(1000),
 });
 
-/** The input a card.to-pr run starts with; `base` replays the run from an older commit when given, and `riders` are the other findings of a batch the same change fixes, none for a run stored before batches; `recurrenceOf` names the run whose fix did not hold, when the card was seen again on a build that holds it; `part` is set on a run that is one part of a change another run planned, and `moved` on a run of a finding another project's run moved here. */
+/** The input a card.to-pr run starts with; `base` replays the run from an older commit when given, and `riders` are the other findings of a batch the same change fixes, none for a run stored before batches; `recurrenceOf` names the run whose fix did not hold, when the card was seen again on a build that holds it; `part` is set on a run that is one part of a change another run planned, and `moved` on a run of a finding another project's run moved here; `instruction` is what a team member wrote on the card when they asked Edgar to work on it again after a run ended without a merged change. */
 export const RunInput = z.strictObject({
   trust: z.enum(['team', 'outside']),
   item: CardItem,
@@ -75,6 +75,7 @@ export const RunInput = z.strictObject({
   recurrenceOf: runId.exactOptional(),
   part: PartOf.exactOptional(),
   moved: MovedFrom.exactOptional(),
+  instruction: z.string().min(1).max(4000).exactOptional(),
 });
 /** The input a card.to-pr run starts with. */
 export type RunInput = z.infer<typeof RunInput>;

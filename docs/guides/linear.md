@@ -22,6 +22,7 @@ The tracker can file a new card, and list the open cards that wear a label.
 - An [`[[investigate]]`](../reference/configuration.md#investigate) entry files what it finds here, unassigned, and a feed with `assigned = "me"` never reads such a card. It lists the open cards that wear its incident label, so the next window knows which incidents are still open.
 - A card goes to the mount's first team in `teams`. A mount with no `teams` cannot file, and answers `error_linear_team_unknown`.
 - A card is created under an id made from its key, so a retry finds it and never files a second one.
+- A team member's reply on a card EDGAR filed for a run reaches that run, as [Configuration](../reference/configuration.md#feeders) says, only when the project has a feeder of this mount that reads the card: the card is in the mount's first team and assigned to EDGAR's user, so the mount needs that team in `teams` and either `assigned: 'me'` or no `label`. A mount that reads only a label the filed card does not wear never sees the reply.
 - A card wears the labels it asked for. The team's own label is used before the workspace's, and a label the team lacks is created on the team.
 
 ### Taking cards the way a single queue does

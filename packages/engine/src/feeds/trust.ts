@@ -5,6 +5,7 @@ import {
   type FeedItem,
   type Trust,
 } from '@edgar/core';
+import type { PolledFeed, PollOptions } from './types';
 
 /** A grant of `[access]` as trust reads it: its email, role, the project it is limited to, and the numeric GitHub id. */
 export interface TrustGrant {
@@ -159,4 +160,23 @@ export function intake(item: FeedItem, rules: TrustRules): Intake {
 export function commentIntake(comment: FeedComment, rules: TrustRules): Intake {
   if (ownAuthor(comment.author, rules) || comment.body.includes(lineageMarker)) return 'dropped';
   return authorTrust(comment.author, rules);
+}
+
+/**
+ * The trust rules of a feed's project.
+ * @param feed The feed whose project, extension and trust setting decide.
+ * @param options The grants and Edgar's own accounts, as they stand now.
+ * @returns The rules.
+ */
+export function rulesOf(
+  feed: Pick<PolledFeed, 'slug' | 'kind' | 'settings'>,
+  options: Pick<PollOptions, 'access'>,
+): TrustRules {
+  return {
+    ...options.access,
+    project: feed.slug,
+    kind: feed.kind,
+    teamIncidents: feed.settings.trust === 'team',
+    teamAuthors: feed.settings.team_authors,
+  };
 }

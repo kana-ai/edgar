@@ -1,11 +1,13 @@
 import { runId, type FeedComment, type RunId } from '@edgar/core';
 import type { DatabaseTransaction, JsonValue } from '@edgar/database';
+import { sql } from 'kysely';
 import { z } from 'zod';
-import { runMoves, type RunStatus } from '../machine/run';
+import { runMoves, runStatuses, type RunStatus } from '../machine/run';
 import type { Workflow } from '../steps/define';
 import { notReplay } from '../store/replay';
-import { filedCard } from './family';
-import type { CommentFeed } from './intake';
+import { filedCard, ofCards } from './family';
+import type { CommentFeed, CommentOptions } from './intake';
+import { retrust } from './retrust';
 
 /** A JSON object, whose other keys stay as they are when a new run sets one. */
 const jsonObject = z.record(z.string(), z.json());
@@ -13,7 +15,13 @@ const jsonObject = z.record(z.string(), z.json());
 /** How a run ended without a merged change, so a comment on its filed card picks the card back up: failed, or cancelled, which a declined run is too. */
 const unmerged: readonly RunStatus[] = ['failed', 'cancelled'];
 
-/** A run a comment on its filed card picks back up, with the workflow this worker runs it by, and the settings, input and item its next run starts from. */
+/** The states of a run that still moves. */
+const moves: readonly RunStatus[] = runStatuses.filter((status) => runMoves[status].length > 0);
+
+/** The most runs of one filed card read, newest first, to find the one its next run starts from. */
+const startLimit = 20;
+
+/** A run a comment on its filed card picks back up, with the workflow this worker runs it by, and the settings and input its next run starts with, its trust decided again. */
 export interface Ended {
   readonly id: RunId;
   readonly workflow: Workflow;
@@ -21,7 +29,6 @@ export interface Ended {
   readonly ticket: string | null;
   readonly settings: JsonValue;
   readonly input: z.infer<typeof jsonObject>;
-  readonly item: z.infer<typeof jsonObject>;
 }
 
 /** The comments of one page that pick one card back up, the feed of the run's project, the feed items that hold them, and the outcome slot of the newest. */
@@ -33,47 +40,103 @@ export interface Reopening {
   slot: number;
 }
 
+/** The run a card's next run starts from, as the lookup reads it, with the mount its item came from, by its feed. */
+interface Start {
+  readonly id: string;
+  readonly project_id: string;
+  readonly ticket: string | null;
+  readonly mount: string | null;
+}
+
 /**
- * Finds the run a comment on a card Edgar filed picks back up: in the feed's project, of the card the comment is on, while no run of that card still moves and its newest run, comment runs aside, ended failed or cancelled; it is that card's newest run that started from its beginning, so its input is the card as its workflow takes it. A run that succeeded, a replay, a workflow this worker does not run and an input with no item never count.
+ * Reads the card a run started from as its workflow takes it: its own input, or, for an input stored inside a stage's state, the input that state holds.
+ * @param stored The run's stored input.
+ * @returns The input, or undefined when neither holds an item.
+ */
+function cardInput(stored: unknown): z.infer<typeof jsonObject> | undefined {
+  const outer = jsonObject.safeParse(stored).data;
+  const inner = jsonObject.safeParse(outer?.input).data;
+  return [outer, inner].find((input) => jsonObject.safeParse(input?.item).success);
+}
+
+/**
+ * Tells whether a run of the card still moves: a run of the item the card was filed for, its later runs and their retries included, a run whose settings name the card, such as a revise run, or a run about the card itself, such as an answer run.
+ * @param open The page's transaction.
+ * @param start The run the next run would start from, with its item's mount.
+ * @param card The tracker mount and the filed card's id.
+ * @returns True while one moves.
+ */
+async function moving(
+  open: DatabaseTransaction,
+  start: Start & { readonly mount: string },
+  card: { readonly tracker: string; readonly id: string },
+): Promise<boolean> {
+  const { ticket } = start;
+  const found = await open
+    .selectFrom('runs')
+    .select('id')
+    .where('project_id', '=', start.project_id)
+    .where('status', 'in', moves)
+    .where(notReplay('runs'))
+    .where((where) =>
+      where.or([
+        ...(ticket === null
+          ? []
+          : [where.and([where('ticket', '=', ticket), ofCards(start.mount)])]),
+        filedCard(card.tracker, card.id),
+        where('ticket', '=', card.id),
+      ]),
+    )
+    .limit(1)
+    .executeTakeFirst();
+  return found !== undefined;
+}
+
+/**
+ * Finds the run a team member's comment on a card Edgar filed picks back up, in the feed's project: the card's newest run, comment runs and replays aside, ended failed or cancelled, and no run of the card or its item still moves; the next run starts from the card's newest run that started from its beginning, with its trust decided again from its item and the grants as they stand now. A run that succeeded, a workflow this worker does not run, an input with no item, a feed that is gone and a feed row that cannot be read start nothing.
+ * shortcut: a retry a person asks for in the web app at the same moment is not seen until it is stored, so both may start; lock the card's runs if that ever happens.
  * @param open The page's transaction.
  * @param feed The comment's feed.
  * @param comment The comment.
- * @param options The workflows this worker runs, and the names of the ones a comment starts or never revises, whose runs never count.
+ * @param options The workflows, grants and mount kinds, and the names of the workflows a comment starts or never revises, whose runs never count.
  * @returns The run, or undefined.
  */
 export async function endedRun(
   open: DatabaseTransaction,
   feed: CommentFeed,
   comment: FeedComment,
-  options: { readonly workflows: readonly Workflow[]; readonly triggered: readonly string[] },
+  options: CommentOptions & { readonly triggered: readonly string[] },
 ): Promise<Ended | undefined> {
+  const tracker = feed.mount ?? feed.extension;
+  const mount = sql<
+    string | null
+  >`(SELECT f.extension FROM feeds f WHERE f.project_id = runs.project_id AND f.name = runs.settings->>'feed' ORDER BY f.created_at DESC LIMIT 1)`;
   const runs = await open
     .selectFrom('runs')
-    .select([
-      'id',
-      'workflow',
-      'status',
-      'title',
-      'ticket',
-      'settings',
-      'input',
-      'retry_from_stage',
-    ])
+    .select(['id', 'project_id', 'workflow', 'status', 'title', 'ticket', 'settings', 'input'])
+    .select(['retry_from_stage', mount.as('mount')])
     .where('project_id', '=', feed.project_id)
-    .where(filedCard(feed.mount ?? feed.extension, comment.on))
+    .where(filedCard(tracker, comment.on))
     .where(notReplay('runs'))
+    .$if(options.triggered.length > 0, (query) =>
+      query.where('workflow', 'not in', options.triggered),
+    )
     .orderBy('created_at', 'desc')
+    .limit(startLimit)
     .execute();
-  if (runs.some((run) => runMoves[run.status].length > 0)) return undefined;
-  const own = runs.filter((run) => !options.triggered.includes(run.workflow));
-  if (own[0] === undefined || !unmerged.includes(own[0].status)) return undefined;
-  const start = own.find((run) => (run.retry_from_stage ?? 0) === 0);
+  if (runs[0] === undefined || !unmerged.includes(runs[0].status)) return undefined;
+  const start = runs.find((run) => (run.retry_from_stage ?? 0) === 0);
   const workflow = options.workflows.find((candidate) => candidate.name === start?.workflow);
-  const input = jsonObject.safeParse(start?.input);
-  const item = jsonObject.safeParse(input.data?.item);
-  if (start === undefined || workflow === undefined || !input.success || !item.success)
+  const input = cardInput(start?.input);
+  if (start === undefined || start.mount === null || workflow === undefined || input === undefined)
     return undefined;
-  const { title, ticket, settings } = start;
+  if (await moving(open, { ...start, mount: start.mount }, { tracker, id: comment.on }))
+    return undefined;
+  const live = { access: options.access, kinds: options.kinds ?? new Map<string, string>() };
+  const trusted = await retrust(open, start, input, live);
+  const decided = trusted.ok ? cardInput(trusted.value.input) : undefined;
+  if (!trusted.ok || decided === undefined) return undefined;
+  const { title, ticket } = start;
   const id = runId.parse(start.id);
-  return { id, workflow, title, ticket, settings, input: input.data, item: item.data };
+  return { id, workflow, title, ticket, settings: trusted.value.settings, input: decided };
 }

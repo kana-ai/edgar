@@ -28,7 +28,7 @@ import { batchingOf, joinBatch, type Batching } from './batches';
 import { clean } from './text';
 import { mirrorOf, type Mirror } from './mirror';
 import { seenOf, type Sighting } from './recurrence';
-import { intake, machineWritten, requesterEmails, type TrustRules } from './trust';
+import { intake, machineWritten, requesterEmails, rulesOf } from './trust';
 import { cleanedOf, insertItem, itemInput, misfitOf } from './items';
 import type { PolledFeed, PollOptions, StoredItem } from './types';
 
@@ -133,25 +133,6 @@ function keptOf(item: StoredItem) {
   return {
     author: email === undefined ? { id } : { id, email },
     ...(item.assignedToEdgar === true ? { assigned: true } : {}),
-  };
-}
-
-/**
- * The trust rules of a feed's project.
- * @param feed The feed whose project, extension and trust setting decide.
- * @param options The grants and Edgar's own accounts, as they stand now.
- * @returns The rules.
- */
-export function rulesOf(
-  feed: Pick<PolledFeed, 'slug' | 'kind' | 'settings'>,
-  options: Pick<PollOptions, 'access'>,
-): TrustRules {
-  return {
-    ...options.access,
-    project: feed.slug,
-    kind: feed.kind,
-    teamIncidents: feed.settings.trust === 'team',
-    teamAuthors: feed.settings.team_authors,
   };
 }
 
