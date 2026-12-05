@@ -39,6 +39,7 @@ import {
 } from 'kysely';
 import type {
   AskedQuestion,
+  ClaimedChange,
   DecidedAnswer,
   CloseDecision,
   CardPorts,
@@ -164,6 +165,7 @@ export interface World {
   limits: RunLimits;
   paces: PullPace[];
   others: OtherCard[];
+  claims: ClaimedChange[];
   readonly started: { readonly project: string; readonly input: RunInput }[];
   readonly moves: { readonly project: string; readonly input: RunInput }[];
   movable: readonly string[];
@@ -255,6 +257,7 @@ export function world(): World {
       diffLines: 20,
       fingerprint: { kind: 'computed', value: 'tree-1' },
       text: 'diff --git a/src/button.ts b/src/button.ts\n+  if (busy) return;\n',
+      hunks: [{ path: 'src/button.ts', ranges: [{ start: 3, count: 0 }] }],
     },
     trees: new Map(),
     scan: ok(undefined),
@@ -315,6 +318,7 @@ export function world(): World {
     },
     paces: [{ lastHour: 0, lastDay: 0, deadline: new Date('2026-01-03T03:04:05Z') }],
     others: [],
+    claims: [],
     started: [],
     moves: [],
     movable: [],
@@ -517,6 +521,7 @@ export function ports(state: World): CardPorts {
     forges: new Map([['github', forge(state)]]),
     limits: state.limits,
     others: async () => state.others,
+    claims: async () => state.claims,
     startPart: async (_context, part) => {
       state.log.push(`part:${part.project}`);
       state.started.push(part);

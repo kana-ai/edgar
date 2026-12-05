@@ -113,6 +113,7 @@ A retry decides again, from the run's item, by the grants as they stand at the r
 
 - A person merges every pull request. The `card.to-pr` workflow ends when the pull request is merged or closed, and waits up to 14 days for that. When the pull request conflicts with its base meanwhile, EDGAR merges the base branch into it, never a rebase, and waits again. A project with [`[releases]`](../reference/configuration.md#releases) waits after the merge until the fix runs where it deploys, as the project names it now, then tells the card. Meanwhile the run reads as merged and waiting for the deploy, and lists show it with the finished runs, not with the work in progress.
 - When the implementer or review loop stops making progress, the run ends declined and the card says why. A stuck CI loop waits for a person with no time limit. Nothing gives up silently.
+- When two open runs of a project change the same lines of the same file, only the first to reach its branch pushes, whichever started first. The other ends declined with `error_change_covered`, and its card links the run and pull request that already make the change, so a person reviews one pull request, not two.
 - Answering a question and deciding an approval always need a signed-in person. The local service account may not do either.
 - `edgar runs stop`, `edgar runs retry` and `edgar runs return` let an operator move a run by hand.
 

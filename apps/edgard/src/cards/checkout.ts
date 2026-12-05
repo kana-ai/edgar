@@ -44,12 +44,26 @@ interface DiffLine {
   readonly text: string;
 }
 
-/** One changed file of the slot against its base, filled while the diff is read: its path, its lines added and removed, and its diff lines. */
+/** One range of base lines a change replaces: its first base line and how many base lines it replaces, 0 for lines inserted after that line. */
+interface BaseRange {
+  start: number;
+  count: number;
+}
+
+/** One changed file of the slot against its base, filled while the diff is read: its path, its lines added and removed, its diff lines, and the base ranges it replaces. */
 interface ChangedFile {
   path: string;
   added: number;
   removed: number;
   readonly lines: DiffLine[];
+  readonly ranges: BaseRange[];
+}
+
+/** Where the reading of a hunk stands: the next old and new line numbers, and whether the line before was a change, so the next change extends its range. */
+interface HunkPosition {
+  old: number;
+  new: number;
+  changing: boolean;
 }
 
 /** The slot's diff against its base, as git printed it and parsed by file. */
@@ -122,14 +136,34 @@ function headerLine(file: ChangedFile, line: string): void {
 }
 
 /**
- * Reads one line of a hunk into the file's lines and counts.
+ * Adds one changed line to the base ranges the file replaces, as a diff with no context gives them: a change right after another extends its range, a removed line starts a range at itself, and an added line starts an insertion after the line before it, line 0 for a file that was empty, whose hunk git starts at 0.
  * @param file The file being read; updated.
- * @param numbers The next old and new line numbers; updated.
+ * @param numbers Where the hunk's reading stands; updated.
+ * @param removed Whether the line is removed rather than added.
+ */
+function rangeLine(file: ChangedFile, numbers: HunkPosition, removed: boolean): void {
+  const last = file.ranges.at(-1);
+  if (!numbers.changing || last === undefined) {
+    const before = Math.max(0, numbers.old - 1);
+    file.ranges.push(removed ? { start: numbers.old, count: 1 } : { start: before, count: 0 });
+    numbers.changing = true;
+    return;
+  }
+  if (!removed) return;
+  if (last.count === 0) last.start = numbers.old;
+  last.count += 1;
+}
+
+/**
+ * Reads one line of a hunk into the file's lines, counts and base ranges.
+ * @param file The file being read; updated.
+ * @param numbers Where the hunk's reading stands; updated.
  * @param line The hunk line.
  */
-function hunkLine(file: ChangedFile, numbers: { old: number; new: number }, line: string): void {
+function hunkLine(file: ChangedFile, numbers: HunkPosition, line: string): void {
   const marker = line.charAt(0);
   const text = line.slice(1);
+  if (marker === '+' || marker === '-') rangeLine(file, numbers, marker === '-');
   if (marker === '+') {
     file.lines.push({ kind: 'add', number: numbers.new, text });
     file.added += 1;
@@ -140,6 +174,7 @@ function hunkLine(file: ChangedFile, numbers: { old: number; new: number }, line
     numbers.old += 1;
   } else if (marker === ' ') {
     file.lines.push({ kind: 'context', number: numbers.new, text });
+    numbers.changing = false;
     numbers.old += 1;
     numbers.new += 1;
   }
@@ -154,17 +189,17 @@ function hunkLine(file: ChangedFile, numbers: { old: number; new: number }, line
 function parseDiff(text: string): readonly ChangedFile[] {
   const files: ChangedFile[] = [];
   let file: ChangedFile | undefined;
-  let numbers: { old: number; new: number } | undefined;
+  let numbers: HunkPosition | undefined;
   for (const line of text.split('\n')) {
     if (line.startsWith('diff --git ')) {
-      file = { path: '', added: 0, removed: 0, lines: [] };
+      file = { path: '', added: 0, removed: 0, lines: [], ranges: [] };
       numbers = undefined;
       files.push(file);
       continue;
     }
     if (file === undefined) continue;
     const hunk = hunkHeader.exec(line);
-    if (hunk !== null) numbers = { old: Number(hunk[1]), new: Number(hunk[2]) };
+    if (hunk !== null) numbers = { old: Number(hunk[1]), new: Number(hunk[2]), changing: false };
     else if (numbers === undefined) headerLine(file, line);
     else hunkLine(file, numbers, line);
   }
@@ -330,7 +365,7 @@ async function recordedOf(
 }
 
 /**
- * Builds the port that reads the slot's tree against its base. With no changes file no check has run yet, so nothing but the agents wrote the tree and every changed path counts as recorded.
+ * Builds the port that reads the slot's tree against its base, with the base lines each changed file replaces. With no changes file no check has run yet, so nothing but the agents wrote the tree and every changed path counts as recorded.
  * shortcut: the abort signal is not passed to git, which reads a local checkout only.
  * @param context Git and the runs folder.
  * @returns The port.
@@ -351,6 +386,7 @@ export function treeOf(context: CheckoutContext): CardPorts['tree'] {
         value: createHash('sha256').update(diff.value.text).digest('hex'),
       },
       text: diff.value.text,
+      hunks: diff.value.files.map(({ path, ranges }) => ({ path, ranges })),
     });
   };
 }

@@ -9,12 +9,14 @@ import {
   type OwedWrite,
   type RunId,
 } from '@edgar/core';
-import { jsonb, transaction, type JsonValue } from '@edgar/database';
+import { jsonb, transaction, type DatabaseTransaction, type JsonValue } from '@edgar/database';
 import type { LocalContext } from '@edgar/engine';
+import { overlapping } from '@edgar/extension-workflows';
 import { freshDatabase, race, type Racer } from '@edgar/database/harness';
 import {
   adminOf,
   askOf,
+  claimsOf,
   commentOf,
   decideOf,
   filedOf,
@@ -1248,5 +1250,177 @@ describe('the pace port', () => {
         .map((result) => (result.ok ? result.value : -1))
         .toSorted((left, right) => left - right),
     ).toEqual([limit - 1, limit]);
+  });
+});
+
+describe('the claims port', () => {
+  /** The lines an upgrade of one package changes in package.json and yarn.lock. */
+  const minimatch = [
+    { path: 'package.json', ranges: [{ start: 42, count: 1 }] },
+    { path: 'yarn.lock', ranges: [{ start: 1201, count: 4 }] },
+  ];
+
+  /**
+   * Records a run's claim of its branch the way the claim step's output does, in a transaction.
+   * @param open The transaction.
+   * @param run The run.
+   * @returns Once recorded.
+   */
+  async function claimIn(open: DatabaseTransaction, run: RunId): Promise<void> {
+    await open
+      .insertInto('steps')
+      .values({
+        run_id: run,
+        name: 'claim',
+        seq: 1,
+        stage: 6,
+        kind: 'local',
+        display: 'tool',
+        max_attempts: 3,
+        status: 'succeeded',
+        started_at: new Date(),
+        finished_at: new Date(),
+        output: jsonb({ claimed: true, rounds: [{ round: 1, hunks: minimatch }] }),
+      })
+      .execute();
+  }
+
+  /**
+   * Seeds a card run whose latest round changed the package lines.
+   * @param project The project id.
+   * @param ticket The run's card.
+   * @param columns The age, status, workflow and settings that differ from an open card run.
+   * @returns The run id.
+   */
+  async function changing(
+    project: string,
+    ticket: string,
+    columns: {
+      readonly minutes?: number;
+      readonly status?: 'running' | 'succeeded' | 'failed' | 'cancelled';
+      readonly workflow?: string;
+      readonly settings?: JsonValue;
+    } = {},
+  ): Promise<RunId> {
+    const status = columns.status ?? 'running';
+    const ended = status === 'succeeded' || status === 'failed' || status === 'cancelled';
+    const run = await seedRun(fresh.database, project, {
+      ticket,
+      title: `Card ${ticket}`,
+      workflow: columns.workflow ?? 'card.to-pr',
+      status,
+      ...(ended ? { finished_at: new Date() } : {}),
+      ...(status === 'failed' ? { failure: { code: 'error_step_failed', message: 'failed' } } : {}),
+      created_at: new Date(Date.now() - (columns.minutes ?? 0) * 60_000),
+      settings: columns.settings ?? {},
+    });
+    await seedStep(fresh.database, run, {
+      name: 'round',
+      seq: 0,
+      stage: 5,
+      status: 'succeeded',
+      started_at: new Date(),
+      finished_at: new Date(),
+      output: {
+        rounds: [
+          { round: 1, hunks: [] },
+          { round: 2, hunks: minimatch },
+        ],
+      },
+    });
+    return runIdSchema.parse(run);
+  }
+
+  /**
+   * Lists the claims a run sees at the claim step, in a transaction of its own.
+   * @param run The run.
+   * @returns The claims.
+   */
+  async function claimsSeen(run: RunId): Promise<Awaited<ReturnType<ReturnType<typeof claimsOf>>>> {
+    const listed = await transaction(fresh.database, async (open) =>
+      ok(await claimsOf()({ runId: run, step: 'claim', transaction: open })),
+    );
+    if (!listed.ok) throw new Error(listed.error.code);
+    return listed.value;
+  }
+
+  test("lists the open card runs of the project that claimed their branch, or pushed one, with their latest round's lines and pull request", async () => {
+    const project = await seedProject(fresh.database, 'claims');
+    const elsewhere = await seedProject(fresh.database, 'claims-elsewhere');
+    const asking = await changing(project, 'k-own');
+    const claimed = await changing(project, 'k-claimed', { minutes: 5 });
+    const pushed = await changing(project, 'k-pushed', { minutes: 30 });
+    await changing(project, 'k-unclaimed', { minutes: 2 });
+    const away = await changing(elsewhere, 'k-away');
+    const revise = await changing(project, 'k-revise', { workflow: 'card.revise' });
+    for (const run of [asking, away, revise])
+      await transaction(fresh.database, async (open) => ok(await claimIn(open, run)));
+    await transaction(fresh.database, async (open) => ok(await claimIn(open, claimed)));
+    await seedStep(fresh.database, pushed, {
+      name: 'opened',
+      seq: 2,
+      stage: 6,
+      status: 'succeeded',
+      started_at: new Date(),
+      finished_at: new Date(),
+      output: {
+        branch: `edgar/${pushed}`,
+        pull: { number: 3, url: 'https://example.com/octo/web/pull/3' },
+        rounds: [{ round: 1, hunks: minimatch }],
+      },
+    });
+    expect(await claimsSeen(asking)).toEqual([
+      { title: 'Card k-pushed', pull: 'https://example.com/octo/web/pull/3', hunks: minimatch },
+      { title: 'Card k-claimed', hunks: minimatch },
+    ]);
+  });
+
+  test('never lists a replay or a run that ended', async () => {
+    const project = await seedProject(fresh.database, 'claims-ignored');
+    const asking = await changing(project, 'i-own');
+    const original = await changing(project, 'i-original', { minutes: 60, status: 'succeeded' });
+    const replay = await changing(project, 'i-replay', { settings: { replay: original } });
+    const failed = await changing(project, 'i-failed', { status: 'failed' });
+    const cancelled = await changing(project, 'i-cancelled', { status: 'cancelled' });
+    for (const run of [original, replay, failed, cancelled])
+      await transaction(fresh.database, async (open) => ok(await claimIn(open, run)));
+    expect(await claimsSeen(asking)).toEqual([]);
+  });
+
+  test('covers the run that reaches the claim second, though it was created first', async () => {
+    const project = await seedProject(fresh.database, 'claims-order');
+    const earlier = await changing(project, 'o-earlier', { minutes: 20 });
+    const later = await changing(project, 'o-later');
+    expect(await claimsSeen(later)).toEqual([]);
+    await transaction(fresh.database, async (open) => ok(await claimIn(open, later)));
+    const seen = await claimsSeen(earlier);
+    expect(seen.map((claim) => claim.title)).toEqual(['Card o-later']);
+    expect(seen.some((claim) => overlapping(minimatch, claim.hunks))).toBe(true);
+  });
+
+  test('of two runs at the claim at once with the same lines, exactly one claims its branch', async () => {
+    const project = await seedProject(fresh.database, 'claims-race');
+    const runs = [await changing(project, 'r-one'), await changing(project, 'r-two')];
+    const racer =
+      (run: RunId): Racer<boolean, never> =>
+      async (open, meet) => {
+        await meet();
+        const listed = await claimsOf()({ runId: run, step: 'claim', transaction: open });
+        const covered = listed.some((claim) => overlapping(minimatch, claim.hunks));
+        if (!covered) await claimIn(open, run);
+        return ok(covered);
+      };
+    const [first, second] = runs;
+    if (first === undefined || second === undefined) throw new Error('two runs were seeded');
+    const raced = await race(fresh.database, racer(first), racer(second));
+    expect(raced.filter((result) => result.ok && !result.value)).toHaveLength(1);
+    expect(raced.filter((result) => result.ok && result.value)).toHaveLength(1);
+    const claims = await fresh.database
+      .selectFrom('steps')
+      .select('run_id')
+      .where('name', '=', 'claim')
+      .where('run_id', 'in', runs)
+      .execute();
+    expect(claims).toHaveLength(1);
   });
 });

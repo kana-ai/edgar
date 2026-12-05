@@ -637,11 +637,12 @@ export async function behind(
   return ok({ ...state, head: head.value, slot: { path, base: base.value }, catchUp });
 }
 
-/** The halts that end a run cancelled, not failed: a card Edgar would not work, a card a person decided needs no change, and an outside author's card it only answered. */
+/** The halts that end a run cancelled, not failed: a card Edgar would not work, a card a person decided needs no change, an outside author's card it only answered, and a change another open run already makes. */
 const declinedCodes: ReadonlySet<string> = new Set([
   'error_flow_declined',
   'error_flow_decided',
   'error_flow_read_only',
+  'error_change_covered',
 ]);
 
 /** What ends a run succeeded: the forge's word, the review handed on, the move, or the change a replay's verifier read. */

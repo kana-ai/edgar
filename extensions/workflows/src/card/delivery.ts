@@ -12,6 +12,7 @@ import {
 } from '@edgar/engine';
 import { z } from 'zod';
 import { cardAgents, cardAnswers, deployWaitSeconds, mergeWaitSeconds } from './catalog';
+import { claimed } from './claim';
 import { behind, cycled, ended, merged, opened, readied, rechecked, watched } from './cycle';
 import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';
 import { deployed } from './deploy';
@@ -83,13 +84,31 @@ function paceSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * Branch, commit and draft, each journaled before the call that makes it final and looked up after a lost answer; before the draft, a run over the pull request limit waits and counts again.
+ * The claim of the branch, which ends a change another open run already makes before anything is pushed.
+ * @param ports The ports.
+ * @returns The step.
+ */
+function claimStep(ports: CardPorts): Step<unknown, unknown> {
+  return defineLocalStep({
+    name: 'claim',
+    stage: 6,
+    kind: 'local',
+    jumps: ['ended'],
+    input: Vetted,
+    output: z.union([Vetted, Halt]),
+    run: (context, state) => claimed(ports, context, state),
+  });
+}
+
+/**
+ * The claim of the branch, then branch, commit and draft, each journaled before the call that makes it final and looked up after a lost answer; before the draft, a run over the pull request limit waits and counts again.
  * @param ports The ports.
  * @returns The steps.
  */
 export function draftSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   const lookup = { kind: 'remote', delivery: 'lookup', retry: defaultRetryPolicy } as const;
   return [
+    claimStep(ports),
     defineRemoteStep({
       ...lookup,
       name: 'branch',

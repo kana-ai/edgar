@@ -331,6 +331,47 @@ describe('the tree port', () => {
     );
   });
 
+  test('reads the base lines each file of the change replaces, as a diff with no context gives them', async () => {
+    const upgrade = [
+      'diff --git a/package.json b/package.json',
+      'index 1111111..2222222 100644',
+      '--- a/package.json',
+      '+++ b/package.json',
+      '@@ -40,7 +40,8 @@',
+      '   "resolutions": {',
+      '     "lodash": "4.17.21",',
+      '-    "minimatch": "3.0.4",',
+      '+    "minimatch": "3.1.2",',
+      '     "semver": "7.5.4",',
+      '+    "tar": "6.2.1",',
+      '     "ws": "8.17.1"',
+      '   }',
+      '@@ -90,3 +91,2 @@',
+      ' a',
+      '-b',
+      '-c',
+      '\\ No newline at end of file',
+      '',
+    ].join('\n');
+    const tree = await treeOf(contextWith({ git: gitWith({ diff: ok(`${diff}${upgrade}`) }).git }))(
+      slot,
+      signal,
+    );
+    expect(tree.ok && tree.value.hunks).toEqual([
+      { path: 'gone.txt', ranges: [{ start: 1, count: 1 }] },
+      { path: 'keep.txt', ranges: [{ start: 2, count: 1 }] },
+      { path: 'café menu.txt', ranges: [{ start: 0, count: 0 }] },
+      {
+        path: 'package.json',
+        ranges: [
+          { start: 42, count: 1 },
+          { start: 43, count: 0 },
+          { start: 91, count: 2 },
+        ],
+      },
+    ]);
+  });
+
   test('refuses a changes file that is not the shape it wrote', async () => {
     const other = '0195f0a0-0000-7000-8000-0000000000a3';
     await mkdir(join(root, 'runs', other), { recursive: true });

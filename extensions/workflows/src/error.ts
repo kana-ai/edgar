@@ -28,6 +28,12 @@ export const errors = {
     description: 'The plan still turned out wrong after planning again twice: #{reason}',
     fix: 'Make the card say more about the change it needs, then start a new run.',
   },
+  error_change_covered: {
+    kind: 'conflict',
+    description:
+      'The run for "#{title}" already changes the same lines of the same files (#{pull}), so this run pushed nothing.',
+    fix: 'Nothing to do; review that pull request. Start a new run from the card if anything is left once it merges.',
+  },
   error_flow_read_only: {
     kind: 'denied',
     description: "The card's author is outside the team, so the run answered without pushing.",
