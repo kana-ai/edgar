@@ -11,6 +11,7 @@ import {
 import { describe, expect, test } from 'bun:test';
 import {
   commitChecksOf,
+  commitGaps,
   heldBack,
   holdersOf,
   type CommitChecks,
@@ -327,5 +328,38 @@ describe('heldBack', () => {
     expect(heldBack('logs', page(items), answered, checks)).toBe(false);
     const unknown = new Map<string, CommitVerdict>([['i-1', { kind: 'unknown' }]]);
     expect(heldBack('logs', page(items), unknown, undefined)).toBe(false);
+  });
+});
+
+describe('commitGaps', () => {
+  test('names each project whose commits no forge can be asked about, with why, so routing by commit is never off in silence', () => {
+    const { checks } = checksOf({});
+    const many = Array.from({ length: 11 }, (_unused, at) => ({
+      forge: 'github',
+      name: `acme/w${at}` as const,
+      branch: 'main',
+    }));
+    const routed: Routing = {
+      projects: [
+        ...routing.projects.slice(0, 1),
+        { name: 'deploy', names: ['deploy'] },
+        { name: 'workers', names: ['workers'], repositories: many },
+        {
+          name: 'jobs',
+          names: ['jobs'],
+          repositories: [{ forge: 'gitlab', name: 'acme/jobs', branch: 'main' }],
+        },
+      ],
+    };
+    expect(commitGaps(routed, checks.forges)).toEqual({
+      gaps: [
+        { project: 'deploy', why: 'no repository a forge can be asked about' },
+        { project: 'workers', why: 'more than 10 repositories' },
+        { project: 'jobs', why: 'forge gitlab cannot look up commits' },
+      ],
+      askable: true,
+    });
+    expect(commitGaps(routing, checks.forges)).toEqual({ gaps: [], askable: true });
+    expect(commitGaps(routing, new Map()).askable).toBe(false);
   });
 });

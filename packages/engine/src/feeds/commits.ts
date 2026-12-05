@@ -207,7 +207,7 @@ async function reachingOf(
  * @param signal Cancels the calls.
  * @returns The verdict.
  */
-export async function verdictOf(
+async function verdictOf(
   commit: string,
   routing: Routing,
   checks: CommitChecks,
@@ -228,6 +228,32 @@ export async function verdictOf(
   return reached !== undefined && others.length === 0
     ? { kind: 'one', project: reached }
     : { kind: 'several' };
+}
+
+/**
+ * Finds the projects of a shared mount whose commits no forge can be asked about, which turns routing by commit off for the whole mount, with why: none of its repositories names a forge, or one is not owner/name; it has more repositories than are asked; or its forge cannot look up commits.
+ * @param routing The mount's routing.
+ * @param forges The forges by mount.
+ * @returns Each such project with why, and whether any project of the mount could be asked.
+ */
+export function commitGaps(
+  routing: Routing,
+  forges: ReadonlyMap<string, Forge>,
+): { readonly gaps: readonly { project: string; why: string }[]; readonly askable: boolean } {
+  const gaps = routing.projects.flatMap((project) => {
+    const repositories = project.repositories ?? [];
+    const blind = repositories.find((each) => forges.get(each.forge)?.hasCommit === undefined);
+    const why =
+      repositories.length === 0
+        ? 'no repository a forge can be asked about'
+        : repositories.length > repositoryLimit
+          ? `more than ${repositoryLimit} repositories`
+          : blind === undefined
+            ? undefined
+            : `forge ${blind.forge} cannot look up commits`;
+    return why === undefined ? [] : [{ project: project.name, why }];
+  });
+  return { gaps, askable: gaps.length < routing.projects.length };
 }
 
 /**
