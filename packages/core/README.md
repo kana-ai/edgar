@@ -10,7 +10,7 @@ The base every other package builds on: results and problems, ids, secrets, outs
 - Secrets: `Secret`, `secret`, `environmentSecrets` and `workspaceSecrets`.
 - Outside text: `untrusted`, `fence` and `UntrustedText`.
 - Ids: `runId`, `projectId`, `sessionId` and the other branded ids, with `Brand`.
-- Outside calls and concurrency: `providerError`, `MappingRow`, `fanOut` and `keyedCall`.
+- Outside calls and concurrency: `providerError`, `MappingRow`, `fanOut`, `keyedCall`, and `inBackground` with `isBackground`, which mark a signal's calls as background work.
 
 ## Depends on
 

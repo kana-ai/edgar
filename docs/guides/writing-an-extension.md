@@ -51,6 +51,8 @@ A capability never throws for a failure a correct program expects: a refused tok
 
 Keep one table from HTTP status or vendor code to these facts, and test it with real answers from the service. Throw only for a broken invariant, which is a bug.
 
+A rate limit is a failure of kind `rate_limited`, with `retryAt` set to when the service said the call may be sent again. A feed's poll that ends this way counts as no failure: the feed is polled again at `retryAt`. EDGAR makes the signal of a feed's poll and of a watch's check with `inBackground` from `@edgar/core`, so `isBackground(signal)` tells a capability that the call is background work. A service whose quota several kinds of call share can refuse those first when the quota runs low, and keep the rest for runs' steps, as the GitHub extension does.
+
 ## 4. Treat outside text as untrusted
 
 Wrap any text from outside, such as a title, a body or a log line, with `untrusted()`. It reaches a prompt only through `fence`, which marks it as data with no authority.

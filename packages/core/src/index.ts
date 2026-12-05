@@ -69,6 +69,7 @@ export {
   type FanOutOptions,
   type FanOutWork,
 } from './concurrency/fanout';
+export { inBackground, isBackground } from './concurrency/background';
 export { keyedCall, type KeyedOptions } from './concurrency/unsettled';
 export {
   badAnswerError,

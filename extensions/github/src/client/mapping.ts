@@ -393,3 +393,23 @@ export function badAnswer(call: Call, cause: unknown): ProviderError {
 export function notSent(found: Problem, call: Call, cause?: unknown): ProviderError {
   return notSentError('github', found, call, cause);
 }
+
+/**
+ * Builds the failure of a call Edgar kept back because the quota it counts against is held: empty, or down to the reserve kept for runs' steps for a background call.
+ * @param call The call.
+ * @param reset When the quota resets.
+ * @returns A temporary rate limit, never sent, that may be sent again at the reset.
+ */
+export function quotaHeld(call: Call, reset: Date): ProviderError {
+  const found = problem(errors, 'error_github_rate_limited', {
+    operation: call.operation,
+    reset: reset.toISOString(),
+  });
+  return providerError('github', found, call, {
+    retry: 'temporary',
+    progress: 'not_sent',
+    vendorCode: undefined,
+    cause: 'the quota is held until its reset',
+    retryAt: reset,
+  });
+}

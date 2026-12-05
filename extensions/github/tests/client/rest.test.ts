@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { FetchRefused, Secret } from '@edgar/core';
+import { FetchRefused, inBackground, Secret } from '@edgar/core';
 import { z } from 'zod';
 import {
   apiVersion,
   githubApi,
   issueAddress,
+  keptAnswers,
+  keptBytes,
+  keptEntryBytes,
   maximumBytes,
   parsedRest,
   rest,
@@ -36,6 +39,162 @@ async function call(
     new AbortController().signal,
   );
   return { result, sent: fake.sent };
+}
+
+describe('rest under a held quota', () => {
+  const reset = new Date('2099-01-01T00:00:00.000Z');
+
+  /**
+   * Sends one GET through a credential whose quota is held for background calls only.
+   * @param signal The call's signal.
+   * @returns The result and what was sent.
+   */
+  async function heldCall(signal: AbortSignal) {
+    const fake = replay([await fixture('issues')]);
+    const token = {
+      ...fixedCredential(new Secret('ghp_token')),
+      held: (_resource: string, background: boolean) => (background ? reset : undefined),
+    };
+    const result = await rest(
+      {
+        fetch: fake.fetch,
+        token,
+        method: 'GET',
+        path: '/repos/acme/app/pulls/1',
+        operation: 'pulls.get',
+        target: 'acme/app',
+      },
+      signal,
+    );
+    return { result, sent: fake.sent };
+  }
+
+  test('sends nothing for a background call and answers rate limited until the reset', async () => {
+    const { result, sent } = await heldCall(inBackground(new AbortController().signal));
+    expect(sent).toEqual([]);
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        code: 'error_github_rate_limited',
+        kind: 'rate_limited',
+        retry: 'temporary',
+        progress: 'not_sent',
+        retryAt: reset,
+        operation: 'pulls.get',
+      },
+    });
+  });
+
+  test("sends a step's call while only background calls are held", async () => {
+    const { result, sent } = await heldCall(new AbortController().signal);
+    expect([result.ok, sent.length]).toEqual([true, 1]);
+  });
+});
+
+describe('rest with kept answers', () => {
+  test('reads an unchanged answer again as a conditional read, and hands back the kept answer for the 304', async () => {
+    const fake = replay([await fixture('issues'), await fixture('unchanged')]);
+    const token = { ...fixedCredential(new Secret('ghp_token')), answers: keptAnswers() };
+    const read = () =>
+      rest(
+        {
+          fetch: fake.fetch,
+          token,
+          method: 'GET',
+          path: '/repos/acme/app/issues',
+          operation: 'issues.list',
+          target: 'acme/app',
+        },
+        new AbortController().signal,
+      );
+    const first = await read();
+    const second = await read();
+    expect(sent(fake)).toEqual([null, first.ok ? first.value.etag : 'unread']);
+    expect(second).toEqual(first);
+  });
+
+  test('keeps nothing for a call that names its own ETag or writes', async () => {
+    const fake = replay([await fixture('issues'), answer(201, { id: 1 })]);
+    const token = { ...fixedCredential(new Secret('ghp_token')), answers: keptAnswers() };
+    const base = {
+      fetch: fake.fetch,
+      token,
+      path: '/repos/acme/app/issues',
+      operation: 'issues.list',
+      target: 'acme/app',
+    };
+    await rest({ ...base, method: 'GET', etag: null }, new AbortController().signal);
+    await rest({ ...base, method: 'POST', body: {} }, new AbortController().signal);
+    expect(token.answers.entries.size).toBe(0);
+  });
+});
+
+describe('rest keeping answers within bounds', () => {
+  /**
+   * An answer with an ETag and a JSON string body of about this many bytes.
+   * @param bytes The body's size.
+   * @param tag The ETag.
+   * @returns The response.
+   */
+  function sized(bytes: number, tag: string): Response {
+    return new Response(JSON.stringify('x'.repeat(bytes - 2)), {
+      status: 200,
+      headers: { etag: tag, 'content-type': 'application/json' },
+    });
+  }
+
+  /**
+   * Reads one path through a credential that keeps answers.
+   * @param token The credential.
+   * @param fetch The fetcher.
+   * @param path The path.
+   * @returns The result.
+   */
+  function read(
+    token: ReturnType<typeof fixedCredential> & {
+      readonly answers: ReturnType<typeof keptAnswers>;
+    },
+    fetch: ReturnType<typeof replay>['fetch'],
+    path: string,
+  ) {
+    return rest(
+      { fetch, token, method: 'GET', path, operation: 'pulls.get', target: 'acme/app' },
+      new AbortController().signal,
+    );
+  }
+
+  test('keeps the bodies within the byte bound, drops the least recently used first, and counts a 304 as a use', async () => {
+    const quarter = keptEntryBytes;
+    const count = keptBytes / quarter;
+    const fills = Array.from({ length: count }, (_, index) => sized(quarter, `"t${index}"`));
+    const fake = replay([...fills, await fixture('unchanged'), sized(quarter, '"late"')]);
+    const token = { ...fixedCredential(new Secret('ghp_token')), answers: keptAnswers() };
+    for (let index = 0; index < count; index += 1) await read(token, fake.fetch, `/p/${index}`);
+    await read(token, fake.fetch, '/p/0');
+    await read(token, fake.fetch, '/p/late');
+    expect(token.answers.bytes).toBeLessThanOrEqual(keptBytes);
+    expect([...token.answers.entries.keys()]).toEqual([
+      ...Array.from({ length: count - 2 }, (_, index) => `/p/${index + 2}`),
+      '/p/0',
+      '/p/late',
+    ]);
+  });
+
+  test('keeps no body over the bound for one answer', async () => {
+    const fake = replay([sized(keptEntryBytes + 1, '"big"')]);
+    const token = { ...fixedCredential(new Secret('ghp_token')), answers: keptAnswers() };
+    await read(token, fake.fetch, '/p/big');
+    expect([token.answers.entries.size, token.answers.bytes]).toEqual([0, 0]);
+  });
+});
+
+/**
+ * Reads the If-None-Match header of every call a fake fetcher saw.
+ * @param fake The fake fetcher.
+ * @returns Each call's header, null when it sent none.
+ */
+function sent(fake: ReturnType<typeof replay>): (string | null)[] {
+  return fake.sent.map((call) => call.headers.get('if-none-match'));
 }
 
 describe('rest', () => {
