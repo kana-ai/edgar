@@ -145,6 +145,39 @@ export async function allowCard(
 }
 
 /**
+ * Carries the open pause's allowance along with a card that moved to another project: the allowance names the card in its project, so the run the move starts there is claimed as the card's other runs are; an allowance of another card, or no pause, is left as it is.
+ * @param open The move's transaction.
+ * @param card The card's project before the move, and the card.
+ * @param card.project The project the card leaves.
+ * @param card.ticket The card.
+ * @param to The project the card moves to.
+ * @param run The run the move started.
+ * @returns Nothing.
+ */
+export async function followCard(
+  open: DatabaseTransaction,
+  card: { readonly project: string; readonly ticket: string },
+  to: string,
+  run: RunId,
+): Promise<void> {
+  const followed = await open
+    .updateTable('pauses')
+    .set({ allowed_project_id: to })
+    .where('resumed_at', 'is', null)
+    .where('allowed_project_id', '=', card.project)
+    .where('allowed_ticket', '=', card.ticket)
+    .returning('id')
+    .executeTakeFirst();
+  if (followed === undefined) return;
+  await recordAudit(open, {
+    actor: null,
+    action: 'work.allowed',
+    target: 'workspace',
+    detail: { run, ticket: card.ticket },
+  });
+}
+
+/**
  * Takes back the card the open pause let start, so the pause holds every card again.
  * @param open The action's transaction.
  * @param member Who takes it back, or null for the server's own command line.
