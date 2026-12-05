@@ -3,6 +3,7 @@ import {
   feedPosition,
   microUsd,
   ok,
+  runId,
   untrusted,
   upstreamId,
   type FeedComment,
@@ -344,6 +345,29 @@ async function leave(member: string): Promise<void> {
 }
 
 /**
+ * Finishes every unfinished revise run of a project, so the run it revised rests again and the next comment starts its own revision.
+ * @param project The project.
+ * @returns Once each has succeeded.
+ */
+async function revisionsDone(project: ProjectId): Promise<void> {
+  const open = await database()
+    .selectFrom('runs')
+    .select('id')
+    .where('project_id', '=', project)
+    .where('trigger_key', 'like', 'revise:%')
+    .where('status', 'not in', ['succeeded', 'failed', 'cancelled'])
+    .execute();
+  for (const run of open) {
+    await placeRun(database(), runId.parse(run.id), 'running');
+    await database()
+      .updateTable('runs')
+      .set({ status: 'succeeded', finished_at: new Date() })
+      .where('id', '=', run.id)
+      .execute();
+  }
+}
+
+/**
  * Reads whom a project's runs of some trigger keys record as their requester, oldest first.
  * @param project The project.
  * @param keys The start of their trigger keys.
@@ -382,6 +406,7 @@ describe('comments', () => {
     const project = await oneFeed();
     const parent = await readyRun(project);
     const first = await poll(project, [comment('c1')]);
+    await revisionsDone(project);
     const later = await poll(project, [comment('c1'), comment('c2')]);
     const { runs, signals } = await startedFor(project);
     expect([first, later]).toEqual([1, 1]);
@@ -498,11 +523,7 @@ describe('comments', () => {
     expect(await poll(project, [comment('c8')])).toBe(0);
     expect(await heldOn(parent)).toEqual(['c8']);
     expect(await taking(parent)).toBe(false);
-    await database()
-      .updateTable('runs')
-      .set({ status: 'succeeded', finished_at: new Date() })
-      .where('trigger_key', '=', 'revise:c7')
-      .execute();
+    await revisionsDone(project);
     expect(await taking(parent)).toBe(true);
     const keys = (await startedFor(project)).runs.map((run) => run.trigger_key);
     expect(keys).toEqual(['revise:c7', 'revise:c8']);
@@ -1398,6 +1419,7 @@ describe('talk between people on a card Edgar holds', () => {
     await readyRun(project);
     const edgarThread = { startedByEdgar: true } as const;
     expect(await poll(project, [comment('t5', { body: background, thread: edgarThread })])).toBe(1);
+    await revisionsDone(project);
     const mention = { body: askingEdgar, thread: personThread, addressesOthers: true };
     expect(await poll(project, [comment('t6', mention)])).toBe(1);
     expect(await revisions(project)).toEqual(['revise:t5', 'revise:t6']);
@@ -1461,8 +1483,10 @@ describe('the person a comment run records as its requester', () => {
     if (before === undefined || signed === undefined || after === undefined)
       throw new Error('three comments');
     expect(await poll(project, [before])).toBe(1);
+    await revisionsDone(project);
     const member = await signIn('team@example.com');
     expect(await poll(project, [signed])).toBe(1);
+    await revisionsDone(project);
     await leave(member);
     expect(await poll(project, [after])).toBe(1);
     expect(await requesters(project, 'revise:')).toEqual([
