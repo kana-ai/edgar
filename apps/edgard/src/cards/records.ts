@@ -29,7 +29,13 @@ import {
   type Result,
   type Retry,
 } from '@edgar/core';
-import { jsonb, transaction, type Database, type DatabaseTransaction } from '@edgar/database';
+import {
+  jsonb,
+  transaction,
+  type Database,
+  type DatabaseTransaction,
+  type JsonValue,
+} from '@edgar/database';
 import {
   cardStage,
   claimWriter,
@@ -267,12 +273,30 @@ export function replayOf(database: Database): CardPorts['replay'] {
 }
 
 /**
- * Builds the port that reads the input the revised run's `opened` step was stored with, the same read as `storedOf` on another run.
+ * Builds the port that reads the input the revised run's `opened` step was stored with, the same read as `storedOf` on another run, with the verdict the run keeps now, from its newest step that holds one, so what a later revision's review left open counts.
  * @param database The worker's database.
  * @returns The port.
  */
 export function parentOf(database: Database): RevisePorts['parent'] {
-  return (context, run) => inputOf(database, context, run, 'opened');
+  return async (context, run) => {
+    const opened = await inputOf(database, context, run, 'opened');
+    if (!opened.ok) return opened;
+    const state = opened.value;
+    if (typeof state !== 'object' || state === null || Array.isArray(state)) return opened;
+    const newest = await reading(database, context, (open) =>
+      open
+        .selectFrom('steps')
+        .select(sql<JsonValue>`input -> 'vetting'`.as('vetting'))
+        .where('run_id', '=', runId.parse(run))
+        .where(sql<boolean>`input -> 'vetting' is not null`)
+        .orderBy('iteration', 'desc')
+        .orderBy('seq', 'desc')
+        .limit(1)
+        .executeTakeFirst(),
+    );
+    if (!newest.ok) return newest;
+    return newest.value === undefined ? opened : ok({ ...state, vetting: newest.value.vetting });
+  };
 }
 
 /**

@@ -10,6 +10,7 @@ import {
   Findings,
   Reviewable,
   Reviewed,
+  reviewerFindingLimit,
 } from '../shared/state';
 import { changedLines, diffStat, smallChangeLines } from '../verdicts/review';
 import { bounded } from './claim';
@@ -36,7 +37,7 @@ function unproven({
 }
 
 /**
- * Reads the reviewer's findings, with the size of the change's whole diff for the bouncer; a reviewer that could not read the change skips the bouncer, so its word is recorded as a round with no review and never dropped, and a second review of a small change that finds nothing skips it too, keeping the first round's risk, since the bouncer would only rate the change again.
+ * Reads the reviewer's findings, after what an earlier revision's review left open for the bouncer to uphold or drop again, with the size of the change's whole diff for the bouncer; a reviewer that could not read the change skips the bouncer, so its word is recorded as a round with no review and never dropped, and a second review of a small change that finds nothing skips it too, keeping the first round's risk, since the bouncer would only rate the change again.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply The reviewer's reply.
@@ -64,11 +65,12 @@ export async function reviewed(
   const { value: listed, state } = read.value;
   const { diff, delta: _delta, ...verified } = state;
   if ('findings' in listed) {
-    const findings = listed.findings.map(unproven);
-    const risk = keptRisk(verified.rounds, diff, findings.length);
-    if (risk === undefined) return ok({ ...verified, findings, diffStat: diffStat(diff) });
+    const { recheck = [], ...rest } = verified;
+    const findings = [...recheck, ...listed.findings.map(unproven)].slice(0, reviewerFindingLimit);
+    const risk = keptRisk(rest.rounds, diff, findings.length);
+    if (risk === undefined) return ok({ ...rest, findings, diffStat: diffStat(diff) });
     const clean = { findings: [], upheld: [], dropped: [], unreviewed: null, risk };
-    return ok(new Jump('round', { ...verified, ...clean }));
+    return ok(new Jump('round', { ...rest, ...clean }));
   }
   const { unreviewed } = listed;
   return ok(new Jump('round', { ...verified, findings: [], upheld: [], dropped: [], unreviewed }));

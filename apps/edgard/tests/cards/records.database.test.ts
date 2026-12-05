@@ -1261,6 +1261,45 @@ describe('the parent port', () => {
     });
   });
 
+  test("reads the verdict the revised run keeps now, from its newest step that holds one, so a later revision's left-open list counts", async () => {
+    const parent = await runOf('revising');
+    const child = await runOf('revising');
+    const first = { verdict: 'ship', untested: [] };
+    const now = {
+      verdict: 'hold',
+      untested: [{ what: 'A', why: 'B' }],
+      leftOpen: [{ what: 'A', why: 'B' }],
+    };
+    await stepOf(parent, {
+      name: 'opened',
+      seq: 12,
+      iteration: 0,
+      input: { branch: 'edgar/web-1', vetting: first },
+    });
+    await stepOf(parent, {
+      name: 'merge',
+      seq: 20,
+      iteration: 0,
+      input: { branch: 'edgar/web-1', vetting: { verdict: 'ship', untested: [] } },
+    });
+    await stepOf(parent, {
+      name: 'merge',
+      seq: 31,
+      iteration: 1,
+      input: { branch: 'edgar/web-1', vetting: now },
+    });
+    await stepOf(parent, {
+      name: 'merged',
+      seq: 32,
+      iteration: 1,
+      input: { branch: 'edgar/web-1' },
+    });
+    expect(await parentOf(fresh.database)({ runId: child, step: 'taken' }, parent)).toEqual({
+      ok: true,
+      value: { branch: 'edgar/web-1', vetting: now },
+    });
+  });
+
   test('refuses a run that never opened a pull request, or is not a run id, for good', async () => {
     const parent = await runOf('revising');
     const child = await runOf('revising');
