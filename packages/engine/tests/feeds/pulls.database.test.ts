@@ -409,6 +409,7 @@ describe('watchPulls reading comments', () => {
           release,
           budget: microUsd.parse(1_000_000),
           deadlineSeconds: 3600,
+          kinds: new Map(),
         },
       },
     };

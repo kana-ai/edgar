@@ -4,9 +4,10 @@ import { sql } from 'kysely';
 import { z } from 'zod';
 import { budgetSignal } from '../steps/budget';
 import { sendSignal } from '../store/signals';
-import { startedBy } from './family';
+import { filedCard, startedBy } from './family';
 import type { CommentFeed, CommentOptions } from './intake';
 import { threadInput } from './runs';
+import { clipUnits, longestInstruction } from './text';
 
 /** The answers a question offers, as its row keeps them. */
 const QuestionOptions = z.array(z.object({ optionId: z.string(), label: z.string() }));
@@ -41,9 +42,6 @@ export function answerWords(line: string): string {
   return folded(line.replaceAll(/(^|\s)@[\w.-]+/g, ' '));
 }
 
-/** The longest instruction a person wait takes beside or instead of an answer. */
-const longestInstruction = 4000;
-
 /**
  * Reads a reply to a question with answers as the web app sends an answer, dropping the lines it quotes: when its first line names one of the answers by its label or its id, with any @handle, case and marks aside, that answer, with the lines after it as the person's instruction; otherwise the whole reply as an instruction, which the waiting step takes or refuses.
  * @param body The reply's text.
@@ -61,17 +59,19 @@ export function replyAnswer(
   const picked = options.find((option) =>
     [option.label, option.optionId].some((name) => folded(name) === words),
   );
-  const rest = lines
-    .slice(picked === undefined ? first : first + 1)
-    .join('\n')
-    .trim()
-    .slice(0, longestInstruction);
+  const rest = clipUnits(
+    lines
+      .slice(picked === undefined ? first : first + 1)
+      .join('\n')
+      .trim(),
+    longestInstruction,
+  );
   if (picked === undefined) return { text: rest };
   return rest === '' ? { answer: picked.optionId } : { answer: picked.optionId, text: rest };
 }
 
 /**
- * Finds the run whose open question a comment answers, with the answers that question offers: in the feed's project, waiting on a person at a question, never on its budget, which only the budget's own answer settles, and either about the card the comment is on (started from it, or a revise run of this feed whose card it is) or owning the pull request it is on.
+ * Finds the run whose open question a comment answers, with the answers that question offers: in the feed's project, waiting on a person at a question, never on its budget, which only the budget's own answer settles, and either about the card the comment is on (started from it, a revise run of this feed whose card it is, or a run whose card Edgar filed and the comment is on) or owning the pull request it is on.
  * @param open The page's transaction.
  * @param feed The comment's feed.
  * @param comment The comment.
@@ -105,6 +105,7 @@ export async function askingRun(
             sql<boolean>`runs.settings->>'feed' = ${feed.name}`,
           ]),
         ]),
+        filedCard(feed.mount ?? feed.extension, comment.on),
         sql<boolean>`exists (select 1 from steps p where p.run_id = runs.id and p.output->'pull'->>'url' = ${comment.onUrl})`,
       ]),
     )

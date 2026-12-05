@@ -116,6 +116,18 @@ describe('planPrompt', () => {
   });
 });
 
+describe("a team member's instruction from the card", () => {
+  test('reaches triage and the plan, fenced, and is absent without one', () => {
+    const state = seenState({ instruction: 'Pin the client to 4.2.' });
+    const triaged = Triaged.parse({ ...state, reason: 'Do it.', replan: null });
+    for (const prompt of [triagePrompt(state), planPrompt(triaged)]) {
+      expect(prompt).toContain('asked Edgar on the card to work on it again');
+      expect(prompt).toContain('Pin the client to 4.2.');
+    }
+    expect(triagePrompt(seenState())).not.toContain('asked Edgar on the card');
+  });
+});
+
 describe('protected paths in triage and the plan', () => {
   const guarded = () => {
     const state = seenState();

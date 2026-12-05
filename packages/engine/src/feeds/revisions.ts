@@ -3,7 +3,7 @@ import type { DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { cardNameOf } from '../delivery/endings';
 import { pullSignal } from '../store/signals';
-import { ofCards } from './family';
+import { filedCard, ofCards } from './family';
 import type { CommentFeed } from './intake';
 
 /** A run a comment may revise: ready to merge or parked after its draft, with the pull request it opened, its card's short key when its feeder gave one, and the card Edgar filed for it on its tracker, which the revision writes to as well. */
@@ -16,7 +16,7 @@ interface Revisable {
 }
 
 /**
- * Finds the run a comment can revise: in the feed's project, waiting for its pull request to merge or parked, holding a step output with the pull request it opened, and either started from the card the comment is on, or a retry of such a run, or owning the pull request it is on; revise and answer runs never count.
+ * Finds the run a comment can revise: in the feed's project, waiting for its pull request to merge or parked, holding a step output with the pull request it opened, and either started from the card the comment is on, or a retry of such a run, or the run whose card Edgar filed and the comment is on, or owning the pull request it is on; revise and answer runs never count.
  * @param open The page's transaction.
  * @param feed The comment's feed.
  * @param comment The comment.
@@ -55,6 +55,7 @@ export async function revisableRun(
     .where((where) =>
       where.or([
         where.and([where('runs.ticket', '=', comment.on), ofCards(feed.extension)]),
+        filedCard(feed.mount ?? feed.extension, comment.on),
         where(pull, '=', comment.onUrl),
       ]),
     )

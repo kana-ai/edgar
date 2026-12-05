@@ -13,12 +13,12 @@ import { enqueueSilence } from '../delivery/silence';
 import { storeComments } from './comments';
 import { feedsOf, ownerOf, routeOf, type RouteNote } from './routes';
 import { sightingKey, tell, type Sighting } from './recurrence';
-import { intake, trustOf } from './trust';
+import { intake, rulesOf, trustOf } from './trust';
 import { cancelClosed } from './cancel';
 import { stampedFailure } from './claim';
 import { waits } from './family';
 import { cleanedOf, closes, insertItem, misfitOf, skippedFacts, wakes } from './items';
-import { rulesOf, runFor } from './start';
+import { runFor } from './start';
 import type {
   PageRoutes,
   PageTally,

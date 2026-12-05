@@ -108,6 +108,7 @@ function options(source: Feeder): PollOptions {
     timeoutSeconds: 5,
     maxPages: 5,
     signal: new AbortController().signal,
+    kinds: new Map(),
   };
 }
 

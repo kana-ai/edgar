@@ -32,7 +32,7 @@ export interface PollOptions {
   readonly signal: AbortSignal;
   readonly routes?: ReadonlyMap<string, Routing> | undefined;
   readonly fixes?: FixChecks | undefined;
-  readonly kinds?: ReadonlyMap<string, string> | undefined;
+  readonly kinds: ReadonlyMap<string, string>;
 }
 
 /** A sighting that started no run while the run that fixed its card writes back nowhere, so nobody was told: the item, the fixed run and why. */

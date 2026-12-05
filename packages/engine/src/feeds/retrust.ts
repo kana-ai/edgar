@@ -6,9 +6,8 @@ import {
   type JsonValue,
 } from '@edgar/database';
 import { z } from 'zod';
-import { rulesOf } from './start';
 import { feedSettings } from './sync';
-import { trustOf, type TrustRules } from './trust';
+import { rulesOf, trustOf, type TrustRules } from './trust';
 import type { PollOptions } from './types';
 
 /** A run's settings as a retry reads them: the feed whose rules decided its trust, the mode that trust gave it, and what it kept of its item. */

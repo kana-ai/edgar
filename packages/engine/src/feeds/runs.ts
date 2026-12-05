@@ -2,8 +2,9 @@ import { fence, type FeedComment } from '@edgar/core';
 import type { Workflow } from '../steps/define';
 import type { NewRun } from '../store/runs';
 import type { CommentFeed, CommentOptions } from './intake';
+import type { Reopening } from './reopen';
 import type { Revision } from './revisions';
-import { clean, clipBytes } from './text';
+import { clean, clipBytes, clipUnits, longestInstruction } from './text';
 
 /**
  * Fences a comment's text as untrusted, headed with its id and what it was posted on.
@@ -126,5 +127,33 @@ export function answerRun(
       tracker: feed.settings.tracker,
     },
     input: threadInput(feed, comment, trust),
+  };
+}
+
+/**
+ * The run a page's team comments on a card Edgar filed start when its run ended without a merged change: a retry of that run from its start, keyed on the newest comment's id, with its settings, so it writes to the same filed card, and with the comments, oldest first and clipped, as its `instruction` when they hold any text, in place of any instruction the retried run carried, which triage and the plan read as the team's instruction.
+ * @param reopening The ended run, its project's feed and the page's comments on its card.
+ * @param options The release, budget and deadline.
+ * @returns The new run, or undefined for a reopening with no comment.
+ */
+export function reopenRun(reopening: Reopening, options: CommentOptions): NewRun | undefined {
+  const { ended, feed } = reopening;
+  const ordered = [...reopening.comments].sort(
+    (left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt),
+  );
+  const newest = ordered.at(-1);
+  if (newest === undefined) return undefined;
+  const joined = ordered.map((comment) => comment.body.trim()).join('\n\n');
+  const said = clipUnits(joined, longestInstruction).trim();
+  const kept = Object.entries(ended.input).filter(([key]) => key !== 'instruction');
+  return {
+    ...baseRun(feed, options),
+    workflow: ended.workflow,
+    triggerKey: `retry:comment:${newest.commentId}`,
+    title: ended.title,
+    ticket: ended.ticket,
+    settings: ended.settings,
+    input: { ...Object.fromEntries(kept), ...(said === '' ? {} : { instruction: said }) },
+    retry: { of: ended.id, fromStage: 0 },
   };
 }

@@ -23,3 +23,18 @@ export function clipBytes(text: string, max: number): string {
 export function clean(text: string): string {
   return text.replaceAll(nul, '');
 }
+
+/** The longest instruction a person wait takes beside or instead of an answer, and a run that picks a card back up carries. */
+export const longestInstruction = 4000;
+
+/**
+ * Cuts text to at most a number of UTF-16 code units, as a schema counts them, never between the two halves of one character, which jsonb refuses.
+ * @param text The text.
+ * @param max The most code units.
+ * @returns The text, or its longest head that fits.
+ */
+export function clipUnits(text: string, max: number): string {
+  const cut = text.slice(0, max);
+  const last = cut.charCodeAt(cut.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+}

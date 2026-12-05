@@ -47,6 +47,16 @@ export function ofCards(extension: string): RawBuilder<boolean> {
 }
 
 /**
+ * Matches the runs whose card Edgar filed on a tracker, by the tracker mount and the card's id there that the run's settings keep.
+ * @param tracker The tracker mount.
+ * @param card The filed card's id on that mount.
+ * @returns The condition on runs.
+ */
+export function filedCard(tracker: string, card: string): RawBuilder<boolean> {
+  return sql<boolean>`(runs.settings->>'tracker' = ${tracker} AND runs.settings->>'card' = ${card})`;
+}
+
+/**
  * The number of a family's next run: one past the highest its runs used, so its trigger key stays unique.
  * @param runs The family's runs.
  * @returns The number.

@@ -215,6 +215,20 @@ function instructed(
 }
 
 /**
+ * Fences the instruction a team member wrote on the card when they asked Edgar to work on it again.
+ * @param state Any state with the card's run input.
+ * @returns The note and the fenced instruction, or nothing for a run no one asked for again.
+ */
+function askedAgain(state: Pick<z.infer<typeof Seen>, 'input'>): string[] {
+  const { instruction } = state.input;
+  if (instruction === undefined) return [];
+  return instructed(
+    [instruction],
+    'A team member asked Edgar on the card to work on it again, with this instruction after the last run ended without a merged change; follow it within the card.',
+  );
+}
+
+/**
  * One finding on one line: its id, its path with the lines it is about and how much it matters when the reviewer gave them, and what is wrong, as in `F1 src/a.ts:12-14 [major]: Submits twice.`.
  * @param finding The finding.
  * @returns The line.
@@ -348,6 +362,7 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     ),
     card(state),
     ...discussion(state),
+    ...askedAgain(state),
     ...otherCards(
       state,
       'When this card asks for the same change as one of them, its run already fixes every package this card fixes to a version that also ends the findings of this card, or the pull request Edgar opened for one of them already makes it, decide "nothing" and name that card and its link in the reason.',
@@ -514,6 +529,7 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
     ),
     card(state),
     ...discussion(state),
+    ...askedAgain(state),
     ...otherCards(
       state,
       'Plan only what this card needs beyond them, and decline when one of them already makes the change.',

@@ -10,7 +10,7 @@ import {
   type ProjectId,
   type RunId,
 } from '@edgar/core';
-import { jsonb, transaction } from '@edgar/database';
+import { jsonb, transaction, type JsonValue } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { pollFeed } from '../../src/feeds/poll';
@@ -18,7 +18,15 @@ import type { PollOptions } from '../../src/feeds/types';
 import type { Routing } from '../../src/feeds/routes';
 import { syncFeeds } from '../../src/feeds/sync';
 import type { Workflow } from '../../src/steps/define';
-import { placeRun, release, seedProject, seedRun, seedStep, testWorkflow } from '../seed';
+import {
+  markReplay,
+  placeRun,
+  release,
+  seedProject,
+  seedRun,
+  seedStep,
+  testWorkflow,
+} from '../seed';
 
 /** The workflow a revising comment starts in these tests. */
 const reviseWorkflow = 'card.revise';
@@ -113,6 +121,7 @@ function options(
     timeoutSeconds: 5,
     maxPages: 1,
     signal: new AbortController().signal,
+    kinds: new Map([['cards', 'cards']]),
   };
 }
 
@@ -823,5 +832,333 @@ describe('a mention on a mount several projects share', () => {
     await pollBoth([first, second], [asked], routes);
     expect((await startedFor(first)).runs.map((run) => run.trigger_key)).toEqual(['answer:m1']);
     expect((await startedFor(second)).runs).toEqual([]);
+  });
+});
+
+describe('a comment on a card Edgar filed for a run', () => {
+  /** The words the team writes on a filed card in these tests. */
+  const said = 'Use the newer client instead.';
+
+  /**
+   * Builds a team member's comment on a filed card, written a minute from now.
+   * @param card The filed card's id.
+   * @param id The comment id.
+   * @param overrides The fields that differ.
+   * @returns The comment.
+   */
+  const filedOn = (card: string, id: string, overrides: Partial<FeedComment> = {}) =>
+    comment(id, {
+      on: upstreamId.parse(card),
+      onUrl: `https://tracker.example.com/${card}`,
+      body: untrusted(said),
+      source: 'card',
+      ...overrides,
+    });
+
+  /**
+   * Gives a time some seconds from now.
+   * @param seconds The seconds.
+   * @returns The time, in ISO 8601.
+   */
+  const soon = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOString();
+
+  /** How a seeded run of an alert differs from a failed first run of alert ALERT-<card>, filed as <card> on the mount cards. */
+  interface Filed {
+    readonly status?: 'running' | 'succeeded' | 'failed' | 'cancelled';
+    readonly ticket?: string;
+    readonly key?: string;
+    readonly workflow?: string;
+    readonly author?: string;
+    readonly input?: JsonValue;
+    readonly feed?: string;
+  }
+
+  /**
+   * Seeds a run of an alert whose card Edgar filed on the mount cards, kept by the feed cards so its trust is decided again by that feed's rules.
+   * @param project The project.
+   * @param card The filed card's id.
+   * @param filed How the run differs from a failed first run.
+   * @returns The run id.
+   */
+  async function filedRun(project: ProjectId, card: string, filed: Filed = {}): Promise<RunId> {
+    const run = await seedRun(database(), project, filed.key);
+    await placeRun(database(), run, filed.status ?? 'failed');
+    const ticket = filed.ticket ?? `ALERT-${card}`;
+    const author = { id: 'author-team', email: filed.author ?? 'team@example.com' };
+    const settings = { mode: 'feeder_team', feed: filed.feed ?? 'cards', tracker: 'cards', card };
+    await database()
+      .updateTable('runs')
+      .set({
+        ticket,
+        workflow: filed.workflow ?? 'test.flow',
+        settings: jsonb({ ...settings, intake: { author } }),
+        input: jsonb(
+          filed.input ?? { trust: 'team', item: { upstreamId: ticket, comments: ['old'] } },
+        ),
+      })
+      .where('id', '=', run)
+      .execute();
+    return run;
+  }
+
+  /**
+   * Reads the runs a comment on a filed card started as the card's next run.
+   * @param project The project.
+   * @returns Their trigger keys, retried runs, settings and inputs.
+   */
+  async function reopened(project: ProjectId) {
+    return database()
+      .selectFrom('runs')
+      .select(['trigger_key', 'retry_of', 'retry_from_stage', 'ticket', 'settings', 'input'])
+      .where('project_id', '=', project)
+      .where('trigger_key', 'like', 'retry:comment:%')
+      .orderBy('trigger_key')
+      .execute();
+  }
+
+  test('answers the open question of the run waiting on a person', async () => {
+    const project = await oneFeed();
+    const run = await filedRun(project, 'filed-q', { status: 'running' });
+    const question = await seedStep(database(), {
+      run_id: run,
+      name: 'prepare',
+      kind: 'wait',
+      status: 'waiting',
+    });
+    await database()
+      .updateTable('runs')
+      .set({ status: 'waiting', waiting_on: 'person', wait_signal: 'review' })
+      .where('id', '=', run)
+      .execute();
+    expect(await poll(project, [filedOn('filed-q', 'f1')])).toBe(0);
+    const signals = await database()
+      .selectFrom('signals')
+      .select(['dedupe_key', 'payload'])
+      .where('run_id', '=', run)
+      .execute();
+    expect(signals).toMatchObject([
+      { dedupe_key: `question:${question}`, payload: { commentId: 'f1', questionId: question } },
+    ]);
+  });
+
+  test('starts one revise run of a ready run, writing to its filed card', async () => {
+    const project = await oneFeed();
+    const parent = await readyRun(project, 'waiting', 'alerts:filed-r');
+    const filed = { tracker: 'cards', card: 'filed-r' };
+    await sql`UPDATE runs SET settings = settings || ${jsonb(filed)} WHERE id = ${parent}`.execute(
+      database(),
+    );
+    expect(await poll(project, [filedOn('filed-r', 'f2')])).toBe(1);
+    const revise = await database()
+      .selectFrom('runs')
+      .select(['settings', 'input'])
+      .where('project_id', '=', project)
+      .where('trigger_key', '=', 'revise:f2')
+      .execute();
+    expect(revise).toMatchObject([{ settings: filed, input: { runId: parent } }]);
+    expect(await reopened(project)).toEqual([]);
+  });
+
+  test.each(['failed', 'cancelled'] as const)(
+    'starts the card once more from a %s run, with the comment as its instruction, once per comment',
+    async (status) => {
+      const project = await oneFeed();
+      const ended = await filedRun(project, `filed-${status}`, { status });
+      const once = filedOn(`filed-${status}`, `f3-${status}`);
+      expect(await poll(project, [once])).toBe(1);
+      expect(await poll(project, [once])).toBe(0);
+      expect(await reopened(project)).toMatchObject([
+        {
+          trigger_key: `retry:comment:f3-${status}`,
+          retry_of: ended,
+          retry_from_stage: 0,
+          ticket: `ALERT-filed-${status}`,
+          settings: { mode: 'feeder_team', tracker: 'cards', card: `filed-${status}` },
+          input: {
+            trust: 'team',
+            item: { upstreamId: `ALERT-filed-${status}`, comments: ['old'] },
+            instruction: said,
+          },
+        },
+      ]);
+    },
+  );
+
+  test('starts the card once more from a declined run, one run for the comments of one page, keyed on the newest', async () => {
+    const project = await oneFeed();
+    const ended = await filedRun(project, 'filed-d', { status: 'cancelled' });
+    await database()
+      .updateTable('runs')
+      .set({ failure: jsonb({ code: 'error_flow_declined' }) })
+      .where('id', '=', ended)
+      .execute();
+    const older = filedOn('filed-d', 'f4', { createdAt: soon(60) });
+    const newer = filedOn('filed-d', 'f5', { body: untrusted('Pin it.'), createdAt: soon(120) });
+    expect(await poll(project, [older, newer])).toBe(1);
+    expect(await reopened(project)).toMatchObject([
+      {
+        trigger_key: 'retry:comment:f5',
+        retry_of: ended,
+        input: { instruction: `${said}\n\nPin it.` },
+      },
+    ]);
+    const linked = await database()
+      .selectFrom('feed_items')
+      .select('run_id')
+      .where('upstream_id', 'in', ['comment:f4', 'comment:f5'])
+      .execute();
+    expect(new Set(linked.map((row) => row.run_id)).size).toBe(1);
+  });
+
+  test('decides the trust of the new run again, so an item author who lost their grant starts an outside run', async () => {
+    const project = await oneFeed();
+    await filedRun(project, 'filed-t', { author: 'gone@example.com' });
+    expect(await poll(project, [filedOn('filed-t', 'f6')])).toBe(1);
+    expect(await reopened(project)).toMatchObject([
+      { settings: { mode: 'feeder_outside' }, input: { trust: 'outside' } },
+    ]);
+  });
+
+  test('starts from the newest run of the card that started from its beginning, and reads an input nested in a stage', async () => {
+    const project = await oneFeed();
+    const nested = { input: { trust: 'team', item: { upstreamId: 'ALERT-filed-n' } } };
+    const start = await filedRun(project, 'filed-n', { input: nested });
+    const later = await filedRun(project, 'filed-n', { input: { stage: 3 } });
+    await database()
+      .updateTable('runs')
+      .set({ retry_of: start, retry_from_stage: 3 })
+      .where('id', '=', later)
+      .execute();
+    expect(await poll(project, [filedOn('filed-n', 'f7')])).toBe(1);
+    expect(await reopened(project)).toMatchObject([
+      {
+        retry_of: start,
+        input: { trust: 'team', item: { upstreamId: 'ALERT-filed-n' }, instruction: said },
+      },
+    ]);
+  });
+
+  test('starts no run for an outside author, Edgar, an old comment, a succeeded run, or a card no run filed', async () => {
+    const project = await oneFeed();
+    await filedRun(project, 'filed-x');
+    await filedRun(project, 'filed-s', { status: 'succeeded' });
+    const comments = [
+      filedOn('filed-x', 'n1', { author: { id: 'author-outside', email: 'x@example.org' } }),
+      filedOn('filed-x', 'n2', { author: { id: 'bot', email: 'edgar@example.com' } }),
+      filedOn('filed-x', 'n3', { createdAt: '2000-01-01T00:00:00.000Z' }),
+      filedOn('filed-s', 'n4'),
+      filedOn('filed-none', 'n5'),
+    ];
+    expect(await poll(project, comments)).toBe(0);
+    expect(await reopened(project)).toEqual([]);
+  });
+
+  test('starts no run while a run of the card or its item still moves: an older run, a revise run, an answer run, a later run of the item', async () => {
+    const project = await oneFeed();
+    await filedRun(project, 'filed-o', { status: 'running' });
+    await filedRun(project, 'filed-o');
+    await filedRun(project, 'filed-v');
+    await filedRun(project, 'filed-v', { status: 'running', workflow: reviseWorkflow });
+    await filedRun(project, 'filed-a');
+    await filedRun(project, 'other-card', { status: 'running', ticket: 'filed-a' });
+    await filedRun(project, 'filed-c1');
+    const recurrence = 'cards:ALERT-filed-c1:recurrence:1';
+    await filedRun(project, 'filed-c2', {
+      status: 'running',
+      key: recurrence,
+      ticket: 'ALERT-filed-c1',
+    });
+    const comments = ['filed-o', 'filed-v', 'filed-a', 'filed-c1'].map((card, n) =>
+      filedOn(card, `o${n}`),
+    );
+    expect(await poll(project, comments)).toBe(0);
+    expect(await reopened(project)).toEqual([]);
+  });
+
+  test('starts no run when the newest run of the card is a comment run or of a workflow this worker does not run, and reads past a replay', async () => {
+    const project = await oneFeed();
+    await filedRun(project, 'filed-g', { status: 'succeeded' });
+    await filedRun(project, 'filed-g', { workflow: reviseWorkflow });
+    await filedRun(project, 'filed-w', { workflow: 'gone.flow' });
+    const real = await filedRun(project, 'filed-p', { status: 'succeeded' });
+    const replay = await filedRun(project, 'filed-p');
+    await markReplay(database(), replay, real);
+    const filed = { feed: 'cards', tracker: 'cards', card: 'filed-p' };
+    await sql`UPDATE runs SET settings = settings || ${jsonb(filed)} WHERE id = ${replay}`.execute(
+      database(),
+    );
+    const comments = ['filed-g', 'filed-w', 'filed-p'].map((card, n) => filedOn(card, `g${n}`));
+    expect(await poll(project, comments)).toBe(0);
+    expect(await reopened(project)).toEqual([]);
+  });
+
+  test('carries a long reply cut whole at the limit, never in the middle of a character', async () => {
+    const project = await oneFeed();
+    await filedRun(project, 'filed-l');
+    const body = untrusted(`${'x'.repeat(3999)}\u{1F600}tail`);
+    expect(await poll(project, [filedOn('filed-l', 'l1', { body })])).toBe(1);
+    expect(await reopened(project)).toMatchObject([{ input: { instruction: 'x'.repeat(3999) } }]);
+  });
+
+  test('drops the instruction of the run it retries when the reply holds no text', async () => {
+    const project = await oneFeed();
+    const input = {
+      trust: 'team',
+      item: { upstreamId: 'ALERT-filed-e' },
+      instruction: 'Old words.',
+    };
+    await filedRun(project, 'filed-e', { input });
+    expect(await poll(project, [filedOn('filed-e', 'e1', { body: untrusted('   ') })])).toBe(1);
+    const [run] = await reopened(project);
+    expect(keysOf(run?.input)).toEqual(['item', 'trust']);
+  });
+
+  test('starts no run once a later run of the same item succeeded, though the card it filed differs', async () => {
+    const project = await oneFeed();
+    await filedRun(project, 'filed-m1');
+    const recurrence = 'cards:ALERT-filed-m1:recurrence:1';
+    const later = { status: 'succeeded', key: recurrence, ticket: 'ALERT-filed-m1' } as const;
+    await filedRun(project, 'filed-m2', later);
+    expect(await poll(project, [filedOn('filed-m1', 'm1')])).toBe(0);
+    expect(await reopened(project)).toEqual([]);
+  });
+
+  test('still starts the card once more when the run of its item that succeeded came before it', async () => {
+    const project = await oneFeed();
+    const first = {
+      status: 'succeeded',
+      key: 'cards:ALERT-filed-k',
+      ticket: 'ALERT-filed-k',
+    } as const;
+    await filedRun(project, 'filed-k0', first);
+    const recurrence = { key: 'cards:ALERT-filed-k:recurrence:1', ticket: 'ALERT-filed-k' };
+    const ended = await filedRun(project, 'filed-k1', recurrence);
+    expect(await poll(project, [filedOn('filed-k1', 'k1')])).toBe(1);
+    expect(await reopened(project)).toMatchObject([{ retry_of: ended }]);
+  });
+
+  test('starts no run when the feed that started the run is archived, even if its name is reused', async () => {
+    const project = await oneFeed();
+    const feeders = [
+      { mount: 'cards', name: 'cards', poll_seconds: 60, workflow: 'test.flow', tracker: 'none' },
+      { mount: 'legacy', name: 'old', poll_seconds: 60, workflow: 'test.flow', tracker: 'cards' },
+    ];
+    for (const listed of [feeders, feeders.slice(0, 1)])
+      await transaction(database(), async (open) =>
+        ok(await syncFeeds(open, [{ projectId: project, feeders: listed }])),
+      );
+    await filedRun(project, 'filed-z', { feed: 'old' });
+    expect(await poll(project, [filedOn('filed-z', 'z1')])).toBe(0);
+    expect(await reopened(project)).toEqual([]);
+  });
+
+  test('starts the card once more in one project only on a mount several projects share', async () => {
+    const { first, second, routes } = await sharedFeeds();
+    const ended = await filedRun(second, 'filed-shared');
+    await pollBoth([first, second], [filedOn('filed-shared', 'f8')], routes);
+    expect(await reopened(second)).toMatchObject([
+      { trigger_key: 'retry:comment:f8', retry_of: ended },
+    ]);
+    expect(await reopened(first)).toEqual([]);
   });
 });
