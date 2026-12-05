@@ -18,6 +18,12 @@ const checkPage = 100;
 /** The most job logs one read fetches. */
 const maximumLogs = 6;
 
+/** The most checks one read reports, and reads annotations for, which is what a reader keeps. */
+const maximumChecks = 40;
+
+/** Where a GitHub Actions check is defined in its repository: its workflow files and the local actions they use, which a change can edit to make the check print anything. */
+const actionsDefinitions: readonly string[] = ['.github/workflows/', '.github/actions/'];
+
 /** The characters kept from the end of a job's log. */
 export const logTail = 6000;
 
@@ -43,6 +49,7 @@ export const logHosts: readonly string[] = [
 const testName =
   /(?:^|[^a-z])(tests?|jest|vitest|pytest|mocha|spec|unit|e2e|integration)(?:[^a-z]|$)/i;
 
+/** GitHub's page of the check runs on a commit, with each run's app and its own report. */
 const Page = z.object({
   check_runs: z
     .array(
@@ -68,6 +75,7 @@ type Run = Omit<z.infer<typeof Page>['check_runs'][number], 'id'> & {
   readonly verdict: CheckVerdict;
 };
 
+/** GitHub's annotations of one check run, the first page. */
 const Annotations = z
   .array(
     z.object({
@@ -104,12 +112,14 @@ export async function evidence(
   const path = `/repos/${repository}/commits/${sha}/check-runs?${search.toString()}`;
   const found = await send(context, { method: 'GET', path, operation, repository }, Page, signal);
   if (!found.ok) return found;
-  const runs = newest(
-    found.value.check_runs.map((run): Run => ({
-      ...run,
-      id: String(run.id),
-      verdict: verdictOf(run.status, run.conclusion),
-    })),
+  const runs = kept(
+    newest(
+      found.value.check_runs.map((run): Run => ({
+        ...run,
+        id: String(run.id),
+        verdict: verdictOf(run.status, run.conclusion),
+      })),
+    ),
   );
   const logged = new Set(
     runs
@@ -121,9 +131,21 @@ export async function evidence(
   for (const run of runs) {
     const annotations = await annotationsOf(context, repository, run, signal);
     const log = logged.has(run.id) ? await jobLog(context, repository, run.id, signal) : null;
-    entries.push({ name: run.name, verdict: run.verdict, report: reportOf(run), annotations, log });
+    const definedBy = run.app?.slug === 'github-actions' ? actionsDefinitions : [];
+    const report = reportOf(run);
+    entries.push({ name: run.name, verdict: run.verdict, report, annotations, log, definedBy });
   }
   return ok(entries);
+}
+
+/**
+ * The checks one read reports: those whose log is read first, then failing ones, then the rest, at most `maximumChecks`, so annotations are read only for checks a reader keeps.
+ * @param runs Each check's newest run.
+ * @returns The runs kept, in that order.
+ */
+function kept(runs: readonly Run[]): readonly Run[] {
+  const rank = (run: Run) => (readsLog(run) ? 0 : run.verdict === 'failed' ? 1 : 2);
+  return [...runs].sort((left, right) => rank(left) - rank(right)).slice(0, maximumChecks);
 }
 
 /**
@@ -228,7 +250,7 @@ function onLogHost(host: string): boolean {
 }
 
 /**
- * Reads a log's body and keeps its last characters, giving up past the byte limit.
+ * Reads a log's body and keeps its last characters, giving up past the byte limit; the kept bytes start on a whole UTF-8 character, so no character is cut.
  * @param body The body.
  * @returns The end of the log, or null when it is too big or the read broke off.
  */
@@ -250,9 +272,32 @@ async function tailOf(body: ReadableStream<Uint8Array>): Promise<string | null> 
         while (kept.length > 1 && size - (kept[0]?.byteLength ?? 0) >= logTail * 4)
           size -= kept.shift()?.byteLength ?? 0;
       }
-      return Buffer.concat(kept).toString('utf8').slice(-logTail);
+      const bytes = Buffer.concat(kept).subarray(-logTail * 4);
+      return wholeTail(bytes.subarray(firstWhole(bytes)).toString('utf8'));
     },
     () => null,
   );
   return read.ok ? read.value : null;
+}
+
+/**
+ * Finds where the first whole UTF-8 character of some bytes begins, past the continuation bytes of one cut before them.
+ * @param bytes The bytes.
+ * @returns The index.
+ */
+function firstWhole(bytes: Uint8Array): number {
+  let start = 0;
+  while (start < Math.min(3, bytes.length) && ((bytes[start] ?? 0) & 0xc0) === 0x80) start += 1;
+  return start;
+}
+
+/**
+ * Keeps the last characters of a text without starting on the second half of a character JavaScript stores as two.
+ * @param text The text.
+ * @returns Its end, at most `logTail` long.
+ */
+function wholeTail(text: string): string {
+  const tail = text.slice(-logTail);
+  const first = tail.charCodeAt(0);
+  return first >= 0xdc00 && first <= 0xdfff ? tail.slice(1) : tail;
 }

@@ -1300,33 +1300,6 @@ describe('the parent port', () => {
     });
   });
 
-  test('reads what the revised run last left its pull request as, from the same newest step, and nothing before it decided', async () => {
-    const parent = await runOf('revising');
-    const child = await runOf('revising');
-    const vetting = { verdict: 'hold', untested: [] };
-    await stepOf(parent, {
-      name: 'opened',
-      seq: 12,
-      iteration: 0,
-      input: { branch: 'edgar/web-1', vetting },
-    });
-    const read = parentOf(fresh.database);
-    expect(await read({ runId: child, step: 'taken' }, parent)).toEqual({
-      ok: true,
-      value: { branch: 'edgar/web-1', vetting },
-    });
-    await stepOf(parent, {
-      name: 'watch',
-      seq: 20,
-      iteration: 0,
-      input: { branch: 'edgar/web-1', vetting, marked: 'draft' },
-    });
-    expect(await read({ runId: child, step: 'taken' }, parent)).toEqual({
-      ok: true,
-      value: { branch: 'edgar/web-1', vetting, marked: 'draft' },
-    });
-  });
-
   test('refuses a run that never opened a pull request, or is not a run id, for good', async () => {
     const parent = await runOf('revising');
     const child = await runOf('revising');

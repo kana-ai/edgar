@@ -154,13 +154,14 @@ export interface CheckRun {
   readonly verdict: CheckVerdict;
 }
 
-/** What CI reported about one check run on a commit, for a reader that judges whether the change was tested: its name and verdict, the report it wrote about itself, its annotations as `path:line: message` lines, and the end of its job's log when the check ran a job whose log the forge serves, else null. Every text is the forge's, bounded by the forge, and untrusted. */
+/** What CI reported about one check run on a commit, for a reader that judges whether the change was tested: its name and verdict, the report it wrote about itself, its annotations as `path:line: message` lines, and the end of its job's log when the check ran a job whose log the forge serves, else null, and `definedBy`, the path prefixes in the repository whose files define what the check runs and prints, such as a folder of CI workflow files, none when the check is defined outside the repository or the forge cannot tell. Every text is the forge's, bounded by the forge, and untrusted. */
 export interface CheckEvidence {
   readonly name: string;
   readonly verdict: CheckVerdict;
   readonly report: string;
   readonly annotations: readonly string[];
   readonly log: string | null;
+  readonly definedBy: readonly string[];
 }
 
 /** How git signs in to a forge's host to clone or fetch a private repository: the host, the user name, and the token, asked for at each call that reaches the host so a short-lived one is never stale. */
