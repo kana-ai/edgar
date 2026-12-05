@@ -102,9 +102,7 @@ describe('slots', () => {
         'core.fsmonitor=false',
         'core.trustctime=false',
         'core.pager=cat',
-      ].filter(
-        (entry) => !cloneConfig.includes(entry),
-      ),
+      ].filter((entry) => !cloneConfig.includes(entry)),
     ).toEqual([]);
   });
 

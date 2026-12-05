@@ -14,6 +14,7 @@
 #        edgar-session-run stop <session-id>
 #        edgar-session-run remove <run-id>
 set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 readonly config=/etc/edgar-sessions.conf
 readonly private_root=/run/edgar-sessions
@@ -39,22 +40,28 @@ limit() {
   (($2 <= $3)) || refuse "$1 is above its cap of $3"
 }
 
-# Gives a tree to a user: each file under it not yet theirs, never the folder itself and never through a link. find walks by
-# open folder and -execdir runs chown -h inside the folder find holds, with ./name, so a folder or name the service user swaps
-# for a link mid-walk is never followed out of the tree. Usage: give <owner for chown> <-uid|-user> <the same owner> <folder> [prune].
+# Gives a folder's content to a user, never the folder itself and never through a link: find names each entry of the folder
+# it holds open and -execdir runs chown -R -h inside it with ./name, and chown -R walks by open folder, so a folder or name
+# the service user swaps for a link mid-walk is never followed out. Usage: give <owner> <folder> [keep-git].
 give() {
-  if [[ -n ${5:-} ]]; then
-    find "$4" -mindepth 1 -path "$5" -prune -o ! "$2" "$3" -execdir chown -h -- "$1" {} +
+  if [[ -n ${3:-} ]]; then
+    find "$2" -mindepth 1 -maxdepth 1 ! -name .git -execdir chown -R -h -- "$1" {} +
   else
-    find "$4" -mindepth 1 ! "$2" "$3" -execdir chown -h -- "$1" {} +
+    find "$2" -mindepth 1 -maxdepth 1 -execdir chown -R -h -- "$1" {} +
   fi
 }
 
 # Gives the files a session may write to a user: its home's content, and for rw the working tree but .git, which edgard keeps.
 hand() {
-  give "$1" "$2" "$3" "$home" || return 1
-  [[ $4 == rw ]] || return 0
-  give "$1" "$2" "$3" "$slot" "$git"
+  give "$1" "$home" || return 1
+  [[ $2 == rw ]] || return 0
+  give "$1" "$slot" keep-git
+}
+
+# Lets the service user walk its own tree again: a folder a session left without owner rights, such as one it made with mode
+# 000, would stop the grant below for good. It runs as that user, so a link swapped in reaches only what it may already change.
+reopen() {
+  "${as_service[@]}" find "$1" -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
 }
 
 owned_private() {
@@ -89,7 +96,6 @@ if [[ ${1:-} == remove ]]; then
   [[ -e $slot || -L $slot ]] || exit 0
   [[ -d $slot && ! -L $slot && $(realpath -e -- "$slot" 2>/dev/null) == "$slot" ]] || refuse 'the slot is not its own real folder'
   rm -rf --one-file-system -- "$slot"
-  rm -f -- "$private_root/slot-$(printf '%s' "$slot" | sha256sum | cut -c1-32).lock"
   exit 0
 fi
 
@@ -168,6 +174,12 @@ install -d -m 700 -o root -g root -- "$private_root"
 # next one on the same slot while this launcher still gives the files back.
 exec {slot_lock}>"$private_root/slot-$(printf '%s' "$slot" | sha256sum | cut -c1-32).lock"
 flock -w 300 "$slot_lock" || refuse 'another session on this slot did not finish giving its files back'
+# A project's cache is shared by its setup steps, so one unit at a time may hold it: the grant walks it while no other agent
+# user can still write there.
+if [[ -n $cache ]]; then
+  exec {cache_lock}>"$private_root/cache-$(printf '%s' "$cache" | sha256sum | cut -c1-32).lock"
+  flock -w "$runtime" "$cache_lock" || refuse 'another setup step still holds this project cache'
+fi
 
 for ((n = 1; n <= pool_size; n++)); do
   id -u "$user_prefix$n" >/dev/null 2>&1 || refuse "the pool user $user_prefix$n does not exist"
@@ -198,9 +210,11 @@ done
 # Files a unit left with its agent user, when its launcher was killed before it gave them back, are the service user's again
 # first, so the grants below run as the service user, never as root: setfacl follows a link swapped in by name, and as the
 # service user that reaches only what it may already change.
-hand "+$SUDO_UID" -uid "$SUDO_UID" rw || refuse 'cannot give the slot back to the service user'
-if [[ -n $cache ]]; then give "+$SUDO_UID" -uid "$SUDO_UID" "$cache" || refuse 'cannot give the cache back to the service user'; fi
+hand "+$SUDO_UID" rw || refuse 'cannot give the slot back to the service user'
+if [[ -n $cache ]]; then give "+$SUDO_UID" "$cache" || refuse 'cannot give the cache back to the service user'; fi
 as_service=(setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --clear-groups --)
+reopen "$slot" || refuse 'cannot open the slot again for the service user'
+if [[ -n $cache ]]; then reopen "$cache" || refuse 'cannot open the cache again for the service user'; fi
 # The service user keeps what the session writes readable to itself, in a folder other users cannot read too.
 "${as_service[@]}" setfacl -R -P "${acl[@]}" -m "u:$agent:rwX,d:u:$agent:rwX,u:$SUDO_UID:rwX,d:u:$SUDO_UID:rwX" -- "$slot" || refuse "cannot grant the slot to $agent"
 if [[ -n $cache ]]; then
@@ -227,7 +241,7 @@ if [[ -n $isolated ]]; then
 fi
 
 # Only now, with every other agent user's grant gone, none of this one's processes left and nothing left to refuse, may it own the files.
-hand "$agent" -user "$agent" "$access" || { hand "+$SUDO_UID" -uid "$SUDO_UID" rw; refuse "cannot give the slot to $agent"; }
+hand "$agent" "$access" || { hand "+$SUDO_UID" rw; refuse "cannot give the slot to $agent"; }
 
 code=0
 systemd-run \
@@ -257,5 +271,5 @@ systemd-run \
   --property="EnvironmentFile=$private" \
   -- "${program[@]}" || code=$?
 # The unit is gone, and its processes with it; a slot left with the agent user still works through the grant.
-hand "+$SUDO_UID" -uid "$SUDO_UID" "$access" || printf 'edgar-session-run: cannot give the slot back to uid %s\n' "$SUDO_UID" >&2
+hand "+$SUDO_UID" "$access" || printf 'edgar-session-run: cannot give the slot back to uid %s\n' "$SUDO_UID" >&2
 exit "$code"
