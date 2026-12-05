@@ -168,6 +168,25 @@ describe('movable', () => {
     expect(await places(run)).toEqual([]);
   });
 
+  test('lists no place once the finding has been in as many other projects as moves allow, so a new version starts no fresh count', async () => {
+    const { mount, run } = await found();
+    const free = await projectWith(mount);
+    const ranIn = async () => {
+      const project = await projectWith(mount);
+      await seedRun(fresh.database, project.id, {
+        ticket: 'finding-1',
+        trigger_key: `${mount}:finding-1`,
+      });
+    };
+    await ranIn();
+    await ranIn();
+    expect(await places(run)).toEqual([free.slug]);
+    await ranIn();
+    expect(await places(run)).toEqual([]);
+    const moving = { project: free.slug, input: inputOf(run) };
+    expect(await inStep(run, (context) => moveOf()(context, moving))).toEqual(ok(false));
+  });
+
   test("lists for a team member's card every project whose feed of the same mount trusts its author, so a card filed in the wrong project is moved, never asked about", async () => {
     const { mount, run } = await found({ source: null });
     await fresh.database

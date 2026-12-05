@@ -53,7 +53,7 @@ export type {
   TreeFacts,
   WindowPorts,
 } from './shared/ports';
-export { ChangedLines, type ProjectFacts, type RunInput } from './shared/state';
+export { ChangedLines, moveLimit, type ProjectFacts, type RunInput } from './shared/state';
 export {
   isTestFile,
   nextRound,
