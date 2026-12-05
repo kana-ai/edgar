@@ -661,7 +661,7 @@ describe('the hand-over port', () => {
       {
         run_id: parent,
         name: 'pull.writer',
-        dedupe_key: review,
+        dedupe_key: `${review}:1`,
         payload: { runId: review },
         sent_by: 'writer',
       },
@@ -672,7 +672,7 @@ describe('the hand-over port', () => {
       { workflow: 'pr.review', status: 'running' },
       url,
     );
-    expect(await claim(waiting)).toBe('busy');
+    expect(await claim(waiting)).toBe('opener');
     const person = await holding(
       'claiming-person',
       { workflow: 'pr.review', status: 'running' },

@@ -15,9 +15,9 @@ import { jsonb, transaction, type JsonValue } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { settleKept, takeHeld } from '../../src/feeds/comments';
-import { claimWriter } from '../../src/feeds/revisions';
+import { claimWriter, releaseWriter } from '../../src/feeds/revisions';
 import { pollFeed } from '../../src/feeds/poll';
-import { heldSignal } from '../../src/store/signals';
+import { heldSignal, writerSignal } from '../../src/store/signals';
 import type { PollOptions } from '../../src/feeds/types';
 import type { Routing } from '../../src/feeds/routes';
 import { syncFeeds } from '../../src/feeds/sync';
@@ -258,10 +258,19 @@ async function pause(milliseconds: number): Promise<void> {
  */
 async function claiming(parent: RunId, writer: RunId): Promise<boolean> {
   const claimed = await transaction(database(), async (open) =>
-    ok(await claimWriter(open, parent, writer, release)),
+    ok((await claimWriter(open, parent, writer, release)) === undefined),
   );
   if (!claimed.ok) throw new Error('the branch could not be claimed');
   return claimed.value;
+}
+
+/**
+ * Releases a review's claims once its push was handed over, as its hand-over step does.
+ * @param writer The review's run.
+ * @returns Once released.
+ */
+async function releasing(writer: RunId): Promise<void> {
+  await transaction(database(), async (open) => ok(await releaseWriter(open, writer)));
 }
 
 /**
@@ -633,6 +642,43 @@ describe('comments', () => {
     expect(await claiming(parent, other)).toBe(false);
     await ended(review);
     expect(await claiming(parent, other)).toBe(true);
+  });
+
+  test('frees the branch once a review handed its push over, though the review goes on waiting on a person, and a later round of it claims again', async () => {
+    const project = await oneFeed();
+    const parent = await readyRun(project);
+    const review = await seedRun(database(), project, 'pull:7');
+    await placeRun(database(), review, 'waiting');
+    expect(await claiming(parent, review)).toBe(true);
+    const other = await seedRun(database(), project, 'pull:7:other');
+    expect(await claiming(parent, other)).toBe(false);
+    await releasing(review);
+    expect(await poll(project, [comment('w3')])).toBe(1);
+    await revisionsDone(project);
+    expect(await claiming(parent, review)).toBe(true);
+    expect(await claiming(parent, other)).toBe(false);
+    const keys = await database()
+      .selectFrom('signals')
+      .select(['dedupe_key', 'status'])
+      .where('run_id', '=', parent)
+      .where('name', '=', writerSignal)
+      .orderBy('dedupe_key')
+      .execute();
+    expect(keys).toEqual([
+      { dedupe_key: `${review}:1`, status: 'taken' },
+      { dedupe_key: `${review}:2`, status: 'kept' },
+    ]);
+  });
+
+  test("never lets a review parked after a crash hold a run's branch", async () => {
+    const project = await oneFeed();
+    const parent = await readyRun(project);
+    const review = await seedRun(database(), project, 'pull:7');
+    expect(await claiming(parent, review)).toBe(true);
+    await placeRun(database(), review, 'running');
+    await moveTo(review, 'parked');
+    expect(await poll(project, [comment('w4')])).toBe(1);
+    expect(await heldOn(parent)).toEqual([]);
   });
 
   test('keeps a comment that comes while a review claimed the branch, and starts its revision once the review ended', async () => {

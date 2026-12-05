@@ -178,8 +178,8 @@ export const errors = {
   error_run_branch_busy: {
     kind: 'conflict',
     description:
-      'A revision or a review of run #{run} is still pushing to its pull request, so the run cannot start again at stage #{stage} now: two runs would write to one branch.',
-    fix: 'Wait for the revision or the review to end, then try again.',
+      'Run #{busy}, a #{writer} of run #{run}, is still pushing to its pull request, so run #{run} cannot start again at stage #{stage} now: two runs would write to one branch.',
+    fix: 'Wait for run #{busy} to end, then try again.',
   },
   error_run_trust_changed: {
     kind: 'conflict',

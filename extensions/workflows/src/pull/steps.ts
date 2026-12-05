@@ -33,7 +33,7 @@ import { FixAnswer } from '../card/loop';
 import { unjudged } from '../card/revet';
 import { carried, reread, type Reply } from '../shared/reply';
 import { plain, reviewDone } from '../shared/messages';
-import type { CardPorts, MergeFacts, SlotFacts, TreeFacts } from '../shared/ports';
+import type { CardPorts, MergeFacts, SlotFacts, TreeFacts, WriterClaim } from '../shared/ports';
 import {
   conversationLimits,
   noWork,
@@ -826,12 +826,15 @@ export async function pushedFixes(
   return head;
 }
 
-/** What the pull request hears when the run that opened it kept working for as long as a review waits. */
-const busyText =
-  'I did not push my fixes: the run that opened this pull request kept working on it for an hour. Ask me again once it settles, and I will apply them.';
+/** What kept a review's push off a pull request's branch for as long as it waits, as the pull request hears it and as the run ends with it. */
+const keptOff = {
+  opener: 'the run that opened this pull request kept working on it',
+  revision: 'a revision of this pull request kept pushing to it',
+  review: 'another review of this pull request kept pushing to it',
+} satisfies Record<Exclude<WriterClaim, 'free' | 'claimed'>, string>;
 
 /**
- * Claims the pull request's branch before the push, so only one run writes to it: a person's pull request is free, and one Edgar opened is the review's only while the run that opened it rests with no revision or other review of it unfinished; a busy run is waited for, five minutes at a time, an hour at most, and then the fixes are given up with why.
+ * Claims the pull request's branch before the push, so only one run writes to it: a person's pull request is free, and one Edgar opened is the review's only while the run that opened it rests with no revision or other review of it under way; while one keeps the push off, the review waits five minutes at a time, an hour at most, and then gives the fixes up, naming what kept them off.
  * @param ports The ports.
  * @param context The step's context, whose transaction the claim joins.
  * @param state The posted state, about to push.
@@ -849,34 +852,36 @@ export async function writable(
 > {
   const claim = await ports.claimWriter(context, state.pull.url);
   const { waits: _waits, ...review } = state.review;
-  if (claim !== 'busy') return ok(new Jump('push', { ...state, review }));
+  if (claim === 'free' || claim === 'claimed') return ok(new Jump('push', { ...state, review }));
   const waits = (state.review.waits ?? 0) + 1;
   if (waits <= writerWaitLimit)
     return ok(new Jump('writer-wait', { ...state, review: { ...review, waits } }));
-  const why = {
-    step: 'push',
-    reason: 'the run that opened the pull request stayed busy',
-    text: busyText,
-  };
+  const text = `I did not push my fixes: ${keptOff[claim]} for an hour. Ask me again once it settles, and I will apply them.`;
+  const why = { step: 'push', reason: `${keptOff[claim]} for an hour`, text };
   return ok(await givenUp(ports, context, { ...state, review }, why));
 }
 
 /**
- * Goes back to the claim after a wait for the run that opened the pull request.
+ * Tries the claim again after a wait, from the state the wait kept.
  * @param ports The ports.
- * @param context The step's context.
- * @returns The jump to the claim with the state the wait kept, or the failure.
+ * @param context The step's context, whose transaction the claim joins.
+ * @returns The jump to the push, to the wait, or the give-up's jump, or the failure.
  */
 export async function writableAgain(
   ports: CardPorts,
   context: LocalContext,
-): Promise<Result<Jump<'writer', Posted>, CallFailure>> {
+): Promise<
+  Result<
+    Jump<'push' | 'writer-wait' | 'threaded' | 'ended', Posted | z.infer<typeof Halt>>,
+    CallFailure
+  >
+> {
   const state = await carried(ports, context, 'writer-wait', Posted);
-  return state.ok ? ok(new Jump('writer', state.value)) : state;
+  return state.ok ? writable(ports, context, state.value) : state;
 }
 
 /**
- * Hands the fixes pushed to a pull request to the run that opened it, found by the pull request, held, since no verifier judged them, with no check of Edgar's run on them, so it waits for CI on the new head and decides afresh whether the pull request is ready; a pull request no run opened, such as a person's, hears nothing, and a round that pushed nothing hands nothing over.
+ * Releases the claim on the pull request's branch, whatever the push did, so the branch is free while the review waits on a person, and hands the fixes pushed to the run that opened it, found by the pull request, held, since no verifier judged them, with no check of Edgar's run on them, so it waits for CI on the new head and decides afresh whether the pull request is ready; a pull request no run opened, such as a person's, hears nothing, and a round that pushed nothing hands nothing over.
  * @param ports The ports.
  * @param context The step's context, whose transaction the hand-over joins.
  * @param state The posted state after the push.
@@ -888,6 +893,7 @@ export async function handedFixes(
   state: Posted,
 ): Promise<Result<Posted, CallFailure>> {
   const { pull, review } = state;
+  await ports.releaseWriter(context);
   if (review.pushed === undefined) return ok(state);
   const { number, url } = pull;
   await ports.handOver(context, {

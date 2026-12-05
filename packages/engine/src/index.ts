@@ -209,7 +209,14 @@ export { answerWords, replyAnswer } from './feeds/questions';
 export { type PollOptions, type PollTally } from './feeds/types';
 export { type RunItem } from './feeds/items';
 export { filedCard, trackerCard } from './feeds/mirror';
-export { claimWriter, pullRuns, revisionUnderWay } from './feeds/revisions';
+export {
+  claimWriter,
+  pullRuns,
+  releaseWriter,
+  writerUnderWay,
+  type Blocker,
+  type Writer,
+} from './feeds/revisions';
 export {
   cardOutcome,
   requestCard,

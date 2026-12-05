@@ -202,7 +202,7 @@ function talkSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 const writerWaitSeconds = 300;
 
 /**
- * The claim of the pull request's branch before the push, the wait while the run that opened it is busy, and the step after the wait, which tries the claim again.
+ * The claim of the pull request's branch before the push, shown once, the wait while another run keeps the push off, which outlives the run's deadline as the wait on a person does, bounded by its own count, and the step after the wait, which tries the claim again unshown, so a review that waits shows one claim.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -224,6 +224,7 @@ function writerSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       kind: 'wait',
       on: 'time',
       timeoutSeconds: writerWaitSeconds,
+      outlivesDeadline: true,
       input: Posted,
       output: z.unknown(),
     }),
@@ -231,9 +232,9 @@ function writerSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       name: 'writer-again',
       stage: 6,
       kind: 'local',
-      jumps: ['writer'],
+      jumps: ['push', 'writer-wait', 'threaded', 'ended'],
       input: z.unknown(),
-      output: Posted,
+      output: z.union([Posted, Halt]),
       run: (context) => writableAgain(ports, context),
     }),
   ];

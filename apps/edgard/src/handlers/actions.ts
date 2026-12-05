@@ -17,7 +17,7 @@ import {
   replaySettings,
   resendOwed,
   retrust,
-  revisionUnderWay,
+  writerUnderWay,
   returnRun,
   type LiveAccess,
 } from '@edgar/engine';
@@ -205,8 +205,12 @@ async function branchFree(
   run: RunRecord,
   stage: number,
 ): Promise<Result<void, Problem>> {
-  if (!(await revisionUnderWay(open, runId.parse(run.id), true))) return ok(undefined);
-  return err(problem(errors, 'error_run_branch_busy', { run: run.id, stage: stage + 1 }));
+  const writer = await writerUnderWay(open, runId.parse(run.id), true);
+  if (writer === undefined) return ok(undefined);
+  const { kind, runId: busy } = writer;
+  return err(
+    problem(errors, 'error_run_branch_busy', { run: run.id, busy, writer: kind, stage: stage + 1 }),
+  );
 }
 
 /**

@@ -21,7 +21,7 @@ import { cardClosedSignal, pullSignal, sendSignal } from '../store/signals';
 import { settleKept, StoredFeed, storeComments, takeHeld } from './comments';
 import type { CommentFeed, CommentOptions } from './intake';
 import { faultOf, troubled, type WatchFailure, type WatchFault } from './faults';
-import { revisionUnderWay } from './revisions';
+import { writerUnderWay } from './revisions';
 
 const repositoryPattern = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9_.-]{1,100}$/;
 
@@ -292,7 +292,7 @@ async function watchOne(
     database,
     async (open): Promise<Result<'open' | 'closed', Problem>> => {
       const run = runId.parse(row.runId);
-      if (pull.value.state === 'open' && (await revisionUnderWay(open, run, true)))
+      if (pull.value.state === 'open' && (await writerUnderWay(open, run, true)) !== undefined)
         return ok('open');
       const signalled = await sendSignal(open, {
         runId: run,

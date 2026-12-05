@@ -191,8 +191,22 @@ const recheckWhy =
   'An earlier revision was pushed with this finding left open by its review. Uphold it if it still holds in this change, or drop it with the reason it no longer does.';
 
 /**
- * Turns what an earlier revision's review left open into findings for the bouncer of this revision's first round, so a hold lifts only once they were checked again: each finding the review upheld, which the verdict also lists as untested, never a stop of the loop, rated major, as it held the push without blocking it, with its path read back from its words.
- * shortcut: the path comes back from the words the hold kept, so a finding whose words were cut at their limit reads its path as the repository's root; keep the path beside the words once a hold needs it whole.
+ * Places one left-open entry: the path it keeps, with its words up to that path as the summary; an entry stored before paths were kept has its path read back from its words, the repository's root when they were cut before it.
+ * @param entry The left-open entry.
+ * @returns Its path and summary.
+ */
+function placedOf(entry: { readonly what: string; readonly path?: string }) {
+  const { what, path } = entry;
+  if (path !== undefined) {
+    const suffix = ` (${path})`;
+    return { path, summary: what.endsWith(suffix) ? what.slice(0, -suffix.length) : what };
+  }
+  const read = /^(?<summary>.+) \((?<path>[^()]+)\)$/s.exec(what)?.groups;
+  return { path: read?.path ?? '.', summary: read?.summary ?? what };
+}
+
+/**
+ * Turns what an earlier revision's review left open into findings for the bouncer of this revision's first round, so a hold lifts only once they were checked again: each finding the review upheld, which the verdict also lists as untested, never a stop of the loop, rated major, as it held the push without blocking it, at the path it keeps.
  * @param raw The revised run's state.
  * @returns The findings, none when nothing is left open.
  */
@@ -201,16 +215,12 @@ function recheckOf(raw: unknown): z.infer<typeof Finding>[] {
   const vetting = parsed.success ? parsed.data.vetting : undefined;
   const listed = new Set((vetting?.untested ?? []).map((entry) => entry.what));
   const open = (vetting?.leftOpen ?? []).filter((entry) => listed.has(entry.what));
-  return open.map((entry, index) => {
-    const placed = /^(?<summary>.+) \((?<path>[^()]+)\)$/s.exec(entry.what)?.groups;
-    return {
-      id: `left-open-${index + 1}`,
-      path: placed?.path ?? '.',
-      severity: 'major',
-      summary: placed?.summary ?? entry.what,
-      why: recheckWhy,
-    };
-  });
+  return open.map((entry, index) => ({
+    id: `left-open-${index + 1}`,
+    ...placedOf(entry),
+    severity: 'major',
+    why: recheckWhy,
+  }));
 }
 
 /** What a person answers the reviser: the web app's text, or a reply comment from the intake. */

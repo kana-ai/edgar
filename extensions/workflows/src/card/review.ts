@@ -37,6 +37,24 @@ function unproven({
 }
 
 /**
+ * Puts what an earlier revision's review left open before the reviewer's findings, each with an id of its own, as the bouncer's own findings get one: every reviewer finding is kept, and the earlier ones fill only the room left.
+ * @param reviewer The reviewer's findings.
+ * @param recheck The findings left open earlier.
+ * @returns The findings for the bouncer.
+ */
+function withRecheck(
+  reviewer: readonly z.infer<typeof Finding>[],
+  recheck: readonly z.infer<typeof Finding>[],
+): z.infer<typeof Finding>[] {
+  const taken = new Set(reviewer.map((finding) => finding.id));
+  const room = recheck.slice(0, reviewerFindingLimit - reviewer.length);
+  const own = room.map((finding) =>
+    taken.has(finding.id) ? { ...finding, id: `earlier-${finding.id}` } : finding,
+  );
+  return [...own, ...reviewer];
+}
+
+/**
  * Reads the reviewer's findings, after what an earlier revision's review left open for the bouncer to uphold or drop again, with the size of the change's whole diff for the bouncer; a reviewer that could not read the change skips the bouncer, so its word is recorded as a round with no review and never dropped, and a second review of a small change that finds nothing skips it too, keeping the first round's risk, since the bouncer would only rate the change again.
  * @param ports The ports.
  * @param context The step's context.
@@ -66,7 +84,7 @@ export async function reviewed(
   const { diff, delta: _delta, ...verified } = state;
   if ('findings' in listed) {
     const { recheck = [], ...rest } = verified;
-    const findings = [...recheck, ...listed.findings.map(unproven)].slice(0, reviewerFindingLimit);
+    const findings = withRecheck(listed.findings.map(unproven), recheck);
     const risk = keptRisk(rest.rounds, diff, findings.length);
     if (risk === undefined) return ok({ ...rest, findings, diffStat: diffStat(diff) });
     const clean = { findings: [], upheld: [], dropped: [], unreviewed: null, risk };

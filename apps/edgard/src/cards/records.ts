@@ -39,6 +39,7 @@ import {
 import {
   cardStage,
   claimWriter,
+  releaseWriter,
   enqueueRunNotice,
   tellRequester,
   tellRequesterEnded,
@@ -725,16 +726,24 @@ async function openerOf(context: LocalContext, url: string) {
 }
 
 /**
- * Builds the port that claims a pull request's branch for a review's push: free when no unfinished card run holds the pull request, such as a person's; otherwise claimed or busy by the engine's own lock and rest test, the one a revision starts under.
+ * Builds the port that claims a pull request's branch for a review's push: free when no unfinished card run holds the pull request, such as a person's; otherwise claimed, or what keeps the push off, by the engine's own lock and rest test, the one a revision starts under.
  * @returns The port.
  */
 export function claimWriterOf(): CardPorts['claimWriter'] {
   return async (context, url) => {
     const { sender, target } = await openerOf(context, url);
     if (target === undefined) return 'free';
-    const claimed = await claimWriter(context.transaction, target, context.runId, sender.release);
-    return claimed ? 'claimed' : 'busy';
+    const blocker = await claimWriter(context.transaction, target, context.runId, sender.release);
+    return blocker === undefined ? 'claimed' : blocker.kind;
   };
+}
+
+/**
+ * Builds the port that releases the claims a review holds on a pull request's branch, in the step's own transaction.
+ * @returns The port.
+ */
+export function releaseWriterOf(): CardPorts['releaseWriter'] {
+  return (context) => releaseWriter(context.transaction, context.runId);
 }
 
 /**

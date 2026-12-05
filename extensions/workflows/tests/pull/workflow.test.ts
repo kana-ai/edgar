@@ -2636,7 +2636,7 @@ describe("a review's push to a pull request", () => {
     const state = world();
     reviewing(state, [onHunk, offHunk]);
     state.effects.fix = [fixTo('tree-2')];
-    state.writers = [...Array.from({ length: 12 }, (): 'busy' => 'busy'), 'claimed'];
+    state.writers = [...Array.from({ length: 12 }, (): 'opener' => 'opener'), 'claimed'];
     const workflow = flow(
       state,
       (pull) => ({ ...pull, head: 'move-button' }),
@@ -2647,6 +2647,7 @@ describe("a review's push to a pull request", () => {
     const driven = await drive(workflow, state, team);
     expect(driven.failure).toBeUndefined();
     expect(driven.reached.filter((name) => name === 'writer-wait')).toHaveLength(12);
+    expect(driven.reached.filter((name) => name === 'writer')).toHaveLength(1);
     expect(state.log.filter((line) => line === 'claimWriter')).toHaveLength(13);
     expect(state.log.lastIndexOf('claimWriter')).toBeLessThan(state.log.indexOf('forge:commit'));
     expect(state.commits).toHaveLength(1);
@@ -2655,7 +2656,12 @@ describe("a review's push to a pull request", () => {
       kind: 'wait',
       on: 'time',
       timeoutSeconds: 300,
+      outlivesDeadline: true,
       stage: 6,
+    });
+    expect(workflow.steps.find((step) => step.name === 'writer')).toMatchObject({ show: true });
+    expect(workflow.steps.find((step) => step.name === 'writer-again')).not.toMatchObject({
+      show: true,
     });
   });
 
@@ -2663,7 +2669,7 @@ describe("a review's push to a pull request", () => {
     const state = world();
     reviewing(state, [onHunk, offHunk]);
     state.effects.fix = [fixTo('tree-2')];
-    state.writers = Array.from({ length: 13 }, (): 'busy' => 'busy');
+    state.writers = Array.from({ length: 13 }, (): 'opener' => 'opener');
     const workflow = flow(
       state,
       (pull) => ({ ...pull, head: 'move-button' }),
@@ -2678,13 +2684,55 @@ describe("a review's push to a pull request", () => {
     expect(state.commits).toEqual([]);
     expect(state.handed).toEqual([]);
     expect(state.reviews.at(-1)?.body).toContain(
-      'the run that opened this pull request kept working on it',
+      'I did not push my fixes: the run that opened this pull request kept working on it for an hour.',
     );
   });
 
-  test('a round that pushed nothing hands nothing over', async () => {
+  test.each<['revision' | 'review', string]>([
+    ['revision', 'a revision of this pull request kept pushing to it'],
+    ['review', 'another review of this pull request kept pushing to it'],
+  ])(
+    'names a %s that kept the branch when it gives the fixes up, never the run that opened it',
+    async (kind, words) => {
+      const state = world();
+      reviewing(state, [onHunk, offHunk]);
+      state.effects.fix = [fixTo('tree-2')];
+      state.writers = Array.from({ length: 13 }, () => kind);
+      const workflow = flow(
+        state,
+        (pull) => ({ ...pull, head: 'move-button' }),
+        [],
+        [],
+        'just_fix_it',
+      );
+      await drive(workflow, state, team);
+      expect(state.commits).toEqual([]);
+      const body = state.reviews.at(-1)?.body ?? '';
+      expect(body).toContain(`I did not push my fixes: ${words} for an hour.`);
+      expect(body).not.toContain('the run that opened this pull request');
+    },
+  );
+
+  test('releases the claim at the hand-over, after the push, so the branch is free while the review waits on a person', async () => {
     const state = world();
     reviewing(state, [onHunk, offHunk]);
+    state.effects.fix = [fixTo('tree-2')];
+    state.writers = ['claimed'];
+    await drive(
+      flow(state, (pull) => ({ ...pull, head: 'move-button' }), [], [], 'just_fix_it'),
+      state,
+      team,
+    );
+    expect(state.log.indexOf('forge:commit')).toBeLessThan(state.log.indexOf('releaseWriter'));
+    expect(state.log.indexOf('releaseWriter')).toBeLessThan(
+      state.log.indexOf(`handOver:${team.item.url}`),
+    );
+  });
+
+  test('a round that pushed nothing hands nothing over, and still releases its claim', async () => {
+    const state = world();
+    reviewing(state, [onHunk, offHunk]);
+    state.writers = ['claimed'];
     await drive(
       flow(state, (pull) => pull, [], [], 'just_fix_it'),
       state,
@@ -2692,5 +2740,6 @@ describe("a review's push to a pull request", () => {
     );
     expect(state.log).not.toContain('forge:commit');
     expect(state.handed).toEqual([]);
+    expect(state.log.filter((line) => line === 'releaseWriter')).toHaveLength(1);
   });
 });

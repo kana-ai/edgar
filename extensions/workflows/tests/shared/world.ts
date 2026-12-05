@@ -48,6 +48,7 @@ import type {
   PullPace,
   RunLimits,
   TreeFacts,
+  WriterClaim,
 } from '../../src/shared/ports';
 import type { RevisePorts } from '../../src/conversation/revise';
 import type { ThreadReply } from '../../src/conversation/thread';
@@ -104,7 +105,7 @@ export interface World {
   project: ProjectFacts;
   replies: Record<string, string>;
   unasked: string[];
-  writers: ('free' | 'claimed' | 'busy')[];
+  writers: WriterClaim[];
   closed: {
     readonly number: number;
     readonly state: 'merged' | 'closed';
@@ -694,6 +695,9 @@ export function ports(state: World): CardPorts {
     claimWriter: async () => {
       state.log.push('claimWriter');
       return state.writers.shift() ?? 'free';
+    },
+    releaseWriter: async () => {
+      state.log.push('releaseWriter');
     },
     handOver: async (_context, pushed) => {
       state.log.push(`handOver:${pushed.url}`);

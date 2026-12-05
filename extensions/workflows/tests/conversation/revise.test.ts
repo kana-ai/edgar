@@ -103,6 +103,18 @@ function statusesOf(state: World): string[] {
 }
 
 /**
+ * Makes the revised run keep a hold an earlier revision's review left open.
+ * @param state The world, whose parent is the opened run.
+ * @param untested What the hold lists as untested.
+ * @param leftOpen What the review left open.
+ */
+function leavesOpen(state: World, untested: readonly object[], leftOpen: readonly object[]): void {
+  const opened = z.record(z.string(), z.unknown()).parse(state.parent);
+  const vetting = { verdict: 'hold', risk: 'medium', riskReason: 'Left open', changed: 'x' };
+  state.parent = { ...opened, vetting: { ...vetting, untested, leftOpen } };
+}
+
+/**
  * Builds card.revise over a world's fakes.
  * @param state The world.
  * @returns The workflow.
@@ -646,7 +658,12 @@ describe("a revision passes the first change's gates, then hands its push to the
       why: 'My review still upholds this finding.',
     };
     expect(state.handed[0]?.pushed).toMatchObject({
-      vetting: { verdict: 'hold', risk: 'medium', untested: [open], leftOpen: [open] },
+      vetting: {
+        verdict: 'hold',
+        risk: 'medium',
+        untested: [open],
+        leftOpen: [{ ...open, path: 'src/button.ts' }],
+      },
     });
     expect(replyOf(state).split('\n')[0]).toBe(
       `I pushed the change to [octo/example#7](${pull.url}). It is held for a person to check before the merge, since my review still upholds: Double submit on Enter (src/button.ts).`,
@@ -664,12 +681,7 @@ describe("a revision passes the first change's gates, then hands its push to the
       what: 'Two rounds found the same findings',
       why: 'My review stopped short of clean.',
     };
-    const opened = z.record(z.string(), z.unknown()).parse(state.parent);
-    const vetting = { verdict: 'hold', risk: 'medium', riskReason: 'Left open', changed: 'x' };
-    state.parent = {
-      ...opened,
-      vetting: { ...vetting, untested: [upheld, dropped], leftOpen: [upheld, dropped, stop] },
-    };
+    leavesOpen(state, [upheld, dropped], [upheld, dropped, stop]);
     state.limits = { ...state.limits, reviewPasses: 1 };
     state.replies.review = JSON.stringify({ findings: [] });
     state.replies.bounce = JSON.stringify({
@@ -687,6 +699,38 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(state.handed[0]?.pushed).toMatchObject({
       vetting: { verdict: 'hold', leftOpen: [upheld] },
     });
+  });
+
+  test('the first round reads a left-open finding at the path it keeps, parentheses and all, and gives an id a reviewer already used one of its own', async () => {
+    const state = await revisable();
+    const path = 'app/(shop)/page.tsx';
+    const entry = { what: `Missing loading state (${path})`, why: 'Upheld.', path };
+    const { path: _path, ...listed } = entry;
+    leavesOpen(state, [listed], [entry]);
+    state.replies.review = JSON.stringify({
+      findings: [{ id: 'left-open-1', path: 'src/form.ts', severity: 'major', summary: 'Typo.' }],
+    });
+    await drive(flow(state), state, comment);
+    const bounce = state.prompts.find((prompt) => prompt.includes('Name every finding above'));
+    expect(bounce).toContain(`- earlier-left-open-1 ${path} [major]: Missing loading state`);
+    expect(bounce).toContain('- left-open-1 src/form.ts [major]: Typo.');
+  });
+
+  test('a reviewer that fills the round keeps every finding, and what was left open earlier waits for the room', async () => {
+    const state = await revisable();
+    const entry = { what: 'Missing loading state (src/page.tsx)', why: 'Upheld.' };
+    leavesOpen(state, [entry], [entry]);
+    const findings = Array.from({ length: 50 }, (_, index) => ({
+      id: `f${index + 1}`,
+      path: 'src/form.ts',
+      severity: 'major',
+      summary: `Finding ${index + 1}.`,
+    }));
+    state.replies.review = JSON.stringify({ findings });
+    await drive(flow(state), state, comment);
+    const bounce = state.prompts.find((prompt) => prompt.includes('Name every finding above'));
+    expect(bounce).toContain('- f50 src/form.ts [major]: Finding 50.');
+    expect(bounce).not.toContain('left-open-1');
   });
 
   test.each([
