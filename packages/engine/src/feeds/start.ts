@@ -40,6 +40,31 @@ interface PlannedRun {
 }
 
 /**
+ * Plans the card a new run files on its feed's tracker, as mirrorOf decides.
+ * @param feed The claimed feed: its mount and that mount's kind, its tracker and label.
+ * @param item The item.
+ * @param key The card's key: the run's project and trigger key.
+ * @param kinds The extension kind of every mount, when known.
+ * @returns The card, or undefined when the run files none.
+ */
+function mirrorFor(
+  feed: Pick<PolledFeed, 'extension' | 'settings' | 'kind'>,
+  item: StoredItem,
+  key: string,
+  kinds: ReadonlyMap<string, string> | undefined,
+): Mirror | undefined {
+  const { tracker, label } = feed.settings;
+  const filing = {
+    mount: feed.extension,
+    kind: feed.kind,
+    tracker,
+    trackerKind: kinds?.get(tracker),
+    label,
+  };
+  return mirrorOf(filing, { title: item.title, url: item.url, machine: machineWritten(item) }, key);
+}
+
+/**
  * Builds the run a stored item starts: an outside author gets the read-only mode, and the first finding of a batch starts a run that waits for the rest of its sweep, with no other cards yet.
  * @param feed The claimed feed.
  * @param item The item, its text clipped.
@@ -63,17 +88,7 @@ function runOf(
   const key = `${feed.extension}:${item.upstreamId}`;
   const triggerKey = repeat === undefined ? key : repeatKey(key, repeat.n);
   const tracker = feed.settings.tracker;
-  const mirror = mirrorOf(
-    {
-      mount: feed.extension,
-      kind: feed.kind,
-      tracker,
-      trackerKind: options.kinds?.get(tracker),
-      label: feed.settings.label,
-    },
-    { title: item.title, url: item.url, machine: machineWritten(item) },
-    `${feed.project_id}:${triggerKey}`,
-  );
+  const mirror = mirrorFor(feed, item, `${feed.project_id}:${triggerKey}`, options.kinds);
   const run: NewRun = {
     projectId: feed.project_id,
     workflow,

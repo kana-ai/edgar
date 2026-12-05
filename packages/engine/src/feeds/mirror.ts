@@ -56,7 +56,7 @@ export interface FilingFeed {
  * @param machine Whether a machine wrote the item.
  * @returns True when the run files a card.
  */
-export function filesCard(feed: FilingFeed, machine: boolean): boolean {
+function filesCard(feed: FilingFeed, machine: boolean): boolean {
   if (feed.tracker === noTracker || feed.tracker === feed.mount) return false;
   return machine || (feed.trackerKind !== undefined && feed.trackerKind !== feed.kind);
 }
