@@ -210,7 +210,7 @@ export function pullLink(
   return `[${repository}#${pull.number}](${pull.url})`;
 }
 
-/** What Edgar's own checks ran on a change, as the run keeps it: verify's checks, how many the project lists, the base proof and the test written for the fault. */
+/** What Edgar's own checks ran on a change, as the run keeps it: verify's checks, how many the project lists, the base proof, the test written for the fault, and whether the head is a push handed over with no check of Edgar run on it, as a review's fixes are. */
 export interface RanFacts {
   readonly verify: {
     readonly checks: readonly {
@@ -223,26 +223,37 @@ export interface RanFacts {
   readonly project: { readonly checks: readonly unknown[] };
   readonly proof: 'fails_on_base' | 'not_a_bug';
   readonly test: { readonly name: string } | null;
+  readonly unchecked?: true;
 }
 
 /**
- * Says in one sentence what Edgar's own checks ran on a change, the one sentence the card comment, the pull request's body and the verifier all read: each check that ran with its verdict, or why none ran, then the test written for the fault when it failed on the base commit.
+ * Says in one sentence what Edgar's own checks ran on a change, the one sentence the card comment, the pull request's body, the questions to a person and the verifier all read: each check that ran with its verdict, each that could not run apart, or why none ran, then the test written for the fault when it failed on the base commit.
  * @param facts What ran.
  * @returns The sentence, and whether any check ran on the change.
  */
 export function ranOf(facts: RanFacts): { readonly text: string; readonly any: boolean } {
-  const ran = facts.verify.checks.map(
-    (check) =>
-      `${plain(check.name)} ${check.verdict}${check.failsOnBase === true ? `, and ${failsOnBaseText}` : ''}${check.advisory === true ? `, ${advisoryText}` : ''}`,
-  );
+  const ran = facts.verify.checks
+    .filter((check) => check.verdict !== 'unavailable')
+    .map(
+      (check) =>
+        `${plain(check.name)} ${check.verdict}${check.failsOnBase === true ? `, and ${failsOnBaseText}` : ''}${check.advisory === true ? `, ${advisoryText}` : ''}`,
+    );
+  const missed = facts.verify.checks
+    .filter((check) => check.verdict === 'unavailable')
+    .map((check) => `${plain(check.name)}${check.advisory === true ? `, ${advisoryText},` : ''}`);
+  const couldNot = missed.length === 0 ? '' : `${missed.join('; ')} could not run`;
   const why =
-    facts.project.checks.length === 0
-      ? 'the project lists none'
-      : "none of the project's checks covers the paths it changes";
+    facts.unchecked === true
+      ? 'the head was pushed with no check of mine run on it'
+      : couldNot !== ''
+        ? couldNot
+        : facts.project.checks.length === 0
+          ? 'the project lists none'
+          : "none of the project's checks covers the paths it changes";
   const checks =
     ran.length === 0
       ? `No check of mine ran on this change: ${why}.`
-      : `My checks ran on this change: ${ran.join('; ')}.`;
+      : `My checks ran on this change: ${ran.join('; ')}.${couldNot === '' ? '' : ` ${sentence(couldNot)}`}`;
   const fault =
     facts.proof === 'fails_on_base' && facts.test !== null
       ? ` The test written for the fault, ${plain(facts.test.name)}, failed on the base commit, as it must.`
@@ -285,6 +296,7 @@ export function openedText(
  * The comment a card gets when CI stopped its pull request, which stays a draft.
  * @param link The pull request's link.
  * @param stopped Why CI stopped, and the failing checks.
+ * @param ran What Edgar's checks ran, from `ranOf`, which a repository with no CI rests on.
  * @returns The comment.
  */
 export function ciStoppedText(
@@ -293,9 +305,10 @@ export function ciStoppedText(
     readonly reason: 'real_failures' | 'unverified' | 'timed_out';
     readonly checks: readonly string[];
   },
+  ran: string,
 ): string {
   if (stopped.reason === 'unverified')
-    return `I left my pull request ${link} as a draft: this repository has no CI and the project lists no checks, so nothing has tested it.`;
+    return `I left my pull request ${link} as a draft: this repository has no CI, so nothing has tested it. ${ran}`;
   if (stopped.reason === 'timed_out')
     return `I left my pull request ${link} as a draft: its CI did not finish within the time this workspace allows${stopped.checks.length === 0 ? '' : ` (still waiting on ${stopped.checks.join(', ')})`}.`;
   return `CI failed on my pull request ${link}: ${stopped.checks.join(', ')}. It stays a draft until those checks pass.`;
@@ -306,10 +319,27 @@ export function ciStoppedText(
  * @param link The pull request's link.
  * @param riskReason The verifier's reason for the risk.
  * @param question What the verifier said a person must judge, when it said.
+ * @param how Whether it opened as a draft, stays one after a push a revision handed over, or stays ready on a forge that cannot turn it back.
  * @returns The comment, one line.
  */
-export function heldText(link: string, riskReason: string, question: string | undefined): string {
-  return `I opened my pull request ${link} as a draft ${heldBecause(riskReason, question)}`;
+export function heldText(
+  link: string,
+  riskReason: string,
+  question: string | undefined,
+  how: 'opened' | 'kept' | 'ready',
+): string {
+  const because = heldBecause(riskReason, question);
+  switch (how) {
+    case 'opened':
+      return `I opened my pull request ${link} as a draft ${because}`;
+    case 'kept':
+      return `My pull request ${link} stays a draft after the latest push ${because}`;
+    case 'ready':
+      return `My pull request ${link} should be a draft ${because} This forge cannot turn it back into one, so it stays ready for review.`;
+    default:
+      how satisfies never;
+      throw new Error('unreachable');
+  }
 }
 
 /**
@@ -589,14 +619,20 @@ export function approveQuestion(stage: string): Asking {
 export const triageOffReason =
   'Triage is turned off for this project, so Edgar works every card it is given.';
 
-/** The question a change waits on when its project asks a person to approve before Edgar pushes a branch or opens a pull request. */
-export const approvalQuestion: Asking = {
-  prompt: `My change is ready: my checks passed and the review is done. This project asks a person to approve before I push a branch or open a pull request. Should I open the pull request, or stop? ${answerWhere}`,
-  brief: briefOf(
-    'Should I open the pull request, or stop?',
-    'My change is ready, and this project asks a person to approve before I open a pull request',
-  ),
-};
+/**
+ * The question a change waits on when its project asks a person to approve before Edgar pushes a branch or opens a pull request, saying what Edgar's own checks ran in the words of `ranOf`.
+ * @param ran What Edgar's checks ran, from `ranOf`.
+ * @returns The question.
+ */
+export function approvalQuestion(ran: string): Asking {
+  return {
+    prompt: `My change is ready and the review is done. ${ran} This project asks a person to approve before I push a branch or open a pull request. Should I open the pull request, or stop? ${answerWhere}`,
+    brief: briefOf(
+      'Should I open the pull request, or stop?',
+      'My change is ready, and this project asks a person to approve before I open a pull request',
+    ),
+  };
+}
 
 /** What the reviser said it did with a comment, as the thread reply lists it. */
 export interface RevisedSaid {

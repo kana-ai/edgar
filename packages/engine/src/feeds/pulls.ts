@@ -59,7 +59,7 @@ export interface WatchOptions {
   readonly streaks?: Map<string, number>;
 }
 
-/** A run waiting on a signal: its id, its waiting step's input and start, its project, and the feed that started it. */
+/** A run waiting on a signal: its id, its waiting step's input, when it first waited at that step, its project, and the feed that started it. */
 interface WaitingRow {
   readonly runId: string;
   readonly input: unknown;
@@ -80,7 +80,7 @@ const RunFeed = z.object({
 });
 
 /**
- * Reads the runs waiting on a signal with the input of their waiting step and their project's name, least recently changed first.
+ * Reads the runs waiting on a signal with the input of their waiting step, when the run first waited at that step, so a wait it came back to after deciding again still reads every comment since the first, and their project's name, least recently changed first.
  * @param database The typed database.
  * @param signal The signal they wait on.
  * @param limit The most runs to read.
@@ -103,7 +103,9 @@ export function waitingRuns(database: Database, signal: string, limit: number) {
           'steps.input as input',
           'runs.project_id as projectId',
           'projects.slug as project',
-          'steps.created_at as since',
+          sql<Date>`(select min(earlier.created_at) from steps earlier where earlier.run_id = runs.id and earlier.name = steps.name)`.as(
+            'since',
+          ),
           sql<string | null>`runs.settings->>'feed'`.as('feed'),
         ])
         .where('runs.status', '=', 'waiting')
@@ -171,7 +173,7 @@ async function feedOfRun(
 }
 
 /**
- * Reads the comments on a watched pull request written since its wait began and hands them to the comment intake under the feed that started the run, so a review there revises the run even when its card came from another tracker, with the forge's mount, so the reply goes to the pull request; a comment is stored once by its id, so each pass may read it again.
+ * Reads the comments on a watched pull request written since the run first waited for it, so a comment written while the run decided again after a push is read on its next wait, and hands them to the comment intake under the feed that started the run, so a review there revises the run even when its card came from another tracker, with the forge's mount, so the reply goes to the pull request; a comment is stored once by its id, so each pass may read it again.
  * @param database The typed database.
  * @param row The waiting run.
  * @param watch The pull request it watches.

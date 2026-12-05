@@ -2614,6 +2614,7 @@ describe("a review's push to a pull request", () => {
     expect(state.handed).toEqual([
       {
         pushed: {
+          repository: 'octo/example',
           number: 12,
           state: 'pushed',
           url: team.item.url,

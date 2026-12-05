@@ -5,6 +5,7 @@ import { errors } from '../error';
 import {
   approvalQuestion,
   holdQuestion,
+  ranOf,
   stoppedText,
   withEvidence,
   type Asking,
@@ -84,7 +85,10 @@ export async function cleared(
   const advice =
     vetting.verdict === 'hold'
       ? advised(shown(holdQuestion(reason, vetting.question)), vetting.recommendation)
-      : advised(shown(touched.length === 0 ? approvalQuestion : holdQuestion(reason)), 'ship');
+      : advised(
+          shown(touched.length === 0 ? approvalQuestion(ranOf(next).text) : holdQuestion(reason)),
+          'ship',
+        );
   const options = optionsOf(HoldOption.options);
   return ok(
     await ask(ports, context, next, {

@@ -149,15 +149,15 @@ async function oneFeed(): Promise<ProjectId> {
 }
 
 /**
- * Seeds a card run that opened its pull request and now waits for it to merge, or parked after its draft.
+ * Seeds a card run that opened its pull request and now waits for it to merge, parked after its draft, or running again, as while it decides afresh after a push.
  * @param project The project.
- * @param status waiting or parked.
+ * @param status waiting, parked or running.
  * @param key The run's trigger key: the card's first run, or a later one.
  * @returns The run id.
  */
 async function readyRun(
   project: ProjectId,
-  status: 'waiting' | 'parked' = 'waiting',
+  status: 'waiting' | 'parked' | 'running' = 'waiting',
   key: string = 'cards:CARD-1',
 ): Promise<RunId> {
   const run = await seedRun(database(), project, key);
@@ -176,7 +176,9 @@ async function readyRun(
           wait_signal: 'pull.closed',
           wake_at: sql<Date>`now() + interval '1 day'`,
         } as const)
-      : { park_reason: 'crash_budget' };
+      : status === 'parked'
+        ? { park_reason: 'crash_budget' }
+        : {};
   await placeRun(database(), run, 'running');
   await database()
     .updateTable('runs')
@@ -413,6 +415,17 @@ describe('comments', () => {
     });
     expect(await poll(project, [onCard])).toBe(1);
     expect((await startedFor(project)).runs.map((run) => run.trigger_key)).toEqual(['revise:c3']);
+  });
+
+  test('revises a run deciding afresh after a push for a comment on its card, so the comment is never dropped', async () => {
+    const project = await oneFeed();
+    await readyRun(project, 'running');
+    const onCard = comment('c5', {
+      on: upstreamId.parse('CARD-1'),
+      onUrl: 'https://tracker.example.com/CARD-1',
+    });
+    expect(await poll(project, [onCard])).toBe(1);
+    expect((await startedFor(project)).runs.map((run) => run.trigger_key)).toEqual(['revise:c5']);
   });
 
   test("revises the card's next run for a comment on its card once its first run ended", async () => {

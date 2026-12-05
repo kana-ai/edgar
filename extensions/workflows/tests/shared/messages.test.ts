@@ -6,6 +6,7 @@ import {
   declinedNotice,
   declinedText,
   heldBecause,
+  heldText,
   holdQuestion,
   openedText,
   ownBrief,
@@ -13,6 +14,8 @@ import {
   questionNotice,
   ranOf,
   refusedText,
+  reviewDoneSummary,
+  revisedText,
   withEvidence,
 } from '../../src/shared/messages';
 import { RunInput } from '../../src/shared/state';
@@ -205,6 +208,105 @@ describe('ranOf', () => {
     expect(ranOf({ ...facts, proof: 'fails_on_base', test: { name: 'button' } }).text).toBe(
       'My checks ran on this change: unit passed. The test written for the fault, button, failed on the base commit, as it must.',
     );
+  });
+});
+
+describe('ranOf with a check that could not run', () => {
+  const facts = { project: { checks: [{}] }, proof: 'not_a_bug', test: null } as const;
+
+  test('never says a check that could not run ran, and counts it as no check that ran', () => {
+    const checks = [{ name: 'lint', verdict: 'unavailable', advisory: true }] as const;
+    expect(ranOf({ ...facts, verify: { checks } })).toEqual({
+      text: 'No check of mine ran on this change: lint, advisory, so it does not block the change, could not run.',
+      any: false,
+    });
+  });
+
+  test('names the checks that ran apart from one that could not', () => {
+    const checks = [
+      { name: 'unit', verdict: 'passed' },
+      { name: 'e2e', verdict: 'unavailable' },
+    ] as const;
+    expect(ranOf({ ...facts, verify: { checks } }).text).toBe(
+      'My checks ran on this change: unit passed. E2e could not run.',
+    );
+  });
+
+  test('says a head pushed with none of my checks run on it had none', () => {
+    expect(ranOf({ ...facts, verify: { checks: [] }, unchecked: true }).text).toBe(
+      'No check of mine ran on this change: the head was pushed with no check of mine run on it.',
+    );
+  });
+});
+
+describe('revisedText', () => {
+  const said = {
+    done: [{ change: 'Moved the delay into a named constant' }],
+    answered: [],
+    refused: [{ point: 'Rename the module', reason: 'Renaming it would break two callers' }],
+    noticed: [],
+  };
+
+  test('lists the changes as done once pushed, with what the verifier held for a person', () => {
+    expect(
+      revisedText(said, { kind: 'pushed', link: 'the link', untested: ['The new constant'] }),
+    ).toBe(
+      [
+        'I pushed the change to the link. My verifier held it for a person to check before the merge, since nothing proved this: The new constant.',
+        '',
+        'Done:',
+        '- Moved the delay into a named constant.',
+        '',
+        'Not done:',
+        '- Rename the module: Renaming it would break two callers.',
+      ].join('\n'),
+    );
+  });
+
+  test.each([
+    ['nothing to push', { kind: 'unchanged' } as const, 'I made no change to the code.'],
+    [
+      'failing checks, with those that fail on the base commit apart',
+      { kind: 'failed', checks: ['unit'], onBase: ['lint'] } as const,
+      'I made the change but did not push it, because these checks did not pass: unit. lint also fail on the base commit, so they did not count against it.',
+    ],
+    [
+      'a refusal that is not a check',
+      {
+        kind: 'refused',
+        reason: 'The change touches paths the project marks protected: a.ts.',
+      } as const,
+      'I made the change but did not push it: The change touches paths the project marks protected: a.ts.',
+    ],
+  ])('lists nothing as done when nothing was pushed: %s', (_name, outcome, head) => {
+    expect(revisedText(said, outcome)).toBe(
+      [
+        head,
+        '',
+        'Not done:',
+        '- Moved the delay into a named constant, not pushed.',
+        '- Rename the module: Renaming it would break two callers.',
+      ].join('\n'),
+    );
+  });
+});
+
+describe('reviewDoneSummary', () => {
+  test('names each point not done and what the verifier held, never claiming every change', () => {
+    expect(reviewDoneSummary(['Rename the module: it breaks callers'], ['The new constant'])).toBe(
+      'Applied part of the changes asked for in review. Not done: Rename the module: it breaks callers. Held for a person to check, since nothing proved: The new constant.',
+    );
+    expect(reviewDoneSummary([], [])).toBe('Applied the changes asked for in review.');
+  });
+});
+
+describe('heldText', () => {
+  test.each([
+    ['opened', 'I opened my pull request the link as a draft because'],
+    ['kept', 'My pull request the link stays a draft after the latest push because'],
+    ['ready', 'My pull request the link should be a draft because'],
+  ] as const)('says how a held pull request stands: %s', (how, start) => {
+    expect(heldText('the link', 'No check ran', undefined, how)).toStartWith(start);
   });
 });
 

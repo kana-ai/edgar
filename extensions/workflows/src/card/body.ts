@@ -23,7 +23,8 @@ export interface BodyInput {
   readonly cardTitle: UntrustedText;
   readonly verify: VerifyOutcome;
   readonly ci: CiState;
-  readonly ran: string;
+  readonly ran: { readonly text: string; readonly any: boolean };
+  readonly test: { readonly name: string } | null;
   readonly proof: 'fails_on_base' | 'not_a_bug';
   readonly rounds: readonly RoundFacts[];
   readonly untested: readonly { readonly what: string; readonly why: string }[];
@@ -45,6 +46,7 @@ export interface BodyInput {
     readonly by?: 'edgar';
   }[];
   readonly held: string | null;
+  readonly left: string | null;
 }
 
 const typePrefix =
@@ -176,17 +178,21 @@ function checkLine(check: BodyInput['verify']['checks'][number]): string {
 }
 
 /**
- * What was verified: the base proof when it holds and a check ran on the change, then each check that passed.
+ * What was verified: the test written for the fault failing before the change, said to be gone after it only when that test itself passed among the checks on the change, then each check that passed.
  * @param input The body input.
  * @returns One list item each.
  */
 function verifiedItems(input: BodyInput): string[] {
-  const proved =
-    input.proof === 'fails_on_base' &&
-    input.verify.verdict === 'passed' &&
-    input.verify.checks.length > 0;
+  const { test } = input;
+  const reproduced = input.proof === 'fails_on_base' && test !== null;
+  const gone =
+    reproduced &&
+    input.verify.checks.some((check) => check.name === test.name && check.verdict === 'passed');
+  const proof = gone
+    ? fault
+    : `The test written for the fault, ${test?.name ?? ''}, failed before the change.`;
   return [
-    ...(proved ? [`- **${fault}**`] : []),
+    ...(reproduced ? [`- **${plain(proof)}**`] : []),
     ...input.verify.checks.filter((check) => check.verdict === 'passed').map(checkLine),
   ];
 }
@@ -213,7 +219,7 @@ function gapItems(input: BodyInput): string[] {
  * @returns The lines.
  */
 function checkedLines(input: BodyInput): string[] {
-  return [input.ran, '', ...ciLines(input.ci, input.verify.checks.length > 0)];
+  return [input.ran.text, '', ...ciLines(input.ci, input.ran.any)];
 }
 
 /**
@@ -510,6 +516,7 @@ export function pullText(input: BodyInput): { readonly title: string; readonly b
     '',
     ...(gist === undefined ? [] : [gist, '']),
     ...(input.held === null ? [] : [input.held, '']),
+    ...(input.left === null ? [] : [input.left, '']),
     ...(input.closes === null ? [] : [`Closes #${input.closes}.`, '']),
     ...partLines(input.parts),
     ...evidenceLines(input.evidence, input.publicAddress),

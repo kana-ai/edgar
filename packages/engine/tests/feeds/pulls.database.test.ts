@@ -430,6 +430,43 @@ describe('watchPulls reading comments', () => {
     return rows.map((row) => row.trigger_key);
   }
 
+  test('reads the comments written since the run first waited for the merge, so one written while it decided afresh after a push is read', async () => {
+    const project = await cardRunWaiting();
+    const run = await database()
+      .selectFrom('runs')
+      .select('id')
+      .where('project_id', '=', project)
+      .executeTakeFirstOrThrow();
+    const first = new Date(Date.now() - 3_600_000);
+    await database()
+      .updateTable('steps')
+      .set({ iteration: 1 })
+      .where('run_id', '=', run.id)
+      .where('name', '=', 'merge')
+      .execute();
+    await seedStep(database(), {
+      run_id: run.id,
+      seq: 5,
+      name: 'merge',
+      kind: 'wait',
+      status: 'succeeded',
+      created_at: first,
+      started_at: first,
+      finished_at: first,
+      input: JSON.stringify({ mount: 'github', repository: 'acme/app', number: 7 }),
+    });
+    const asked: Date[] = [];
+    const forge: Forge = {
+      ...forgeOf(new Map([[7, 'computing']])),
+      comments: async (_repository, _number, since) => {
+        asked.push(since);
+        return ok([]);
+      },
+    };
+    await watchPulls(database(), { ...reading([]), forges: new Map([['github', forge]]) });
+    expect(asked.map((since) => since.getTime())).toEqual([first.getTime()]);
+  });
+
   test("starts one revise run for a team member's review on the pull request of a run whose card came from another tracker", async () => {
     const project = await cardRunWaiting();
     const options = reading([review('review:1', '4242')]);

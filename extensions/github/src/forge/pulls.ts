@@ -257,7 +257,7 @@ export async function editBody(
 }
 
 /**
- * Marks a draft ready for review by its node id; a pull request already ready is success, with no mutation.
+ * Marks a draft ready for review by its node id; a pull request already ready, or merged or closed, is success, with no mutation, and so is a refused mutation once a second read shows it merged or closed meanwhile.
  * @param context The token and the fetcher.
  * @param repository The repository as owner/name.
  * @param number The pull request's number.
@@ -272,7 +272,7 @@ export async function ready(
 ): Promise<Result<void, ProviderError>> {
   const found = await read(context, repository, number, signal);
   if (!found.ok) return found;
-  if (!found.value.draft) return ok(undefined);
+  if (found.value.state !== 'open' || !found.value.draft) return ok(undefined);
   const variables = { input: { pullRequestId: found.value.node_id } };
   const marked = await query(
     context,
@@ -280,11 +280,11 @@ export async function ready(
     Ready,
     signal,
   );
-  return marked.ok ? ok(undefined) : marked;
+  return marked.ok ? ok(undefined) : closedMeanwhile(context, repository, number, marked, signal);
 }
 
 /**
- * Turns a pull request ready for review back into a draft by its node id; one already a draft is success, with no mutation.
+ * Turns a pull request ready for review back into a draft by its node id; one already a draft, or merged or closed, is success, with no mutation, and so is a refused mutation once a second read shows it merged or closed meanwhile.
  * @param context The token and the fetcher.
  * @param repository The repository as owner/name.
  * @param number The pull request's number.
@@ -299,7 +299,7 @@ export async function toDraft(
 ): Promise<Result<void, ProviderError>> {
   const found = await read(context, repository, number, signal);
   if (!found.ok) return found;
-  if (found.value.draft) return ok(undefined);
+  if (found.value.state !== 'open' || found.value.draft) return ok(undefined);
   const variables = { input: { pullRequestId: found.value.node_id } };
   const converted = await query(
     context,
@@ -307,7 +307,29 @@ export async function toDraft(
     Drafted,
     signal,
   );
-  return converted.ok ? ok(undefined) : converted;
+  return converted.ok
+    ? ok(undefined)
+    : closedMeanwhile(context, repository, number, converted, signal);
+}
+
+/**
+ * Reads a pull request again after GitHub refused to change it: merged or closed meanwhile is success, as nothing is left to change; otherwise the refusal stands.
+ * @param context The token and the fetcher.
+ * @param repository The repository as owner/name.
+ * @param number The pull request's number.
+ * @param refused The refusal.
+ * @param signal Cancels the read.
+ * @returns Nothing, or the refusal.
+ */
+async function closedMeanwhile(
+  context: GithubForgeContext,
+  repository: string,
+  number: number,
+  refused: { readonly ok: false; readonly error: ProviderError },
+  signal: AbortSignal,
+): Promise<Result<void, ProviderError>> {
+  const again = await read(context, repository, number, signal);
+  return again.ok && again.value.state !== 'open' ? ok(undefined) : refused;
 }
 
 /**

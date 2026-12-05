@@ -263,7 +263,7 @@ function parkSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 7,
       kind: 'local',
       show: true,
-      jumps: ['ci-fix', 'ended'],
+      jumps: ['ci-fix', 'ready', 'ended'],
       input: cardAnswers['ci-park'],
       output: z.union([Drafted, Halt]),
       run: (context, answer) => unparked(ports, context, answer),
@@ -338,7 +338,7 @@ function revetSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * A push a revision of the pull request handed over: a checkout of its head, then CI from the start, so the verifier and ready decide afresh on that head as on the first.
+ * A push a revision or a review of the pull request handed over: a checkout of its head, then CI from the start, so the verifier and ready decide afresh on that head as on the first; a pull request merged or closed meanwhile goes back to the merge wait, which hears it.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -347,7 +347,7 @@ function handedSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
     idempotent(
       'pushed-slot',
       7,
-      { input: Drafted, output: Drafted },
+      { input: Drafted, output: z.union([Drafted, PullWatch]) },
       (state) => state.head,
       (context, state, signal) => reslotted(ports, context, state, signal),
       checksSeconds,
@@ -356,10 +356,11 @@ function handedSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       name: 'pushed-next',
       stage: 7,
       kind: 'local',
-      jumps: ['ci-1'],
-      input: Drafted,
-      output: Drafted,
-      run: async (_context, state) => ok(new Jump('ci-1', state)),
+      jumps: ['ci-1', 'merge'],
+      input: z.union([Drafted, PullWatch]),
+      output: z.union([Drafted, PullWatch]),
+      run: async (_context, state) =>
+        ok('pull' in state ? new Jump('ci-1', state) : new Jump('merge', state)),
     }),
   ];
 }

@@ -401,7 +401,7 @@ export async function fixed(
  * @param said What the fixer said it changed, and its line for each finding it fixed.
  * @returns The rounds, the last one with the account and the lines.
  */
-export function withChanged(
+function withChanged(
   rounds: z.infer<typeof Reviewed>['rounds'],
   said: { readonly changed: string; readonly fixes: readonly z.infer<typeof FixLine>[] },
 ): z.infer<typeof Reviewed>['rounds'] {

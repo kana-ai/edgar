@@ -2,6 +2,8 @@ import { callKey, err, ok, type NoticePull, type Problem } from '@edgar/core';
 import { adoptable, type RecordedStep, type Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { cardRevise, reviseAgents } from '../../src/conversation/revise';
+import { ranOf } from '../../src/shared/messages';
+import { PullPushed } from '../../src/shared/state';
 import { cardToPr } from '../../src/card/workflow';
 import { checksSeconds } from '../../src/shared/define';
 import { drive, made, ports, run, threadPorts, world, type World } from '../shared/world';
@@ -677,6 +679,21 @@ describe("a revision passes the first change's gates, then hands its push to the
     );
     expect(replyOf(state)).not.toContain('error_');
     expect(driven.failure?.code).toBe('error_protected_path');
+  });
+
+  test('the verifier hears what my checks ran on the revision, in the sentence the run that opened the pull request reads from the hand-over', async () => {
+    const state = await revisable();
+    await drive(flow(state), state, comment);
+    const pushed = PullPushed.parse(state.handed[0]?.pushed);
+    if (pushed.verify === undefined) throw new Error('no checks handed over');
+    const said = ranOf({
+      verify: pushed.verify,
+      project: state.project,
+      proof: 'not_a_bug',
+      test: null,
+    });
+    expect(said.any).toBe(true);
+    expect(state.prompts.at(-1)).toContain(said.text);
   });
 
   test('a point the reviser did not do is named by its point', async () => {

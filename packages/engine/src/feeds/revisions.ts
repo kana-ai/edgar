@@ -2,11 +2,36 @@ import { runId, type FeedComment } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { cardNameOf } from '../delivery/endings';
-import { pullSignal } from '../store/signals';
+import type { RunStatus } from '../machine/run';
 import { filedCard, ofCards } from './family';
 import type { CommentFeed } from './intake';
 
-/** A run a comment may revise: ready to merge or parked after its draft, with the pull request it opened, its card's short key when its feeder gave one, and the card Edgar filed for it on its tracker, which the revision writes to as well. */
+/** The run states a run ends in: no comment revises it and no push is handed to it. */
+const endedStatuses: readonly RunStatus[] = ['succeeded', 'failed', 'cancelled'];
+
+/** The link of the pull request a step's output holds. */
+const pullUrl = sql<string>`steps.output->'pull'->>'url'`;
+
+/**
+ * Selects the steps of a project's unfinished runs whose output holds a pull request, newest run and step first, whatever the run is doing, so a run deciding again after a push still counts; the comment intake finds the run a comment revises from it, and a hand-over the run that opened the pull request it pushed to.
+ * @param open The transaction.
+ * @param project The project.
+ * @param url The pull request's link, to select only the runs that hold it; any pull request when left out.
+ * @returns The query, with nothing selected yet.
+ */
+export function pullRuns(open: DatabaseTransaction, project: string, url?: string) {
+  return open
+    .selectFrom('runs')
+    .innerJoin('steps', 'steps.run_id', 'runs.id')
+    .where('runs.project_id', '=', project)
+    .where(pullUrl, 'is not', null)
+    .$if(url !== undefined, (query) => query.where(pullUrl, '=', url ?? ''))
+    .where('runs.status', 'not in', endedStatuses)
+    .orderBy('runs.created_at', 'desc')
+    .orderBy('steps.seq', 'desc');
+}
+
+/** A run a comment may revise: unfinished, holding the pull request it opened, its card's short key when its feeder gave one, and the card Edgar filed for it on its tracker, which the revision writes to as well. */
 interface Revisable {
   readonly id: string;
   readonly title: string;
@@ -16,7 +41,7 @@ interface Revisable {
 }
 
 /**
- * Finds the run a comment can revise: in the feed's project, waiting for its pull request to merge or parked, holding a step output with the pull request it opened, and either started from the card the comment is on, or a retry of such a run, or the run whose card Edgar filed and the comment is on, or owning the pull request it is on; revise and answer runs never count.
+ * Finds the run a comment can revise: in the feed's project, not ended, whatever it is doing, so a comment written while it decides again after a push is never dropped, holding a step output with the pull request it opened, and either started from the card the comment is on, or a retry of such a run, or the run whose card Edgar filed and the comment is on, or owning the pull request it is on; revise and answer runs never count.
  * @param open The page's transaction.
  * @param feed The comment's feed.
  * @param comment The comment.
@@ -29,10 +54,7 @@ export async function revisableRun(
   comment: FeedComment,
   triggered: readonly string[],
 ): Promise<Revisable | undefined> {
-  const pull = sql<string>`steps.output->'pull'->>'url'`;
-  const row = await open
-    .selectFrom('runs')
-    .innerJoin('steps', 'steps.run_id', 'runs.id')
+  const row = await pullRuns(open, feed.project_id)
     .select([
       'runs.id',
       'runs.title',
@@ -40,27 +62,14 @@ export async function revisableRun(
       sql<string | null>`runs.settings->>'tracker'`.as('tracker'),
       sql<string | null>`runs.settings->>'card'`.as('card'),
     ])
-    .where('runs.project_id', '=', feed.project_id)
     .$if(triggered.length > 0, (query) => query.where('runs.workflow', 'not in', triggered))
-    .where(pull, 'is not', null)
-    .where((where) =>
-      where.or([
-        where.and([
-          where('runs.status', '=', 'waiting'),
-          where('runs.wait_signal', '=', pullSignal),
-        ]),
-        where('runs.status', '=', 'parked'),
-      ]),
-    )
     .where((where) =>
       where.or([
         where.and([where('runs.ticket', '=', comment.on), ofCards(feed.extension)]),
         filedCard(feed.mount ?? feed.extension, comment.on),
-        where(pull, '=', comment.onUrl),
+        where(pullUrl, '=', comment.onUrl),
       ]),
     )
-    .orderBy('runs.created_at', 'desc')
-    .orderBy('steps.seq', 'desc')
     .executeTakeFirst();
   if (row === undefined) return undefined;
   const { key } = await cardNameOf(open, runId.parse(row.id));

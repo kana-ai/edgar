@@ -692,6 +692,7 @@ async function handed(
   const vetting = outcome.vetting ?? unjudged;
   const { ran } = outcome;
   await ports.handOver(context, {
+    repository: outcome.project.repository,
     number,
     state: 'pushed',
     url,

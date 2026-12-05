@@ -11,7 +11,7 @@ import {
 } from '@edgar/core';
 import { jsonb, transaction, type DatabaseTransaction, type JsonValue } from '@edgar/database';
 import type { LocalContext } from '@edgar/engine';
-import { overlapping } from '@edgar/extension-workflows';
+import { cardWorkflow, overlapping } from '@edgar/extension-workflows';
 import { freshDatabase, race, type Racer } from '@edgar/database/harness';
 import {
   adminOf,
@@ -33,7 +33,7 @@ import {
   unfinishedOf,
 } from '../../src/cards/records';
 import { askSubscriber } from '../../src/process/asks';
-import { seedProject, seedRun, seedStep } from '../handlers/seed';
+import { seedProject, seedRun, seedStep, type RunColumns } from '../handlers/seed';
 
 const fresh = await freshDatabase();
 
@@ -522,33 +522,88 @@ describe('the decide port', () => {
 });
 
 describe('the hand-over port', () => {
-  test('keeps one merge-wait signal on the run that opened the pull request per pushed head, across a replayed step', async () => {
-    const parent = await runOf('handing');
-    const revision = await runOf('handing');
-    const vetting = {
+  const url = 'https://github.com/octo/web/pull/7';
+  const pushed = {
+    repository: 'octo/web',
+    number: 7,
+    state: 'pushed' as const,
+    url,
+    head: 'e'.repeat(40),
+    vetting: {
       untested: [],
       risk: 'low' as const,
       riskReason: 'Only a constant moved',
       verdict: 'ship' as const,
-    };
-    const pushed = {
-      number: 7,
-      state: 'pushed' as const,
-      url: 'https://github.com/octo/web/pull/7',
-      head: 'e'.repeat(40),
-      vetting,
-    };
-    for (const _attempt of [1, 2])
-      await transaction(fresh.database, async (open) => {
-        await handOverOf()({ runId: revision, step: 'handed', transaction: open }, parent, pushed);
-        return ok(undefined);
-      });
-    const rows = await fresh.database
+    },
+  };
+
+  /**
+   * Inserts a run of a project that holds a pull request in a step's output, as a card run does once it opened one.
+   * @param slug The project's slug.
+   * @param columns The run's workflow and state.
+   * @param held The pull request's link.
+   * @returns The run id.
+   */
+  async function holding(
+    slug: string,
+    columns: { readonly workflow: string; readonly status: 'waiting' | 'running' | 'succeeded' },
+    held: string,
+  ): Promise<RunId> {
+    const project = projects.get(slug) ?? seedProject(fresh.database, slug);
+    projects.set(slug, project);
+    const shape: RunColumns =
+      columns.status === 'waiting'
+        ? { waiting_on: 'signal', wake_at: new Date(Date.now() + 86_400_000) }
+        : columns.status === 'succeeded'
+          ? { finished_at: new Date() }
+          : {};
+    const run = runIdSchema.parse(
+      await seedRun(fresh.database, await project, { ...columns, ...shape }),
+    );
+    await seedStep(fresh.database, run, {
+      name: 'opened',
+      seq: 1,
+      stage: 6,
+      kind: 'local',
+      status: 'succeeded',
+      started_at: new Date(),
+      finished_at: new Date(),
+      output: { pull: { number: 7, url: held } },
+    });
+    return run;
+  }
+
+  /**
+   * Hands the push over from a run, in its own transaction.
+   * @param sender The run that pushed.
+   * @returns Once handed over.
+   */
+  async function handOver(sender: RunId): Promise<void> {
+    await transaction(fresh.database, async (open) => {
+      await handOverOf()({ runId: sender, step: 'handed', transaction: open }, pushed);
+      return ok(undefined);
+    });
+  }
+
+  /**
+   * Reads the signals the hand-over kept on some runs.
+   * @param runs The runs.
+   * @returns Their run, name, dedupe key, payload and sender.
+   */
+  async function signalsOn(runs: readonly RunId[]) {
+    return fresh.database
       .selectFrom('signals')
       .select(['run_id', 'name', 'dedupe_key', 'payload', 'sent_by'])
-      .where('run_id', 'in', [parent, revision])
+      .where('run_id', 'in', runs)
       .execute();
-    expect(rows).toEqual([
+  }
+
+  test('keeps one merge-wait signal on the unfinished card run that holds the pull request, per pushed head, across a replayed step', async () => {
+    const parent = await holding('handing', { workflow: cardWorkflow, status: 'waiting' }, url);
+    const revision = await holding('handing', { workflow: 'card.revise', status: 'running' }, url);
+    await handOver(revision);
+    await handOver(revision);
+    expect(await signalsOn([parent, revision])).toEqual([
       {
         run_id: parent,
         name: 'pull.closed',
@@ -559,30 +614,39 @@ describe('the hand-over port', () => {
     ]);
   });
 
-  test('keeps nothing for a run id no run has, as a branch named like a run branch can carry', async () => {
-    const revision = await runOf('handing-nowhere');
-    const nowhere = runIdSchema.parse('01900000-0000-7000-8000-00000000dead');
-    await transaction(fresh.database, async (open) => {
-      await handOverOf()({ runId: revision, step: 'handed', transaction: open }, nowhere, {
-        number: 7,
-        state: 'pushed',
-        url: 'https://github.com/octo/web/pull/7',
-        head: 'e'.repeat(40),
-        vetting: {
-          untested: [],
-          risk: 'low',
-          riskReason: 'Only a constant moved',
-          verdict: 'ship',
-        },
-      });
-      return ok(undefined);
-    });
-    const rows = await fresh.database
-      .selectFrom('signals')
-      .select('id')
-      .where('run_id', '=', nowhere)
-      .execute();
-    expect(rows).toEqual([]);
+  test("keeps nothing for a person's pull request, which no card run holds, nor on a card run that ended or holds another", async () => {
+    const ended = await holding(
+      'handing-person',
+      { workflow: cardWorkflow, status: 'succeeded' },
+      url,
+    );
+    const other = await holding(
+      'handing-person',
+      { workflow: cardWorkflow, status: 'waiting' },
+      'https://github.com/octo/web/pull/8',
+    );
+    const review = await holding(
+      'handing-person',
+      { workflow: 'pr.review', status: 'running' },
+      url,
+    );
+    await handOver(review);
+    expect(await signalsOn([ended, other, review])).toEqual([]);
+  });
+
+  test('keeps nothing on a card run of another project that holds a pull request at the same link', async () => {
+    const elsewhere = await holding(
+      'handing-a',
+      { workflow: cardWorkflow, status: 'waiting' },
+      url,
+    );
+    const revision = await holding(
+      'handing-b',
+      { workflow: 'card.revise', status: 'running' },
+      url,
+    );
+    await handOver(revision);
+    expect(await signalsOn([elsewhere])).toEqual([]);
   });
 });
 

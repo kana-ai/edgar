@@ -300,6 +300,62 @@ describe('toDraft', () => {
   });
 });
 
+describe('ready and toDraft on a pull request merged or closed', () => {
+  test.each(['closed', 'merged'])(
+    'toDraft takes a %s pull request as success, with no mutation',
+    async (name) => {
+      const { context, sent } = contextWith([await fixture(`forge/pulls/${name}`)]);
+      expect(await toDraft(context, 'octo/example', 44, signal)).toEqual({
+        ok: true,
+        value: undefined,
+      });
+      expect(sent).toHaveLength(1);
+    },
+  );
+
+  test('ready takes a closed draft as success, with no mutation', async () => {
+    const found = await captured('forge/pulls/closed');
+    const body = { ...z.record(z.string(), z.unknown()).parse(found.body), draft: true };
+    const { context, sent } = contextWith([answer(200, body)]);
+    expect(await ready(context, 'octo/example', 44, signal)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(sent).toHaveLength(1);
+  });
+
+  test.each([
+    ['ready', ready, 'forge/pulls/draft'],
+    ['toDraft', toDraft, 'forge/pulls/open'],
+  ] as const)(
+    '%s takes a mutation GitHub refuses because the pull request was merged meanwhile as success',
+    async (_name, mark, before) => {
+      const { context, sent } = contextWith([
+        await fixture(before),
+        await fixture('errors/invalid'),
+        await fixture('forge/pulls/merged'),
+      ]);
+      expect(await mark(context, 'octo/example', 43, signal)).toEqual({
+        ok: true,
+        value: undefined,
+      });
+      expect(sent).toHaveLength(3);
+    },
+  );
+
+  test('passes a refused toDraft through when the pull request is still open', async () => {
+    const { context } = contextWith([
+      await fixture('forge/pulls/open'),
+      await fixture('errors/invalid'),
+      await fixture('forge/pulls/open'),
+    ]);
+    expect(await toDraft(context, 'octo/example', 43, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_invalid' },
+    });
+  });
+});
+
 describe('close', () => {
   test('closes an open pull request without merging it', async () => {
     const { context, sent } = contextWith([

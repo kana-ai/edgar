@@ -614,7 +614,7 @@ const CatchUp = z
   })
   .default(noCatchUp);
 
-/** After the draft pull request was opened, whether the forge said its repository is private, false for a state stored before it did, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, its catch-ups with the base, the head the verifier judged again with CI's result, absent before it did, and how many pushes revisions handed over, absent before the first. */
+/** After the draft pull request was opened, whether the forge said its repository is private, false for a state stored before it did, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, its catch-ups with the base, the head the verifier judged again with CI's result, absent before it did, how many pushes revisions handed over, absent before the first, whether the last push handed over came with no check of Edgar's run on it, and whether Edgar last left the pull request a draft or ready, absent before it first decided, so a person's later choice is never undone. */
 export const Drafted = Committed.extend({
   pull: z.strictObject({
     number: z.int().min(1),
@@ -626,6 +626,8 @@ export const Drafted = Committed.extend({
   catchUp: CatchUp,
   revetted: commitId.exactOptional(),
   handed: z.int().min(1).exactOptional(),
+  unchecked: z.literal(true).exactOptional(),
+  marked: z.enum(['draft', 'ready']).exactOptional(),
 });
 
 /** A person's instruction for the next round, given beside an option or alone. */
@@ -737,8 +739,9 @@ export const PullConflict = z.strictObject({
   head: commitId,
 });
 
-/** What the merge wait ends with when a revision pushed to the pull request and handed the push over: its number, link, the head it pushed, its verifier's verdict on what it changed, and what Edgar's own checks ran on the pushed tree, absent when none ran on it, as for a review's fixes. */
+/** What the merge wait ends with when a revision pushed to the pull request and handed the push over: its repository, number, link, the head it pushed, its verifier's verdict on what it changed, and what Edgar's own checks ran on the pushed tree, absent when none ran on it, as for a review's fixes. */
 export const PullPushed = z.strictObject({
+  repository: z.string().min(1),
   number: z.int(),
   state: z.literal('pushed'),
   url: z.string(),

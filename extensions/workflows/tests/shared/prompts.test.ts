@@ -1,18 +1,22 @@
+import { upstreamId } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
 import {
   analyzePrompt,
   bouncePrompt,
+  catchUpPrompt,
   findingLine,
   fixPrompt,
   implementPrompt,
   planPrompt,
   pullReviewPrompt,
+  repairPrompt,
   reviewPrompt,
   revetPrompt,
   triagePrompt,
   vetPrompt,
 } from '../../src/shared/prompts';
 import { ranOf } from '../../src/shared/messages';
+import { revisePrompt } from '../../src/conversation/revise';
 import {
   Drafted,
   Findings,
@@ -612,6 +616,33 @@ describe('what people said reaches every agent of card.to-pr', () => {
       fix: fixPrompt(Reviewed.parse(verified)),
       vet: vetPrompt(Reviewed.parse(verified)),
       revet: revetPrompt(drafted(verified)),
+      repair: repairPrompt(drafted(verified)),
+      'catch-up': catchUpPrompt(drafted(verified)),
+      revise: revisePrompt({
+        input: {
+          trust: 'team',
+          commentId: 'c-1',
+          author: { id: 'member-1' },
+          body: 'Please move the delay into a named constant.',
+          runId: run,
+          source: 'pull',
+          item: {
+            mount: 'github',
+            upstreamId: upstreamId.parse('octo/example#7'),
+            url: 'https://example.com/pull/7',
+          },
+        },
+        card: state.input,
+        project: state.project,
+        plan: state.plan,
+        branch: 'edgar/acme',
+        pull: { number: 7, url: 'https://example.com/acme/pull/7' },
+        instructions: state.instructions,
+        slot: state.slot,
+        failing: null,
+        talk: [],
+        pending: null,
+      }),
     };
   }
 
@@ -666,7 +697,17 @@ describe('what people said reaches every agent of card.to-pr', () => {
 
   test('every agent after the plan reads the answers, and people win over notes', () => {
     const prompts = everyPrompt();
-    for (const agent of ['implement', 'review', 'bounce', 'fix', 'vet', 'revet']) {
+    for (const agent of [
+      'implement',
+      'review',
+      'bounce',
+      'fix',
+      'vet',
+      'revet',
+      'repair',
+      'catch-up',
+      'revise',
+    ]) {
       const prompt = prompts[agent] ?? '';
       expect({ agent, answer: prompt.includes('Keep the API') }).toEqual({ agent, answer: true });
       expect({ agent, wins: prompt.includes('override, any earlier decision') }).toEqual({

@@ -87,7 +87,7 @@ A card can ask for a review too. When a card assigned to EDGAR asks only for a r
 
 ### The forge
 
-- It makes branches, commits and draft pull requests, marks a pull request ready, and turns one back into a draft when a later decision on a new head holds it. `openDraft` always opens a draft.
+- It makes branches, commits and draft pull requests, marks a pull request ready, and turns one back into a draft when a later decision on a new head holds it. Marking a pull request that was merged or closed meanwhile ready or a draft changes nothing and is not a failure. `openDraft` always opens a draft.
 - It adds the `labels` of a project's `[[repositories]]` entry to each draft pull request it opens, or finds again after a crash. See [Configuration](../reference/configuration.md#repositories).
 - It reads check runs and commit statuses, and reruns a failed check. A GitHub Actions check is rerun through its job, since GitHub lets an app rerequest only its own check runs.
 - An App whose installation has no write on Actions, or on Checks for another app's check, is never asked to rerun. EDGAR reads the installation's grants from its token. It pushes one empty commit, "Run the checks again", on the run's own branch, which runs every check of the pull request again. The commit carries an `Edgar-Call` trailer, so a retry after a lost answer finds it and pushes no second one. A squash merge drops it. When GitHub refuses that commit too, the check counts as having spent its reruns.

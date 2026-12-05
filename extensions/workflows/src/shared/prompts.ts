@@ -1094,19 +1094,23 @@ function ciChecks(state: z.infer<typeof Drafted>): string {
 }
 
 /**
- * The prompt that asks the verifier to judge a held change again once the repository's CI passed on the pull request's head, with what Edgar's own checks ran, its earlier verdict and CI's checks, both fenced, so a claim CI disproved leaves the pull request.
+ * The prompt that asks the verifier to judge a held change again once the repository's CI passed on the pull request's head, or, in a repository with no CI, once Edgar's own checks passed on a push handed over, with what Edgar's own checks ran, its earlier verdict and CI's checks when there is CI, both fenced, so a claim the checks disproved leaves the pull request.
  * @param state The drafted state the verifier held, whose CI passed.
  * @returns The prompt.
  */
 export function revetPrompt(state: z.infer<typeof Drafted>): string {
+  const forge = state.ci.ready?.basis !== 'edgar_verify';
   return [
-    `You held this change before its pull request opened. Since then the repository's CI ran on the pull request's head commit ${state.head} and passed. Read the change in the checkout and what each CI check runs in the repository, then judge the change again. Do not edit anything.`,
+    forge
+      ? `You held this change before its pull request opened. Since then the repository's CI ran on the pull request's head commit ${state.head} and passed. Read the change in the checkout and what each CI check runs in the repository, then judge the change again. Do not edit anything.`
+      : `This change was held, and this repository has no CI. Since then a push reached the pull request's head commit ${state.head}, and Edgar's own checks passed on it. Read the change in the checkout and what each of those checks runs, then judge the change again. Do not edit anything.`,
     planned(state),
-    `Before the pull request opened: ${ranOf(state).text}`,
+    `${state.handed === undefined ? 'Before the pull request opened' : 'On the head a revision pushed'}: ${ranOf(state).text}`,
     'Your earlier verdict:',
     fence(untrusted(earlierVerdict(state)), 'your earlier verdict'),
-    "CI's checks on the head commit:",
-    fence(untrusted(ciChecks(state)), 'the CI checks'),
+    ...(forge
+      ? ["CI's checks on the head commit:", fence(untrusted(ciChecks(state)), 'the CI checks')]
+      : []),
     ...instructed(state.instructions),
     'Remove every claim CI disproved, such as "no check ran" or "the tests did not run" when a CI check ran them, and lower the risk it no longer holds. Keep "hold" only for a risk no CI check covers, such as an image no check builds or real data no test reads, and then write "question" and "recommendation" again. Otherwise choose "ship"; what is still untested goes into the pull request.',
     voice,

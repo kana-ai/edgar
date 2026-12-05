@@ -841,6 +841,7 @@ export async function handedFixes(
   if (review.pushed === undefined) return ok(state);
   const { number, url } = pull;
   await ports.handOver(context, {
+    repository: state.project.repository,
     number,
     state: 'pushed',
     url,

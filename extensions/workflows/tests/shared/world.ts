@@ -165,7 +165,8 @@ export interface World {
   pullHead: string | undefined;
   readonly labeled: { readonly number: number; readonly labels: readonly string[] }[];
   label: Result<void, ProviderError>;
-  pullRead: Result<PullRequest, ProviderError>;
+  /** What the forge answers when asked for a pull request; the run's own pull request as it is now when unset. */
+  pullRead: Result<PullRequest, ProviderError> | undefined;
   readonly reviewsAsked: {
     readonly repository: string;
     readonly number: number;
@@ -335,7 +336,7 @@ export function world(): World {
     pullHead: undefined,
     labeled: [],
     label: ok(undefined),
-    pullRead: err(unexpected),
+    pullRead: undefined,
     reviewsAsked: [],
     reviewAsked: ok(undefined),
     fileRead: ok('func buildImage() {\n  return push(image)\n}\n'),
@@ -390,6 +391,24 @@ async function logged<T>(state: World, entry: string, value: T): Promise<Result<
 }
 
 /**
+ * The run's own pull request as the forge holds it now: the one it opened, or, for a run driven from a later step, an open draft.
+ * @param state The world.
+ * @returns The pull request.
+ */
+function ownPull(state: World): PullRequest {
+  return (
+    state.open ?? {
+      number: 7,
+      url: pullUrl,
+      head: `edgar/${run}`,
+      headSha: made,
+      draft: true,
+      state: 'open',
+    }
+  );
+}
+
+/**
  * Answers the next batch of checks: each read takes one batch until the last, which stays.
  * @param state The world.
  * @returns The checks.
@@ -436,7 +455,7 @@ function forge(state: World): Forge {
       if (answer.ok) state.heads.set(request.branch, answer.value.sha);
       return answer;
     },
-    pull: async () => state.pullRead,
+    pull: async () => state.pullRead ?? ok(ownPull(state)),
     findPull: async () => logged(state, 'forge:findPull', state.open),
     openDraft: async (request) => {
       state.drafts.push(request);
@@ -464,8 +483,14 @@ function forge(state: World): Forge {
       state.log.push(`forge:log:${check}`);
       return state.logTail;
     },
-    ready: async () => logged(state, 'forge:ready', undefined),
-    toDraft: async () => logged(state, 'forge:toDraft', undefined),
+    ready: async () => {
+      state.open = { ...ownPull(state), draft: false };
+      return logged(state, 'forge:ready', undefined);
+    },
+    toDraft: async () => {
+      state.open = { ...ownPull(state), draft: true };
+      return logged(state, 'forge:toDraft', undefined);
+    },
     editBody: async (request) => {
       state.edits.push(request);
       return logged(state, 'forge:editBody', undefined);
