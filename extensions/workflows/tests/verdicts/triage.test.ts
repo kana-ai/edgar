@@ -1,6 +1,6 @@
 import { operationId, upstreamId } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
-import { parseTriage, seenWrite } from '../../src/verdicts/triage';
+import { parseTriage, seenWrite, waitable, waitLimit } from '../../src/verdicts/triage';
 
 const commit = { kind: 'commit', repository: 'octo/example', sha: 'a'.repeat(40) } as const;
 
@@ -117,6 +117,17 @@ describe('parseTriage', () => {
       expect(verdict.issues).toEqual([{ path: 'decision', code: 'invalid_value' }]);
     },
   );
+  test('a wait keeps the run it names', () => {
+    const run = 'https://example.com/octo/example/issues/9';
+    const verdict = parseTriage({ decision: 'wait', reason: 'Its run has not planned.', run });
+    expect(verdict).toMatchObject({ decision: 'wait', run, issues: [] });
+  });
+
+  test('a wait that names no run is malformed, so the card is worked', () => {
+    const verdict = parseTriage({ decision: 'wait', reason: 'Its run has not planned.' });
+    expect(verdict.decision).toBe('work');
+    expect(verdict.issues.map((issue) => issue.path)).toEqual(['run']);
+  });
 });
 
 describe('seenWrite', () => {
@@ -131,5 +142,26 @@ describe('seenWrite', () => {
       desired: 'eyes',
       queuedAt,
     });
+  });
+});
+
+describe('waitable', () => {
+  const others = [{ title: 'Bump tar', url: 'https://tracker.example/card/7' }];
+
+  test('names a waiting card whatever its case, spaces or trailing slash', () => {
+    expect(waitable({ others }, ' HTTPS://tracker.example/card/7/ ')).toBe(true);
+  });
+
+  test('refuses a card that is not listed, no card, or a run that waited its limit', () => {
+    expect(waitable({ others }, 'https://tracker.example/card/8')).toBe(false);
+    expect(waitable({ others }, undefined)).toBe(false);
+    expect(waitable({ others, waits: waitLimit }, 'https://tracker.example/card/7')).toBe(false);
+  });
+
+  test('refuses a card whose run has planned', () => {
+    const planned = [
+      { title: 'Bump tar', url: 'https://tracker.example/card/7', paths: ['yarn.lock'] },
+    ];
+    expect(waitable({ others: planned }, 'https://tracker.example/card/7')).toBe(false);
   });
 });

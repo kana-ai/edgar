@@ -139,6 +139,8 @@ const loopOnly = new Set([
   'released',
   'pace-wait',
   'pace-again',
+  'triage-wait',
+  'triage-again',
   'ci-fix',
   'ci-fixed',
   'ci-verify',
@@ -3472,6 +3474,27 @@ describe('catching up with the base', () => {
     }));
     expect(steps.at(-1)?.name).toBe('merge');
     expect(adoptable(workflow, { steps, waitingOn: 'signal', waitSignal: pullSignal })).toBe(true);
+  });
+
+  test('a run recorded before triage could wait adopts the step list with the wait added', () => {
+    const workflow = flow(world());
+    const added = new Set(['triage-wait', 'triage-again']);
+    expect(workflow.steps.filter((step) => added.has(step.name))).toMatchObject([
+      { name: 'triage-wait', stage: 0, kind: 'wait', on: 'time' },
+      { name: 'triage-again', stage: 0, kind: 'local' },
+    ]);
+    const recorded = ['seen', 'stage-triage', 'triage', 'confirmed', 'triaged', 'plan'];
+    const steps = workflow.steps
+      .filter((step) => recorded.includes(step.name))
+      .map((step): RecordedStep => ({
+        name: step.name,
+        stage: step.stage,
+        kind: step.kind,
+        status: step.name === 'plan' ? 'pending' : 'succeeded',
+        jumpTo: step.name === 'triaged' ? 'plan' : null,
+      }));
+    expect(steps.map((step) => step.name)).toEqual(recorded);
+    expect(adoptable(workflow, { steps, waitingOn: null, waitSignal: null })).toBe(true);
   });
 });
 

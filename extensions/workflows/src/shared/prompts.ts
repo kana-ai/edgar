@@ -1,7 +1,7 @@
 import { fence, untrusted } from '@edgar/core';
 import type { z } from 'zod';
 import { cutAtWord, filesText } from './messages';
-import { factName } from '../verdicts/triage';
+import { factName, unplanned, waitLimit, waitSeconds } from '../verdicts/triage';
 import { siblingsOf } from '../card/parts';
 import type { Finding, RoundFacts } from '../verdicts/review';
 import { advisoryText, failsOnBaseDifferentlyText, failsOnBaseText } from '../verdicts/verify';
@@ -352,7 +352,33 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
       state,
       'When this card asks for the same change as one of them, its run already fixes every package this card fixes to a version that also ends the findings of this card, or the pull request Edgar opened for one of them already makes it, decide "nothing" and name that card and its link in the reason.',
     ),
+    ...waitNote(state),
   ].join('\n\n');
+}
+
+/**
+ * Tells triage when it may wait for an earlier run of the project that has not planned yet, and, once the run waited as often as it may or no such run is left, that it may not wait any more.
+ * @param state The seen state.
+ * @returns The note, or nothing when no other card's run is unplanned and the run never waited.
+ */
+function waitNote(state: z.infer<typeof Seen>): string[] {
+  const waits = state.waits ?? 0;
+  const open = unplanned(state.others);
+  const decide =
+    'decide from what you read: "work" on only what those runs leave, "nothing" when one of them covers this card, naming it and its link, or "person".';
+  if (waits >= waitLimit)
+    return [
+      `Edgar already waited ${waits} times for other runs to plan, the most a run may: "wait" is no longer allowed, so ${decide}`,
+    ];
+  if (open.length === 0)
+    return waits === 0
+      ? []
+      : [
+          `Every run Edgar waited for has planned or ended: "wait" is no longer allowed, so ${decide}`,
+        ];
+  return [
+    `These other cards' runs have not planned yet (no planned paths and no pull request): ${open.map((other) => other.url).join(', ')}. When one of them may fix the same thing as this card (the same package or fix target, or the same files) and you cannot tell from what you read whether it covers this card, decide "wait" and add "run": that card's link, exactly as listed. Edgar then waits ${waitSeconds / 60} minutes, tells nobody, and triages again with that run's plan or pull request. Not being able to tell is never a reason to decide "work" and start a second change on the same package. Edgar waits at most ${waitLimit} times a run; ${waitLimit - waits} left.`,
+  ];
 }
 
 /**
