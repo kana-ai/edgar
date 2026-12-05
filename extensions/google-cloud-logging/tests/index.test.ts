@@ -55,6 +55,26 @@ describe('googleCloudLogging', () => {
       { commitPattern: '(?:a|aa)*git: ([0-9a-f]{7})' },
     ],
     [
+      'a commit pattern with two large repeats',
+      { commitPattern: 'a{1,4000}a{1,4000}([0-9a-f]{7})' },
+    ],
+    [
+      'a commit pattern with an open-ended repeat and two of up to 64',
+      { commitPattern: '.*a{1,64}a{1,64}(b)' },
+    ],
+    [
+      'a commit pattern with three repeats of up to 64',
+      { commitPattern: 'a{1,64}a{1,64}a{1,64}(b)' },
+    ],
+    [
+      'a commit pattern with many optional parts',
+      { commitPattern: 'a?a?a?a?a?a?a?a?a?a?a?a?a?a?(b)' },
+    ],
+    [
+      'a commit pattern with a large repeat and an open-ended one',
+      { commitPattern: 'a{65}.*([0-9a-f]{7})' },
+    ],
+    [
       'a commit pattern with two open-ended repeats',
       { commitPattern: '.*.*git: ([0-9a-f]{7,40})' },
     ],
@@ -71,6 +91,7 @@ describe('googleCloudLogging', () => {
   test.each([
     ['one capture group', 'git: (?<commit>[0-9a-f]{7,40})'],
     ['one open-ended repeat and escaped symbols', 'commit[=:] *\\(?([0-9a-f]{7,40})[)+*]'],
+    ['small repeats and one open-ended repeat', 'build ?x{2}: *([0-9a-f]{7,40})'],
   ])('accepts a commit pattern with %s', (_case, commitPattern) => {
     const parsed = googleCloudLogging.definition.options.safeParse({
       projectId: 'shop-prod-381',

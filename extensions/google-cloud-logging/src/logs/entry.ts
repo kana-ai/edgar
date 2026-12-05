@@ -92,8 +92,31 @@ function classEnd(pattern: string, at: number): number {
   return end;
 }
 
+/** The most times a bounded repeat may repeat before it counts as open-ended, since a few large bounded repeats in a row backtrack as badly as open-ended ones. */
+const repeatLimit = 64;
+
+/** The most ways the repeats of a pattern may split a text between them, multiplied together, an open-ended repeat counting as `repeatLimit`: two bounded repeats of up to 128 between them, or one open-ended repeat and bounded ones of up to 128; past it, a crafted 8 KB text takes seconds or more. */
+const choicesLimit = 8192;
+
 /**
- * Tells whether a regular expression can take time that grows faster than its text: a backreference, a repeated group that holds a repeat or an alternation, or more than one open-ended repeat.
+ * Counts the ways the quantifier at an index can repeat what it follows: none when no quantifier starts there, Infinity for an open-ended one or one above `repeatLimit`, else its upper bound less its lower bound plus one, and 2 for a `?` that is not a lazy mark or a group's opening.
+ * @param pattern The expression.
+ * @param at The index.
+ * @returns The count.
+ */
+function choicesOf(pattern: string, at: number): number {
+  const char = pattern[at];
+  if (char === '*' || char === '+') return Infinity;
+  if (char === '?') return /[(*+?}]/u.test(pattern[at - 1] ?? '(') ? 0 : 2;
+  const [, least, comma, most] = /^\{(\d+)(,?)(\d*)\}/u.exec(pattern.slice(at)) ?? [];
+  if (least === undefined) return 0;
+  const upper = comma === '' ? least : most;
+  if (upper === undefined || upper === '' || Number(upper) > repeatLimit) return Infinity;
+  return Number(upper) - Number(least) + 1;
+}
+
+/**
+ * Tells whether a regular expression can take time that grows faster than its text: a backreference, a repeated group that holds a repeat or an alternation, more than one open-ended repeat, where a repeat of more than `repeatLimit` counts as open-ended, or repeats that split a text more than `choicesLimit` ways.
  * @param pattern The expression.
  * @returns True when it can.
  */
@@ -103,11 +126,15 @@ function slow(pattern: string): boolean {
   let branches = false;
   let closed = false;
   let open = 0;
+  let choices = 1;
   for (let at = 0; at < pattern.length; at += 1) {
     const char = pattern[at];
     const repeat = char === '*' || char === '+' || char === '{';
     if (repeat && closed) return true;
     closed = false;
+    const counted = choicesOf(pattern, at);
+    if (counted === Infinity) open += 1;
+    if (counted > 1) choices *= Math.min(counted, repeatLimit);
     if (char === '\\') at += 1;
     else if (char === '[') at = classEnd(pattern, at);
     else if (char === '(') {
@@ -116,12 +143,9 @@ function slow(pattern: string): boolean {
     } else if (char === ')') {
       closed = branches;
       branches = (outer.pop() ?? false) || closed;
-    } else if (repeat || char === '|') {
-      branches = true;
-      if (char === '*' || char === '+' || /^\{\d+,\}/u.test(pattern.slice(at))) open += 1;
-    }
+    } else if (repeat || char === '|') branches = true;
   }
-  return open > 1;
+  return open > 1 || choices > choicesLimit;
 }
 
 /** The `commitPattern` option: a regular expression with one capture group around the commit id an entry's text names, such as `git: ([0-9a-f]{7,40})`; one whose time can grow faster than its text is refused, since it runs on every entry. */
@@ -135,7 +159,7 @@ export const commitPattern = z
   )
   .refine(
     (pattern) => !slow(pattern),
-    'write a regular expression with no backreference, no repeated group holding a repeat or an |, and at most one open-ended repeat (*, + or {n,}), such as git: ([0-9a-f]{7,40})',
+    'write a regular expression with no backreference, no repeated group holding a repeat or an |, at most one open-ended repeat (*, +, {n,} or a bound above 64), and repeats that together allow at most 8192 splits, an open-ended one counting as 64, such as git: ([0-9a-f]{7,40})',
   );
 
 /** How much of an entry's text, from its start and from its end, the commit pattern reads, so a huge entry costs no more than a small one. */
