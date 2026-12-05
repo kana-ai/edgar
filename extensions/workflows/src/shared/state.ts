@@ -423,7 +423,7 @@ export const PullContext = z.strictObject({
 /** What a review of a person's pull request reads besides its diff. */
 export type PullContext = z.infer<typeof PullContext>;
 
-/** After the run's checkout was made at its base commit, with the loops' history: the implementer's refusals and the review rounds, and what its last reply said for the commit and the pull request; `context` is what pr.review read of the pull request, which card.to-pr has none of; `basePassed` names the checks that passed on the base commit, which verify does not run there again in the run; `extraRound` is set once a review that could not read the change got its one more round, so the next such review plans the change again. */
+/** After the run's checkout was made at its base commit, with the loops' history: the implementer's refusals and the review rounds, and what its last reply said for the commit and the pull request; `context` is what pr.review read of the pull request, which card.to-pr has none of; `basePassed` names the checks that passed on the base commit, which verify does not run there again in the run; `extraRound` is set once a review that could not read the change got its one more round, so the next such review plans the change again; `stopped` is why a revision's review loop stopped short of clean, so its checks run once more on the tree it pushes and it goes straight to the verifier, which a card run never has. */
 export const Slotted = Planned.extend({
   slot: slotFacts,
   failures: z.array(Failure),
@@ -434,6 +434,7 @@ export const Slotted = Planned.extend({
   work,
   context: PullContext.exactOptional(),
   basePassed: z.array(z.string().min(1)).max(50).exactOptional(),
+  stopped: z.string().min(1).max(2000).exactOptional(),
 });
 
 /** After the implementer named the test it added, or none. */
@@ -469,13 +470,14 @@ export const Refused = Slotted.extend({
   verify: z.strictObject({ verdict: checkVerdict, checks: z.array(CheckResult) }).optional(),
 });
 
-/** After Edgar's own checks passed, or the project lists none. */
-const Verified = Proved.extend({
-  verify: z.strictObject({
-    verdict: z.enum(['passed', 'no_checks']),
-    checks: z.array(CheckResult),
-  }),
+/** What Edgar's own checks ran on a change that passed them: the verdict, passed or none to run, and each check's result. */
+export const VerifyFacts = z.strictObject({
+  verdict: z.enum(['passed', 'no_checks']),
+  checks: z.array(CheckResult),
 });
+
+/** After Edgar's own checks passed, or the project lists none. */
+const Verified = Proved.extend({ verify: VerifyFacts });
 
 /** How much of the change's diff the reviewer's prompt carries, in characters. */
 export const diffLimit = 60_000;
@@ -735,13 +737,14 @@ export const PullConflict = z.strictObject({
   head: commitId,
 });
 
-/** What the merge wait ends with when a revision pushed to the pull request and handed the push over: its number, link, the head it pushed, and its verifier's verdict on what it changed. */
+/** What the merge wait ends with when a revision pushed to the pull request and handed the push over: its number, link, the head it pushed, its verifier's verdict on what it changed, and what Edgar's own checks ran on the pushed tree, absent when none ran on it, as for a review's fixes. */
 export const PullPushed = z.strictObject({
   number: z.int(),
   state: z.literal('pushed'),
   url: z.string(),
   head: commitId,
   vetting: Vetting,
+  verify: VerifyFacts.exactOptional(),
 });
 export type PullPushed = z.infer<typeof PullPushed>;
 

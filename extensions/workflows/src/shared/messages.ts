@@ -602,15 +602,66 @@ export const approvalQuestion: Asking = {
 export interface RevisedSaid {
   readonly done: readonly { readonly change: string }[];
   readonly answered: readonly { readonly answer: string }[];
-  readonly refused: readonly { readonly reason: string }[];
+  readonly refused: readonly { readonly reason: string; readonly point?: string }[];
   readonly noticed: readonly { readonly what: string; readonly where: string }[];
 }
 
-/** What happened to the reviser's edits: pushed to the pull request, nothing to push, or held back by a failing check. */
+/** What happened to the reviser's edits: pushed to the pull request, with what the verifier held for a person to check; nothing to push; held back by failing checks, with those that fail on the base commit too apart; or held back for another reason, such as a protected path or a broken check environment. */
 export type RevisedOutcome =
-  | { readonly kind: 'pushed'; readonly link: string }
+  | { readonly kind: 'pushed'; readonly link: string; readonly untested: readonly string[] }
   | { readonly kind: 'unchanged' }
-  | { readonly kind: 'failed'; readonly checks: readonly string[] };
+  | {
+      readonly kind: 'failed';
+      readonly checks: readonly string[];
+      readonly onBase: readonly string[];
+    }
+  | { readonly kind: 'refused'; readonly reason: string };
+
+/**
+ * The first line of a revise run's reply: what happened to the edits.
+ * @param outcome What happened to the edits.
+ * @returns The line.
+ */
+function revisedHead(outcome: RevisedOutcome): string {
+  switch (outcome.kind) {
+    case 'pushed':
+      return outcome.untested.length === 0
+        ? `I pushed the change to ${outcome.link}.`
+        : `I pushed the change to ${outcome.link}. My verifier held it for a person to check before the merge, since nothing proved this: ${outcome.untested.map(withoutStop).join('; ')}.`;
+    case 'unchanged':
+      return 'I made no change to the code.';
+    case 'failed':
+      return `I made the change but did not push it, because these checks did not pass: ${outcome.checks.join(', ')}.${outcome.onBase.length === 0 ? '' : ` ${outcome.onBase.join(', ')} also fail on the base commit, so they did not count against it.`}`;
+    case 'refused':
+      return `I made the change but did not push it: ${sentence(outcome.reason)}`;
+    default:
+      outcome satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
+/**
+ * A line without its closing stop, so it reads inside a longer sentence.
+ * @param line The line.
+ * @returns The line without a trailing stop.
+ */
+function withoutStop(line: string): string {
+  return line.trim().replace(/[.!?]+$/, '');
+}
+
+/**
+ * The points a revise reply lists as not done: each the reviser refused, named by its point when it gave one, then, when nothing was pushed, each change it made, since none of them reached the pull request.
+ * @param said The reviser's lists.
+ * @param pushed Whether the edits were pushed.
+ * @returns One line each.
+ */
+function notDoneLines(said: RevisedSaid, pushed: boolean): string[] {
+  const refused = said.refused.map((entry) =>
+    entry.point === undefined ? entry.reason : `${withoutStop(entry.point)}: ${entry.reason}`,
+  );
+  if (pushed) return refused;
+  return [...said.done.map((entry) => `${withoutStop(entry.change)}, not pushed`), ...refused];
+}
 
 /**
  * The reply a revise run posts in the comment's thread: what happened to the edits, then each list the reviser gave.
@@ -619,28 +670,17 @@ export type RevisedOutcome =
  * @returns The reply.
  */
 export function revisedText(said: RevisedSaid, outcome: RevisedOutcome): string {
-  const head =
-    outcome.kind === 'failed'
-      ? `I made the change but did not push it, because these checks did not pass: ${outcome.checks.join(', ')}.`
-      : outcome.kind === 'pushed'
-        ? `I pushed the change to ${outcome.link}.`
-        : 'I made no change to the code.';
+  const pushed = outcome.kind === 'pushed';
   const list = (title: string, lines: readonly string[]) =>
     lines.length === 0 ? [] : ['', title, ...lines.map((line) => `- ${sentence(line)}`)];
   return [
-    head,
-    ...list(
-      'Done:',
-      said.done.map((entry) => entry.change),
-    ),
+    revisedHead(outcome),
+    ...list('Done:', pushed ? said.done.map((entry) => entry.change) : []),
     ...list(
       'Answers:',
       said.answered.map((entry) => entry.answer),
     ),
-    ...list(
-      'Not done:',
-      said.refused.map((entry) => entry.reason),
-    ),
+    ...list('Not done:', notDoneLines(said, pushed)),
     ...list(
       'I noticed these and left them alone:',
       said.noticed.map((entry) => `${entry.what} (${entry.where})`),
@@ -701,27 +741,28 @@ export function pullsReady(
 }
 
 /**
- * The review notice's summary: the changes applied, or, when any point was not done, that only part was, with each point not done and its reason, so a point left undone is never folded into the changes applied.
+ * The review notice's summary: the changes applied, or, when any point was not done, that only part was, with each point not done and its reason, so a point left undone is never folded into the changes applied; then what the verifier held for a person to check, when it held the push.
  * @param notDone Each point not done, with its reason.
+ * @param untested What no check proved, when the verifier held the push; none otherwise.
  * @returns The summary.
  */
-export function reviewDoneSummary(notDone: readonly string[]): string {
-  if (notDone.length === 0) return 'Applied the changes asked for in review.';
-  return `Applied part of the changes asked for in review. Not done: ${notDone.map(sentence).join(' ')}`;
+export function reviewDoneSummary(notDone: readonly string[], untested: readonly string[]): string {
+  const done =
+    notDone.length === 0
+      ? 'Applied the changes asked for in review.'
+      : `Applied part of the changes asked for in review. Not done: ${notDone.map(sentence).join(' ')}`;
+  if (untested.length === 0) return done;
+  return `${done} Held for a person to check, since nothing proved: ${untested.map(sentence).join(' ')}`;
 }
 
 /**
  * The Slack notice that a review of a pull request was acted on and the change pushed, as earlier versions said, on behalf of whoever the card is a request of.
  * @param input The revised run's input, whose item is the card.
  * @param pull The pull request the change was pushed to.
- * @param summary What was done, a revise's own words when left out.
+ * @param summary What was done, which every caller writes, so a notice never claims more than was done.
  * @returns The notice.
  */
-export function reviewDone(
-  input: RunInput,
-  pull: NoticePull,
-  summary = 'Applied the changes asked for in review.',
-): QueuedNotice {
+export function reviewDone(input: RunInput, pull: NoticePull, summary: string): QueuedNotice {
   return {
     kind: 'review_done',
     card: cardOf(input.item),

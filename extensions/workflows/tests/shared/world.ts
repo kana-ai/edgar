@@ -176,8 +176,8 @@ export interface World {
   fileRead: Result<string | undefined, ProviderError>;
   readonly prompts: string[];
   parent: unknown;
-  /** The pushes a revision handed over to the run that opened the pull request, in order. */
-  readonly handed: { readonly runId: string; readonly pushed: unknown }[];
+  /** The pushes a revision or a review handed over to the run that opened the pull request, in order. */
+  readonly handed: { readonly pushed: unknown }[];
   logTail: Result<string, ProviderError>;
   rerun: Result<void, ProviderError>;
   newRunOnRerun: boolean;
@@ -651,9 +651,9 @@ export function ports(state: World): CardPorts {
     publicAddress: state.publicAddress,
     now: () => state.now,
     admin: async (_context, account) => ok(state.admins.has(account)),
-    handOver: async (_context, runId, pushed) => {
-      state.log.push(`handOver:${runId}`);
-      state.handed.push({ runId, pushed });
+    handOver: async (_context, pushed) => {
+      state.log.push(`handOver:${pushed.url}`);
+      state.handed.push({ pushed });
     },
     reviewLevel: async (_context, account) => ok(state.levels.get(account) ?? defaultReviewLevel),
   };

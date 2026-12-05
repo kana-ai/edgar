@@ -8,6 +8,7 @@ import {
   stoppedText,
   withEvidence,
   type Asking,
+  cutAtWord,
 } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { touchedProtected } from './push';
@@ -126,4 +127,46 @@ export async function released(
     step: 'the question about the unproven change',
   });
   return ok(await halted(ports, context, state.value, stoppedText, found));
+}
+
+/**
+ * The verdict when the vet stage is off: ship, with the plan's risk and nothing listed as untested, as no verifier looked.
+ * @param state The reviewed state.
+ * @returns The verdict.
+ */
+export function unvetted(state: z.infer<typeof Reviewed>): z.infer<typeof VetReply> {
+  const { risk, riskReason } = state.plan;
+  return { untested: [], risk, riskReason, verdict: 'ship' };
+}
+
+/**
+ * Holds a verdict on a change pushed with findings the review still upholds, or with a review loop that stopped short of clean: each finding is listed as untested, so the pull request stays a draft that names them, whatever the verifier said.
+ * @param vetting The verifier's verdict, or the one with the vet stage off.
+ * @param state The reviewed state, whose last round holds the findings.
+ * @param stopped Why the review loop stopped short of clean, if it did.
+ * @returns The verdict, held when anything is left open.
+ */
+export function heldOpen(
+  vetting: z.infer<typeof Vetting>,
+  state: z.infer<typeof Reviewed>,
+  stopped: string | undefined,
+): z.infer<typeof Vetting> {
+  const upheld = state.rounds.at(-1)?.upheld ?? [];
+  if (upheld.length === 0 && stopped === undefined) return vetting;
+  const open = upheld.map((finding) => ({
+    what: cutAtWord(`${finding.summary} (${finding.path})`, 300),
+    why: 'My review still upholds this finding.',
+  }));
+  const untested = [...open, ...vetting.untested].slice(0, 50);
+  const riskReason = stopped ?? 'My review still upholds findings in this change.';
+  const question =
+    vetting.question ?? 'Should a person check what my review left open before the merge?';
+  return {
+    ...vetting,
+    untested,
+    riskReason,
+    verdict: 'hold',
+    question,
+    recommendation: vetting.recommendation ?? 'stop',
+  };
 }

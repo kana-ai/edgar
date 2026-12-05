@@ -316,7 +316,7 @@ interface Gate<S, O, T extends string> {
  * @param gate The gate.
  * @returns The steps.
  */
-function approvalSteps<S extends z.infer<typeof Slotted>, O, T extends string>(
+export function approvalSteps<S extends z.infer<typeof Slotted>, O, T extends string>(
   ports: CardPorts,
   key: ApprovableStage,
   gate: Gate<S, O, T>,

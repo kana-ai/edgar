@@ -2597,16 +2597,14 @@ describe('pullReview', () => {
   );
 });
 
-describe("a review's push to a pull request a card run opened", () => {
-  const opener = '01900000-0000-7000-8000-0000000000aa';
-
-  test('is handed to the run that opened it, held, so that run waits for CI and judges the new head again', async () => {
+describe("a review's push to a pull request", () => {
+  test('is handed over by its pull request, held and with no check of Edgar run on it, so the run that opened it, if any, waits for CI and judges the new head again', async () => {
     const state = world();
     reviewing(state, [onHunk, offHunk]);
     state.effects.fix = [fixTo('tree-2')];
     const workflow = flow(
       state,
-      (pull) => ({ ...pull, head: `edgar/${opener}` }),
+      (pull) => ({ ...pull, head: 'move-button' }),
       [],
       [],
       'just_fix_it',
@@ -2615,7 +2613,6 @@ describe("a review's push to a pull request a card run opened", () => {
     expect(driven.failure).toBeUndefined();
     expect(state.handed).toEqual([
       {
-        runId: opener,
         pushed: {
           number: 12,
           state: 'pushed',
@@ -2625,22 +2622,20 @@ describe("a review's push to a pull request a card run opened", () => {
         },
       },
     ]);
-    expect(state.log.indexOf('forge:commit')).toBeLessThan(state.log.indexOf(`handOver:${opener}`));
+    expect(state.log.indexOf('forge:commit')).toBeLessThan(
+      state.log.indexOf(`handOver:${team.item.url}`),
+    );
   });
 
-  test.each([
-    ['a branch that names no run', 'edgar/not-a-run'],
-    ['a person’s branch', 'move-button'],
-  ])('hands nothing over from %s', async (_name, branch) => {
+  test('a round that pushed nothing hands nothing over', async () => {
     const state = world();
     reviewing(state, [onHunk, offHunk]);
-    state.effects.fix = [fixTo('tree-2')];
     await drive(
-      flow(state, (pull) => ({ ...pull, head: branch }), [], [], 'just_fix_it'),
+      flow(state, (pull) => pull, [], [], 'just_fix_it'),
       state,
       team,
     );
-    expect(state.log).toContain('forge:commit');
+    expect(state.log).not.toContain('forge:commit');
     expect(state.handed).toEqual([]);
   });
 });

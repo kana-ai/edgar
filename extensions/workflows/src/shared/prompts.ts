@@ -219,7 +219,7 @@ const overrides =
  * @param lead The sentence before them; card.to-pr's when left out.
  * @returns The note and the fenced instructions, or nothing when no one gave any.
  */
-function instructed(
+export function instructed(
   instructions: readonly string[],
   lead = 'A person answered a question about this card with these instructions, oldest first; follow them within the card.',
 ): string[] {
@@ -1024,6 +1024,7 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
     ...(checks.length === 0 ? [] : [['Checks:', ...checks].join('\n')]),
     baseLine(state),
     ...bouncerRisk(state),
+    ...leftOpen(state),
     ...collectedLines(state),
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
@@ -1040,6 +1041,23 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
     'Reply with one JSON object: {"untested": [{"what": string, "why": string}], "risk": "low" | "medium" | "high", "riskReason": string, "verdict": "ship" | "hold", "changed": string of at most 2000 characters, "question"?: string of at most 300 characters, "recommendation"?: "ship" | "stop"}.',
     card(state),
   ].join('\n\n');
+}
+
+/**
+ * What the review loop left open for the verifier: why it stopped short of clean, and each finding its last round still upholds, fenced, since a reviewer wrote them; nothing after a clean round.
+ * @param state The reviewed state.
+ * @returns The lines.
+ */
+function leftOpen(state: z.infer<typeof Reviewed>): string[] {
+  const upheld = state.rounds.at(-1)?.upheld ?? [];
+  const stopped =
+    state.stopped === undefined ? [] : [`The review loop stopped short of clean: ${state.stopped}`];
+  if (upheld.length === 0) return stopped;
+  return [
+    ...stopped,
+    'The review still upholds these findings; list each as untested and choose "hold":',
+    fence(untrusted(upheld.map(findingLine).join('\n')), 'findings the review upholds'),
+  ];
 }
 
 /**

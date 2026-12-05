@@ -4,8 +4,6 @@ import {
   operationId,
   problem,
   protectedPaths,
-  runBranchPrefix,
-  runId,
   type CallFailure,
   type FeedComment,
   type Forge,
@@ -828,7 +826,7 @@ export async function pushedFixes(
 }
 
 /**
- * Hands the fixes pushed to a pull request a card run opened, on its run branch, to that run, held, since no verifier judged them, so it waits for CI on the new head and decides afresh whether the pull request is ready; a person's branch, a branch that names no run, or a round that pushed nothing hands nothing over.
+ * Hands the fixes pushed to a pull request to the run that opened it, found by the pull request, held, since no verifier judged them, with no check of Edgar's run on them, so it waits for CI on the new head and decides afresh whether the pull request is ready; a pull request no run opened, such as a person's, hears nothing, and a round that pushed nothing hands nothing over.
  * @param ports The ports.
  * @param context The step's context, whose transaction the hand-over joins.
  * @param state The posted state after the push.
@@ -840,13 +838,15 @@ export async function handedFixes(
   state: Posted,
 ): Promise<Result<Posted, CallFailure>> {
   const { pull, review } = state;
-  const named = pull.branch.startsWith(runBranchPrefix)
-    ? runId.safeParse(pull.branch.slice(runBranchPrefix.length))
-    : undefined;
-  if (named?.success !== true || review.pushed === undefined) return ok(state);
+  if (review.pushed === undefined) return ok(state);
   const { number, url } = pull;
-  const pushed = { number, state: 'pushed', url, head: review.pushed, vetting: unjudged } as const;
-  await ports.handOver(context, named.data, pushed);
+  await ports.handOver(context, {
+    number,
+    state: 'pushed',
+    url,
+    head: review.pushed,
+    vetting: unjudged,
+  });
   return ok(state);
 }
 

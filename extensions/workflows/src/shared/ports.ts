@@ -10,7 +10,6 @@ import type {
   Result,
   ReviewLevel,
   RunEvidence,
-  RunId,
   Sandbox,
   SilenceReason,
 } from '@edgar/core';
@@ -119,8 +118,8 @@ export interface CardPorts {
   readonly ask: (context: LocalContext, question: AskedQuestion) => Promise<void>;
   /** Answers the run's next person wait with Edgar's own decision, in the step's own transaction, so the wait takes it the moment it starts and nobody is asked. */
   readonly decide: (context: LocalContext, decided: DecidedAnswer) => Promise<void>;
-  /** Owes a push Edgar made to a run's pull request from another run, a revision or a review, to the run that opened it, in the step's own transaction, so that run decides afresh on the pushed head; a push already handed over is kept once, and a run that does not exist hears nothing. */
-  readonly handOver: (context: LocalContext, runId: RunId, pushed: PullPushed) => Promise<void>;
+  /** Owes a push Edgar made to a pull request from another run, a revision or a review, to the newest unfinished run of the project that opened that pull request, found by its link, in the step's own transaction, so that run decides afresh on the pushed head; a push already handed over is kept once, and a pull request no unfinished run opened, such as a person's, hears nothing. */
+  readonly handOver: (context: LocalContext, pushed: PullPushed) => Promise<void>;
   /** Tells whether the run is a replay, in a local step's own transaction: a replay ends before the branch with its change and findings kept, asks the forge for nothing that writes, and writes nothing outward. */
   readonly replay: (context: StepContext) => Promise<Result<boolean, CallFailure>>;
   /** Tells whether the item the run came from is from a mount that can close findings in its scanner. */
