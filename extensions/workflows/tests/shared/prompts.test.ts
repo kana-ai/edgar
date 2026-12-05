@@ -124,6 +124,17 @@ describe('planPrompt', () => {
   });
 });
 
+describe('a big fix', () => {
+  test('tells triage and the planner to make the upgrade and every change it needs, and to decline only when no code change can fix the card', () => {
+    const state = seenState();
+    const triaged = Triaged.parse({ ...state, reason: 'Do it.', replan: null });
+    for (const prompt of [triagePrompt(state), planPrompt(triaged)]) {
+      expect(prompt).toContain('plans and makes the upgrade and every code change it needs');
+      expect(prompt).toContain('decline only when no code change can fix the card');
+    }
+  });
+});
+
 describe("a team member's instruction from the card", () => {
   test('reaches triage and the plan, fenced, and is absent without one', () => {
     const state = seenState({ instruction: 'Pin the client to 4.2.' });

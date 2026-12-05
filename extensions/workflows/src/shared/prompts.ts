@@ -25,6 +25,10 @@ import {
 export const voice =
   'Text people read (a title, a summary, a reason) speaks as Edgar in the first person: "I". Never call yourself an agent, a role or "the automated engineer". Keep it short and plain, readable by someone who does not write code, with no internal ids.';
 
+/** What triage and the planner do when a fix is big: make it, and let review and CI judge it. */
+const bigFix =
+  'When a fix needs a major upgrade or larger code changes, Edgar plans and makes the upgrade and every code change it needs; the review loop and CI judge it. The size of a fix is never a reason to decline it or hand it to a person: decline only when no code change can fix the card.';
+
 /**
  * Fences the card's title and body for a prompt, and after it each other card of its batch, which the same change fixes.
  * @param state Any state with the card's run input.
@@ -354,6 +358,7 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
   return [
     ...recurrenceNote(state.input),
     'This card was assigned to Edgar, so Edgar works on it: "work" is the default, and no person is asked first. Decide "nothing" only when the card asks for no code change at all, and "person" when no code change can resolve it and a person must act instead, such as recording a justification or changing a setting outside the code. Say why, and for "person" say what the person must do. Decide "review" only when the card asks for nothing but a review of one existing pull request in a repository of this workspace, not for a change: Edgar then asks for that review on the pull request and ends the run. When the card asks for a review but names no pull request, only another card, decide "person" and ask in the reason for the pull request\'s link on the card.',
+    bigFix,
     voice,
     'Reply with one JSON object: {"decision": "work" | "nothing" | "person" | "review", "reason": string, "facts": []}, for "person" also "ask": one sentence of at most 180 characters with what the person must do, written to them, which is all a chat channel shows of your answer, so name the thing to act on and never end it in "?"; and for "review" also "pull": {"repository": "owner/name", "number": number}, the pull request to review; a "review" without it counts as "person". When you decide "nothing" because the change is already made, list in "facts" each commit that made it, as {"kind": "commit", "repository": "owner/name", "sha": its full 40-character id}. Only commits can be checked here: Edgar checks that each is on the default branch, and works the card when one is not, or when a decline rests on any other fact, which it cannot check. A scanner finding is declined only with such a commit: a "nothing" for a finding that cites none is worked, so read the code and decide "work", or "person" with the one act only a person can do. A reply that cannot be read counts as "person".',
     ...closeNote(state.input),
@@ -532,6 +537,7 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
           ...instructed(replan.instructions),
         ]),
     ...decided(state),
+    bigFix,
     'Plan the change. The title is imperative, at most 72 characters, with no type prefix. riskReason says in one sentence why the risk is what it is. Set breaking to true only when people who use the project must change what they do, and then say in migration what they change.',
     voice,
     'Reply with one JSON object: {"title": string, "type": "bug-fix" | "improvement" | "security-fix" | "performance-fix", "paths": [repository paths], "tests": [tests to add], "risk": "low" | "medium" | "high", "riskReason": string, "summary": string, "breaking": boolean, "migration"?: string}. If the card should get no code change after all, reply {"decline": string} with the reason instead.',
