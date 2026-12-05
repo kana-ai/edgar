@@ -9,6 +9,8 @@ import {
   ParkAnswer,
   RetryAnswer,
   Reviewed,
+  moveLimit,
+  movesLeft,
   RoundFacts,
   RunInput,
   Slotted,
@@ -103,6 +105,32 @@ type KeysOf<T> = T extends unknown ? keyof T : never;
 describe('RunInput', () => {
   test('takes every key of the card the feed stores in a run', () => {
     expectTypeOf<KeysOf<RunItem>>().toExtend<keyof z.input<typeof RunInput>['item']>();
+  });
+
+  test('reads a moved run stored before moves were counted as one move, and lets a finding move until its third move', () => {
+    const item = {
+      upstreamId: 'acme-1',
+      version: '2026-11-28T05:00:00.000Z',
+      authorId: 'logs:docker',
+      title: 'api: timeout',
+      body: 'Log incident.',
+      labels: [],
+      url: '',
+      state: 'open',
+    };
+    const moved = {
+      of: '01900000-0000-7000-8000-000000000001',
+      repository: 'octo/web',
+      reason: 'x',
+    };
+    const stored = RunInput.parse({ trust: 'team', item, moved });
+    expect(stored.moved?.hops).toBe(1);
+    const at = (hops: number) => RunInput.parse({ trust: 'team', item, moved: { ...moved, hops } });
+    expect([movesLeft(RunInput.parse({ trust: 'team', item })), movesLeft(stored)]).toEqual([
+      true,
+      true,
+    ]);
+    expect([movesLeft(at(moveLimit - 1)), movesLeft(at(moveLimit))]).toEqual([true, false]);
   });
 
   test('carries the fingerprint of a sighting, and refuses a blank or too long one', () => {

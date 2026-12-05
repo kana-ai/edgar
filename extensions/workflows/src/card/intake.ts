@@ -21,6 +21,7 @@ import {
   type Halt,
   type Moved,
   Planned,
+  movesLeft,
   Seen,
   Triaged,
   type RunInput,
@@ -58,7 +59,7 @@ export async function seen(
     await ports.owe(context, seenWrite(card.target, operation, ports.now()));
   }
   const others = [...(await ports.others(context))];
-  const movable = input.moved === undefined ? [...(await ports.movable(context))] : [];
+  const movable = movesLeft(input) ? [...(await ports.movable(context))] : [];
   return ok({ input, project: project.value, others, movable });
 }
 
@@ -85,7 +86,7 @@ async function declined(
 }
 
 /**
- * The state with the projects its card can go to as the workspace has them now, so a state stored before they were read, or before a person's card could go anywhere, still moves; a card Edgar moved here goes nowhere.
+ * The state with the projects its card can go to as the workspace has them now, so a state stored before they were read, or before a person's card could go anywhere, still moves; a card that already made every move it may make goes nowhere.
  * @param ports The ports.
  * @param context The step's context, whose transaction the read joins.
  * @param state The state.
@@ -96,7 +97,7 @@ async function placed<S extends z.infer<typeof Seen>>(
   context: LocalContext,
   state: S,
 ): Promise<S> {
-  if (state.input.moved !== undefined) return { ...state, movable: [] };
+  if (!movesLeft(state.input)) return { ...state, movable: [] };
   return { ...state, movable: [...(await ports.movable(context))] };
 }
 

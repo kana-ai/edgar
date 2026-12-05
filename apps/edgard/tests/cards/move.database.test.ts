@@ -106,7 +106,7 @@ function inputOf(run: RunId): RunInput {
     },
     riders: [],
     base: null,
-    moved: { of: run, repository: 'octo/web', reason: 'The image is built elsewhere.' },
+    moved: { of: run, repository: 'octo/web', reason: 'The image is built elsewhere.', hops: 1 },
   };
 }
 

@@ -10,6 +10,7 @@ import {
 } from '../../src/shared/prompts';
 import {
   Findings,
+  moveLimit,
   ProjectFacts,
   Reviewable,
   Reviewed,
@@ -70,11 +71,20 @@ describe('triagePrompt', () => {
     expect(triagePrompt({ ...state, project })).not.toContain('"move"');
   });
 
-  test('tells triage where a moved finding came from, fenced, and offers no second move', () => {
+  test('tells triage where a moved finding came from, fenced, and offers another move with proof to the projects it can still go to', () => {
     const moved = { of: run, repository: 'octo/web', reason: 'The image is built elsewhere.' };
     const prompt = triagePrompt({ ...seenState({ moved }), movable: ['api'] });
     expect(prompt).toContain('moved this finding here from octo/web');
     expect(prompt).toContain('The image is built elsewhere.');
+    expect(prompt).toContain('decide "move"');
+    expect(prompt).toContain('name that repository and the path in your reason');
+    expect(prompt).toContain('- api: ');
+  });
+
+  test('tells triage to decide here a finding that made every move it may make, offering none', () => {
+    const moved = { of: run, repository: 'octo/web', reason: 'Not here.', hops: moveLimit };
+    const prompt = triagePrompt({ ...seenState({ moved }), movable: [] });
+    expect(prompt).toContain('cannot be moved again');
     expect(prompt).not.toContain('decide "move"');
   });
 
