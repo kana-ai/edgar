@@ -19,7 +19,7 @@ const Edited = z.union([
 
 /** Why an edit Claude Code asks about is refused. */
 export const refusedEdit =
-  'A session changes files only inside its checkout, and never in its .git folder. Leave this file as it is and go on.';
+  'A session changes files only inside its checkout, never in its .git folder, and inside a .claude folder only Markdown notes. Leave this file as it is and go on.';
 
 /**
  * Follows every link of a path that exists.
@@ -64,7 +64,18 @@ function editedPath(input: Readonly<Record<string, unknown>>): string | undefine
 }
 
 /**
- * Tells whether a tool call edits a file a session may change: a file whose real place, through every link, is inside the checkout and outside its .git folder. Which of those files a project keeps for a person is the guard's decision, made before Claude Code asks, and its protected files are read-only in the sandbox.
+ * Tells whether a path inside the checkout is one a session may change: nothing in .git, and inside a .claude folder only Markdown notes, since Claude Code's settings, hooks and scripts there would run for every person who opens the repository.
+ * @param named The path, relative to the checkout.
+ * @returns Whether a session may change it.
+ */
+function mayChange(named: string): boolean {
+  const parts = named.split('/');
+  if (parts[0] === '.git') return false;
+  return !parts.slice(0, -1).includes('.claude') || named.endsWith('.md');
+}
+
+/**
+ * Tells whether a tool call edits a file a session may change: a file whose real place, through every link, is inside the checkout, outside its .git folder and, inside a .claude folder, a Markdown note. Which of those files a project keeps for a person is the guard's decision, made before Claude Code asks, and its protected files are read-only in the sandbox.
  * @param checkout The checkout's folder.
  * @param tool The Claude tool name.
  * @param input The tool input.
@@ -81,7 +92,7 @@ export function editsCheckout(
   const [root, real] = [followed(checkout), realOf(path)];
   if (root === undefined || real === undefined) return false;
   return [relative(checkout, path), relative(root, real)].every(
-    (named) => inside(checkout, named) && named.split('/')[0] !== '.git',
+    (named) => inside(checkout, named) && mayChange(named),
   );
 }
 

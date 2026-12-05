@@ -39,8 +39,6 @@ describe('editsCheckout', () => {
   test.each([
     '.claude/skills/review/SKILL.md',
     '.claude/skills/shared/SKILL.md',
-    '.claude/settings.json',
-    '.claude/hooks/check.sh',
     '.yarn/patches/tool-npm-1.0.0.patch',
     '.vscode/settings.json',
     'README.md',
@@ -56,8 +54,14 @@ describe('editsCheckout', () => {
     '.claude/skills/hooks/pre-commit',
     '.claude/skills/outside/note.md',
     '.claude/skills/dangling.md',
+    '.claude/skills/settings.md',
+    '.claude/settings.json',
+    '.claude/settings.local.json',
+    '.claude/hooks/check.sh',
+    '.claude/skills/review/run.py',
+    'packages/api/.claude/settings.json',
     '../outside/note.md',
-  ])('refuses %s, outside the checkout or in its .git folder', (path) => {
+  ])('refuses %s: outside the checkout, in .git, or not a note under .claude', (path) => {
     expect(edits(path)).toBeFalse();
   });
 

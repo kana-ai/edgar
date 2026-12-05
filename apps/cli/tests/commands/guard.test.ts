@@ -85,6 +85,7 @@ describe('edgar guard', () => {
     ['.claude/skills/review/SKILL.md', 'allow'],
     ['.yarn/patches/tool-npm-1.0.0.patch', 'allow'],
     ['.git/config', 'deny'],
+    ['.claude/settings.json', 'deny'],
   ])('answers a permission request for %s without asking the guard', async (path, behavior) => {
     const checkout = await mkdtemp(join(tmpdir(), 'checkout-'));
     await using stack = new AsyncDisposableStack();

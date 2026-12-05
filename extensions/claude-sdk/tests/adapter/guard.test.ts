@@ -58,6 +58,7 @@ describe('the SDK guard callbacks', () => {
     [checkout, '.yarn/patches/tool-npm-1.0.0.patch', 'allow'],
     [checkout, 'README.md', 'allow'],
     [checkout, '.git/hooks/pre-commit', 'deny'],
+    [checkout, '.claude/settings.json', 'deny'],
     [checkout, '../outside-the-checkout.txt', 'deny'],
     [null, '.claude/skills/review/SKILL.md', 'deny'],
   ])(
