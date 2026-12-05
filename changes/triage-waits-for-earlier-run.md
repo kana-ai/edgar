@@ -1,0 +1,3 @@
+### Changed
+
+- When two runs of one project may fix the same package and the earlier one has not planned yet, triage of the later card can now wait for it instead of starting a second change. It waits ten minutes, tells nobody, reads the other open cards again and triages once more, so it sees the earlier run's planned paths or pull request and works only on what that run leaves, or declines naming it. A run waits at most six times; after that, or when the earlier run has planned or ended, triage decides from what it reads. Before, triage could not tell whether the earlier run covered the card, worked it, and both runs planned, built and reviewed the same change.
