@@ -80,7 +80,51 @@ function slotsOf(pattern: string): number | undefined {
   return counted.ok ? counted.value : undefined;
 }
 
-/** The `commitPattern` option: a regular expression with one capture group around the commit id an entry's text names, such as `git: ([0-9a-f]{7,40})`. */
+/**
+ * Finds where a character class that starts at an index ends.
+ * @param pattern The expression.
+ * @param at The index of its `[`.
+ * @returns The index of its closing `]`, or the expression's length.
+ */
+function classEnd(pattern: string, at: number): number {
+  let end = at + 1;
+  while (end < pattern.length && pattern[end] !== ']') end += pattern[end] === '\\' ? 2 : 1;
+  return end;
+}
+
+/**
+ * Tells whether a regular expression can take time that grows faster than its text: a backreference, a repeated group that holds a repeat or an alternation, or more than one open-ended repeat.
+ * @param pattern The expression.
+ * @returns True when it can.
+ */
+function slow(pattern: string): boolean {
+  if (/\\[1-9]|\\k</u.test(pattern)) return true;
+  const outer: boolean[] = [];
+  let branches = false;
+  let closed = false;
+  let open = 0;
+  for (let at = 0; at < pattern.length; at += 1) {
+    const char = pattern[at];
+    const repeat = char === '*' || char === '+' || char === '{';
+    if (repeat && closed) return true;
+    closed = false;
+    if (char === '\\') at += 1;
+    else if (char === '[') at = classEnd(pattern, at);
+    else if (char === '(') {
+      outer.push(branches);
+      branches = false;
+    } else if (char === ')') {
+      closed = branches;
+      branches = (outer.pop() ?? false) || closed;
+    } else if (repeat || char === '|') {
+      branches = true;
+      if (char === '*' || char === '+' || /^\{\d+,\}/u.test(pattern.slice(at))) open += 1;
+    }
+  }
+  return open > 1;
+}
+
+/** The `commitPattern` option: a regular expression with one capture group around the commit id an entry's text names, such as `git: ([0-9a-f]{7,40})`; one whose time can grow faster than its text is refused, since it runs on every entry. */
 export const commitPattern = z
   .string()
   .min(1)
@@ -88,10 +132,27 @@ export const commitPattern = z
   .refine(
     (pattern) => slotsOf(pattern) === 2,
     'write a regular expression with exactly one capture group around the commit id, such as git: ([0-9a-f]{7,40})',
+  )
+  .refine(
+    (pattern) => !slow(pattern),
+    'write a regular expression with no backreference, no repeated group holding a repeat or an |, and at most one open-ended repeat (*, + or {n,}), such as git: ([0-9a-f]{7,40})',
   );
 
+/** How much of an entry's text, from its start and from its end, the commit pattern reads, so a huge entry costs no more than a small one. */
+const searchedChars = 4096;
+
 /**
- * Reads where an entry ran and on which build: its Kubernetes namespace, else its location, and a full commit id from a `commit-sha` label, else the commit id of 7 to 40 hex digits the workspace's pattern finds in its text.
+ * Clips an entry's text to its first and last `searchedChars` characters, where a log line names its build.
+ * @param text The entry's text.
+ * @returns The clipped text.
+ */
+function searchedOf(text: string): string {
+  if (text.length <= searchedChars * 2) return text;
+  return `${text.slice(0, searchedChars)}\n${text.slice(-searchedChars)}`;
+}
+
+/**
+ * Reads where an entry ran and on which build: its Kubernetes namespace, else its location, and a full commit id from a `commit-sha` label, else the commit id of 7 to 40 hex digits the workspace's pattern finds in the first or last 4 KB of its text.
  * @param entry The entry.
  * @param text The entry's text.
  * @param pattern The compiled `commitPattern`, if the workspace set one.
@@ -106,7 +167,7 @@ function seenOf(
   const environment = environmentLabels
     .map((label) => resource[label])
     .find((value) => value !== undefined && value !== '');
-  const named = pattern?.exec(text)?.[1]?.toLowerCase();
+  const named = pattern?.exec(searchedOf(text))?.[1]?.toLowerCase();
   const commit =
     commitLabels
       .map((label) => entry.labels?.[label])

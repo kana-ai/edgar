@@ -46,6 +46,20 @@ describe('googleCloudLogging', () => {
     ['a commit pattern with no capture group', { commitPattern: 'git: [0-9a-f]+' }],
     ['a commit pattern with two capture groups', { commitPattern: '(git): ([0-9a-f]+)' }],
     ['a commit pattern that ends in a backslash', { commitPattern: 'git: ([0-9a-f]+)\\' }],
+    [
+      'a commit pattern with a quantified group that repeats',
+      { commitPattern: '(?:a+)+git: ([0-9a-f]{7})' },
+    ],
+    [
+      'a commit pattern with a quantified alternation',
+      { commitPattern: '(?:a|aa)*git: ([0-9a-f]{7})' },
+    ],
+    [
+      'a commit pattern with two open-ended repeats',
+      { commitPattern: '.*.*git: ([0-9a-f]{7,40})' },
+    ],
+    ['a commit pattern with a backreference', { commitPattern: '(?<a>[0-9a-f]{7})\\k<a>' }],
+    ['a commit pattern with a numbered backreference', { commitPattern: '([0-9a-f]{7})\\1' }],
   ])('refuses %s', (_case, options) => {
     const parsed = googleCloudLogging.definition.options.safeParse({
       projectId: 'shop-prod-381',
@@ -54,10 +68,13 @@ describe('googleCloudLogging', () => {
     expect(parsed.success).toBe(false);
   });
 
-  test('accepts a commit pattern with one capture group', () => {
+  test.each([
+    ['one capture group', 'git: (?<commit>[0-9a-f]{7,40})'],
+    ['one open-ended repeat and escaped symbols', 'commit[=:] *\\(?([0-9a-f]{7,40})[)+*]'],
+  ])('accepts a commit pattern with %s', (_case, commitPattern) => {
     const parsed = googleCloudLogging.definition.options.safeParse({
       projectId: 'shop-prod-381',
-      commitPattern: 'git: (?<commit>[0-9a-f]{7,40})',
+      commitPattern,
     });
     expect(parsed.success).toBe(true);
   });

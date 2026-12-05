@@ -89,6 +89,23 @@ describe('logEntryOf', () => {
     expect(logEntryOf(entry, /git: ([0-9A-Fa-f]+)/u).commit).toBe(commit);
   });
 
+  test('reads the commit in the first and last 4 KB of a long line, fast, and none in its middle', () => {
+    const filler = 'x'.repeat(256 * 1024);
+    const pattern = /x*git: ([0-9a-f]{7,40})/u;
+    const started = performance.now();
+    const missing = CloudEntry.parse({ ...base, textPayload: filler });
+    expect(logEntryOf(missing, pattern).commit).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(1000);
+    const tail = CloudEntry.parse({ ...base, textPayload: `${filler} git: 3f2a9c1` });
+    expect(logEntryOf(tail, pattern).commit).toBe('3f2a9c1');
+    const head = CloudEntry.parse({ ...base, textPayload: `git: 3f2a9c1 ${filler}` });
+    expect(logEntryOf(head, pattern).commit).toBe('3f2a9c1');
+    const middle = `${filler.slice(0, 5000)} git: 3f2a9c1 ${filler.slice(0, 5000)}`;
+    expect(logEntryOf(CloudEntry.parse({ ...base, textPayload: middle }), pattern).commit).toBe(
+      undefined,
+    );
+  });
+
   test('takes the commit label over the text, and reads no text without a pattern', () => {
     const label = '3f2a9c1e5b7d4086a1c2e3f4b5a69788796a5b4c';
     const entry = CloudEntry.parse({
