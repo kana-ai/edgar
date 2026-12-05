@@ -207,6 +207,14 @@ describe('nextRound', () => {
     });
   });
 
+  test('a round that upholds what the last round with findings upheld repeats it, even with a round that upheld nothing between them', () => {
+    const history = [round(1), round(2, { upheld: [] }), round(3)];
+    expect(nextRound(history, reviewLimits, plan)).toEqual({
+      continue: false,
+      stop: { kind: 'repeated' },
+    });
+  });
+
   test('a history out of order is a bug', () => {
     expect(() => nextRound([round(2)], reviewLimits, plan)).toThrow();
   });

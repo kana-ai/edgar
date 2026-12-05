@@ -165,8 +165,28 @@ function verdictsFor(ids: readonly string[], evidenced: boolean) {
   });
 }
 
+/** Why a finding the bouncer upheld without evidence, once it was asked again, is dropped. */
+const noProof = 'The bouncer upheld it without evidence: no proof, no uphold.';
+
 /**
- * Reads the bouncer's verdicts: a finding it upheld stays, one it dropped goes with the reason recorded, so a finding it did not reproduce never holds the loop open, the problems it found itself are upheld beside the reviewer's, and its risk of the change as it will ship is kept for the verifier; a reply that leaves a finding or the risk out goes back to the bouncer.
+ * Sorts the bouncer's verdicts by reviewer finding: the ids it upheld, with their evidence, and the reason of each it dropped; when every upheld finding must carry its evidence, one upheld without it is dropped as unproven, which only a reply asked again can give, since the first is sent back for it.
+ * @param verdicts The bouncer's verdicts.
+ * @param evidenced Whether every upheld finding must carry its evidence.
+ * @returns The ids kept, the evidence by id, and the drop reasons by id.
+ */
+function sortedVerdicts(verdicts: z.infer<typeof Verdicts>, evidenced: boolean) {
+  const evidence = new Map(verdicts.upheld.flatMap(upheldEvidence));
+  const named = verdicts.upheld.map(upheldId);
+  const kept = new Set(named.filter((id) => !evidenced || evidence.has(id)));
+  const reasons = new Map([
+    ...named.filter((id) => !kept.has(id)).map((id): [string, string] => [id, noProof]),
+    ...verdicts.dropped.map((entry): [string, string] => [entry.id, entry.reason]),
+  ]);
+  return { kept, evidence, reasons };
+}
+
+/**
+ * Reads the bouncer's verdicts: a finding it upheld stays, one it dropped goes with the reason recorded, so a finding it did not reproduce never holds the loop open, the problems it found itself are upheld beside the reviewer's, and its risk of the change as it will ship is kept for the verifier; a reply that leaves a finding or the risk out goes back to the bouncer. With `bounce_reads_first` on, a reply that upholds a finding without evidence goes back too, and a reply asked again that still does drops that finding, so missing evidence never ends the run.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply The bouncer's reply.
@@ -182,18 +202,13 @@ export async function bounced(
   const stored = await carried(ports, context, 'bounce', Findings);
   if (!stored.ok) return stored;
   const ids = stored.value.findings.map((finding) => finding.id);
-  const read = reread(
-    'bounce',
-    reply,
-    verdictsFor(ids, stored.value.project.knobs.bounceReadsFirst),
-    stored.value,
-  );
+  const evidenced = stored.value.project.knobs.bounceReadsFirst;
+  const required = evidenced && stored.value.reask?.step !== 'bounce';
+  const read = reread('bounce', reply, verdictsFor(ids, required), stored.value);
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: verdicts, state } = read.value;
-  const kept = new Set(verdicts.upheld.map(upheldId));
-  const evidence = new Map(verdicts.upheld.flatMap(upheldEvidence));
-  const reasons = new Map(verdicts.dropped.map((entry) => [entry.id, entry.reason]));
+  const { kept, evidence, reasons } = sortedVerdicts(verdicts, evidenced);
   const findings = state.findings;
   const taken = new Set(ids);
   const own = verdicts.own.map((finding) =>

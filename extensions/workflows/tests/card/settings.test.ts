@@ -2,7 +2,7 @@ import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { approveQuestion } from '../../src/shared/messages';
 import { stageProblems } from '../../src/card/settings';
-import { Findings, type StageSettings } from '../../src/shared/state';
+import { Findings, Reviewed, type StageSettings } from '../../src/shared/state';
 import { cardToPr } from '../../src/card/workflow';
 import { drive, ports, savedHead, world, type World } from '../shared/world';
 
@@ -62,6 +62,19 @@ function fixedOnce(): World {
 /** The file and hunk headers git prints before the button's changed lines. */
 const hunkHeaders =
   'diff --git a/src/button.ts b/src/button.ts\n--- a/src/button.ts\n+++ b/src/button.ts\n@@ -3,0 +4 @@\n';
+
+/** Why a finding the bouncer upheld again without evidence is dropped. */
+const noProof = 'The bouncer upheld it without evidence: no proof, no uphold.';
+
+/**
+ * Builds a world whose project turns `bounce_reads_first` on.
+ * @returns The world.
+ */
+function readingFirst(): World {
+  const state = world();
+  state.project = { ...state.project, knobs: { ...state.project.knobs, bounceReadsFirst: true } };
+  return state;
+}
 
 /** The bouncer's merge risk with its reason, as every verdict here gives it. */
 const rated = { risk: 'low', riskReason: 'Only the click handler changes' };
@@ -367,6 +380,44 @@ describe('stage settings in a run', () => {
       expect(reasked).toBe(knob);
     },
   );
+
+  test('with bounce_reads_first on, a finding upheld again without evidence after the bouncer was asked again is dropped, and the run goes on', async () => {
+    const state = readingFirst();
+    state.replies.bounce = JSON.stringify({ upheld: ['f1'], dropped: [], ...rated });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'bounce')).toHaveLength(2);
+    expect(state.stored.get('branch')).toMatchObject({
+      rounds: [{ upheld: [], dropped: [{ finding: { id: 'f1' }, reason: noProof }] }],
+    });
+  });
+
+  test('with bounce_reads_first on, a verdict asked again for a missing id that then upholds a finding without evidence drops that finding', async () => {
+    const state = readingFirst();
+    state.replies.review = JSON.stringify({ findings: [finding('f1'), finding('f2')] });
+    const proven = { id: 'f1', evidence: 'Line 12 submits again.' };
+    state.replies.bounce = JSON.stringify({ upheld: [proven], dropped: [], ...rated });
+    state.effects.bounce = [
+      () => undefined,
+      (next) => {
+        next.replies.bounce = JSON.stringify({ upheld: [proven, 'f2'], dropped: [], ...rated });
+      },
+    ];
+    state.effects.fix = [
+      (next) => {
+        next.replies.review = JSON.stringify({ findings: [] });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const reasked = state.prompts.filter((prompt) => prompt.includes('did not match the format'));
+    expect(reasked.map((prompt) => prompt.includes('f2 is neither upheld nor dropped'))).toEqual([
+      true,
+    ]);
+    const kept = Reviewed.parse(state.stored.get('fix'));
+    expect(kept.rounds[0]?.upheld.map(({ id }) => id)).toEqual(['f1']);
+    expect(kept.rounds[0]?.dropped).toEqual([{ finding: finding('f2'), reason: noProof }]);
+  });
 
   test('a disabled review is skipped, and the pull request says no reviewer read the change', async () => {
     const state = staged({
