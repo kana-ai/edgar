@@ -26,6 +26,7 @@ import {
   Branched,
   Committed,
   Drafted,
+  keptNames,
   noCatchUp,
   stop,
   type Halt,
@@ -438,11 +439,15 @@ export async function commitFound(
 }
 
 /**
- * The CI progress of a pull request just opened or found, waiting from now.
+ * The CI progress of a pull request just opened or found, or of a new head, waiting from now.
  * @param ports The ports, for the time.
+ * @param before The CI progress of the head before, whose reported checks the new head waits a while for; none for a pull request just opened.
  * @returns The progress.
  */
-export function fresh(ports: Pick<CardPorts, 'now'>): z.infer<typeof Drafted>['ci'] {
+export function fresh(
+  ports: Pick<CardPorts, 'now'>,
+  before?: z.infer<typeof Drafted>['ci'],
+): z.infer<typeof Drafted>['ci'] {
   const startedAt = ports.now().toISOString();
   return {
     startedAt,
@@ -453,7 +458,19 @@ export function fresh(ports: Pick<CardPorts, 'now'>): z.infer<typeof Drafted>['c
     ready: null,
     stopped: null,
     failing: null,
+    expected: before === undefined ? [] : reportedOf(before),
+    reported: [],
   };
+}
+
+/**
+ * The check names a head reported when CI decided on it, or, for a state from before they were kept, those its ready decision read.
+ * @param ci The head's CI progress.
+ * @returns The names, once each, as many as the progress keeps.
+ */
+function reportedOf(ci: z.infer<typeof Drafted>['ci']): string[] {
+  const read = (ci.ready?.checks ?? []).map((check) => check.name);
+  return keptNames([...ci.reported, ...read]);
 }
 
 /** Why a catch-up whose merge leaves nothing of the change is not pushed. */
@@ -464,7 +481,7 @@ const alreadyMerged =
 const repairMessage = 'Fix the checks that failed in CI';
 
 /**
- * The state after a CI fix was pushed: the new head and the paths the branch changes now, whose CI starts over from now.
+ * The state after a CI fix was pushed: the new head and the paths the branch changes now, whose CI starts over from now and waits a while for the checks the head before reported.
  * @param ports The ports, for the time.
  * @param state The drafted state before the push.
  * @param push The new head and held paths.
@@ -475,7 +492,7 @@ function repushedTo(
   state: z.infer<typeof Drafted>,
   push: Pushed,
 ): z.infer<typeof Drafted> {
-  return { ...state, head: push.head, held: [...push.held], ci: fresh(ports) };
+  return { ...state, head: push.head, held: [...push.held], ci: fresh(ports, state.ci) };
 }
 
 /**

@@ -4,6 +4,7 @@ import { githubVariables } from './client/token';
 import { alertsFeeder } from './feeder/alerts';
 import { githubFeeder, maximumRepositories, repositoryPattern } from './feeder/poll';
 import { reviewFeeder } from './feeder/pulls';
+import { logHosts } from './forge/evidence';
 import { githubForge } from './forge/port';
 import { searchCode } from './search/code';
 import { githubTracker } from './tracker/write';
@@ -95,7 +96,7 @@ export const github = defineExtension({
     })
     .default({ feed: 'issues', upstream: false, review_requests: false, review_mentions: false }),
   environment: githubVariables,
-  hosts: ['api.github.com'],
+  hosts: ['api.github.com', ...logHosts],
   feeder: (context) => {
     switch (context.options.feed) {
       case 'dependabot':

@@ -369,6 +369,12 @@ export const errors = {
       'The checkout is at #{found}, not at the commit #{expected} the last review round saved.',
     fix: 'Something committed in the checkout or rewrote its history, which no agent may do; retry the run from its start.',
   },
+  error_checkout_not_at_head: {
+    kind: 'conflict',
+    description:
+      'The checkout should be at the pull request head #{head}, but after the reset it is at #{found}.',
+    fix: 'Edgar tries again; when it keeps failing, check that nothing else writes to the checkout, then retry the run.',
+  },
   error_retry_checkout_gone: {
     kind: 'conflict',
     description:

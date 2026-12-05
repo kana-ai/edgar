@@ -682,6 +682,48 @@ describe('run outcomes', () => {
   });
 });
 
+describe('a run that pushes to a pull request it did not open', () => {
+  test('shows the pull request a revision works on, from its first step on, in the list and on its page', async () => {
+    const upsilon = await seedProject(database, 'upsilon');
+    const opener = await seedRun(database, upsilon, { created_at: at(40), ticket: 'OPS-11' });
+    const url = 'https://github.com/acme/web/pull/11';
+    await seedStep(database, opener, {
+      name: 'draft',
+      seq: 1,
+      stage: 6,
+      status: 'succeeded',
+      started_at: at(40),
+      finished_at: at(40),
+      output: { pull: { number: 11, url } },
+    });
+    const revision = await seedRun(database, upsilon, {
+      created_at: at(41),
+      ticket: 'OPS-11',
+      trigger_key: 'revise:ops-11:c-1',
+    });
+    await seedStep(database, revision, {
+      name: 'taken',
+      seq: 0,
+      stage: 0,
+      status: 'succeeded',
+      started_at: at(41),
+      finished_at: at(41),
+      output: { branch: 'edgar/ops-11', pull: { number: 11, url } },
+    });
+    const page = await list(routes.runsList.input.parse({ project: 'upsilon', limit: 10 }), admin);
+    if (!page.ok) throw new Error(`the list failed: ${page.error.code}`);
+    expect(
+      routes.runsList.output.parse(page.value).runs.map((run) => [run.runId, run.pullUrl]),
+    ).toEqual([
+      [revision, url],
+      [opener, url],
+    ]);
+    const shown = await get({ runId: revision }, admin);
+    if (!shown.ok) throw new Error(`the run failed: ${shown.error.code}`);
+    expect(routes.runsGet.output.parse(shown.value).pullUrl).toBe(url);
+  });
+});
+
 describe('runsGet', () => {
   test('reads a visible run with its header facts', async () => {
     const found = await get({ runId: asking }, viewer);

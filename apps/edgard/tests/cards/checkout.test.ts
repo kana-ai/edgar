@@ -10,6 +10,7 @@ import {
   borrowOf,
   historyOf,
   mergeOf,
+  placeOf,
   readOf,
   recordChanges,
   saveOf,
@@ -309,6 +310,87 @@ describe('the merge port', () => {
     const { git } = mergeGit(stopped, '');
     const port = mergeOf(contextWith({ git }));
     expect(await port(step, 'octo/web', { head: base, base: moved }, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_git_failed', retry: 'temporary' },
+    });
+  });
+});
+
+/**
+ * Builds a git port for a placement whose HEAD reads back as given, and whose reset answers as given, logging every call.
+ * @param head What `rev-parse HEAD` prints.
+ * @param reset What the reset answers.
+ * @returns The port and its calls.
+ */
+function placeGit(
+  head: string,
+  reset: Result<string, Problem> = ok(''),
+): { readonly git: GitPort; readonly calls: string[][] } {
+  const calls: string[][] = [];
+  const git: GitPort = {
+    run: async (args) => {
+      calls.push([...args]);
+      if (args.includes('reset')) return reset;
+      return ok(args.includes('rev-parse') ? `${head}\n` : '');
+    },
+    exists: async () => false,
+    remove: async () => undefined,
+    folder: async () => ok(undefined),
+    lock: (_path, work) => work(),
+  };
+  return { git, calls };
+}
+
+describe('the place port', () => {
+  test('puts the checkout exactly at the head over anything it held, moves the saved ref there, reads HEAD back, and readies it after', async () => {
+    const { git, calls } = placeGit(moved);
+    const readied: boolean[] = [];
+    const prepare = async (): Promise<boolean> => {
+      readied.push(calls.some((args) => args.includes('rev-parse')));
+      return true;
+    };
+    const made = slotsWith(ok(slot.path));
+    const mirrors: string[] = [];
+    const slots = {
+      ...made.slots,
+      fetchMirror: async () => {
+        mirrors.push(made.log.join());
+        return ok('');
+      },
+    };
+    const port = placeOf(contextWith({ git, prepare, slots }));
+    expect(await port(step, 'octo/web', moved, signal)).toEqual({ ok: true, value: slot.path });
+    expect(calls.map((args) => args.slice(2))).toEqual([
+      ['fetch', '--quiet', 'origin'],
+      ['reset', '--quiet', '--hard', moved],
+      ['clean', '--quiet', '-d', '--force'],
+      ['update-ref', 'refs/edgar/saved', moved],
+      ['rev-parse', 'HEAD'],
+    ]);
+    expect(readied).toEqual([true]);
+    expect(made.log).toEqual([`create ${run} octo/web `]);
+    expect(mirrors).toEqual([`create ${run} octo/web `]);
+  });
+
+  test('refuses a checkout whose HEAD is another commit after the reset, for the step to retry, and readies nothing', async () => {
+    const { git } = placeGit(base);
+    let readied = false;
+    const prepare = async (): Promise<boolean> => {
+      readied = true;
+      return true;
+    };
+    const port = placeOf(contextWith({ git, prepare }));
+    expect(await port(step, 'octo/web', moved, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_checkout_not_at_head', retry: 'temporary' },
+    });
+    expect(readied).toBe(false);
+  });
+
+  test('passes on a head the mirror does not hold yet as a git failure to retry', async () => {
+    const { git } = placeGit(moved, stopped);
+    const port = placeOf(contextWith({ git }));
+    expect(await port(step, 'octo/web', moved, signal)).toMatchObject({
       ok: false,
       error: { code: 'error_git_failed', retry: 'temporary' },
     });

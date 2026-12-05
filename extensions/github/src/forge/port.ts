@@ -3,6 +3,7 @@ import { credentialOf } from '../client/token';
 import { checks, log, rerun } from './checks';
 import { comments, requestReview } from './comments';
 import { commit } from './commit';
+import { evidence } from './evidence';
 import { contains, hasCommit } from './compare';
 import { fileText } from './contents';
 import { close, editBody, findPull, label, openDraft, pull, ready, toDraft } from './pulls';
@@ -13,7 +14,7 @@ import { commitOf } from './tree';
 import type { GithubForgeContext } from './request';
 
 /**
- * Builds the GitHub forge: git's sign-in to github.com for private clones, with the forge's own token, branches, commits, draft pull requests, their labels and body, closing one, the text of a file on a repository's default branch, a request for Edgar's review by its label and one comment, reviews with line notes and replies in a note's thread, alone or as one review that resolves their threads, the withdrawal of Edgar's own request for changes, checks and what a check reports, every name checked before a request.
+ * Builds the GitHub forge: git's sign-in to github.com for private clones, with the forge's own token, branches, commits, draft pull requests, their labels and body, closing one, the text of a file on a repository's default branch, a request for Edgar's review by its label and one comment, reviews with line notes and replies in a note's thread, alone or as one review that resolves their threads, the withdrawal of Edgar's own request for changes, checks, what a check reports and what CI reported on a commit with the end of its test jobs' logs, every name checked before a request.
  * @param context The token and the host's fetcher.
  * @returns The forge.
  */
@@ -36,6 +37,7 @@ export function githubForge(context: GithubForgeContext): Forge {
     checks: (repository, sha, signal) => checks(context, repository, sha, signal),
     rerun: (repository, check, signal) => rerun(context, repository, check, signal),
     log: (repository, check, signal) => log(context, repository, check, signal),
+    evidence: (repository, sha, signal) => evidence(context, repository, sha, signal),
     commitOf: (repository, sha, signal) => commitOf(context, repository, sha, signal),
     branchProtected: (repository, name, signal) =>
       branchProtected(context, repository, name, signal),

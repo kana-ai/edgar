@@ -92,6 +92,8 @@ export interface RestRequest {
   readonly target: string | undefined;
   /** True when sending the call twice does no harm, such as asking for an installation token, so a lost answer may be retried like a read. */
   readonly repeatable?: boolean;
+  /** True for an endpoint that answers with where to download, such as a job's log: a redirect's address comes back as the answer's body, never followed, in place of a failure. */
+  readonly redirect?: boolean;
 }
 
 /** A successful answer: its status, its JSON body (none for a 304 or 204), its ETag and its Link header. */
@@ -178,7 +180,7 @@ function headersOf(request: RestRequest, token: Secret): Record<string, string> 
 }
 
 /**
- * Sends a REST call to GitHub with a timeout; a redirect comes back as a failure, never followed. A GET that names no ETag of its own is sent as a conditional read when the credential kept an answer for it, and an unchanged answer comes back as the kept one. When GitHub refuses a token that can be renewed with a 401, the call is sent once more with a new token, which is safe since GitHub did nothing with it. While the quota is held, as its gate says for a call whose signal marks it background or not, nothing is sent and the call is rate limited until the reset.
+ * Sends a REST call to GitHub with a timeout; a redirect comes back as a failure, or as its address for a call that asks for it, never followed. A GET that names no ETag of its own is sent as a conditional read when the credential kept an answer for it, and an unchanged answer comes back as the kept one. When GitHub refuses a token that can be renewed with a 401, the call is sent once more with a new token, which is safe since GitHub did nothing with it. While the quota is held, as its gate says for a call whose signal marks it background or not, nothing is sent and the call is rate limited until the reset.
  * @param request The call.
  * @param signal Cancels the call, and marks it background work when `inBackground` made it.
  * @returns The answer, with a 304 as an answer with no body, or the classified failure.
@@ -312,6 +314,8 @@ async function sendOnce(
   const etag = headers.get('etag');
   const link = headers.get('link');
   if (status === 304) return ok({ answer: { status, body: undefined, etag, link }, bytes: 0 });
+  if (request.redirect === true && status >= 300 && status < 400)
+    return ok({ answer: { status, body: headers.get('location'), etag, link }, bytes: 0 });
   const text = await boundedText(sent.value);
   if (!text.ok) {
     const { lost, cause } = text.error;

@@ -35,6 +35,7 @@ import {
   reviewDoneSummary,
   revisedText,
   type HeldFor,
+  type PullStanding,
   type RevisedOutcome,
 } from '../shared/messages';
 import { Plan } from '../card/plan';
@@ -113,7 +114,7 @@ const Parent = z.object({
   instructions: z.array(z.string()).optional(),
 });
 
-/** After the comment was taken: the revised run's card, plan, branch and pull request, the instructions people gave that run, which a state from before they were kept lacks, and the project now. */
+/** After the comment was taken: the revised run's card, plan, branch and pull request, the instructions people gave that run, which a state from before they were kept lacks, whether the pull request is a draft as the forge has it just after the push, absent before then, when that read failed, or for a state from before it was kept, and the project now. */
 const Taken = z.strictObject({
   input: ReviseInput,
   card: RunInput,
@@ -122,6 +123,7 @@ const Taken = z.strictObject({
   branch: z.string().min(1),
   pull: Parent.shape.pull,
   instructions: z.array(z.string()).exactOptional(),
+  draft: z.boolean().exactOptional(),
   reask,
 });
 
@@ -316,7 +318,7 @@ async function checkedOut(
 }
 
 /**
- * The revise prompt: the pull request, its plan, the failing check's log when the comment is about one, the instructions people gave the run that opened the pull request, which win over any earlier note, the reviser's earlier questions with their answers, the fenced comment and the card.
+ * The revise prompt, which says Edgar commits and pushes the edits so the reply describes only the code: the pull request, its plan, the failing check's log when the comment is about one, the instructions people gave the run that opened the pull request, which win over any earlier note, the reviser's earlier questions with their answers, the fenced comment and the card.
  * @param state The ready state.
  * @returns The prompt.
  */
@@ -325,6 +327,7 @@ export function revisePrompt(state: z.infer<typeof Ready>): string {
   const asked = talk.map((entry) => `Q: ${entry.question}\nA: ${entry.answer}`).join('\n\n');
   return [
     'A team member commented on your pull request. Do what the comment asks in the checkout, each point as written and no wider. Edit files only: do not commit or push.',
+    "Edgar checks, commits and pushes your edits itself. Say only what changed in the code and why: never how the edits are committed, pushed or checked, and never name Edgar's own parts, such as its engine, steps or runs.",
     `Pull request: ${state.pull.url}\nPlan it was made from: ${state.plan.summary}`,
     ...(failing === null
       ? []
@@ -469,8 +472,27 @@ async function committed(
       ? 'Apply the changes asked for in review'
       : 'Apply part of the changes asked for in review';
   const head = await pushed(ports, state, message, signal);
-  if (head.ok) return ok({ ...state, head: head.value.head });
+  if (head.ok) return ok(await standing(ports, { ...state, head: head.value.head }, signal));
   return emptyChange(head.error) ? ok(state) : head;
+}
+
+/**
+ * Reads whether the pull request is a draft just after the push, as a person may have changed it while the revision ran, so the reply says truly how it stands; a read that fails leaves it unknown, and the reply claims neither.
+ * @param ports The ports.
+ * @param state The revised state after the push.
+ * @param signal Stops the read.
+ * @returns The state with the pull request's draft state, or without one when it could not be read.
+ */
+async function standing(
+  ports: RevisePorts,
+  state: z.infer<typeof Revised>,
+  signal: AbortSignal,
+): Promise<z.infer<typeof Revised>> {
+  const { draft: _draft, ...unknown } = state;
+  const forge = forgeOf(ports, state.project.mount);
+  if (!forge.ok) return unknown;
+  const pull = await forge.value.pull(state.project.repository, state.pull.number, signal);
+  return pull.ok ? { ...unknown, draft: pull.value.draft } : unknown;
 }
 
 /**
@@ -489,7 +511,8 @@ async function commitFound(
   if (!state.ok) return state;
   const head = await pushFound(ports, state.value, signal);
   if (!head.ok) return head;
-  return head.value === 'absent' ? ok('absent') : ok({ ...state.value, head: head.value.head });
+  if (head.value === 'absent') return ok('absent');
+  return ok(await standing(ports, { ...state.value, head: head.value.head }, signal));
 }
 
 /**
@@ -912,7 +935,12 @@ function heldFor(vetting: z.infer<typeof Vetting> | undefined): HeldFor {
 function outcomeOf(state: z.infer<typeof Revised>): RevisedOutcome {
   if (state.head !== null) {
     const link = pullLink(state.project.repository, state.pull);
-    return { kind: 'pushed', link, held: heldFor(state.vetting) };
+    return {
+      kind: 'pushed',
+      link,
+      held: heldFor(state.vetting),
+      standing: standingOf(state.draft),
+    };
   }
   if (state.asked !== undefined) return { kind: 'asked', question: state.asked };
   const checks = state.verify?.checks ?? [];
@@ -986,6 +1014,16 @@ async function replied(
   if (outcome.kind === 'failed' || outcome.kind === 'refused')
     return ok({ halt: heldBack(state, outcome) });
   return ok(state);
+}
+
+/**
+ * How the pull request stands after the push, for the reply.
+ * @param draft Whether it is a draft, or undefined when that could not be read.
+ * @returns Draft, ready or unknown.
+ */
+function standingOf(draft: boolean | undefined): PullStanding {
+  if (draft === undefined) return 'unknown';
+  return draft ? 'draft' : 'ready';
 }
 
 /**

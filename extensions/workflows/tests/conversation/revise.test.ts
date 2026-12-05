@@ -7,7 +7,16 @@ import { ranOf } from '../../src/shared/messages';
 import { PullPushed } from '../../src/shared/state';
 import { cardToPr } from '../../src/card/workflow';
 import { checksSeconds } from '../../src/shared/define';
-import { drive, made, ports, run, threadPorts, world, type World } from '../shared/world';
+import {
+  drive,
+  made,
+  ports,
+  run,
+  threadPorts,
+  unexpected,
+  world,
+  type World,
+} from '../shared/world';
 
 const card = {
   trust: 'team',
@@ -163,7 +172,7 @@ describe('cardRevise', () => {
       parentId: 'c-0',
       item: comment.item,
       text: [
-        'I pushed the change to [octo/example#7](https://example.com/octo/example/pull/7).',
+        'I pushed the change to [octo/example#7](https://example.com/octo/example/pull/7). The pull request stays a draft until the checks on that commit pass and I decide again on it.',
         '',
         'Done:',
         '- Moved the delay into a named constant.',
@@ -550,7 +559,7 @@ describe("a revision passes the first change's gates, then hands its push to the
     );
     const reply = state.replied.get('reply:c-1')?.text ?? '';
     expect(reply.split('\n')[0]).toBe(
-      `I pushed the change to [octo/example#7](${pull.url}). My verifier held it for a person to check before the merge, since nothing proved this: The new constant.`,
+      `I pushed the change to [octo/example#7](${pull.url}). My verifier held it for a person to check before the merge, since nothing proved this: The new constant. The pull request stays a draft until the checks on that commit pass and I decide again on it.`,
     );
     expect(summaryOf(state)).toBe(
       'Applied the changes asked for in review. My verifier held it for a person to check before the merge, since nothing proved this: The new constant.',
@@ -666,7 +675,7 @@ describe("a revision passes the first change's gates, then hands its push to the
       },
     });
     expect(replyOf(state).split('\n')[0]).toBe(
-      `I pushed the change to [octo/example#7](${pull.url}). It is held for a person to check before the merge, since my review still upholds: Double submit on Enter (src/button.ts).`,
+      `I pushed the change to [octo/example#7](${pull.url}). It is held for a person to check before the merge, since my review still upholds: Double submit on Enter (src/button.ts). The pull request stays a draft until the checks on that commit pass and I decide again on it.`,
     );
     expect(replyOf(state)).not.toContain('nothing proved');
     expect(summaryOf(state)).toContain('since my review still upholds: Double submit on Enter');
@@ -957,3 +966,76 @@ describe("a revision passes the first change's gates, then hands its push to the
     },
   );
 });
+
+describe('the words a revision says about its pull request', () => {
+  test('a pushed revision on a draft says the pull request stays a draft until the checks on that commit pass and a fresh decision', async () => {
+    const state = await revisable();
+    await drive(flow(state), state, comment);
+    expect(replyOf(state).split('\n')[0]).toEndWith(
+      'The pull request stays a draft until the checks on that commit pass and I decide again on it.',
+    );
+  });
+
+  test('on a pull request that is ready now, as the forge has it, the reply says it is decided again once the checks pass, and may become a draft', async () => {
+    const state = await revisable();
+    state.open = {
+      number: 7,
+      url: pull.url,
+      head: `edgar/${run}`,
+      headSha: made,
+      draft: false,
+      state: 'open',
+    };
+    await drive(flow(state), state, comment);
+    expect(replyOf(state).split('\n')[0]).toEndWith(
+      "I decide again once the checks on that commit pass, and turn the pull request back into a draft if it needs a person's check.",
+    );
+    expect(replyOf(state)).not.toContain('stays a draft');
+  });
+
+  test('the reviser hears that Edgar pushes the edits, and never to describe how', async () => {
+    const state = await revisable();
+    await drive(flow(state), state, comment);
+    const prompt = state.prompts.find((entry) => entry.includes('A team member commented')) ?? '';
+    expect(prompt).toContain('Edgar checks, commits and pushes your edits itself.');
+    expect(prompt).toContain('never how the edits are committed, pushed or checked');
+  });
+
+  test('a pull request a person marks ready during the revision is read again after the push, so the reply does not say it stays a draft', async () => {
+    const state = await revisable();
+    state.effects.revise = [
+      (next) => {
+        next.open = { ...readyPull, draft: false };
+      },
+    ];
+    await drive(flow(state), state, comment);
+    expect(replyOf(state)).not.toContain('stays a draft');
+    expect(replyOf(state).split('\n')[0]).toEndWith(
+      "I decide again once the checks on that commit pass, and turn the pull request back into a draft if it needs a person's check.",
+    );
+  });
+
+  test('a pull request whose state cannot be read after the push still gets its reply, which claims neither draft nor ready', async () => {
+    const state = await revisable();
+    state.effects.revise = [
+      (next) => {
+        next.pullRead = err(unexpected);
+      },
+    ];
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    const first = replyOf(state).split('\n')[0] ?? '';
+    expect(first).toEndWith('I decide again once the checks on that commit pass.');
+    expect(first).not.toContain('draft');
+  });
+});
+
+/** The revised pull request as the forge holds it. */
+const readyPull = {
+  number: 7,
+  url: pull.url,
+  head: `edgar/${run}`,
+  headSha: made,
+  draft: true,
+  state: 'open',
+} as const;

@@ -580,7 +580,31 @@ export const Committed = Branched.extend({
 
 const CheckRun = z.strictObject({ id: z.string(), name: z.string(), verdict: checkVerdict });
 
-/** Where the CI stage stands: when it started waiting, reruns spent, the check runs asked to run again whose newer run has not replaced them yet, the base checks once re-run, the ready decision once made with the head's checks it read, and the real failure the fixer gets with the end of its log, null when the log could not be read; a state drafted before the start was kept has none, one drafted before repairs has no failure, and a decision made before its checks were kept has none. */
+/** The most check names the CI progress keeps of one head, and the characters it keeps of each. */
+const nameLimits = { count: 200, length: 500 };
+
+/** Check names, as a head reported them. */
+const checkNames = z.array(z.string().max(nameLimits.length)).max(nameLimits.count).default([]);
+
+/**
+ * One check's name as the CI progress keeps it, so names compare the same however long the forge's were.
+ * @param name The name the forge gave.
+ * @returns The name, cut to the length kept.
+ */
+export function keptName(name: string): string {
+  return name.slice(0, nameLimits.length);
+}
+
+/**
+ * Check names as the CI progress keeps them: each once, cut to the length kept, at most the count kept, so a head with a large matrix of jobs still fits.
+ * @param names The names the forge gave.
+ * @returns The names kept.
+ */
+export function keptNames(names: readonly string[]): string[] {
+  return [...new Set(names.map(keptName))].slice(0, nameLimits.count);
+}
+
+/** Where the CI stage stands: when it started waiting, reruns spent, the check runs asked to run again whose newer run has not replaced them yet, the base checks once re-run, the ready decision once made with the head's checks it read and the checks the head before reported that had not reported on this one when CI decided, the real failure the fixer gets with the end of its log, null when the log could not be read, the names of the checks the head before reported, which this head waits a while for, and the names this head reported when CI decided; a state drafted before the start was kept has none, one drafted before repairs has no failure, a decision made before its checks were kept has none, and a state from before the names were kept waits for none. */
 const CiProgress = z.strictObject({
   startedAt: z.iso.datetime().nullable().default(null),
   reruns: z.record(z.string(), z.int().min(0)),
@@ -594,6 +618,7 @@ const CiProgress = z.strictObject({
       flaky: z.array(z.string()),
       baseFailing: z.array(z.string()),
       checks: z.array(z.strictObject({ name: z.string(), verdict: checkVerdict })).exactOptional(),
+      unreported: z.array(z.string().max(nameLimits.length)).max(nameLimits.count).exactOptional(),
     })
     .nullable(),
   stopped: z
@@ -606,6 +631,24 @@ const CiProgress = z.strictObject({
     .strictObject({ check: z.string(), tail: z.string().max(8192).nullable() })
     .nullable()
     .default(null),
+  expected: checkNames,
+  reported: checkNames,
+});
+
+/** What CI reported about one check on a head, as the verifier reads it: its name and verdict, its own report, its annotations, the end of its test job's log, null when the forge served none, and, when the change edits files that define the check, that mark, since what it printed then proves nothing. */
+const CheckReport = z.strictObject({
+  name: z.string().max(500),
+  verdict: checkVerdict,
+  report: z.string().max(2000),
+  annotations: z.array(z.string().max(1200)).max(20),
+  log: z.string().max(6000).nullable(),
+  edited: z.literal(true).exactOptional(),
+});
+
+/** What CI reported on one head, read once per head for the verifier's second look: the head, and each check's report, none when the forge serves only pass or fail. */
+export const CiEvidence = z.strictObject({
+  head: commitId,
+  checks: z.array(CheckReport).max(40),
 });
 
 /** No catch-up begun or failed, and none under way. */
@@ -622,7 +665,7 @@ const CatchUp = z
   })
   .default(noCatchUp);
 
-/** After the draft pull request was opened, whether the forge said its repository is private, false for a state stored before it did, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, its catch-ups with the base, the head the verifier judged again with CI's result, absent before it did, how many pushes revisions handed over, absent before the first, whether the last push handed over came with no check of Edgar's run on it, whether Edgar last left the pull request a draft or ready and the head it decided on, absent before it first decided, so a person's later choice holds on that head and every new head gets a fresh decision, and the choice a person had made that the last decision overrode, which the card hears. */
+/** After the draft pull request was opened, whether the forge said its repository is private, false for a state stored before it did, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, its catch-ups with the base, the head the verifier judged again with CI's result, absent before it did, how many pushes revisions handed over, absent before the first, whether the last push handed over came with no check of Edgar's run on it, whether Edgar last left the pull request a draft or ready and the head it decided on, absent before it first decided, so a person's later choice holds on that head and every new head gets a fresh decision, and the choice a person had made that the last decision overrode, which the card hears, and what CI reported on the head the verifier's second look read, absent before it read any. */
 export const Drafted = Committed.extend({
   pull: z.strictObject({
     number: z.int().min(1),
@@ -638,6 +681,7 @@ export const Drafted = Committed.extend({
   marked: z.enum(['draft', 'ready']).exactOptional(),
   markedAt: commitId.exactOptional(),
   overrode: z.enum(['draft', 'ready']).exactOptional(),
+  reports: CiEvidence.exactOptional(),
 });
 
 /** A person's instruction for the next round, given beside an option or alone. */

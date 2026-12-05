@@ -251,6 +251,7 @@ export {
   type UnitSpec,
 } from './sandbox/unit';
 export {
+  atCommit,
   cloneConfig,
   savedRef,
   slots,

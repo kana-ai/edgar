@@ -133,6 +133,7 @@ export {
 } from './sources/routing';
 export {
   type BodyEdit,
+  type CheckEvidence,
   type CheckRun,
   type CheckVerdict,
   type CommitFile,

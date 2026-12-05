@@ -41,6 +41,7 @@ import {
   borrowOf,
   historyOf,
   mergeOf,
+  placeOf,
   readOf,
   saveOf,
   scanOf,
@@ -248,6 +249,15 @@ function historyPortsOf(
 }
 
 /**
+ * Builds the ports that put the run's checkout where a step needs it: at a commit, exactly at a pull request's head, or at a head with the base merged in.
+ * @param checkout The checkout context.
+ * @returns The ports.
+ */
+function checkoutPortsOf(checkout: CheckoutContext): Pick<CardPorts, 'slot' | 'place' | 'merge'> {
+  return { slot: slotOf(checkout), place: placeOf(checkout), merge: mergeOf(checkout) };
+}
+
+/**
  * Builds the port that logs an evidence provider's failure as a warning, with the run, the mount and why.
  * @param logger The worker's logger.
  * @returns The port.
@@ -297,8 +307,7 @@ export function cardPorts(context: CardContext): CardPorts {
     filed: filedOf(database),
     parts: partsOf(database, workspace.projects),
     pace: paceOf(),
-    slot: slotOf(checkout),
-    merge: mergeOf(checkout),
+    ...checkoutPortsOf(checkout),
     ...historyPortsOf(checkout),
     checks: checksOf(checks),
     onBase: onBaseOf(checks),

@@ -113,10 +113,10 @@ interface PullFacts {
 const retryDepth = 20;
 
 /**
- * Reads, for each run, the latest draft step with an output, or last step that handed a review on, of the run itself or, when it has none, of the nearest run it retries, in one query.
+ * Reads, for each run, the latest step whose output names a pull request, newest first and stopping at the first, so a list page never reads every step, as a draft step and every step after it do and as a revision's steps do from the first, or the last step that handed a review on, of the run itself or, when it has none, of the nearest run it retries, in one query.
  * @param reader The typed database.
  * @param runIds The runs' ids.
- * @returns Each run's draft output, by run id.
+ * @returns Each run's output that names its pull request, by run id.
  */
 async function draftsOf(reader: Database, runIds: readonly string[]) {
   const found = await sql<{ run_id: string; output: JsonValue }>`
@@ -127,16 +127,21 @@ async function draftsOf(reader: Database, runIds: readonly string[]) {
       FROM chain JOIN runs ON runs.id = chain.ancestor
       WHERE runs.retry_of IS NOT NULL AND chain.depth < ${retryDepth}
     )
-    SELECT DISTINCT ON (chain.run_id) chain.run_id::text AS run_id, steps.output
-    FROM chain JOIN steps ON steps.run_id = chain.ancestor
-    WHERE (steps.name = 'draft' OR (steps.name = 'ended' AND steps.output -> 'handed' IS NOT NULL))
-      AND steps.output IS NOT NULL
-    ORDER BY chain.run_id, chain.depth, steps.seq DESC`.execute(reader);
+    SELECT DISTINCT ON (chain.run_id) chain.run_id::text AS run_id, latest.output
+    FROM chain CROSS JOIN LATERAL (
+      SELECT steps.output FROM steps
+      WHERE steps.run_id = chain.ancestor AND steps.output IS NOT NULL
+        AND (steps.output -> 'pull' ->> 'url' IS NOT NULL
+          OR (steps.name = 'ended' AND steps.output -> 'handed' IS NOT NULL))
+      ORDER BY steps.seq DESC
+      LIMIT 1
+    ) AS latest
+    ORDER BY chain.run_id, chain.depth`.execute(reader);
   return found.rows;
 }
 
 /**
- * Reads the pull requests some runs opened, from each one's latest draft step with an output, or for a retry that drafted none from the nearest run it retries, and what the newest merged or closed signal of each says became of it.
+ * Reads the pull requests some runs opened or pushed to, from each one's latest step whose output names one, or for a retry that drafted none from the nearest run it retries, and what the newest merged or closed signal of each says became of it.
  * @param reader The typed database.
  * @param runIds The runs' ids.
  * @returns The addresses and ends by run id.
