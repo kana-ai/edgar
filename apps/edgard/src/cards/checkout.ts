@@ -43,7 +43,7 @@ export interface CheckoutContext {
         readonly project: string;
         /** The run whose checkout a retry from a stage past the checkout works in; none for the run's own. */
         readonly checkout?: RunId;
-        /** The commit a retry's checkout starts from, set with `checkout`. */
+        /** The commit a retry's checkout is put back at, the one its stage saved last; none when it saved none, so the checkout is taken as it is. */
         readonly resumeAt?: string;
       },
       Problem
@@ -256,8 +256,8 @@ export function slotOf(context: CheckoutContext): CardPorts['slot'] {
 }
 
 /**
- * Builds the port that takes over the checkout a retry goes on in before its first step reads it, once per retry; a run in its own checkout is left as it is.
- * @param context Git and the run's repository.
+ * Builds the port that takes over the checkout a retry goes on in before its first step reads it, once per retry, at the commit its stage saved last, or as it is when the stage saved none; refused with `error_retry_checkout_gone` once that checkout is gone, and a run in its own checkout is left as it is.
+ * @param context The slots, git and the run's repository.
  * @returns The port.
  */
 export function borrowOf(context: CheckoutContext): CardPorts['borrow'] {
@@ -265,7 +265,12 @@ export function borrowOf(context: CheckoutContext): CardPorts['borrow'] {
     const found = await context.repositoryOf(step.runId);
     if (!found.ok) return err(failure(found.error));
     const { checkout, resumeAt } = found.value;
-    if (checkout === undefined || resumeAt === undefined) return ok(undefined);
+    if (checkout === undefined) return ok(undefined);
+    if (!(await context.slots.check(checkout)).ok)
+      return err(
+        failure(problem(errors, 'error_retry_checkout_gone', { run: step.runId, checkout })),
+      );
+    if (resumeAt === undefined) return ok(undefined);
     const taken = await takeOver(context.git, slot.path, step.runId, resumeAt);
     return taken.ok ? taken : err(gitFailure(taken.error));
   };
@@ -608,7 +613,7 @@ async function commitAt(
 }
 
 /**
- * Reads the local commits from a checkout's base to a head, oldest first; none when HEAD moved off the head or the tree holds changes beyond it, which is logged, or a file cannot be sent exactly.
+ * Reads the local commits from a checkout's base to a head, oldest first; none, which is logged with why, when HEAD moved off the head, the tree holds changes beyond it, or a file cannot be sent exactly.
  * @param context Git and the logger.
  * @param slot The checkout.
  * @param head The commit the last round saved.
@@ -620,22 +625,27 @@ async function savedCommits(
   head: string,
 ): Promise<Result<readonly Pick<CommitRequest, 'message' | 'files'>[], Problem>> {
   const { git } = context;
+  const single = (reason: string): Result<readonly [], Problem> => {
+    context.logger?.log('warn', 'review rounds sent as one commit', {
+      run: basename(slot.path),
+      reason,
+    });
+    return ok([]);
+  };
   const at = ['-C', slot.path, '--literal-pathspecs'];
   const now = await git.run([...at, 'rev-parse', 'HEAD']);
   if (!now.ok) return now;
   const status = await git.run([...at, 'status', '--porcelain']);
   if (!status.ok) return status;
-  if (now.value.trim() !== head || status.value.trim() !== '') {
-    context.logger?.log('warn', 'review rounds sent as one commit', { run: basename(slot.path) });
-    return ok([]);
-  }
+  if (now.value.trim() !== head || status.value.trim() !== '') return single('moved');
   const range = ['rev-list', '--reverse', '--first-parent', `${slot.base}..${head}`];
   const listed = await git.run([...at, ...range]);
   if (!listed.ok) return listed;
   const commits: Pick<CommitRequest, 'message' | 'files'>[] = [];
   for (const commit of listed.value.split('\n').filter((line) => line !== '')) {
     const read = await commitAt(git, at, commit);
-    if (!read.ok || read.value === undefined) return read.ok ? ok([]) : read;
+    if (!read.ok) return read;
+    if (read.value === undefined) return single('inexact');
     commits.push(read.value);
   }
   return ok(commits);

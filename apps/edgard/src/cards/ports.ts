@@ -211,6 +211,7 @@ function checkoutOf(context: CardContext, units: ReturnType<typeof unitsOf>): Ch
     { slots: settings.slotsRoot, mirrors: settings.mirrorsRoot },
     git,
     releaseSlot,
+    hostEffects.sandbox,
   );
   return {
     slots: slotService,

@@ -90,11 +90,7 @@ async function pinnedSlot(
  */
 async function runSlot(
   dependencies: PortDependencies,
-  owner: {
-    readonly run: RunId;
-    readonly checkout: RunId | undefined;
-    readonly resumeAt: string | undefined;
-  },
+  owner: { readonly run: RunId; readonly checkout?: RunId; readonly resumeAt?: string },
   repository: Repository,
   base: string | undefined,
 ): Promise<Result<{ readonly path: string }, Problem>> {
@@ -140,8 +136,6 @@ export async function slotFor(
     stages,
     seenCommit,
     protected: globs = [],
-    checkout,
-    resumeAt,
   } = target.value;
   const analysis = analysisAgents.has(request.agent) || analysisSteps.has(request.step);
   if (seenCommit !== undefined && analysis) {
@@ -160,7 +154,7 @@ export async function slotFor(
       code: pinned.error.code,
     });
   }
-  const slot = await runSlot(dependencies, { run: runId, checkout, resumeAt }, repository, base);
+  const slot = await runSlot(dependencies, { ...target.value, run: runId }, repository, base);
   return slot.ok
     ? ok({ path: slot.value.path, project, pinned: undefined, protected: globs, checks, stages })
     : err(refused(slot.error, 'slot', repository.name));

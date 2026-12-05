@@ -1,6 +1,7 @@
 import { err, ok, problem, type Problem, type Result, type RunId } from '@edgar/core';
 import { join } from 'node:path';
 import { errors } from '../error';
+import type { SandboxContract } from './unit';
 
 /** Runs git with a fixed environment and no system or global config, makes the folders a slot needs, and runs work under a lock every process on the host shares; the real one spawns git, tests pass a fake. */
 export interface GitPort {
@@ -135,12 +136,13 @@ async function checkout(
 }
 
 /**
- * Moves a reused slot to the base it is asked for when it sits at another commit, as when the default branch moved after an analysis session made the slot; a slot whose tree holds changes, or that keeps the run's own commits on its saved ref, stays where it is, since moving it would lose them.
+ * Moves a reused slot to the base it is asked for when it sits at another commit, as when the default branch moved after an analysis session made the slot; a slot whose tree holds changes, or, under a sandbox that protects the checkout's history, that keeps the run's own commits on its saved ref, stays where it is, since moving it would lose them.
  * shortcut: a reused slot with changes or commits keeps its commit; a caller that needs it at the base resets it, as the merge port does.
  * @param git The git port.
  * @param slot The reused slot.
  * @param base The full commit id or branch name asked for.
  * @param mirror Fetches the run's mirror.
+ * @param sandbox What the sandbox sessions run in promises.
  * @returns The slot, or why git could not move it.
  */
 async function atBase(
@@ -148,6 +150,7 @@ async function atBase(
   slot: SlotHandle,
   base: string,
   mirror: () => Promise<Result<string, Problem>>,
+  sandbox: SandboxContract | undefined,
 ): Promise<Result<SlotHandle, Problem>> {
   const at = ['-C', slot.path];
   const head = await git.run([...at, 'rev-parse', 'HEAD']);
@@ -156,8 +159,10 @@ async function atBase(
   const status = await git.run([...at, 'status', '--porcelain']);
   if (!status.ok) return status;
   if (status.value.trim() !== '') return ok(slot);
-  const saved = await git.run([...at, 'rev-parse', '--verify', '--quiet', savedRef]);
-  if (saved.ok) return ok(slot);
+  if (sandbox?.protectsCheckoutHistory === true) {
+    const saved = await git.run([...at, 'rev-parse', '--verify', '--quiet', savedRef]);
+    if (saved.ok) return ok(slot);
+  }
   const fetched = await mirror();
   if (!fetched.ok) return fetched;
   const commit = await commitOf(git, fetched.value, base);
@@ -210,6 +215,7 @@ export async function takeOver(
  * @param found The checked slot, or why it is lost.
  * @param base The base asked for, if any.
  * @param mirror Fetches the run's mirror.
+ * @param sandbox What the sandbox sessions run in promises.
  * @returns The slot, or why it cannot be used.
  */
 async function reused(
@@ -217,9 +223,10 @@ async function reused(
   found: Result<SlotHandle, Problem>,
   base: string | undefined,
   mirror: () => Promise<Result<string, Problem>>,
+  sandbox: SandboxContract | undefined,
 ): Promise<Result<SlotHandle, Problem>> {
   if (!found.ok) return found;
-  const placed = base === undefined ? found : await atBase(git, found.value, base, mirror);
+  const placed = base === undefined ? found : await atBase(git, found.value, base, mirror, sandbox);
   return placed.ok ? withHome(git, placed.value) : placed;
 }
 
@@ -265,9 +272,15 @@ type Release = (runId: RunId) => Promise<void>;
  * @param folders Where slots and mirrors live.
  * @param git The git port.
  * @param release Removes a run's slot when plain folder removal cannot, as on a host whose sessions write as agent users; the git port removes it otherwise.
+ * @param sandbox What the sandbox sessions run in promises; one that states nothing promises nothing.
  * @returns The service.
  */
-export function slots(folders: SlotFolders, git: GitPort, release?: Release): Slots {
+export function slots(
+  folders: SlotFolders,
+  git: GitPort,
+  release?: Release,
+  sandbox?: SandboxContract,
+): Slots {
   const inFlight = new Map<string, Promise<Result<string, Problem>>>();
   const pathOf = (runId: RunId): string => join(folders.slots, runId);
   const fetchMirror = (repository: Repository): Promise<Result<string, Problem>> => {
@@ -298,7 +311,7 @@ export function slots(folders: SlotFolders, git: GitPort, release?: Release): Sl
     if (base !== undefined && !commitPattern.test(base) && !branchPattern.test(base))
       return err(problem(errors, 'error_git_failed', { operation: 'checkout', target: base }));
     if (await git.exists(path))
-      return reused(git, await check(runId), base, () => fetchMirror(repository));
+      return reused(git, await check(runId), base, () => fetchMirror(repository), sandbox);
     const mirror = await fetchMirror(repository);
     if (!mirror.ok) return mirror;
     const commit = base === undefined ? ok(undefined) : await commitOf(git, mirror.value, base);

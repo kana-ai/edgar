@@ -149,11 +149,10 @@ export function repositoryNameOf(url: string): string {
 /** The part of a run's input that names the commit its item was seen on. */
 const SeenInput = z.object({ item: z.object({ seenCommit: z.string().regex(/^[0-9a-f]{40}$/) }) });
 
-/** The part of a retry's input that names the checkout of the run it retried, as a retry from a stage past the checkout carries it, with the commit it was made at and the commit its last review round saved. */
+/** The part of a retry's input that names the checkout of the run it retried, as a retry from a stage past the checkout carries it, with the commit its last review round saved. */
 const SlotInput = z.object({
   slot: z.object({
     path: z.string().min(1),
-    base: z.string().regex(/^[0-9a-f]{40}$/),
     saved: z
       .string()
       .regex(/^[0-9a-f]{40}$/)
@@ -161,28 +160,38 @@ const SlotInput = z.object({
   }),
 });
 
+/** The stages of card.to-pr a retry goes on from in the checkout of the run it retried: the checks and the review, whose input's checkout holds every change the run made. A later stage pushed fixes it never saved in the checkout, so a retry from it starts from a fresh one. */
+export const borrowingStages: ReadonlySet<number> = new Set([4, 5]);
+
 /**
- * Names the checkout a retry works in: the run its input's checkout folder is named by, so the retry goes on from the work and the commits there, and the commit the retry starts from, the one its stage saved last or else the base; none for a run that is no retry, or whose input names no checkout.
- * @param row The run's input and the run it retried.
+ * Names the checkout a retry from the checks or the review works in: the run its input's checkout folder is named by, so the retry goes on from the work and the commits there, and the commit its stage saved last, which the checkout is put back at; none when the stage saved none, so the checkout is taken as it is. None at all for a run that is no retry, a retry from another stage, or one whose input names no checkout.
+ * @param row The run's input, the run it retried and the stage it retries from.
  * @param run The run.
  * @returns The run the checkout belongs to and the commit to start from, or undefined for the run's own.
  */
 function checkoutRun(
-  row: { readonly input: unknown; readonly retry_of: string | null } | undefined,
+  row:
+    | {
+        readonly input: unknown;
+        readonly retry_of: string | null;
+        readonly retry_from_stage: number | null;
+      }
+    | undefined,
   run: RunId,
-): { readonly checkout: RunId; readonly resumeAt: string } | undefined {
+): { readonly checkout: RunId; readonly resumeAt?: string } | undefined {
   if (row === undefined || row.retry_of === null) return undefined;
+  if (row.retry_from_stage === null || !borrowingStages.has(row.retry_from_stage)) return undefined;
   const slot = SlotInput.safeParse(row.input).data?.slot;
   const owner = slot === undefined ? undefined : runIdSchema.safeParse(basename(slot.path)).data;
   if (slot === undefined || owner === undefined || owner === run) return undefined;
-  return { checkout: owner, resumeAt: slot.saved ?? slot.base };
+  return { checkout: owner, ...(slot.saved === undefined ? {} : { resumeAt: slot.saved }) };
 }
 
 /** The base commit a replay's input is pinned to. */
 const PinnedInput = z.object({ base: z.string().regex(/^[0-9a-f]{40}$/) });
 
 /**
- * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name, its checks, the timeouts its stages name, the commit the run's item was seen on when it names one, and, for a retry from a stage past the checkout when the sandbox protects a checkout's history, the run whose checkout it works in; under any other sandbox a retry gets a fresh checkout, since nothing it finds in the old one can be trusted. Its base is the repository's configured branch, or for a replay the commit it is pinned to, so its sessions before the checkout read the tree the replayed run read.
+ * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name, its checks, the timeouts its stages name, the commit the run's item was seen on when it names one, and, for a retry from the checks or the review when the sandbox protects a checkout's history, the run whose checkout it works in; under any other sandbox a retry gets a fresh checkout, since nothing it finds in the old one can be trusted. Its base is the repository's configured branch, or for a replay the commit it is pinned to, so its sessions before the checkout read the tree the replayed run read.
  * @param database The worker's database.
  * @param projects The workspace's projects.
  * @param sandbox What the sandbox sessions and checks run in promises.
@@ -198,7 +207,7 @@ export function repositoryOf(
       const row = await open
         .selectFrom('runs')
         .innerJoin('projects', 'projects.id', 'runs.project_id')
-        .select(['projects.slug', 'runs.input', 'runs.retry_of'])
+        .select(['projects.slug', 'runs.input', 'runs.retry_of', 'runs.retry_from_stage'])
         .where('runs.id', '=', runId)
         .executeTakeFirst();
       return ok(row === undefined ? undefined : { ...row, replay: await replaying(open, runId) });
@@ -522,7 +531,7 @@ export async function startSessions(
     projectSkills: catalogs.value.projectSkills,
     mounts,
     edgar: unconfiguredEdgar,
-    slots: slots(folders, git, releaseSlot),
+    slots: slots(folders, git, releaseSlot, hostEffects.sandbox),
     git,
     repositoryOf: repositoryOf(database, workspace.projects, hostEffects.sandbox),
     wait: pause,

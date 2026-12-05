@@ -16,6 +16,19 @@ import { seedProject, seedRun } from '../handlers/seed';
 
 const fresh = await freshDatabase();
 
+/**
+ * Lists one workspace project of the given name, with one repository.
+ * @param name The project's name.
+ * @returns The projects.
+ */
+function projectsNamed(name: string) {
+  const file = ProjectFile.parse({
+    project: { name },
+    repositories: [{ url: `https://example.com/acme/${name}.git` }],
+  });
+  return [{ folder: `/w/projects/${name}`, file }];
+}
+
 afterAll(async () => {
   await fresh.drop();
 });
@@ -91,7 +104,9 @@ describe('the sessions wiring', () => {
   test('names the checkout of the run a retry from a stage past the checkout retried, and none for any other run or under a sandbox that does not protect checkout history', async () => {
     const project = await seedProject(fresh.database, 'retried');
     const first = await seedRun(fresh.database, project);
-    const input = { slot: { path: `/srv/slots/${first}`, base: 'a'.repeat(40) } };
+    const input = {
+      slot: { path: `/srv/slots/${first}`, base: 'a'.repeat(40), saved: 'b'.repeat(40) },
+    };
     const later = await seedRun(fresh.database, project, {
       input,
       retry_of: first,
@@ -115,7 +130,7 @@ describe('the sessions wiring', () => {
     const find = repositoryOf(fresh.database, projects, unitSandbox);
     expect(await find(runIdSchema.parse(later))).toMatchObject({
       ok: true,
-      value: { checkout: first, resumeAt: 'a'.repeat(40) },
+      value: { checkout: first, resumeAt: 'b'.repeat(40) },
     });
     for (const run of [fresher, named, first]) {
       const found = await find(runIdSchema.parse(run));
@@ -156,6 +171,39 @@ describe('the sessions wiring', () => {
       ok: true,
       value: { base: 'trunk' },
     });
+  });
+
+  test('takes the checkout of a retry from the checks as it is when its stage saved no round yet', async () => {
+    const project = await seedProject(fresh.database, 'unsaved');
+    const first = await seedRun(fresh.database, project);
+    const retry = await seedRun(fresh.database, project, {
+      input: { slot: { path: `/srv/slots/${first}`, base: 'a'.repeat(40) } },
+      retry_of: first,
+      retry_from_stage: 4,
+    });
+    const found = await repositoryOf(
+      fresh.database,
+      projectsNamed('unsaved'),
+      unitSandbox,
+    )(runIdSchema.parse(retry));
+    expect(found).toMatchObject({ ok: true, value: { checkout: first } });
+    expect(found.ok ? 'resumeAt' in found.value : undefined).toBe(false);
+  });
+
+  test('gives a retry from a stage after the review a fresh checkout, since what it pushed was never saved there', async () => {
+    const project = await seedProject(fresh.database, 'pushed');
+    const first = await seedRun(fresh.database, project);
+    const slot = { path: `/srv/slots/${first}`, base: 'a'.repeat(40), saved: 'b'.repeat(40) };
+    const find = repositoryOf(fresh.database, projectsNamed('pushed'), unitSandbox);
+    for (const stage of [6, 7, 8]) {
+      const retry = await seedRun(fresh.database, project, {
+        input: { slot },
+        retry_of: first,
+        retry_from_stage: stage,
+      });
+      const found = await find(runIdSchema.parse(retry));
+      expect(found.ok ? 'checkout' in found.value : undefined).toBe(false);
+    }
   });
 
   test('reads the mode a run was started in with the tools the workspace gives it, and refuses a run that is gone or whose mode is unknown', async () => {

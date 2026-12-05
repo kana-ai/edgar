@@ -666,6 +666,27 @@ function shown(commit: {
   return { message: commit.message, files };
 }
 
+describe('the borrow port', () => {
+  test('refuses a retry whose borrowed checkout is gone with its code, without touching git', async () => {
+    const owner = runIdSchema.parse('0195f0a0-0000-7000-8000-0000000000c1');
+    const git = gitWith({ diff: ok(diff) });
+    const lost = problem(runtimeErrors, 'error_slot_lost', { run: owner, path: slot.path });
+    const port = borrowOf(
+      contextWith({
+        git: git.git,
+        slots: { ...slotsWith(ok(slot.path)).slots, check: async () => err(lost) },
+        repositoryOf: async () =>
+          ok({ repository, project: 'web', checkout: owner, resumeAt: 'b'.repeat(40) }),
+      }),
+    );
+    expect(await port({ runId: run, step: 'verify' }, slot)).toMatchObject({
+      ok: false,
+      error: { code: 'error_retry_checkout_gone', retry: 'permanent' },
+    });
+    expect(git.calls).toEqual([]);
+  });
+});
+
 describe('the review rounds in a real checkout', () => {
   test('saves two rounds, diffs and scans the second against the first, lists both for the push, and puts a retry from the checks back at the round its stage saved, once', async () => {
     const owner = runIdSchema.parse('0195f0a0-0000-7000-8000-0000000000b1');

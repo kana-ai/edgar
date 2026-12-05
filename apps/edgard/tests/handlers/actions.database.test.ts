@@ -92,6 +92,19 @@ async function parkedRun(): Promise<string> {
   return run;
 }
 
+/**
+ * Seeds a cancelled run of alpha that went through stage 0 into the checks, stage 4.
+ * @param fields More of the run's columns.
+ * @returns The run id.
+ */
+async function checkedRun(fields: Parameters<typeof seedRun>[2] = {}): Promise<string> {
+  const run = await seedRun(database, alpha, { status: 'cancelled', ...finished, ...fields });
+  const done = { status: 'succeeded', ...finished } as const;
+  await seedStep(database, run, { name: 'plan', seq: 0, stage: 0, ...done });
+  await seedStep(database, run, { name: 'verify', seq: 1, stage: 4, ...done });
+  return run;
+}
+
 describe('runsCancel', () => {
   test('cancels a pending run through the engine and answers its new version', async () => {
     const run = await seedRun(database, alpha);
@@ -444,15 +457,10 @@ describe('runsRetry', () => {
     });
   });
 
-  test('refuses a retry from a later stage while another run of its retry chain has not ended, and starts it once that run ended', async () => {
-    const run = await parkedRun();
-    await database
-      .updateTable('runs')
-      .set({ status: 'cancelled', park_reason: null, finished_at: new Date() })
-      .where('id', '=', run)
-      .execute();
-    const going = await seedRun(database, alpha, { retry_of: run, retry_from_stage: 1 });
-    const later = routes.runsRetry.input.parse({ runId: run, expectedVersion: 0, fromStage: 2 });
+  test('refuses a retry from the checks while another run of its retry chain has not ended, and starts it once that run ended', async () => {
+    const run = await checkedRun();
+    const going = await seedRun(database, alpha, { retry_of: run, retry_from_stage: 4 });
+    const later = routes.runsRetry.input.parse({ runId: run, expectedVersion: 0, fromStage: 5 });
     const refused = await retry(later, operator);
     const fromStart = await retry(
       routes.runsRetry.input.parse({ runId: run, expectedVersion: 0 }),
@@ -472,23 +480,12 @@ describe('runsRetry', () => {
   });
 
   test('decides two retries of one retry chain one after the other, so only one starts', async () => {
-    const run = await parkedRun();
-    await database
-      .updateTable('runs')
-      .set({ status: 'cancelled', park_reason: null, finished_at: new Date() })
-      .where('id', '=', run)
-      .execute();
-    const again = await seedRun(database, alpha, {
-      status: 'cancelled',
-      input: { plan: 'kept' },
-      retry_of: run,
-      retry_from_stage: 1,
-      ...finished,
-    });
+    const run = await checkedRun();
+    const again = await checkedRun({ input: { plan: 'kept' }, retry_of: run, retry_from_stage: 4 });
     const both = await Promise.all(
       [run, again].map((each) =>
         retry(
-          routes.runsRetry.input.parse({ runId: each, expectedVersion: 0, fromStage: 2 }),
+          routes.runsRetry.input.parse({ runId: each, expectedVersion: 0, fromStage: 5 }),
           operator,
         ),
       ),

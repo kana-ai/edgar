@@ -160,7 +160,7 @@ export interface CardPorts {
   ) => Promise<Result<MergeFacts, CallFailure>>;
   /** Whether the sandbox sessions and checks run in keeps them from writing a checkout's git metadata or running git that changes it; only then does a review round save its own commit in the checkout and a retry go on in the checkout of the run it retried, and otherwise the push sends one scanned commit and a retry gets a fresh checkout. */
   readonly protectsCheckoutHistory: boolean;
-  /** Takes over the checkout a retry goes on in before the retry's first step reads it, once per retry: back at the commit its stage saved last or else the base, untracked files removed; nothing for a run in its own checkout. */
+  /** Takes over the checkout a retry goes on in before the retry's first step reads it, once per retry: back at the commit its stage saved last, untracked files removed, or as it is when the stage saved none; nothing for a run in its own checkout. */
   readonly borrow: (context: StepContext, slot: SlotFacts) => Promise<Result<void, CallFailure>>;
   /** Runs project checks in session units on the slot. */
   readonly checks: (slot: SlotFacts) => RunCheck;

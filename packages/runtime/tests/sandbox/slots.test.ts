@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { err, ok, problem, runId, type Problem, type Result } from '@edgar/core';
 import { errors } from '../../src/error';
 import { cloneConfig, savedRef, slots, type GitPort } from '../../src/sandbox/slots';
+import { unitSandbox } from '../../src/sandbox/unit';
 
 const run = runId.parse('0190f5e2-7c1a-7000-8000-000000000001');
 const repository = { name: 'web', url: 'https://example.com/web.git' };
@@ -227,10 +228,20 @@ describe('slots', () => {
   test("leaves a clean reused slot that keeps the run's own commits on its saved ref where it is, so they are not lost", async () => {
     const saved = `${'d'.repeat(40)}\n`;
     const fake = fakeGit([], (args) => (args.at(-1) === savedRef ? saved : undefined));
-    const service = slots(folders, fake.git);
+    const service = slots(folders, fake.git, undefined, unitSandbox);
     await service.create(run, repository);
     expect(await service.create(run, repository, 'a'.repeat(40))).toMatchObject({ ok: true });
     expect(fake.log.some((args) => args[2] === 'checkout' || args[2] === 'fetch')).toBe(false);
+  });
+
+  test('moves such a slot to the base under a sandbox that states no protection of the checkout history', async () => {
+    const saved = `${'d'.repeat(40)}\n`;
+    const fake = fakeGit([], (args) => (args.at(-1) === savedRef ? saved : undefined));
+    const service = slots(folders, fake.git);
+    await service.create(run, repository);
+    expect(await service.create(run, repository, 'a'.repeat(40))).toMatchObject({ ok: true });
+    expect(fake.log.some((args) => args.at(-1) === savedRef)).toBe(false);
+    expect(fake.log.some((args) => args[2] === 'checkout')).toBe(true);
   });
 
   test('fails a reused slot that cannot reach the base, without removing it', async () => {
