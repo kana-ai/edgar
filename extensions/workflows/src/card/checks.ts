@@ -108,7 +108,7 @@ export function busyWait(checks: readonly CheckOutcome[]): (Problem & CallFailur
 }
 
 /**
- * Runs the project's checks, and each failed one once more on the base commit; only all passed, or no checks at all, goes on with the change's diff for the reviewer, a refusal from the base proof passes through, and a slot environment another run holds fails the step as temporary, so the run waits and verifies again.
+ * Runs the project's checks, and each failed one once more on the base commit, after a retry that starts here took over the checkout it goes on in; only all passed, or no checks at all, goes on with the change's diff for the reviewer, a refusal from the base proof passes through, and a slot environment another run holds fails the step as temporary, so the run waits and verifies again.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The proved or refused state.
@@ -121,6 +121,8 @@ export async function verified(
   state: z.infer<typeof Proved> | z.infer<typeof Refused>,
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Reviewable> | z.infer<typeof Refused>, CallFailure>> {
+  const borrowed = await ports.borrow(context, state.slot);
+  if (!borrowed.ok) return borrowed;
   if ('refusal' in state) return ok(state);
   const project = await current(ports, context, state);
   if (!project.ok) return project;

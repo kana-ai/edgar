@@ -156,6 +156,10 @@ export interface CardPorts {
     commits: { readonly head: string; readonly base: string },
     signal: AbortSignal,
   ) => Promise<Result<MergeFacts, CallFailure>>;
+  /** Whether the sandbox sessions and checks run in keeps them from writing a checkout's git metadata or running git that changes it; only then does a review round save its own commit in the checkout and a retry go on in the checkout of the run it retried, and otherwise the push sends one scanned commit and a retry gets a fresh checkout. */
+  readonly protectsCheckoutHistory: boolean;
+  /** Takes over the checkout a retry goes on in before the retry's first step reads it, once per retry: back at the commit its stage saved last or else the base, untracked files removed; nothing for a run in its own checkout. */
+  readonly borrow: (context: StepContext, slot: SlotFacts) => Promise<Result<void, CallFailure>>;
   /** Runs project checks in session units on the slot. */
   readonly checks: (slot: SlotFacts) => RunCheck;
   /** Runs project checks in session units on a copy of the base commit as it is, to tell a failure the change made from one already there. */
@@ -170,13 +174,13 @@ export interface CardPorts {
   readonly tree: (slot: SlotFacts, signal: AbortSignal) => Promise<Result<TreeFacts, CallFailure>>;
   /** Reads one file of the slot, or null when the change deletes it. */
   readonly read: (slot: SlotFacts, path: string) => Promise<Result<Uint8Array | null, CallFailure>>;
-  /** Saves the given paths of the slot's tree as one commit on `after`, the commit the last round saved, in the slot's store, which only Edgar writes and nothing pushes until the branch step; `after` itself when nothing changed since, and the commit an earlier attempt of the same save made when it stopped before its round was stored. */
+  /** Saves the given paths of the slot's tree as one local commit on its HEAD, which nothing pushes until the branch step, and keeps it on the slot's kept ref so a later attempt finds it; HEAD itself when nothing changed since. HEAD must be `after`, the commit the last round saved, or a commit on it the kept ref names, which a save that stopped before its round was stored left and this save then replaces; any other HEAD is `error_history_rewritten`, since something else committed or rewrote the history. The kept ref is trusted because the workflow saves only when `protectsCheckoutHistory` holds, so only Edgar writes it. */
   readonly save: (
     slot: SlotFacts,
     commit: { readonly message: string; readonly after: string; readonly paths: readonly string[] },
     signal: AbortSignal,
   ) => Promise<Result<string, CallFailure>>;
-  /** Reads the saved commits from the slot's base to `head` from the slot's store, oldest first, each with its message and the files it changed as it holds them, a deleted one as null; none when the slot's files differ from `head`, or a file cannot be sent exactly as git holds it, so the push sends the change as one commit. */
+  /** Reads the local commits from the slot's base to `head`, oldest first, each with its message and the files it changed as it holds them, a deleted one as null; none when the slot moved past `head`, its tree holds changes beyond it, or a file cannot be sent exactly as git holds it, so the push sends the change as one commit. */
   readonly history: (
     slot: SlotFacts,
     head: string,

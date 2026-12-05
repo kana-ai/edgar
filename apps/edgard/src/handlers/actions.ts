@@ -21,6 +21,7 @@ import {
 import { sql } from 'kysely';
 import { errors } from '../error';
 import type { Handler, HandlerContext } from '../http/pipeline';
+import { hostEffects } from '../sessions/host';
 import { chatTriggerPrefix } from './format';
 import { findRun, type RunRecord } from './record';
 
@@ -274,7 +275,7 @@ async function retryStart(
 const retryDepth = 20;
 
 /**
- * Finds a run of the run's retry chain that has not ended, other than the one this same retry made: a retry from a later stage works in the checkout of the chain's first run, so two at once would share it. The first run's row is locked first, so two retries of one chain decide one after the other.
+ * Finds a run of the run's retry chain that has not ended, other than the one this same retry made: under a sandbox that protects the checkout's history, a retry from a later stage works in the checkout of the chain's first run, so two at once would share it. The first run's row is locked first, so two retries of one chain decide one after the other.
  * @param open The transaction.
  * @param run The run retried.
  * @param triggerKey The retry's own key, whose run a repeat of the retry finds.
@@ -370,7 +371,8 @@ export function createRunsRetry(dependencies: RetryDependencies): Handler<'runsR
           : run.deadline_seconds * 1000;
       const member = context.scope.principal;
       const triggerKey = `${retryPrefixOf(run)}retry:${run.id}:${input.expectedVersion}:${stage}`;
-      const busy = stage === 0 ? undefined : await busyRetry(open, run, triggerKey);
+      const shared = stage !== 0 && hostEffects.sandbox?.protectsCheckoutHistory === true;
+      const busy = shared ? await busyRetry(open, run, triggerKey) : undefined;
       if (busy !== undefined)
         return err(
           problem(errors, 'error_run_retry_busy', { run: run.id, busy, stage: stage + 1 }),

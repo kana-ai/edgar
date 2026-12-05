@@ -69,7 +69,7 @@ async function savedPaths(
 }
 
 /**
- * Records the round's facts, then saves the round's paths in a local commit on the commit the round before saved, scanned for credentials first, so a credential a later round removes never rides in an earlier commit.
+ * Records the round's facts, then saves the round's paths in a local commit on the commit the round before saved, scanned for credentials first, so a credential a later round removes never rides in an earlier commit; under a sandbox that does not protect the checkout's history nothing is saved, so the push sends one scanned commit.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The bounced state.
@@ -83,7 +83,7 @@ export async function savedRound(
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Reviewed>, CallFailure>> {
   const recorded = await judged(ports, context, state, signal);
-  if (!recorded.ok) return recorded;
+  if (!recorded.ok || !ports.protectsCheckoutHistory) return recorded;
   const { message, pass } = commitOf(state);
   const after = state.slot.saved ?? state.slot.base;
   const since = { path: state.slot.path, base: after };

@@ -85,6 +85,10 @@ An extension may offer read tools, such as a lookup at a vendor. A session holds
 
 Every model and tool turn is written to the session's transcript in Postgres. Each value is redacted first: every known secret value, and every known key shape. Tool output over the size limit is written to a file in the run's folder, and only its path and hash go in the transcript.
 
+## The checkout's history
+
+A sandbox states whether it protects a checkout's history: whether sessions and checks can neither write the checkout's git metadata nor run git that changes it. The session unit sandbox above does, since it mounts the slot's `.git` read-only in every session and check that writes the slot, and the whole slot read-only in every other. Only then does EDGAR trust the commits it keeps in the checkout under its saved ref: `card.to-pr` saves each review round there as its own commit, pushes them as the pull request's history, and lets a retry go on in the checkout of the run it retried, which EDGAR puts back at the commit the retry starts from before the retry's first step. A sandbox that does not state it is taken not to protect the history: the push then sends the change as one scanned commit, and a retry gets a fresh checkout.
+
 ## What happens to code
 
 An agent changes code only in its slot. It never pushes. The engine's remote steps push the branch and open the pull request, with credentials the agent never sees. Before the `card.to-pr` workflow pushes, EDGAR scans the added lines of the diff for key shapes and stored secret values. It refuses the push when it finds one, or when it cannot scan the diff to its end.

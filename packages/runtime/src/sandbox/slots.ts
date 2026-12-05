@@ -38,6 +38,9 @@ export interface SlotFolders {
   readonly mirrors: string;
 }
 
+/** The ref a slot keeps the run's own local commits on, so a later attempt finds them and a reused slot is never moved off them. */
+export const savedRef = 'refs/edgar/saved';
+
 /** The config every slot is cloned with: no hooks, no fsmonitor, no pager, no attribute filters from outside the repository. */
 export const cloneConfig: readonly string[] = [
   'core.hooksPath=/dev/null',
@@ -132,8 +135,8 @@ async function checkout(
 }
 
 /**
- * Moves a reused slot to the base it is asked for when it sits at another commit, as when the default branch moved after an analysis session made the slot; a slot whose tree holds changes stays where it is, since moving it would lose them.
- * shortcut: a reused slot with changes keeps its commit; a caller that needs it at the base resets it, as the merge port does.
+ * Moves a reused slot to the base it is asked for when it sits at another commit, as when the default branch moved after an analysis session made the slot; a slot whose tree holds changes, or that keeps the run's own commits on its saved ref, stays where it is, since moving it would lose them.
+ * shortcut: a reused slot with changes or commits keeps its commit; a caller that needs it at the base resets it, as the merge port does.
  * @param git The git port.
  * @param slot The reused slot.
  * @param base The full commit id or branch name asked for.
@@ -153,6 +156,8 @@ async function atBase(
   const status = await git.run([...at, 'status', '--porcelain']);
   if (!status.ok) return status;
   if (status.value.trim() !== '') return ok(slot);
+  const saved = await git.run([...at, 'rev-parse', '--verify', '--quiet', savedRef]);
+  if (saved.ok) return ok(slot);
   const fetched = await mirror();
   if (!fetched.ok) return fetched;
   const commit = await commitOf(git, fetched.value, base);
@@ -165,6 +170,38 @@ async function atBase(
   return moved.ok
     ? ok(slot)
     : err(problem(errors, 'error_git_failed', { operation: 'checkout', target: commit.value }));
+}
+
+/** The setting of a slot that names the retry that last took it over, so it is put back once per retry. */
+const takenKey = 'edgar.taken';
+
+/**
+ * Puts a slot a retry goes on in back at the commit the retry starts from, once per retry: HEAD and every tracked file there, untracked files removed, ignored ones such as installed dependencies kept, and the saved ref on that commit, so work the run before left after it, such as a round it saved later, is gone before the retry's first step reads the slot. Only edgard runs it, never a session.
+ * @param git The git port.
+ * @param path The slot.
+ * @param retry The retry.
+ * @param at The full id of the commit the retry starts from.
+ * @returns Nothing, or git's failure.
+ */
+export async function takeOver(
+  git: Pick<GitPort, 'run'>,
+  path: string,
+  retry: string,
+  at: string,
+): Promise<Result<void, Problem>> {
+  const slot = ['-C', path];
+  const taken = await git.run([...slot, 'config', '--get', takenKey]);
+  if (taken.ok && taken.value.trim() === retry) return ok(undefined);
+  for (const args of [
+    ['reset', '--quiet', '--hard', at],
+    ['clean', '--quiet', '-d', '--force'],
+    ['update-ref', savedRef, at],
+    ['config', takenKey, retry],
+  ]) {
+    const ran = await git.run([...slot, ...args]);
+    if (!ran.ok) return ran;
+  }
+  return ok(undefined);
 }
 
 /**

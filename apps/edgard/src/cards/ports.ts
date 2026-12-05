@@ -37,8 +37,17 @@ import { errors } from '../error';
 import type { Logger } from '../process/logger';
 import { repositoryNameOf, repositoryOf } from '../process/sessions';
 import { hostEffects, releaseSlot } from '../sessions/host';
-import { mergeOf, readOf, scanOf, slotOf, treeOf, type CheckoutContext } from './checkout';
-import { historyOf, saveOf } from './history';
+import {
+  borrowOf,
+  historyOf,
+  mergeOf,
+  readOf,
+  saveOf,
+  scanOf,
+  slotOf,
+  treeOf,
+  type CheckoutContext,
+} from './checkout';
 import { baselineOf, checksOf, onBaseOf } from './checks';
 import { keepOf, recordOf } from './evidence';
 import type { RunEnvironments } from './environments';
@@ -205,7 +214,7 @@ function checkoutOf(context: CardContext, units: ReturnType<typeof unitsOf>): Ch
   return {
     slots: slotService,
     git,
-    repositoryOf: repositoryOf(database, workspace.projects),
+    repositoryOf: repositoryOf(database, workspace.projects, hostEffects.sandbox),
     runsRoot: settings.runsRoot,
     logger: context.logger,
     prepare: prepareOf(
@@ -213,6 +222,22 @@ function checkoutOf(context: CardContext, units: ReturnType<typeof unitsOf>): Ch
       setupOf(units, workspace.projects),
       context.environments,
     ),
+  };
+}
+
+/**
+ * Builds the ports of the review rounds' history in the run's checkout, which the card workflow uses only when the sandbox of the worker's host effects protects that history.
+ * @param checkout The checkout context.
+ * @returns The ports.
+ */
+function historyPortsOf(
+  checkout: CheckoutContext,
+): Pick<CardPorts, 'protectsCheckoutHistory' | 'borrow' | 'save' | 'history'> {
+  return {
+    protectsCheckoutHistory: hostEffects.sandbox?.protectsCheckoutHistory === true,
+    borrow: borrowOf(checkout),
+    save: saveOf(checkout),
+    history: historyOf(checkout),
   };
 }
 
@@ -251,13 +276,12 @@ export function cardPorts(context: CardContext): CardPorts {
     pace: paceOf(),
     slot: slotOf(checkout),
     merge: mergeOf(checkout),
+    ...historyPortsOf(checkout),
     checks: checksOf(checks),
     onBase: onBaseOf(checks),
     baseline: baselineOf(checks),
     tree: treeOf(checkout),
     read: readOf(),
-    save: saveOf(checkout),
-    history: historyOf(checkout),
     scan: scanOf(checkout, secretsOf(context.environment)),
     evidence: context.evidence,
     sandbox: sandboxOf(checks),

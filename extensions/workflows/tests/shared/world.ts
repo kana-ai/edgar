@@ -123,6 +123,9 @@ export interface World {
   readonly staged: (readonly string[])[];
   save: Result<string, Problem & CallFailure> | undefined;
   history: readonly Pick<CommitRequest, 'message' | 'files'>[];
+  protectsCheckoutHistory: boolean;
+  /** What the checkout's ports did, in order: its takeover by a retry and each check run in it. */
+  readonly checkout: string[];
   checks: CheckRun[][];
   commit: Result<{ readonly sha: string }, ProviderError>;
   heads: Map<string, string>;
@@ -278,6 +281,8 @@ export function world(): World {
     staged: [],
     save: undefined,
     history: [],
+    protectsCheckoutHistory: true,
+    checkout: [],
     checks: [
       [{ id: '1', name: 'build', verdict: 'pending' }],
       [{ id: '1', name: 'build', verdict: 'passed' }],
@@ -557,7 +562,15 @@ export function ports(state: World): CardPorts {
       state.log.push(`slot:${at}`);
       return ok(`/slots/${run}`);
     },
-    checks: () => async () => ok(state.verifyExit),
+    protectsCheckoutHistory: state.protectsCheckoutHistory,
+    borrow: async () => {
+      state.checkout.push('borrow');
+      return ok(undefined);
+    },
+    checks: () => async () => {
+      state.checkout.push('checks');
+      return ok(state.verifyExit);
+    },
     onBase: async () => {
       state.log.push('base:test');
       return ok(state.onBase);

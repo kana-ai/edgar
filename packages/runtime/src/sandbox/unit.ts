@@ -54,6 +54,14 @@ export interface UnitLimits {
   readonly runtimeMaxSeconds: number;
 }
 
+/** What a sandbox adapter promises about a checkout's history: `protectsCheckoutHistory` holds when sessions and checks can neither write the checkout's git metadata nor run git that changes it, so a ref edgard keeps in the checkout is its own. A sandbox that does not state it promises nothing, and the card workflow then sends one commit and gives a retry a fresh checkout. */
+export interface SandboxContract {
+  readonly protectsCheckoutHistory: boolean;
+}
+
+/** The contract of the session unit sandbox: the launcher mounts a checkout's `.git` read-only in every session and check that writes the checkout (`ReadOnlyPaths=$git` beside `ReadWritePaths=$slot`), and the whole checkout read-only in every other, so only edgard changes its history. */
+export const unitSandbox: SandboxContract = { protectsCheckoutHistory: true };
+
 /** The root-owned launcher that builds a session unit; edgard reaches it through sudo and passes checked values, never unit properties. */
 export const launcher = '/usr/local/sbin/edgar-session-run';
 

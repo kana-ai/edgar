@@ -10,9 +10,8 @@ import {
   type RunId,
 } from '@edgar/core';
 import type { AgentRequest } from '@edgar/engine';
-import type { DeclaredCheck, Repository } from '@edgar/runtime';
+import { takeOver, type DeclaredCheck, type Repository } from '@edgar/runtime';
 import { createHash } from 'node:crypto';
-import { adoptedCheckout } from '../cards/history';
 import { errors } from '../error';
 import { refused, type PortDependencies, type Stages } from './opening';
 
@@ -82,7 +81,7 @@ async function pinnedSlot(
 }
 
 /**
- * Makes the run's slot, or for a retry from a stage past the checkout the slot of the run it retried, which must still be there, since a fresh one would hold none of the work, taken over at the commit the retry starts from.
+ * Makes the run's slot, or for a retry from a stage past the checkout the slot of the run it retried, which must still be there, since a fresh one would hold none of the work, taken over at the commit the retry starts from before the session reads it.
  * @param dependencies The slots.
  * @param owner The run, the run whose checkout a retry works in, and the commit it starts from.
  * @param repository The repository.
@@ -104,8 +103,8 @@ async function runSlot(
     return err(problem(errors, 'error_retry_checkout_gone', { run, checkout }));
   const slot = await dependencies.slots.create(checkout ?? run, repository, base);
   if (!slot.ok || owner.resumeAt === undefined) return slot;
-  const adopted = await adoptedCheckout(dependencies, slot.value.path, run, owner.resumeAt);
-  return adopted.ok ? slot : adopted;
+  const taken = await takeOver(dependencies.git, slot.value.path, run, owner.resumeAt);
+  return taken.ok ? slot : taken;
 }
 
 /**

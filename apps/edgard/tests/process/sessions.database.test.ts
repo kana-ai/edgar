@@ -3,6 +3,7 @@ import { resolveModes } from '@edgar/agents';
 import { ProjectFile } from '@edgar/configuration';
 import { runId as runIdSchema } from '@edgar/core';
 import { jsonb } from '@edgar/database';
+import { unitSandbox } from '@edgar/runtime';
 import { freshDatabase } from '@edgar/database/harness';
 import {
   modeOf,
@@ -41,7 +42,7 @@ describe('the sessions wiring', () => {
     const lonely = runIdSchema.parse(
       await seedRun(fresh.database, await seedProject(fresh.database, 'gone')),
     );
-    const find = repositoryOf(fresh.database, [web]);
+    const find = repositoryOf(fresh.database, [web], undefined);
     expect(await find(run)).toEqual({
       ok: true,
       value: {
@@ -66,15 +67,19 @@ describe('the sessions wiring', () => {
     const odd = await seedRun(fresh.database, project, {
       input: { item: { seenCommit: 'main' } },
     });
-    const find = repositoryOf(fresh.database, [
-      {
-        folder: '/w/projects/seen',
-        file: ProjectFile.parse({
-          project: { name: 'seen' },
-          repositories: [{ url: 'https://example.com/acme/seen.git', branch: 'trunk' }],
-        }),
-      },
-    ]);
+    const find = repositoryOf(
+      fresh.database,
+      [
+        {
+          folder: '/w/projects/seen',
+          file: ProjectFile.parse({
+            project: { name: 'seen' },
+            repositories: [{ url: 'https://example.com/acme/seen.git', branch: 'trunk' }],
+          }),
+        },
+      ],
+      undefined,
+    );
     expect(await find(runIdSchema.parse(seen))).toMatchObject({
       ok: true,
       value: { base: 'trunk', seenCommit: 'abc1234'.padEnd(40, '0') },
@@ -83,7 +88,7 @@ describe('the sessions wiring', () => {
     expect(found.ok ? 'seenCommit' in found.value : undefined).toBe(false);
   });
 
-  test('names the checkout of the run a retry from a stage past the checkout retried, and none for any other run', async () => {
+  test('names the checkout of the run a retry from a stage past the checkout retried, and none for any other run or under a sandbox that does not protect checkout history', async () => {
     const project = await seedProject(fresh.database, 'retried');
     const first = await seedRun(fresh.database, project);
     const input = { slot: { path: `/srv/slots/${first}`, base: 'a'.repeat(40) } };
@@ -98,7 +103,7 @@ describe('the sessions wiring', () => {
       retry_from_stage: 0,
     });
     const named = await seedRun(fresh.database, project, { input });
-    const find = repositoryOf(fresh.database, [
+    const projects = [
       {
         folder: '/w/projects/retried',
         file: ProjectFile.parse({
@@ -106,13 +111,18 @@ describe('the sessions wiring', () => {
           repositories: [{ url: 'https://example.com/acme/retried.git' }],
         }),
       },
-    ]);
+    ];
+    const find = repositoryOf(fresh.database, projects, unitSandbox);
     expect(await find(runIdSchema.parse(later))).toMatchObject({
       ok: true,
-      value: { checkout: first },
+      value: { checkout: first, resumeAt: 'a'.repeat(40) },
     });
     for (const run of [fresher, named, first]) {
       const found = await find(runIdSchema.parse(run));
+      expect(found.ok ? 'checkout' in found.value : undefined).toBe(false);
+    }
+    for (const sandbox of [undefined, { protectsCheckoutHistory: false }]) {
+      const found = await repositoryOf(fresh.database, projects, sandbox)(runIdSchema.parse(later));
       expect(found.ok ? 'checkout' in found.value : undefined).toBe(false);
     }
   });

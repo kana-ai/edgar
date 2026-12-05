@@ -39,6 +39,7 @@ import {
   startProxy,
   type GitPortOptions,
   type RuntimeAdapter,
+  type SandboxContract,
   type UnitLimits,
   mountedProviders,
   registryTunnel,
@@ -178,14 +179,16 @@ function checkoutRun(
 }
 
 /**
- * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name, its checks, the timeouts its stages name, the commit the run's item was seen on when it names one, and, for a retry from a stage past the checkout, the run whose checkout it works in.
+ * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name, its checks, the timeouts its stages name, the commit the run's item was seen on when it names one, and, for a retry from a stage past the checkout when the sandbox protects a checkout's history, the run whose checkout it works in; under any other sandbox a retry gets a fresh checkout, since nothing it finds in the old one can be trusted.
  * @param database The worker's database.
  * @param projects The workspace's projects.
+ * @param sandbox What the sandbox sessions and checks run in promises.
  * @returns A lookup by run, with the project's protected globs when it lists some, refusing a run whose project the workspace no longer has.
  */
 export function repositoryOf(
   database: Database,
   projects: readonly Project[],
+  sandbox: SandboxContract | undefined,
 ): PortDependencies['repositoryOf'] {
   return async (runId) => {
     const found = await transaction(database, async (open) =>
@@ -205,7 +208,7 @@ export function repositoryOf(
       return err(problem(errors, 'error_run_not_found', { run: runId }));
     const repository = { name: repositoryNameOf(first.url), url: first.url };
     const seen = SeenInput.safeParse(found.value?.input).data?.item.seenCommit;
-    const owner = checkoutRun(found.value, runId);
+    const owner = sandbox?.protectsCheckoutHistory ? checkoutRun(found.value, runId) : undefined;
     const globs = project.file.project.protected;
     return ok({
       repository,
@@ -516,7 +519,7 @@ export async function startSessions(
     edgar: unconfiguredEdgar,
     slots: slots(folders, git, releaseSlot),
     git,
-    repositoryOf: repositoryOf(database, workspace.projects),
+    repositoryOf: repositoryOf(database, workspace.projects, hostEffects.sandbox),
     wait: pause,
     now: Date.now,
     listen: startGuard,

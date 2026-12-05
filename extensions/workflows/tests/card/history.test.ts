@@ -179,6 +179,37 @@ describe('the commits of the review rounds', () => {
     expect(retry.commits[0]?.history).toEqual(saved.slice(0, 1));
   });
 
+  test('a retry from the checks takes its checkout over before any check reads it, then goes on from the last saved round', async () => {
+    const first = world();
+    twoRounds(first);
+    await drive(flow(first), first, team);
+    const retry = world();
+    retry.history = saved;
+    const driven = await drive(flow(retry), retry, first.stored.get('verify'), 'verify');
+    expect(driven.failure).toBeUndefined();
+    expect(retry.checkout.slice(0, 2)).toEqual(['borrow', 'checks']);
+    expect(retry.saves).toEqual([{ message: fixesMessage, after: savedHead(1) }]);
+    expect(retry.commits[0]?.history).toEqual(saved.slice(0, 1));
+  });
+
+  test('saves no round under a sandbox that does not protect the checkout history, so the push sends one scanned commit', async () => {
+    const state = world();
+    state.protectsCheckoutHistory = false;
+    twoRounds(state);
+    state.history = saved;
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.saves).toEqual([]);
+    expect(state.log.filter((entry) => entry.startsWith('history:'))).toEqual([]);
+    expect(state.log).toContain('scan');
+    expect(state.commits).toHaveLength(1);
+    expect(state.commits[0]?.history ?? []).toEqual([]);
+    expect(state.commits[0]?.files.map((file) => file.path)).toEqual([
+      'src/button.ts',
+      'tests/button.test.ts',
+    ]);
+  });
+
   test('numbers a pass after the passes the run saved, not after its round, across a plan made again or a retry', async () => {
     const first = world();
     twoRounds(first);
@@ -214,22 +245,22 @@ describe('the commits of the review rounds', () => {
     ]);
   });
 
-  test('a save that fails stops the run at the round with its code, and nothing is pushed', async () => {
+  test('a history something rewrote stops the run at the round with its code, and nothing is pushed', async () => {
     const state = world();
     state.save = {
       ok: false,
       error: {
-        code: 'error_history_store_failed',
-        kind: 'unavailable',
-        message: 'The store of the saved review rounds cannot be set up.',
-        fix: 'Check that the runs folder is writable to the worker, then retry the run.',
+        code: 'error_history_rewritten',
+        kind: 'conflict',
+        message: 'The checkout no longer holds the commit the last review round saved.',
+        fix: 'Retry the run from its start.',
         retry: 'permanent',
         progress: 'not_sent',
       },
     };
     const driven = await drive(flow(state), state, team);
     expect(driven.reached.at(-1)).toBe('round');
-    expect(driven.failure?.code).toBe('error_history_store_failed');
+    expect(driven.failure?.code).toBe('error_history_rewritten');
     expect(state.log).not.toContain('forge:branch');
   });
 
