@@ -674,7 +674,7 @@ edgar pause show
 
 Role: viewer.
 
-Shows whether new work is paused, by whom and why, the one card the pause lets start, how many new runs wait (the allowed card's included), and the last pauses.
+Shows whether new work is paused, by whom and why, every card the pause lets start, oldest first, how many new runs wait (the allowed cards' included), and the last pauses.
 
 #### edgar pause
 
@@ -694,17 +694,17 @@ edgar pause allow --run-id <id>
 
 Role: admin.
 
-Lets the open pause start one card, while every other card stays paused: the card of the run you name, in that run's project. Its runs that never started are claimed, its first run, its retries and the runs it starts again; spend caps and a claim hold still apply. A run of that card waiting at a question a new version no longer asks is carried over at once, as without a pause. When triage moves the card to another project, the allowance moves with it, so the run the move starts there is claimed too; the audit log records the move of the allowance. Allowing another card replaces it. Use it to prove a fix on one card at a time, then retry that card's run from its page. Refused with `error_work_not_paused` when nothing is paused, `error_run_not_found` for a run that does not exist, and `error_run_without_card` for a run that did not come from a card.
+Adds one card to the cards the open pause lets start, while every other card stays paused: the card of the run you name, in that run's project. Its runs that never started are claimed, its first run, its retries and the runs it starts again; spend caps and a claim hold still apply. A run of that card waiting at a question a new version no longer asks is carried over at once, as without a pause. When triage moves the card to another project, its allowance moves with it and the other cards' allowances stay, so the run the move starts there is claimed too; the audit log records the move of the allowance. The cards allowed before stay allowed, and allowing a card that is allowed already changes nothing, so you can let a queue of proof runs through a few cards at a time. EDGAR sets no limit on how many cards you allow: every allowed card can run at the same time, up to the workers' free slots, so allow only as many as you mean to run together. Each allow is in the audit log. Refused with `error_work_not_paused` when nothing is paused, `error_run_not_found` for a run that does not exist, and `error_run_without_card` for a run that did not come from a card.
 
 #### edgar pause disallow
 
 ```text
-edgar pause disallow
+edgar pause disallow [--run-id <id>]
 ```
 
 Role: admin.
 
-Takes back the card the open pause let start, so the pause holds every card again. Resuming new work ends the allowance too.
+With `--run-id`, takes back the card of that run, in that run's project, so the pause holds it again and the other allowed cards stay; a card that is not allowed changes nothing. Without it, takes back every card, so the pause holds every card again. Resuming new work ends every allowance too. Each disallow is in the audit log. Refused with `error_work_not_paused` when nothing is paused, and for `--run-id` with `error_run_not_found` or `error_run_without_card`. After a card moved to another project, name a run of the card in the project it moved to.
 
 ### resume
 

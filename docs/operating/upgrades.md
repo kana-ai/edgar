@@ -77,4 +77,5 @@ A new version can also drop or rename a workflow. Its pending, waiting and parke
 - Read the last log lines: `edgard` names the failing part and its error codes.
 - Look up each code in [Error codes](../reference/errors.md).
 - To go back, restore the database backup **and** check out the old code together. Old code does not run on a newer schema: the migrator refuses a migration it does not know.
+- Since the release that lets a pause allow several cards, allowed cards live in their own `pause_allowances` table. The `allowed_project_id` and `allowed_ticket` columns of `pauses` are left in place, empty and unused, only so a rollback to the release before it still finds them; a later release drops them. After such a rollback the older release sees no allowed card, so allow the one card again with `edgar pause allow`.
 - To contain a bad release without going back, stop the workers (`sudo systemctl stop edgar-work`) and fix forward with a new release.
