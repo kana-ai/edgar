@@ -201,8 +201,7 @@ describe('pauses', () => {
     });
     await moved.promise;
     const takeBack = transaction(database(), (open) => disallowCard(open, null));
-    await lockWaiter();
-    commit.resolve();
+    await lockWaiter().finally(commit.resolve);
     const [carried, taken] = await Promise.all([move, takeBack]);
     const left = await pauseState(database());
     await transaction(database(), (open) => resumeWork(open, null));
