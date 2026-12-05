@@ -1040,3 +1040,57 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
     card(state),
   ].join('\n\n');
 }
+
+/**
+ * Says what the verifier answered before the pull request opened: its verdict, risk and reason, its question and what it found no check proved.
+ * @param state The drafted state the verifier held.
+ * @returns The lines.
+ */
+function earlierVerdict(state: z.infer<typeof Drafted>): string {
+  const { vetting } = state;
+  return [
+    `Verdict: ${vetting.verdict}, risk ${vetting.risk}: ${vetting.riskReason}`,
+    `Question: ${vetting.question ?? 'none'}`,
+    'Not verified:',
+    ...(vetting.untested.length === 0
+      ? ['- nothing']
+      : vetting.untested.map((entry) => `- ${entry.what}: ${entry.why}`)),
+  ].join('\n');
+}
+
+/**
+ * Lists CI's checks on the head with their verdicts, each marked when it passed only on a rerun or fails the same way on the base commit.
+ * @param state The drafted state CI decided ready.
+ * @returns One line per check.
+ */
+function ciChecks(state: z.infer<typeof Drafted>): string {
+  const ready = state.ci.ready;
+  const flaky = new Set(ready?.flaky ?? []);
+  const onBase = new Set(ready?.baseFailing ?? []);
+  const lines = (ready?.checks ?? []).map(
+    (check) =>
+      `- ${check.name}: ${check.verdict}${flaky.has(check.name) ? ', after a rerun' : ''}${onBase.has(check.name) ? `, and ${failsOnBaseText}` : ''}`,
+  );
+  return lines.join('\n') || '- none kept';
+}
+
+/**
+ * The prompt that asks the verifier to judge a held change again once the repository's CI passed on the pull request's head, with its earlier verdict and CI's checks, both fenced, so a claim CI disproved leaves the pull request.
+ * @param state The drafted state the verifier held, whose CI passed.
+ * @returns The prompt.
+ */
+export function revetPrompt(state: z.infer<typeof Drafted>): string {
+  return [
+    `You held this change before its pull request opened. Since then the repository's CI ran on the pull request's head commit ${state.head} and passed. Read the change in the checkout and what each CI check runs in the repository, then judge the change again. Do not edit anything.`,
+    planned(state),
+    'Your earlier verdict:',
+    fence(untrusted(earlierVerdict(state)), 'your earlier verdict'),
+    "CI's checks on the head commit:",
+    fence(untrusted(ciChecks(state)), 'the CI checks'),
+    ...instructed(state.instructions),
+    'Remove every claim CI disproved, such as "no check ran" or "the tests did not run" when a CI check ran them, and lower the risk it no longer holds. Keep "hold" only for a risk no CI check covers, such as an image no check builds or real data no test reads, and then write "question" and "recommendation" again. Otherwise choose "ship"; what is still untested goes into the pull request.',
+    voice,
+    'Reply with one JSON object: {"untested": [{"what": string, "why": string}], "risk": "low" | "medium" | "high", "riskReason": string, "verdict": "ship" | "hold", "question"?: string of at most 300 characters, "recommendation"?: "ship" | "stop"}.',
+    card(state),
+  ].join('\n\n');
+}

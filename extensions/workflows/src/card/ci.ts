@@ -12,11 +12,11 @@ import { FixAnswer } from './loop';
 import { ask, heard, optionsOf } from './questions';
 
 /**
- * Sends a CI stage on after its cycles: undecided goes back to its last cycle, so a check gets every rerun `max_repairs` allows; a real failure goes on to the fixer, up to `max_repairs` fixes, then owes one question and parks on a person; a decided stage goes on to ready.
+ * Sends a CI stage on after its cycles: undecided goes back to its last cycle, so a check gets every rerun `max_repairs` allows; a real failure goes on to the fixer, up to `max_repairs` fixes, then owes one question and parks on a person; a decided stage goes on to the verifier's second look, which leads to ready.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param state The drafted state after a cycle.
- * @returns The state for the fixer, or a jump to the last cycle, to ready or to the park.
+ * @returns The state for the fixer, or a jump to the last cycle, to the second look or to the park.
  */
 export async function recycled(
   ports: CardPorts,
@@ -24,12 +24,12 @@ export async function recycled(
   state: z.infer<typeof Drafted>,
 ): Promise<
   Result<
-    z.infer<typeof Drafted> | Jump<'ci-3' | 'ready' | 'ci-park', z.infer<typeof Drafted>>,
+    z.infer<typeof Drafted> | Jump<'ci-3' | 'revet-gate' | 'ci-park', z.infer<typeof Drafted>>,
     CallFailure
   >
 > {
   const { failing } = state.ci;
-  if (failing === null) return ok(new Jump(settled(state.ci) ? 'ready' : 'ci-3', state));
+  if (failing === null) return ok(new Jump(settled(state.ci) ? 'revet-gate' : 'ci-3', state));
   if (state.repairs < ports.limits.maxRepairs) return ok(state);
   const asked = ciFailingQuestion(failing.check, state.repairs);
   const options = optionsOf(RetryOption.options);

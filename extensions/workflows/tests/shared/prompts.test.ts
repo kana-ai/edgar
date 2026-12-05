@@ -8,10 +8,12 @@ import {
   planPrompt,
   pullReviewPrompt,
   reviewPrompt,
+  revetPrompt,
   triagePrompt,
   vetPrompt,
 } from '../../src/shared/prompts';
 import {
+  Drafted,
   Findings,
   moveLimit,
   ProjectFacts,
@@ -608,7 +610,43 @@ describe('what people said reaches every agent of card.to-pr', () => {
       bounce: bouncePrompt(Findings.parse({ ...verified, findings: [plain] })),
       fix: fixPrompt(Reviewed.parse(verified)),
       vet: vetPrompt(Reviewed.parse(verified)),
+      revet: revetPrompt(drafted(verified)),
     };
+  }
+
+  /**
+   * A drafted state the verifier held, whose CI then passed on the head.
+   * @param verified The verified state it grows from.
+   * @returns The drafted state.
+   */
+  function drafted(verified: object) {
+    return Drafted.parse({
+      ...Reviewed.parse(verified),
+      vetting: {
+        untested: [{ what: 'No check ran', why: 'The project lists none' }],
+        risk: 'high',
+        riskReason: 'No check ran on this branch',
+        verdict: 'hold',
+        question: 'Should a person test it first',
+        recommendation: 'stop',
+      },
+      branch: 'edgar/acme',
+      head: 'b'.repeat(40),
+      pull: { number: 7, url: 'https://example.com/acme/pull/7' },
+      ci: {
+        reruns: {},
+        base: null,
+        baseRerun: false,
+        ready: {
+          kind: 'ready',
+          basis: 'forge',
+          flaky: [],
+          baseFailing: [],
+          checks: [{ name: 'test', verdict: 'passed' }],
+        },
+        stopped: null,
+      },
+    });
   }
 
   test('every agent reads the card and the instruction a team member wrote on it', () => {
@@ -620,7 +658,7 @@ describe('what people said reaches every agent of card.to-pr', () => {
 
   test('every agent after the plan reads the answers, and people win over notes', () => {
     const prompts = everyPrompt();
-    for (const agent of ['implement', 'review', 'bounce', 'fix', 'vet']) {
+    for (const agent of ['implement', 'review', 'bounce', 'fix', 'vet', 'revet']) {
       const prompt = prompts[agent] ?? '';
       expect({ agent, answer: prompt.includes('Keep the API') }).toEqual({ agent, answer: true });
       expect({ agent, wins: prompt.includes('override, any earlier decision') }).toEqual({

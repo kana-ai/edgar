@@ -154,6 +154,8 @@ const loopOnly = new Set([
   'caught-up',
   'catch-up-park',
   'catch-up-answered',
+  'revet',
+  'revetted',
 ]);
 
 /** The steps only a project that names its releases reaches, or turns analysis on. */
@@ -1561,6 +1563,7 @@ describe('who may push', () => {
       cardAgents.verify,
       cardAgents.fix,
       cardAgents.catchUp,
+      cardAgents.verify,
     ]);
     for (const step of agents) {
       const input = state.stored.get(step.name);
@@ -3215,7 +3218,10 @@ describe('verify', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.waiting).toBeUndefined();
     expect(driven.reached.filter((step) => step === 'vet')).toHaveLength(2);
-    const reasked = state.prompts.filter((prompt) => prompt.includes('did not match the format'));
+    const reasked = state.prompts.filter(
+      (prompt) =>
+        prompt.includes('did not match the format') && prompt.includes('list what no check proved'),
+    );
     expect(reasked).toHaveLength(1);
     expect(reasked[0]).toContain('- question:');
     expect(reasked[0]).toContain('- recommendation:');
@@ -3392,6 +3398,7 @@ const backToMerge = [
   'ci-2',
   'ci-3',
   'ci-next',
+  'revet-gate',
   'ready',
   'watch',
   'merge',
@@ -4632,5 +4639,208 @@ describe('a replay', () => {
     expect(state.log.filter((entry) => entry.startsWith('forge:'))).toEqual([
       'forge:contains:ddddddd',
     ]);
+  });
+});
+
+describe('the verifier judges a held change again once CI passed', () => {
+  const noCheck = {
+    untested: [
+      { what: 'No check ran on this change', why: 'The project lists no checks' },
+      { what: 'The image build', why: 'No check builds the image' },
+    ],
+    risk: 'high',
+    riskReason: 'No check ran its tests or any other test on this branch',
+    verdict: 'hold',
+    question: 'Should a person run the tests first',
+    recommendation: 'stop',
+  };
+  const shipped = JSON.stringify({
+    untested: [{ what: 'The image build', why: 'No CI check builds the image' }],
+    risk: 'low',
+    riskReason: 'CI ran the whole test suite on the head and it passed',
+    verdict: 'ship',
+  });
+  const stillHeld = JSON.stringify({
+    untested: [{ what: 'The image build', why: 'No CI check builds the image' }],
+    risk: 'medium',
+    riskReason: 'CI ran the tests, but nothing builds the image',
+    verdict: 'hold',
+    question: 'Should a person build the image first',
+    recommendation: 'ship',
+  });
+
+  /**
+   * Builds a world whose verifier holds the change because no check ran, and whose second judgement says this.
+   * @param again The verifier's reply once CI passed, or none.
+   * @returns The world.
+   */
+  function heldWorld(again?: string): World {
+    const state = world();
+    state.replies.vet = JSON.stringify(noCheck);
+    if (again !== undefined) state.replies.revet = again;
+    return state;
+  }
+
+  test('a hold that CI disproved becomes ship: the body loses the claims, and the pull request is marked ready', async () => {
+    const state = heldWorld(shipped);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:revet')).toHaveLength(1);
+    expect(state.log.indexOf('agent:revet')).toBeLessThan(state.log.indexOf('forge:editBody'));
+    expect(state.log).toContain('forge:ready');
+    const body = state.edits[0]?.body ?? '';
+    expect(body).not.toContain('No check ran on this change');
+    expect(body).not.toContain('I chose to open this as a draft');
+    expect(body).toContain('No CI check builds the image');
+    expect(moves(state)).toEqual(['working', 'review', 'done']);
+  });
+
+  test("the second judgement's prompt carries the earlier verdict, CI's checks on the head and the card", async () => {
+    const state = heldWorld(shipped);
+    await drive(flow(state), state, team);
+    const prompt = state.prompts.at(-1) ?? '';
+    expect(prompt).toContain(noCheck.riskReason);
+    expect(prompt).toContain(noCheck.question);
+    expect(prompt).toContain('No check ran on this change');
+    expect(prompt).toContain('- build: passed');
+    expect(prompt).toContain(made);
+    expect(prompt).toContain('Clicking it once sends two requests.');
+  });
+
+  test('a hold CI does not cover stays a draft, with the new reason and list in the body', async () => {
+    const state = heldWorld(stillHeld);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).not.toContain('forge:ready');
+    const body = state.edits[0]?.body ?? '';
+    expect(body).toContain('nothing builds the image');
+    expect(body).toContain('Should a person build the image first');
+    expect(body).not.toContain('No check ran on this change');
+  });
+
+  test('a reply that does not match goes back once, and a second keeps the first hold while the run goes on', async () => {
+    const state = heldWorld('Looks fine now.');
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:revet')).toHaveLength(2);
+    expect(state.prompts.at(-1)).toContain('did not match the format');
+    expect(state.log).not.toContain('forge:ready');
+    expect(state.edits[0]?.body).toContain('No check ran on this change');
+    expect(state.stored.get('ready')).toMatchObject({ vetting: { verdict: 'hold' } });
+  });
+
+  test('a reply that matches on the second try is taken', async () => {
+    const state = heldWorld('Looks fine now.');
+    state.effects.revet = [
+      () => undefined,
+      (next) => {
+        next.replies.revet = shipped;
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain('forge:ready');
+  });
+
+  test.each([
+    ['the verifier shipped', world()],
+    [
+      'the repository has no CI',
+      (() => {
+        const state = heldWorld(shipped);
+        state.project = { ...state.project, ci: 'none' };
+        state.checks = [[]];
+        return state;
+      })(),
+    ],
+    [
+      'CI never finished',
+      (() => {
+        const state = heldWorld(shipped);
+        state.limits = { ...state.limits, ciWaitMinutes: 0 };
+        state.checks = [[{ id: '1', name: 'build', verdict: 'pending' }]];
+        return state;
+      })(),
+    ],
+  ])('no second judgement runs when %s', async (_name, state) => {
+    await drive(flow(state), state, team);
+    expect(state.log).not.toContain('agent:revet');
+  });
+
+  test('runs at most once per head commit', async () => {
+    const state = heldWorld(stillHeld);
+    const workflow = flow(state);
+    await drive(workflow, state, team);
+    const judged = state.stored.get('ready');
+    state.log.length = 0;
+    await drive(workflow, state, judged, 'revet-gate');
+    expect(state.log).not.toContain('agent:revet');
+  });
+
+  test('a new head after a CI repair is judged again', async () => {
+    const state = heldWorld(stillHeld);
+    const workflow = flow(state);
+    await drive(workflow, state, team);
+    const judged = Drafted.parse(state.stored.get('ready'));
+    state.log.length = 0;
+    await drive(workflow, state, { ...judged, head: 'c'.repeat(40) }, 'revet-gate');
+    expect(state.log).toContain('agent:revet');
+  });
+
+  test('a run whose CI decided before the checks were kept goes on to ready with no second look', async () => {
+    const state = heldWorld(shipped);
+    const workflow = flow(state);
+    await drive(workflow, state, team);
+    const { revetted: _revetted, ...stored } = Drafted.parse(state.stored.get('revet'));
+    const ready = stored.ci.ready === null ? null : { ...stored.ci.ready, checks: undefined };
+    state.log.length = 0;
+    const old: unknown = JSON.parse(JSON.stringify({ ...stored, ci: { ...stored.ci, ready } }));
+    await drive(workflow, state, old, 'revet-gate');
+    expect(state.log).not.toContain('agent:revet');
+    expect(state.log).not.toContain('forge:ready');
+  });
+
+  test("runs with the vet stage's agent and timeout", async () => {
+    const state = heldWorld(shipped);
+    const vet = {
+      approval: 'none',
+      enabled: true,
+      agent: 'careful-verifier',
+      timeoutMinutes: 30,
+    } as const;
+    state.project = { ...state.project, stages: { vet } };
+    const workflow = flow(state);
+    await drive(workflow, state, team);
+    const step = workflow.steps.find((entry) => entry.name === 'revet');
+    if (step?.kind !== 'agent') throw new Error('no revet step');
+    const task = step.task(step.input.parse(state.stored.get('revet')));
+    expect({ agent: task.agent, timeoutMinutes: task.timeoutMinutes }).toEqual({
+      agent: 'careful-verifier',
+      timeoutMinutes: 30,
+    });
+  });
+
+  test('the new steps sit in the CI stage before ready, and a run recorded before them adopts the new list', () => {
+    const workflow = flow(world());
+    const names = workflow.steps.map((step) => step.name);
+    const added = new Set(['revet-gate', 'revet', 'revetted']);
+    expect(workflow.steps.filter((step) => added.has(step.name))).toMatchObject([
+      { name: 'revet-gate', stage: 7, kind: 'local' },
+      { name: 'revet', stage: 7, kind: 'agent', agent: cardAgents.verify },
+      { name: 'revetted', stage: 7, kind: 'local' },
+    ]);
+    expect(names.indexOf('revetted') + 1).toBe(names.indexOf('ready'));
+    const before = workflow.steps.filter((step) => !added.has(step.name));
+    const steps = before
+      .slice(0, before.findIndex((step) => step.name === 'merge') + 1)
+      .filter((step) => !loopOnly.has(step.name) && !deployOnly.has(step.name))
+      .map((step): RecordedStep => ({
+        name: step.name,
+        stage: step.stage,
+        kind: step.kind,
+        status: step.name === 'merge' ? 'waiting' : 'succeeded',
+        jumpTo: step.name === 'ci-next' ? 'ready' : null,
+      }));
+    expect(adoptable(workflow, { steps, waitingOn: 'signal', waitSignal: pullSignal })).toBe(true);
   });
 });

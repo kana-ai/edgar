@@ -570,7 +570,7 @@ export const Committed = Branched.extend({
 
 const CheckRun = z.strictObject({ id: z.string(), name: z.string(), verdict: checkVerdict });
 
-/** Where the CI stage stands: when it started waiting, reruns spent, the check runs asked to run again whose newer run has not replaced them yet, the base checks once re-run, the ready decision once made, and the real failure the fixer gets with the end of its log, null when the log could not be read; a state drafted before the start was kept has none, and one drafted before repairs has no failure. */
+/** Where the CI stage stands: when it started waiting, reruns spent, the check runs asked to run again whose newer run has not replaced them yet, the base checks once re-run, the ready decision once made with the head's checks it read, and the real failure the fixer gets with the end of its log, null when the log could not be read; a state drafted before the start was kept has none, one drafted before repairs has no failure, and a decision made before its checks were kept has none. */
 const CiProgress = z.strictObject({
   startedAt: z.iso.datetime().nullable().default(null),
   reruns: z.record(z.string(), z.int().min(0)),
@@ -583,6 +583,7 @@ const CiProgress = z.strictObject({
       basis: z.enum(['forge', 'edgar_verify']),
       flaky: z.array(z.string()),
       baseFailing: z.array(z.string()),
+      checks: z.array(z.strictObject({ name: z.string(), verdict: checkVerdict })).exactOptional(),
     })
     .nullable(),
   stopped: z
@@ -611,7 +612,7 @@ const CatchUp = z
   })
   .default(noCatchUp);
 
-/** After the draft pull request was opened, whether the forge said its repository is private, false for a state stored before it did, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, and its catch-ups with the base. */
+/** After the draft pull request was opened, whether the forge said its repository is private, false for a state stored before it did, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, its catch-ups with the base, and the head the verifier judged again with CI's result, absent before it did. */
 export const Drafted = Committed.extend({
   pull: z.strictObject({
     number: z.int().min(1),
@@ -621,6 +622,7 @@ export const Drafted = Committed.extend({
   ci: CiProgress,
   repairs: z.int().min(0).default(0),
   catchUp: CatchUp,
+  revetted: commitId.exactOptional(),
 });
 
 /** A person's instruction for the next round, given beside an option or alone. */

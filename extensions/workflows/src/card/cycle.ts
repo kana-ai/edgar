@@ -340,7 +340,12 @@ export async function cycled(
         ...state,
         ci: {
           ...ci.value,
-          ready: { ...action, flaky: [...action.flaky], baseFailing: [...action.baseFailing] },
+          ready: {
+            ...action,
+            flaky: [...action.flaky],
+            baseFailing: [...action.baseFailing],
+            checks: head.value.map(({ name, verdict }) => ({ name, verdict })),
+          },
         },
       });
     case 'stop': {
@@ -464,7 +469,7 @@ async function described(
 }
 
 /**
- * Writes CI's outcome into the body, then marks the draft ready once CI decided so, unless the verifier held the change, and leaves a draft CI stopped as it is for the next step to report; a cycle that never decided ends the run.
+ * Writes CI's outcome into the body, then marks the draft ready once CI decided so, unless the verifier held the change, also after it judged the change again with CI's result, and leaves a draft CI stopped as it is for the next step to report; a cycle that never decided ends the run.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The drafted state after the CI cycles.

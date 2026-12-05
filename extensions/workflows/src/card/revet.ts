@@ -1,0 +1,53 @@
+import { ok, type CallFailure, type Result } from '@edgar/core';
+import { Jump, type LocalContext } from '@edgar/engine';
+import type { z } from 'zod';
+import type { CardPorts } from '../shared/ports';
+import { carried, type Reply, reread } from '../shared/reply';
+import { Drafted } from '../shared/state';
+import { VetReply } from './vetting';
+
+type DraftedState = z.infer<typeof Drafted>;
+
+/**
+ * Sends a change the verifier held to its second look once the repository's CI passed on the head, at most once per head; any other change, a head CI did not pass or a head already judged again goes straight on to ready, with no session.
+ * @param state The drafted state after CI decided.
+ * @returns The state for the verifier, or the jump to ready.
+ */
+export function revetDue(
+  state: DraftedState,
+): Result<DraftedState | Jump<'ready', DraftedState>, CallFailure> {
+  const { ready, stopped } = state.ci;
+  const due =
+    state.vetting.verdict === 'hold' &&
+    stopped === null &&
+    ready?.basis === 'forge' &&
+    ready.checks !== undefined &&
+    state.revetted !== state.head;
+  return ok(due ? state : new Jump('ready', state));
+}
+
+/**
+ * Reads the verifier's second look: its verdict, risk, reason, question and list replace the first, so the body and ready read them, and the account of what changed stays unless it gave a new one. A reply that does not match goes back to it once; a second keeps the first hold, and the run goes on.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param reply The verifier's reply.
+ * @returns The state for ready, the jump back to the verifier, or the failure.
+ */
+export async function revetted(
+  ports: CardPorts,
+  context: LocalContext,
+  reply: Reply,
+): Promise<Result<DraftedState | Jump<'revet', DraftedState>, CallFailure>> {
+  const stored = await carried(ports, context, 'revet', Drafted);
+  if (!stored.ok) return stored;
+  const { reask: _reask, ...state } = stored.value;
+  const judged = { ...state, revetted: state.head };
+  const read = reread('revet', reply, VetReply, stored.value);
+  if (!read.ok) return ok(judged);
+  if (read.value instanceof Jump) return ok(read.value);
+  const vetting = {
+    ...read.value.value,
+    changed: read.value.value.changed ?? state.vetting.changed,
+  };
+  return ok({ ...judged, vetting });
+}

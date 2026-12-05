@@ -17,7 +17,7 @@ import { carried, Reply, reread } from '../shared/reply';
 import { advised, ask, heard, optionsOf } from './questions';
 
 /** What the verifier must answer: a hold also names what a person reviewing the draft must check, as a question, and the answer it recommends, so a hold without them goes back to the verifier. */
-const VetReply = z.discriminatedUnion('verdict', [
+export const VetReply = z.discriminatedUnion('verdict', [
   Vetting.extend({ verdict: z.literal('ship') }),
   Vetting.extend({
     verdict: z.literal('hold'),

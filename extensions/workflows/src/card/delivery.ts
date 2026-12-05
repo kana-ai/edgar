@@ -19,7 +19,8 @@ import { deployed } from './deploy';
 import { again, conflicted, resolved, unstuck } from './catchup';
 import { recycled, repaired, unparked } from './ci';
 import type { CardPorts } from '../shared/ports';
-import { catchUpPrompt, repairPrompt } from '../shared/prompts';
+import { catchUpPrompt, repairPrompt, revetPrompt } from '../shared/prompts';
+import { revetDue, revetted } from './revet';
 import {
   branched,
   branchFound,
@@ -155,7 +156,7 @@ export function draftSteps(ports: CardPorts): readonly Step<unknown, unknown>[] 
 }
 
 /**
- * The CI cycles: each rerun is counted, and the third cycle repeats until the reruns `max_repairs` allows are spent or CI decides; a real failure goes on to the fixer, and a decided stage to ready.
+ * The CI cycles: each rerun is counted, and the third cycle repeats until the reruns `max_repairs` allows are spent or CI decides; a real failure goes on to the fixer, and a decided stage to the verifier's second look before ready.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -176,7 +177,7 @@ export function ciSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       name: 'ci-next',
       stage: 7,
       kind: 'local',
-      jumps: ['ci-3', 'ready', 'ci-park'],
+      jumps: ['ci-3', 'revet-gate', 'ci-park'],
       input: Drafted,
       output: Drafted,
       run: (context, state) => recycled(ports, context, state),
@@ -303,12 +304,34 @@ export function catchUpSteps(ports: CardPorts): readonly Step<unknown, unknown>[
 }
 
 /**
- * Ready, and the wait for a person to merge.
+ * The verifier's second look at a change it held, once the repository's CI passed on the head: the gate that skips it without a session for any other change or a head already judged, the verifier with the vet stage's agent and timeout, and the reading of its answer, which goes on to ready.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function revetSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    defineLocalStep({
+      name: 'revet-gate',
+      stage: 7,
+      kind: 'local',
+      jumps: ['ready'],
+      input: Drafted,
+      output: Drafted,
+      run: async (_context, state) => revetDue(state),
+    }),
+    agentStep('revet', 7, cardAgents.verify, Drafted, revetPrompt, 'vet'),
+    carry('revetted', 7, Drafted, (context, reply) => revetted(ports, context, reply), ['revet']),
+  ];
+}
+
+/**
+ * The verifier's second look, ready, and the wait for a person to merge.
  * @param ports The ports.
  * @returns The steps.
  */
 export function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   return [
+    ...revetSteps(ports),
     idempotent(
       'ready',
       7,
