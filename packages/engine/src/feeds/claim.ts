@@ -124,22 +124,23 @@ async function recordFailure(
 }
 
 /**
- * Puts off a feed whose poll a rate limit refused, without counting a failure or telling anyone: the cursor stays where it is, and the feed is due again when the limit resets, at least one interval and at most an hour from now.
+ * Puts off a feed whose poll a rate limit refused, without counting a failure or telling anyone: the cursor stays where it is and keeps the refusal as its last failure, whose message names the reset, so an Admin sees the feed is held back, and the feed is due again when the limit resets, at least one interval and at most an hour from now.
  * @param database The typed database.
  * @param feed The claimed feed.
- * @param retryAt When the vendor said the call may be sent again, if it said.
+ * @param failure The refusal, with when the vendor said the call may be sent again, if it said.
  * @returns Nothing, or the database failure.
  */
 async function recordLimited(
   database: Database,
   feed: ClaimRow,
-  retryAt: Date | undefined,
+  failure: FailureFacts,
 ): Promise<Result<void, DatabaseFailure>> {
-  const reset = retryAt ?? new Date(0);
+  const reset = failure.retryAt ?? new Date(0);
   return transaction(database, async (open) => {
     await open
       .updateTable('cursors')
       .set({
+        last_failure: stampedFailure(failure),
         due_at: sql<Date>`greatest(now() + make_interval(secs => ${feed.poll_seconds}), least(${reset}::timestamptz, now() + make_interval(secs => ${backoffCapSeconds})))`,
       })
       .where('feed_id', '=', feed.feed_id)
@@ -165,7 +166,7 @@ export async function failed(
 ): Promise<Result<PollTally, DatabaseFailure>> {
   const recorded =
     failure.kind === 'rate_limited'
-      ? await recordLimited(database, feed, failure.retryAt)
+      ? await recordLimited(database, feed, failure)
       : await recordFailure(database, feed, failure);
   return recorded.ok ? ok({ ...tally, outcome: 'failed' }) : recorded;
 }

@@ -686,7 +686,7 @@ describe('pollFeed', () => {
     expect(background).toEqual([true]);
   });
 
-  test('puts a poll a rate limit refused off until the reset, counting no failure and telling nobody', async () => {
+  test('puts a poll a rate limit refused off until the reset, keeping the refusal for Admins to see, counting no failure and telling nobody', async () => {
     const project = await oneFeed();
     const reset = new Date(Date.now() + 1_200_000);
     for (let polls = 0; polls < 4; polls += 1) {
@@ -706,7 +706,12 @@ describe('pollFeed', () => {
       .execute();
     const stored = await storedFor(project);
     expect(notices).toEqual([]);
-    expect(stored.cursor).toMatchObject({ position: null, version: 1, failures: 0 });
+    expect(stored.cursor).toMatchObject({
+      position: null,
+      version: 1,
+      failures: 0,
+      last_failure: { code: 'error_tracker_rate_limited', kind: 'rate_limited' },
+    });
     expect(stored.cursor.due_at.getTime()).toBe(reset.getTime());
   });
 
