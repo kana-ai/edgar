@@ -107,7 +107,7 @@ export function cardContext(
   };
 }
 
-/** One comment a feeder read on a card or on a pull request, with its text kept untrusted: `on` is the upstream id of what it was posted on and `onUrl` that item's web address, so a run's card or pull request can be matched; `createdAt` keeps a new feed from acting on old comments, `source` says whether it is on a card or a pull request, and `adopt` is set when it mentions Edgar's own account asking for work on a card not yet assigned to it, so the engine owes the card's assignee to Edgar; `replyTo` is the forge id of the comment this one answers in a thread, such as a reply under a review note. */
+/** One comment a feeder read on a card or on a pull request, with its text kept untrusted: `on` is the upstream id of what it was posted on and `onUrl` that item's web address, so a run's card or pull request can be matched; `createdAt` keeps a new feed from acting on old comments, `source` says whether it is on a card or a pull request, and `adopt` is set when it mentions Edgar's own account asking for work on a card not yet assigned to it, so the engine owes the card's assignee to Edgar; `replyTo` is the forge id of the comment this one answers in a thread, such as a reply under a review note; `thread` is set on a reply in a thread whose first comment the feeder read: `startedByEdgar` when Edgar's own account wrote that first comment or it mentions that account, and `firstComment`, its text, so the engine also reads it for the feed's mention words; `addressesOthers` is set when the feeder can tell who a comment mentions, true when its words open with a mention of a person other than Edgar's own account and never name that account. A field left out means the feeder cannot tell, and the engine acts as it would without it. */
 export interface FeedComment {
   readonly commentId: string;
   readonly on: UpstreamId;
@@ -119,6 +119,61 @@ export interface FeedComment {
   readonly source: 'card' | 'pull';
   readonly adopt?: boolean;
   readonly replyTo?: string;
+  readonly thread?: { readonly startedByEdgar: boolean; readonly firstComment?: UntrustedText };
+  readonly addressesOthers?: boolean;
+}
+
+/** A line that opens or closes a fenced code block. */
+const codeFence = /^\s*(```|~~~)/;
+
+/**
+ * Drops each code span from text: a run of backticks up to the next run of exactly as many, in one pass over the runs; a run with no such closer stays as it is.
+ * @param text The text.
+ * @returns The text without its code spans.
+ */
+function withoutCodeSpans(text: string): string {
+  const runs = [...text.matchAll(/`+/g)].map((match) => ({
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
+  const closers: (number | undefined)[] = [];
+  const nextOfLength = new Map<number, number>();
+  for (let index = runs.length - 1; index >= 0; index -= 1) {
+    const length = (runs[index]?.end ?? 0) - (runs[index]?.start ?? 0);
+    closers[index] = nextOfLength.get(length);
+    nextOfLength.set(length, index);
+  }
+  let kept = '';
+  let from = 0;
+  let index = 0;
+  while (index < runs.length) {
+    const closer = closers[index];
+    const opening = runs[index];
+    const closing = closer === undefined ? undefined : runs[closer];
+    if (closer === undefined || opening === undefined || closing === undefined) {
+      index += 1;
+      continue;
+    }
+    kept += text.slice(from, opening.start);
+    from = closing.end;
+    index = closer + 1;
+  }
+  return kept + text.slice(from);
+}
+
+/**
+ * Keeps the words a person wrote in a comment's text: fenced code blocks, a fence left open to the end, code spans and quoted lines are dropped, so a handle inside code or a quote is not read as a mention.
+ * @param text The comment's text.
+ * @returns The text without them.
+ */
+export function commentProse(text: string): string {
+  let inCode = false;
+  const kept: string[] = [];
+  for (const line of text.split('\n')) {
+    if (codeFence.test(line)) inCode = !inCode;
+    else if (!inCode && !line.trimStart().startsWith('>')) kept.push(line);
+  }
+  return withoutCodeSpans(kept.join('\n'));
 }
 
 /** One page of a poll: the items and comments, where to resume, and whether the feeder is caught up. */

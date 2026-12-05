@@ -22,7 +22,7 @@ const workWords: readonly string[] = [
  * @param text The text.
  * @returns The escaped text.
  */
-function escaped(text: string): string {
+export function escaped(text: string): string {
   return text.toLowerCase().replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 

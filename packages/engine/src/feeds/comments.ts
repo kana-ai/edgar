@@ -41,6 +41,20 @@ export function mentioned(text: string, words: readonly string[]): boolean {
 }
 
 /**
+ * Tells whether a comment is talk between people rather than words for Edgar: it does not mention Edgar, and it is a reply in a thread a person started without asking Edgar, or it addresses another person. A fact the feeder could not tell never makes a comment talk.
+ * @param comment The comment.
+ * @param words The handles or words that mention Edgar.
+ * @returns True for talk, which neither revises a run nor picks a card back up.
+ */
+function talk(comment: FeedComment, words: readonly string[]): boolean {
+  if (mentioned(comment.body, words)) return false;
+  const thread = comment.thread;
+  const personal =
+    thread !== undefined && !thread.startedByEdgar && !mentioned(thread.firstComment ?? '', words);
+  return personal || comment.addressesOthers === true;
+}
+
+/**
  * Names the workflows whose runs a comment never revises: the ones a comment starts, and the ones that are not revisable, such as a review of a person's pull request.
  * @param options The intake's options, with the workflows.
  * @returns The names.
@@ -62,7 +76,7 @@ function workflowFor(options: CommentOptions, trigger: WorkflowTrigger): Workflo
 }
 
 /**
- * Stores a page's comments once per comment id under the polled feed, then acts on each in every project that reads the mount, with that project's feed, as long as it was written after that feed was created, each run keyed on a comment id: a team member's comment on a run waiting on a person answers its question; the page's team comments on a run ready to merge or parked after its draft start one revise run keyed on the newest of them, listing them all; the page's team comments on a card Edgar filed for a run that ended without a merged change, while no run of that card moves, start one retry of that run keyed on the newest of them, carrying them all; otherwise a comment that mentions Edgar starts an answer run, unless its card's item carries it into a run the page started, which reads it there; a team member's request to take a card adopts it. On a mount several projects share, a comment acts in one project only. Edgar's own comments and old ones never act, and an outside author never revises or adopts.
+ * Stores a page's comments once per comment id under the polled feed, then acts on each in every project that reads the mount, with that project's feed, as long as it was written after that feed was created, each run keyed on a comment id: a team member's comment on a run waiting on a person answers its question; the page's team comments other than talk between people (a reply in a thread a person started without asking Edgar, or a comment that opens by addressing another person, neither mentioning Edgar) on a run ready to merge or parked after its draft start one revise run keyed on the newest of them, listing them all; the page's team comments on a card Edgar filed for a run that ended without a merged change, while no run of that card moves, start one retry of that run keyed on the newest of them, carrying them all; otherwise a comment that mentions Edgar starts an answer run, unless its card's item carries it into a run the page started, which reads it there; a team member's request to take a card adopts it. On a mount several projects share, a comment acts in one project only. Edgar's own comments and old ones never act, and an outside author never revises or adopts.
  * @param open The page's transaction.
  * @param feed The comments' feed.
  * @param raws The comments as the feeder read them, oldest first.
@@ -215,7 +229,7 @@ function gather<
 }
 
 /**
- * Acts on a team member's comment about a run: it answers the open question of the run it is about, or joins the page's revision of a revisable run, or, on a card Edgar filed for a run that ended without a merged change, joins the page's retry of that run.
+ * Acts on a team member's comment about a run: it answers the open question of the run it is about, or, unless it is talk between people, joins the page's revision of a revisable run, or, on a card Edgar filed for a run that ended without a merged change, joins the page's retry of that run.
  * @param open The page's transaction.
  * @param feed The comment's feed.
  * @param kept The stored comment.
@@ -238,6 +252,7 @@ async function joinRun(
     await link(open, [item], answered);
     return 'signalled';
   }
+  if (talk(comment, feed.settings.mentions ?? defaultMentions)) return undefined;
   const triggered = triggeredNames(options);
   const parent = await revisableRun(open, feed, comment, triggered);
   if (parent !== undefined && workflowFor(options, 'revise') !== undefined) {
