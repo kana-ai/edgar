@@ -4,7 +4,7 @@ import { ok, runId, upstreamId, type RunId } from '@edgar/core';
 import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
-import type { LocalContext } from '@edgar/engine';
+import { allowCard, pauseWork, resumeWork, type LocalContext } from '@edgar/engine';
 import { movableOf, moveOf } from '../../src/cards/move';
 import { seedProject, seedRun } from '../handlers/seed';
 
@@ -330,5 +330,40 @@ describe('move', () => {
     expect(await move('unknown')).toEqual(ok(false));
     expect(await move(to.slug)).toEqual(ok(true));
     expect(await move(to.slug)).toEqual(ok(false));
+  });
+});
+
+describe('a move while work is paused', () => {
+  test("carries the allowance of the moving card to the project it moves to, and leaves another card's allowance alone", async () => {
+    const { mount, run } = await found();
+    const to = await projectWith(mount);
+    const other = await found();
+    await transaction(fresh.database, (open) => pauseWork(open, null, 'Proving a card'));
+    await transaction(fresh.database, (open) => allowCard(open, null, run));
+    const started = await inStep(run, async (context) =>
+      moveOf()(context, { project: to.slug, input: inputOf(run) }),
+    );
+    expect(started).toEqual(ok(true));
+    const followed = await fresh.database
+      .selectFrom('pauses')
+      .select(['allowed_project_id', 'allowed_ticket'])
+      .where('resumed_at', 'is', null)
+      .executeTakeFirstOrThrow();
+    expect(followed).toEqual({ allowed_project_id: to.id, allowed_ticket: 'finding-1' });
+    await transaction(fresh.database, (open) => allowCard(open, null, other.run));
+    const unrelated = await found();
+    await inStep(unrelated.run, async (context) =>
+      moveOf()(context, {
+        project: (await projectWith(unrelated.mount)).slug,
+        input: inputOf(unrelated.run),
+      }),
+    );
+    const kept = await fresh.database
+      .selectFrom('pauses')
+      .select(['allowed_project_id', 'allowed_ticket'])
+      .where('resumed_at', 'is', null)
+      .executeTakeFirstOrThrow();
+    expect(kept).toEqual({ allowed_project_id: other.from.id, allowed_ticket: 'finding-1' });
+    await transaction(fresh.database, (open) => resumeWork(open, null));
   });
 });
