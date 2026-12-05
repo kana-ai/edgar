@@ -31,7 +31,7 @@ When each is sent:
 - **`started`**: a worker started its engine. It is sent once per release in each 15 minutes, however many workers start. A deploy or a restart loop sends one mail, and a later restart of the same release sends another.
 - **`stopped`**: a worker of a release is stopping on purpose, as for a deploy or a restart. Once per release in each 15 minutes, like `started`.
 - **`unhealthy`**: one of these happened.
-  - A feed failed three polls in a row.
+  - A feed failed three polls in a row. A poll that a rate limit refused is not a failure: it counts toward nothing, and the feed is polled again when the limit resets, at most an hour later.
   - A feed found no new item for its [`silent_after_days`](../reference/configuration.md#feeders).
   - EDGAR paused a feed whose last cards changed nothing ([`pause_after_nothing`](../reference/configuration.md#feeders)).
   - A worker stopped hearing the chat service, such as Slack. It sends one more `unhealthy` mail once it hears it again.

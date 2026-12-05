@@ -121,6 +121,15 @@ const rateLimited: ProviderError = {
   cause: undefined,
 };
 
+const unavailable: ProviderError = {
+  ...rateLimited,
+  code: 'error_tracker_unavailable',
+  kind: 'unavailable',
+  message: 'The tracker did not answer.',
+  progress: 'sent_without_answer',
+  vendorCode: undefined,
+};
+
 /**
  * The options of one tick over one fake feeder.
  * @param source The feeder.
@@ -605,7 +614,7 @@ describe('pollFeed', () => {
 
   test('records a provider failure and backs off without moving the cursor', async () => {
     const project = await oneFeed();
-    const tally = await pollFeed(database(), options(feeder([err(rateLimited)]).feeder));
+    const tally = await pollFeed(database(), options(feeder([err(unavailable)]).feeder));
     const stored = await storedFor(project);
     expect(tally).toEqual(
       ok({ feed: 'cards', pages: 0, stored: 0, started: 0, outcome: 'failed' }),
@@ -615,10 +624,10 @@ describe('pollFeed', () => {
       version: 1,
       failures: 1,
       last_failure: {
-        code: 'error_tracker_rate_limited',
-        kind: 'rate_limited',
+        code: 'error_tracker_unavailable',
+        kind: 'unavailable',
         retry: 'temporary',
-        progress: 'refused',
+        progress: 'sent_without_answer',
       },
     });
     const stamped = z.object({ at: z.iso.datetime({ offset: true }) });
@@ -631,7 +640,7 @@ describe('pollFeed', () => {
     const project = await oneFeed();
     for (let polls = 0; polls < 4; polls += 1) {
       await due(project);
-      await pollFeed(database(), options(feeder([err(rateLimited)]).feeder));
+      await pollFeed(database(), options(feeder([err(unavailable)]).feeder));
     }
     const feed = await database()
       .selectFrom('feeds')
@@ -654,13 +663,37 @@ describe('pollFeed', () => {
         payload: {
           kind: 'health',
           state: 'unhealthy',
-          summary: `The cards feed cards of project ${feed.slug} failed 3 polls in a row. The last failure was error_tracker_rate_limited.`,
+          summary: `The cards feed cards of project ${feed.slug} failed 3 polls in a row. The last failure was error_tracker_unavailable.`,
         },
       },
     ]);
-    expect(JSON.stringify(notices)).not.toContain(rateLimited.message);
+    expect(JSON.stringify(notices)).not.toContain(unavailable.message);
     expect(stored.cursor).toMatchObject({ position: null, version: 1, failures: 4 });
     expect(stored.runs).toEqual([]);
+  });
+
+  test('puts a poll a rate limit refused off until the reset, counting no failure and telling nobody', async () => {
+    const project = await oneFeed();
+    const reset = new Date(Date.now() + 1_200_000);
+    for (let polls = 0; polls < 4; polls += 1) {
+      await due(project);
+      await pollFeed(database(), options(feeder([err({ ...rateLimited, retryAt: reset })]).feeder));
+    }
+    const feed = await database()
+      .selectFrom('feeds')
+      .select('id')
+      .where('project_id', '=', project)
+      .where('archived_at', 'is', null)
+      .executeTakeFirstOrThrow();
+    const notices = await database()
+      .selectFrom('outbox')
+      .select('id')
+      .where('dedupe_key', 'like', `health:unhealthy:${feed.id}:%`)
+      .execute();
+    const stored = await storedFor(project);
+    expect(notices).toEqual([]);
+    expect(stored.cursor).toMatchObject({ position: null, version: 1, failures: 0 });
+    expect(stored.cursor.due_at.getTime()).toBe(reset.getTime());
   });
 
   test('skips an item that breaks a column limit, records it on the cursor, and commits the rest of the page', async () => {

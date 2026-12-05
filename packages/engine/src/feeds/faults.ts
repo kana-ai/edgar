@@ -9,13 +9,14 @@ import {
 import { sql } from 'kysely';
 import { sendSignal } from '../store/signals';
 
-/** Why a watch could not judge one run this pass: the stage that failed, and the code, operation and retry state of the problem when a call or the database said why. */
+/** Why a watch could not judge one run this pass: the stage that failed, the code, operation and retry state of the problem when a call or the database said why, and whether a rate limit refused the call. */
 export type WatchFault = {
   readonly kind: 'failed';
   readonly stage: string;
   readonly code?: string;
   readonly operation?: string;
   readonly retry?: Retry;
+  readonly limited?: true;
 };
 
 /** One run a watch pass could not judge, and why. */
@@ -28,7 +29,7 @@ export const watchTroubleSignal = 'watch.unchecked';
 export const troubleBound = 10;
 
 /**
- * Names the stage a watch failed at, with the problem's code, operation and retry state when there is one.
+ * Names the stage a watch failed at, with the problem's code, operation and retry state when there is one, marked limited when a rate limit refused the call.
  * @param stage The stage, such as `input` or `placement`.
  * @param failure The problem a call or the database returned, if any.
  * @returns The fault.
@@ -44,6 +45,7 @@ export function faultOf(
     code: failure.code,
     ...(failure.retry === undefined ? {} : { retry: failure.retry }),
     ...(failure.operation === undefined ? {} : { operation: failure.operation }),
+    ...(failure.kind === 'rate_limited' ? { limited: true } : {}),
   };
 }
 
@@ -113,7 +115,7 @@ function countedFailure(database: Database, run: string) {
 }
 
 /**
- * Counts a run's failed checks in a row, across every worker, from nothing again on a check that judged it, and keeps why on the run when the count reaches the bound, once per watch, stage and code; the wait goes on. The first check that judges the run again clears the kept reason, so the run page no longer shows it.
+ * Counts a run's failed checks in a row, across every worker, from nothing again on a check that judged it, and keeps why on the run when the count reaches the bound, once per watch, stage and code; the wait goes on. A check a rate limit refused neither counts nor starts the count again, since the run was not judged and nothing is wrong with it. The first check that judges the run again clears the kept reason, so the run page no longer shows it.
  * @param database The typed database.
  * @param run The waiting run.
  * @param watch Which watch, `pull` or `deploy`.
@@ -129,6 +131,7 @@ export async function troubled(
   options: { readonly release: string },
 ): Promise<WatchFault | undefined> {
   if (fault === undefined) return judgedAgain(database, run, watch);
+  if (fault.limited === true) return undefined;
   const count = await countedFailure(database, run);
   if (!count.ok) return faultOf('trouble', count.error);
   if (count.value !== troubleBound) return undefined;

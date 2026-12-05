@@ -509,6 +509,53 @@ describe('watchPulls across workers', () => {
       { payload: { watch: 'pull', stage: 'pull', code: 'error_test_unavailable' } },
     ]);
   });
+  test('counts a check a rate limit refused toward no kept reason, and marks its failure limited', async () => {
+    await forgetPullWaits();
+    const limited = await waitingOn({ mount: 'github', repository: 'acme/app', number: 2 });
+    const refused: ProviderError = {
+      ...unavailable,
+      code: 'error_test_rate_limited',
+      kind: 'rate_limited',
+      progress: 'refused',
+      retryAt: new Date(Date.now() + 600_000),
+    };
+    const forge: Forge = { ...forgeOf(new Map<number, Said>()), pull: async () => err(refused) };
+    const options = {
+      forges: new Map([['github', forge]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      checkSeconds: 0,
+    };
+    const passes = [];
+    for (let pass = 0; pass <= troubleBound; pass += 1)
+      passes.push(await watchPulls(database(), options));
+    const kept = await database()
+      .selectFrom('signals')
+      .select('payload')
+      .where('run_id', '=', limited)
+      .where('name', '=', watchTroubleSignal)
+      .execute();
+    expect(kept).toEqual([]);
+    expect(passes[0]).toEqual(
+      ok({
+        checked: 1,
+        closed: 0,
+        failed: 1,
+        failures: [
+          {
+            kind: 'failed',
+            stage: 'pull',
+            code: 'error_test_rate_limited',
+            retry: 'temporary',
+            operation: 'pulls.get',
+            limited: true,
+            runId: limited,
+          },
+        ],
+      }),
+    );
+  });
 });
 
 describe('watchPulls reading comments', () => {
