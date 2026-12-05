@@ -1,0 +1,3 @@
+### Fixed
+
+- Each run that waits for its pull request's merge or its fix's deploy is checked once a minute, however many workers run. Before, every worker checked every waiting run each minute, so 8 workers made 8 times the forge calls, and a few waiting runs could use up a GitHub App's hourly rate limit. A worker now claims the runs that are due before it calls anything. The sweep of comments kept for busy runs runs once a minute across workers too, and the failed checks in a row that keep why a run cannot be checked are counted across workers. See [GitHub limits](docs/guides/github.md#limits).

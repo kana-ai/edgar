@@ -528,6 +528,17 @@ export interface Usage {
   session_id: string;
 }
 
+export interface WatchChecks {
+  due_at: Timestamp;
+  failures: number | null;
+  run_id: string;
+}
+
+export interface WatchSweeps {
+  due_at: Timestamp;
+  name: string;
+}
+
 export interface Workers {
   heartbeat_at: Generated<Timestamp>;
   id: Generated<string>;
@@ -579,5 +590,7 @@ export interface DB {
   step_events: StepEvents;
   steps: Steps;
   usage: Usage;
+  watch_checks: WatchChecks;
+  watch_sweeps: WatchSweeps;
   workers: Workers;
 }

@@ -11,12 +11,12 @@ afterAll(async () => {
 });
 
 describe('troubled', () => {
-  test('answers a clear the database refused as a trouble fault, and tries again on the next good pass', async () => {
+  test('answers a clear or a count the database refused as a trouble fault', async () => {
     const run = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
-    const streaks = new Map<string, number>([[run, 3]]);
-    const options = { streaks, release: 'release' };
-    const first = await troubled(unreachable, run, 'deploy', undefined, options);
-    const second = await troubled(unreachable, run, 'deploy', undefined, options);
-    expect([first?.stage, second?.stage, streaks.get(run)]).toEqual(['trouble', 'trouble', 3]);
+    const options = { release: 'release' };
+    const fault = { kind: 'failed', stage: 'placement' } as const;
+    const judged = await troubled(unreachable, run, 'deploy', undefined, options);
+    const failed = await troubled(unreachable, run, 'deploy', fault, options);
+    expect([judged?.stage, failed?.stage]).toEqual(['trouble', 'trouble']);
   });
 });

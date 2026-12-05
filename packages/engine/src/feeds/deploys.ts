@@ -11,6 +11,7 @@ import {
 import { transaction, type Database, type DatabaseFailure } from '@edgar/database';
 import { z } from 'zod';
 import { sendSignal } from '../store/signals';
+import { checkSeconds } from './due';
 import { faultOf, troubled, type WatchFailure, type WatchFault } from './faults';
 import { PullWatch, waitingRuns } from './pulls';
 
@@ -65,7 +66,7 @@ export interface DeployTally {
   readonly failures: readonly WatchFailure[];
 }
 
-/** The releases and forges by mount id, the release that sends, the stop signal, the pass size, the clock, the compare answers already known, kept across passes since whether one commit holds another never changes, and each project's current releases target by project name. */
+/** The releases and forges by mount id, the release that sends, the stop signal, how many waiting runs one pass claims, the clock, the compare answers already known, kept across passes since whether one commit holds another never changes, and each project's current releases target by project name. */
 export interface DeployOptions {
   readonly releases: ReadonlyMap<string, Releases>;
   readonly forges: ReadonlyMap<string, Forge>;
@@ -76,8 +77,8 @@ export interface DeployOptions {
   readonly held: Map<string, boolean>;
   /** Each project's releases target as its configuration names it now, by project name; a waiting run is judged against it, so a project that moves its target moves the runs already waiting, and a project missing here keeps the target stored at the merge. */
   readonly targets?: ReadonlyMap<string, DeployTarget>;
-  /** The failed passes in a row by run, kept across passes; without it no reason is kept on a run. */
-  readonly streaks?: Map<string, number>;
+  /** How long after a check a run is due again, in seconds; `checkSeconds` unless set. */
+  readonly checkSeconds?: number;
 }
 
 /** Where a watched fix stands: running on every fleet, past its deadline without that, or still to wait for. */
@@ -214,17 +215,17 @@ async function watchOne(
 }
 
 /**
- * One deploy watch pass: each run waiting on `deploy.live` is told once when its merged fix runs on every fleet of its environment, or when its wait is overdue; the provider is asked once per service and environment in a pass.
- * shortcut: every worker runs this pass, as it does the pull watch, so a workspace of N workers asks a provider N times a pass; elect one watcher when a provider's rate limit needs it.
+ * One deploy watch pass: each run waiting on `deploy.live` whose check is due is claimed, so one worker checks it per interval however many workers watch, and is told once when its merged fix runs on every fleet of its environment, or when its wait is overdue; the provider is asked once per service and environment in a pass.
  * @param database The typed database.
- * @param options The releases, forges, release, stop signal, pass size, clock and known answers.
- * @returns The tally, or the database failure of the read.
+ * @param options The releases, forges, release, stop signal, pass size, clock, known answers and check interval.
+ * @returns The tally, or the database failure of the claim.
  */
 export async function watchDeploys(
   database: Database,
   options: DeployOptions,
 ): Promise<Result<DeployTally, DatabaseFailure>> {
-  const rows = await waitingRuns(database, deploySignal, options.limit);
+  const seconds = options.checkSeconds ?? checkSeconds;
+  const rows = await waitingRuns(database, deploySignal, options.limit, seconds);
   if (!rows.ok) return rows;
   const tally = { checked: 0, live: 0, overdue: 0 };
   const failures: WatchFailure[] = [];

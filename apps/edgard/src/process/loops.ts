@@ -271,12 +271,12 @@ function releaseTargets(projects: RunOptions['projects']): ReadonlyMap<string, D
  */
 function deployLoop(
   database: Database,
-  watch: Omit<DeployOptions, 'now' | 'targets' | 'streaks'>,
+  watch: Omit<DeployOptions, 'now' | 'targets'>,
   projects: RunOptions['projects'],
   logger: Logger,
 ): Promise<void> {
   const now = () => new Date();
-  const deploys = { ...watch, now, targets: releaseTargets(projects), streaks: new Map() };
+  const deploys = { ...watch, now, targets: releaseTargets(projects) };
   return watchLoop('deploy', () => watchDeploys(database, deploys), watch.signal, logger);
 }
 
@@ -307,10 +307,7 @@ export async function run(
   const commits = commitChecksOf(sources.forges);
   const polled = { ...feeds, access: { grants: access.grants, bots: [] }, routes, fixes, commits };
   const feeding = feedLoops(database, polled, access, logger);
-  const watch = {
-    ...watchOf(sources, polled, release, signal),
-    streaks: new Map<string, number>(),
-  };
+  const watch = watchOf(sources, polled, release, signal);
   const watching = watchLoop('pull', () => watchPulls(database, watch), signal, logger);
   const fixed = { ...watch, releases: sources.releases, held };
   const deploying = deployLoop(database, fixed, options.projects, logger);

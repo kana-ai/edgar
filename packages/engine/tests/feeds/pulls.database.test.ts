@@ -15,7 +15,7 @@ import {
 import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
-import type { WatchFailure } from '../../src/feeds/faults';
+import { troubleBound, watchTroubleSignal, type WatchFailure } from '../../src/feeds/faults';
 import { watchPulls } from '../../src/feeds/pulls';
 import { claimWriter, releaseWriter } from '../../src/feeds/revisions';
 import { cardClosedSignal, pullSignal, sendSignal, writerSignal } from '../../src/store/signals';
@@ -215,7 +215,13 @@ describe('watchPulls', () => {
       [8, 'open'],
     ]);
     const forges = new Map([['github', forgeOf(said)]]);
-    const options = { forges, release, signal: new AbortController().signal, limit: 50 };
+    const options = {
+      forges,
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      checkSeconds: 0,
+    };
     await watchPulls(database(), options);
     await database().updateTable('owed_writes').set({ status: 'settled' }).execute();
     expect(await watchPulls(database(), options)).toEqual(
@@ -249,7 +255,13 @@ describe('watchPulls', () => {
         ),
       ],
     ]);
-    const options = { forges, release, signal: new AbortController().signal, limit: 50 };
+    const options = {
+      forges,
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      checkSeconds: 0,
+    };
     const first = await watchPulls(database(), options);
     const second = await watchPulls(database(), options);
     expect(first).toEqual(ok({ checked: 3, closed: 2, failed: 0, failures: [] }));
@@ -274,7 +286,13 @@ describe('watchPulls', () => {
       [5, 'computing'],
     ]);
     const forges = new Map([['github', forgeOf(said)]]);
-    const options = { forges, release, signal: new AbortController().signal, limit: 50 };
+    const options = {
+      forges,
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      checkSeconds: 0,
+    };
     expect(await watchPulls(database(), options)).toEqual(
       ok({ checked: 2, closed: 1, failed: 0, failures: [] }),
     );
@@ -300,7 +318,13 @@ describe('watchPulls', () => {
       .where('id', '=', revision)
       .execute();
     const forges = new Map([['github', forgeOf(new Map<number, Said>([[4, 'conflicting']]))]]);
-    const options = { forges, release, signal: new AbortController().signal, limit: 50 };
+    const options = {
+      forges,
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      checkSeconds: 0,
+    };
     await watchPulls(database(), options);
     expect(await stateOf(parent)).toEqual({ status: 'waiting', payloads: [] });
     await placeRun(database(), revision, 'running');
@@ -329,7 +353,13 @@ describe('watchPulls', () => {
       ok(await claimWriter(open, parent, review, release)),
     );
     const forges = new Map([['github', forgeOf(new Map<number, Said>([[6, 'conflicting']]))]]);
-    const options = { forges, release, signal: new AbortController().signal, limit: 50 };
+    const options = {
+      forges,
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      checkSeconds: 0,
+    };
     await watchPulls(database(), options);
     expect(await stateOf(parent)).toEqual({ status: 'waiting', payloads: [] });
     await transaction(database(), async (open) => ok(await releaseWriter(open, review)));
@@ -340,7 +370,7 @@ describe('watchPulls', () => {
     });
   });
 
-  test('a conflict read while another transaction starts a revision of the run waits for it, then leaves the run waiting', async () => {
+  test('skips a run another transaction holds while it starts a revision of it, and the next pass then leaves the run waiting', async () => {
     await forgetPullWaits();
     const parent = await waitingOn({ mount: 'github', repository: 'octo/example', number: 5 });
     const { project_id: project } = await database()
@@ -367,20 +397,15 @@ describe('watchPulls', () => {
     });
     while (!locked) await pause(10);
     const forges = new Map([['github', forgeOf(new Map<number, Said>([[5, 'conflicting']]))]]);
-    let watched = false;
-    const watching = watchPulls(database(), {
-      forges,
-      release,
-      signal: new AbortController().signal,
-      limit: 50,
-    }).then(() => {
-      watched = true;
-    });
-    await pause(300);
-    expect(watched).toBe(false);
+    const options = { forges, release, signal: new AbortController().signal, limit: 50 };
+    const skipped = await watchPulls(database(), options);
     open();
     await starting;
-    await watching;
+    const checked = await watchPulls(database(), options);
+    expect([skipped, checked]).toEqual([
+      ok({ checked: 0, closed: 0, failed: 0, failures: [] }),
+      ok({ checked: 1, closed: 0, failed: 0, failures: [] }),
+    ]);
     expect(await stateOf(parent)).toEqual({ status: 'waiting', payloads: [] });
   });
 
@@ -396,6 +421,7 @@ describe('watchPulls', () => {
       release,
       signal: new AbortController().signal,
       limit: 50,
+      checkSeconds: 0,
     });
     const expected: WatchFailure[] = [
       {
@@ -416,6 +442,72 @@ describe('watchPulls', () => {
     expect(tally.ok && tally.value.failed).toBe(4);
     for (const run of [unread, unmounted, malformed, dotted])
       expect(await stateOf(run)).toEqual({ status: 'waiting', payloads: [] });
+  });
+});
+
+describe('watchPulls across workers', () => {
+  /**
+   * Makes every claimed check of the given runs due now, as once the interval passed.
+   * @param runs The runs.
+   * @returns Once due.
+   */
+  async function dueNow(runs: readonly RunId[]): Promise<void> {
+    await database()
+      .updateTable('watch_checks')
+      .set({ due_at: sql<Date>`now() - interval '1 second'` })
+      .where('run_id', 'in', runs)
+      .execute();
+  }
+
+  test('checks each waiting run once per interval however many workers watch, and a run whose check failed comes back after the interval', async () => {
+    await forgetPullWaits();
+    const open = await waitingOn({ mount: 'github', repository: 'acme/app', number: 3 });
+    const failing = await waitingOn({ mount: 'github', repository: 'acme/app', number: 9 });
+    const reads: number[] = [];
+    const counted = forgeOf(new Map<number, Said>([[3, 'open']]));
+    const forge: Forge = {
+      ...counted,
+      pull: async (repository, number, signal) => {
+        reads.push(number);
+        return counted.pull(repository, number, signal);
+      },
+    };
+    const worker = () => ({
+      forges: new Map([['github', forge]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+    });
+    const first = await watchPulls(database(), worker());
+    const second = await watchPulls(database(), worker());
+    await dueNow([open, failing]);
+    const third = await watchPulls(database(), worker());
+    expect([first, second, third].map((pass) => pass.ok && pass.value.checked)).toEqual([2, 0, 2]);
+    expect(reads.sort((left, right) => left - right)).toEqual([3, 3, 9, 9]);
+  });
+
+  test('counts failed checks in a row across workers, so the reason is kept once the bound is reached whichever worker checks', async () => {
+    await forgetPullWaits();
+    const stuck = await waitingOn({ mount: 'github', repository: 'acme/app', number: 9 });
+    const worker = () => ({
+      forges: new Map([['github', forgeOf(new Map<number, Said>())]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      checkSeconds: 0,
+    });
+    const workers = [worker(), worker()];
+    for (let pass = 0; pass < troubleBound; pass += 1)
+      await watchPulls(database(), workers[pass % 2] ?? worker());
+    const kept = await database()
+      .selectFrom('signals')
+      .select('payload')
+      .where('run_id', '=', stuck)
+      .where('name', '=', watchTroubleSignal)
+      .execute();
+    expect(kept).toEqual([
+      { payload: { watch: 'pull', stage: 'pull', code: 'error_test_unavailable' } },
+    ]);
   });
 });
 
@@ -508,6 +600,7 @@ describe('watchPulls reading comments', () => {
       release,
       signal: new AbortController().signal,
       limit: 10,
+      checkSeconds: 0,
       intake: {
         kinds: new Map([['github', 'github']]),
         comments: {

@@ -144,6 +144,7 @@ describe('watchDeploys', () => {
       release,
       signal: new AbortController().signal,
       limit: 50,
+      checkSeconds: 0,
       now: () => new Date('2026-12-01T00:00:00Z'),
       held: new Map<string, boolean>(),
     };
@@ -198,6 +199,7 @@ describe('watchDeploys', () => {
       release,
       signal: new AbortController().signal,
       limit: 50,
+      checkSeconds: 0,
       now: () => new Date('2026-12-01T00:00:00Z'),
       held: new Map<string, boolean>(),
       targets: new Map([
@@ -227,9 +229,9 @@ describe('watchDeploys', () => {
       release,
       signal: new AbortController().signal,
       limit: 50,
+      checkSeconds: 0,
       now: () => new Date('2026-12-01T00:00:00Z'),
       held: new Map<string, boolean>(),
-      streaks: new Map<string, number>(),
     };
     const kept = [];
     for (let pass = 1; pass <= troubleBound + 2; pass += 1) {
@@ -262,9 +264,9 @@ describe('watchDeploys', () => {
       release,
       signal: new AbortController().signal,
       limit: 50,
+      checkSeconds: 0,
       now: () => new Date('2026-12-01T00:00:00Z'),
       held: new Map<string, boolean>(),
-      streaks: new Map<string, number>(),
     };
     const passes = async (count: number, working: boolean) => {
       for (let pass = 1; pass <= count; pass += 1)

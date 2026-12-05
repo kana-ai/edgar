@@ -20,6 +20,7 @@ import { owe } from '../delivery/owe';
 import { cardClosedSignal, pullSignal, sendSignal } from '../store/signals';
 import { settleKept, StoredFeed, storeComments, takeHeld } from './comments';
 import type { CommentFeed, CommentOptions } from './intake';
+import { checkSeconds, claimChecks, claimSweep } from './due';
 import { faultOf, troubled, type WatchFailure, type WatchFault } from './faults';
 import { writerUnderWay } from './revisions';
 
@@ -48,15 +49,15 @@ interface WatchIntake {
   readonly kinds: ReadonlyMap<string, string>;
 }
 
-/** The forges by mount id, the release that sends, the stop signal, how many waiting runs one pass reads, and the comment intake; with none, the watch reads no comments. */
+/** The forges by mount id, the release that sends, the stop signal, how many waiting runs one pass claims, and the comment intake; with none, the watch reads no comments. */
 export interface WatchOptions {
   readonly forges: ReadonlyMap<string, Forge>;
   readonly release: string;
   readonly signal: AbortSignal;
   readonly limit: number;
   readonly intake?: WatchIntake | undefined;
-  /** The failed passes in a row by run, kept across passes; without it no reason is kept on a run. */
-  readonly streaks?: Map<string, number>;
+  /** How long after a check a run, and the sweep of kept comments, is due again, in seconds; `checkSeconds` unless set. */
+  readonly checkSeconds?: number;
 }
 
 /** A run waiting on a signal: its id, its waiting step's input, when it first waited at that step, its project, and the feed that started it. */
@@ -69,15 +70,18 @@ interface WaitingRow {
 }
 
 /**
- * Reads the runs waiting on a signal with the input of their waiting step, when the run first waited at that step, so a wait it came back to after deciding again still reads every comment since the first, and their project's name, least recently changed first.
+ * Claims the runs waiting on a signal whose check is due, as `claimChecks` says, and reads them with the input of their waiting step, when the run first waited at that step, so a wait it came back to after deciding again still reads every comment since the first, and their project's name, least recently changed first.
  * @param database The typed database.
  * @param signal The signal they wait on.
- * @param limit The most runs to read.
- * @returns The runs and step inputs, or the database failure.
+ * @param limit The most runs to claim.
+ * @param seconds How long until each claimed run is due again.
+ * @returns The claimed runs and step inputs, or the database failure.
  */
-export function waitingRuns(database: Database, signal: string, limit: number) {
-  return transaction(database, async (open) =>
-    ok(
+export function waitingRuns(database: Database, signal: string, limit: number, seconds: number) {
+  return transaction(database, async (open) => {
+    const claimed = await claimChecks(open, signal, limit, seconds);
+    if (claimed.length === 0) return ok([]);
+    return ok(
       await open
         .selectFrom('runs')
         .innerJoin('steps', (join) =>
@@ -97,13 +101,13 @@ export function waitingRuns(database: Database, signal: string, limit: number) {
           ),
           sql<string | null>`runs.settings->>'feed'`.as('feed'),
         ])
+        .where('runs.id', 'in', claimed)
         .where('runs.status', '=', 'waiting')
         .where('runs.wait_signal', '=', signal)
         .orderBy('runs.updated_at')
-        .limit(limit)
         .execute(),
-    ),
-  );
+    );
+  });
 }
 
 /**
@@ -308,22 +312,20 @@ async function watchOne(
 }
 
 /**
- * One watch pass: first the comments kept for busy runs that nothing else will take are acted on, as `settleKept` says, each run on its own so one that fails is reported and never stops the pass (when even the list of those runs cannot be read, the read of waiting runs right after reports the database failure); then each run waiting on `pull.closed` gets the forge's word on its pull request; merged, closed or a conflict sends the signal once, so the run goes on and decides; on one still open, the comments kept for it are taken and the comments written since the wait began go to the comment intake.
+ * One watch pass: first, once per interval across every worker, the comments kept for busy runs that nothing else will take are acted on, as `settleKept` says, each run on its own so one that fails is reported and never stops the pass (when even the claim of the sweep or the list of those runs cannot be read, the claim of waiting runs right after reports the database failure); then each run waiting on `pull.closed` whose check is due is claimed, so one worker checks it per interval, and gets the forge's word on its pull request; merged, closed or a conflict sends the signal once, so the run goes on and decides; on one still open, the comments kept for it are taken and the comments written since the wait began go to the comment intake.
  * @param database The typed database.
- * @param options The forges, release, stop signal and pass size.
- * @returns The tally, or the database failure of the read.
+ * @param options The forges, release, stop signal, pass size and check interval.
+ * @returns The tally, or the database failure of the claim.
  */
 export async function watchPulls(
   database: Database,
   options: WatchOptions,
 ): Promise<Result<PullTally, DatabaseFailure>> {
-  const { intake } = options;
+  const seconds = options.checkSeconds ?? checkSeconds;
   const failures: WatchFailure[] = [];
-  if (intake !== undefined) {
-    const settled = await settleKept(database, intake.comments);
-    if (settled.ok) failures.push(...settled.value.failures);
-  }
-  const rows = await waitingRuns(database, pullSignal, options.limit);
+  const kept = await keptFailures(database, options.intake, seconds);
+  failures.push(...kept);
+  const rows = await waitingRuns(database, pullSignal, options.limit, seconds);
   if (!rows.ok) return rows;
   const tally = { checked: 0, closed: 0, failed: 0 };
   for (const row of rows.value) {
@@ -333,9 +335,28 @@ export async function watchPulls(
     if (outcome === 'closed') tally.closed += 1;
     const fault = typeof outcome === 'object' ? outcome : undefined;
     if (fault !== undefined) failures.push({ ...fault, runId: row.runId });
-    const kept = await troubled(database, row.runId, 'pull', fault, options);
-    if (kept !== undefined) failures.push({ ...kept, runId: row.runId });
+    const trouble = await troubled(database, row.runId, 'pull', fault, options);
+    if (trouble !== undefined) failures.push({ ...trouble, runId: row.runId });
   }
   const failed = new Set(failures.map((failure) => failure.runId)).size;
   return ok({ ...tally, failed, failures });
+}
+
+/**
+ * Settles the comments kept for busy runs, as `settleKept` says, when this worker claims the sweep, which is due once per interval across every worker.
+ * @param database The typed database.
+ * @param intake The comment intake; with none, nothing is kept to settle.
+ * @param seconds How long until the sweep is due again.
+ * @returns Each run whose comments could not be settled, with why; none when the sweep was not due or its claim or list failed.
+ */
+async function keptFailures(
+  database: Database,
+  intake: WatchIntake | undefined,
+  seconds: number,
+): Promise<readonly WatchFailure[]> {
+  if (intake === undefined) return [];
+  const due = await claimSweep(database, 'kept_comments', seconds);
+  if (!due.ok || !due.value) return [];
+  const settled = await settleKept(database, intake.comments);
+  return settled.ok ? settled.value.failures : [];
 }
