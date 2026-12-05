@@ -87,6 +87,13 @@ export type SocketOpener = (url: string, handlers: SocketHandlers) => Socket;
 /** Opens a websocket to one of the extension's declared hosts, or says why it may not. */
 export type Connector = (url: string, handlers: SocketHandlers) => Result<Socket, Problem>;
 
+/** A repository one of the workspace's projects works on: the project, the repository as owner/name, and the forge mount the project file names for it, undefined when it names none. */
+export interface ProjectRepository {
+  readonly project: string;
+  readonly repository: string;
+  readonly forge: string | undefined;
+}
+
 /** What a capability is built from: the mount, its checked options and variables, and the ports the host gives it. */
 export interface CapabilityContext<Options, Variables> {
   readonly mountId: string;
@@ -98,6 +105,8 @@ export interface CapabilityContext<Options, Variables> {
   readonly log: Logger;
   readonly failures: LogSource;
   readonly secrets: SecretStore;
+  /** The repositories the workspace's projects work on, empty when the host names none. */
+  readonly projects: readonly ProjectRepository[];
 }
 
 /** A runtime adapter, opaque to core: `@edgar/runtime`'s definer makes it, and edgard reads it back typed through that definer, so core never validates or casts it. */
@@ -164,6 +173,8 @@ export interface MountContext {
   readonly failures?: (mountId: string) => LogSource | undefined;
   /** The workspace's one secret store; a mount reads the host environment when there is none. */
   readonly secrets?: SecretStore;
+  /** The repositories the workspace's projects work on; none when left out. */
+  readonly projects?: readonly ProjectRepository[];
 }
 
 /** A capability of a mount, built from the host's context, or absent when the extension declares none. */

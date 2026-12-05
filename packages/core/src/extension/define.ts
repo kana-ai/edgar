@@ -162,6 +162,7 @@ function capability<Options extends z.ZodType, Variables extends z.ZodObject, Ca
               log: context.log ?? silentLogger,
               failures: context.failures?.(mountId) ?? missingFailures(mountId),
               secrets: context.secrets ?? environmentSecrets(context.environment),
+              projects: context.projects ?? [],
             }),
           () =>
             problem(errors, 'error_capability_invalid', {

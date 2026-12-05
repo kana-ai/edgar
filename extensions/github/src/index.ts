@@ -5,6 +5,7 @@ import { alertsFeeder } from './feeder/alerts';
 import { githubFeeder, maximumRepositories, repositoryPattern } from './feeder/poll';
 import { reviewFeeder } from './feeder/pulls';
 import { githubForge } from './forge/port';
+import { searchCode } from './search/code';
 import { githubTracker } from './tracker/write';
 
 export { type GithubCredential } from './client/rest';
@@ -39,7 +40,7 @@ function handsOver(options: {
   );
 }
 
-/** GitHub: repositories, pull requests and checks, signed in with a token or as a GitHub App. */
+/** GitHub: repositories, pull requests, checks and a read-only code search of the workspace's repositories, signed in with a token or as a GitHub App. */
 export const github = defineExtension({
   name: 'github',
   title: 'GitHub',
@@ -110,4 +111,5 @@ export const github = defineExtension({
   },
   tracker: githubTracker,
   forge: githubForge,
+  tools: [searchCode()],
 });

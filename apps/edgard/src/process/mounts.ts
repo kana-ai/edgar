@@ -1,4 +1,4 @@
-import { loadConfiguration, type Workspace } from '@edgar/configuration';
+import { loadConfiguration, type Project, type Workspace } from '@edgar/configuration';
 import {
   err,
   ok,
@@ -7,6 +7,7 @@ import {
   type ExtensionMount,
   type MountContext,
   type Problems,
+  type ProjectRepository,
   type Result,
 } from '@edgar/core';
 import type { Database } from '@edgar/database';
@@ -15,6 +16,7 @@ import { resolveHostModule } from '@edgar/extensions';
 import { runEnvironments, type RunEnvironments } from '../cards/environments';
 import type { SessionSettings } from '../configuration';
 import { hostEffects } from '../sessions/host';
+import { repositoryNameOf } from './sessions';
 import { hostRoom, noStacks, stackEnvironments, type Stacks } from '../stacks/provider';
 import { syncAgents } from './agents';
 import { ownFailures, sourcesOf, syncProjectFeeds, type Sources } from './feeds';
@@ -96,6 +98,21 @@ export function mountHost(
 }
 
 /**
+ * Lists every repository the workspace's projects work on, with the forge mount each project file names for it.
+ * @param projects The workspace's projects.
+ * @returns One entry per repository of each project, in the workspace's order.
+ */
+export function projectRepositories(projects: readonly Project[]): readonly ProjectRepository[] {
+  return projects.flatMap(({ file }) =>
+    file.repositories.map((entry) => ({
+      project: file.project.name,
+      repository: repositoryNameOf(entry.url),
+      forge: entry.forge,
+    })),
+  );
+}
+
+/**
  * Gives the host context the workspace's one secret store, as `workspaceSecrets` picks it.
  * @param mounts The mounted extensions.
  * @param context The host context, without a secret store.
@@ -129,10 +146,10 @@ export async function prepare(
 ): Promise<Result<Prepared, Problems>> {
   const mounts = await context.load(workspace.root, environment);
   if (!mounts.ok) return mounts;
-  const host = withSecrets(
-    mounts.value,
-    mountHost(environment, database, mounts.value, context.logger),
-  );
+  const host = withSecrets(mounts.value, {
+    ...mountHost(environment, database, mounts.value, context.logger),
+    projects: projectRepositories(workspace.projects),
+  });
   if (!host.ok) return host;
   const sources = sourcesOf(mounts.value, host.value, workspace.projects);
   if (!sources.ok) return sources;
