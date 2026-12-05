@@ -12,7 +12,7 @@ import {
   stoppedText,
 } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
-import { nextRound, parkReason, reviewLimits } from '../verdicts/review';
+import { nextRound, parkReason, reviewLimits, reviewsFixOnly } from '../verdicts/review';
 import {
   Reviewed,
   Slotted,
@@ -262,7 +262,7 @@ export async function decided(
   const wider = widened(state);
   if (next.continue) return ok(new Jump('fix', wider));
   const { stop } = next;
-  if (stop.kind === 'clean') return ok(cleared(wider));
+  if (stop.kind === 'clean') return ok(cleared(wider, limits.passes));
   if (stop.kind === 'unreviewed' && state.extraRound !== true)
     return ok(oneMoreRound({ ...wider, extraRound: true }));
   const reason = parkReason(stop, state.rounds.at(-1)?.upheld ?? []);
@@ -270,16 +270,19 @@ export async function decided(
 }
 
 /**
- * Follows a clean round: on to the evidence, or, when the project turns `full_first_review` on and the round reviewed only what the last fix changed, back to verify for one full review of the whole change before the verifier, which counts as a round like any other.
+ * Follows a clean round: on to the evidence, or, when the round reviewed only what the last fix changed, back to verify for one full review of the whole change before the verifier; that review counts as a round like any other, and since only rounds before the last `review_passes` allows review only a fix, it never adds a round past that limit.
  * @param state The reviewed state.
+ * @param passes The rounds `review_passes` allows.
  * @returns The jump to the evidence or to verify.
  */
 function cleared(
   state: z.infer<typeof Reviewed>,
+  passes: number,
 ): Jump<'collect' | 'verify', z.infer<typeof Reviewed> | z.infer<typeof Proved>> {
-  const afterFix = (state.rounds.at(-2)?.upheld.length ?? 0) > 0;
-  const delta = state.project.knobs.fullFirstReview && state.slot.saved !== undefined && afterFix;
-  if (!delta) return new Jump('collect', state);
+  const { rounds, project, slot } = state;
+  const before = rounds.slice(0, -1);
+  if (!reviewsFixOnly(before, passes, project.knobs.fullFirstReview, slot.saved))
+    return new Jump('collect', state);
   const { verify: _verify, ...proved } = state;
   return new Jump('verify', proved);
 }

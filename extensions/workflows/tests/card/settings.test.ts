@@ -59,6 +59,44 @@ function fixedOnce(): World {
   return state;
 }
 
+/** The file and hunk headers git prints before the button's changed lines. */
+const hunkHeaders =
+  'diff --git a/src/button.ts b/src/button.ts\n--- a/src/button.ts\n+++ b/src/button.ts\n@@ -3,0 +4 @@\n';
+
+/** The bouncer's merge risk with its reason, as every verdict here gives it. */
+const rated = { risk: 'low', riskReason: 'Only the click handler changes' };
+
+/**
+ * One reviewer finding on the button, by its id.
+ * @param id The finding's id.
+ * @returns The finding.
+ */
+function finding(id: string) {
+  return { id, path: 'src/button.ts', summary: `Problem ${id}.` };
+}
+
+/**
+ * Builds a world with `full_first_review` on whose reviewer lists these findings round by round, whose bouncer upholds each finding, and whose every fix gives the tree a new fingerprint.
+ * @param rounds The findings of each review round, in order.
+ * @returns The world.
+ */
+function reviewedWith(rounds: readonly (readonly ReturnType<typeof finding>[])[]): World {
+  const state = world();
+  state.project = { ...state.project, knobs: { ...state.project.knobs, fullFirstReview: true } };
+  state.effects.review = rounds.map((findings) => (next) => {
+    next.replies.review = JSON.stringify({ findings });
+    next.replies.bounce = JSON.stringify({
+      upheld: findings.map(({ id }) => id),
+      dropped: [],
+      ...rated,
+    });
+  });
+  state.effects.fix = rounds.map((_findings, index) => (next) => {
+    next.tree = { ...next.tree, fingerprint: { kind: 'computed', value: `tree-${index + 2}` } };
+  });
+  return state;
+}
+
 /** A stage as a project names it with nothing changed. */
 const running: StageSettings = { approval: 'none', enabled: true };
 
@@ -204,6 +242,7 @@ describe('stage settings in a run', () => {
       ...state.project,
       knobs: { ...state.project.knobs, bounceReadsFirst: true },
     };
+    state.tree = { ...state.tree, text: `${hunkHeaders}+  if (busy) return;\n` };
     await drive(flow(state), state, team);
     const bounce = state.prompts.find((prompt) => prompt.includes('{"upheld": [')) ?? '';
     const { base } = Findings.parse(state.stored.get('bounce')).slot;
@@ -253,6 +292,81 @@ describe('stage settings in a run', () => {
     expect(reviews[1]?.startsWith('Review the change against its base commit')).toBe(true);
     expect(reviews[1]).not.toContain(fixDiff);
   });
+
+  test('with full_first_review on, the full review after a clean fix-only round goes to the fixer when it upholds findings', async () => {
+    const state = reviewedWith([[finding('f1'), finding('f2')], [], [finding('g1')], []]);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'review')).toHaveLength(4);
+    expect(driven.reached.filter((step) => step === 'fix')).toHaveLength(2);
+    expect(driven.reached.includes('plan', driven.reached.indexOf('review'))).toBe(false);
+    expect(driven.reached).toContain('vet');
+  });
+
+  test('with full_first_review on, the round review_passes allows reviews the whole change, so a clean round there goes on to the verifier', async () => {
+    const state = reviewedWith([[finding('f1')], [finding('g1')], []]);
+    const driven = await drive(flow(state), state, team);
+    const reviews = state.prompts.filter((prompt) => prompt.includes('{"findings": ['));
+    expect(reviews).toHaveLength(3);
+    expect(reviews.map((prompt) => prompt.startsWith(onlyTheFix))).toEqual([false, true, false]);
+    expect(driven.reached).toContain('vet');
+  });
+
+  test('with full_first_review on, a full review at review_passes after a clean fix-only round that still upholds a finding plans again, never the verifier', async () => {
+    const state = reviewedWith([[finding('f1')], [], [finding('g1')]]);
+    const driven = await drive(flow(state), state, team);
+    const replan = driven.reached.indexOf('plan', driven.reached.indexOf('review'));
+    const before = driven.reached.slice(0, replan);
+    expect(replan).toBeGreaterThan(-1);
+    expect(before.filter((step) => step === 'review')).toHaveLength(3);
+    expect(before).not.toContain('vet');
+  });
+
+  test('with full_first_review on, a fix-only round whose changes cannot be read reviews the whole change, and the full review after it still runs', async () => {
+    const state = fixedOnce();
+    state.project = { ...state.project, knobs: { ...state.project.knobs, fullFirstReview: true } };
+    state.treeFailures.push(savedHead(1));
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const reviews = state.prompts.filter((prompt) => prompt.includes('{"findings": ['));
+    const whole = reviews.map((prompt) => prompt.startsWith('Review the change against its base'));
+    expect(whole).toEqual([true, true, true]);
+    expect(driven.reached).toContain('vet');
+  });
+
+  test.each([
+    [true, 2],
+    [false, 1],
+  ])(
+    'with bounce_reads_first = %p, an upheld finding with no evidence is asked for again: bounces %p',
+    async (knob, bounces) => {
+      const state = world();
+      state.project = {
+        ...state.project,
+        knobs: { ...state.project.knobs, bounceReadsFirst: knob },
+      };
+      const proven = JSON.stringify({
+        upheld: [{ id: 'f1', evidence: 'Line 12 submits again.' }],
+        dropped: [],
+        ...rated,
+      });
+      state.replies.bounce = JSON.stringify({ upheld: ['f1'], dropped: [], ...rated });
+      state.effects.bounce = [
+        () => undefined,
+        (next) => {
+          next.replies.bounce = proven;
+        },
+      ];
+      const driven = await drive(flow(state), state, team);
+      expect(driven.failure).toBeUndefined();
+      const beforeFix = driven.reached.slice(0, driven.reached.indexOf('fix'));
+      expect(beforeFix.filter((step) => step === 'bounce')).toHaveLength(bounces);
+      const reasked = state.prompts.some((prompt) =>
+        prompt.includes('f1 is upheld without evidence'),
+      );
+      expect(reasked).toBe(knob);
+    },
+  );
 
   test('a disabled review is skipped, and the pull request says no reviewer read the change', async () => {
     const state = staged({

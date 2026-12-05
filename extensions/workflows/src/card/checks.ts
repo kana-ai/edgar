@@ -13,6 +13,7 @@ import {
   type ProjectCheck,
   type VerifyOutcome,
 } from '../verdicts/verify';
+import { reviewsFixOnly } from '../verdicts/review';
 import { current } from './guards';
 import { refused } from './implement';
 
@@ -135,23 +136,23 @@ export async function verified(
 }
 
 /**
- * Reads what the fixer changed since the commit the last review round saved, for a round after a fix when the project turns `full_first_review` on, so the reviewer reviews only that; a checkout no round saved, a round with nothing to fix and the knob off read nothing.
+ * Reads what the fixer changed since the commit the last review round saved, when the next round reviews only the fix, so the reviewer reviews only that; any other round, or a saved commit that cannot be read, reads nothing, and that round reviews the whole change.
  * @param ports The ports.
  * @param state The proved state.
  * @param signal Stops the read of the tree.
- * @returns The diff since the last round, nothing, or the failure.
+ * @returns The diff since the last round, or nothing.
  */
 async function sinceLastRound(
   ports: CardPorts,
   state: z.infer<typeof Proved>,
   signal: AbortSignal,
-): Promise<Result<{ readonly delta?: z.infer<typeof Reviewable>['diff'] }, CallFailure>> {
+): Promise<{ readonly delta?: z.infer<typeof Reviewable>['diff'] }> {
   const { path, saved } = state.slot;
-  const fixed = (state.rounds.at(-1)?.upheld.length ?? 0) > 0;
-  if (!state.project.knobs.fullFirstReview || saved === undefined || !fixed) return ok({});
+  const passes = ports.limits.reviewPasses;
+  const fullFirst = state.project.knobs.fullFirstReview;
+  if (saved === undefined || !reviewsFixOnly(state.rounds, passes, fullFirst, saved)) return {};
   const tree = await ports.tree({ path, base: saved }, signal);
-  if (!tree.ok) return tree;
-  return ok({ delta: bounded(tree.value.text) });
+  return tree.ok ? { delta: bounded(tree.value.text) } : {};
 }
 
 /** The mark of a check that fails on the base commit another way, so the environment the checks run in is broken. */
@@ -187,9 +188,7 @@ async function judged(
     const tree = await ports.tree(state.slot, signal);
     if (!tree.ok) return tree;
     const delta = await sinceLastRound(ports, state, signal);
-    if (!delta.ok) return delta;
-    const diff = bounded(tree.value.text);
-    return ok({ ...state, verify: { verdict, checks }, diff, ...delta.value });
+    return ok({ ...state, verify: { verdict, checks }, diff: bounded(tree.value.text), ...delta });
   }
   const named = checks
     .filter(

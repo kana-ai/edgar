@@ -117,6 +117,7 @@ export interface World {
   verifyExit: CheckExit;
   tree: TreeFacts;
   readonly trees: Map<string, TreeFacts>;
+  readonly treeFailures: string[];
   scan: Result<undefined, { readonly reason: string }>;
   readonly scanned: { readonly base: string; readonly paths: readonly string[] }[];
   secretPaths: readonly string[];
@@ -286,6 +287,7 @@ export function world(): World {
       ],
     },
     trees: new Map(),
+    treeFailures: [],
     scan: ok(undefined),
     scanned: [],
     secretPaths: [],
@@ -599,7 +601,12 @@ export function ports(state: World): CardPorts {
       state.log.push(`merge:${commits.head}:${commits.base}`);
       return ok({ path: `/slots/${run}`, conflicts: state.conflicts });
     },
-    tree: async (slot) => ok(state.trees.get(slot.base) ?? state.tree),
+    tree: async (slot) => {
+      const failing = state.treeFailures.indexOf(slot.base);
+      if (failing === -1) return ok(state.trees.get(slot.base) ?? state.tree);
+      state.treeFailures.splice(failing, 1);
+      return err(unexpected);
+    },
     read: async (_slot, path) =>
       ok(new TextEncoder().encode(state.contents.get(path) ?? `contents of ${path}`)),
     save: async (_slot, { message, after, paths }) => {

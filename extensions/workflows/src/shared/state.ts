@@ -479,7 +479,7 @@ export const bouncerFindingLimit = 20;
 /** The most findings one round upholds: every finding the reviewer listed and every problem the bouncer added, so a review that posts them all can always store them. */
 export const upheldLimit = reviewerFindingLimit + bouncerFindingLimit;
 
-/** The size of the diff the reviewer read: the files it changes, the lines it adds and removes, and whether it was cut, so the counts cover only its first part. */
+/** The size of the change's whole diff against the base, which a round that reviews only a fix keeps too: the files it changes, the lines it adds and removes, and whether it was cut, so the counts cover only its first part. */
 export const DiffStat = z.strictObject({
   files: z.int().min(0),
   added: z.int().min(0),
@@ -487,7 +487,7 @@ export const DiffStat = z.strictObject({
   cut: z.boolean(),
 });
 
-/** After the reviewer listed its findings, with the size of the diff it read, which a state stored before the size was kept lacks. */
+/** After the reviewer listed its findings, with the size of the change's whole diff against the base, which a state stored before the size was kept lacks. */
 export const Findings = Verified.extend({
   findings: z.array(Finding).max(reviewerFindingLimit),
   diffStat: DiffStat.exactOptional(),

@@ -410,6 +410,16 @@ describe('what the review loop carries between agents', () => {
     );
   });
 
+  test('with bounce_reads_first on, the fix prompt calls what the bouncer found evidence, since it may only have read the code', () => {
+    const { diff: _diff, rounds, project, ...verified } = reviewable();
+    const round = { ...rounds[0], upheld: [upheld] };
+    const knobs = { ...project.knobs, bounceReadsFirst: true };
+    const state = { ...verified, project: { ...project, knobs }, rounds: [round] };
+    const fix = steady(fixPrompt(Reviewed.parse(state)));
+    expect(fix).toContain('  Evidence: Pressed Enter twice: two requests.');
+    expect(fix).not.toContain('Reproduced:');
+  });
+
   test("a later round's reviewer, bouncer and fixer see what the fixer changed in each earlier round", () => {
     const { diff, rounds, ...verified } = reviewable();
     const first = { ...rounds[0], changed: 'Ignored the second submit.' };

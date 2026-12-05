@@ -36,7 +36,7 @@ function unproven({
 }
 
 /**
- * Reads the reviewer's findings, with the size of the diff it read for the bouncer; a reviewer that could not read the change skips the bouncer, so its word is recorded as a round with no review and never dropped, and a second review of a small change that finds nothing skips it too, keeping the first round's risk, since the bouncer would only rate the change again.
+ * Reads the reviewer's findings, with the size of the change's whole diff for the bouncer; a reviewer that could not read the change skips the bouncer, so its word is recorded as a round with no review and never dropped, and a second review of a small change that finds nothing skips it too, keeping the first round's risk, since the bouncer would only rate the change again.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply The reviewer's reply.
@@ -136,11 +136,12 @@ const Verdicts = z.strictObject({
 });
 
 /**
- * The bouncer's verdict shape for one round: every reviewer finding must be upheld or dropped by its id, so one left out goes back to the bouncer instead of counting as dropped.
+ * The bouncer's verdict shape for one round: every reviewer finding must be upheld or dropped by its id, so one left out goes back to the bouncer instead of counting as dropped, and when the project turns `bounce_reads_first` on, every finding it upholds must carry its evidence, so one with none goes back too.
  * @param ids The ids of the reviewer's findings.
+ * @param evidenced Whether every upheld finding must carry its evidence.
  * @returns The schema.
  */
-function verdictsFor(ids: readonly string[]) {
+function verdictsFor(ids: readonly string[], evidenced: boolean) {
   return Verdicts.superRefine((value, check) => {
     const named = new Set([
       ...value.upheld.map(upheldId),
@@ -152,6 +153,14 @@ function verdictsFor(ids: readonly string[]) {
           code: 'custom',
           path: ['upheld'],
           message: `${id} is neither upheld nor dropped`,
+        });
+    if (!evidenced) return;
+    for (const entry of value.upheld)
+      if (upheldEvidence(entry).length === 0)
+        check.addIssue({
+          code: 'custom',
+          path: ['upheld'],
+          message: `${upheldId(entry)} is upheld without evidence`,
         });
   });
 }
@@ -173,7 +182,12 @@ export async function bounced(
   const stored = await carried(ports, context, 'bounce', Findings);
   if (!stored.ok) return stored;
   const ids = stored.value.findings.map((finding) => finding.id);
-  const read = reread('bounce', reply, verdictsFor(ids), stored.value);
+  const read = reread(
+    'bounce',
+    reply,
+    verdictsFor(ids, stored.value.project.knobs.bounceReadsFirst),
+    stored.value,
+  );
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: verdicts, state } = read.value;

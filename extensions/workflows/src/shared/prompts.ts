@@ -260,15 +260,17 @@ function whole(text: string, source: string): string {
 }
 
 /**
- * Lists a finding for a prompt with why it matters and how the bouncer reproduced it, when they are known.
+ * Lists a finding for a prompt with why it matters and how the bouncer reproduced it, when they are known; with `bounce_reads_first` on the bouncer may only have read the code, so that reads as its evidence.
  * @param finding The finding.
+ * @param readFirst Whether the project turns `bounce_reads_first` on.
  * @returns Its lines.
  */
-function explained(finding: Finding): string[] {
+function explained(finding: Finding, readFirst: boolean): string[] {
+  const label = readFirst ? 'Evidence' : 'Reproduced';
   return [
     `- ${findingLine(finding)}`,
     ...(finding.why === undefined ? [] : [`  Why: ${finding.why}`]),
-    ...(finding.evidence === undefined ? [] : [`  Reproduced: ${finding.evidence}`]),
+    ...(finding.evidence === undefined ? [] : [`  ${label}: ${finding.evidence}`]),
   ];
 }
 
@@ -766,7 +768,7 @@ function checklist(findings: z.infer<typeof Findings>['findings']): string[] {
 }
 
 /**
- * Opens the bounce prompt: reproduce every finding, or, when the project turns `bounce_reads_first` on, decide each by reading first, with the base to read the change against and the size of the diff the reviewer read, when it was kept.
+ * Opens the bounce prompt: reproduce every finding, or, when the project turns `bounce_reads_first` on, decide each by reading first, with the base to read the change against and the size of the change's whole diff, when it was kept.
  * @param state The state with the reviewer's findings.
  * @returns The opening paragraphs.
  */
@@ -792,8 +794,9 @@ function bounceOpening(state: z.infer<typeof Findings>): string[] {
  * @returns The prompt.
  */
 export function bouncePrompt(state: z.infer<typeof Findings>): string {
-  const findings = state.findings.flatMap(explained);
-  const evidence = state.project.knobs.bounceReadsFirst
+  const readFirst = state.project.knobs.bounceReadsFirst;
+  const findings = state.findings.flatMap((finding) => explained(finding, readFirst));
+  const evidence = readFirst
     ? '"evidence" says what decided it: the file and lines you read, or the command you ran and what it showed, so the fixer starts from it. Give it for every finding you uphold.'
     : '"evidence" says how you reproduced it and what you saw, so the fixer starts from it.';
   return [
@@ -815,7 +818,10 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
  * @returns The prompt.
  */
 export function fixPrompt(state: z.infer<typeof Reviewed>): string {
-  const findings = (state.rounds.at(-1)?.upheld ?? []).flatMap(explained);
+  const readFirst = state.project.knobs.bounceReadsFirst;
+  const findings = (state.rounds.at(-1)?.upheld ?? []).flatMap((finding) =>
+    explained(finding, readFirst),
+  );
   return [
     'Fix each upheld review finding in the checkout. Change only what the findings need; when a finding needs a file outside the plan, change it too, and Edgar adds it to the plan.',
     planned(state),
