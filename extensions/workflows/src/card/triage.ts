@@ -12,7 +12,8 @@ import {
 } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { closeOffered, closed } from './close';
-import { handedOver } from './move';
+import { handedOver, namedPlace } from './move';
+import { disproof } from './proof';
 import { forgeOf } from './push';
 import {
   Asking,
@@ -104,43 +105,6 @@ async function requested(
 }
 
 /**
- * Checks the file a move names as its proof: it must be in the repository of the project the card moves to and, by the forge's word, on that repository's default branch. A move to a project the card cannot go to is left to the move itself, and a check the forge cannot make, or that fails, lets the move go, so an outage never holds a card.
- * shortcut: the target's repository is read through the run project's forge mount, since the project facts carry no mount for it; add the mount to the neighbours when a workspace mixes forges.
- * @param ports The ports.
- * @param context The step's context.
- * @param verdict Triage's move.
- * @param signal Stops the forge call.
- * @returns Why the proof did not hold, undefined when it held or could not be checked, or the failure to read the stored state.
- */
-async function disproof(
-  ports: CardPorts,
-  context: StepContext,
-  verdict: TriageVerdict,
-  signal: AbortSignal,
-): Promise<Result<string | undefined, CallFailure>> {
-  const stored = await carried(ports, context, 'triage', Seen);
-  if (!stored.ok) return stored;
-  const { project, movable } = stored.value;
-  const target = verdict.project;
-  if (target === undefined || !movable.includes(target)) return ok(undefined);
-  const { proof } = verdict;
-  if (proof === undefined)
-    return ok(
-      `The move names no proof. Add "proof": {"repository", "path"} with a file in ${target}'s repository that holds what the card names.`,
-    );
-  const repository = project.neighbours.find((entry) => entry.project === target)?.repository;
-  if (repository === undefined) return ok(undefined);
-  if (proof.repository.toLowerCase() !== repository.toLowerCase())
-    return ok(`The proof names ${proof.repository}, but ${target} works on ${repository}.`);
-  const forge = forgeOf(ports, project.mount);
-  const check = forge.ok ? forge.value.hasPath : undefined;
-  if (check === undefined) return ok(undefined);
-  const found = await check(repository, proof.path, signal);
-  if (!found.ok || found.value) return ok(undefined);
-  return ok(`${proof.path.slice(0, 200)} is not on the default branch of ${repository}.`);
-}
-
-/**
  * Keeps a move's reply with why its proof did not hold, when it did not.
  * @param ports The ports.
  * @param context The step's context.
@@ -156,13 +120,10 @@ async function checkedMove(
   verdict: TriageVerdict,
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Confirmed>, CallFailure>> {
-  const why = await disproof(ports, context, verdict, signal);
-  if (!why.ok) return why;
-  return ok({
-    text,
-    unconfirmed: [],
-    ...(why.value === undefined ? {} : { disproved: why.value }),
-  });
+  const stored = await carried(ports, context, 'triage', Seen);
+  if (!stored.ok) return stored;
+  const why = await disproof(ports, stored.value, verdict.project, verdict.proof, signal);
+  return ok({ text, unconfirmed: [], ...(why === undefined ? {} : { disproved: why }) });
 }
 
 /**
@@ -266,24 +227,6 @@ export function afterTriage(project: ProjectFacts): 'analyze' | 'plan' {
 /** What the planner hears when triage declined a scanner finding with no fact Edgar could check. */
 const unprovenNote =
   'Triage declined this scanner finding without a fact Edgar could check, so the card is worked. Read the code: decline in the plan only with the evidence you find there.';
-
-/**
- * Says why a card is worked: triage's reason, and when its decline did not hold, why not.
- * @param reason Triage's reason.
- * @param unconfirmed What a decline cited that could not be confirmed.
- * @param overruled Whether the decline cited what could not be confirmed, was a finding's decline citing nothing, or was a wait triage may not take.
- * @returns The reason the planner reads.
- */
-function workedReason(
-  reason: string,
-  unconfirmed: readonly string[],
-  overruled: { readonly refuted: boolean; readonly unproven: boolean; readonly unwaited?: boolean },
-): string {
-  if (overruled.unproven) return `${reason}\n\n${unprovenNote}`;
-  if (overruled.unwaited === true) return `${reason}\n\n${unwaitedNote}`;
-  if (!overruled.refuted) return reason;
-  return `${reason}\n\nTriage declined the card as already done, but Edgar could not confirm it: ${unconfirmed.join('; ')}. So the card is worked.`;
-}
 
 /**
  * Tells whether the run's card is a scanner finding, which a "nothing" may end only with a commit Edgar confirmed.
@@ -425,26 +368,86 @@ type TriagedJump = Jump<
   | z.infer<typeof Seen>
 >;
 
+/** Why a card is worked when triage declined it because the code is in another project, after it was asked once to move it with a proof. */
+const elsewhereNote =
+  'Triage declined this card because the code is in another project, but did not move it there with a proof. A card is never declined only because its code may be elsewhere, so it is worked here.';
+
+/** What triage is told when it declined a card because the code is in another project. */
+const elsewhereAsk =
+  'decision: a decline because the code is in another project is not allowed. Decide "move" with "proof" when you found the code in one of the projects listed, or "work".';
+
 /**
- * Sends a move whose proof did not hold back to triage once, with why, as an unreadable reply goes back; a second answer stands as triage gives it, so no card goes round.
- * @param reply Triage's reply, with why its move's proof did not hold.
- * @param seen The state triage was stored with, which tells whether this reply is already the second try.
- * @returns The jump back to triage, or undefined when the reply stands.
+ * Tells whether triage declined a card that could move because its code is in another project: it said so with "elsewhere", or its reason names exactly one project the card can go to.
+ * @param verdict Triage's decision.
+ * @param seen The state, with the projects the card can go to.
+ * @returns True for such a decline.
  */
-function disprovedAgain(
-  reply: z.infer<typeof Confirmed>,
-  seen: z.infer<typeof Seen>,
-): Jump<'triage', z.infer<typeof Seen>> | undefined {
-  if (reply.disproved === undefined || seen.reask?.step === 'triage') return undefined;
-  const problems = [`proof: ${reply.disproved}`.slice(0, 300)];
-  return new Jump('triage', {
-    ...seen,
-    reask: { step: 'triage', problems, reply: reply.text.slice(0, reaskReplyLimit) },
-  });
+function declinedElsewhere(verdict: TriageVerdict, seen: z.infer<typeof Seen>): boolean {
+  if (verdict.decision !== 'nothing' && verdict.decision !== 'person') return false;
+  if (seen.movable.length === 0) return false;
+  return verdict.elsewhere === true || namedPlace(verdict.reason, seen.movable) !== undefined;
 }
 
 /**
- * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run, unless a commit it cites could not be confirmed on the default branch, or the card is a scanner finding and the decline cites no fact, when the card is worked instead; "person" asks a person on a team card, whether to close the finding in its scanner when triage proposed that and its mount can, else whether to work on it after all or stop, and on an outside author's card tells the card why and ends the run; "review" tells the card the review it asked for is on the pull request and ends the run done, or goes to a person when Edgar could not ask for it; "move" hands a finding to the project it names, or works it here when it cannot go there, and goes back to triage once first when its proof did not hold; "wait" waits on time for the earlier run it names and triages again, telling nobody, and is worked with its reason when that run planned, ended or is not listed, or the run waited `waitLimit` times. No person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "person", so it waits on a person and is never declined.
+ * Sends triage back once, as an unreadable reply goes back: a move whose proof did not hold, with why, and a decline because the code is elsewhere, asking for a move with a proof or work. A second answer is not sent back, so no card goes round.
+ * @param reply Triage's reply, with why its move's proof did not hold.
+ * @param stored The state triage was stored with, which tells whether this reply is already the second try.
+ * @param verdict Triage's decision.
+ * @returns The jump back to triage, or undefined when the reply is read as it is.
+ */
+function sentBack(
+  reply: z.infer<typeof Confirmed>,
+  stored: z.infer<typeof Seen>,
+  verdict: TriageVerdict,
+): Jump<'triage', z.infer<typeof Seen>> | undefined {
+  if (stored.reask?.step === 'triage') return undefined;
+  const moved = verdict.decision === 'move' && reply.disproved !== undefined;
+  const problem = moved
+    ? `proof: ${reply.disproved ?? ''}`
+    : declinedElsewhere(verdict, stored)
+      ? elsewhereAsk
+      : undefined;
+  if (problem === undefined) return undefined;
+  const reask = {
+    step: 'triage',
+    problems: [problem.slice(0, 300)],
+    reply: reply.text.slice(0, reaskReplyLimit),
+  };
+  return new Jump('triage', { ...stored, reask });
+}
+
+/**
+ * Reads what triage's answer becomes once Edgar checked it: the card is worked, with triage's reason and why, when a finding's "nothing" cites no fact, a wait may not be taken, a "nothing" cites a commit Edgar could not confirm, a move's proof still did not hold after triage was asked again, or a decline that says the code is elsewhere was given again; otherwise the decision stands.
+ * @param verdict Triage's decision.
+ * @param reply Triage's reply, with what Edgar could not confirm.
+ * @param seen The state.
+ * @returns The decision Edgar acts on and the reason it carries.
+ */
+function ruling(
+  verdict: TriageVerdict,
+  reply: z.infer<typeof Confirmed>,
+  seen: z.infer<typeof Seen>,
+): { readonly acted: TriageVerdict['decision']; readonly why: string } {
+  const { decision, reason, facts } = verdict;
+  const notes = [
+    decision === 'nothing' && isFinding(seen) && facts.length === 0 ? unprovenNote : undefined,
+    decision === 'wait' && !waitable(seen, verdict.run) ? unwaitedNote : undefined,
+    decision === 'nothing' && reply.unconfirmed.length > 0
+      ? `Triage declined the card as already done, but Edgar could not confirm it: ${reply.unconfirmed.join('; ')}. So the card is worked.`
+      : undefined,
+    decision === 'move' && reply.disproved !== undefined
+      ? `Triage moved the card to ${verdict.project ?? 'another project'}, but Edgar could not prove the code is there: ${reply.disproved} So the card is worked here.`
+      : undefined,
+    declinedElsewhere(verdict, seen) && verdict.elsewhere === true ? elsewhereNote : undefined,
+  ];
+  const note = notes.find((entry) => entry !== undefined);
+  return note === undefined
+    ? { acted: decision, why: reason }
+    : { acted: 'work', why: `${reason}\n\n${note}` };
+}
+
+/**
+ * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run, unless a commit it cites could not be confirmed on the default branch, or the card is a scanner finding and the decline cites no fact, when the card is worked instead; "person" asks a person on a team card, whether to close the finding in its scanner when triage proposed that and its mount can, else whether to work on it after all or stop, and on an outside author's card tells the card why and ends the run; "review" tells the card the review it asked for is on the pull request and ends the run done, or goes to a person when Edgar could not ask for it; "move" hands a finding to the project it names, or works it here when it cannot go there, and goes back to triage once first when its proof did not hold, and is worked here when it still does not; a "nothing" or "person" because the code is in another project goes back once for a move with a proof, and is worked when triage says so again; "wait" waits on time for the earlier run it names and triages again, telling nobody, and is worked with its reason when that run planned, ended or is not listed, or the run waited `waitLimit` times. No person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "person", so it waits on a person and is never declined.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or question joins.
  * @param reply Triage's reply.
@@ -459,27 +462,18 @@ export async function triaged(
   if (!stored.ok) return stored;
   const read = reread('triage', reply, TriageAnswer, stored.value);
   if (read.ok && read.value instanceof Jump) return ok(read.value);
-  const proofless = disprovedAgain(reply, stored.value);
-  if (proofless !== undefined) return ok(proofless);
-  const { reask: _reask, ...seen } = stored.value;
   const json = replyJson(reply.text);
   const verdict = parseTriage(json.ok ? json.value : undefined);
-  const { decision, reason, facts } = verdict;
-  const unproven = decision === 'nothing' && isFinding(seen) && facts.length === 0;
-  const refuted = decision === 'nothing' && reply.unconfirmed.length > 0;
-  const unwaitable = decision === 'wait' && !waitable(seen, verdict.run);
-  const acted = refuted || unproven || unwaitable ? 'work' : decision;
+  const back = sentBack(reply, stored.value, verdict);
+  if (back !== undefined) return ok(back);
+  const { reask: _reask, ...seen } = stored.value;
+  const { reason, facts } = verdict;
+  const { acted, why } = ruling(verdict, reply, seen);
   switch (acted) {
-    case 'work': {
-      const why = workedReason(reason, reply.unconfirmed, {
-        refuted,
-        unproven,
-        unwaited: unwaitable,
-      });
+    case 'work':
       return ok(
         await worked(ports, context, { ...seen, reason: why, replan: null, facts: [...facts] }),
       );
-    }
     case 'person': {
       const proven = facts.length > 0 && reply.unconfirmed.length === 0;
       return ok(await personHandled(ports, context, seen, verdict, proven));

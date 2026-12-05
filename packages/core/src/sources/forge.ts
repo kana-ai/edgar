@@ -287,12 +287,12 @@ export interface Forge {
     pull: number,
     signal: AbortSignal,
   ) => Promise<Result<void, ProviderError>>;
-  /** Whether a file or folder, named by its path from the repository's root, is on the repository's default branch; optional, since not every forge can tell. */
-  readonly hasPath?: (
+  /** The text of a file, named by its path from the repository's root, on the repository's default branch, or undefined when no file of at most 1 MiB is there, such as a missing path or a folder; optional, since not every forge can read one. */
+  readonly fileText?: (
     repository: RepositoryName,
     path: string,
     signal: AbortSignal,
-  ) => Promise<Result<boolean, ProviderError>>;
+  ) => Promise<Result<string | undefined, ProviderError>>;
   /** Marks a draft ready for review; a pull request already ready is success. */
   readonly ready: (
     repository: RepositoryName,

@@ -304,7 +304,7 @@ export function reviewedOf(database: Database): AnswerPorts['reviewed'] {
 }
 
 /**
- * Lists the workspace's other projects with the repository each works on, which a change across repositories may also need; a project whose first repository has no owner and name is left out.
+ * Lists the workspace's other projects with the repository each works on first and every repository it works on, which a change across repositories may also need and a move's proof may name; a project whose first repository has no owner and name is left out, and so is any later repository without one.
  * @param project The run's project.
  * @param projects The workspace's projects.
  * @returns At most 50 other projects, in the workspace's order.
@@ -313,12 +313,22 @@ function neighboursOf(project: Project, projects: readonly Project[]): ProjectFa
   return projects
     .filter((other) => other.file.project.name !== project.file.project.name)
     .flatMap((other) => {
+      const repositories = other.file.repositories.flatMap((entry) => {
+        const parsed = PullWatch.shape.repository.safeParse(repositoryNameOf(entry.url));
+        return parsed.success ? [parsed.data] : [];
+      });
       const [first] = other.file.repositories;
       const repository = PullWatch.shape.repository.safeParse(
         first === undefined ? '' : repositoryNameOf(first.url),
       );
       return repository.success
-        ? [{ project: other.file.project.name, repository: repository.data }]
+        ? [
+            {
+              project: other.file.project.name,
+              repository: repository.data,
+              repositories: repositories.slice(0, 20),
+            },
+          ]
         : [];
     })
     .slice(0, 50);

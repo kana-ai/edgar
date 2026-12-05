@@ -447,10 +447,22 @@ function moveNote({ input, movable, project }: z.infer<typeof Seen>): string[] {
  * @param state The seen state.
  * @returns The note, or nothing for a card that cannot be moved.
  */
-function proofNote({ movable }: z.infer<typeof Seen>): string[] {
+function proofNote({ input, movable }: z.infer<typeof Seen>): string[] {
+  if (input.moved !== undefined || movable.length === 0) return [];
+  return [
+    'With "move", also add "proof": {"repository": "owner/name", "path": a file path, "quote": one line of that file, copied exactly, that shows the code, command or image the card names}, from a repository of the project you move the card to, as you found it, such as with a code search tool. Edgar reads that file on the repository\'s default branch before it moves the card. A move without a proof, or with a file or line Edgar does not find there, goes back to you once, and is worked here when its proof still does not hold. When your reason is that the code is in another project, decide "move" with a proof, or "work", never "nothing" or "person"; a decline that says so, or sets "elsewhere": true, goes back to you once and is worked when you give it again.',
+  ];
+}
+
+/**
+ * Tells the planner that a move names the file and line that show the work belongs in the project it moves to, which Edgar checks before the card moves.
+ * @param state The triaged state.
+ * @returns The note, or nothing for a card that cannot be moved.
+ */
+function planProofNote({ movable }: z.infer<typeof Triaged>): string[] {
   if (movable.length === 0) return [];
   return [
-    'With "move", also add "proof": {"repository": "owner/name", "path": a file path}: one file in the repository of the project you move the card to that holds the code, command or image the card names, as you found it, such as with a code search tool. Edgar checks that the file is on that repository\'s default branch before it moves the card, and sends a move without a proof, or with a proof it does not find there, back to you once.',
+    'With "move", also add "proof" inside it: {"repository": "owner/name", "path": a file path, "quote": one line of that file, copied exactly, that shows the code}, from a repository of the project you move the card to. Edgar reads that file on its default branch before it moves the card. A move without a proof that holds, or a decline because the work belongs in one of those projects, goes back to you once; a second ends the run without a change.',
   ];
 }
 
@@ -550,6 +562,7 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
     'Reply with one JSON object: {"title": string, "type": "bug-fix" | "improvement" | "security-fix" | "performance-fix", "paths": [repository paths], "tests": [tests to add], "risk": "low" | "medium" | "high", "riskReason": string, "summary": string, "breaking": boolean, "migration"?: string}. If the card should get no code change after all, reply {"decline": string} with the reason instead.',
     'When a person must decide before you can plan, such as a trade-off, a risk only a person may accept, or a choice between valid options, reply {"ask": string, "options": [{"id": string, "label": string, "needs": "nothing" | "input" | "money" | "access" | "production" | "risk" | "irreversible"}], "recommended": string} instead: the question in plain words, 2 to 6 options, each id lowercase letters, digits and dashes, each label a short choice a person picks, and in recommended the id of the option you recommend. needs says what carrying an option out takes beyond your own work: "nothing" when Edgar can do it in this change with no further fact, "input" when a person must type, name or choose a value, or the one authority only a person holds: spending money, granting access, changing production, accepting a risk, or an act that cannot be undone. Edgar never asks a person: it takes the option you recommend when it needs "nothing", else another option that needs "nothing", and you plan with it; when no option needs "nothing", the run ends without a change. So weigh every option, including a smaller change that still fixes the card, and recommend the wisest one Edgar can carry out itself. Avoid "input" options: look a value such as a version or a tag up with your tools, or plan without it. Say which option you recommend in the question by its label, never by its place, such as "the first", since chat shows the question without the list. Do not say where or how to answer; Edgar says that. Use "decline" only when the card needs no code change at all, never to ask a question.',
     ...planMoveNote(state),
+    ...planProofNote(state),
     ...neighbourLines(state),
     ...protectedNote(
       state,

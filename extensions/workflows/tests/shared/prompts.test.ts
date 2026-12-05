@@ -76,7 +76,7 @@ describe('triagePrompt', () => {
   test('asks a move for a file as its proof, and asks nothing of a card that cannot move', () => {
     const state = seenState();
     expect(triagePrompt({ ...state, movable: ['api'] })).toContain(
-      'With "move", also add "proof": {"repository": "owner/name", "path": a file path}',
+      'With "move", also add "proof": {"repository": "owner/name", "path": a file path, "quote": one line of that file',
     );
     expect(triagePrompt(state)).not.toContain('"proof"');
   });

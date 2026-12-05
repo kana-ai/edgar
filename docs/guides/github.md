@@ -98,17 +98,17 @@ A card can ask for a review too. When a card assigned to EDGAR asks only for a r
 - It says which commit a merged pull request merged as, whether an open pull request conflicts with its base, and whether one commit holds another, by GitHub's compare.
 - A merge commit, which brings the base branch into a pull request that conflicts with it, is made through the Git Data API with both parents. It moves the branch without force.
 - It can close a pull request without merging it, and takes one already closed or merged as done. Closing a run's own pull request when a person cancels the run is not yet built.
-- It says whether a file or folder is on a repository's default branch, so a triage move that names a file as its proof is checked before the card moves.
+- It reads a file of at most 1 MiB on a repository's default branch, so a move by triage or the planner that names a file and a line as its proof is checked before the card moves.
 - The first push of a card run lays every commit its review rounds saved, the change and then each pass of review fixes, through the Git Data API, each on the one before, and moves the branch once, without force, so the pull request's checks run once.
 
 ### Code search for agents
 
-Each mount offers the tool `search_code`, which an agent calls as `<mountId>__search_code`, such as `github__search_code`. A session holds it when its `AGENT.md` lists that name under `tools`, its run's mode lists it in [`[modes]`](../reference/configuration.md#modes), and its runtime can offer extension tools. Claude Code and the Claude Agent SDK can; Codex cannot yet. A triage or planner session uses it to find which project's repository holds the code a card names before it moves the card or declines it.
+Each mount offers the tool `search_code`, which an agent calls as `<mountId>__search_code`, such as `github__search_code`. A session holds it when its `AGENT.md` lists that name under `tools`, its run's mode lists it in [`[modes]`](../reference/configuration.md#modes), and its runtime can offer extension tools. Claude Code and the Claude Agent SDK can; Codex cannot yet. A triage or planner session uses it to find which project's repository holds the code a card names, and the file and line it names as a move's proof.
 
 - It searches only the workspace's repositories: those the mount lists in `repos`, and those the projects' `[[repositories]]` name, unless an entry names another forge mount. It sends one `repo:` qualifier per repository, and refuses a query that holds `repo:`, `org:` or `user:`.
 - It answers at most 10 files, each with its repository, its path and the projects that work on that repository.
 - GitHub searches the default branch only, and at most 10 code searches a minute. The tool keeps to that limit itself. When the minute is used, or GitHub says to wait, it answers `rate_limited` with the seconds to wait, and sends nothing until then.
-- It keeps each answer it found for its query until `edgard` restarts, so asking again costs no search.
+- It keeps an answer with hits for its query for 10 minutes, so asking again costs no search. An answer with no hits is never kept, and says that no hits is not proof the code is absent, since GitHub indexes new code with a delay.
 - When GitHub refuses the token for code search, it answers `unavailable`, and when GitHub refuses the query, `invalid`. Neither fails the session. GitHub's documentation does not say whether an App's installation token may search code, so an App mount may answer `unavailable`.
 
 ## Before you start

@@ -1,3 +1,4 @@
+import { ok } from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { planReply } from '../../src/card/parts';
@@ -316,6 +317,9 @@ describe('a run that still waits at the planner question it asked before Edgar s
 const elsewhere =
   'No change is needed in sym-svc. As decided, the fix belongs in the kana-cli project.';
 
+/** A proof that the dev container is started in kana-cli, which the world's forge finds. */
+const proof = { repository: 'octo/kana-cli', path: 'cmd/up.go', quote: 'return push(image)' };
+
 /**
  * A world where the card's work can go to the kana-cli project, whose planner replies with each reply given in turn, the last one from then on.
  * @param replies The planner's replies, in order.
@@ -378,7 +382,7 @@ function expectMoved(
 describe('work that belongs to another project of the workspace is moved there, never declined', () => {
   test('a planner reply of move to a project the card can go to moves it there, as triage does', async () => {
     const reason = 'The dev container is started by kana-cli.';
-    const state = movableWorld(JSON.stringify({ move: { project: 'kana-cli', reason } }));
+    const state = movableWorld(JSON.stringify({ move: { project: 'kana-cli', reason, proof } }));
     const driven = await drive(flow(state), state, team);
     expectMoved(state, driven, reason);
     expect(driven.reached.slice(-2)).toEqual(['planned', 'ended']);
@@ -410,10 +414,45 @@ describe('work that belongs to another project of the workspace is moved there, 
     expect(comments(state).at(-1)).toContain('The page lives in web.');
   });
 
-  test('a decline that names one project the card can go to moves it there instead of cancelling the run', async () => {
-    const state = movableWorld(JSON.stringify({ decline: elsewhere }));
+  test('a decline that names one project the card can go to sends the planner back once for a move with a proof, and a move with one then moves it', async () => {
+    const reason = 'The dev container is started by kana-cli.';
+    const move = JSON.stringify({ move: { project: 'kana-cli', reason, proof } });
+    const state = movableWorld(JSON.stringify({ decline: elsewhere }), move);
     const driven = await drive(flow(state), state, team);
-    expectMoved(state, driven, elsewhere);
+    expectMoved(state, driven, reason);
+    const again = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1] ?? '';
+    expect(again).toContain('A card goes to kana-cli only by a move with a proof.');
+  });
+
+  test('a decline that names one project the card can go to, given twice, ends the run declined and moves nothing', async () => {
+    const decline = JSON.stringify({ decline: elsewhere });
+    const state = movableWorld(decline, decline);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.moves).toEqual([]);
+  });
+
+  test('a planner move whose file does not hold the quoted line goes back once with why, and a second one ends the run declined', async () => {
+    const move = JSON.stringify({
+      move: { project: 'kana-cli', reason: 'It is in kana-cli.', proof },
+    });
+    const state = movableWorld(move, move);
+    state.project.neighbours = [{ project: 'kana-cli', repository: 'octo/kana-cli' }];
+    state.fileRead = ok('package main\n');
+    const driven = await drive(flow(state), state, team);
+    expect(state.log).toContain('forge:fileText:octo/kana-cli:cmd/up.go');
+    const again = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1] ?? '';
+    expect(again).toContain('cmd/up.go in octo/kana-cli does not hold the quoted line');
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.moves).toEqual([]);
+  });
+
+  test('a planner move with no proof goes back once, and is never carried out unchecked', async () => {
+    const move = JSON.stringify({ move: { project: 'kana-cli', reason: 'It is in kana-cli.' } });
+    const state = movableWorld(move, move);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.moves).toEqual([]);
   });
 
   test('a decline that names several projects the card can go to, or a longer name that only starts with one, is declined as it stands', async () => {

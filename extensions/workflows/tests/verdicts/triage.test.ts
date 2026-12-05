@@ -119,7 +119,7 @@ describe('parseTriage', () => {
   );
   test('a move keeps the file it names as its proof, and leaves out a proof it cannot read', () => {
     const move = { decision: 'move', reason: 'It is in api.', project: 'api' } as const;
-    const proof = { repository: 'octo/api', path: 'src/stats.go' } as const;
+    const proof = { repository: 'octo/api', path: 'src/stats.go', quote: 'func ingest()' } as const;
     expect(parseTriage({ ...move, proof }).proof).toEqual(proof);
     const bad = parseTriage({ ...move, proof: { repository: 'not a repository', path: '' } });
     expect([bad.decision, bad.proof, bad.issues]).toEqual(['move', undefined, []]);

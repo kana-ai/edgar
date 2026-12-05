@@ -1,0 +1,159 @@
+import {
+  ok,
+  type CallFailure,
+  type Forge,
+  type ProviderError,
+  type RepositoryName,
+  type Result,
+} from '@edgar/core';
+import type { StepContext } from '@edgar/engine';
+import { z } from 'zod';
+import type { CardPorts } from '../shared/ports';
+import { carried, Reply, replyJson } from '../shared/reply';
+import { Triaged, type ProjectFacts } from '../shared/state';
+import type { MoveProof } from '../verdicts/triage';
+import { PlanMove } from './plan';
+import { forgeOf } from './push';
+
+/** A planner's reply, with why the proof of the move it answered did not hold, absent when it held, could not be checked, was no move, or was stored before the check. */
+export const PlanChecked = Reply.extend({ disproved: z.string().min(1).max(300).optional() });
+
+/** What a move's proof is checked against: the run's project, whose forge reads the file, and the projects the card can go to. */
+export interface ProofFacts {
+  readonly project: ProjectFacts;
+  readonly movable: readonly string[];
+}
+
+/** The most characters a reason a proof did not hold takes, so it fits the reply it is kept with. */
+const reasonLimit = 280;
+
+/**
+ * Puts a path a model wrote in the form a forge reads: no leading slash or `./`, no doubled or trailing slash.
+ * @param path The path as written.
+ * @returns The path from the repository's root.
+ */
+function rootPath(path: string): string {
+  return path
+    .trim()
+    .replace(/\/{2,}/g, '/')
+    .replace(/^(?:\.?\/)+/, '')
+    .replace(/\/+$/, '');
+}
+
+/**
+ * Collapses every run of white space to one space, so a quote matches the file whatever its indentation or line breaks.
+ * @param text The text.
+ * @returns The text with single spaces, trimmed.
+ */
+function spaced(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Tells an outage from a refusal: only a failure that may pass, or a forge that is down or rate limited, leaves the proof unknown.
+ * @param failure The forge's failure.
+ * @returns True for an outage.
+ */
+function outage(failure: ProviderError): boolean {
+  return (
+    failure.retry === 'temporary' ||
+    failure.kind === 'unavailable' ||
+    failure.kind === 'rate_limited'
+  );
+}
+
+/**
+ * Lists every repository of a project the card can go to, first one first; a state stored before the full list was kept has only the first.
+ * @param facts The run's project, with the workspace's other projects.
+ * @param target The project the card moves to.
+ * @returns The repositories, empty when the project is not listed.
+ */
+function repositoriesOf(facts: ProofFacts, target: string): readonly RepositoryName[] {
+  const entry = facts.project.neighbours.find((neighbour) => neighbour.project === target);
+  return entry === undefined ? [] : (entry.repositories ?? [entry.repository]);
+}
+
+/**
+ * Reads the proof's file through the forge and says why it does not show the code: missing, a folder, too large, refused, or without the quoted line.
+ * @param reader The forge's file reader.
+ * @param repository The repository, as the workspace names it.
+ * @param proof The proof.
+ * @param signal Stops the forge call.
+ * @returns Why the proof did not hold, or undefined when it held or the forge is out.
+ */
+async function quoteMissing(
+  reader: NonNullable<Forge['fileText']>,
+  repository: RepositoryName,
+  proof: MoveProof,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  const path = rootPath(proof.path);
+  if (path === '') return 'The proof names no file.';
+  const read = await reader(repository, path, signal);
+  if (!read.ok)
+    return outage(read.error) ? undefined : `Edgar could not read ${path} in ${repository}.`;
+  if (read.value === undefined)
+    return `${path} is not a file of at most 1 MiB on the default branch of ${repository}.`;
+  if (spaced(read.value).includes(spaced(proof.quote))) return undefined;
+  return `${path} in ${repository} does not hold the quoted line.`;
+}
+
+/**
+ * Checks the proof of a move, by triage or the planner: it must name a file in a repository of the project the card moves to, and a line that file holds on the default branch, read through the forge. A move to a project the card cannot go to is left to the move itself; a forge that cannot read files, or is out, lets the move go, so an outage never holds a card.
+ * shortcut: the target's repository is read through the run project's forge mount, since the project facts carry no mount for it; add the mount to the neighbours when a workspace mixes forges.
+ * @param ports The ports, for the forge.
+ * @param facts The run's project and the projects the card can go to.
+ * @param target The project the move names.
+ * @param proof The proof the move names.
+ * @param signal Stops the forge call.
+ * @returns Why the proof did not hold, or undefined when it held or could not be checked.
+ */
+export async function disproof(
+  ports: Pick<CardPorts, 'forges'>,
+  facts: ProofFacts,
+  target: string | undefined,
+  proof: MoveProof | undefined,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  if (target === undefined || !facts.movable.includes(target)) return undefined;
+  if (proof === undefined)
+    return `The move names no proof. Add "proof": {"repository", "path", "quote"}: a file in ${target}'s repository and one line of it that shows the code.`;
+  const repositories = repositoriesOf(facts, target);
+  if (repositories.length === 0) return undefined;
+  const named = proof.repository.toLowerCase();
+  const repository = repositories.find((entry) => entry.toLowerCase() === named);
+  if (repository === undefined)
+    return `The proof names ${proof.repository}, but ${target} works on ${repositories.join(', ')}.`.slice(
+      0,
+      reasonLimit,
+    );
+  const forge = forgeOf(ports, facts.project.mount);
+  const reader = forge.ok ? forge.value.fileText : undefined;
+  if (reader === undefined) return undefined;
+  return (await quoteMissing(reader, repository, proof, signal))?.slice(0, reasonLimit);
+}
+
+/**
+ * Checks the proof of a move the planner answered before the reply is read, as triage's moves are checked; any other reply passes as it is.
+ * shortcut: the projects the card can go to are those the plan's state was stored with, so a state stored before they were read checks none; read them again here when that matters.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param reply The planner's reply.
+ * @param signal Stops the forge call.
+ * @returns The reply with why its move's proof did not hold, or the failure to read the stored state.
+ */
+export async function checkedPlan(
+  ports: CardPorts,
+  context: StepContext,
+  reply: Reply,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof PlanChecked>, CallFailure>> {
+  const json = replyJson(reply.text);
+  const moving = PlanMove.safeParse(json.ok ? json.value : undefined);
+  if (!moving.success) return ok(reply);
+  const stored = await carried(ports, context, 'plan', Triaged);
+  if (!stored.ok) return stored;
+  const { project, proof } = moving.data.move;
+  const why = await disproof(ports, stored.value, project, proof, signal);
+  return ok(why === undefined ? reply : { ...reply, disproved: why });
+}

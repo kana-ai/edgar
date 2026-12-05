@@ -87,14 +87,14 @@ function withoutReview(built: CardPorts): CardPorts {
 }
 
 /**
- * A forge over the world that cannot tell whether a path is on a default branch.
+ * A forge over the world that cannot read files.
  * @param built The world's ports.
  * @returns The ports with that forge.
  */
-function withoutPathCheck(built: CardPorts): CardPorts {
+function withoutFileText(built: CardPorts): CardPorts {
   const forge = built.forges.get('github');
   if (forge === undefined) throw new Error('the world has no forge');
-  const { hasPath: _hasPath, ...rest } = forge;
+  const { fileText: _fileText, ...rest } = forge;
   const without: Forge = rest;
   return { ...built, forges: new Map([['github', without]]) };
 }
@@ -196,6 +196,7 @@ describe('triaged with a move', () => {
       reason: 'The image is built in octo/api.',
       facts: [],
       ...(project === undefined ? {} : { project }),
+      proof: { repository: 'octo/api', path: 'src/build/image.go', quote: 'return push(image)' },
     });
 
   test('starts the run in the other project, tells the card and ends done', async () => {
@@ -255,24 +256,27 @@ describe('triaged with a move', () => {
 });
 
 describe('a move carries a proof Edgar checks', () => {
-  const proven = (path: string | undefined, repository = 'octo/api') =>
+  const line = 'return push(image)';
+  const proven = (path: string | undefined, repository = 'octo/api', quote = line) =>
     JSON.stringify({
       decision: 'move',
       reason: 'The image is built in octo/api.',
       facts: [],
       project: 'api',
-      ...(path === undefined ? {} : { proof: { repository, path } }),
+      ...(path === undefined ? {} : { proof: { repository, path, quote } }),
     });
 
   /**
-   * Builds a world whose card may move to the api project, with triage's replies in order.
+   * Builds a world whose card may move to the api project, which works on two repositories, with triage's replies in order.
    * @param replies Triage's replies, the last one repeated.
    * @returns The world.
    */
   function movable(...replies: readonly string[]): World {
     const state = world();
     state.movable = ['api'];
-    state.project.neighbours = [{ project: 'api', repository: 'octo/api' }];
+    state.project.neighbours = [
+      { project: 'api', repository: 'octo/api', repositories: ['octo/api', 'octo/api-workers'] },
+    ];
     state.effects['triage'] = replies.map((reply) => (current) => {
       current.replies.triage = reply;
     });
@@ -286,62 +290,156 @@ describe('a move carries a proof Edgar checks', () => {
    */
   const triages = (state: World) => state.log.filter((entry) => entry === 'agent:triage').length;
 
-  test('a proof the forge finds on the default branch moves the card at once', async () => {
-    const state = movable(proven('src/build/image.go'));
+  /**
+   * The forge reads the run asked for.
+   * @param state The world.
+   * @returns Each read, as repository:path.
+   */
+  const reads = (state: World) =>
+    state.log.flatMap((entry) =>
+      entry.startsWith('forge:fileText:') ? [entry.slice('forge:fileText:'.length)] : [],
+    );
+
+  test('a file that holds the quoted line, whatever its spacing, moves the card at once', async () => {
+    const state = movable(proven('src/build/image.go', 'octo/api', '  return   push(image) '));
     const driven = await drive(flow(state), state, team);
     expect(state.stored.get('ended')).toEqual({ moved: { project: 'api' } });
-    expect(state.log).toContain('forge:hasPath:octo/api:src/build/image.go');
+    expect(reads(state)).toEqual(['octo/api:src/build/image.go']);
     expect([triages(state), driven.failure]).toEqual([1, undefined]);
   });
 
-  test('a proof the forge does not find goes back to triage once with why, and a found one then moves the card', async () => {
-    const state = movable(proven('src/wrong.go'), proven('src/build/image.go'));
-    state.pathFound = ok(false);
+  test('a proof in any repository of the target project counts', async () => {
+    const state = movable(proven('cmd/worker.go', 'Octo/API-Workers'));
+    await drive(flow(state), state, team);
+    expect(reads(state)).toEqual(['octo/api-workers:cmd/worker.go']);
+    expect(state.stored.get('ended')).toEqual({ moved: { project: 'api' } });
+  });
+
+  test.each([
+    ['/src/build/image.go', 'src/build/image.go'],
+    ['./src//build/', 'src/build'],
+  ])('reads the path %p as %p', async (written, read) => {
+    const state = movable(proven(written));
+    await drive(flow(state), state, team);
+    expect(reads(state)[0]).toBe(`octo/api:${read}`);
+  });
+
+  test('a file without the quoted line goes back to triage once with why, and a proof that holds then moves the card', async () => {
+    const state = movable(proven('README.md'), proven('src/build/image.go'));
+    state.fileRead = ok('# api\n');
     state.effects['triage']?.splice(1, 1, (current) => {
       current.replies.triage = proven('src/build/image.go');
-      current.pathFound = ok(true);
+      current.fileRead = ok(`  ${line}\n`);
     });
     const driven = await drive(flow(state), state, team);
     expect(triages(state)).toBe(2);
-    expect(state.prompts.at(-1)).toContain('src/wrong.go is not on the default branch of octo/api');
+    expect(state.prompts[1]).toContain('README.md in octo/api does not hold the quoted line');
     expect(state.stored.get('ended')).toEqual({ moved: { project: 'api' } });
     expect(driven.failure).toBeUndefined();
   });
 
-  test('a move without a proof goes back to triage once, and the same move a second time stands', async () => {
-    const state = movable(proven(undefined));
-    await drive(flow(state), state, team);
+  test.each([
+    ['no proof', proven(undefined), 'The move names no proof'],
+    ['a folder or missing file', proven('src'), 'src is not a file of at most 1 MiB'],
+    [
+      'another repository',
+      proven('main.go', 'octo/web'),
+      'but api works on octo/api, octo/api-workers',
+    ],
+  ])(
+    'a move with %s goes back to triage once, and is worked here when it does not hold again',
+    async (_name, reply, why) => {
+      const state = movable(reply);
+      if (reply.includes('"src"')) state.fileRead = ok(undefined);
+      const driven = await drive(flow(state), state, team);
+      expect(triages(state)).toBe(2);
+      expect(state.prompts[1]).toContain(why);
+      expect(state.moves).toEqual([]);
+      expect(driven.reached).toContain('plan');
+      expect(JSON.stringify(state.stored.get('plan'))).toContain(
+        'could not prove the code is there',
+      );
+    },
+  );
+
+  test('a move after a reply that was sent back for its format is checked too, and worked here when its proof fails', async () => {
+    const state = movable('not json', proven('README.md'));
+    state.fileRead = ok('# api\n');
+    const driven = await drive(flow(state), state, team);
     expect(triages(state)).toBe(2);
-    expect(state.prompts.at(-1)).toContain('The move names no proof');
-    expect(state.log.filter((entry) => entry.startsWith('forge:hasPath'))).toEqual([]);
-    expect(state.stored.get('ended')).toEqual({ moved: { project: 'api' } });
+    expect(state.moves).toEqual([]);
+    expect(driven.reached).toContain('plan');
   });
 
-  test('a proof that fails twice lets the second decision stand, with no third triage', async () => {
-    const state = movable(proven('src/wrong.go'), proven('src/still-wrong.go'));
-    state.pathFound = ok(false);
+  test('a path the forge refuses is no proof, and the move is not carried out', async () => {
+    const state = movable(proven('src/build/image.go'));
+    state.fileRead = err({ ...unexpected, kind: 'rejected' as const, retry: 'permanent' as const });
     await drive(flow(state), state, team);
-    expect(triages(state)).toBe(2);
-    expect(state.stored.get('ended')).toEqual({ moved: { project: 'api' } });
-  });
-
-  test('a proof in another repository than the target project goes back to triage once', async () => {
-    const state = movable(proven('src/build/image.go', 'octo/web'));
-    await drive(flow(state), state, team);
-    expect(triages(state)).toBe(2);
-    expect(state.prompts.at(-1)).toContain('but api works on octo/api');
+    expect(state.moves).toEqual([]);
+    expect(state.prompts[1]).toContain('Edgar could not read src/build/image.go in octo/api');
   });
 
   test.each([
-    ['the forge fails', err(unexpected)],
-    ['the forge cannot tell', undefined],
+    [
+      'the forge is out',
+      err({ ...unexpected, kind: 'unavailable' as const, retry: 'temporary' as const }),
+    ],
+    ['the forge cannot read files', undefined],
   ])('a check that cannot be made lets the move go when %s', async (_name, answer) => {
     const state = movable(proven('src/build/image.go'));
-    if (answer !== undefined) state.pathFound = answer;
-    const change = answer === undefined ? withoutPathCheck : (built: CardPorts) => built;
+    if (answer !== undefined) state.fileRead = answer;
+    const change = answer === undefined ? withoutFileText : (built: CardPorts) => built;
     await drive(flow(state, change), state, team);
     expect(triages(state)).toBe(1);
     expect(state.stored.get('ended')).toEqual({ moved: { project: 'api' } });
+  });
+});
+
+describe('a decline because the code is elsewhere', () => {
+  const declining = (reason: string, elsewhere?: boolean) =>
+    JSON.stringify({
+      decision: 'nothing',
+      reason,
+      facts: [],
+      ...(elsewhere === undefined ? {} : { elsewhere }),
+    });
+
+  /**
+   * Builds a world whose card may move to api, with triage's replies in order.
+   * @param replies Triage's replies.
+   * @returns The world.
+   */
+  function declinable(...replies: readonly string[]): World {
+    const state = world();
+    state.movable = ['api'];
+    state.effects['triage'] = replies.map((reply) => (current) => {
+      current.replies.triage = reply;
+    });
+    return state;
+  }
+
+  test('a flagged decline goes back once asking for a move, and is worked when given again', async () => {
+    const state = declinable(declining('The code is not in this repository.', true));
+    const driven = await drive(flow(state), state, team);
+    expect(state.log.filter((entry) => entry === 'agent:triage')).toHaveLength(2);
+    expect(state.prompts[1]).toContain(
+      'a decline because the code is in another project is not allowed',
+    );
+    expect(driven.reached).toContain('plan');
+    expect(state.notified.map((entry) => entry.key)).not.toContain('declined');
+  });
+
+  test('a decline that names a project the card can go to goes back once, and stands when given again unflagged', async () => {
+    const state = declinable(declining('This belongs to api.'));
+    const driven = await drive(flow(state), state, team);
+    expect(state.log.filter((entry) => entry === 'agent:triage')).toHaveLength(2);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+  });
+
+  test('a decline that names no project the card can go to stands at once', async () => {
+    const state = declinable(declining('Already fixed upstream.'));
+    await drive(flow(state), state, team);
+    expect(state.log.filter((entry) => entry === 'agent:triage')).toHaveLength(1);
   });
 });
 

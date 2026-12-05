@@ -17,13 +17,19 @@ export const ProposedClose = z.strictObject({
   reason: silenceReason.exclude(['accepted']),
 });
 
-/** The file a "move" names as its proof: a path in the repository of the project it moves to, which Edgar checks is on that repository's default branch before the move. */
-const MoveProof = z.strictObject({
+/** What a move names as its proof: a file in a repository of the project it moves to, and one line of that file that shows the code, which Edgar checks on the default branch before the move. */
+export const MoveProof = z.strictObject({
   repository: PullWatch.shape.repository,
   path: z.string().trim().min(1).max(500),
+  quote: z.string().trim().min(1).max(300),
 });
+/** What a move names as its proof. */
+export type MoveProof = z.infer<typeof MoveProof>;
 
-/** What triage decides about a card assigned to Edgar: "work" goes on to a plan, "nothing" ends the run with the reason on the card, "person" ends it and tells a person where questions go, "review" asks for a review of the pull request it names and ends the run, "move" hands a finding to the project it names, and "wait" waits for the earlier run it names in `run`, by its card's link, to plan, then triages again; "person" may say in `ask`, in one sentence, what the person must do, and in `close` how to close the finding the card is in its scanner, a close that cannot be read being left out, so it never sinks the decision; "move" may name in `proof` the file that shows the code is in the project it moves to, a proof that cannot be read being left out too; it never asks first, since an assigned card means go. Its reason is cut at a word past 1000 characters, since no step branches on it, and an answer that leaves its facts out cites none. */
+/** A flag the model sets, or undefined for any other value, so it never sinks the decision. */
+const Flag = z.union([z.boolean(), z.unknown().transform(() => undefined)]);
+
+/** What triage decides about a card assigned to Edgar: "work" goes on to a plan, "nothing" ends the run with the reason on the card, "person" ends it and tells a person where questions go, "review" asks for a review of the pull request it names and ends the run, "move" hands a finding to the project it names, and "wait" waits for the earlier run it names in `run`, by its card's link, to plan, then triages again; "person" may say in `ask`, in one sentence, what the person must do, and in `close` how to close the finding the card is in its scanner, a close that cannot be read being left out, so it never sinks the decision; "move" may name in `proof` the file that shows the code is in the project it moves to, a proof that cannot be read being left out too; and "elsewhere" says a decline rests on the code being in another project; it never asks first, since an assigned card means go. Its reason is cut at a word past 1000 characters, since no step branches on it, and an answer that leaves its facts out cites none. */
 export const TriageAnswer = z
   .strictObject({
     decision: z.enum(['work', 'nothing', 'person', 'review', 'move', 'wait']),
@@ -35,6 +41,7 @@ export const TriageAnswer = z
     ask: prose(1000).optional(),
     close: z.union([ProposedClose, z.unknown().transform(() => undefined)]).optional(),
     proof: z.union([MoveProof, z.unknown().transform(() => undefined)]).optional(),
+    elsewhere: Flag.optional(),
   })
   .refine((answer) => answer.decision !== 'review' || answer.pull !== undefined, {
     path: ['pull'],
@@ -63,7 +70,8 @@ export interface TriageVerdict {
   readonly run?: string;
   readonly ask?: string;
   readonly close?: z.infer<typeof ProposedClose>;
-  readonly proof?: z.infer<typeof MoveProof>;
+  readonly proof?: MoveProof;
+  readonly elsewhere?: boolean;
   readonly unreadable: number;
   readonly issues: readonly TriageIssue[];
 }
@@ -97,7 +105,18 @@ export function factName(fact: FactRef): string {
 export function parseTriage(value: unknown): TriageVerdict {
   const parsed = TriageAnswer.safeParse(value);
   if (parsed.success) {
-    const { decision, reason, facts: cited, pull, project, run, ask, close, proof } = parsed.data;
+    const {
+      decision,
+      reason,
+      facts: cited,
+      pull,
+      project,
+      run,
+      ask,
+      close,
+      proof,
+      elsewhere,
+    } = parsed.data;
     const facts = cited.flatMap((fact) => (fact === undefined ? [] : [fact]));
     const unreadable = cited.length - facts.length;
     return {
@@ -110,6 +129,7 @@ export function parseTriage(value: unknown): TriageVerdict {
       ...(ask === undefined ? {} : { ask }),
       ...(close === undefined ? {} : { close }),
       ...(proof === undefined ? {} : { proof }),
+      ...(elsewhere === undefined ? {} : { elsewhere }),
       unreadable,
       issues: [],
     };
