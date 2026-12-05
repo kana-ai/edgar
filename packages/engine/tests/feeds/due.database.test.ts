@@ -44,18 +44,93 @@ async function waitingOn(signal: string): Promise<RunId> {
   return fence.runId;
 }
 
+const bounds = { limit: 10, seconds: 60, budget: 15 };
+
+/**
+ * Moves a run's next check earlier, as time passing would.
+ * @param run The run.
+ * @param seconds How far.
+ * @returns Once moved.
+ */
+async function passed(run: RunId, seconds: number): Promise<void> {
+  await database()
+    .updateTable('watch_checks')
+    .set({ due_at: sql<Date>`due_at - make_interval(secs => ${seconds})` })
+    .where('run_id', '=', run)
+    .execute();
+}
+
+/**
+ * Claims the due runs waiting on a signal in a transaction of its own.
+ * @param signal The signal.
+ * @returns The claimed run ids.
+ */
+async function claim(signal: string): Promise<readonly string[]> {
+  return database()
+    .transaction()
+    .execute((open) => claimChecks(open, signal, bounds));
+}
+
+/**
+ * Waits a while, so another transaction can get as far as it will.
+ * @param milliseconds How long.
+ * @returns Once the time passed.
+ */
+async function pause(milliseconds: number): Promise<void> {
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, milliseconds);
+  });
+}
+
 describe('claimChecks', () => {
+  test('leases a claimed batch for its whole check budget, so a second worker cannot claim it an interval later while it is still being checked', async () => {
+    const run = await waitingOn('acme.leased');
+    const first = await claim('acme.leased');
+    await passed(run, 61);
+    const meanwhile = await claim('acme.leased');
+    await passed(run, bounds.limit * bounds.budget);
+    expect([first, meanwhile, await claim('acme.leased')]).toEqual([[run], [], [run]]);
+  });
+
+  test('claims no run whose due time another worker pushed forward while this claim waited on its row', async () => {
+    const run = await waitingOn('acme.pushed');
+    await claim('acme.pushed');
+    await passed(run, 3600);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let pushed = false;
+    const other = database()
+      .transaction()
+      .execute(async (open) => {
+        await open
+          .updateTable('watch_checks')
+          .set({ due_at: sql<Date>`now() + interval '1 hour'` })
+          .where('run_id', '=', run)
+          .execute();
+        pushed = true;
+        await held;
+      });
+    while (!pushed) await pause(10);
+    const claiming = claim('acme.pushed');
+    await pause(300);
+    release();
+    await other;
+    expect(await claiming).toEqual([]);
+  });
+
   test('two workers claiming at once claim a waiting run once between them', async () => {
     const run = await waitingOn('acme.raced');
     const [first, second] = await race(
       database(),
       async (open, meet) => {
         await meet();
-        return ok(await claimChecks(open, 'acme.raced', 10, 60));
+        return ok(await claimChecks(open, 'acme.raced', bounds));
       },
       async (open, meet) => {
         await meet();
-        return ok(await claimChecks(open, 'acme.raced', 10, 60));
+        return ok(await claimChecks(open, 'acme.raced', bounds));
       },
     );
     const claimed = [first, second].flatMap((result) => (result.ok ? result.value : ['failed']));
@@ -65,18 +140,10 @@ describe('claimChecks', () => {
   test('claims a run again once its check is due, and never a run waiting on another signal', async () => {
     const run = await waitingOn('acme.due');
     await waitingOn('acme.other');
-    const claim = () =>
-      database()
-        .transaction()
-        .execute((open) => claimChecks(open, 'acme.due', 10, 60));
-    const first = await claim();
-    const early = await claim();
-    await database()
-      .updateTable('watch_checks')
-      .set({ due_at: sql<Date>`now() - interval '1 second'` })
-      .where('run_id', '=', run)
-      .execute();
-    expect([first, early, await claim()]).toEqual([[run], [], [run]]);
+    const first = await claim('acme.due');
+    const early = await claim('acme.due');
+    await passed(run, bounds.seconds + bounds.limit * bounds.budget);
+    expect([first, early, await claim('acme.due')]).toEqual([[run], [], [run]]);
   });
 });
 

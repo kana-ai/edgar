@@ -12,7 +12,7 @@ import {
 import { transaction, type Database, type DatabaseFailure } from '@edgar/database';
 import { z } from 'zod';
 import { sendSignal } from '../store/signals';
-import { checkSeconds } from './due';
+import { boundsOf, passDeadline } from './due';
 import { faultOf, troubled, type WatchFailure, type WatchFault } from './faults';
 import { PullWatch, waitingRuns } from './pulls';
 
@@ -78,8 +78,10 @@ export interface DeployOptions {
   readonly held: Map<string, boolean>;
   /** Each project's releases target as its configuration names it now, by project name; a waiting run is judged against it, so a project that moves its target moves the runs already waiting, and a project missing here keeps the target stored at the merge. */
   readonly targets?: ReadonlyMap<string, DeployTarget>;
-  /** How long after a check a run is due again, in seconds; `checkSeconds` unless set. */
+  /** How long after a check a run is due again, in seconds; 60 unless set. */
   readonly checkSeconds?: number;
+  /** How long one check may take, in seconds, for the lease on a claimed batch; 15 unless set. */
+  readonly checkBudgetSeconds?: number;
 }
 
 /** Where a watched fix stands: running on every fleet, past its deadline without that, or still to wait for. */
@@ -216,30 +218,32 @@ async function watchOne(
 }
 
 /**
- * One deploy watch pass, whose provider and forge calls are background work: each run waiting on `deploy.live` whose check is due is claimed, so one worker checks it per interval however many workers watch, and is told once when its merged fix runs on every fleet of its environment, or when its wait is overdue; the provider is asked once per service and environment in a pass.
+ * One deploy watch pass, whose provider and forge calls are background work: each run waiting on `deploy.live` whose check is due is claimed under a lease, so one worker checks it per interval however many workers watch, the pass stopping before the lease runs out, and is told once when its merged fix runs on every fleet of its environment, or when its wait is overdue; the provider is asked once per service and environment in a pass.
  * @param database The typed database.
- * @param options The releases, forges, release, stop signal, pass size, clock, known answers and check interval.
+ * @param options The releases, forges, release, stop signal, pass size, clock, known answers, check interval and check budget.
  * @returns The tally, or the database failure of the claim.
  */
 export async function watchDeploys(
   database: Database,
   options: DeployOptions,
 ): Promise<Result<DeployTally, DatabaseFailure>> {
-  const seconds = options.checkSeconds ?? checkSeconds;
-  const rows = await waitingRuns(database, deploySignal, options.limit, seconds);
+  const bounds = boundsOf(options);
+  const deadline = passDeadline(bounds);
+  const rows = await waitingRuns(database, deploySignal, bounds);
   if (!rows.ok) return rows;
   const tally = { checked: 0, live: 0, overdue: 0 };
   const failures: WatchFailure[] = [];
   const placements: Placements = new Map();
   const quiet = { ...options, signal: inBackground(options.signal) };
+  const after = { release: options.release, seconds: bounds.seconds };
   for (const row of rows.value) {
-    if (options.signal.aborted) break;
+    if (options.signal.aborted || Date.now() >= deadline) break;
     const outcome = await watchOne(database, row, quiet, placements);
     tally.checked += 1;
     if (typeof outcome === 'object') failures.push({ ...outcome, runId: row.runId });
     else if (outcome !== 'waiting') tally[outcome] += 1;
     const fault = typeof outcome === 'object' ? outcome : undefined;
-    const kept = await troubled(database, row.runId, 'deploy', fault, options);
+    const kept = await troubled(database, row.runId, 'deploy', fault, after);
     if (kept !== undefined) failures.push({ ...kept, runId: row.runId });
   }
   const failed = new Set(failures.map((failure) => failure.runId)).size;

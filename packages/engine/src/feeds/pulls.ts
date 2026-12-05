@@ -21,7 +21,7 @@ import { owe } from '../delivery/owe';
 import { cardClosedSignal, pullSignal, sendSignal } from '../store/signals';
 import { settleKept, StoredFeed, storeComments, takeHeld } from './comments';
 import type { CommentFeed, CommentOptions } from './intake';
-import { checkSeconds, claimChecks, claimSweep } from './due';
+import { boundsOf, claimChecks, claimSweep, passDeadline, type ClaimBounds } from './due';
 import { faultOf, troubled, type WatchFailure, type WatchFault } from './faults';
 import { writerUnderWay } from './revisions';
 
@@ -57,8 +57,10 @@ export interface WatchOptions {
   readonly signal: AbortSignal;
   readonly limit: number;
   readonly intake?: WatchIntake | undefined;
-  /** How long after a check a run, and the sweep of kept comments, is due again, in seconds; `checkSeconds` unless set. */
+  /** How long after a check a run, and the sweep of kept comments, is due again, in seconds; 60 unless set. */
   readonly checkSeconds?: number;
+  /** How long one check may take, in seconds, for the lease on a claimed batch; 15 unless set. */
+  readonly checkBudgetSeconds?: number;
 }
 
 /** A run waiting on a signal: its id, its waiting step's input, when it first waited at that step, its project, and the feed that started it. */
@@ -74,13 +76,12 @@ interface WaitingRow {
  * Claims the runs waiting on a signal whose check is due, as `claimChecks` says, and reads them with the input of their waiting step, when the run first waited at that step, so a wait it came back to after deciding again still reads every comment since the first, and their project's name, least recently changed first.
  * @param database The typed database.
  * @param signal The signal they wait on.
- * @param limit The most runs to claim.
- * @param seconds How long until each claimed run is due again.
+ * @param bounds The most runs to claim, the interval and one check's budget.
  * @returns The claimed runs and step inputs, or the database failure.
  */
-export function waitingRuns(database: Database, signal: string, limit: number, seconds: number) {
+export function waitingRuns(database: Database, signal: string, bounds: ClaimBounds) {
   return transaction(database, async (open) => {
-    const claimed = await claimChecks(open, signal, limit, seconds);
+    const claimed = await claimChecks(open, signal, bounds);
     if (claimed.length === 0) return ok([]);
     return ok(
       await open
@@ -313,31 +314,33 @@ async function watchOne(
 }
 
 /**
- * One watch pass, whose forge calls are background work: first, once per interval across every worker, the comments kept for busy runs that nothing else will take are acted on, as `settleKept` says, each run on its own so one that fails is reported and never stops the pass (when even the claim of the sweep or the list of those runs cannot be read, the claim of waiting runs right after reports the database failure); then each run waiting on `pull.closed` whose check is due is claimed, so one worker checks it per interval, and gets the forge's word on its pull request; merged, closed or a conflict sends the signal once, so the run goes on and decides; on one still open, the comments kept for it are taken and the comments written since the wait began go to the comment intake.
+ * One watch pass, whose forge calls are background work: first, once per interval across every worker, the comments kept for busy runs that nothing else will take are acted on, as `settleKept` says, each run on its own so one that fails is reported and never stops the pass (when even the claim of the sweep or the list of those runs cannot be read, the claim of waiting runs right after reports the database failure); then each run waiting on `pull.closed` whose check is due is claimed under a lease, so one worker checks it per interval, the pass stopping before the lease runs out, and gets the forge's word on its pull request; merged, closed or a conflict sends the signal once, so the run goes on and decides; on one still open, the comments kept for it are taken and the comments written since the wait began go to the comment intake.
  * @param database The typed database.
- * @param options The forges, release, stop signal, pass size and check interval.
+ * @param options The forges, release, stop signal, pass size, check interval and check budget.
  * @returns The tally, or the database failure of the claim.
  */
 export async function watchPulls(
   database: Database,
   options: WatchOptions,
 ): Promise<Result<PullTally, DatabaseFailure>> {
-  const seconds = options.checkSeconds ?? checkSeconds;
+  const bounds = boundsOf(options);
+  const deadline = passDeadline(bounds);
   const failures: WatchFailure[] = [];
-  const kept = await keptFailures(database, options.intake, seconds);
+  const kept = await keptFailures(database, options.intake, bounds.seconds);
   failures.push(...kept);
-  const rows = await waitingRuns(database, pullSignal, options.limit, seconds);
+  const rows = await waitingRuns(database, pullSignal, bounds);
   if (!rows.ok) return rows;
   const tally = { checked: 0, closed: 0, failed: 0 };
   const quiet = { ...options, signal: inBackground(options.signal) };
+  const after = { release: options.release, seconds: bounds.seconds };
   for (const row of rows.value) {
-    if (options.signal.aborted) break;
+    if (options.signal.aborted || Date.now() >= deadline) break;
     const outcome = await watchOne(database, row, quiet);
     tally.checked += 1;
     if (outcome === 'closed') tally.closed += 1;
     const fault = typeof outcome === 'object' ? outcome : undefined;
     if (fault !== undefined) failures.push({ ...fault, runId: row.runId });
-    const trouble = await troubled(database, row.runId, 'pull', fault, options);
+    const trouble = await troubled(database, row.runId, 'pull', fault, after);
     if (trouble !== undefined) failures.push({ ...trouble, runId: row.runId });
   }
   const failed = new Set(failures.map((failure) => failure.runId)).size;

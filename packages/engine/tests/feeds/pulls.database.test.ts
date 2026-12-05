@@ -460,6 +460,74 @@ describe('watchPulls across workers', () => {
       .execute();
   }
 
+  /**
+   * Reads when a run's watch next checks it.
+   * @param run The run.
+   * @returns The due time.
+   */
+  async function dueOf(run: RunId): Promise<Date> {
+    const row = await database()
+      .selectFrom('watch_checks')
+      .select('due_at')
+      .where('run_id', '=', run)
+      .executeTakeFirstOrThrow();
+    return row.due_at;
+  }
+
+  /**
+   * A forge whose pull requests stay open and whose every read takes a while.
+   * @param milliseconds How long each read takes.
+   * @returns The forge.
+   */
+  function slowForge(milliseconds: number): Forge {
+    const open = forgeOf(
+      new Map<number, Said>([
+        [3, 'open'],
+        [4, 'open'],
+      ]),
+    );
+    return {
+      ...open,
+      pull: async (repository, number, signal) => {
+        await pause(milliseconds);
+        return open.pull(repository, number, signal);
+      },
+    };
+  }
+
+  test('makes a run due one interval after its check ends, not after the claim', async () => {
+    await forgetPullWaits();
+    const run = await waitingOn({ mount: 'github', repository: 'acme/app', number: 3 });
+    const options = {
+      forges: new Map([['github', slowForge(1500)]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+    };
+    await watchPulls(database(), options);
+    const left = await sql<{ readonly seconds: number }>`
+      SELECT extract(epoch FROM due_at - now())::float8 AS seconds FROM watch_checks WHERE run_id = ${run}`.execute(
+      database(),
+    );
+    expect(left.rows[0]?.seconds).toBeGreaterThan(59);
+    expect(left.rows[0]?.seconds).toBeLessThanOrEqual(60);
+  });
+
+  test('stops starting checks once the budget of its batch is spent, so a check never outlives the lease', async () => {
+    await forgetPullWaits();
+    await waitingOn({ mount: 'github', repository: 'acme/app', number: 3 });
+    await waitingOn({ mount: 'github', repository: 'acme/app', number: 4 });
+    const pass = await watchPulls(database(), {
+      forges: new Map([['github', slowForge(100)]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 2,
+      checkSeconds: 0,
+      checkBudgetSeconds: 0.02,
+    });
+    expect(pass.ok && pass.value.checked).toBe(1);
+  });
+
   test('checks each waiting run once per interval however many workers watch, as background work, and a run whose check failed comes back after the interval', async () => {
     await forgetPullWaits();
     const open = await waitingOn({ mount: 'github', repository: 'acme/app', number: 3 });
@@ -513,15 +581,17 @@ describe('watchPulls across workers', () => {
       { payload: { watch: 'pull', stage: 'pull', code: 'error_test_unavailable' } },
     ]);
   });
-  test('counts a check a rate limit refused toward no kept reason, and marks its failure limited', async () => {
+
+  test('counts a check a rate limit refused toward no kept reason, marks its failure limited, and puts the run off until the reset', async () => {
     await forgetPullWaits();
     const limited = await waitingOn({ mount: 'github', repository: 'acme/app', number: 2 });
+    const reset = new Date(Date.now() + 600_000);
     const refused: ProviderError = {
       ...unavailable,
       code: 'error_test_rate_limited',
       kind: 'rate_limited',
       progress: 'refused',
-      retryAt: new Date(Date.now() + 600_000),
+      retryAt: reset,
     };
     const forge: Forge = { ...forgeOf(new Map<number, Said>()), pull: async () => err(refused) };
     const options = {
@@ -532,8 +602,11 @@ describe('watchPulls across workers', () => {
       checkSeconds: 0,
     };
     const passes = [];
-    for (let pass = 0; pass <= troubleBound; pass += 1)
+    for (let pass = 0; pass <= troubleBound; pass += 1) {
       passes.push(await watchPulls(database(), options));
+      if (pass === 0) expect(await dueOf(limited)).toEqual(reset);
+      await dueNow([limited]);
+    }
     const kept = await database()
       .selectFrom('signals')
       .select('payload')
@@ -554,6 +627,7 @@ describe('watchPulls across workers', () => {
             retry: 'temporary',
             operation: 'pulls.get',
             limited: true,
+            retryAt: reset,
             runId: limited,
           },
         ],

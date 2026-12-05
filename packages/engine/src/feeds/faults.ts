@@ -17,6 +17,7 @@ export type WatchFault = {
   readonly operation?: string;
   readonly retry?: Retry;
   readonly limited?: true;
+  readonly retryAt?: Date;
 };
 
 /** One run a watch pass could not judge, and why. */
@@ -29,14 +30,18 @@ export const watchTroubleSignal = 'watch.unchecked';
 export const troubleBound = 10;
 
 /**
- * Names the stage a watch failed at, with the problem's code, operation and retry state when there is one, marked limited when a rate limit refused the call.
+ * Names the stage a watch failed at, with the problem's code, operation and retry state when there is one, marked limited, with when the call may be sent again when the vendor said, when a rate limit refused the call.
  * @param stage The stage, such as `input` or `placement`.
  * @param failure The problem a call or the database returned, if any.
  * @returns The fault.
  */
 export function faultOf(
   stage: string,
-  failure?: Problem & { readonly retry?: Retry; readonly operation?: string },
+  failure?: Problem & {
+    readonly retry?: Retry;
+    readonly operation?: string;
+    readonly retryAt?: Date | undefined;
+  },
 ): WatchFault {
   if (failure === undefined) return { kind: 'failed', stage };
   return {
@@ -46,6 +51,9 @@ export function faultOf(
     ...(failure.retry === undefined ? {} : { retry: failure.retry }),
     ...(failure.operation === undefined ? {} : { operation: failure.operation }),
     ...(failure.kind === 'rate_limited' ? { limited: true } : {}),
+    ...(failure.kind === 'rate_limited' && failure.retryAt !== undefined
+      ? { retryAt: failure.retryAt }
+      : {}),
   };
 }
 
@@ -70,43 +78,69 @@ async function cleared(open: DatabaseTransaction, run: string, watch: 'pull' | '
     .execute();
 }
 
+/** The longest a check a rate limit refused puts its run off, in seconds. */
+const limitedCapSeconds = 3600;
+
 /**
- * Counts the run's failed checks in a row from nothing again after a check that judged it, and clears its kept reasons when the count was not nothing already, as on its first check.
+ * When a checked run is due again: one interval from now, or, after a check a rate limit refused, at the reset the vendor named when that is later, at most an hour from now.
+ * @param fault Why the check could not judge the run, or undefined when it did.
+ * @param seconds The interval.
+ * @returns The due time, as SQL.
+ */
+function nextDue(fault: WatchFault | undefined, seconds: number) {
+  const reset = (fault?.limited === true ? fault.retryAt : undefined) ?? new Date(0);
+  return sql<Date>`greatest(now() + make_interval(secs => ${seconds}), least(${reset}::timestamptz, now() + make_interval(secs => ${limitedCapSeconds})))`;
+}
+
+/**
+ * Makes the run due one interval after a check that judged it, counts its failed checks in a row from nothing again, and clears its kept reasons when the count was not nothing already, as on its first check.
  * @param database The typed database.
  * @param run The waiting run.
  * @param watch Which watch, `pull` or `deploy`.
+ * @param seconds The interval.
  * @returns Nothing, or the fault when the database failed.
  */
 async function judgedAgain(
   database: Database,
   run: string,
   watch: 'pull' | 'deploy',
+  seconds: number,
 ): Promise<WatchFault | undefined> {
   const done = await transaction(database, async (open) => {
-    const reset = await open
-      .updateTable('watch_checks')
-      .set({ failures: 0 })
+    const before = await open
+      .selectFrom('watch_checks')
+      .select('failures')
       .where('run_id', '=', run)
-      .where(sql<boolean>`failures IS DISTINCT FROM 0`)
-      .returning('run_id')
+      .forUpdate()
       .executeTakeFirst();
-    if (reset !== undefined) await cleared(open, run, watch);
+    await open
+      .updateTable('watch_checks')
+      .set({ failures: 0, due_at: nextDue(undefined, seconds) })
+      .where('run_id', '=', run)
+      .execute();
+    if (before !== undefined && before.failures !== 0) await cleared(open, run, watch);
     return ok(undefined);
   });
   return done.ok ? undefined : faultOf('trouble', done.error);
 }
 
 /**
- * Counts one more failed check of the run in a row, on its claimed check's row, so every worker counts the same run alike.
+ * Makes the run due again after a failed check and, unless a rate limit refused the check, counts one more failed check in a row, on its claimed check's row, so every worker counts the same run alike.
  * @param database The typed database.
  * @param run The waiting run.
+ * @param fault Why the check could not judge the run.
+ * @param seconds The interval.
  * @returns The failed checks in a row, undefined when the run has no claimed check, or the database failure.
  */
-function countedFailure(database: Database, run: string) {
+function countedFailure(database: Database, run: string, fault: WatchFault, seconds: number) {
+  const failures =
+    fault.limited === true
+      ? sql<number | null>`failures`
+      : sql<number>`least(coalesce(failures, 0) + 1, 32767)`;
   return read(database, async (open) => {
     const row = await open
       .updateTable('watch_checks')
-      .set({ failures: sql<number>`least(coalesce(failures, 0) + 1, 32767)` })
+      .set({ failures, due_at: nextDue(fault, seconds) })
       .where('run_id', '=', run)
       .returning('failures')
       .executeTakeFirst();
@@ -115,12 +149,12 @@ function countedFailure(database: Database, run: string) {
 }
 
 /**
- * Counts a run's failed checks in a row, across every worker, from nothing again on a check that judged it, and keeps why on the run when the count reaches the bound, once per watch, stage and code; the wait goes on. A check a rate limit refused neither counts nor starts the count again, since the run was not judged and nothing is wrong with it. The first check that judges the run again clears the kept reason, so the run page no longer shows it.
+ * Makes a checked run due again, and counts its failed checks in a row, across every worker, from nothing again on a check that judged it, keeping why on the run when the count reaches the bound, once per watch, stage and code; the wait goes on. A check a rate limit refused neither counts nor starts the count again, since the run was not judged and nothing is wrong with it, and puts the run off until the reset. The first check that judges the run again clears the kept reason, so the run page no longer shows it.
  * @param database The typed database.
  * @param run The waiting run.
  * @param watch Which watch, `pull` or `deploy`.
  * @param fault Why this check could not judge it, or undefined when it did.
- * @param options The release that sends.
+ * @param options The release that sends, and the interval in seconds.
  * @returns Nothing, or the fault when counting, keeping or clearing the reason failed.
  */
 export async function troubled(
@@ -128,13 +162,12 @@ export async function troubled(
   run: string,
   watch: 'pull' | 'deploy',
   fault: WatchFault | undefined,
-  options: { readonly release: string },
+  options: { readonly release: string; readonly seconds: number },
 ): Promise<WatchFault | undefined> {
-  if (fault === undefined) return judgedAgain(database, run, watch);
-  if (fault.limited === true) return undefined;
-  const count = await countedFailure(database, run);
+  if (fault === undefined) return judgedAgain(database, run, watch, options.seconds);
+  const count = await countedFailure(database, run, fault, options.seconds);
   if (!count.ok) return faultOf('trouble', count.error);
-  if (count.value !== troubleBound) return undefined;
+  if (fault.limited === true || count.value !== troubleBound) return undefined;
   const sent = await transaction(database, (open) =>
     sendSignal(open, {
       runId: runId.parse(run),
