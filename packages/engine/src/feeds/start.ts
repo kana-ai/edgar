@@ -368,7 +368,9 @@ async function openRunsWithoutCard(open: DatabaseTransaction, mount: string) {
       'runs.project_id',
       'runs.title',
       'runs.trigger_key',
-      sql<string>`coalesce(runs.input #>> '{item,url}', '')`.as('url'),
+      sql<string>`coalesce(runs.input #>> '{item,url}', runs.input #>> '{input,item,url}', '')`.as(
+        'url',
+      ),
       sql<string>`coalesce(runs.settings #>> '{intake,author,id}', '')`.as('author'),
       sql<string>`feeds.settings->>'tracker'`.as('tracker'),
       sql<string | null>`feeds.settings->>'label'`.as('label'),
@@ -395,7 +397,8 @@ async function openRunsWithoutCard(open: DatabaseTransaction, mount: string) {
 }
 
 /**
- * Files a card for each open run an item of the polled mount started whose run has none yet while its project's feed of that mount files one for it, such as a run started before the feed named its tracker; a shared mount's runs count in every project that reads it, each by its own feed of that mount. Only the runs an item started count, and their retries: an answer, a revision or a part of a change runs on its parent's card. A run another transaction holds is left for the next tick. The run's settings take the feed's tracker and the card, and the card is owed once, as for a new run. A replay files nothing.
+ * Files a card for each open run an item of the polled mount started whose run has none yet while its project's feed of that mount files one for it, such as a run started before the feed named its tracker; a shared mount's runs count in every project that reads it, each by its own feed of that mount. Only the runs an item started count, and their retries: an answer replies where its comment is, a revision writes to its parent's filed card, and a part keeps the card its parent had when it started.
+ * shortcut: a retry of a part run counts as a run an item started when its project's feed of the same name files cards; check the retry chain's first key if parts of one change ever get cards of their own. A run another transaction holds is left for the next tick. The run's settings take the feed's tracker and the card, and the card is owed once, as for a new run. A replay files nothing.
  * @param database The typed database.
  * @param feed The polled feed: its mount.
  * @param kinds The extension kind of every mount.

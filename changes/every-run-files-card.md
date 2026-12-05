@@ -9,3 +9,5 @@ A filed card now moves through the board like the team's own cards: by the feede
 The filed card wears the feeder's `label` when it sets one.
 
 A person's item is filed only when the tracker is another kind of system than the feeder, so a second mount of the same tracker never gets a copy of a person's own card. Answers, revisions and parts of a change never get a card of their own; a revision writes to its parent's filed card.
+
+A person's item whose feeder sets `statuses` keeps moving on its own mount, and its filed card moves by the board's states.
