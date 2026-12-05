@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { claudeCodeAdapter } from './adapter/session';
 
 export { blockingExit, hookOutput, hookRequest } from './admission/hook';
-export { editsNote, notNote, permissionOutput } from './admission/notes';
+export { editsCheckout, permissionOutput, refusedEdit } from './admission/notes';
 export { claudeToolsFor, guardToolOf, toolServersFor } from './admission/tools';
 export { readClaudeMessage } from './adapter/events';
 export { claudeCodeFailure } from './adapter/mapping';

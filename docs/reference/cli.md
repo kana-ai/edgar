@@ -85,7 +85,7 @@ edgar guard --socket <path> [--shell <tool>] [--checkout <folder>]
 
 EDGAR uses this command as a Claude Code hook inside agent sessions. You do not run it by hand. As the `PreToolUse` hook, it reads the hook input from stdin, asks the session's guard at `--socket` whether the tool call may run, and prints the decision for Claude Code. `--shell` names the EDGAR tool that Claude Code's Bash tool stands for (default `shell`).
 
-With `--checkout`, it is the `PermissionRequest` hook, which Claude Code calls when it asks about an edit of a file it protects and the guard allowed the call. It answers yes for a Markdown note under a `.claude` folder of that checkout, and no for any other file. Input the command cannot read blocks the call.
+With `--checkout`, it is the `PermissionRequest` hook, which Claude Code calls when it asks again about a call the guard allowed, such as an edit of a file it protects or a shell command it wants approved. It allows an edit inside that checkout outside its `.git` folder, and under a `.claude` folder only of a Markdown note, refuses an edit anywhere else, and allows every other call. Input the command cannot read blocks the call.
 
 ### edgar tools
 
@@ -694,7 +694,7 @@ edgar pause allow --run-id <id>
 
 Role: admin.
 
-Lets the open pause start one card, while every other card stays paused: the card of the run you name, in that run's project. Its runs that never started are claimed, its first run, its retries and the runs it starts again; spend caps and a claim hold still apply. A run of that card waiting at a question a new version no longer asks is carried over at once, as without a pause. Allowing another card replaces it. Use it to prove a fix on one card at a time, then retry that card's run from its page. Refused with `error_work_not_paused` when nothing is paused, `error_run_not_found` for a run that does not exist, and `error_run_without_card` for a run that did not come from a card.
+Lets the open pause start one card, while every other card stays paused: the card of the run you name, in that run's project. Its runs that never started are claimed, its first run, its retries and the runs it starts again; spend caps and a claim hold still apply. A run of that card waiting at a question a new version no longer asks is carried over at once, as without a pause. When triage moves the card to another project, the allowance moves with it, so the run the move starts there is claimed too; the audit log records the move of the allowance. Allowing another card replaces it. Use it to prove a fix on one card at a time, then retry that card's run from its page. Refused with `error_work_not_paused` when nothing is paused, `error_run_not_found` for a run that does not exist, and `error_run_without_card` for a run that did not come from a card.
 
 #### edgar pause disallow
 

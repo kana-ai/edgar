@@ -42,10 +42,11 @@ export interface SlotFolders {
 /** The ref a slot keeps the run's own local commits on, so a later attempt finds them and a reused slot is never moved off them. */
 export const savedRef = 'refs/edgar/saved';
 
-/** The config every slot is cloned with: no hooks, no fsmonitor, no pager, no attribute filters from outside the repository. */
+/** The config every slot is cloned with: no hooks, no fsmonitor, no pager, no attribute filters from outside the repository, and no trust in change times, which the launcher touches on every file when it hands the checkout to a session's agent user and back. */
 export const cloneConfig: readonly string[] = [
   'core.hooksPath=/dev/null',
   'core.fsmonitor=false',
+  'core.trustctime=false',
   'core.pager=cat',
   'core.attributesFile=/dev/null',
   'filter.lfs.process=',

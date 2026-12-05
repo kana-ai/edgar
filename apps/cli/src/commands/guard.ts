@@ -33,7 +33,7 @@ function permit(hookInput: string, checkout: string, output: Output): number {
 }
 
 /**
- * Runs a Claude Code hook: for `PreToolUse`, asks the session's guard and prints its decision; with a checkout, for `PermissionRequest`, prints whether the call edits a note there, the guard having allowed it already; unreadable input blocks the call.
+ * Runs a Claude Code hook: for `PreToolUse`, asks the session's guard and prints its decision; with a checkout, for `PermissionRequest`, prints the answer to Claude Code's second question, the guard having allowed the call already: an edit only inside the checkout outside .git, any other call; unreadable input blocks the call.
  * @param input The socket, the shell tool and the hook input text.
  * @param output Where to write.
  * @param ask Asks the guard; the socket client unless a test passes a fake.
