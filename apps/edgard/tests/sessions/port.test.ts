@@ -391,6 +391,7 @@ function portWith(
         {
           name: skillName.parse('review'),
           description: 'Reviews a diff.',
+          headings: [],
           read: () => Promise.resolve(ok('')),
           copy: (folder) => {
             trace.copied.push(`${folder} before ${trace.specs.length} starts`);
@@ -600,6 +601,7 @@ describe('createAgentPort open', () => {
     const handle = (trace: Trace, name: string) => ({
       name: skillName.parse(name),
       description: `Facts of ${name}.`,
+      headings: [],
       read: () => Promise.resolve(ok('')),
       copy: (folder: string) => {
         trace.copied.push(`${name} into ${folder}`);
@@ -620,6 +622,21 @@ describe('createAgentPort open', () => {
       `- example-services: Facts of example-services. (read ${skills}/example-services/SKILL.md)`,
     );
     expect(prefix).not.toContain('other-services');
+  });
+
+  test('lists skills on demand and passes the output cap when the workspace turns them on, and neither when it does not', async () => {
+    const { sessions, trace } = portWith();
+    await sessions.port.open(requestFor('coder'), signal);
+    const enabled = portWith(() => ({ agents: { skillsOnDemand: true, toolOutputCap: 20_000 } }));
+    await enabled.sessions.port.open(requestFor('coder'), signal);
+    const before = new TextDecoder().decode(trace.specs[0]?.prefix.bytes);
+    const after = new TextDecoder().decode(enabled.trace.specs[0]?.prefix.bytes);
+    expect(before).toContain("Read every listed skill's SKILL.md");
+    expect(after).toContain('do not read every skill up front');
+    expect([trace.specs[0]?.toolOutputCap, enabled.trace.specs[0]?.toolOutputCap]).toEqual([
+      undefined,
+      20_000,
+    ]);
   });
 
   test("passes the agent's effort to the runtime, and none for an agent that sets none", async () => {
@@ -1198,6 +1215,7 @@ describe('createAgentPort failures', () => {
           {
             name: skillName.parse('review'),
             description: 'Reviews a diff.',
+            headings: [],
             read: () => Promise.resolve(ok('')),
             copy: () =>
               Promise.resolve(

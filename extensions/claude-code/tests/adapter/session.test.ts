@@ -180,6 +180,17 @@ describe('the Claude Code session', () => {
     expect(settings).not.toHaveProperty('hooks.PermissionRequest');
   });
 
+  test('sets the Bash output cap in the session settings only when the spec carries one', () => {
+    const settingsOf = (spec: SessionSpec): unknown => {
+      const argv = claudeCodeArgv(optionsFor([]), spec, true, 'Go.');
+      return JSON.parse(argv[argv.indexOf('--settings') + 1] ?? '{}');
+    };
+    expect(settingsOf({ ...specFor('/s.sock'), toolOutputCap: 20_000 })).toMatchObject({
+      env: { BASH_MAX_OUTPUT_LENGTH: '20000' },
+    });
+    expect(settingsOf(specFor('/s.sock'))).not.toHaveProperty('env');
+  });
+
   test("appends the prefix to Claude Code's own system prompt and never replaces it", () => {
     const spec = specFor('/s.sock');
     const argv = claudeCodeArgv(optionsFor([]), spec, true, 'Go.');

@@ -43,6 +43,8 @@ You need:
 
 None. Pass nothing, or `{}`.
 
+To cap how much of a shell command's output a session keeps in its context, set `tool_output_cap` under `[agents]` in `edgar.toml`. The session's settings then carry it as `BASH_MAX_OUTPUT_LENGTH`. See [`[agents]`](../reference/configuration.md#agents).
+
 ## Environment variables
 
 Set at least one of the three.

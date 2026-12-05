@@ -34,7 +34,9 @@ export function specOf(
     name: skill.name,
     description: skill.description,
     path: join(folder, skill.name),
+    headings: skill.headings,
   }));
+  const cap = dependencies.agents?.toolOutputCap;
   return {
     sessionId: request.sessionId,
     runId: request.runId,
@@ -52,12 +54,14 @@ export function specOf(
       skills,
       tools: prepared.tools,
       facts: dependencies.workspace,
+      skillsOnDemand: dependencies.agents?.skillsOnDemand ?? false,
     }),
     tools: prepared.tools,
     policy: guard.policy,
     slot: prepared.slot,
     project: prepared.project,
     ...(prepared.protected.length === 0 ? {} : { protected: prepared.protected }),
+    ...(cap === undefined ? {} : { toolOutputCap: cap }),
     guardSocket: guard.socket,
     budget: { sessionCapMicroUsd: request.capMicroUsd, runCapMicroUsd: null },
     deadline: request.deadline,
