@@ -1,0 +1,29 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4990",
+    "x-ratelimit-reset": "1795840320",
+    "x-ratelimit-resource": "core",
+    "x-github-api-version-selected": "2022-11-28"
+  },
+  "body": {
+    "name": "README",
+    "path": "README",
+    "sha": "980a0d5f19a64b4b30a87d4206aade58726b60e3",
+    "size": 13,
+    "url": "https://api.github.com/repos/octo/example/contents/README?ref=master",
+    "html_url": "https://github.com/octo/example/blob/master/README",
+    "git_url": "https://api.github.com/repos/octo/example/git/blobs/980a0d5f19a64b4b30a87d4206aade58726b60e3",
+    "download_url": "https://raw.githubusercontent.com/octo/example/master/README",
+    "type": "file",
+    "content": "SGVsbG8gV29ybGQhCg==\n",
+    "encoding": "base64",
+    "_links": {
+      "self": "https://api.github.com/repos/octo/example/contents/README?ref=master",
+      "git": "https://api.github.com/repos/octo/example/git/blobs/980a0d5f19a64b4b30a87d4206aade58726b60e3",
+      "html": "https://github.com/octo/example/blob/master/README"
+    }
+  }
+}

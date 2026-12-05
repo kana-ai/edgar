@@ -70,6 +70,14 @@ describe('triagePrompt', () => {
     expect(triagePrompt({ ...state, project })).not.toContain('"move"');
   });
 
+  test('asks a move for a file as its proof, and asks nothing of a card that cannot move', () => {
+    const state = seenState();
+    expect(triagePrompt({ ...state, movable: ['api'] })).toContain(
+      'With "move", also add "proof": {"repository": "owner/name", "path": a file path}',
+    );
+    expect(triagePrompt(state)).not.toContain('"proof"');
+  });
+
   test('tells triage where a moved finding came from, fenced, and offers no second move', () => {
     const moved = { of: run, repository: 'octo/web', reason: 'The image is built elsewhere.' };
     const prompt = triagePrompt({ ...seenState({ moved }), movable: ['api'] });

@@ -287,6 +287,12 @@ export interface Forge {
     pull: number,
     signal: AbortSignal,
   ) => Promise<Result<void, ProviderError>>;
+  /** Whether a file or folder, named by its path from the repository's root, is on the repository's default branch; optional, since not every forge can tell. */
+  readonly hasPath?: (
+    repository: RepositoryName,
+    path: string,
+    signal: AbortSignal,
+  ) => Promise<Result<boolean, ProviderError>>;
   /** Marks a draft ready for review; a pull request already ready is success. */
   readonly ready: (
     repository: RepositoryName,

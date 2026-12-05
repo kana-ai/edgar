@@ -16,6 +16,7 @@ import { handedOver } from './move';
 import { forgeOf } from './push';
 import {
   Asking,
+  reaskReplyLimit,
   Seen,
   type AskAnswer,
   type Halt,
@@ -34,9 +35,10 @@ import {
   type TriageVerdict,
 } from '../verdicts/triage';
 
-/** A triage reply, with each commit a decline cites that Edgar could not confirm on the project's default branch, a reply stored before the check read as none, and, for a review, the link of the pull request Edgar asked to review with its address, which a reply stored before it lacks, or why it could not ask. */
+/** A triage reply, with each commit a decline cites that Edgar could not confirm on the project's default branch, a reply stored before the check read as none, for a review, the link of the pull request Edgar asked to review with its address, which a reply stored before it lacks, or why it could not ask, and, for a move, why its proof did not hold, absent when it held, could not be checked or was never checked. */
 export const Confirmed = Reply.extend({
   unconfirmed: z.array(z.string().min(1).max(300)).max(20).default([]),
+  disproved: z.string().min(1).max(300).optional(),
   review: z
     .union([
       z.strictObject({
@@ -102,6 +104,68 @@ async function requested(
 }
 
 /**
+ * Checks the file a move names as its proof: it must be in the repository of the project the card moves to and, by the forge's word, on that repository's default branch. A move to a project the card cannot go to is left to the move itself, and a check the forge cannot make, or that fails, lets the move go, so an outage never holds a card.
+ * shortcut: the target's repository is read through the run project's forge mount, since the project facts carry no mount for it; add the mount to the neighbours when a workspace mixes forges.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param verdict Triage's move.
+ * @param signal Stops the forge call.
+ * @returns Why the proof did not hold, undefined when it held or could not be checked, or the failure to read the stored state.
+ */
+async function disproof(
+  ports: CardPorts,
+  context: StepContext,
+  verdict: TriageVerdict,
+  signal: AbortSignal,
+): Promise<Result<string | undefined, CallFailure>> {
+  const stored = await carried(ports, context, 'triage', Seen);
+  if (!stored.ok) return stored;
+  const { project, movable } = stored.value;
+  const target = verdict.project;
+  if (target === undefined || !movable.includes(target)) return ok(undefined);
+  const { proof } = verdict;
+  if (proof === undefined)
+    return ok(
+      `The move names no proof. Add "proof": {"repository", "path"} with a file in ${target}'s repository that holds what the card names.`,
+    );
+  const repository = project.neighbours.find((entry) => entry.project === target)?.repository;
+  if (repository === undefined) return ok(undefined);
+  if (proof.repository.toLowerCase() !== repository.toLowerCase())
+    return ok(`The proof names ${proof.repository}, but ${target} works on ${repository}.`);
+  const forge = forgeOf(ports, project.mount);
+  const check = forge.ok ? forge.value.hasPath : undefined;
+  if (check === undefined) return ok(undefined);
+  const found = await check(repository, proof.path, signal);
+  if (!found.ok || found.value) return ok(undefined);
+  return ok(`${proof.path.slice(0, 200)} is not on the default branch of ${repository}.`);
+}
+
+/**
+ * Keeps a move's reply with why its proof did not hold, when it did not.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param text Triage's reply.
+ * @param verdict Triage's move.
+ * @param signal Stops the forge call.
+ * @returns The reply, or the failure to read the stored state.
+ */
+async function checkedMove(
+  ports: CardPorts,
+  context: StepContext,
+  text: string,
+  verdict: TriageVerdict,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Confirmed>, CallFailure>> {
+  const why = await disproof(ports, context, verdict, signal);
+  if (!why.ok) return why;
+  return ok({
+    text,
+    unconfirmed: [],
+    ...(why.value === undefined ? {} : { disproved: why.value }),
+  });
+}
+
+/**
  * Says how many facts a decline cited that could not be read.
  * @param count How many.
  * @returns The clause.
@@ -138,7 +202,7 @@ async function tipOf(
 }
 
 /**
- * Asks for the review a "review" decision names, and checks the facts a "nothing" decline or a proposed close rests on before the run acts on it: each commit it cites must be in the project's repository and on its default branch, read through the forge, or for a replay on the base it was pinned to, and any other fact it cites cannot be checked here, so it is listed, as is a fact that could not be read. A decline that cites no fact, and every other decision, passes as it is. A temporary forge failure is returned, so the step is tried again; anything else that cannot be confirmed is listed.
+ * Asks for the review a "review" decision names, checks the file a "move" names as its proof, and checks the facts a "nothing" decline or a proposed close rests on before the run acts on it: each commit it cites must be in the project's repository and on its default branch, read through the forge, or for a replay on the base it was pinned to, and any other fact it cites cannot be checked here, so it is listed, as is a fact that could not be read. A decline that cites no fact, and every other decision, passes as it is. A temporary forge failure is returned, so the step is tried again; anything else that cannot be confirmed is listed.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply Triage's reply.
@@ -155,6 +219,7 @@ export async function confirmed(
   const verdict = parseTriage(json.ok ? json.value : undefined);
   if (verdict.decision === 'review' && verdict.pull !== undefined)
     return requested(ports, context, reply.text, verdict.pull, signal);
+  if (verdict.decision === 'move') return checkedMove(ports, context, reply.text, verdict, signal);
   const closing = verdict.decision === 'person' && verdict.close !== undefined;
   if (verdict.decision !== 'nothing' && !closing) return ok({ text: reply.text, unconfirmed: [] });
   const commits = verdict.facts.flatMap((fact) => (fact.kind === 'commit' ? [fact] : []));
@@ -361,7 +426,25 @@ type TriagedJump = Jump<
 >;
 
 /**
- * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run, unless a commit it cites could not be confirmed on the default branch, or the card is a scanner finding and the decline cites no fact, when the card is worked instead; "person" asks a person on a team card, whether to close the finding in its scanner when triage proposed that and its mount can, else whether to work on it after all or stop, and on an outside author's card tells the card why and ends the run; "review" tells the card the review it asked for is on the pull request and ends the run done, or goes to a person when Edgar could not ask for it; "move" hands a finding to the project it names, or works it here when it cannot go there; "wait" waits on time for the earlier run it names and triages again, telling nobody, and is worked with its reason when that run planned, ended or is not listed, or the run waited `waitLimit` times. No person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "person", so it waits on a person and is never declined.
+ * Sends a move whose proof did not hold back to triage once, with why, as an unreadable reply goes back; a second answer stands as triage gives it, so no card goes round.
+ * @param reply Triage's reply, with why its move's proof did not hold.
+ * @param seen The state triage was stored with, which tells whether this reply is already the second try.
+ * @returns The jump back to triage, or undefined when the reply stands.
+ */
+function disprovedAgain(
+  reply: z.infer<typeof Confirmed>,
+  seen: z.infer<typeof Seen>,
+): Jump<'triage', z.infer<typeof Seen>> | undefined {
+  if (reply.disproved === undefined || seen.reask?.step === 'triage') return undefined;
+  const problems = [`proof: ${reply.disproved}`.slice(0, 300)];
+  return new Jump('triage', {
+    ...seen,
+    reask: { step: 'triage', problems, reply: reply.text.slice(0, reaskReplyLimit) },
+  });
+}
+
+/**
+ * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run, unless a commit it cites could not be confirmed on the default branch, or the card is a scanner finding and the decline cites no fact, when the card is worked instead; "person" asks a person on a team card, whether to close the finding in its scanner when triage proposed that and its mount can, else whether to work on it after all or stop, and on an outside author's card tells the card why and ends the run; "review" tells the card the review it asked for is on the pull request and ends the run done, or goes to a person when Edgar could not ask for it; "move" hands a finding to the project it names, or works it here when it cannot go there, and goes back to triage once first when its proof did not hold; "wait" waits on time for the earlier run it names and triages again, telling nobody, and is worked with its reason when that run planned, ended or is not listed, or the run waited `waitLimit` times. No person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "person", so it waits on a person and is never declined.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or question joins.
  * @param reply Triage's reply.
@@ -376,6 +459,8 @@ export async function triaged(
   if (!stored.ok) return stored;
   const read = reread('triage', reply, TriageAnswer, stored.value);
   if (read.ok && read.value instanceof Jump) return ok(read.value);
+  const proofless = disprovedAgain(reply, stored.value);
+  if (proofless !== undefined) return ok(proofless);
   const { reask: _reask, ...seen } = stored.value;
   const json = replyJson(reply.text);
   const verdict = parseTriage(json.ok ? json.value : undefined);

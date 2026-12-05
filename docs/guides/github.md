@@ -98,6 +98,7 @@ A card can ask for a review too. When a card assigned to EDGAR asks only for a r
 - It says which commit a merged pull request merged as, whether an open pull request conflicts with its base, and whether one commit holds another, by GitHub's compare.
 - A merge commit, which brings the base branch into a pull request that conflicts with it, is made through the Git Data API with both parents. It moves the branch without force.
 - It can close a pull request without merging it, and takes one already closed or merged as done. Closing a run's own pull request when a person cancels the run is not yet built.
+- It says whether a file or folder is on a repository's default branch, so a triage move that names a file as its proof is checked before the card moves.
 - The first push of a card run lays every commit its review rounds saved, the change and then each pass of review fixes, through the Git Data API, each on the one before, and moves the branch once, without force, so the pull request's checks run once.
 
 ### Code search for agents

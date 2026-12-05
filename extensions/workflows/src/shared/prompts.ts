@@ -362,6 +362,7 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
       state,
       'When the card asks only for a change to one of them, decide "person" and say which file a person must change.',
     ),
+    ...proofNote(state),
     card(state),
     ...discussion(state),
     ...askedAgain(state),
@@ -426,6 +427,18 @@ function moveNote({ input, movable, project }: z.infer<typeof Seen>): string[] {
   const at = new Map(project.neighbours.map((entry) => [entry.project, entry.repository]));
   return [
     `This card may belong to another project of this workspace. When you checked that the code, command or image it names is not in this repository and belongs to one of these, decide "move" and add "project": its name; Edgar moves it there and works it, and nobody is asked. Never decide "nothing" or "person" only because it belongs to one of these:\n${movable.map((name) => `- ${name}: ${at.get(name) ?? 'repository not listed'}`).join('\n')}`,
+  ];
+}
+
+/**
+ * Tells triage that a move names the file that shows the code is in the project it moves to, which Edgar checks before the card moves.
+ * @param state The seen state.
+ * @returns The note, or nothing for a card that cannot be moved.
+ */
+function proofNote({ movable }: z.infer<typeof Seen>): string[] {
+  if (movable.length === 0) return [];
+  return [
+    'With "move", also add "proof": {"repository": "owner/name", "path": a file path}: one file in the repository of the project you move the card to that holds the code, command or image the card names, as you found it, such as with a code search tool. Edgar checks that the file is on that repository\'s default branch before it moves the card, and sends a move without a proof, or with a proof it does not find there, back to you once.',
   ];
 }
 

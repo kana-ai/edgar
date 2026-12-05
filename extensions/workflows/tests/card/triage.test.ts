@@ -86,6 +86,19 @@ function withoutReview(built: CardPorts): CardPorts {
   return { ...built, forges: new Map([['github', without]]) };
 }
 
+/**
+ * A forge over the world that cannot tell whether a path is on a default branch.
+ * @param built The world's ports.
+ * @returns The ports with that forge.
+ */
+function withoutPathCheck(built: CardPorts): CardPorts {
+  const forge = built.forges.get('github');
+  if (forge === undefined) throw new Error('the world has no forge');
+  const { hasPath: _hasPath, ...rest } = forge;
+  const without: Forge = rest;
+  return { ...built, forges: new Map([['github', without]]) };
+}
+
 describe('triaged with a review', () => {
   test("asks the forge to review a pull request of the project's own repository, tells the card and ends the run done with the pull request's link", async () => {
     const state = world();
@@ -238,6 +251,97 @@ describe('triaged with a move', () => {
     expect(state.moves).toEqual([]);
     expect(JSON.stringify(state.stored.get('triage'))).toContain('"movable":[]');
     expect(JSON.stringify(state.stored.get('plan'))).toContain('from octo/web before');
+  });
+});
+
+describe('a move carries a proof Edgar checks', () => {
+  const proven = (path: string | undefined, repository = 'octo/api') =>
+    JSON.stringify({
+      decision: 'move',
+      reason: 'The image is built in octo/api.',
+      facts: [],
+      project: 'api',
+      ...(path === undefined ? {} : { proof: { repository, path } }),
+    });
+
+  /**
+   * Builds a world whose card may move to the api project, with triage's replies in order.
+   * @param replies Triage's replies, the last one repeated.
+   * @returns The world.
+   */
+  function movable(...replies: readonly string[]): World {
+    const state = world();
+    state.movable = ['api'];
+    state.project.neighbours = [{ project: 'api', repository: 'octo/api' }];
+    state.effects['triage'] = replies.map((reply) => (current) => {
+      current.replies.triage = reply;
+    });
+    return state;
+  }
+
+  /**
+   * Counts the triage sessions a run had.
+   * @param state The world.
+   * @returns How many.
+   */
+  const triages = (state: World) => state.log.filter((entry) => entry === 'agent:triage').length;
+
+  test('a proof the forge finds on the default branch moves the card at once', async () => {
+    const state = movable(proven('src/build/image.go'));
+    const driven = await drive(flow(state), state, team);
+    expect(state.stored.get('ended')).toEqual({ moved: { project: 'api' } });
+    expect(state.log).toContain('forge:hasPath:octo/api:src/build/image.go');
+    expect([triages(state), driven.failure]).toEqual([1, undefined]);
+  });
+
+  test('a proof the forge does not find goes back to triage once with why, and a found one then moves the card', async () => {
+    const state = movable(proven('src/wrong.go'), proven('src/build/image.go'));
+    state.pathFound = ok(false);
+    state.effects['triage']?.splice(1, 1, (current) => {
+      current.replies.triage = proven('src/build/image.go');
+      current.pathFound = ok(true);
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(triages(state)).toBe(2);
+    expect(state.prompts.at(-1)).toContain('src/wrong.go is not on the default branch of octo/api');
+    expect(state.stored.get('ended')).toEqual({ moved: { project: 'api' } });
+    expect(driven.failure).toBeUndefined();
+  });
+
+  test('a move without a proof goes back to triage once, and the same move a second time stands', async () => {
+    const state = movable(proven(undefined));
+    await drive(flow(state), state, team);
+    expect(triages(state)).toBe(2);
+    expect(state.prompts.at(-1)).toContain('The move names no proof');
+    expect(state.log.filter((entry) => entry.startsWith('forge:hasPath'))).toEqual([]);
+    expect(state.stored.get('ended')).toEqual({ moved: { project: 'api' } });
+  });
+
+  test('a proof that fails twice lets the second decision stand, with no third triage', async () => {
+    const state = movable(proven('src/wrong.go'), proven('src/still-wrong.go'));
+    state.pathFound = ok(false);
+    await drive(flow(state), state, team);
+    expect(triages(state)).toBe(2);
+    expect(state.stored.get('ended')).toEqual({ moved: { project: 'api' } });
+  });
+
+  test('a proof in another repository than the target project goes back to triage once', async () => {
+    const state = movable(proven('src/build/image.go', 'octo/web'));
+    await drive(flow(state), state, team);
+    expect(triages(state)).toBe(2);
+    expect(state.prompts.at(-1)).toContain('but api works on octo/api');
+  });
+
+  test.each([
+    ['the forge fails', err(unexpected)],
+    ['the forge cannot tell', undefined],
+  ])('a check that cannot be made lets the move go when %s', async (_name, answer) => {
+    const state = movable(proven('src/build/image.go'));
+    if (answer !== undefined) state.pathFound = answer;
+    const change = answer === undefined ? withoutPathCheck : (built: CardPorts) => built;
+    await drive(flow(state, change), state, team);
+    expect(triages(state)).toBe(1);
+    expect(state.stored.get('ended')).toEqual({ moved: { project: 'api' } });
   });
 });
 

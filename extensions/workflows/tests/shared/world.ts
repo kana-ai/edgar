@@ -172,6 +172,8 @@ export interface World {
     readonly operation: string;
   }[];
   reviewAsked: Result<void, ProviderError>;
+  /** What the forge answers when asked whether a path is on a default branch. */
+  pathFound: Result<boolean, ProviderError>;
   readonly prompts: string[];
   parent: unknown;
   logTail: Result<string, ProviderError>;
@@ -334,6 +336,7 @@ export function world(): World {
     pullRead: err(unexpected),
     reviewsAsked: [],
     reviewAsked: ok(undefined),
+    pathFound: ok(true),
     prompts: [],
     parent: undefined,
     logTail: ok('error: unused variable x'),
@@ -474,6 +477,10 @@ function forge(state: World): Forge {
       state.log.push('forge:requestReview');
       state.reviewsAsked.push({ repository, number, operation });
       return state.reviewAsked;
+    },
+    hasPath: async (repository, path) => {
+      state.log.push(`forge:hasPath:${repository}:${path}`);
+      return state.pathFound;
     },
     review: async (request) => {
       state.log.push('forge:review');
