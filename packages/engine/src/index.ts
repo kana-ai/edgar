@@ -150,6 +150,7 @@ export {
 export {
   allowCard,
   disallowCard,
+  followCard,
   pauseState,
   pauseWork,
   resumeWork,
