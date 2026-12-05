@@ -157,7 +157,7 @@ describe('the Claude Code session', () => {
         ],
         PermissionRequest: [
           {
-            matcher: 'Edit|MultiEdit|Write',
+            matcher: '*',
             hooks: [
               {
                 type: 'command',
