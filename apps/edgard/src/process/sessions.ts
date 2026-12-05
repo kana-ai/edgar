@@ -27,7 +27,7 @@ import {
   type RunId,
 } from '@edgar/core';
 import { transaction, type Database } from '@edgar/database';
-import type { AgentPort } from '@edgar/engine';
+import { replaying, type AgentPort } from '@edgar/engine';
 import {
   credentialSecrets,
   defineRuntime,
@@ -178,8 +178,11 @@ function checkoutRun(
   return { checkout: owner, resumeAt: slot.saved ?? slot.base };
 }
 
+/** The base commit a replay's input is pinned to. */
+const PinnedInput = z.object({ base: z.string().regex(/^[0-9a-f]{40}$/) });
+
 /**
- * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name, its checks, the timeouts its stages name, the commit the run's item was seen on when it names one, and, for a retry from a stage past the checkout when the sandbox protects a checkout's history, the run whose checkout it works in; under any other sandbox a retry gets a fresh checkout, since nothing it finds in the old one can be trusted.
+ * Finds the repository a run works on: the first repository of its project in the workspace, with the project's name, its checks, the timeouts its stages name, the commit the run's item was seen on when it names one, and, for a retry from a stage past the checkout when the sandbox protects a checkout's history, the run whose checkout it works in; under any other sandbox a retry gets a fresh checkout, since nothing it finds in the old one can be trusted. Its base is the repository's configured branch, or for a replay the commit it is pinned to, so its sessions before the checkout read the tree the replayed run read.
  * @param database The worker's database.
  * @param projects The workspace's projects.
  * @param sandbox What the sandbox sessions and checks run in promises.
@@ -191,16 +194,15 @@ export function repositoryOf(
   sandbox: SandboxContract | undefined,
 ): PortDependencies['repositoryOf'] {
   return async (runId) => {
-    const found = await transaction(database, async (open) =>
-      ok(
-        await open
-          .selectFrom('runs')
-          .innerJoin('projects', 'projects.id', 'runs.project_id')
-          .select(['projects.slug', 'runs.input', 'runs.retry_of'])
-          .where('runs.id', '=', runId)
-          .executeTakeFirst(),
-      ),
-    );
+    const found = await transaction(database, async (open) => {
+      const row = await open
+        .selectFrom('runs')
+        .innerJoin('projects', 'projects.id', 'runs.project_id')
+        .select(['projects.slug', 'runs.input', 'runs.retry_of'])
+        .where('runs.id', '=', runId)
+        .executeTakeFirst();
+      return ok(row === undefined ? undefined : { ...row, replay: await replaying(open, runId) });
+    });
     if (!found.ok) return found;
     const project = projects.find((entry) => entry.file.project.name === found.value?.slug);
     const first = project?.file.repositories[0];
@@ -209,6 +211,9 @@ export function repositoryOf(
     const repository = { name: repositoryNameOf(first.url), url: first.url };
     const seen = SeenInput.safeParse(found.value?.input).data?.item.seenCommit;
     const owner = sandbox?.protectsCheckoutHistory ? checkoutRun(found.value, runId) : undefined;
+    const pinned =
+      found.value?.replay === true ? PinnedInput.safeParse(found.value.input) : undefined;
+    const base = pinned?.data?.base ?? first.branch;
     const globs = project.file.project.protected;
     return ok({
       repository,
@@ -216,7 +221,7 @@ export function repositoryOf(
       checks: project.file.checks.map(({ run, cwd }) => ({ run, cwd })),
       stages: project.file.stages,
       ...(globs.length === 0 ? {} : { protected: globs }),
-      ...(first.branch === undefined ? {} : { base: first.branch }),
+      ...(base === undefined ? {} : { base }),
       ...(seen === undefined ? {} : { seenCommit: seen }),
       ...owner,
     });

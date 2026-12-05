@@ -3,6 +3,7 @@ import { jsonb, type DatabaseTransaction, type JsonValue } from '@edgar/database
 import { redactor, type Redact } from '@edgar/runtime';
 import { sql } from 'kysely';
 import { z } from 'zod';
+import { replaying } from '../store/replay';
 
 /** Redacts every key shape, such as a GitHub token or a Slack token, from what Edgar writes outward. */
 const keyShapesOnly = redactor([]);
@@ -40,12 +41,13 @@ export interface OwedInput {
 }
 
 /**
- * Owes a slot its latest desired state, and for a reply the comment it answers, in the caller's transaction; owing again bumps the version, so an older send never wins, and a slot owed again after it settled or failed gets a new id, which queues it behind its target's earlier writes.
+ * Owes a slot its latest desired state, and for a reply the comment it answers, in the caller's transaction; owing again bumps the version, so an older send never wins, and a slot owed again after it settled or failed gets a new id, which queues it behind its target's earlier writes. A replay run owes nothing, so its card never hears of it and the slot keeps what its real runs owe.
  * @param open The caller's transaction.
  * @param write The slot and its desired state.
- * @returns Once the write is owed.
+ * @returns Once the write is owed, or at once for a replay.
  */
 export async function owe(open: DatabaseTransaction, write: OwedInput): Promise<void> {
+  if (await replaying(open, write.runId)) return;
   await open
     .insertInto('owed_writes')
     .values({

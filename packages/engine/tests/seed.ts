@@ -17,6 +17,7 @@ import { commit } from '../src/store/guard';
 import type { Fence } from '../src/store/leases';
 import { z } from 'zod';
 import { claimRuns, type ClaimedRun } from '../src/store/claim';
+import { replaySettings } from '../src/store/replay';
 import { returnRun } from '../src/store/returns';
 import { createRun } from '../src/store/runs';
 import { defineLocalStep, defineWorkflow, type Workflow } from '../src/steps/define';
@@ -108,6 +109,21 @@ export async function seedRun(
   );
   if (!created.ok) throw new Error('seeding a run failed', { cause: created.error });
   return created.value.runId;
+}
+
+/**
+ * Marks a run a replay of another, as the replay action stores the mark in its frozen settings.
+ * @param database The test database.
+ * @param run The run that replays.
+ * @param of The run it replays.
+ * @returns Once the run is marked.
+ */
+export async function markReplay(database: Database, run: RunId, of: RunId): Promise<void> {
+  await database
+    .updateTable('runs')
+    .set({ settings: jsonb(replaySettings({ budget: 1 }, of)) })
+    .where('id', '=', run)
+    .execute();
 }
 
 /**

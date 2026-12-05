@@ -156,6 +156,7 @@ export type RunColumns = Partial<
     | 'retry_of'
     | 'retry_from_stage'
     | 'settings'
+    | 'workflow'
   > & {
     readonly status: z.output<typeof runRow>['status'];
     readonly created_at: Date;

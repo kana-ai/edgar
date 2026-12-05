@@ -105,6 +105,8 @@ describe('pauses', () => {
     const before = await pauseState(database());
     const project = await seedProject(database());
     await seedRun(database(), project);
+    const adopted = await seedRun(database(), project);
+    await database().updateTable('runs').set({ epoch: 1 }).where('id', '=', adopted).execute();
     const first = await transaction(database(), (open) => pauseWork(open, ada, 'Deploying'));
     const again = await transaction(database(), (open) => pauseWork(open, lin, 'Also me'));
     const during = await pauseState(database());
@@ -118,7 +120,7 @@ describe('pauses', () => {
     });
     expect(during).toMatchObject({
       open: { by: 'Ada', reason: 'Deploying' },
-      waiting: before.waiting + 1,
+      waiting: before.waiting + 2,
       running: 0,
     });
     expect(resumed.ok).toBe(true);

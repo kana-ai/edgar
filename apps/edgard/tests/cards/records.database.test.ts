@@ -1100,6 +1100,55 @@ describe('the others port', () => {
       ok([{ title: first.title, url: `https://tracker.example.com/${first.title.slice(5)}` }]),
     ]);
   });
+
+  test('never lists a replay to a real run, and shows a replay the cards its original saw when it started', async () => {
+    const project = await seedProject(fresh.database, 'others-replays');
+    const original = await carded(project, 'r-own', { minutes: 30, status: 'succeeded' });
+    await carded(project, 'r-before', { minutes: 40 });
+    await carded(project, 'r-after', { minutes: 10 });
+    const replayed = await carded(project, 'r-replayed', { minutes: 5 });
+    const replay = await carded(project, 'r-own');
+    await fresh.database
+      .updateTable('runs')
+      .set({ settings: jsonb({ replay: original }) })
+      .where('id', 'in', [replay, replayed])
+      .execute();
+    const real = await carded(project, 'r-real');
+    const [ofReal, ofReplay] = await Promise.all(
+      [real, replay].map((run) =>
+        transaction(fresh.database, async (open) =>
+          ok(await othersOf()({ runId: run, step: 'seen', transaction: open })),
+        ),
+      ),
+    );
+    expect(ofReal).toEqual(
+      ok([
+        { title: 'Card r-after', url: 'https://tracker.example.com/r-after' },
+        { title: 'Card r-before', url: 'https://tracker.example.com/r-before' },
+      ]),
+    );
+    expect(ofReplay).toEqual(
+      ok([{ title: 'Card r-before', url: 'https://tracker.example.com/r-before' }]),
+    );
+  });
+
+  test('shows a replay whose original is gone the cards open before the replay started', async () => {
+    const project = await seedProject(fresh.database, 'others-orphan');
+    await carded(project, 'o-before', { minutes: 40 });
+    const replay = await carded(project, 'o-own', { minutes: 20 });
+    await carded(project, 'o-after', { minutes: 10 });
+    await fresh.database
+      .updateTable('runs')
+      .set({ settings: jsonb({ replay: crypto.randomUUID() }) })
+      .where('id', '=', replay)
+      .execute();
+    const listed = await transaction(fresh.database, async (open) =>
+      ok(await othersOf()({ runId: replay, step: 'seen', transaction: open })),
+    );
+    expect(listed).toEqual(
+      ok([{ title: 'Card o-before', url: 'https://tracker.example.com/o-before' }]),
+    );
+  });
 });
 
 describe('the pace port', () => {

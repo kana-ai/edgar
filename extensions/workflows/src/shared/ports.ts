@@ -110,6 +110,8 @@ export interface CardPorts {
   readonly ask: (context: LocalContext, question: AskedQuestion) => Promise<void>;
   /** Answers the run's next person wait with Edgar's own decision, in the step's own transaction, so the wait takes it the moment it starts and nobody is asked. */
   readonly decide: (context: LocalContext, decided: DecidedAnswer) => Promise<void>;
+  /** Tells whether the run is a replay, in a local step's own transaction: a replay ends before the branch with its change and findings kept, asks the forge for nothing that writes, and writes nothing outward. */
+  readonly replay: (context: StepContext) => Promise<Result<boolean, CallFailure>>;
   /** Tells whether the item the run came from is from a mount that can close findings in its scanner. */
   readonly closable: (context: LocalContext) => Promise<boolean>;
   /** Owes closing the item the run came from in its scanner, with a person's decision, in the step's own transaction and once per run, as the item was when the run started, so a scanner leaves open what it found since, which nobody judged; false when its mount cannot close findings, so nothing was owed. */

@@ -25,6 +25,7 @@ import {
   answersTold,
   claimRun,
   endedNotice,
+  markReplay,
   release,
   runningRun,
   seedAnswerer,
@@ -563,6 +564,65 @@ describe('executeStep', () => {
     expect(run).toMatchObject({ status: 'waiting', waiting_on: 'person' });
     expect(run.wake_at?.getTime()).toBeGreaterThan(Date.now());
     expect(lease).toBeUndefined();
+  });
+
+  test('ends a replay at a person wait cancelled as asked, keeping its question and queuing no ask', async () => {
+    const fence = await runningRun(database());
+    await markReplay(database(), fence.runId, fence.runId);
+    await database()
+      .insertInto('questions')
+      .values({
+        run_id: fence.runId,
+        wait_step: 'approve',
+        prompt: 'Keep the old sessions?',
+        options: jsonb([{ optionId: 'stop', label: 'Stop' }]),
+        recommendation: null,
+      })
+      .execute();
+    const approve = approval();
+    const row = await stepOf(fence, approve);
+    expect(await executeStep(execution(fence), approve, row)).toEqual(
+      ok({ step: 'cancelled', run: 'cancelled' }),
+    );
+    const run = await database()
+      .selectFrom('runs')
+      .select(['status', sql<string>`failure->>'code'`.as('code')])
+      .where('id', '=', fence.runId)
+      .executeTakeFirstOrThrow();
+    const kept = await database()
+      .selectFrom('questions')
+      .select('wait_step')
+      .where('run_id', '=', fence.runId)
+      .execute();
+    const outbox = await database()
+      .selectFrom('outbox')
+      .select('id')
+      .where('run_id', '=', fence.runId)
+      .execute();
+    expect(run).toEqual({ status: 'cancelled', code: 'error_replay_asked' });
+    expect((await readStep(row.id)).status).toBe('cancelled');
+    expect(kept).toEqual([{ wait_step: 'approve' }]);
+    expect(outbox).toEqual([]);
+  });
+
+  test("lets a replay's person wait take the answer Edgar kept for it, so the replay goes on", async () => {
+    const fence = await runningRun(database());
+    await markReplay(database(), fence.runId, fence.runId);
+    await transaction(database(), (open) =>
+      sendSignal(open, {
+        runId: fence.runId,
+        name: 'approve',
+        dedupeKey: 'decided:approve',
+        payload: 'yes',
+        sender: { kind: 'engine', id: 'decide' },
+        release,
+      }),
+    );
+    const approve = approval();
+    const row = await stepOf(fence, approve);
+    expect(await executeStep(execution(fence), approve, row)).toEqual(
+      ok({ step: 'succeeded', run: 'running' }),
+    );
   });
 
   test("queues one ask that follows the question's notice and carries the wait step's id, and none for a wait nobody asked about", async () => {

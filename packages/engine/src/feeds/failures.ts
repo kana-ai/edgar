@@ -21,6 +21,7 @@ import {
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { errors } from '../error';
+import { notReplay } from '../store/replay';
 
 /** How old a failure must be before it is read, so a transaction that committed after a newer one is not stepped over. */
 const settleSeconds = 60;
@@ -92,7 +93,7 @@ function startOf(query: LogQuery): Cursor | undefined {
 }
 
 /**
- * Reads the failed runs after a cursor whose failure is a bug, oldest first: a run's failure kind is internal, or it could not read a step input Edgar stored, it settled, and no feed of this mount started it: its ticket is not one a feed item of this mount holds, which covers the item's own run, its retries and its revisions.
+ * Reads the failed runs after a cursor whose failure is a bug, oldest first: a run's failure kind is internal, or it could not read a step input Edgar stored, it settled, it is no replay, and no feed of this mount started it: its ticket is not one a feed item of this mount holds, which covers the item's own run, its retries and its revisions.
  * shortcut: no index covers failed runs by end time, so each read scans the failed runs; add a partial index if a workspace keeps very many.
  * @param open The read's transaction.
  * @param mountId The edgar-self mount, whose own runs never count.
@@ -118,6 +119,7 @@ async function failedRuns(
       ),
     )
     .where('r.status', '=', 'failed')
+    .where(notReplay('r'))
     .where(sql<boolean>`(r.failure->>'kind' = 'internal' OR r.failure->>'code' = ${unreadInput})`)
     .where(sql<boolean>`r.finished_at <= now() - make_interval(secs => ${settleSeconds})`)
     .where(sql<boolean>`(r.finished_at, r.id) > (${start.at}::timestamptz, ${start.id}::uuid)`)

@@ -177,6 +177,7 @@ export {
   type JournalActor,
 } from './store/guard';
 export { leaseSeconds, releaseLease, renewLease, type Fence } from './store/leases';
+export { notReplay, replaying, replaySettings } from './store/replay';
 export { createRun, type CreatedRun, type NewRun } from './store/runs';
 export { mountState } from './store/state';
 export {

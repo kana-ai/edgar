@@ -4,6 +4,7 @@ import type { Redact } from '@edgar/runtime';
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { failureJson } from '../store/failure';
+import { replaying } from '../store/replay';
 import {
   deliveryLeaseEnd,
   finishSettle,
@@ -53,12 +54,13 @@ interface MessageRow {
 }
 
 /**
- * Writes a message in the transaction of the fact that causes it; a repeat of the same dedupe key is kept once.
+ * Writes a message in the transaction of the fact that causes it; a repeat of the same dedupe key is kept once. A replay run's message is never written, so nobody hears of a replay.
  * @param open The caller's transaction.
  * @param message The message.
- * @returns Once the message is stored.
+ * @returns Once the message is stored, or at once for a replay.
  */
 export async function enqueue(open: DatabaseTransaction, message: OutboxInput): Promise<void> {
+  if (await replaying(open, message.runId)) return;
   await open
     .insertInto('outbox')
     .values({

@@ -106,10 +106,17 @@ afterAll(async () => {
 });
 
 describe('watchDigests', () => {
-  test("queues one summary of the person's own runs in the 09:00 hour, however many passes or workers see it", async () => {
+  test("queues one summary of the person's own runs in the 09:00 hour, replays left out, however many passes or workers see it", async () => {
     const { database } = current();
     const ada = await person('ada', ['chat', 'email']);
     await runsOf(ada, { succeeded: [2, 30], failed: [5], waiting: 1 });
+    await seedRun(database, await seedProject(database, 'replays-of-ada'), {
+      requested_by: ada,
+      status: 'failed',
+      failure: { code: 'error_step_failed' },
+      finished_at: new Date(nine.getTime() - 3_600_000),
+      settings: { replay: crypto.randomUUID() },
+    });
     const early = await watchDigests(database, 'UTC', new Date('2026-12-01T08:59:00Z'));
     const passes = await Promise.all([
       watchDigests(database, 'UTC', nine),

@@ -215,6 +215,12 @@ export const errors = {
     description: 'New work is not paused, so there is nothing to resume.',
     fix: 'Pause new work first, or carry on: new runs start as they come.',
   },
+  error_replay_asked: {
+    kind: 'conflict',
+    description:
+      'The replay stopped at #{step}, where it would ask a person; a replay asks nobody.',
+    fix: 'Read the question on the run page. Replay a run whose card needs no answer, or answer the question on the real run of the card.',
+  },
   error_run_without_card: {
     kind: 'invalid',
     description: 'The run #{run} has no card, so a pause cannot allow its card.',

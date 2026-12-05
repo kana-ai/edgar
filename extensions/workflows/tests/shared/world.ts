@@ -147,6 +147,7 @@ export interface World {
   readonly asked: AskedQuestion[];
   readonly decided: DecidedAnswer[];
   closable: boolean;
+  replay: boolean;
   readonly silenced: CloseDecision[];
   readonly notified: { readonly key: string; readonly notice: QueuedNotice }[];
   readonly unfinished: string[];
@@ -297,6 +298,7 @@ export function world(): World {
     effects: {},
     answers: [],
     closable: false,
+    replay: false,
     silenced: [],
     owed: [],
     toSource: [],
@@ -526,6 +528,7 @@ export function ports(state: World): CardPorts {
       state.decided.push(decided);
       state.answers.unshift({ answer: decided.optionId });
     },
+    replay: async () => ok(state.replay),
     closable: async () => state.closable,
     close: async (_context, decision) => {
       if (state.closable) state.silenced.push(decision);
