@@ -1,8 +1,16 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { memberId, type MemberId } from '@edgar/core';
+import { memberId, ok, type MemberId } from '@edgar/core';
 import { transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
-import { allowCard, disallowCard, pauseState, pauseWork, resumeWork } from '../../src/store/pause';
+import { sql } from 'kysely';
+import {
+  allowCard,
+  disallowCard,
+  followCard,
+  pauseState,
+  pauseWork,
+  resumeWork,
+} from '../../src/store/pause';
 import { seedProject, seedRun } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
@@ -42,6 +50,21 @@ async function member(name: string): Promise<MemberId> {
   return memberId.parse(row.id);
 }
 
+/**
+ * Waits until another session of the test database waits on a lock, polling every 10 ms for up to 5 seconds.
+ * @returns Once one does.
+ */
+async function lockWaiter(): Promise<void> {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
+    const waiting = await sql<{ n: number }>`
+      SELECT count(*)::int AS n FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock'`.execute(database());
+    if ((waiting.rows[0]?.n ?? 0) > 0) return;
+    await Bun.sleep(10);
+  }
+  throw new Error('no session waited on a lock');
+}
+
 describe('pauses', () => {
   test('queues one paused notice on a pause and one on its resume', async () => {
     await database().deleteFrom('outbox').execute();
@@ -65,7 +88,7 @@ describe('pauses', () => {
     await database().deleteFrom('outbox').execute();
   });
 
-  test('lists every card family an open pause lets start, adds one only once, takes back one or all, records each change, and lists none once resumed', async () => {
+  test('lists every card family an open pause lets start, adds one only once, takes back one or all, refuses taking back a card it does not allow, records each change and whether it changed anything, and lists none once resumed', async () => {
     const [home, other] = await Promise.all([seedProject(database()), seedProject(database())]);
     const [first, second, third] = await Promise.all([
       seedRun(database(), home),
@@ -95,8 +118,10 @@ describe('pauses', () => {
     ];
     const during = await pauseState(database());
     const one = await transaction(database(), (open) => disallowCard(open, by, second));
+    const again = await transaction(database(), (open) => disallowCard(open, by, second));
     const afterOne = await pauseState(database());
     const all = await transaction(database(), (open) => disallowCard(open, by));
+    const none = await transaction(database(), (open) => disallowCard(open, by));
     const afterAll = await pauseState(database());
     await transaction(database(), (open) => allowCard(open, by, first));
     await transaction(database(), (open) => resumeWork(open, by));
@@ -114,7 +139,11 @@ describe('pauses', () => {
       { project: nameOf(other), ticket: 'acme-2' },
       { project: nameOf(home), ticket: 'acme-3' },
     ]);
-    expect([one.ok, all.ok]).toEqual([true, true]);
+    expect([one.ok, all.ok, none.ok]).toEqual([true, true, true]);
+    expect(again).toMatchObject({
+      ok: false,
+      error: { code: 'error_card_not_allowed', kind: 'not_found' },
+    });
     expect(afterOne.allowed).toEqual([
       { project: nameOf(home), ticket: 'acme-1' },
       { project: nameOf(home), ticket: 'acme-3' },
@@ -122,14 +151,63 @@ describe('pauses', () => {
     expect(afterAll.allowed).toEqual([]);
     expect(after.allowed).toEqual([]);
     expect(audit).toEqual([
-      { action: 'work.allowed', actor: by, detail: { run: first, ticket: 'acme-1' } },
-      { action: 'work.allowed', actor: by, detail: { run: second, ticket: 'acme-2' } },
-      { action: 'work.allowed', actor: by, detail: { run: first, ticket: 'acme-1' } },
-      { action: 'work.allowed', actor: by, detail: { run: third, ticket: 'acme-3' } },
-      { action: 'work.disallowed', actor: by, detail: { run: second, ticket: 'acme-2' } },
-      { action: 'work.disallowed', actor: by, detail: {} },
-      { action: 'work.allowed', actor: by, detail: { run: first, ticket: 'acme-1' } },
+      {
+        action: 'work.allowed',
+        actor: by,
+        detail: { run: first, ticket: 'acme-1', changed: true },
+      },
+      {
+        action: 'work.allowed',
+        actor: by,
+        detail: { run: second, ticket: 'acme-2', changed: true },
+      },
+      {
+        action: 'work.allowed',
+        actor: by,
+        detail: { run: first, ticket: 'acme-1', changed: false },
+      },
+      {
+        action: 'work.allowed',
+        actor: by,
+        detail: { run: third, ticket: 'acme-3', changed: true },
+      },
+      {
+        action: 'work.disallowed',
+        actor: by,
+        detail: { run: second, ticket: 'acme-2', changed: true },
+      },
+      { action: 'work.disallowed', actor: by, detail: { changed: true } },
+      { action: 'work.disallowed', actor: by, detail: { changed: false } },
+      {
+        action: 'work.allowed',
+        actor: by,
+        detail: { run: first, ticket: 'acme-1', changed: true },
+      },
     ]);
+  });
+
+  test('taking back every card while a move carries one to another project leaves no card allowed', async () => {
+    const [home, away] = await Promise.all([seedProject(database()), seedProject(database())]);
+    const run = await seedRun(database(), home);
+    await database().updateTable('runs').set({ ticket: 'acme-9' }).where('id', '=', run).execute();
+    await transaction(database(), (open) => pauseWork(open, null, 'Proving a fix'));
+    await transaction(database(), (open) => allowCard(open, null, run));
+    const moved = Promise.withResolvers<void>();
+    const commit = Promise.withResolvers<void>();
+    const move = transaction(database(), async (open) => {
+      await followCard(open, { project: home, ticket: 'acme-9' }, away, run).finally(moved.resolve);
+      await commit.promise;
+      return ok(undefined);
+    });
+    await moved.promise;
+    const takeBack = transaction(database(), (open) => disallowCard(open, null));
+    await lockWaiter();
+    commit.resolve();
+    const [carried, taken] = await Promise.all([move, takeBack]);
+    const left = await pauseState(database());
+    await transaction(database(), (open) => resumeWork(open, null));
+    expect([carried.ok, taken.ok]).toEqual([true, true]);
+    expect(left.allowed).toEqual([]);
   });
 
   test("names the server for a pause through the server's own command line", async () => {

@@ -226,6 +226,12 @@ export const errors = {
     description: 'The run #{run} has no card, so a pause cannot allow its card.',
     fix: 'Name a run that came from a card, such as one a feeder started.',
   },
+  error_card_not_allowed: {
+    kind: 'not_found',
+    description:
+      'The open pause does not allow the card #{ticket} of the run #{run} in the project of that run.',
+    fix: 'Run edgar pause show to list the allowed cards. After a card moved to another project, name a run of the card in the project it moved to.',
+  },
   error_claims_held: {
     kind: 'conflict',
     description: 'Claims are held already.',

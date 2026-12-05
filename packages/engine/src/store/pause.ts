@@ -138,7 +138,7 @@ async function familyUnderPause(
 }
 
 /**
- * Reads the open pause.
+ * Reads the open pause and locks it, so every writer of its allowances, and a resume, runs one after another: a take-back of every card cannot miss an allowance a move is carrying, and an allow cannot add to a pause a resume is closing.
  * @param open The action's transaction.
  * @returns Its id, or undefined when nothing is paused.
  */
@@ -147,12 +147,13 @@ async function openPause(open: DatabaseTransaction): Promise<string | undefined>
     .selectFrom('pauses')
     .select('id')
     .where('resumed_at', 'is', null)
+    .forUpdate()
     .executeTakeFirst();
   return row?.id;
 }
 
 /**
- * Adds the card of one run to the families the open pause lets start: every run of that card in its project, its first run, its retries and the runs it starts again, is claimed while every card not in the list stays paused. The families allowed before stay, each can run at the same time, and adding a family that is allowed already changes nothing but the audit log.
+ * Adds the card of one run to the families the open pause lets start: every run of that card in its project, its first run, its retries and the runs it starts again, is claimed while every card not in the list stays paused. The families allowed before stay, each can run at the same time, and adding a family that is allowed already changes nothing; the audit row says whether it changed anything.
  * @param open The action's transaction.
  * @param member Who allows it, or null for the server's own command line.
  * @param run A run of the card.
@@ -166,22 +167,23 @@ export async function allowCard(
   const found = await familyUnderPause(open, run);
   if (!found.ok) return found;
   const { family, pause } = found.value;
-  await open
+  const added = await open
     .insertInto('pause_allowances')
     .values({ pause_id: pause, project_id: family.project, ticket: family.ticket })
     .onConflict((conflict) => conflict.doNothing())
+    .returning('pause_id')
     .execute();
   await recordAudit(open, {
     actor: member,
     action: 'work.allowed',
     target: 'workspace',
-    detail: { run, ticket: family.ticket },
+    detail: { run, ticket: family.ticket, changed: added.length > 0 },
   });
   return ok(undefined);
 }
 
 /**
- * Carries the open pause's allowance of a card that moved to another project along with it: the allowance names the card in its project, so the run the move starts there is claimed as the card's other runs are. Only that family moves; the other families, or no pause, are left as they are, and when the card is allowed in the project it moves to already, the one allowance there stays.
+ * Carries the open pause's allowance of a card that moved to another project along with it, with when it was allowed: the allowance names the card in its project, so the run the move starts there is claimed as the card's other runs are. Only that family moves; the other families, or no pause, are left as they are, and when the card is allowed in the project it moves to already, the one allowance there stays.
  * @param open The move's transaction.
  * @param card The card's project before the move, and the card.
  * @param card.project The project the card leaves.
@@ -196,15 +198,16 @@ export async function followCard(
   to: string,
   run: RunId,
 ): Promise<void> {
+  const pause = await openPause(open);
+  if (pause === undefined) return;
   const moved = await sql<{ moved: number }>`
     WITH taken AS (
-      DELETE FROM pause_allowances a USING pauses p
-      WHERE a.pause_id = p.id AND p.resumed_at IS NULL
-        AND a.project_id = ${card.project}::uuid AND a.ticket = ${card.ticket}
-      RETURNING a.pause_id
+      DELETE FROM pause_allowances
+      WHERE pause_id = ${pause}::uuid AND project_id = ${card.project}::uuid AND ticket = ${card.ticket}
+      RETURNING pause_id, created_at
     ), placed AS (
-      INSERT INTO pause_allowances (pause_id, project_id, ticket)
-      SELECT pause_id, ${to}::uuid, ${card.ticket} FROM taken
+      INSERT INTO pause_allowances (pause_id, project_id, ticket, created_at)
+      SELECT pause_id, ${to}::uuid, ${card.ticket}, created_at FROM taken
       ON CONFLICT DO NOTHING
     )
     SELECT count(*)::int AS moved FROM taken`.execute(open);
@@ -213,48 +216,66 @@ export async function followCard(
     actor: null,
     action: 'work.allowed',
     target: 'workspace',
-    detail: { run, ticket: card.ticket },
+    detail: { run, ticket: card.ticket, changed: true },
   });
 }
 
 /**
- * Takes back the card of one run from the families the open pause lets start, or every family when no run is named, so the pause holds those cards again; taking back a family not in the list changes nothing but the audit log.
+ * Takes back every card family the open pause lets start, so the pause holds every card again; the audit row says whether any was allowed.
+ * @param open The action's transaction.
+ * @param member Who takes them back, or null for the server's own command line.
+ * @returns Nothing, or error_work_not_paused.
+ */
+async function disallowEveryCard(
+  open: DatabaseTransaction,
+  member: MemberId | null,
+): Promise<Result<void, Problem>> {
+  const pause = await openPause(open);
+  if (pause === undefined) return err(problem(errors, 'error_work_not_paused'));
+  const taken = await open
+    .deleteFrom('pause_allowances')
+    .where('pause_id', '=', pause)
+    .returning('ticket')
+    .execute();
+  await recordAudit(open, {
+    actor: member,
+    action: 'work.disallowed',
+    target: 'workspace',
+    detail: { changed: taken.length > 0 },
+  });
+  return ok(undefined);
+}
+
+/**
+ * Takes back the card of one run from the families the open pause lets start, or every family when no run is named, so the pause holds those cards again.
  * @param open The action's transaction.
  * @param member Who takes it back, or null for the server's own command line.
  * @param run A run of the card to take back, or undefined for every family.
- * @returns Nothing, or error_work_not_paused, and for a run error_run_not_found or error_run_without_card.
+ * @returns Nothing, or error_work_not_paused, and for a run error_run_not_found, error_run_without_card or error_card_not_allowed when the pause does not allow that card in that run's project.
  */
 export async function disallowCard(
   open: DatabaseTransaction,
   member: MemberId | null,
   run?: RunId,
 ): Promise<Result<void, Problem>> {
-  if (run === undefined) {
-    const pause = await openPause(open);
-    if (pause === undefined) return err(problem(errors, 'error_work_not_paused'));
-    await open.deleteFrom('pause_allowances').where('pause_id', '=', pause).execute();
-    await recordAudit(open, {
-      actor: member,
-      action: 'work.disallowed',
-      target: 'workspace',
-      detail: {},
-    });
-    return ok(undefined);
-  }
+  if (run === undefined) return disallowEveryCard(open, member);
   const found = await familyUnderPause(open, run);
   if (!found.ok) return found;
   const { family, pause } = found.value;
-  await open
+  const taken = await open
     .deleteFrom('pause_allowances')
     .where('pause_id', '=', pause)
     .where('project_id', '=', family.project)
     .where('ticket', '=', family.ticket)
+    .returning('ticket')
     .execute();
+  if (taken.length === 0)
+    return err(problem(errors, 'error_card_not_allowed', { run, ticket: family.ticket }));
   await recordAudit(open, {
     actor: member,
     action: 'work.disallowed',
     target: 'workspace',
-    detail: { run, ticket: family.ticket },
+    detail: { run, ticket: family.ticket, changed: true },
   });
   return ok(undefined);
 }
