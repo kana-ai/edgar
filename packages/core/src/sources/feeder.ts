@@ -107,7 +107,7 @@ export function cardContext(
   };
 }
 
-/** One comment a feeder read on a card or on a pull request, with its text kept untrusted: `on` is the upstream id of what it was posted on and `onUrl` that item's web address, so a run's card or pull request can be matched; `createdAt` keeps a new feed from acting on old comments, `source` says whether it is on a card or a pull request, and `adopt` is set when it mentions Edgar's own account asking for work on a card not yet assigned to it, so the engine owes the card's assignee to Edgar; `replyTo` is the forge id of the comment this one answers in a thread, such as a reply under a review note. */
+/** One comment a feeder read on a card or on a pull request, with its text kept untrusted: `on` is the upstream id of what it was posted on and `onUrl` that item's web address, so a run's card or pull request can be matched; `createdAt` keeps a new feed from acting on old comments, `source` says whether it is on a card or a pull request, and `adopt` is set when it mentions Edgar's own account asking for work on a card not yet assigned to it, so the engine owes the card's assignee to Edgar; `replyTo` is the forge id of the comment this one answers in a thread, such as a reply under a review note; `thread` is set on a reply in a thread whose first comment the feeder read, saying whether Edgar's own account wrote that first comment; `addressesOthers` is set when the feeder can tell who a comment mentions, true when it mentions a person other than Edgar's own account. A field left out means the feeder cannot tell, and the engine acts as it would without it. */
 export interface FeedComment {
   readonly commentId: string;
   readonly on: UpstreamId;
@@ -119,6 +119,8 @@ export interface FeedComment {
   readonly source: 'card' | 'pull';
   readonly adopt?: boolean;
   readonly replyTo?: string;
+  readonly thread?: { readonly startedByEdgar: boolean };
+  readonly addressesOthers?: boolean;
 }
 
 /** One page of a poll: the items and comments, where to resume, and whether the feeder is caught up. */

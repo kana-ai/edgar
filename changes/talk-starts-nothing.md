@@ -1,0 +1,3 @@
+### Changed
+
+- Talk between people on a card EDGAR holds no longer starts a run. A team comment that does not mention EDGAR is talk when it replies in a thread a person started, or when it mentions another person. Talk no longer starts a revision of a run that waits for its merge or is parked after its draft, and no longer starts a card EDGAR filed again. A reply still answers a run's open question, a mention of EDGAR still acts in any thread, and a top-level comment that mentions nobody still starts one revision. Linear tells both facts; GitHub tells who a comment mentions. A comment whose tracker cannot tell acts as before. See [feeders](docs/reference/configuration.md#feeders).

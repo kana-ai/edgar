@@ -19,7 +19,7 @@ import { assigneesOf } from './assignees';
 import { readCard } from './card';
 import { itemsOf } from './items';
 import { issueFields, Issue, linearHost, Viewer, type LinearFeedContext } from './shapes';
-import { asksForWork } from './work';
+import { addressesOthers, asksForWork } from './work';
 
 /** How far back each sweep re-reads, so an item saved just before the last sweep ended is not missed. */
 export const overlapMilliseconds = 120_000;
@@ -43,6 +43,7 @@ const feedQuery = `query Feed($filter: IssueFilter!, $first: Int!, $after: Strin
       updatedAt
       user { id email }
       botActor { id }
+      parent { user { id } }
       issue { id url assignee { id } }
     }
     pageInfo { hasNextPage endCursor }
@@ -74,6 +75,10 @@ const Comment = z.object({
   user: z.object({ id: z.string().min(1).max(100), email: z.string().max(320) }).nullable(),
   botActor: z
     .object({ id: z.string().min(1).max(100) })
+    .nullable()
+    .optional(),
+  parent: z
+    .object({ user: z.object({ id: z.string().min(1).max(100) }).nullable() })
     .nullable()
     .optional(),
   issue: z
@@ -115,7 +120,7 @@ function commentFilterOf(
 }
 
 /**
- * Maps one Linear comment to a feed comment, with its text untrusted and its links rebuilt on linear.app; a comment on no issue, or by the API key's own user, is left out. On a mount that takes only the cards assigned to the API key's user, a comment on another card is kept only when it asks that user for work, flagged to adopt the card.
+ * Maps one Linear comment to a feed comment, with its text untrusted and its links rebuilt on linear.app, whether the thread it replies in was started by the API key's own user, and whether it mentions another person; a comment on no issue, or by the API key's own user, is left out. On a mount that takes only the cards assigned to the API key's user, a comment on another card is kept only when it asks that user for work, flagged to adopt the card.
  * @param comment The comment.
  * @param viewer The API key's user.
  * @param assigned Whether the mount takes only the cards assigned to that user.
@@ -126,8 +131,14 @@ function toComment(comment: Comment, viewer: Viewer, assigned: boolean): FeedCom
   const mine = comment.issue.assignee?.id === viewer.id;
   const adopt = assigned && !mine && asksForWork(comment.body, viewer);
   if (assigned && !mine && !adopt) return undefined;
+  const parent = comment.parent;
+  const others = addressesOthers(comment.body, viewer);
   return {
     ...(adopt ? { adopt: true } : {}),
+    ...(parent === null || parent === undefined
+      ? {}
+      : { thread: { startedByEdgar: parent.user?.id === viewer.id } }),
+    ...(others === undefined ? {} : { addressesOthers: others }),
     commentId: comment.id,
     on: upstreamId.parse(comment.issue.id),
     onUrl: new URL(new URL(comment.issue.url).pathname, linearHost).href,

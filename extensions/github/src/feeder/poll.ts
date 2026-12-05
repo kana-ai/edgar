@@ -350,17 +350,50 @@ function toItem(repo: string, issue: Issue, viewer: number | undefined): FeedIte
   };
 }
 
+/** A mention on GitHub: an @login, or an @organization/team, never the end of an email address. */
+const handleMention = /(?:^|[^\w@])@([a-z\d][a-z\d-]*(?:\/[\w.-]+)?)/g;
+
 /**
- * Maps one GitHub comment on an issue or pull request to a feed comment, with its text untrusted; `on` names the issue or pull request as the feeder names cards.
+ * Lists the accounts and teams a comment mentions, in lower case.
+ * @param body The comment's text.
+ * @returns The handles, without their @.
+ */
+function handlesIn(body: string | null): string[] {
+  return [...(body ?? '').toLowerCase().matchAll(handleMention)].flatMap((match) => match[1] ?? []);
+}
+
+/**
+ * Tells whether a comment mentions an account or team other than the token's own, its login read without `[bot]`.
+ * @param body The comment's text.
+ * @param viewer The token's account, when it was read.
+ * @returns False for a comment that mentions nobody, or undefined when it mentions someone and the account was not read.
+ */
+function namesOthers(body: string | null, viewer: Viewer | undefined): boolean | undefined {
+  const handles = handlesIn(body);
+  if (handles.length === 0) return false;
+  if (viewer === undefined) return undefined;
+  const own = viewer.login.toLowerCase().replace(/\[bot\]$/, '');
+  return handles.some((handle) => handle !== own);
+}
+
+/**
+ * Maps one GitHub comment on an issue or pull request to a feed comment, with its text untrusted and whether it mentions someone other than the token's account; `on` names the issue or pull request as the feeder names cards.
  * @param repo The repository.
  * @param comment The comment.
+ * @param viewer The token's account, when it was read.
  * @returns The feed comment, or undefined when its issue URL names no number.
  */
-export function toComment(repo: string, comment: Comment): FeedComment | undefined {
+export function toComment(
+  repo: string,
+  comment: Comment,
+  viewer?: Viewer,
+): FeedComment | undefined {
   const number = /\/issues\/([1-9][0-9]*)$/.exec(comment.issue_url)?.[1];
   if (number === undefined) return undefined;
   const onUrl = comment.html_url.split('#')[0] ?? comment.html_url;
+  const others = namesOthers(comment.body, viewer);
   return {
+    ...(others === undefined ? {} : { addressesOthers: others }),
     commentId: String(comment.id),
     on: upstreamId.parse(`${repo}#${number}`),
     onUrl,
@@ -424,8 +457,9 @@ export async function readComments(
 }
 
 /**
- * Reads the next page of a repository's comments, and the reviews asking for changes on EDGAR's open pull requests since the same time, once its issue sweep is done; while the issues still page, the comment sweep waits where it stands.
+ * Reads the next page of a repository's comments, and the reviews asking for changes on EDGAR's open pull requests since the same time, once its issue sweep is done, and the token's account when a comment mentions someone, so a comment to another person is told apart; while the issues still page, the comment sweep waits where it stands.
  * @param context The token and the fetcher.
+ * @param viewerOf Reads the token's account, once per feeder.
  * @param repo The repository.
  * @param sweep The repository's sweep before this page.
  * @param step The issue sweep after this page.
@@ -434,6 +468,7 @@ export async function readComments(
  */
 async function commentsAfter(
   context: GithubFeedContext,
+  viewerOf: (signal: AbortSignal) => Promise<Result<Viewer, ProviderError>>,
   repo: string,
   sweep: Sweep,
   step: { readonly next: Sweep; readonly done: boolean },
@@ -454,7 +489,12 @@ async function commentsAfter(
   if (!read.ok) return read;
   const reviews = await readReviews(context, repo, since, signal);
   if (!reviews.ok) return reviews;
-  const comments = read.value.comments.flatMap((comment) => toComment(repo, comment) ?? []);
+  const named = read.value.comments.some((comment) => handlesIn(comment.body).length > 0);
+  const viewer = named ? await viewerOf(signal) : undefined;
+  if (viewer !== undefined && !viewer.ok) return viewer;
+  const comments = read.value.comments.flatMap(
+    (comment) => toComment(repo, comment, viewer?.value) ?? [],
+  );
   return ok({ ...read.value, comments: [...comments, ...reviews.value] });
 }
 
@@ -542,7 +582,7 @@ async function pollPage(
   if (viewer !== undefined && !viewer.ok) return viewer;
   const items = await itemsOf(context, repo, issues, viewer?.value.id, signal);
   if (!items.ok) return items;
-  const read = await commentsAfter(context, repo, sweep, step, signal);
+  const read = await commentsAfter(context, viewerOf, repo, sweep, step, signal);
   if (!read.ok) return read;
   const swept = step.done && read.value.done;
   const complete = swept && turn + 1 === repos.length;

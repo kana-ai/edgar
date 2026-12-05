@@ -734,54 +734,63 @@ describe('linearFeeder item', () => {
   });
 });
 
+/** The API key's user in the comment mapping tests. */
+const edgarViewer: { readonly id: string; readonly displayName?: string } = {
+  id: 'me-1',
+  displayName: 'edgar-bot',
+};
+
+/**
+ * Builds a Linear comment node on a card.
+ * @param id The comment id.
+ * @param body The comment's text.
+ * @param assignee The card's assignee id, or null.
+ * @returns The node.
+ */
+function node(id: string, body: string, assignee: string | null) {
+  return {
+    id,
+    body,
+    url: `https://linear.app/acme/issue/ENG-7/title#comment-${id}`,
+    createdAt: '2026-11-20T11:00:00.000Z',
+    updatedAt: '2026-11-20T11:00:00.000Z',
+    user: { id: 'u-1', email: 'lead@example.com' },
+    botActor: null,
+    issue: {
+      id: 'issue-7',
+      url: 'https://linear.app/acme/issue/ENG-7/title',
+      assignee: assignee === null ? null : { id: assignee },
+    },
+  };
+}
+
+/**
+ * Polls once over an answer holding no issues and the given comments.
+ * @param nodes The comment nodes.
+ * @param assigned Whether the mount sets assigned to me.
+ * @param seenBy The API key's user Linear answers with.
+ * @returns The poll result and what was sent.
+ */
+async function pollWith(
+  nodes: readonly unknown[],
+  assigned: boolean = true,
+  seenBy: typeof edgarViewer = edgarViewer,
+) {
+  const data = {
+    viewer: seenBy,
+    issues: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+    comments: { nodes, pageInfo: { hasNextPage: false, endCursor: null } },
+  };
+  const fake = replay([answer(200, { data })]);
+  const feeder = linearFeeder({
+    options: assigned ? { assigned: 'me' } : {},
+    environment: { LINEAR_API_KEY: new Secret('lin_api_key') },
+    fetch: fake.fetch,
+  });
+  return { result: await feeder.poll(null, signal), sent: fake.sent };
+}
+
 describe('linearFeeder on a mount that takes the cards assigned to its user', () => {
-  const viewer = { id: 'me-1', displayName: 'edgar-bot' };
-
-  /**
-   * Builds a Linear comment node on a card.
-   * @param id The comment id.
-   * @param body The comment's text.
-   * @param assignee The card's assignee id, or null.
-   * @returns The node.
-   */
-  function node(id: string, body: string, assignee: string | null) {
-    return {
-      id,
-      body,
-      url: `https://linear.app/acme/issue/ENG-7/title#comment-${id}`,
-      createdAt: '2026-11-20T11:00:00.000Z',
-      updatedAt: '2026-11-20T11:00:00.000Z',
-      user: { id: 'u-1', email: 'lead@example.com' },
-      botActor: null,
-      issue: {
-        id: 'issue-7',
-        url: 'https://linear.app/acme/issue/ENG-7/title',
-        assignee: assignee === null ? null : { id: assignee },
-      },
-    };
-  }
-
-  /**
-   * Polls once over an answer holding no issues and the given comments.
-   * @param nodes The comment nodes.
-   * @param assigned Whether the mount sets assigned to me.
-   * @returns The poll result and what was sent.
-   */
-  async function pollWith(nodes: readonly unknown[], assigned: boolean = true) {
-    const data = {
-      viewer,
-      issues: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
-      comments: { nodes, pageInfo: { hasNextPage: false, endCursor: null } },
-    };
-    const fake = replay([answer(200, { data })]);
-    const feeder = linearFeeder({
-      options: assigned ? { assigned: 'me' } : {},
-      environment: { LINEAR_API_KEY: new Secret('lin_api_key') },
-      fetch: fake.fetch,
-    });
-    return { result: await feeder.poll(null, signal), sent: fake.sent };
-  }
-
   test('asks Linear only for the cards assigned to its user, in any team, and for comments on every card', async () => {
     const { sent } = await pollWith([]);
     expect(sent[0]?.body).toMatchObject({
@@ -829,5 +838,57 @@ describe('linearFeeder on a mount that takes the cards assigned to its user', ()
     expect(comments.map((comment) => [comment.commentId, comment.adopt])).toEqual([
       ['c-1', undefined],
     ]);
+  });
+});
+
+describe('linearFeeder comment threads and mentions', () => {
+  /**
+   * Polls one comment on a mount that selects by team or label and reads the fields the engine tells talk by.
+   * @param comment The comment node.
+   * @param seenBy The API key's user Linear answers with.
+   * @returns The comment's thread and whether it addresses others, as the feed comment holds them.
+   */
+  async function talkFields(comment: unknown, seenBy: typeof edgarViewer = edgarViewer) {
+    const { result } = await pollWith([comment], false, seenBy);
+    const mapped = result.ok ? result.value.comments?.[0] : undefined;
+    return { thread: mapped?.thread, addressesOthers: mapped?.addressesOthers };
+  }
+
+  test("asks Linear for the author of each comment's thread", async () => {
+    const { sent } = await pollWith([]);
+    expect(JSON.stringify(sent[0]?.body)).toContain('parent { user { id } }');
+  });
+
+  test.each([
+    ['Edgar started', { user: { id: 'me-1' } }, { startedByEdgar: true }],
+    ['a person started', { user: { id: 'u-2' } }, { startedByEdgar: false }],
+    ['an integration started', { user: null }, { startedByEdgar: false }],
+    ['is none, for a comment that starts one', null, undefined],
+  ])('tells a reply in a thread %s', async (_case, parent, thread) => {
+    const reply = { ...node('c-1', 'This comes from the sql audit', null), parent };
+    expect((await talkFields(reply)).thread).toEqual(thread);
+  });
+
+  test('leaves the thread unknown when Linear sends no parent field', async () => {
+    expect((await talkFields(node('c-1', 'Use a 5min timeout instead', null))).thread).toBe(
+      undefined,
+    );
+  });
+
+  test.each([
+    ['an @handle of a person', "@jf let's discuss this. Where is this coming from?", true],
+    ["a link to a person's profile", 'https://linear.app/acme/profiles/jf thoughts?', true],
+    ['a person beside Edgar', '@edgar-bot and @jf.doe, see this', true],
+    ["Edgar's own @handle", '@edgar-bot use a 5min timeout instead', false],
+    ["a link to Edgar's profile", 'https://linear.app/acme/profiles/edgar-bot fix it', false],
+    ['no mention', 'Use a 5min timeout instead', false],
+    ['an email address', 'Mail ops@example.com about it', false],
+  ])('tells a comment with %s addresses others or not', async (_case, body, others) => {
+    expect((await talkFields(node('c-1', body, null))).addressesOthers).toBe(others);
+  });
+
+  test("leaves who a comment addresses unknown when Linear names no handle for Edgar's user", async () => {
+    const comment = node('c-1', '@jf where is this from?', null);
+    expect((await talkFields(comment, { id: 'me-1' })).addressesOthers).toBe(undefined);
   });
 });

@@ -1152,6 +1152,23 @@ describe('a comment on a card Edgar filed for a run', () => {
     expect(await reopened(project)).toEqual([]);
   });
 
+  test('starts the card once more for an instruction, and never for talk between people', async () => {
+    const project = await oneFeed();
+    const ended = await filedRun(project, 'filed-t');
+    const asked = untrusted("@jf let's discuss this. Where is this coming from?");
+    const talk = [
+      filedOn('filed-t', 'k1', { body: asked, addressesOthers: true, createdAt: soon(60) }),
+      filedOn('filed-t', 'k2', { thread: { startedByEdgar: false }, createdAt: soon(120) }),
+    ];
+    expect(await poll(project, talk)).toBe(0);
+    expect(await reopened(project)).toEqual([]);
+    const instruction = filedOn('filed-t', 'k3', { addressesOthers: false, createdAt: soon(180) });
+    expect(await poll(project, [instruction])).toBe(1);
+    expect(await reopened(project)).toMatchObject([
+      { trigger_key: 'retry:comment:k3', retry_of: ended, input: { instruction: said } },
+    ]);
+  });
+
   test('starts the card once more in one project only on a mount several projects share', async () => {
     const { first, second, routes } = await sharedFeeds();
     const ended = await filedRun(second, 'filed-shared');
@@ -1160,5 +1177,99 @@ describe('a comment on a card Edgar filed for a run', () => {
       { trigger_key: 'retry:comment:f8', retry_of: ended },
     ]);
     expect(await reopened(first)).toEqual([]);
+  });
+});
+
+describe('talk between people on a card Edgar holds', () => {
+  /** A person asking another person, mentioning them. */
+  const asking = untrusted("@jf let's discuss this. Where is this coming from?");
+
+  /** Background a person gives in reply to another person's question. */
+  const background = untrusted(
+    'This comes from the sql audit I did for if we should switch sql major version',
+  );
+
+  /** A person in another person's thread who asks Edgar for a change. */
+  const askingEdgar = untrusted('@edgar use a 5min timeout instead');
+
+  /** A person's own thread, its first comment not Edgar's. */
+  const personThread = { startedByEdgar: false } as const;
+
+  /**
+   * Reads the revise runs a project's comments started.
+   * @param project The project.
+   * @returns Their trigger keys.
+   */
+  async function revisions(project: ProjectId): Promise<string[]> {
+    const { runs } = await startedFor(project);
+    return runs.filter((run) => run.workflow === reviseWorkflow).map((run) => run.trigger_key);
+  }
+
+  test('starts no revise run for a reply in a thread a person started, or a comment that mentions another person', async () => {
+    const project = await oneFeed();
+    await readyRun(project);
+    const talk = [
+      comment('t1', { body: asking, addressesOthers: true }),
+      comment('t2', { body: background, thread: personThread, addressesOthers: false }),
+    ];
+    expect(await poll(project, talk)).toBe(0);
+    expect(await revisions(project)).toEqual([]);
+  });
+
+  test('still starts exactly one revise run for a top-level instruction that mentions nobody', async () => {
+    const project = await oneFeed();
+    await readyRun(project);
+    const instruction = untrusted('Use a 5min timeout instead');
+    const talk = comment('t3', { body: background, thread: personThread });
+    const said = comment('t4', { body: instruction, addressesOthers: false });
+    expect(await poll(project, [talk, said])).toBe(1);
+    expect(await revisions(project)).toEqual(['revise:t4']);
+  });
+
+  test("still revises for a reply in Edgar's own thread, and for a mention of Edgar in a person's thread", async () => {
+    const project = await oneFeed();
+    await readyRun(project);
+    const edgarThread = { startedByEdgar: true } as const;
+    expect(await poll(project, [comment('t5', { body: background, thread: edgarThread })])).toBe(1);
+    const mention = { body: askingEdgar, thread: personThread, addressesOthers: true };
+    expect(await poll(project, [comment('t6', mention)])).toBe(1);
+    expect(await revisions(project)).toEqual(['revise:t5', 'revise:t6']);
+  });
+
+  test('keeps acting as before when the feeder cannot tell the thread or the mentions', async () => {
+    const project = await oneFeed();
+    await readyRun(project);
+    expect(await poll(project, [comment('t7', { body: asking })])).toBe(1);
+    expect(await revisions(project)).toEqual(['revise:t7']);
+  });
+
+  test("still answers the open question of a run with a reply in Edgar's own thread", async () => {
+    const project = await oneFeed();
+    const run = await seedRun(database(), project, 'cards:CARD-1');
+    const question = await seedStep(database(), {
+      run_id: run,
+      name: 'prepare',
+      kind: 'wait',
+      status: 'waiting',
+    });
+    await placeRun(database(), run, 'running');
+    await database()
+      .updateTable('runs')
+      .set({ status: 'waiting', ticket: 'CARD-1', waiting_on: 'person', wait_signal: 'review' })
+      .where('id', '=', run)
+      .execute();
+    const reply = {
+      on: upstreamId.parse('CARD-1'),
+      source: 'card',
+      thread: { startedByEdgar: true },
+      addressesOthers: true,
+    } as const;
+    expect(await poll(project, [comment('t8', reply)])).toBe(0);
+    const signals = await database()
+      .selectFrom('signals')
+      .select('dedupe_key')
+      .where('run_id', '=', run)
+      .execute();
+    expect(signals).toEqual([{ dedupe_key: `question:${question}` }]);
   });
 });

@@ -499,7 +499,11 @@ describe('githubFeeder', () => {
     };
     const comments = (await captured('comments')).body;
     const listed = z.array(z.unknown()).parse(comments).concat([onPull]);
-    const { feeder, sent } = feederWith([await fixture('issues'), answer(200, listed)]);
+    const { feeder, sent } = feederWith([
+      await fixture('issues'),
+      answer(200, listed),
+      answer(200, { id: 42, login: 'edgar-user' }),
+    ]);
     const result = await feeder.poll(null, signal);
     if (!result.ok) throw new Error(result.error.code);
     const url = new URL(sent[1]?.url ?? '');
@@ -517,6 +521,7 @@ describe('githubFeeder', () => {
         url: `https://github.com/${repo}/issues/566#issuecomment-596070844`,
         createdAt: '2020-03-07T10:13:59Z',
         source: 'card',
+        addressesOthers: false,
       },
       expect.objectContaining({ commentId: '7001', on: `${repo}#3`, source: 'pull' }),
     ]);
@@ -529,6 +534,79 @@ describe('githubFeeder', () => {
         },
       ],
     });
+  });
+
+  test("tells whether each comment mentions a person other than the token's account, reading the account once", async () => {
+    /**
+     * Builds a comment on issue 3 with a text.
+     * @param id The comment id.
+     * @param body The comment's text.
+     * @returns The comment as GitHub lists it.
+     */
+    const said = (id: number, body: string) => ({
+      id,
+      html_url: `https://github.com/${repo}/issues/3#issuecomment-${id}`,
+      issue_url: `https://api.github.com/repos/${repo}/issues/3`,
+      body,
+      user: { id: 583231 },
+      created_at: '2020-03-08T09:00:00Z',
+      updated_at: '2020-03-08T09:00:00Z',
+    });
+    const listed = [
+      said(1, "@jf let's discuss this. Where is this coming from?"),
+      said(2, '@acme/platform thoughts?'),
+      said(3, '@Edgar-User use a 5min timeout instead'),
+      said(4, 'Use a 5min timeout instead'),
+      said(5, 'Mail ops@example.com about it'),
+    ];
+    const { feeder, sent } = feederWith([
+      answer(200, []),
+      answer(200, listed),
+      answer(200, { id: 42, login: 'edgar-user' }),
+    ]);
+    const result = await feeder.poll(null, signal);
+    const comments = result.ok ? (result.value.comments ?? []) : [];
+    expect(comments.map((comment) => [comment.commentId, comment.addressesOthers])).toEqual([
+      ['1', true],
+      ['2', true],
+      ['3', false],
+      ['4', false],
+      ['5', false],
+    ]);
+    expect(sent.filter((request) => request.url.endsWith('/user'))).toHaveLength(1);
+  });
+
+  test('fails the page when the account a mention needs cannot be read', async () => {
+    const mention = {
+      id: 8,
+      html_url: `https://github.com/${repo}/issues/3#issuecomment-8`,
+      issue_url: `https://api.github.com/repos/${repo}/issues/3`,
+      body: '@jf where is this from?',
+      user: { id: 583231 },
+      created_at: '2020-03-08T09:00:00Z',
+      updated_at: '2020-03-08T09:00:00Z',
+    };
+    const { feeder } = feederWith([answer(200, []), answer(200, [mention]), answer(503, {})]);
+    const result = await feeder.poll(null, signal);
+    expect(result.ok ? 'read' : result.error.code).toBe('error_github_unavailable');
+  });
+
+  test('reads no account for a page of comments that mention nobody, which address nobody', async () => {
+    const plain = {
+      id: 9,
+      html_url: `https://github.com/${repo}/issues/3#issuecomment-9`,
+      issue_url: `https://api.github.com/repos/${repo}/issues/3`,
+      body: 'Use a 5min timeout instead',
+      user: { id: 583231 },
+      created_at: '2020-03-08T09:00:00Z',
+      updated_at: '2020-03-08T09:00:00Z',
+    };
+    const { feeder, sent } = feederWith([answer(200, []), answer(200, [plain])]);
+    const result = await feeder.poll(null, signal);
+    expect(result.ok && result.value.comments?.map((comment) => comment.addressesOthers)).toEqual([
+      false,
+    ]);
+    expect(sent.some((request) => request.url.endsWith('/user'))).toBe(false);
   });
 
   test('adds the reviews asking for changes on its pull requests after the comments of a swept repository', async () => {
