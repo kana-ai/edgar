@@ -16,7 +16,7 @@ import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '../error';
 import { pullText, pullTitle, type CardReference, type CiState } from './body';
-import { heldBecause, pullsLimitedText } from '../shared/messages';
+import { heldBecause, pullsLimitedText, ranOf } from '../shared/messages';
 import { partsOf } from './parts';
 import type { CardPorts, FiledCard, PartPull, SlotFacts } from '../shared/ports';
 import { current, teamOnly } from './guards';
@@ -113,6 +113,7 @@ export function textOf(
     cardTitle: untrusted(state.input.item.title),
     verify: { verdict: state.verify.verdict, checks },
     ci,
+    ran: ranOf(state).text,
     proof: state.proof,
     rounds: state.rounds,
     untested: state.vetting.untested,
@@ -426,7 +427,7 @@ export async function commitFound(
  * @param ports The ports, for the time.
  * @returns The progress.
  */
-function fresh(ports: Pick<CardPorts, 'now'>): z.infer<typeof Drafted>['ci'] {
+export function fresh(ports: Pick<CardPorts, 'now'>): z.infer<typeof Drafted>['ci'] {
   const startedAt = ports.now().toISOString();
   return {
     startedAt,

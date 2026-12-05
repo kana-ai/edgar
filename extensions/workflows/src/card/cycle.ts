@@ -30,9 +30,10 @@ import {
   openedText,
   pullLink,
   pullsReady,
+  ranOf,
 } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
-import { forgeOf, textOf } from './push';
+import { forgeOf, fresh, textOf } from './push';
 import { verified } from './checks';
 import { current, teamOnly } from './guards';
 import { comment, halted, moved } from './tracker';
@@ -46,6 +47,7 @@ import {
   type Moved,
   type PullClosed,
   type PullConflict,
+  type PullPushed,
   type Vetted,
 } from '../shared/state';
 
@@ -429,7 +431,7 @@ export async function opened(
     (count, entry) => count + ('images' in entry ? Object.keys(entry.images ?? {}).length : 0),
     0,
   );
-  const text = openedText(link, state.verify.verdict, state.project.ci, behalf, images);
+  const text = openedText(link, ranOf(state), state.project.ci, behalf, images);
   await comment(ports, context, state, 'opened', text);
   return ok(state);
 }
@@ -469,7 +471,7 @@ async function described(
 }
 
 /**
- * Writes CI's outcome into the body, then marks the draft ready once CI decided so, unless the verifier held the change, also after it judged the change again with CI's result, and leaves a draft CI stopped as it is for the next step to report; a cycle that never decided ends the run.
+ * Writes CI's outcome into the body, then marks the draft ready once CI decided so, unless the verifier held the change, also after it judged the change again with CI's result; a held change, or one CI stopped, is turned back into a draft, as a later push can find its pull request ready, and the next step reports it; a forge that cannot turn one back leaves it as it is; a cycle that never decided ends the run.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The drafted state after the CI cycles.
@@ -493,9 +495,12 @@ export async function readied(
   if (!forge.ok) return forge;
   const edited = await described(ports, context, forge.value, state, outcome, signal);
   if (!edited.ok) return edited;
-  if (stopped !== null || state.vetting.verdict === 'hold') return ok(state);
-  const made = await forge.value.ready(state.project.repository, state.pull.number, signal);
-  return made.ok ? ok(state) : made;
+  const { repository } = state.project;
+  const held = stopped !== null || state.vetting.verdict === 'hold';
+  const marked = held
+    ? await (forge.value.toDraft?.(repository, state.pull.number, signal) ?? ok(undefined))
+    : await forge.value.ready(repository, state.pull.number, signal);
+  return marked.ok ? ok(state) : marked;
 }
 
 /**
@@ -524,7 +529,7 @@ function touchedNotices(state: DraftedState): readonly string[] {
 }
 
 /**
- * After the ready step: a pull request CI stopped tells the card why and ends the run, unless no check ran on it, neither Edgar's nor a CI's; a ready one, and a draft no check ran on or the verifier held, which first tells the card in one line why it stays a draft, move the card to review, queue the Slack notice and give the merge wait its watch, so a person reviews and merges it and comments still revise it.
+ * After the ready step: a pull request CI stopped tells the card why and ends the run, unless no check ran on it, neither Edgar's nor a CI's; a ready one, and a draft no check ran on or the verifier held, which first tells the card in one line why it stays a draft, once for the change and once for each push a revision handed over, move the card to review, queue the Slack notice and give the merge wait its watch, so a person reviews and merges it and comments still revise it.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or notice joins.
  * @param state The drafted state after the ready step.
@@ -543,13 +548,14 @@ export async function watched(
     return ok(await halted(ports, context, state, ciStoppedText(link, stopped), found));
   }
   const { vetting } = state;
-  if (stopped !== null) await comment(ports, context, state, 'draft', ciStoppedText(link, stopped));
+  const event = state.handed === undefined ? 'draft' : `draft-${state.handed}`;
+  if (stopped !== null) await comment(ports, context, state, event, ciStoppedText(link, stopped));
   else if (vetting.verdict === 'hold')
     await comment(
       ports,
       context,
       state,
-      'draft',
+      event,
       heldText(link, vetting.riskReason, vetting.question),
     );
   const { repository } = state.project;
@@ -566,26 +572,32 @@ export async function watched(
 }
 
 /**
- * Tells the card the forge's word: merged, which moves the card to testing and waits for the fix to run when the project names its releases and the forge named the merge commit, or else moves it to done, since nothing would ever move it on, and goes to the last step; or closed without a merge, which hands the problem to the last step. A pull request that conflicts with its base goes to the catch-up instead, counted in the state.
+ * Tells the card the forge's word: merged, which moves the card to testing and waits for the fix to run when the project names its releases and the forge named the merge commit, or else moves it to done, since nothing would ever move it on, and goes to the last step; or closed without a merge, which hands the problem to the last step. A pull request that conflicts with its base goes to the catch-up instead, counted in the state, and a push handed over for its pull request goes to a checkout of the branch's head, CI and a fresh decision on it; one for another pull request goes back to the wait.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param closed What the merge wait received.
- * @returns The deploy watch, the jump to the last step with the merge or the halt, the jump to the catch-up, or the failure.
+ * @returns The deploy watch, the jump to the last step with the merge or the halt, the jump to the catch-up or to the handed-over push, or the failure.
  */
 export async function merged(
   ports: CardPorts,
   context: LocalContext,
-  closed: z.infer<typeof PullClosed> | z.infer<typeof PullConflict>,
+  closed: z.infer<typeof PullClosed> | z.infer<typeof PullConflict> | z.infer<typeof PullPushed>,
 ): Promise<
   Result<
     | z.infer<typeof DeployWatch>
     | Jump<'ended', z.infer<typeof PullClosed> | z.infer<typeof Halt>>
-    | Jump<'catch-up-merge', DraftedState>,
+    | Jump<'catch-up-merge' | 'pushed-slot' | 'watch', DraftedState>,
     CallFailure
   >
 > {
   const state = await carried(ports, context, 'watch', Drafted);
   if (!state.ok) return state;
+  if (closed.state === 'pushed')
+    return ok(
+      closed.number === state.value.pull.number
+        ? new Jump('pushed-slot', handedOver(ports, state.value, closed))
+        : new Jump('watch', state.value),
+    );
   if (closed.state === 'conflicting') {
     const { catchUp } = state.value;
     const counted = { ...catchUp, count: catchUp.count + 1 };
@@ -666,4 +678,81 @@ export function ended(outcome: Done | z.infer<typeof Halt>): Result<Done | Cance
   if (!('halt' in outcome)) return ok(outcome);
   if (declinedCodes.has(outcome.halt.code)) return ok(new Cancel(outcome.halt));
   return err(stop(outcome.halt));
+}
+
+/** The order of the verifier's risks, lowest first. */
+const risks = ['low', 'medium', 'high'] as const;
+
+/**
+ * Joins the verdict the run keeps with a revision's verdict on what it pushed, so neither is lost: a hold from either side holds, with its reason, question and recommendation, the higher risk wins, and what no check proved is listed once from both, the revision's first.
+ * @param kept The run's verdict.
+ * @param pushed The revision's verdict.
+ * @returns The joined verdict.
+ */
+function joined(
+  kept: DraftedState['vetting'],
+  pushed: DraftedState['vetting'],
+): DraftedState['vetting'] {
+  const holding = pushed.verdict === 'hold' ? pushed : kept.verdict === 'hold' ? kept : undefined;
+  const higher = risks.indexOf(pushed.risk) >= risks.indexOf(kept.risk) ? pushed : kept;
+  const reason = holding ?? higher;
+  const all = [...pushed.untested, ...kept.untested];
+  const untested = all
+    .filter((entry, index) => all.findIndex((other) => other.what === entry.what) === index)
+    .slice(0, 50);
+  const { question, recommendation } = holding ?? {};
+  return {
+    untested,
+    risk: higher.risk,
+    riskReason: reason.riskReason,
+    verdict: holding === undefined ? 'ship' : 'hold',
+    ...(kept.changed === undefined ? {} : { changed: kept.changed }),
+    ...(question === undefined ? {} : { question }),
+    ...(recommendation === undefined ? {} : { recommendation }),
+  };
+}
+
+/**
+ * Takes a push a revision handed over: the run goes on at the pushed head, with CI waited for afresh, the verdicts joined, and no judgment with CI yet on that head.
+ * @param ports The ports, for the time.
+ * @param state The drafted state the merge wait kept.
+ * @param pushed What the revision handed over.
+ * @returns The state for a checkout of the new head.
+ */
+function handedOver(
+  ports: CardPorts,
+  state: DraftedState,
+  pushed: z.infer<typeof PullPushed>,
+): DraftedState {
+  const { revetted: _revetted, ...kept } = state;
+  const vetting = joined(state.vetting, pushed.vetting);
+  return { ...kept, head: pushed.head, ci: fresh(ports), vetting, handed: (state.handed ?? 0) + 1 };
+}
+
+/**
+ * Makes the run's checkout at its branch's head as the forge has it now, which holds the push handed over and any later one, so CI, the verifier and a CI repair all work on that head; the commit the change is read against stays. A branch that is gone ends the run.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The state after the hand-over.
+ * @param signal Stops the calls.
+ * @returns The state at the branch's head in the new checkout, or the failure.
+ */
+export async function reslotted(
+  ports: CardPorts,
+  context: StepContext,
+  state: DraftedState,
+  signal: AbortSignal,
+): Promise<Result<DraftedState, CallFailure>> {
+  const team = teamOnly(state);
+  if (!team.ok) return team;
+  const forge = forgeOf(ports, state.project.mount);
+  if (!forge.ok) return forge;
+  const { repository } = state.project;
+  const head = await forge.value.head(repository, state.branch, signal);
+  if (!head.ok) return head;
+  if (head.value === undefined)
+    return err(stop(problem(errors, 'error_base_missing', { repository, branch: state.branch })));
+  const path = await ports.slot(context, repository, head.value, signal);
+  if (!path.ok) return path;
+  return ok({ ...state, head: head.value, slot: { path: path.value, base: state.slot.base } });
 }

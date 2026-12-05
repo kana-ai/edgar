@@ -10,6 +10,7 @@ import { z } from 'zod';
 import type { Plan } from '../card/plan';
 import type { QuestionOption } from './ports';
 import type { EvidenceEntry, RunInput } from './state';
+import { advisoryText, failsOnBaseText } from '../verdicts/verify';
 
 /**
  * Adds sentences to a question, just before where to answer.
@@ -209,10 +210,50 @@ export function pullLink(
   return `[${repository}#${pull.number}](${pull.url})`;
 }
 
+/** What Edgar's own checks ran on a change, as the run keeps it: verify's checks, how many the project lists, the base proof and the test written for the fault. */
+export interface RanFacts {
+  readonly verify: {
+    readonly checks: readonly {
+      readonly name: string;
+      readonly verdict: string;
+      readonly failsOnBase?: true | undefined;
+      readonly advisory?: true | undefined;
+    }[];
+  };
+  readonly project: { readonly checks: readonly unknown[] };
+  readonly proof: 'fails_on_base' | 'not_a_bug';
+  readonly test: { readonly name: string } | null;
+}
+
 /**
- * The comment a card gets when its pull request opens, fitted to what checked it and naming the images it shows at the top, on behalf of whoever the card is a request of, by name and never by address, since a card comment cannot tag a chat user.
+ * Says in one sentence what Edgar's own checks ran on a change, the one sentence the card comment, the pull request's body and the verifier all read: each check that ran with its verdict, or why none ran, then the test written for the fault when it failed on the base commit.
+ * @param facts What ran.
+ * @returns The sentence, and whether any check ran on the change.
+ */
+export function ranOf(facts: RanFacts): { readonly text: string; readonly any: boolean } {
+  const ran = facts.verify.checks.map(
+    (check) =>
+      `${plain(check.name)} ${check.verdict}${check.failsOnBase === true ? `, and ${failsOnBaseText}` : ''}${check.advisory === true ? `, ${advisoryText}` : ''}`,
+  );
+  const why =
+    facts.project.checks.length === 0
+      ? 'the project lists none'
+      : "none of the project's checks covers the paths it changes";
+  const checks =
+    ran.length === 0
+      ? `No check of mine ran on this change: ${why}.`
+      : `My checks ran on this change: ${ran.join('; ')}.`;
+  const fault =
+    facts.proof === 'fails_on_base' && facts.test !== null
+      ? ` The test written for the fault, ${plain(facts.test.name)}, failed on the base commit, as it must.`
+      : '';
+  return { text: `${checks}${fault}`, any: ran.length > 0 };
+}
+
+/**
+ * The comment a card gets when its pull request opens: what Edgar's checks ran, in the words the body and the verifier read, then the CI, naming the images it shows at the top, on behalf of whoever the card is a request of, by name and never by address, since a card comment cannot tag a chat user.
  * @param link The pull request's link.
- * @param verify Whether Edgar's checks passed, or the project lists none.
+ * @param ran What Edgar's checks ran, from `ranOf`.
  * @param ci Whether the repository runs CI.
  * @param behalf The name of whoever the card is a request of, when the feeder named one.
  * @param images How many images the run kept, such as screenshots, which the pull request shows at the top.
@@ -220,28 +261,24 @@ export function pullLink(
  */
 export function openedText(
   link: string,
-  verify: 'passed' | 'no_checks',
+  ran: { readonly text: string; readonly any: boolean },
   ci: 'expected' | 'none',
   behalf: string | undefined,
   images = 0,
 ): string {
-  const checked = {
-    passed: {
-      expected: 'My checks passed; CI is running.',
-      none: 'My checks passed; this repository has no CI.',
-    },
-    no_checks: {
-      expected: 'The project lists no checks for me to run; CI is running.',
-      none: 'The project lists no checks and this repository has no CI, so nothing has tested it.',
-    },
-  } as const;
+  const after =
+    ci === 'expected'
+      ? 'CI is running.'
+      : ran.any
+        ? 'This repository has no CI.'
+        : 'This repository has no CI, so nothing has tested it.';
   const shown = behalf?.split('@')[0]?.trim() ?? '';
   const forWhom = shown === '' ? '' : ` on behalf of ${shown}`;
   const shows =
     images === 0
       ? ''
       : ` It shows ${images} ${images === 1 ? 'image' : 'images'} of the change at the top.`;
-  return `I opened a pull request for this${forWhom}: ${link}. ${checked[verify][ci]}${shows} It needs a review and a merge.`;
+  return `I opened a pull request for this${forWhom}: ${link}. ${ran.text} ${after}${shows} It needs a review and a merge.`;
 }
 
 /**
@@ -661,6 +698,16 @@ export function pullsReady(
     pulls: [pull],
     risk: { level: levels[plan.risk], reasons: [plan.riskReason], notices: [...notices] },
   };
+}
+
+/**
+ * The review notice's summary: the changes applied, or, when any point was not done, that only part was, with each point not done and its reason, so a point left undone is never folded into the changes applied.
+ * @param notDone Each point not done, with its reason.
+ * @returns The summary.
+ */
+export function reviewDoneSummary(notDone: readonly string[]): string {
+  if (notDone.length === 0) return 'Applied the changes asked for in review.';
+  return `Applied part of the changes asked for in review. Not done: ${notDone.map(sentence).join(' ')}`;
 }
 
 /**

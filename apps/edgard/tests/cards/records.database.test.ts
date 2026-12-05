@@ -20,6 +20,7 @@ import {
   commentOf,
   decideOf,
   filedOf,
+  handOverOf,
   notifyOf,
   othersOf,
   oweOf,
@@ -468,6 +469,71 @@ describe('the decide port', () => {
       .selectFrom('signals')
       .select('id')
       .where('run_id', '=', run)
+      .execute();
+    expect(rows).toEqual([]);
+  });
+});
+
+describe('the hand-over port', () => {
+  test('keeps one merge-wait signal on the run that opened the pull request per pushed head, across a replayed step', async () => {
+    const parent = await runOf('handing');
+    const revision = await runOf('handing');
+    const vetting = {
+      untested: [],
+      risk: 'low' as const,
+      riskReason: 'Only a constant moved',
+      verdict: 'ship' as const,
+    };
+    const pushed = {
+      number: 7,
+      state: 'pushed' as const,
+      url: 'https://github.com/octo/web/pull/7',
+      head: 'e'.repeat(40),
+      vetting,
+    };
+    for (const _attempt of [1, 2])
+      await transaction(fresh.database, async (open) => {
+        await handOverOf()({ runId: revision, step: 'handed', transaction: open }, parent, pushed);
+        return ok(undefined);
+      });
+    const rows = await fresh.database
+      .selectFrom('signals')
+      .select(['run_id', 'name', 'dedupe_key', 'payload', 'sent_by'])
+      .where('run_id', 'in', [parent, revision])
+      .execute();
+    expect(rows).toEqual([
+      {
+        run_id: parent,
+        name: 'pull.closed',
+        dedupe_key: `7:pushed:${'e'.repeat(40)}`,
+        payload: pushed,
+        sent_by: 'hand-over',
+      },
+    ]);
+  });
+
+  test('keeps nothing for a run id no run has, as a branch named like a run branch can carry', async () => {
+    const revision = await runOf('handing-nowhere');
+    const nowhere = runIdSchema.parse('01900000-0000-7000-8000-00000000dead');
+    await transaction(fresh.database, async (open) => {
+      await handOverOf()({ runId: revision, step: 'handed', transaction: open }, nowhere, {
+        number: 7,
+        state: 'pushed',
+        url: 'https://github.com/octo/web/pull/7',
+        head: 'e'.repeat(40),
+        vetting: {
+          untested: [],
+          risk: 'low',
+          riskReason: 'Only a constant moved',
+          verdict: 'ship',
+        },
+      });
+      return ok(undefined);
+    });
+    const rows = await fresh.database
+      .selectFrom('signals')
+      .select('id')
+      .where('run_id', '=', nowhere)
       .execute();
     expect(rows).toEqual([]);
   });

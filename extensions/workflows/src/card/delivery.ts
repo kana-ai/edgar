@@ -1,9 +1,11 @@
+import { ok } from '@edgar/core';
 import {
   defaultRetryPolicy,
   defineLocalStep,
   defineRemoteStep,
   defineWaitStep,
   DeployHeard,
+  Jump,
   deploySignal,
   DeployWatch,
   pullSignal,
@@ -13,7 +15,17 @@ import {
 import { z } from 'zod';
 import { cardAgents, cardAnswers, deployWaitSeconds, mergeWaitSeconds } from './catalog';
 import { claimed } from './claim';
-import { behind, cycled, ended, merged, opened, readied, rechecked, watched } from './cycle';
+import {
+  behind,
+  cycled,
+  ended,
+  merged,
+  opened,
+  readied,
+  rechecked,
+  reslotted,
+  watched,
+} from './cycle';
 import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';
 import { deployed } from './deploy';
 import { again, conflicted, resolved, unstuck } from './catchup';
@@ -43,6 +55,7 @@ import {
   Moved,
   PullClosed,
   PullConflict,
+  PullPushed,
   Vetted,
 } from '../shared/state';
 import { Reply } from '../shared/reply';
@@ -325,12 +338,40 @@ function revetSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The verifier's second look, ready, and the wait for a person to merge.
+ * A push a revision of the pull request handed over: a checkout of its head, then CI from the start, so the verifier and ready decide afresh on that head as on the first.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function handedSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    idempotent(
+      'pushed-slot',
+      7,
+      { input: Drafted, output: Drafted },
+      (state) => state.head,
+      (context, state, signal) => reslotted(ports, context, state, signal),
+      checksSeconds,
+    ),
+    defineLocalStep({
+      name: 'pushed-next',
+      stage: 7,
+      kind: 'local',
+      jumps: ['ci-1'],
+      input: Drafted,
+      output: Drafted,
+      run: async (_context, state) => ok(new Jump('ci-1', state)),
+    }),
+  ];
+}
+
+/**
+ * A handed-over push, the verifier's second look, ready, and the wait for a person to merge.
  * @param ports The ports.
  * @returns The steps.
  */
 export function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   return [
+    ...handedSteps(ports),
     ...revetSteps(ports),
     idempotent(
       'ready',
@@ -358,7 +399,7 @@ export function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] 
       timeoutSeconds: mergeWaitSeconds,
       outlivesDeadline: true,
       input: PullWatch,
-      output: z.union([PullClosed, PullConflict]),
+      output: z.union([PullClosed, PullConflict, PullPushed]),
     }),
   ];
 }
@@ -375,8 +416,8 @@ export function endSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 8,
       kind: 'local',
       show: true,
-      jumps: ['ended', 'catch-up-merge'],
-      input: z.union([PullClosed, PullConflict]),
+      jumps: ['ended', 'catch-up-merge', 'pushed-slot', 'watch'],
+      input: z.union([PullClosed, PullConflict, PullPushed]),
       output: z.union([DeployWatch, PullClosed, Halt, Drafted]),
       run: (context, closed) => merged(ports, context, closed),
     }),

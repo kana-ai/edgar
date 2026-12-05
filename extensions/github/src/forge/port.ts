@@ -5,7 +5,7 @@ import { comments, requestReview } from './comments';
 import { commit } from './commit';
 import { contains, hasCommit } from './compare';
 import { fileText } from './contents';
-import { close, editBody, findPull, label, openDraft, pull, ready } from './pulls';
+import { close, editBody, findPull, label, openDraft, pull, ready, toDraft } from './pulls';
 import { branch, branchProtected, head } from './refs';
 import { dismissReview, replyNote, review } from './reviews';
 import { replyNotes } from './threads';
@@ -43,6 +43,7 @@ export function githubForge(context: GithubForgeContext): Forge {
       contains(context, repository, ancestor, sha, signal),
     hasCommit: (repository, sha, signal) => hasCommit(context, repository, sha, signal),
     ready: (repository, number, signal) => ready(context, repository, number, signal),
+    toDraft: (repository, number, signal) => toDraft(context, repository, number, signal),
     close: (repository, number, signal) => close(context, repository, number, signal),
     fileText: (repository, path, signal) => fileText(context, repository, path, signal),
     editBody: (edit, signal) => editBody(context, edit, signal),

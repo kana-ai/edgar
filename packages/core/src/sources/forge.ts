@@ -305,4 +305,10 @@ export interface Forge {
     pull: number,
     signal: AbortSignal,
   ) => Promise<Result<void, ProviderError>>;
+  /** Turns a pull request ready for review back into a draft; one already a draft is success; optional, since not every forge can. */
+  readonly toDraft?: (
+    repository: RepositoryName,
+    pull: number,
+    signal: AbortSignal,
+  ) => Promise<Result<void, ProviderError>>;
 }

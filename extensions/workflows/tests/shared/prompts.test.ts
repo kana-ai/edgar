@@ -12,6 +12,7 @@ import {
   triagePrompt,
   vetPrompt,
 } from '../../src/shared/prompts';
+import { ranOf } from '../../src/shared/messages';
 import {
   Drafted,
   Findings,
@@ -654,6 +655,13 @@ describe('what people said reaches every agent of card.to-pr', () => {
       expect({ agent, card: prompt.includes('The export fails') }).toEqual({ agent, card: true });
       expect({ agent, asked: prompt.includes('Apply tar 8.') }).toEqual({ agent, asked: true });
     }
+  });
+
+  test("the verifier reads what Edgar's own checks ran, in the words the card and the body use, on both looks", () => {
+    const prompts = everyPrompt();
+    const { diff: _diff, ...verified } = reviewable();
+    const said = ranOf(Reviewed.parse(verified)).text;
+    expect([prompts.vet?.includes(said), prompts.revet?.includes(said)]).toEqual([true, true]);
   });
 
   test('every agent after the plan reads the answers, and people win over notes', () => {

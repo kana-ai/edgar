@@ -176,6 +176,8 @@ export interface World {
   fileRead: Result<string | undefined, ProviderError>;
   readonly prompts: string[];
   parent: unknown;
+  /** The pushes a revision handed over to the run that opened the pull request, in order. */
+  readonly handed: { readonly runId: string; readonly pushed: unknown }[];
   logTail: Result<string, ProviderError>;
   rerun: Result<void, ProviderError>;
   newRunOnRerun: boolean;
@@ -339,6 +341,7 @@ export function world(): World {
     fileRead: ok('func buildImage() {\n  return push(image)\n}\n'),
     prompts: [],
     parent: undefined,
+    handed: [],
     logTail: ok('error: unused variable x'),
     rerun: ok(undefined),
     newRunOnRerun: true,
@@ -462,6 +465,7 @@ function forge(state: World): Forge {
       return state.logTail;
     },
     ready: async () => logged(state, 'forge:ready', undefined),
+    toDraft: async () => logged(state, 'forge:toDraft', undefined),
     editBody: async (request) => {
       state.edits.push(request);
       return logged(state, 'forge:editBody', undefined);
@@ -647,6 +651,10 @@ export function ports(state: World): CardPorts {
     publicAddress: state.publicAddress,
     now: () => state.now,
     admin: async (_context, account) => ok(state.admins.has(account)),
+    handOver: async (_context, runId, pushed) => {
+      state.log.push(`handOver:${runId}`);
+      state.handed.push({ runId, pushed });
+    },
     reviewLevel: async (_context, account) => ok(state.levels.get(account) ?? defaultReviewLevel),
   };
 }

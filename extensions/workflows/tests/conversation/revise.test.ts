@@ -1,5 +1,5 @@
 import { callKey, err, ok, type NoticePull, type Problem } from '@edgar/core';
-import type { Workflow } from '@edgar/engine';
+import { adoptable, type RecordedStep, type Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { cardRevise, reviseAgents } from '../../src/conversation/revise';
 import { cardToPr } from '../../src/card/workflow';
@@ -93,10 +93,11 @@ describe('cardRevise', () => {
     expect(remote).toEqual([
       ['slot', checksSeconds],
       ['check', checksSeconds],
+      ['verify', checksSeconds],
     ]);
   });
 
-  test("acts on a team member's comment in a checkout of the pull request's head, checks, pushes once and replies in the thread", async () => {
+  test("acts on a team member's comment in a checkout of the pull request's head, passes the gates, pushes once, replies in the thread and hands the push over", async () => {
     const state = await revisable();
     const driven = await drive(flow(state), state, comment);
     expect(driven.failure).toBeUndefined();
@@ -104,9 +105,13 @@ describe('cardRevise', () => {
       `slot:${made}`,
       'forge:checks:head',
       'agent:revise',
+      'agent:review',
+      'agent:bounce',
+      'agent:vet',
       'scan',
       'forge:commit',
       'reply:reply:c-1',
+      `handOver:${run}`,
     ]);
     expect(state.commits.map((entry) => [entry.branch, entry.expectedHead])).toEqual([
       [`edgar/${run}`, made],
@@ -286,7 +291,7 @@ describe('cardRevise', () => {
     );
   });
 
-  test('checks whose slot environment another run holds wait at check, with nothing pushed and no reply yet', async () => {
+  test('checks whose slot environment another run holds wait at verify, with nothing pushed and no reply yet', async () => {
     const state = await revisable();
     const busy: Problem = {
       code: 'error_slot_environment_busy',
@@ -298,7 +303,7 @@ describe('cardRevise', () => {
     if (!built.ok) throw new Error(built.error.code);
     const driven = await drive(built.value, state, comment);
     expect(driven.failure).toEqual({ ...busy, retry: 'temporary', progress: 'not_sent' });
-    expect(driven.reached.at(-1)).toBe('check');
+    expect(driven.reached.at(-1)).toBe('verify');
     expect(state.log).not.toContain('forge:commit');
     expect(state.replied.size).toBe(0);
   });
@@ -363,4 +368,177 @@ describe('cardRevise', () => {
   test('runs the reviser agent', () => {
     expect(reviseAgents).toEqual({ revise: 'reviser' });
   });
+});
+
+describe("a revision passes the first change's gates, then hands its push to the run that opened the pull request", () => {
+  const upheldOnce = JSON.stringify({
+    upheld: ['f1'],
+    dropped: [],
+    risk: 'low',
+    riskReason: 'Only a constant moved',
+  });
+
+  test('checks with the base comparison, review, bounce and the verifier run on its own diff before the push', async () => {
+    const state = await revisable();
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    const order = ['agent:revise', 'agent:review', 'agent:bounce', 'agent:vet', 'forge:commit'];
+    expect(state.log.filter((entry) => order.includes(entry))).toEqual(order);
+    expect(state.checkout).toContain('checks');
+  });
+
+  test("the comment reaches the reviewer, the bouncer and the verifier as a person's instruction that wins over notes", async () => {
+    const state = await revisable();
+    await drive(flow(state), state, comment);
+    const gates = state.prompts.slice(1);
+    expect(gates.length).toBeGreaterThanOrEqual(3);
+    for (const prompt of gates) {
+      expect(prompt).toContain('Please move the delay into a named constant.');
+      expect(prompt).toContain('override, any earlier decision');
+    }
+  });
+
+  test('an upheld finding goes to the fixer, then checks and review again, then the verifier', async () => {
+    const state = await revisable();
+    state.replies.bounce = upheldOnce;
+    state.effects.fix = [
+      (next) => {
+        next.replies.bounce = JSON.stringify({
+          upheld: [],
+          dropped: [{ id: 'f1', reason: 'Fixed.' }],
+          risk: 'low',
+          riskReason: 'Only a constant moved',
+        });
+      },
+    ];
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    const agents = state.log.filter((entry) => entry.startsWith('agent:'));
+    expect(agents).toEqual([
+      'agent:revise',
+      'agent:review',
+      'agent:bounce',
+      'agent:fix',
+      'agent:review',
+      'agent:bounce',
+      'agent:vet',
+    ]);
+    expect(state.log.filter((entry) => entry === 'forge:commit')).toHaveLength(1);
+  });
+
+  test('a finding still upheld after the rounds the project allows is pushed and reported as not done, in the reply and the notice', async () => {
+    const state = await revisable();
+    state.limits = { ...state.limits, reviewPasses: 2 };
+    state.replies.bounce = upheldOnce;
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(1);
+    const reply = state.replied.get('reply:c-1')?.text ?? '';
+    expect(reply).toContain('Not done:');
+    expect(reply).toContain('Double submit on Enter');
+    const notice = state.notified.find((each) => each.notice.kind === 'review_done')?.notice;
+    const summary = notice?.kind === 'review_done' ? notice.summary : '';
+    expect(summary).not.toBe('Applied the changes asked for in review.');
+    expect(summary).toContain('Double submit on Enter');
+  });
+
+  test("a point the reviser did not do is named as not done in the notice, never folded into 'Applied the changes'", async () => {
+    const state = await revisable();
+    state.replies.revise = JSON.stringify({
+      ...JSON.parse(doneReply),
+      refused: [{ comment: 'c-1', reason: 'Renaming the module would break two callers' }],
+    });
+    await drive(flow(state), state, comment);
+    const notice = state.notified.find((each) => each.notice.kind === 'review_done')?.notice;
+    const summary = notice?.kind === 'review_done' ? notice.summary : '';
+    expect(summary).toContain('Not done: Renaming the module would break two callers.');
+    expect(summary).not.toContain('Applied the changes asked for in review.');
+  });
+
+  test('tells the reviser to name every point of the comment as done, answered or not done', async () => {
+    const state = await revisable();
+    await drive(flow(state), state, comment);
+    expect(state.prompts[0]).toContain(
+      'Put every point the comment asks for in exactly one list: done, answered or refused, with the reason for each point you did not do.',
+    );
+  });
+
+  test("hands the pushed head and the verifier's verdict to the run that opened the pull request", async () => {
+    const state = await revisable();
+    state.replies.vet = JSON.stringify({
+      untested: [{ what: 'The new constant', why: 'No test reads it' }],
+      risk: 'medium',
+      riskReason: 'The delay changes how fast the form submits',
+      verdict: 'hold',
+      question: 'Is the new delay right',
+      recommendation: 'ship',
+    });
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(state.handed).toEqual([
+      {
+        runId: run,
+        pushed: {
+          number: 7,
+          state: 'pushed',
+          url: 'https://example.com/octo/example/pull/7',
+          head: pushedHead,
+          vetting: {
+            untested: [{ what: 'The new constant', why: 'No test reads it' }],
+            risk: 'medium',
+            riskReason: 'The delay changes how fast the form submits',
+            verdict: 'hold',
+            question: 'Is the new delay right',
+            recommendation: 'ship',
+          },
+        },
+      },
+    ]);
+    expect(state.log.indexOf('forge:commit')).toBeLessThan(state.log.indexOf(`handOver:${run}`));
+  });
+
+  test('hands nothing over when nothing was pushed', async () => {
+    const state = await revisable();
+    state.verifyExit = { exitCode: 1, timedOut: false };
+    await drive(flow(state), state, comment);
+    expect(state.handed).toEqual([]);
+  });
+
+  test('a project that turns review and the verifier off pushes after the checks, handing over a ship verdict', async () => {
+    const state = await revisable();
+    const off = { approval: 'none', enabled: false } as const;
+    state.project = { ...state.project, stages: { review: off, bounce: off, vet: off } };
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry.startsWith('agent:'))).toEqual(['agent:revise']);
+    expect(state.handed[0]?.pushed).toMatchObject({
+      state: 'pushed',
+      vetting: { verdict: 'ship' },
+    });
+  });
+
+  test.each([
+    ['the checks', 'check', { taken: 0, slot: 0, revise: 1, revised: 1, check: 2 }],
+    [
+      'the reply',
+      'replied',
+      { taken: 0, slot: 0, revise: 1, revised: 1, check: 2, commit: 2, replied: 3 },
+    ],
+  ])(
+    'a run recorded at %s before the gates is carried over with the stages it recorded',
+    (_name, last, recorded) => {
+      const workflow = flow(world());
+      const steps = Object.entries(recorded).map(([name, stage]): RecordedStep => ({
+        name,
+        stage,
+        kind: workflow.steps.find((step) => step.name === name)?.kind ?? 'local',
+        status: name === last ? 'pending' : 'succeeded',
+        jumpTo: name === 'revised' ? 'check' : null,
+      }));
+      expect(adoptable(workflow, { steps, waitingOn: null, waitSignal: null })).toBe(true);
+      const names = workflow.steps.map((step) => step.name);
+      expect(names[names.indexOf('check') + 1]).toBe('gated');
+      expect(names[names.indexOf('replied') + 1]).toBe('handed');
+    },
+  );
 });

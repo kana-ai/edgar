@@ -43,6 +43,7 @@ const input: BodyInput = {
     checks: [{ name: 'test', verdict: 'passed', exitCode: 0, problem: undefined }],
   },
   ci: { kind: 'running' },
+  ran: 'My checks ran on this change: test passed.',
   proof: 'fails_on_base',
   rounds: [
     round(1, {
@@ -93,7 +94,9 @@ const rendered = [
   '- `src/button.ts`',
   '- `tests/button.test.ts`',
   '',
-  "**How it was checked.** Edgar marks this pull request ready for review only after the repository's CI passes.",
+  '**How it was checked.** My checks ran on this change: test passed.',
+  '',
+  "Edgar marks this pull request ready for review only after the repository's CI passes.",
   '',
   '**Code review.** 2 review rounds: 1 finding upheld, 1 fixed, 1 dropped.',
   '',
@@ -387,9 +390,12 @@ describe('pullText', () => {
     expect(body).toContain('UTF-8 and SHA-256');
   });
 
-  test('a verify with no checks says that none ran', () => {
-    const { body } = pullText({ ...input, verify: { verdict: 'no_checks', checks: [] } });
-    expect(body).toContain('Edgar ran no checks: the project lists none.');
+  test('says what ran in the sentence it is given, and claims no fault gone when no check ran', () => {
+    const ran = 'No check of mine ran on this change: the project lists none.';
+    const { body } = pullText({ ...input, ran, verify: { verdict: 'passed', checks: [] } });
+    expect(body).toContain(ran);
+    expect(body).not.toContain('is gone after it');
+    expect(pullText(input).body).toContain('is gone after it');
   });
 
   test('a plan with no tests has no reviewer section', () => {

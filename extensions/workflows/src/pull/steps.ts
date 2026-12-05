@@ -4,6 +4,8 @@ import {
   operationId,
   problem,
   protectedPaths,
+  runBranchPrefix,
+  runId,
   type CallFailure,
   type FeedComment,
   type Forge,
@@ -30,6 +32,7 @@ import {
 import { bounded, verified } from '../card/checks';
 import { comment, halted } from '../card/tracker';
 import { FixAnswer } from '../card/loop';
+import { unjudged } from '../card/revet';
 import { carried, reread, type Reply } from '../shared/reply';
 import { plain, reviewDone } from '../shared/messages';
 import type { CardPorts, MergeFacts, SlotFacts, TreeFacts } from '../shared/ports';
@@ -822,6 +825,29 @@ export async function pushedFixes(
   if (head.error.kind === 'conflict')
     return ok({ ...state, review: { ...state.review, moved: true } });
   return head;
+}
+
+/**
+ * Hands the fixes pushed to a pull request a card run opened, on its run branch, to that run, held, since no verifier judged them, so it waits for CI on the new head and decides afresh whether the pull request is ready; a person's branch, a branch that names no run, or a round that pushed nothing hands nothing over.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the hand-over joins.
+ * @param state The posted state after the push.
+ * @returns The same state.
+ */
+export async function handedFixes(
+  ports: CardPorts,
+  context: LocalContext,
+  state: Posted,
+): Promise<Result<Posted, CallFailure>> {
+  const { pull, review } = state;
+  const named = pull.branch.startsWith(runBranchPrefix)
+    ? runId.safeParse(pull.branch.slice(runBranchPrefix.length))
+    : undefined;
+  if (named?.success !== true || review.pushed === undefined) return ok(state);
+  const { number, url } = pull;
+  const pushed = { number, state: 'pushed', url, head: review.pushed, vetting: unjudged } as const;
+  await ports.handOver(context, named.data, pushed);
+  return ok(state);
 }
 
 /**

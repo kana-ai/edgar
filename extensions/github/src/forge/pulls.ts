@@ -47,6 +47,14 @@ const Ready = z.object({
   markPullRequestReadyForReview: z.object({ pullRequest: z.object({ isDraft: z.literal(false) }) }),
 });
 
+const convertDraft = `mutation ($input: ConvertPullRequestToDraftInput!) {
+  convertPullRequestToDraft(input: $input) { pullRequest { isDraft } }
+}`;
+
+const Drafted = z.object({
+  convertPullRequestToDraft: z.object({ pullRequest: z.object({ isDraft: z.literal(true) }) }),
+});
+
 /**
  * Reads GitHub's word on whether a pull request merges into its base: a conflict only when it says not mergeable and dirty; null, which GitHub sends while it computes and in lists, is unknown.
  * @param pull The pull request as GitHub sends it.
@@ -273,6 +281,33 @@ export async function ready(
     signal,
   );
   return marked.ok ? ok(undefined) : marked;
+}
+
+/**
+ * Turns a pull request ready for review back into a draft by its node id; one already a draft is success, with no mutation.
+ * @param context The token and the fetcher.
+ * @param repository The repository as owner/name.
+ * @param number The pull request's number.
+ * @param signal Cancels the calls.
+ * @returns Nothing, or the failure.
+ */
+export async function toDraft(
+  context: GithubForgeContext,
+  repository: string,
+  number: number,
+  signal: AbortSignal,
+): Promise<Result<void, ProviderError>> {
+  const found = await read(context, repository, number, signal);
+  if (!found.ok) return found;
+  if (found.value.draft) return ok(undefined);
+  const variables = { input: { pullRequestId: found.value.node_id } };
+  const converted = await query(
+    context,
+    { operation: 'pulls.to_draft', repository, document: convertDraft, variables },
+    Drafted,
+    signal,
+  );
+  return converted.ok ? ok(undefined) : converted;
 }
 
 /**

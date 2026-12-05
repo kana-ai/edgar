@@ -87,7 +87,7 @@ A card can ask for a review too. When a card assigned to EDGAR asks only for a r
 
 ### The forge
 
-- It makes branches, commits and draft pull requests, and marks a pull request ready. `openDraft` always opens a draft.
+- It makes branches, commits and draft pull requests, marks a pull request ready, and turns one back into a draft when a later decision on a new head holds it. `openDraft` always opens a draft.
 - It adds the `labels` of a project's `[[repositories]]` entry to each draft pull request it opens, or finds again after a crash. See [Configuration](../reference/configuration.md#repositories).
 - It reads check runs and commit statuses, and reruns a failed check. A GitHub Actions check is rerun through its job, since GitHub lets an app rerequest only its own check runs.
 - An App whose installation has no write on Actions, or on Checks for another app's check, is never asked to rerun. EDGAR reads the installation's grants from its token. It pushes one empty commit, "Run the checks again", on the run's own branch, which runs every check of the pull request again. The commit carries an `Edgar-Call` trailer, so a retry after a lost answer finds it and pushes no second one. A squash merge drops it. When GitHub refuses that commit too, the check counts as having spent its reruns.
@@ -120,17 +120,17 @@ You need a GitHub account that can reach the repositories, and one of two ways t
 
 An App needs these repository permissions:
 
-| Permission        | Access         | Used for                                                                                                       |
-| ----------------- | -------------- | -------------------------------------------------------------------------------------------------------------- |
-| Contents          | Read and write | Branches, commits, and Git fetches of private repositories.                                                    |
-| Pull requests     | Read and write | Draft pull requests, reviews, resolving review threads, dismissing EDGAR's own reviews and marking them ready. |
-| Issues            | Read and write | The feeder, comments, labels and the "seen" reaction.                                                          |
-| Checks            | Read           | Reading check runs. Write lets EDGAR rerun another app's check alone.                                          |
-| Actions           | Read           | Write lets EDGAR rerun one failed Actions job alone.                                                           |
-| Commit statuses   | Read           | Reading the status of a commit.                                                                                |
-| Metadata          | Read           | Required by GitHub for every App.                                                                              |
-| Dependabot alerts | Read           | Only for a mount with `feed: 'dependabot'`.                                                                    |
-| Dependabot alerts | Read and write | Only for a mount with `feed: 'dependabot'` and `upstream: true`.                                               |
+| Permission        | Access         | Used for                                                                                                                      |
+| ----------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Contents          | Read and write | Branches, commits, and Git fetches of private repositories.                                                                   |
+| Pull requests     | Read and write | Draft pull requests, reviews, resolving review threads, dismissing EDGAR's own reviews, marking them ready and back to draft. |
+| Issues            | Read and write | The feeder, comments, labels and the "seen" reaction.                                                                         |
+| Checks            | Read           | Reading check runs. Write lets EDGAR rerun another app's check alone.                                                         |
+| Actions           | Read           | Write lets EDGAR rerun one failed Actions job alone.                                                                          |
+| Commit statuses   | Read           | Reading the status of a commit.                                                                                               |
+| Metadata          | Read           | Required by GitHub for every App.                                                                                             |
+| Dependabot alerts | Read           | Only for a mount with `feed: 'dependabot'`.                                                                                   |
+| Dependabot alerts | Read and write | Only for a mount with `feed: 'dependabot'` and `upstream: true`.                                                              |
 
 A `dependabot` mount on a token needs to read Dependabot alerts: on a fine-grained token, the "Dependabot alerts" read permission; on a classic token, the `security_events` scope (`public_repo` is enough for a public repository). With `upstream: true` the token must also write them: the "Dependabot alerts" read and write permission, or the `security_events` scope. Dependabot alerts must be on in the repository's Code security settings.
 

@@ -1,6 +1,15 @@
 import { Secret } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
-import { close, editBody, findPull, label, openDraft, pull, ready } from '../../src/forge/pulls';
+import {
+  close,
+  editBody,
+  findPull,
+  label,
+  openDraft,
+  pull,
+  ready,
+  toDraft,
+} from '../../src/forge/pulls';
 import { z } from 'zod';
 import { answer, captured, fixture, replay } from '../fixtures/replay';
 
@@ -259,6 +268,31 @@ describe('ready', () => {
   test('takes a pull request already ready as success, with no mutation', async () => {
     const { context, sent } = contextWith([await fixture('forge/pulls/open')]);
     expect(await ready(context, 'octo/example', 43, signal)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(sent).toHaveLength(1);
+  });
+});
+
+describe('toDraft', () => {
+  test('turns a pull request ready for review back into a draft by its node id', async () => {
+    const { context, sent } = contextWith([
+      await fixture('forge/pulls/open'),
+      await fixture('forge/pulls/drafted'),
+    ]);
+    expect(await toDraft(context, 'octo/example', 43, signal)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(sent[1]?.body).toMatchObject({
+      variables: { input: { pullRequestId: 'PR_kwDOAAAAAA43' } },
+    });
+  });
+
+  test('takes a pull request already a draft as success, with no mutation', async () => {
+    const { context, sent } = contextWith([await fixture('forge/pulls/draft')]);
+    expect(await toDraft(context, 'octo/example', 42, signal)).toEqual({
       ok: true,
       value: undefined,
     });

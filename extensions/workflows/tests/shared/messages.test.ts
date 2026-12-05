@@ -11,6 +11,7 @@ import {
   ownBrief,
   plain,
   questionNotice,
+  ranOf,
   refusedText,
   withEvidence,
 } from '../../src/shared/messages';
@@ -136,31 +137,74 @@ describe('model text in a message', () => {
 });
 
 describe('openedText', () => {
+  const ran = { text: 'My checks ran on this change: unit passed.', any: true };
+  const none = { text: 'No check of mine ran on this change: the project lists none.', any: false };
+
   test('names whose request the card is, by name, when a person asked for it', () => {
-    expect(
-      openedText('[acme/web#7](https://example.com/7)', 'passed', 'none', 'Ada Lovelace'),
-    ).toBe(
-      'I opened a pull request for this on behalf of Ada Lovelace: [acme/web#7](https://example.com/7). My checks passed; this repository has no CI. It needs a review and a merge.',
+    expect(openedText('[acme/web#7](https://example.com/7)', ran, 'none', 'Ada Lovelace')).toBe(
+      'I opened a pull request for this on behalf of Ada Lovelace: [acme/web#7](https://example.com/7). My checks ran on this change: unit passed. This repository has no CI. It needs a review and a merge.',
+    );
+  });
+
+  test('says nothing tested a change no check ran on in a repository with no CI', () => {
+    expect(openedText('link', none, 'none', undefined)).toBe(
+      'I opened a pull request for this: link. No check of mine ran on this change: the project lists none. This repository has no CI, so nothing has tested it. It needs a review and a merge.',
     );
   });
 
   test('names a person known only by address by the part before the @, and nobody for a blank name', () => {
-    expect(openedText('link', 'passed', 'none', 'ada@example.com')).toStartWith(
+    expect(openedText('link', ran, 'none', 'ada@example.com')).toStartWith(
       'I opened a pull request for this on behalf of ada: link.',
     );
-    expect(openedText('link', 'passed', 'none', ' ')).toStartWith(
+    expect(openedText('link', ran, 'none', ' ')).toStartWith(
       'I opened a pull request for this: link.',
     );
   });
 
   test('points to the images of the change at the top of the pull request when the run kept some', () => {
-    expect(openedText('link', 'passed', 'expected', undefined, 2)).toBe(
-      'I opened a pull request for this: link. My checks passed; CI is running. It shows 2 images of the change at the top. It needs a review and a merge.',
+    expect(openedText('link', ran, 'expected', undefined, 2)).toBe(
+      'I opened a pull request for this: link. My checks ran on this change: unit passed. CI is running. It shows 2 images of the change at the top. It needs a review and a merge.',
     );
-    expect(openedText('link', 'passed', 'expected', undefined, 1)).toContain(
+    expect(openedText('link', ran, 'expected', undefined, 1)).toContain(
       'It shows 1 image of the change at the top.',
     );
-    expect(openedText('link', 'passed', 'expected', undefined, 0)).not.toContain('image');
+    expect(openedText('link', ran, 'expected', undefined, 0)).not.toContain('image');
+  });
+});
+
+describe('ranOf', () => {
+  const facts = {
+    verify: { checks: [{ name: 'unit', verdict: 'passed' }] },
+    project: { checks: [{}] },
+    proof: 'not_a_bug',
+    test: null,
+  } as const;
+
+  test('names each check that ran with its verdict, and the base result of a check failing there too', () => {
+    const checks = [
+      { name: 'unit', verdict: 'passed' },
+      { name: 'lint', verdict: 'failed', failsOnBase: true },
+    ] as const;
+    expect(ranOf({ ...facts, verify: { checks } })).toEqual({
+      text: 'My checks ran on this change: unit passed; lint failed, and fails the same way on the base commit.',
+      any: true,
+    });
+  });
+
+  test.each([
+    [[], 'the project lists none'],
+    [[{}], "none of the project's checks covers the paths it changes"],
+  ])('says why no check ran', (checks, why) => {
+    expect(ranOf({ ...facts, verify: { checks: [] }, project: { checks } })).toEqual({
+      text: `No check of mine ran on this change: ${why}.`,
+      any: false,
+    });
+  });
+
+  test('adds the test written for the fault when it failed on the base commit', () => {
+    expect(ranOf({ ...facts, proof: 'fails_on_base', test: { name: 'button' } }).text).toBe(
+      'My checks ran on this change: unit passed. The test written for the fault, button, failed on the base commit, as it must.',
+    );
   });
 });
 

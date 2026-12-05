@@ -64,6 +64,7 @@ import {
   commentOf,
   failure,
   filedOf,
+  handOverOf,
   notifyOf,
   othersOf,
   oweOf,
@@ -245,6 +246,18 @@ function historyPortsOf(
 }
 
 /**
+ * Builds the port that logs an evidence provider's failure as a warning, with the run, the mount and why.
+ * @param logger The worker's logger.
+ * @returns The port.
+ */
+function missedOf(logger: CardContext['logger']): CardPorts['missed'] {
+  return (step, mount, failure) => {
+    const fields = { run: step.runId, mount, code: failure.code, reason: failure.message };
+    logger.log('warn', 'evidence missing', fields);
+  };
+}
+
+/**
  * Builds every outside effect of card.to-pr from the worker's real effects.
  * @param context What the worker holds.
  * @returns The ports.
@@ -265,6 +278,7 @@ export function cardPorts(context: CardContext): CardPorts {
     owe: oweOf(),
     ask: askOf(),
     decide: decideOf(),
+    handOver: handOverOf(),
     replay: replayOf(database),
     notify: notifyOf(),
     unfinished: unfinishedOf(),
@@ -291,10 +305,7 @@ export function cardPorts(context: CardContext): CardPorts {
     evidence: context.evidence,
     sandbox: sandboxOf(checks),
     keep: keepOf(settings.runsRoot, recordOf(database)),
-    missed: (step, mount, failure) => {
-      const fields = { run: step.runId, mount, code: failure.code, reason: failure.message };
-      context.logger.log('warn', 'evidence missing', fields);
-    },
+    missed: missedOf(context.logger),
     publicAddress: context.publicAddress ?? null,
     now: () => new Date(),
     admin: adminOf(database, workspace.file.access),

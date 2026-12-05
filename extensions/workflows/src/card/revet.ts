@@ -3,7 +3,7 @@ import { Jump, type LocalContext } from '@edgar/engine';
 import type { z } from 'zod';
 import type { CardPorts } from '../shared/ports';
 import { carried, type Reply, reread } from '../shared/reply';
-import { Drafted } from '../shared/state';
+import { Drafted, type Vetting } from '../shared/state';
 import { VetReply } from './vetting';
 
 type DraftedState = z.infer<typeof Drafted>;
@@ -51,3 +51,13 @@ export async function revetted(
   };
   return ok({ ...judged, vetting });
 }
+
+/** The verdict a push to a run's pull request carries when no verifier judged it, as from a review or a revision stored before the gates: held, so the run that opened the pull request has the verifier judge it with CI. */
+export const unjudged: z.infer<typeof Vetting> = {
+  untested: [],
+  risk: 'medium',
+  riskReason: 'No verifier judged this push before it reached the pull request.',
+  verdict: 'hold',
+  question: 'Does the push do what was asked, and nothing more?',
+  recommendation: 'ship',
+};

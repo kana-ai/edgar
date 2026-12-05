@@ -1,6 +1,6 @@
 import { fence, untrusted } from '@edgar/core';
 import type { z } from 'zod';
-import { cutAtWord, filesText } from './messages';
+import { cutAtWord, filesText, ranOf } from './messages';
 import { factName, unplanned, waitLimit, waitSeconds } from '../verdicts/triage';
 import { siblingsOf } from '../card/parts';
 import type { Finding, RoundFacts } from '../verdicts/review';
@@ -1005,7 +1005,7 @@ function collectedLines(state: z.infer<typeof Reviewed>): string[] {
 }
 
 /**
- * The verify prompt, with the card, the plan, the diff stat, each check with its command and verdict, the implementer's test with its base result, the bouncer's risk, the evidence collected, and, with no CI, the rule to hold code no check reaches.
+ * The verify prompt, with the card, the plan, the diff stat, the sentence that says what Edgar's checks ran, each check with its command and verdict, the implementer's test with its base result, the bouncer's risk, the evidence collected, and, with no CI, the rule to hold code no check reaches.
  * @param state The reviewed state.
  * @returns The prompt.
  */
@@ -1020,7 +1020,8 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
     'Read the change in the checkout against its base commit and list what no check proved. Do not edit anything.',
     planned(state),
     `Diff: ${round?.diffLines ?? 0} lines across ${round?.changedPaths.join(', ') || 'no paths'}.`,
-    ['Checks:', ...(checks.length === 0 ? ['The project lists no checks.'] : checks)].join('\n'),
+    ranOf(state).text,
+    ...(checks.length === 0 ? [] : [['Checks:', ...checks].join('\n')]),
     baseLine(state),
     ...bouncerRisk(state),
     ...collectedLines(state),
@@ -1075,7 +1076,7 @@ function ciChecks(state: z.infer<typeof Drafted>): string {
 }
 
 /**
- * The prompt that asks the verifier to judge a held change again once the repository's CI passed on the pull request's head, with its earlier verdict and CI's checks, both fenced, so a claim CI disproved leaves the pull request.
+ * The prompt that asks the verifier to judge a held change again once the repository's CI passed on the pull request's head, with what Edgar's own checks ran, its earlier verdict and CI's checks, both fenced, so a claim CI disproved leaves the pull request.
  * @param state The drafted state the verifier held, whose CI passed.
  * @returns The prompt.
  */
@@ -1083,6 +1084,7 @@ export function revetPrompt(state: z.infer<typeof Drafted>): string {
   return [
     `You held this change before its pull request opened. Since then the repository's CI ran on the pull request's head commit ${state.head} and passed. Read the change in the checkout and what each CI check runs in the repository, then judge the change again. Do not edit anything.`,
     planned(state),
+    `Before the pull request opened: ${ranOf(state).text}`,
     'Your earlier verdict:',
     fence(untrusted(earlierVerdict(state)), 'your earlier verdict'),
     "CI's checks on the head commit:",

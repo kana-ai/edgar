@@ -14,6 +14,7 @@ import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { authorOnlyText, doneText, movedText, unlinkedText } from '../../src/pull/answers';
 import { Posted } from '../../src/pull/state';
+import { unjudged } from '../../src/card/revet';
 import { pullReview } from '../../src/pull/workflow';
 import type { TreeFacts } from '../../src/shared/ports';
 import { bouncerFindingLimit, reviewerFindingLimit, upheldLimit } from '../../src/shared/state';
@@ -1238,6 +1239,7 @@ describe('pullReview', () => {
       'verify',
       'passed',
       'push',
+      'handed',
       'threaded',
       'replied',
       'ended',
@@ -2542,6 +2544,7 @@ describe('pullReview', () => {
       'fix',
       'fixed',
       'push',
+      'handed',
       'threaded',
       'replied',
       'ended',
@@ -2592,4 +2595,52 @@ describe('pullReview', () => {
       expect(state.commits.every((commit) => commit.branch === 'move-button')).toBe(true);
     },
   );
+});
+
+describe("a review's push to a pull request a card run opened", () => {
+  const opener = '01900000-0000-7000-8000-0000000000aa';
+
+  test('is handed to the run that opened it, held, so that run waits for CI and judges the new head again', async () => {
+    const state = world();
+    reviewing(state, [onHunk, offHunk]);
+    state.effects.fix = [fixTo('tree-2')];
+    const workflow = flow(
+      state,
+      (pull) => ({ ...pull, head: `edgar/${opener}` }),
+      [],
+      [],
+      'just_fix_it',
+    );
+    const driven = await drive(workflow, state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.handed).toEqual([
+      {
+        runId: opener,
+        pushed: {
+          number: 12,
+          state: 'pushed',
+          url: team.item.url,
+          head: made,
+          vetting: unjudged,
+        },
+      },
+    ]);
+    expect(state.log.indexOf('forge:commit')).toBeLessThan(state.log.indexOf(`handOver:${opener}`));
+  });
+
+  test.each([
+    ['a branch that names no run', 'edgar/not-a-run'],
+    ['a person’s branch', 'move-button'],
+  ])('hands nothing over from %s', async (_name, branch) => {
+    const state = world();
+    reviewing(state, [onHunk, offHunk]);
+    state.effects.fix = [fixTo('tree-2')];
+    await drive(
+      flow(state, (pull) => ({ ...pull, head: branch }), [], [], 'just_fix_it'),
+      state,
+      team,
+    );
+    expect(state.log).toContain('forge:commit');
+    expect(state.handed).toEqual([]);
+  });
 });

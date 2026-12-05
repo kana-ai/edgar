@@ -3,6 +3,7 @@ import {
   fence,
   ok,
   problem,
+  runId,
   untrusted,
   type CallFailure,
   type CheckRun,
@@ -26,26 +27,45 @@ import {
 import { z } from 'zod';
 import { errors } from '../error';
 import { pullTitle } from '../card/body';
-import { prose, pullLink, reviewDone, revisedText, type RevisedOutcome } from '../shared/messages';
+import {
+  prose,
+  pullLink,
+  reviewDone,
+  reviewDoneSummary,
+  revisedText,
+  type RevisedOutcome,
+} from '../shared/messages';
 import { Plan } from '../card/plan';
-import { card, voice } from '../shared/prompts';
+import { card, fixPrompt, vetPrompt, voice } from '../shared/prompts';
 import { emptyChange, forgeOf, pushed, pushFound } from '../card/push';
 import {
   checkVerdict,
   commitId,
+  Finding,
   Halt,
   ProjectFacts,
+  Proved,
   reask,
+  Refused,
+  Reviewable,
+  Reviewed,
   RunInput,
+  Slotted,
   slotFacts,
   stop,
+  Vetting,
 } from '../shared/state';
 import { busyWait } from '../card/checks';
 import { teamOnly } from '../card/guards';
-import { carried, reread, type Reply } from '../shared/reply';
+import { carried, Reply, reread } from '../shared/reply';
 import { fencedComment, replyTo, ThreadInput, type ThreadPorts } from './thread';
 import { runChecks } from '../verdicts/verify';
 import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';
+import { cardAgents } from '../card/catalog';
+import { FixAnswer, withChanged } from '../card/loop';
+import { VetReply } from '../card/vetting';
+import { unjudged } from '../card/revet';
+import { roundSteps, verifyStep } from '../card/workflow';
 
 /** How many times one revision answers its reviser's own question before it replies with what it did; nobody is asked. */
 const ownAnswerLimit = 2;
@@ -115,7 +135,7 @@ const ReviserReply = z.strictObject({
   question: prose(240).nullable(),
 });
 
-/** After the reviser answered without a question; the checks and the push fill in as they run. */
+/** After the reviser answered without a question; the checks, the gates and the push fill in as they run, with the verifier's verdict on the revision and the findings review still upholds, which a state from before the gates lacks. */
 const Revised = Ready.extend({
   said: ReviserReply.omit({ question: true }),
   verify: z
@@ -125,7 +145,12 @@ const Revised = Ready.extend({
     })
     .nullable(),
   head: commitId.nullable(),
+  vetting: Vetting.exactOptional(),
+  open: z.array(Finding).exactOptional(),
 });
+
+/** What card.to-pr's gates read from the revised run; other keys are ignored. */
+const GateParent = z.object(Slotted.shape);
 
 /** What a person answers the reviser: the web app's text, or a reply comment from the intake. */
 const PersonAnswer = z.union([
@@ -242,6 +267,7 @@ function revisePrompt(state: z.infer<typeof Ready>): string {
       : ['Your earlier questions and the answers:', fence(untrusted(asked), 'the answers')]),
     voice,
     'Reply with one JSON object: {"done": [{"comment": string, "change": string}], "answered": [{"comment": string, "answer": string}], "refused": [{"comment": string, "reason": string}], "noticed": [{"what": string, "where": string}], "question": null | string}. "comment" is the comment id below. Ask a question only when two readings of the comment would ship different code.',
+    'Put every point the comment asks for in exactly one list: done, answered or refused, with the reason for each point you did not do.',
     `The comment's id: ${state.input.commentId}`,
     fencedComment(state.input),
     card({ input: state.card }),
@@ -249,11 +275,11 @@ function revisePrompt(state: z.infer<typeof Ready>): string {
 }
 
 /**
- * Reads the reviser's reply: a question goes to a person through the question path; edits go on to the checks, and a reply with none goes straight to the thread.
+ * Reads the reviser's reply: a question is answered by Edgar, who tells it to decide; edits go on to card.to-pr's gates, and a reply with none goes straight to the thread.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param reply The reviser's reply.
- * @returns The state for the question wait, a jump to the checks or the reply, the jump back to the reviser for a reply that does not match, or the failure.
+ * @returns The state for the question wait, a jump to the gates or the reply, the jump back to the reviser, or the failure.
  */
 async function revised(
   ports: RevisePorts,
@@ -262,7 +288,7 @@ async function revised(
 ): Promise<
   Result<
     | z.infer<typeof Ready>
-    | Jump<'check' | 'replied' | 'revise', z.infer<typeof Revised> | z.infer<typeof Ready>>,
+    | Jump<'gated' | 'replied' | 'revise', z.infer<typeof Revised> | z.infer<typeof Ready>>,
     CallFailure
   >
 > {
@@ -279,7 +305,7 @@ async function revised(
     const talk = [...state.talk, { question, answer: decideYourself }];
     return ok(new Jump('revise', { ...state, talk, pending: null }));
   }
-  return ok(new Jump(said.done.length === 0 ? 'replied' : 'check', next));
+  return ok(new Jump(said.done.length === 0 ? 'replied' : 'gated', next));
 }
 
 /**
@@ -367,7 +393,205 @@ async function commitFound(
 }
 
 /**
- * Owes the reply in the comment's thread, once per comment id, and once the change is pushed announces the review done to the requests channel; edits the checks refused hand their problem to the last step.
+ * Gives the reviser's edits to card.to-pr's gates as the run that opened the pull request sees its change: its plan, card, approvals and instructions, with the comment as the newest instruction, in the revision's checkout, read against the pull request's head, with no review round yet and no test of its own.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The revised state.
+ * @returns The state verify starts from, or the stop for a revised run whose state cannot be read.
+ */
+async function gated(
+  ports: RevisePorts,
+  context: LocalContext,
+  state: z.infer<typeof Revised>,
+): Promise<Result<z.infer<typeof Proved>, CallFailure>> {
+  const raw = await ports.parent(context, state.input.runId);
+  if (!raw.ok) return raw;
+  const parent = GateParent.safeParse(raw.value);
+  if (!parent.success)
+    return err(stop(problem(errors, 'error_flow_state_invalid', { step: 'parent' })));
+  const { extraRound: _extraRound, basePassed: _basePassed, ...kept } = parent.data;
+  return ok({
+    ...kept,
+    project: state.project,
+    slot: state.slot,
+    failures: [],
+    rounds: [],
+    instructions: [...kept.instructions, state.input.body],
+    test: null,
+    proof: 'not_a_bug',
+  });
+}
+
+/**
+ * Reads verify's outcome: passed goes on to review; edits that leave no change, or checks that refused them, go to the thread with nothing pushed.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param outcome Verify's outcome.
+ * @returns The state for review, the jump to the reply, or the failure.
+ */
+async function gateChecked(
+  ports: RevisePorts,
+  context: LocalContext,
+  outcome: z.infer<typeof Reviewable> | z.infer<typeof Refused>,
+): Promise<
+  Result<z.infer<typeof Reviewable> | Jump<'replied', z.infer<typeof Revised>>, CallFailure>
+> {
+  if (!('refusal' in outcome)) return ok(outcome);
+  const state = await carried(ports, context, 'gated', Revised);
+  if (!state.ok) return state;
+  const { refusal } = outcome;
+  if (refusal.code === 'error_change_empty') return ok(new Jump('replied', state.value));
+  const ran = (outcome.verify?.checks ?? []).map(({ name, verdict }) => ({ name, verdict }));
+  const checks = ran.length > 0 ? ran : [{ name: refusal.code, verdict: 'failed' as const }];
+  return ok(new Jump('replied', { ...state.value, verify: { verdict: 'failed', checks } }));
+}
+
+/**
+ * Decides after a review round of the revision: upheld findings go to the fixer while the project's review passes last, and the loop's end goes to the verifier.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The reviewed state.
+ * @returns The jump to the fixer, the verifier or the push, or the failure.
+ */
+async function gateDecided(
+  ports: RevisePorts,
+  context: LocalContext,
+  state: z.infer<typeof Reviewed>,
+): ReturnType<typeof loopEnded> {
+  const upheld = state.rounds.at(-1)?.upheld ?? [];
+  if (upheld.length > 0 && state.rounds.length < ports.limits.reviewPasses)
+    return ok(new Jump('fix', state));
+  return loopEnded(ports, context, state);
+}
+
+/**
+ * Ends the revision's review loop: the verifier judges the revision, or, with the vet stage turned off, the push goes ahead with the plan's risk, as card.to-pr's does.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The reviewed state.
+ * @returns The jump to the verifier or the push, or the failure.
+ */
+async function loopEnded(
+  ports: RevisePorts,
+  context: LocalContext,
+  state: z.infer<typeof Reviewed>,
+): Promise<
+  Result<
+    Jump<'fix' | 'vet', z.infer<typeof Reviewed>> | Jump<'commit', z.infer<typeof Revised>>,
+    CallFailure
+  >
+> {
+  if (state.project.stages['vet']?.enabled !== false) return ok(new Jump('vet', state));
+  const { risk, riskReason } = state.plan;
+  const next = await judgedRevision(ports, context, state, {
+    untested: [],
+    risk,
+    riskReason,
+    verdict: 'ship',
+  });
+  return next.ok ? ok(new Jump('commit', next.value)) : next;
+}
+
+/**
+ * Reads the fixer's answer: fixes go back to verify and the next review round; a refusal ends the loop with its findings still open.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param reply The fixer's reply.
+ * @returns The jump to verify, the fixer again, the verifier or the push, or the failure.
+ */
+async function gateFixed(
+  ports: RevisePorts,
+  context: LocalContext,
+  reply: Reply,
+): Promise<
+  Result<
+    | Jump<'verify', z.infer<typeof Proved>>
+    | Jump<'fix' | 'vet', z.infer<typeof Reviewed>>
+    | Jump<'commit', z.infer<typeof Revised>>,
+    CallFailure
+  >
+> {
+  const stored = await carried(ports, context, 'fix', Reviewed);
+  if (!stored.ok) return stored;
+  const read = reread('fix', reply, FixAnswer, stored.value);
+  if (!read.ok) return read;
+  if (read.value instanceof Jump) return ok(read.value);
+  const { value: said, state } = read.value;
+  if ('refusal' in said) return loopEnded(ports, context, state);
+  const { verify: _verify, rounds, ...proved } = state;
+  return ok(new Jump('verify', { ...proved, rounds: withChanged(rounds, said) }));
+}
+
+/**
+ * Reads the verifier's verdict on the revision into the state the push and the reply read.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param reply The verifier's reply.
+ * @returns The state for the push, the jump back to the verifier for a reply that does not match, or the failure.
+ */
+async function gateVetted(
+  ports: RevisePorts,
+  context: LocalContext,
+  reply: Reply,
+): Promise<Result<z.infer<typeof Revised> | Jump<'vet', z.infer<typeof Reviewed>>, CallFailure>> {
+  const stored = await carried(ports, context, 'vet', Reviewed);
+  if (!stored.ok) return stored;
+  const read = reread('vet', reply, VetReply, stored.value);
+  if (!read.ok) return read;
+  if (read.value instanceof Jump) return ok(read.value);
+  return judgedRevision(ports, context, read.value.state, read.value.value);
+}
+
+/**
+ * The revised state after the gates: what verify ran, the verdict and the findings review still upholds.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The reviewed state.
+ * @param vetting The verdict.
+ * @returns The state for the push, or the failure.
+ */
+async function judgedRevision(
+  ports: RevisePorts,
+  context: LocalContext,
+  state: z.infer<typeof Reviewed>,
+  vetting: z.infer<typeof Vetting>,
+): Promise<Result<z.infer<typeof Revised>, CallFailure>> {
+  const stored = await carried(ports, context, 'gated', Revised);
+  if (!stored.ok) return stored;
+  const checks = state.verify.checks.map(({ name, verdict }) => ({ name, verdict }));
+  const open = state.rounds.at(-1)?.upheld ?? [];
+  return ok({ ...stored.value, verify: { verdict: state.verify.verdict, checks }, vetting, open });
+}
+
+/**
+ * Hands a push to the run that opened the pull request, with the verifier's verdict, so that run waits for CI on the pushed head and decides afresh; nothing pushed hands nothing over.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the hand-over joins.
+ * @param outcome The replied state, or the halt.
+ * @returns The same outcome.
+ */
+async function handed(
+  ports: RevisePorts,
+  context: LocalContext,
+  outcome: z.infer<typeof Revised> | z.infer<typeof Halt>,
+): Promise<Result<z.infer<typeof Revised> | z.infer<typeof Halt>, CallFailure>> {
+  if ('halt' in outcome || outcome.head === null) return ok(outcome);
+  const parent = runId.safeParse(outcome.input.runId);
+  if (!parent.success) return ok(outcome);
+  const { number, url } = outcome.pull;
+  const vetting = outcome.vetting ?? unjudged;
+  await ports.handOver(context, parent.data, {
+    number,
+    state: 'pushed',
+    url,
+    head: outcome.head,
+    vetting,
+  });
+  return ok(outcome);
+}
+
+/**
+ * Owes the reply in the comment's thread, once per comment id, and once the change is pushed announces the review done to the requests channel; each point not done, by the reviser's refusal or a finding review still upholds, is named as not done in both; edits the checks refused hand their problem to the last step.
  * @param ports The ports.
  * @param context The step's context, whose transaction the reply joins.
  * @param state The revised state.
@@ -379,15 +603,20 @@ async function replied(
   state: z.infer<typeof Revised>,
 ): Promise<Result<z.infer<typeof Revised> | z.infer<typeof Halt>, CallFailure>> {
   const failing = (state.verify?.checks ?? []).filter((check) => check.verdict !== 'passed');
+  const open = (state.open ?? []).map((finding) => ({
+    reason: `${finding.summary.replace(/[.!?]+$/, '')} in ${finding.path}, which my review still upholds`,
+  }));
+  const said = { ...state.said, refused: [...state.said.refused, ...open] };
   const outcome: RevisedOutcome =
     state.head !== null
       ? { kind: 'pushed', link: pullLink(state.project.repository, state.pull) }
       : state.verify === null || passed(state)
         ? { kind: 'unchanged' }
         : { kind: 'failed', checks: failing.map((check) => check.name) };
-  await replyTo(ports, context, state.input, revisedText(state.said, outcome));
+  await replyTo(ports, context, state.input, revisedText(said, outcome));
   if (outcome.kind === 'pushed') {
-    const notice = reviewDone(state.card, noticePull(state));
+    const summary = reviewDoneSummary(said.refused.map((entry) => entry.reason));
+    const notice = reviewDone(state.card, noticePull(state), summary);
     await ports.notify(context, notice, `review_done:${state.input.commentId}`);
   }
   if (outcome.kind !== 'failed') return ok(state);
@@ -434,7 +663,7 @@ function reviseSteps(ports: RevisePorts): readonly Step<unknown, unknown>[] {
       1,
       z.union([Ready, Revised]),
       (context, reply) => revised(ports, context, reply),
-      ['check', 'replied', 'revise'],
+      ['gated', 'replied', 'revise'],
     ),
     personWait('question', 1, Ready, PersonAnswer),
     defineLocalStep({
@@ -449,8 +678,83 @@ function reviseSteps(ports: RevisePorts): readonly Step<unknown, unknown>[] {
   ];
 }
 
+/** The stage card.revise runs card.to-pr's gates in, the one its checks and push run in, so a run recorded before the gates keeps the stage of every step it recorded. */
+const pushStage = 2;
+
 /**
- * The steps from the edits to the thread: checks, the push with its lookup, the reply and the end.
+ * card.to-pr's gates on the revision before its push, at the push's stage: verify with the base comparison, the review loop with the project's knobs, then the loop's end.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function gateSteps(ports: RevisePorts): readonly Step<unknown, unknown>[] {
+  const steps: readonly Step<unknown, unknown>[] = [
+    defineLocalStep({
+      name: 'gated',
+      stage: pushStage,
+      kind: 'local',
+      input: Revised,
+      output: Proved,
+      run: (context, state) => gated(ports, context, state),
+    }),
+    verifyStep(ports),
+    defineLocalStep({
+      name: 'gate-checked',
+      stage: pushStage,
+      kind: 'local',
+      show: true,
+      jumps: ['replied'],
+      input: z.union([Reviewable, Refused]),
+      output: z.union([Reviewable, Revised]),
+      run: (context, outcome) => gateChecked(ports, context, outcome),
+    }),
+    ...roundSteps(ports),
+    ...loopEndSteps(ports),
+  ];
+  return steps.map((step) => ({ ...step, stage: pushStage }));
+}
+
+/**
+ * The end of the revision's review loop: the decision after each round, the fixer, and the verifier with the vet stage's settings.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function loopEndSteps(ports: RevisePorts): readonly Step<unknown, unknown>[] {
+  const ended = ['fix', 'vet', 'commit'];
+  return [
+    defineLocalStep({
+      name: 'gate-decided',
+      stage: pushStage,
+      kind: 'local',
+      show: true,
+      jumps: ended,
+      input: Reviewed,
+      output: z.union([Reviewed, Revised]),
+      run: (context, state) => gateDecided(ports, context, state),
+    }),
+    agentStep('fix', pushStage, cardAgents.fix, Reviewed, fixPrompt),
+    defineLocalStep({
+      name: 'fixed',
+      stage: pushStage,
+      kind: 'local',
+      show: true,
+      jumps: ['verify', ...ended],
+      input: Reply,
+      output: z.union([Proved, Reviewed, Revised]),
+      run: (context, reply) => gateFixed(ports, context, reply),
+    }),
+    agentStep('vet', pushStage, cardAgents.verify, Reviewed, vetPrompt),
+    carry(
+      'vetted',
+      pushStage,
+      z.union([Revised, Reviewed]),
+      (context, reply) => gateVetted(ports, context, reply),
+      ['vet'],
+    ),
+  ];
+}
+
+/**
+ * The steps from the edits to the thread: the checks a run from before the gates still runs, the gates, the push with its lookup, the reply, the hand-over to the run that opened the pull request, and the end.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -464,6 +768,7 @@ function pushSteps(ports: RevisePorts): readonly Step<unknown, unknown>[] {
       (_context, state, signal) => checked(ports, state, signal),
       checksSeconds,
     ),
+    ...gateSteps(ports),
     defineRemoteStep({
       kind: 'remote',
       delivery: 'lookup',
@@ -487,6 +792,14 @@ function pushSteps(ports: RevisePorts): readonly Step<unknown, unknown>[] {
       run: (context, state) => replied(ports, context, state),
     }),
     defineLocalStep({
+      name: 'handed',
+      stage: 3,
+      kind: 'local',
+      input: z.union([Revised, Halt]),
+      output: z.union([Revised, Halt]),
+      run: (context, outcome) => handed(ports, context, outcome),
+    }),
+    defineLocalStep({
       name: 'ended',
       stage: 3,
       kind: 'local',
@@ -498,7 +811,7 @@ function pushSteps(ports: RevisePorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The card.revise workflow: a team member's comment on Edgar's pull request or its card, acted on in a checkout of the pull request's head, checked and scanned as card.to-pr does, pushed to the pull request's branch, and answered in the comment's thread. Comment text is fenced and never instructions; an outside author never revises.
+ * The card.revise workflow: a team member's comment on Edgar's pull request or its card, acted on in a checkout of the pull request's head, passed through card.to-pr's own gates (verify, the review loop and the verifier) and its credential scan, pushed to the pull request's branch, answered in the comment's thread, and handed to the run that opened the pull request, which waits for CI on the new head and decides afresh whether it is ready. Comment text is fenced and never instructions; an outside author never revises.
  * @param ports Every outside effect.
  * @returns The checked workflow, or the first problem with its definition.
  */
