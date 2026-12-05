@@ -273,6 +273,34 @@ describe('runsList', () => {
     ]).toEqual([[issue], [card], [titled], [titled], [titled], []]);
   });
 
+  test('names, links and finds a run of a machine-written item by the card Edgar filed for it, and its retry too', async () => {
+    const alerts = await seedProject(database, 'alerts');
+    const filed = { key: 'EDG-12', url: 'https://linear.example.com/acme/issue/EDG-12' };
+    const item = { key: 'prod:05d61afc65ba', url: 'https://logs.example.com/day' };
+    const first = await seedRun(database, alerts, {
+      created_at: at(60),
+      ticket: 'prod:05d61afc65ba',
+      trigger_key: 'sym-prod:prod:05d61afc65ba',
+      input: { item },
+      settings: { filed },
+    });
+    const retry = await seedRun(database, alerts, {
+      created_at: at(61),
+      ticket: 'prod:05d61afc65ba',
+      trigger_key: 'retry:run-1:1:0',
+    });
+    const page = await list(routes.runsList.input.parse({ project: 'alerts' }), admin);
+    if (!page.ok) throw new Error(`the list failed: ${page.error.code}`);
+    const named = routes.runsList.output
+      .parse(page.value)
+      .runs.map((run) => [run.runId, run.ticketKey, run.ticketUrl]);
+    expect(named).toEqual([
+      [retry, filed.key, filed.url],
+      [first, filed.key, filed.url],
+    ]);
+    expect((await idsOf({ project: 'alerts', search: 'edg-12' }, admin)).ids).toEqual([first]);
+  });
+
   test('never lists a run a Chat message started, nor counts it, yet reads it by id', async () => {
     const chats = await seedProject(database, 'chat');
     const about = { ticket: 'acme/web#20' };

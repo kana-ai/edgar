@@ -4,7 +4,7 @@ import { read, type Database, type DatabaseFailure, type JsonValue } from '@edga
 import { pullSignal } from '@edgar/engine';
 import { sql } from 'kysely';
 import type { Visible } from './projects';
-import { sourcePattern } from './format';
+import { cardKey, cardUrl, sourcePattern } from './format';
 import { type CardFacts, type PullEnd, PullEndWord, type RunFacts, type RunRecord } from './record';
 import { pullUrlOf } from './view';
 
@@ -31,11 +31,11 @@ async function ticketsOf(reader: Database, runs: readonly RunRecord[]): Promise<
     .selectFrom('runs')
     .distinctOn(['project_id', 'ticket'])
     .select(['project_id', 'ticket'])
-    .select(sql<string>`input #>> '{item,key}'`.as('key'))
-    .select(sql<string | null>`input #>> '{item,url}'`.as('url'))
+    .select(sql<string>`${cardKey}`.as('key'))
+    .select(cardUrl.as('url'))
     .where('project_id', 'in', projects)
     .where('ticket', 'in', tickets)
-    .where(sql<boolean>`input #>> '{item,key}' <> ''`)
+    .where(sql<boolean>`${cardKey} is not null`)
     .orderBy('project_id')
     .orderBy('ticket')
     .orderBy('created_at', 'desc')

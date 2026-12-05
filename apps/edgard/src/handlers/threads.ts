@@ -2,12 +2,11 @@ import type { Scope } from '@edgar/access';
 import type { OutputOf } from '@edgar/contracts';
 import { err, ok, problem, type Problem, type Result } from '@edgar/core';
 import { read, type Database } from '@edgar/database';
-import { sql } from 'kysely';
 import { errors } from '../error';
 import type { Handler } from '../http/pipeline';
 import { decodeCursor, encodeCursor, type Position } from './cursor';
 import { visibleProjects, type Visible } from './projects';
-import { originKey, startOf } from './format';
+import { cardKey, originKey, startOf } from './format';
 import { memberOf } from './access';
 import type { ChatDependencies } from './chat';
 
@@ -79,7 +78,7 @@ async function threadRows(
       .selectFrom('chat_threads as thread')
       .leftJoin('runs', 'runs.id', 'thread.run_id')
       .select(['thread.id', 'thread.updated_at', 'runs.id as run_id', 'runs.ticket'])
-      .select(sql<string | null>`runs.input #>> '{item,key}'`.as('ticket_key'))
+      .select(cardKey.as('ticket_key'))
       .select(['runs.title', 'runs.status', 'runs.project_id', 'runs.trigger_key', originKey])
       .select((builder) =>
         builder
@@ -173,7 +172,7 @@ export async function ownThread(
       .leftJoin('runs', 'runs.id', 'thread.run_id')
       .select(['runs.id as run_id', 'runs.ticket', 'runs.title', 'runs.status', 'runs.project_id'])
       .select(['runs.trigger_key', originKey])
-      .select(sql<string | null>`runs.input #>> '{item,key}'`.as('ticket_key'))
+      .select(cardKey.as('ticket_key'))
       .where('thread.id', '=', threadId)
       .where('thread.member_id', '=', member)
       .executeTakeFirst(),

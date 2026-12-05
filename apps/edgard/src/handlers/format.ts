@@ -17,6 +17,16 @@ export const originKey = sql<
   'origin_key',
 );
 
+/** The short key of the card a run joined as `runs` belongs to: the card Edgar filed on a tracker for its machine-written item, such as a Linear key, or else the key of the card it came from; null when it has neither. */
+export const cardKey = sql<
+  string | null
+>`coalesce(runs.settings #>> '{filed,key}', nullif(runs.input #>> '{item,key}', ''))`;
+
+/** The link of the card `cardKey` names, read beside it. */
+export const cardUrl = sql<
+  string | null
+>`case when runs.settings #>> '{filed,key}' is not null then runs.settings #>> '{filed,url}' else runs.input #>> '{item,url}' end`;
+
 /**
  * Says what started a run, and for a retry what started its ticket's first run.
  * @param triggerKey The run's trigger key.
