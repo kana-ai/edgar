@@ -365,7 +365,7 @@ describe('the tree port', () => {
     );
   });
 
-  test('reads the base lines each file of the change replaces, as a diff with no context gives them', async () => {
+  test('reads the base lines each file of the change replaces, as a diff with no context gives them, and a file added or deleted whole', async () => {
     const upgrade = [
       'diff --git a/package.json b/package.json',
       'index 1111111..2222222 100644',
@@ -387,19 +387,17 @@ describe('the tree port', () => {
       '\\ No newline at end of file',
       '',
     ].join('\n');
+    const unchecked = { path: join(root, 'slots', '0195f0a0-0000-7000-8000-0000000000a5'), base };
     const tree = await treeOf(contextWith({ git: gitWith({ diff: ok(`${diff}${upgrade}`) }).git }))(
-      slot,
+      unchecked,
       signal,
     );
     const added = (...lines: readonly string[]) =>
       createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 16);
     expect(tree.ok && tree.value.hunks).toEqual([
-      { path: 'gone.txt', ranges: [{ start: 1, count: 1, added: '' }] },
+      { path: 'gone.txt', ranges: [] },
       { path: 'keep.txt', ranges: [{ start: 2, count: 1, added: added('B', 'c') }] },
-      {
-        path: 'café menu.txt',
-        ranges: [{ start: 0, count: 0, added: added('--- a/not a header', 'file') }],
-      },
+      { path: 'café menu.txt', ranges: [] },
       {
         path: 'package.json',
         ranges: [
@@ -409,6 +407,32 @@ describe('the tree port', () => {
         ],
       },
     ]);
+  });
+
+  test('keeps the changed lines only of the paths recorded before the checks, which are the paths pushed', async () => {
+    const context = contextWith();
+    const other = { path: join(root, 'slots', '0195f0a0-0000-7000-8000-0000000000a4'), base };
+    expect((await recordChanges(context, other)).ok).toBe(true);
+    const later = `${diff}diff --git a/built.js b/built.js\nnew file mode 100644\n--- /dev/null\n+++ b/built.js\n@@ -0,0 +1 @@\n+out\n`;
+    const tree = await treeOf(contextWith({ git: gitWith({ diff: ok(later) }).git }))(
+      other,
+      signal,
+    );
+    expect(tree.ok && tree.value.changed).toContain('built.js');
+    expect(tree.ok && tree.value.hunks.map((file) => file.path)).toEqual([
+      'gone.txt',
+      'keep.txt',
+      'café menu.txt',
+    ]);
+  });
+
+  test('diffs with blank context lines kept as a space, so no blank line shifts the ranges', async () => {
+    const answers = gitWith({ diff: ok(diff) });
+    await treeOf(contextWith({ git: answers.git }))(slot, signal);
+    const diffCall = answers.calls.find((call) => call.includes('diff')) ?? [];
+    expect(diffCall.slice(0, diffCall.indexOf('diff')).join(' ')).toContain(
+      '-c diff.suppressBlankEmpty=false',
+    );
   });
 
   test('refuses a changes file that is not the shape it wrote', async () => {

@@ -109,6 +109,15 @@ describe('overlapping', () => {
 });
 
 describe('bounded', () => {
+  test('keeps every range of a big lockfile bump of 200 ranges', () => {
+    const ranges = Array.from({ length: 200 }, (_, index) => ({
+      start: index * 10 + 1,
+      count: 4,
+      added: tarLine,
+    }));
+    expect(bounded([{ path: 'yarn.lock', ranges }])).toEqual([{ path: 'yarn.lock', ranges }]);
+  });
+
   test('keeps a file with too many ranges whole, and the first files up to the limit', () => {
     const many = Array.from({ length: changedRangesLimit + 1 }, (_, index) => ({
       start: index * 10 + 1,

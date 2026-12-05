@@ -653,7 +653,7 @@ type Done =
   | z.infer<typeof Vetted>;
 
 /**
- * The last step: a merged pull request, a card whose review Edgar asked for, a finding moved to another project, and a replay the verifier read, end the run succeeded, a card triage or the planner declined, a card a person decided needs no change, or an outside author's card answered read-only, ends it cancelled with the reason, and any other halt ends it with its problem after its comment was owed.
+ * The last step: a merged pull request, a card whose review Edgar asked for, a finding moved to another project, and a replay the verifier read, end the run succeeded, a card triage or the planner declined, a card a person decided needs no change, an outside author's card answered read-only, or a change another open run already makes, ends it cancelled with the reason, and any other halt ends it with its problem after its comment was owed.
  * @param outcome The forge's word, the review handed on, the move, the replay's vetted change, or the halt an earlier step handed on.
  * @returns The forge's word, the review's link, the move or the vetted change, the cancel, or the stop.
  */

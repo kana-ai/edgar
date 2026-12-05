@@ -1254,6 +1254,8 @@ describe('the pace port', () => {
 });
 
 describe('the claims port', () => {
+  /** A logger that writes nothing. */
+  const quiet = { log: () => undefined };
   /** The lines an upgrade of one package changes in package.json and yarn.lock. */
   const minimatch = [
     { path: 'package.json', ranges: [{ start: 42, count: 1, added: '1a1a1a1a1a1a1a1a' }] },
@@ -1338,7 +1340,7 @@ describe('the claims port', () => {
    */
   async function claimsSeen(run: RunId): Promise<Awaited<ReturnType<ReturnType<typeof claimsOf>>>> {
     const listed = await transaction(fresh.database, async (open) =>
-      ok(await claimsOf()({ runId: run, step: 'claim', transaction: open })),
+      ok(await claimsOf(quiet)({ runId: run, step: 'claim', transaction: open })),
     );
     if (!listed.ok) throw new Error(listed.error.code);
     return listed.value;
@@ -1375,6 +1377,58 @@ describe('the claims port', () => {
     ]);
   });
 
+  test('never lists a run whose pull request merged and that waits for the deploy', async () => {
+    const project = await seedProject(fresh.database, 'claims-merged');
+    const asking = await changing(project, 'm-own');
+    const deploying = await changing(project, 'm-deploying', { minutes: 30 });
+    await transaction(fresh.database, async (open) => ok(await claimIn(open, deploying)));
+    await seedStep(fresh.database, deploying, {
+      name: 'merge',
+      seq: 2,
+      stage: 8,
+      kind: 'wait',
+      status: 'succeeded',
+      started_at: new Date(),
+      finished_at: new Date(),
+      output: { state: 'merged', number: 3, url: 'https://example.com/octo/web/pull/3' },
+    });
+    expect(await claimsSeen(asking)).toEqual([]);
+  });
+
+  test('logs a claim whose stored lines cannot be read, and reads it as changing no file', async () => {
+    const project = await seedProject(fresh.database, 'claims-unreadable');
+    const asking = await changing(project, 'u-own');
+    const broken = await changing(project, 'u-broken', { minutes: 5 });
+    await fresh.database
+      .updateTable('steps')
+      .set({ output: jsonb({ rounds: [{ round: 1, hunks: 'all of them' }] }) })
+      .where('run_id', '=', broken)
+      .execute();
+    await transaction(fresh.database, async (open) => ok(await claimIn(open, broken)));
+    await fresh.database
+      .updateTable('steps')
+      .set({ output: jsonb({ claimed: true, rounds: [{ round: 1, hunks: 'all of them' }] }) })
+      .where('run_id', '=', broken)
+      .where('name', '=', 'claim')
+      .execute();
+    const logged: { readonly level: string; readonly fields: unknown }[] = [];
+    const listed = await transaction(fresh.database, async (open) =>
+      ok(
+        await claimsOf({
+          log: (level, _message, fields) => {
+            logged.push({ level, fields });
+          },
+        })({
+          runId: asking,
+          step: 'claim',
+          transaction: open,
+        }),
+      ),
+    );
+    expect(listed).toEqual(ok([{ title: 'Card u-broken', hunks: [] }]));
+    expect(logged).toEqual([{ level: 'warn', fields: { run: broken, code: 'invalid_type' } }]);
+  });
+
   test('never lists a replay or a run that ended', async () => {
     const project = await seedProject(fresh.database, 'claims-ignored');
     const asking = await changing(project, 'i-own');
@@ -1405,7 +1459,7 @@ describe('the claims port', () => {
       (run: RunId): Racer<boolean, never> =>
       async (open, meet) => {
         await meet();
-        const listed = await claimsOf()({ runId: run, step: 'claim', transaction: open });
+        const listed = await claimsOf(quiet)({ runId: run, step: 'claim', transaction: open });
         const covered = listed.some((claim) => overlapping(minimatch, claim.hunks));
         if (!covered) await claimIn(open, run);
         return ok(covered);

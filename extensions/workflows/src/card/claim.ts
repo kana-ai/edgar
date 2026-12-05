@@ -63,7 +63,7 @@ export function overlapping(own: readonly ChangedLines[], other: readonly Change
 }
 
 /**
- * Claims the run's branch before anything is pushed, under the project's claim lock and in the step's own transaction: a change whose lines another open run already claimed or pushed ends the run declined as covered, telling only its card which run and pull request make that change; any other change records the claim, so the run that claims first pushes and a run that claimed already is never stopped here.
+ * Claims the run's branch before anything is pushed, under the project's claim lock and in the step's own transaction: a change whose lines another open run already claimed or pushed ends the run declined as covered: its card and the person who started it hear which run and pull request make that change, its thread, when it posted one, hears that it was cancelled, and no other channel is told; any other change records the claim, so the run that claims first pushes and a run that claimed already is never stopped here.
  * @param ports The ports.
  * @param context The step's context, whose transaction holds the lock and stores the claim.
  * @param state The vetted state.

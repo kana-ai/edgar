@@ -272,7 +272,7 @@ export function cardPorts(context: CardContext): CardPorts {
     forges: context.forges,
     limits: limitsOf(workspace),
     others: othersOf(),
-    claims: claimsOf(),
+    claims: claimsOf(context.logger),
     startPart: startPartOf(),
     movable: movableOf(),
     move: moveOf(),

@@ -324,7 +324,7 @@ export const roundChangedLimit = 2000;
 export const changedFilesLimit = 100;
 
 /** The most changed line ranges a round keeps for one file; a file with more is kept whole. */
-export const changedRangesLimit = 20;
+export const changedRangesLimit = 200;
 
 /** The lines one file's change replaces against the run's base, as a diff with no context gives them: each range is its first base line, how many base lines it replaces, 0 for lines inserted after that line, and the first 16 hex characters of the sha256 of the lines it adds joined by newlines, empty when it adds none; a file with no range stands for the whole file. */
 export const ChangedLines = z.strictObject({
