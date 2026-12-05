@@ -650,6 +650,7 @@ describe('comments', () => {
     const review = await seedRun(database(), project, 'pull:7');
     await placeRun(database(), review, 'waiting');
     expect(await claiming(parent, review)).toBe(true);
+    expect(await claiming(parent, review)).toBe(true);
     const other = await seedRun(database(), project, 'pull:7:other');
     expect(await claiming(parent, other)).toBe(false);
     await releasing(review);

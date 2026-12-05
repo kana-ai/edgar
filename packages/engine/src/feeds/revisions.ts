@@ -110,7 +110,7 @@ export interface Writer {
 export type Blocker = Writer | { readonly kind: 'opener' };
 
 /**
- * Finds another run that writes to a run's branch now: an unfinished revision of it, or a review whose claim is still kept, unless that review ended or parked after a crash, since neither pushes again until a person moves it.
+ * Finds another run that writes to a run's branch now: an unfinished revision of it, parked ones included, since a revision holds edits it has not pushed and goes on with them when a person returns it, or a review whose claim is still kept, unless that review ended or parked after a crash, since a returned review starts its stage again at its claim.
  * @param open The transaction.
  * @param run The run.
  * @param except A review whose own claim does not count.
