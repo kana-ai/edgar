@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ok, type RunId } from '@edgar/core';
 import { freshDatabase, race, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
-import { claimChecks, claimSweep } from '../../src/feeds/due';
+import { claimChecks, claimSweep, leaseSeconds } from '../../src/feeds/due';
 import { runningRun } from '../seed';
 
 const fresh: { current?: FreshDatabase } = {};
@@ -82,13 +82,24 @@ async function pause(milliseconds: number): Promise<void> {
   });
 }
 
+/**
+ * Tells whether a statement of this database waits on a row lock, as a claim does on a row another transaction holds.
+ * @returns Whether one waits.
+ */
+async function waitingOnLock(): Promise<boolean> {
+  const found = await sql<{ readonly waiting: boolean }>`
+    SELECT count(*) > 0 AS waiting FROM pg_stat_activity
+    WHERE datname = current_database() AND wait_event_type = 'Lock'`.execute(database());
+  return found.rows[0]?.waiting === true;
+}
+
 describe('claimChecks', () => {
   test('leases a claimed batch for its whole check budget, so a second worker cannot claim it an interval later while it is still being checked', async () => {
     const run = await waitingOn('acme.leased');
     const first = await claim('acme.leased');
     await passed(run, 61);
     const meanwhile = await claim('acme.leased');
-    await passed(run, bounds.limit * bounds.budget);
+    await passed(run, leaseSeconds(bounds) - 61);
     expect([first, meanwhile, await claim('acme.leased')]).toEqual([[run], [], [run]]);
   });
 
@@ -114,7 +125,7 @@ describe('claimChecks', () => {
       });
     while (!pushed) await pause(10);
     const claiming = claim('acme.pushed');
-    await pause(300);
+    while (!(await waitingOnLock())) await pause(10);
     release();
     await other;
     expect(await claiming).toEqual([]);
@@ -142,7 +153,7 @@ describe('claimChecks', () => {
     await waitingOn('acme.other');
     const first = await claim('acme.due');
     const early = await claim('acme.due');
-    await passed(run, bounds.seconds + bounds.limit * bounds.budget);
+    await passed(run, leaseSeconds(bounds));
     expect([first, early, await claim('acme.due')]).toEqual([[run], [], [run]]);
   });
 });

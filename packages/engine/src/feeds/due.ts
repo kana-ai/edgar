@@ -37,17 +37,56 @@ export function boundsOf(options: {
   };
 }
 
+/** The longest one check may take, in seconds: about 4 calls, a pull request and its comments, line comments and reviews, at a 15-second timeout each. */
+const worstCheckSeconds = 60;
+
+/** The time kept on a lease past the worst check, in seconds, for the write after it. */
+const marginSeconds = 15;
+
 /**
- * When a pass must stop starting checks, so every check it starts ends before the lease on its batch runs out: the batch's budget from now, which leaves one interval of the lease for the last check.
+ * How long a claimed batch is leased, in seconds: its whole check budget, then one worst check of 60 seconds and a 15-second margin, so the last check a pass may start ends before the lease does. With the defaults, 50 runs at 15 seconds, that is 825 seconds.
  * @param bounds The pass's claim bounds.
- * @returns The time, in milliseconds since the epoch.
+ * @returns The lease, in seconds.
  */
-export function passDeadline(bounds: ClaimBounds): number {
-  return Date.now() + bounds.limit * bounds.budget * 1000;
+export function leaseSeconds(bounds: ClaimBounds): number {
+  return bounds.limit * bounds.budget + worstCheckSeconds + marginSeconds;
 }
 
 /**
- * Claims the runs waiting on a signal whose check is due, longest due first and never checked before any, leasing each one before any outside call for one interval plus the whole batch's check budget, so no other worker claims it while this pass may still check it; the check of each run then makes it due one interval later. A run another transaction holds is skipped this pass and claimed by a later one; a run whose due time another worker pushed forward since this pass looked is not claimed.
+ * Tells whether a pass may start another check: only while one worst check and the margin are still left on its batch's lease, which is while the batch's check budget is not spent.
+ * @param bounds The pass's claim bounds.
+ * @param startedAt When the pass started, before its claim, in milliseconds since the epoch.
+ * @param now The time now, in milliseconds since the epoch.
+ * @returns Whether a check may start now.
+ */
+export function mayStart(bounds: ClaimBounds, startedAt: number, now: number): boolean {
+  const leaseEnd = startedAt + leaseSeconds(bounds) * 1000;
+  return now + (worstCheckSeconds + marginSeconds) * 1000 <= leaseEnd;
+}
+
+/**
+ * Makes the claimed runs a pass did not check due at once, as when it stopped for its budget or for a shutdown, so another worker checks them now; only this worker holds them.
+ * @param database The typed database.
+ * @param runs The runs claimed and not checked.
+ * @returns Nothing, or the database failure.
+ */
+export async function releaseChecks(
+  database: Database,
+  runs: readonly string[],
+): Promise<Result<void, DatabaseFailure>> {
+  if (runs.length === 0) return ok(undefined);
+  return transaction(database, async (open) => {
+    await open
+      .updateTable('watch_checks')
+      .set({ due_at: sql<Date>`now()` })
+      .where('run_id', 'in', runs)
+      .execute();
+    return ok(undefined);
+  });
+}
+
+/**
+ * Claims the runs waiting on a signal whose check is due, longest due first and never checked before any, leasing each one before any outside call for `leaseSeconds`, so no other worker claims it while this pass may still check it; the check of each run then makes it due one interval later. A run another transaction holds is skipped this pass and claimed by a later one; a run whose due time another worker pushed forward since this pass looked is not claimed.
  * @param open The claim's transaction.
  * @param signal The signal the runs wait on.
  * @param bounds The most runs to claim, the interval and one check's budget.
@@ -58,7 +97,7 @@ export async function claimChecks(
   signal: string,
   bounds: ClaimBounds,
 ): Promise<readonly string[]> {
-  const lease = bounds.seconds + bounds.limit * bounds.budget;
+  const lease = leaseSeconds(bounds);
   const claimed = await sql<{ readonly run_id: string }>`
     WITH due AS (
       SELECT r.id FROM runs r

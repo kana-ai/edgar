@@ -21,7 +21,14 @@ import { owe } from '../delivery/owe';
 import { cardClosedSignal, pullSignal, sendSignal } from '../store/signals';
 import { settleKept, StoredFeed, storeComments, takeHeld } from './comments';
 import type { CommentFeed, CommentOptions } from './intake';
-import { boundsOf, claimChecks, claimSweep, passDeadline, type ClaimBounds } from './due';
+import {
+  boundsOf,
+  claimChecks,
+  claimSweep,
+  mayStart,
+  releaseChecks,
+  type ClaimBounds,
+} from './due';
 import { faultOf, troubled, type WatchFailure, type WatchFault } from './faults';
 import { writerUnderWay } from './revisions';
 
@@ -314,17 +321,17 @@ async function watchOne(
 }
 
 /**
- * One watch pass, whose forge calls are background work: first, once per interval across every worker, the comments kept for busy runs that nothing else will take are acted on, as `settleKept` says, each run on its own so one that fails is reported and never stops the pass (when even the claim of the sweep or the list of those runs cannot be read, the claim of waiting runs right after reports the database failure); then each run waiting on `pull.closed` whose check is due is claimed under a lease, so one worker checks it per interval, the pass stopping before the lease runs out, and gets the forge's word on its pull request; merged, closed or a conflict sends the signal once, so the run goes on and decides; on one still open, the comments kept for it are taken and the comments written since the wait began go to the comment intake.
+ * One watch pass, whose forge calls are background work: first, once per interval across every worker, the comments kept for busy runs that nothing else will take are acted on, as `settleKept` says, each run on its own so one that fails is reported and never stops the pass (when even the claim of the sweep or the list of those runs cannot be read, the claim of waiting runs right after reports the database failure); then each run waiting on `pull.closed` whose check is due is claimed under a lease, so one worker checks it per interval, the pass starting no check that could outlive the lease, and gets the forge's word on its pull request; merged, closed or a conflict sends the signal once, so the run goes on and decides; on one still open, the comments kept for it are taken and the comments written since the wait began go to the comment intake. A run the pass did not check, as when it stopped for its budget or a shutdown, or whose check a shutdown cut off, which counts as no failure, is due again at once.
  * @param database The typed database.
  * @param options The forges, release, stop signal, pass size, check interval and check budget.
- * @returns The tally, or the database failure of the claim.
+ * @returns The tally, or the database failure of the claim or of giving unchecked runs back.
  */
 export async function watchPulls(
   database: Database,
   options: WatchOptions,
 ): Promise<Result<PullTally, DatabaseFailure>> {
   const bounds = boundsOf(options);
-  const deadline = passDeadline(bounds);
+  const startedAt = Date.now();
   const failures: WatchFailure[] = [];
   const kept = await keptFailures(database, options.intake, bounds.seconds);
   failures.push(...kept);
@@ -333,16 +340,26 @@ export async function watchPulls(
   const tally = { checked: 0, closed: 0, failed: 0 };
   const quiet = { ...options, signal: inBackground(options.signal) };
   const after = { release: options.release, seconds: bounds.seconds };
+  const unchecked: string[] = [];
   for (const row of rows.value) {
-    if (options.signal.aborted || Date.now() >= deadline) break;
+    if (options.signal.aborted || !mayStart(bounds, startedAt, Date.now())) {
+      unchecked.push(row.runId);
+      continue;
+    }
     const outcome = await watchOne(database, row, quiet);
+    const fault = typeof outcome === 'object' ? outcome : undefined;
+    if (fault !== undefined && options.signal.aborted) {
+      unchecked.push(row.runId);
+      continue;
+    }
     tally.checked += 1;
     if (outcome === 'closed') tally.closed += 1;
-    const fault = typeof outcome === 'object' ? outcome : undefined;
     if (fault !== undefined) failures.push({ ...fault, runId: row.runId });
     const trouble = await troubled(database, row.runId, 'pull', fault, after);
     if (trouble !== undefined) failures.push({ ...trouble, runId: row.runId });
   }
+  const released = await releaseChecks(database, unchecked);
+  if (!released.ok) return released;
   const failed = new Set(failures.map((failure) => failure.runId)).size;
   return ok({ ...tally, failed, failures });
 }

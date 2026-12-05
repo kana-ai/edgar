@@ -12,7 +12,7 @@ import {
 import { transaction, type Database, type DatabaseFailure } from '@edgar/database';
 import { z } from 'zod';
 import { sendSignal } from '../store/signals';
-import { boundsOf, passDeadline } from './due';
+import { boundsOf, mayStart, releaseChecks } from './due';
 import { faultOf, troubled, type WatchFailure, type WatchFault } from './faults';
 import { PullWatch, waitingRuns } from './pulls';
 
@@ -218,17 +218,17 @@ async function watchOne(
 }
 
 /**
- * One deploy watch pass, whose provider and forge calls are background work: each run waiting on `deploy.live` whose check is due is claimed under a lease, so one worker checks it per interval however many workers watch, the pass stopping before the lease runs out, and is told once when its merged fix runs on every fleet of its environment, or when its wait is overdue; the provider is asked once per service and environment in a pass.
+ * One deploy watch pass, whose provider and forge calls are background work: each run waiting on `deploy.live` whose check is due is claimed under a lease, so one worker checks it per interval however many workers watch, the pass starting no check that could outlive the lease, and a run it did not check, or whose check a shutdown cut off, which counts as no failure, due again at once, and is told once when its merged fix runs on every fleet of its environment, or when its wait is overdue; the provider is asked once per service and environment in a pass.
  * @param database The typed database.
  * @param options The releases, forges, release, stop signal, pass size, clock, known answers, check interval and check budget.
- * @returns The tally, or the database failure of the claim.
+ * @returns The tally, or the database failure of the claim or of giving unchecked runs back.
  */
 export async function watchDeploys(
   database: Database,
   options: DeployOptions,
 ): Promise<Result<DeployTally, DatabaseFailure>> {
   const bounds = boundsOf(options);
-  const deadline = passDeadline(bounds);
+  const startedAt = Date.now();
   const rows = await waitingRuns(database, deploySignal, bounds);
   if (!rows.ok) return rows;
   const tally = { checked: 0, live: 0, overdue: 0 };
@@ -236,16 +236,26 @@ export async function watchDeploys(
   const placements: Placements = new Map();
   const quiet = { ...options, signal: inBackground(options.signal) };
   const after = { release: options.release, seconds: bounds.seconds };
+  const unchecked: string[] = [];
   for (const row of rows.value) {
-    if (options.signal.aborted || Date.now() >= deadline) break;
+    if (options.signal.aborted || !mayStart(bounds, startedAt, Date.now())) {
+      unchecked.push(row.runId);
+      continue;
+    }
     const outcome = await watchOne(database, row, quiet, placements);
-    tally.checked += 1;
-    if (typeof outcome === 'object') failures.push({ ...outcome, runId: row.runId });
-    else if (outcome !== 'waiting') tally[outcome] += 1;
     const fault = typeof outcome === 'object' ? outcome : undefined;
+    if (fault !== undefined && options.signal.aborted) {
+      unchecked.push(row.runId);
+      continue;
+    }
+    tally.checked += 1;
+    if (fault !== undefined) failures.push({ ...fault, runId: row.runId });
+    else if (outcome !== 'waiting' && typeof outcome === 'string') tally[outcome] += 1;
     const kept = await troubled(database, row.runId, 'deploy', fault, after);
     if (kept !== undefined) failures.push({ ...kept, runId: row.runId });
   }
+  const released = await releaseChecks(database, unchecked);
+  if (!released.ok) return released;
   const failed = new Set(failures.map((failure) => failure.runId)).size;
   return ok({ ...tally, failed, failures });
 }

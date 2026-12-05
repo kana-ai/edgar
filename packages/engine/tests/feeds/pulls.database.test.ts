@@ -495,6 +495,71 @@ describe('watchPulls across workers', () => {
     };
   }
 
+  /**
+   * Reads which runs are due now and the failed checks counted for each.
+   * @param runs The runs.
+   * @returns Each run's due state and count, in the order given.
+   */
+  async function checksOf(runs: readonly RunId[]) {
+    const rows = await sql<{
+      readonly run_id: string;
+      readonly due: boolean;
+      readonly failures: number | null;
+    }>`
+      SELECT run_id, due_at <= now() AS due, failures FROM watch_checks WHERE run_id = ANY(${runs}::uuid[])`.execute(
+      database(),
+    );
+    return runs.map((run) => rows.rows.find((row) => row.run_id === run));
+  }
+
+  test('makes the claimed runs it did not check due at once when a shutdown stops the pass', async () => {
+    await forgetPullWaits();
+    const runs = [
+      await waitingOn({ mount: 'github', repository: 'acme/app', number: 3 }),
+      await waitingOn({ mount: 'github', repository: 'acme/app', number: 3 }),
+      await waitingOn({ mount: 'github', repository: 'acme/app', number: 3 }),
+    ];
+    const stop = new AbortController();
+    const open = forgeOf(new Map<number, Said>([[3, 'open']]));
+    const forge: Forge = {
+      ...open,
+      pull: async (repository, number, signal) => {
+        const read = await open.pull(repository, number, signal);
+        stop.abort();
+        return read;
+      },
+    };
+    const pass = await watchPulls(database(), {
+      forges: new Map([['github', forge]]),
+      release,
+      signal: stop.signal,
+      limit: 50,
+    });
+    const due = (await checksOf(runs)).filter((check) => check?.due === true);
+    expect([pass.ok && pass.value.checked, due.length]).toEqual([1, 2]);
+  });
+
+  test('counts a check a shutdown cut off as no failure, and makes its run due at once', async () => {
+    await forgetPullWaits();
+    const run = await waitingOn({ mount: 'github', repository: 'acme/app', number: 9 });
+    const stop = new AbortController();
+    const forge: Forge = {
+      ...forgeOf(new Map<number, Said>()),
+      pull: async () => {
+        stop.abort();
+        return err(unavailable);
+      },
+    };
+    const pass = await watchPulls(database(), {
+      forges: new Map([['github', forge]]),
+      release,
+      signal: stop.signal,
+      limit: 50,
+    });
+    expect(pass).toEqual(ok({ checked: 0, closed: 0, failed: 0, failures: [] }));
+    expect(await checksOf([run])).toEqual([{ run_id: run, due: true, failures: null }]);
+  });
+
   test('makes a run due one interval after its check ends, not after the claim', async () => {
     await forgetPullWaits();
     const run = await waitingOn({ mount: 'github', repository: 'acme/app', number: 3 });
