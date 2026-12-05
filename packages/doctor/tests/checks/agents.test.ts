@@ -6,7 +6,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkAgents, checkRuntimes } from '../../src/checks/agents';
+import { checkAgents, checkModes, checkRuntimes } from '../../src/checks/agents';
 
 const workspace: Workspace = {
   root: '/w',
@@ -118,8 +118,9 @@ describe('checkAgents', () => {
  * @param runtime The runtime it names.
  * @returns The agent.
  */
-function agentOn(name: string, runtime: string): AgentDefinition {
-  const text = `---\nname: ${name}\ndescription: Works.\nruntime: ${runtime}\nmodel: sonnet\nmemory: {}\n---\nWork.\n`;
+function agentOn(name: string, runtime: string, tools: readonly string[] = []): AgentDefinition {
+  const listed = tools.length === 0 ? '' : `tools: [${tools.join(', ')}]\n`;
+  const text = `---\nname: ${name}\ndescription: Works.\nruntime: ${runtime}\nmodel: sonnet\n${listed}memory: {}\n---\nWork.\n`;
   const parsed = parseAgent(`agents/${name}/AGENT.md`, name, text);
   if (!parsed.ok) throw new Error(parsed.error.map((found) => found.code).join(', '));
   return parsed.value;
@@ -159,5 +160,32 @@ describe('checkRuntimes', () => {
       [{ status: 'skip' }],
       [{ status: 'skip' }],
     ]);
+  });
+});
+
+describe('checkModes', () => {
+  const withModes = (modes: Record<string, readonly string[]>): Workspace => ({
+    ...workspace,
+    file: WorkspaceFile.parse({ workspace: { name: 'team' }, modes }),
+  });
+
+  test('warns of an agent tool no mode allows, so a session that silently lacks it is caught', () => {
+    const agents = [agentOn('triage', 'edgar', ['fs.read', 'github__search_code'])];
+    expect(checkModes(workspace, agents)).toMatchObject([
+      {
+        name: 'agent tools',
+        status: 'warn',
+        code: 'error_agent_tool_unallowed',
+        detail:
+          'Agent triage lists github__search_code, and no run mode allows them, so its sessions never hold them.',
+      },
+    ]);
+  });
+
+  test('passes once a mode allows every tool an agent lists, and skips until the agents load', () => {
+    const agents = [agentOn('triage', 'edgar', ['fs.read', 'github__search_code'])];
+    const allowed = withModes({ feeder_team: ['fs.read', 'github__search_code'] });
+    expect(checkModes(allowed, agents)).toMatchObject([{ status: 'pass' }]);
+    expect(checkModes(workspace, undefined)).toMatchObject([{ status: 'skip' }]);
   });
 });

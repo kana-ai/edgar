@@ -1,4 +1,4 @@
-import { loadProjectSkills, loadRegistry, type AgentDefinition } from '@edgar/agents';
+import { loadProjectSkills, loadRegistry, resolveModes, type AgentDefinition } from '@edgar/agents';
 import type { Workspace } from '@edgar/configuration';
 import { problem, type ExtensionMount } from '@edgar/core';
 import { runtimeOf } from '@edgar/runtime';
@@ -98,4 +98,29 @@ export function checkRuntimes(
       warning(name, problem(errors, 'error_agent_runtime_missing', found)),
     );
   return [pass(name, listed([...new Set(named.map(({ runtime }) => runtime))].toSorted()))];
+}
+
+/**
+ * Checks that some run mode allows each tool an agent lists, since a session holds only the tools its agent lists that its run's mode allows, and a tool no mode allows is silently missing; a `[modes]` table that does not resolve is the workspace check's to report.
+ * @param workspace The workspace, when it loaded.
+ * @param agents The agents, or undefined when they did not load.
+ * @returns One warning per agent that lists such tools, or one pass, or one skip.
+ */
+export function checkModes(
+  workspace: Workspace | undefined,
+  agents: readonly AgentDefinition[] | undefined,
+): readonly Check[] {
+  const name = 'agent tools';
+  if (workspace === undefined || agents === undefined)
+    return [skip(name, 'skipped until the workspace and the agents load')];
+  const modes = resolveModes(workspace.file.modes);
+  if (!modes.ok) return [skip(name, 'the [modes] table did not resolve')];
+  const allowed = new Set(Object.values(modes.value).flat());
+  const found = agents.flatMap(({ frontmatter }) => {
+    const tools = frontmatter.tools.filter((tool) => !allowed.has(tool));
+    return tools.length === 0 ? [] : [{ agent: frontmatter.name, tools: tools.join(', ') }];
+  });
+  if (found.length > 0)
+    return found.map((each) => warning(name, problem(errors, 'error_agent_tool_unallowed', each)));
+  return [pass(name, 'every tool an agent lists is allowed by a mode')];
 }

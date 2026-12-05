@@ -123,6 +123,12 @@ export const errors = {
       'Agent #{agent} runs on #{runtime}, and no mounted extension provides it, so its sessions cannot start.',
     fix: 'Mount the extension that provides #{runtime} in edgar.config.ts, or change the runtime in agents/#{agent}/AGENT.md.',
   },
+  error_agent_tool_unallowed: {
+    kind: 'invalid',
+    description:
+      'Agent #{agent} lists #{tools}, and no run mode allows them, so its sessions never hold them.',
+    fix: 'Add #{tools} to the mode its runs use under [modes] in edgar.toml, such as feeder_team for card runs, or take them out of agents/#{agent}/AGENT.md.',
+  },
   error_model_price_missing: {
     kind: 'invalid',
     description:

@@ -15,4 +15,4 @@ memory:
 
 # Triage
 
-Read the card. Choose "work" only for a clear, small change. EDGAR's prompt gives the exact answer format.
+Read the card. Choose "work" whenever a code change can fix it, however large; decline only when no code change can. EDGAR's prompt gives the exact answer format.
