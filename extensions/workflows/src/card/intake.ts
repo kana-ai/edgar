@@ -136,7 +136,7 @@ async function relocated(
 }
 
 /**
- * Follows a planner that moves the card or declines it: a move whose proof held moves the card; a move whose proof did not hold, and a decline with "elsewhere": true, go back to the planner once; a decline that proposes a close whose proof held closes the finding as triage's close does; any other decline ends the run declined.
+ * Follows a planner that moves the card or declines it: a move whose proof held moves the card; a move whose proof did not hold, and a decline with "elsewhere": true, go back to the planner once, the decline even when no project can take the card, so the planner plans it here or declines it as needing no change anywhere; a decline that proposes a close whose proof held closes the finding as triage's close does; a team's scanner finding declined with nothing that proves it needs no change goes back once and then ends with what stopped the fix; any other decline ends the run declined.
  * @param ports The ports.
  * @param context The step's context, whose transaction the move or decline joins.
  * @param state The triaged state, with the projects the card can go to.
@@ -157,6 +157,10 @@ async function movedOrDeclined(
     const why = `${sentence(reason)} Its proof did not hold: ${reply.disproved}`;
     return unproved(ports, context, state, why);
   }
+  if (plan.elsewhere === true) {
+    const why = `${sentence(plan.decline)} A card goes to another project only by a move with a proof.`;
+    return unproved(ports, context, state, why);
+  }
   const closed = await closedAtOnce(ports, context, state, plan.close, reply.proven === true);
   if (closed !== undefined) return ok(closed);
   const part =
@@ -165,18 +169,7 @@ async function movedOrDeclined(
       : undefined;
   const blocked = declineBlocked(state, reply, part);
   if (blocked !== undefined) return ok(await blockedDecline(ports, context, state, plan, blocked));
-  if (plan.elsewhere !== true || state.movable.length === 0)
-    return ok(
-      await declined(
-        ports,
-        context,
-        state,
-        plan.decline,
-        plan.elsewhere === true ? 'person' : 'done',
-      ),
-    );
-  const why = `${sentence(plan.decline)} A card goes to another project only by a move with a proof.`;
-  return unproved(ports, context, state, why);
+  return ok(await declined(ports, context, state, plan.decline, 'done'));
 }
 
 /** Why a decline of a finding that has a fixed version is not taken. */

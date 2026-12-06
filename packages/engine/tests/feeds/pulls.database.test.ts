@@ -871,6 +871,28 @@ describe('watchPulls reading comments', () => {
     expect(await revisions(project)).toEqual(['revise:review:1']);
   });
 
+  test('starts the revise run of a run moved to a project that reads no feed of its mount, in that project', async () => {
+    const project = await cardRunWaiting();
+    const away = await seedProject(database());
+    await database()
+      .updateTable('runs')
+      .set((row) => ({
+        project_id: away,
+        settings: sql`${row.ref('settings')} || ${jsonb({ feed_project: project })}`,
+      }))
+      .where('project_id', '=', project)
+      .execute();
+    await watchPulls(database(), reading([review('review:mv', '4242')]));
+    expect(await revisions(away)).toEqual(['revise:review:mv']);
+    const revise = await database()
+      .selectFrom('runs')
+      .select('settings')
+      .where('project_id', '=', away)
+      .where('workflow', '=', 'card.revise')
+      .executeTakeFirstOrThrow();
+    expect(revise.settings).toMatchObject({ feed: 'cards', feed_project: project });
+  });
+
   test('replies to a review where it was written: the revise run answers on the forge that holds the pull request, not on the card tracker', async () => {
     const project = await cardRunWaiting();
     await watchPulls(database(), reading([review('review:3', '4242')]));

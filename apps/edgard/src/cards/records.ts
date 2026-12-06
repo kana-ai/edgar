@@ -41,7 +41,7 @@ import {
   tellRequesterEnded,
   enqueueQuestion,
   filedCard,
-  feedOf,
+  runFeedOf,
   notReplay,
   owe,
   oweCardMove,
@@ -69,8 +69,8 @@ export interface RecordsContext {
   readonly knobs: WorkspaceFile['workflows'];
 }
 
-/** The part of a run's settings that names where its write-back goes, and the feed it came from. */
-const RunTracker = z.object({ tracker: z.string().min(1), feed: z.string().min(1).optional() });
+/** The part of a run's settings that names where its write-back goes. */
+const RunTracker = z.object({ tracker: z.string().min(1) });
 
 /**
  * Marks a problem as a failed call that was never sent, to retry or not.
@@ -764,9 +764,7 @@ export function oweOf(): CardPorts['owe'] {
     if (run === undefined || !settings.success) return;
     if (to === 'source' && write.slot === 'status')
       return oweCardMove(open, context.runId, write.target, write.desired);
-    const feed = settings.data.feed;
-    const source =
-      to === 'source' && feed !== undefined ? await feedOf(open, run.project_id, feed) : undefined;
+    const source = to === 'source' ? await runFeedOf(open, run) : undefined;
     const card =
       to === 'source'
         ? source === undefined

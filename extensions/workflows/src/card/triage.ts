@@ -433,24 +433,26 @@ type TriagedJump = Jump<
 const elsewhereNote =
   'Triage declined this card because the code is in another project, but did not move it there with a proof. A card is never declined only because its code may be elsewhere, so it is worked here.';
 
-/** What triage is told when it declined a card because the code is in another project. */
+/** What triage is told when it declined a card because the code is in another project, and the card can go to another project. */
 const elsewhereAsk =
   'decision: a decline because the code is in another project is not allowed. Decide "move" with "proof" when you found the code in one of the projects listed, or "work".';
 
+/** What triage is told when it declined a card because the code is in another project, and no other project can take the card. */
+const nowhereAsk =
+  'decision: a decline because the code is in another project is not allowed, and no other project of this workspace can take this card. Decide "work", or "nothing" without "elsewhere" when your facts show that no change is needed anywhere.';
+
 /**
- * Tells whether triage declined a card that could move because its code is in another project, which it says with "elsewhere": true; a reason that only names a project is not read as such, since a name such as "api" is also a plain word.
+ * Tells whether triage declined a card because its code is in another project, which it says with "elsewhere": true, whether or not any project can take it; a reason that only names a project is not read as such, since a name such as "api" is also a plain word.
  * @param verdict Triage's decision.
- * @param seen The state, with the projects the card can go to.
  * @returns True for such a decline.
  */
-function declinedElsewhere(verdict: TriageVerdict, seen: z.infer<typeof Seen>): boolean {
+function declinedElsewhere(verdict: TriageVerdict): boolean {
   if (verdict.decision !== 'nothing' && verdict.decision !== 'person') return false;
-  if (seen.movable.length === 0) return false;
   return verdict.elsewhere === true;
 }
 
 /**
- * Sends triage back once, as an unreadable reply goes back: a move whose proof did not hold, with why, and a decline because the code is elsewhere, asking for a move with a proof or work. A second answer is not sent back, so no card goes round.
+ * Sends triage back once, as an unreadable reply goes back: a move whose proof did not hold, with why, and a decline because the code is elsewhere, asking for a move with a proof or work, or, when no project can take the card, for work or a decline whose facts show nothing anywhere needs a change. A second answer is not sent back, so no card goes round.
  * @param reply Triage's reply, with why its move's proof did not hold.
  * @param stored The state triage was stored with, which tells whether this reply is already the second try.
  * @param verdict Triage's decision.
@@ -465,8 +467,10 @@ function sentBack(
   const moved = verdict.decision === 'move' && reply.disproved !== undefined;
   const problem = moved
     ? `proof: ${reply.disproved ?? ''}`
-    : declinedElsewhere(verdict, stored)
-      ? elsewhereAsk
+    : declinedElsewhere(verdict)
+      ? stored.movable.length === 0
+        ? nowhereAsk
+        : elsewhereAsk
       : undefined;
   if (problem === undefined) return undefined;
   const reask = {
@@ -524,7 +528,7 @@ function ruling(
     decision === 'move' && reply.disproved !== undefined
       ? `Triage moved the card to ${verdict.project ?? 'another project'}, but Edgar could not prove the code is there: ${reply.disproved} So the card is worked here.`
       : undefined,
-    declinedElsewhere(verdict, seen) ? elsewhereNote : undefined,
+    declinedElsewhere(verdict) ? elsewhereNote : undefined,
   ];
   const note = notes.find((entry) => entry !== undefined);
   return note === undefined

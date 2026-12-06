@@ -4,7 +4,14 @@ import { ProjectFile } from '@edgar/configuration';
 import { ok, runId, upstreamId, type RunId } from '@edgar/core';
 import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
-import type { LocalContext } from '@edgar/engine';
+import {
+  allowCard,
+  disallowCard,
+  pauseState,
+  pauseWork,
+  resumeWork,
+  type LocalContext,
+} from '@edgar/engine';
 import { partsOf, startPartOf } from '../../src/cards/parts';
 import { seedProject, seedRun, seedStep } from '../handlers/seed';
 
@@ -130,6 +137,37 @@ describe('a change across repositories', () => {
       .where('trigger_key', '=', `part:${run}:api`)
       .executeTakeFirstOrThrow();
     expect(input.input).toMatchObject({ part: { of: run, siblings: ['octo/web'] } });
+  });
+
+  test("a part of a card a pause lets start may start too, in the part's project, and a card the pause holds stays held", async () => {
+    const run = runId.parse(await seedRun(fresh.database, web, { ticket: 'card-7' }));
+    const held = runId.parse(await seedRun(fresh.database, web, { ticket: 'card-8' }));
+    await transaction(fresh.database, (open) => pauseWork(open, null, 'Proving a fix'));
+    await transaction(fresh.database, (open) => allowCard(open, null, run));
+    await start(run, 'api');
+    await start(held, 'api');
+    const state = await pauseState(fresh.database);
+    await transaction(fresh.database, (open) => resumeWork(open, null));
+    expect(state.allowed).toEqual([
+      { project: 'api', ticket: 'card-7' },
+      { project: 'web', ticket: 'card-7' },
+    ]);
+  });
+
+  test('allowing a card while a pause is open also allows the parts it started before, and taking it back takes back them too', async () => {
+    const run = runId.parse(await seedRun(fresh.database, web, { ticket: 'card-9' }));
+    await start(run, 'api');
+    await transaction(fresh.database, (open) => pauseWork(open, null, 'Proving a fix'));
+    await transaction(fresh.database, (open) => allowCard(open, null, run));
+    const allowed = await pauseState(fresh.database);
+    const taken = await transaction(fresh.database, (open) => disallowCard(open, null, run));
+    const left = await pauseState(fresh.database);
+    await transaction(fresh.database, (open) => resumeWork(open, null));
+    expect(allowed.allowed).toEqual([
+      { project: 'api', ticket: 'card-9' },
+      { project: 'web', ticket: 'card-9' },
+    ]);
+    expect([taken.ok, left.allowed]).toEqual([true, []]);
   });
 
   test('refuses a part in a project the database does not hold, and starts nothing', async () => {

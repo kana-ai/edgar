@@ -1,14 +1,11 @@
 import type { AnswerPorts, CardPorts, SilenceRequest } from '@edgar/extension-workflows';
 import { upstreamId, type SilenceReason, type UpstreamId } from '@edgar/core';
-import { enqueueSilence, type LocalContext } from '@edgar/engine';
+import { enqueueSilence, feedHome, runFeedOf, type LocalContext } from '@edgar/engine';
 import { sql } from 'kysely';
 import { z } from 'zod';
 
 /** The mount a chat message from the web app names, which is never a scanner. */
 const chatMount = 'ui';
-
-/** The part of a run's settings that names the feed it came from. */
-const RunFeed = z.object({ feed: z.string().min(1) });
 
 /** The part of a run's input that holds the stable keys of the findings its item holds. */
 const RunFindings = z.object({
@@ -75,7 +72,7 @@ async function cardFindings(
     .innerJoin('runs as asking', 'asking.project_id', 'card.project_id')
     .innerJoin('feeds', (join) =>
       join
-        .onRef('feeds.project_id', '=', 'card.project_id')
+        .on((on) => on(sql`feeds.project_id`, '=', feedHome('card')))
         .on((on) => on(sql`feeds.name`, '=', sql`card.settings->>'feed'`)),
     )
     .select('card.input')
@@ -135,16 +132,9 @@ async function runSource(context: LocalContext, id: string): Promise<RunSource |
     .where('named.id', '=', id)
     .where('asking.id', '=', context.runId)
     .executeTakeFirst();
-  const settings = RunFeed.safeParse(run?.settings);
   const ticket = upstreamId.safeParse(run?.ticket);
-  if (run === undefined || !settings.success || !ticket.success) return undefined;
-  const feed = await context.transaction
-    .selectFrom('feeds')
-    .select('extension')
-    .where('project_id', '=', run.project_id)
-    .where('name', '=', settings.data.feed)
-    .orderBy('created_at', 'desc')
-    .executeTakeFirst();
+  if (run === undefined || !ticket.success) return undefined;
+  const feed = await runFeedOf(context.transaction, run);
   if (feed === undefined) return undefined;
   return {
     mount: feed.extension,
