@@ -16,10 +16,11 @@ import {
   type SandboxProgram,
 } from '@edgar/core';
 import { readdir } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { errors } from '../error';
 import type { Built, Lines, Plan, Source } from '../program/shapes';
-import { drawn, marks, within } from '../program/site';
+import { isFields, jsonOf, needing } from '../program/files';
+import { drawsWith, foldersOf, marks, weightOf, within } from '../program/site';
 import { addressOf } from '../program/walk';
 import { programSources } from '../source/files';
 import { builtOf, foundOf, lookOf } from './answer';
@@ -172,9 +173,18 @@ async function lookedAt(
  * @returns The evidence.
  */
 function unready(copy: SandboxProgram['copy'], source: Source | Gone): RunEvidence {
-  if (source.kind !== 'server') return nothing;
-  const { folder, program } = source;
-  return unseen(folder, copy, { step: 'server', program, late: false });
+  switch (source.kind) {
+    case 'gone':
+      return nothing;
+    case 'server':
+      return unseen(source.folder, copy, { step: 'server', program: source.program, late: false });
+    case 'files':
+    case 'stories':
+      return unseen(source.root, copy, { step: 'served', program: '', late: false });
+    default:
+      source satisfies never;
+      throw new Error('unreachable');
+  }
 }
 
 /**
@@ -241,47 +251,123 @@ function changedIn(work: Work, root: string): string[] {
   });
 }
 
+/** The changed files a collection looks at, and those of them that say why when no picture shows them. */
+interface Drawing {
+  readonly files: readonly string[];
+  readonly telling: readonly string[];
+}
+
 /**
- * Tells whether a folder of the checkout, or one above it, holds the files of a page or the settings of a framework, each folder read once.
+ * Reads the names in a folder of the checkout, each folder once.
  * @param checkout The run's checkout.
  * @param folder The folder, `.` for the top.
- * @param read The folders read so far, with what they hold.
- * @returns True when one does.
+ * @param read The folders read so far, with their names.
+ * @returns The names, none when it cannot be read.
  */
-async function underPages(
+async function namesIn(
   checkout: string,
   folder: string,
-  read: Map<string, boolean>,
-): Promise<boolean> {
+  read: Map<string, readonly string[]>,
+): Promise<readonly string[]> {
   const known = read.get(folder);
   if (known !== undefined) return known;
   const names = await fromPromise(() => readdir(join(checkout, folder)), describeThrown);
-  const here = names.ok && names.value.some((name) => marks(name));
-  const above = dirname(folder);
-  const found = here || (folder !== '.' && (await underPages(checkout, above, read)));
+  const found = names.ok ? names.value : [];
   read.set(folder, found);
   return found;
 }
 
 /**
- * Keeps the changed files that can draw a page, as many as a plan may name: a script only below a folder that holds the files of a page or the settings of a framework, which are read by their names alone.
+ * Says where a script or a picture of the checkout is: below a folder that holds the files of a page or the settings of a framework, in a package of the workspace that a folder of pages may use, or neither.
+ * @param checkout The run's checkout.
+ * @param path The file.
+ * @param read The folders read so far, with their names.
+ * @returns Where it is.
+ */
+async function placed(
+  checkout: string,
+  path: string,
+  read: Map<string, readonly string[]>,
+): Promise<'pages' | 'package' | 'neither'> {
+  let packaged = false;
+  for (const folder of foldersOf(path).reverse()) {
+    const names = await namesIn(checkout, folder, read);
+    if (names.some((name) => marks(name))) return 'pages';
+    packaged ||= folder !== '.' && names.includes('package.json');
+  }
+  return packaged ? 'package' : 'neither';
+}
+
+/**
+ * Tells whether the settings of a package name a package that pages are drawn with, such as a framework or its build tool.
+ * @param checkout The run's checkout.
+ * @param path The settings.
+ * @returns True when they do.
+ */
+async function drawsPages(checkout: string, path: string): Promise<boolean> {
+  const read = await jsonOf(join(checkout, path));
+  if (!isFields(read)) return false;
+  return needing.some((list) => {
+    const named = read[list];
+    return isFields(named) && Object.keys(named).some((name) => drawsWith(name));
+  });
+}
+
+/**
+ * Weighs one changed file: whether a collection looks at it, and whether it says why when no picture shows it.
+ * @param checkout The run's checkout.
+ * @param path The file.
+ * @param read The folders read so far, with their names.
+ * @returns Whether it is looked at and whether it tells.
+ */
+async function weighed(
+  checkout: string,
+  path: string,
+  read: Map<string, readonly string[]>,
+): Promise<{ readonly looked: boolean; readonly tells: boolean }> {
+  const weight = weightOf(path);
+  switch (weight) {
+    case 'page':
+    case 'setting':
+      return { looked: true, tells: true };
+    case 'package': {
+      const draws = await drawsPages(checkout, path);
+      return { looked: draws, tells: draws };
+    }
+    case 'compiler':
+      return { looked: true, tells: false };
+    case 'loose': {
+      const where = await placed(checkout, path, read);
+      return { looked: where !== 'neither', tells: where === 'pages' };
+    }
+    case 'none':
+      return { looked: false, tells: false };
+    default:
+      weight satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
+/**
+ * Keeps the changed files that can draw a page, as many as a plan may name, and those of them that say why when no picture shows them: a page, the settings of a framework, design tokens, or a script below a folder of pages. A script of a package of the workspace is looked at quietly, and a script or a picture of a program with no page is not looked at.
  * @param request The change.
  * @returns The files.
  */
-async function drawing({ checkout, changedPaths }: EvidenceRequest): Promise<string[]> {
-  const kept: string[] = [];
-  const read = new Map<string, boolean>();
+async function drawing({ checkout, changedPaths }: EvidenceRequest): Promise<Drawing> {
+  const files: string[] = [];
+  const telling: string[] = [];
+  const read = new Map<string, readonly string[]>();
   let characters = 0;
   for (const path of changedPaths) {
-    if (kept.length === planned.files) break;
-    const does = drawn(path);
-    if (does === 'none') continue;
-    if (does === 'script' && !(await underPages(checkout, dirname(path), read))) continue;
+    if (files.length === planned.files) break;
+    const { looked, tells } = await weighed(checkout, path, read);
+    if (!looked) continue;
     characters += path.length;
     if (characters > planned.characters) break;
-    kept.push(path);
+    files.push(path);
+    if (tells) telling.push(path);
   }
-  return kept;
+  return { files, telling };
 }
 
 /**
@@ -305,7 +391,10 @@ function linesFor(
  * @param changed The changed files that can draw a page.
  * @returns The evidence, empty when nothing shows them, or why it could not be taken.
  */
-async function taken(work: Work, changed: string[]): Promise<Result<RunEvidence, ProviderError>> {
+async function taken(
+  work: Work,
+  changed: readonly string[],
+): Promise<Result<RunEvidence, ProviderError>> {
   const lines = linesFor(work.settings, changed);
   if (lines !== undefined)
     return builtThrough(work, { folder: work.settings.folder, stories: [], lines });
@@ -346,12 +435,12 @@ async function taken(work: Work, changed: string[]): Promise<Result<RunEvidence,
  * @returns The evidence, or why it could not be taken.
  */
 async function collected(work: Work): Promise<Result<RunEvidence, ProviderError>> {
-  const changed = await drawing(work.request);
-  if (changed.length === 0) return ok(nothing);
-  if (!work.settings.enabled) return ok(untaken(changed, true));
-  const evidence = await taken(work, changed);
+  const { files, telling } = await drawing(work.request);
+  if (files.length === 0) return ok(nothing);
+  if (!work.settings.enabled) return ok(untaken(telling, true));
+  const evidence = await taken(work, files);
   if (!evidence.ok || evidence.value.section !== '') return evidence;
-  return ok(untaken(changed, false));
+  return ok(untaken(telling, false));
 }
 
 /**

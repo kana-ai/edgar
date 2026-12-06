@@ -74,6 +74,23 @@ describe('siteOf', () => {
     expect(siteOf(['index.html', 'a.ts'], ['a.ts'], [])).toEqual({ kind: 'none' });
   });
 
+  test('counts a file of a package that a folder of pages uses as drawing that folder', () => {
+    const files = ['apps/web/package.json', 'apps/web/src/a.tsx', 'packages/format/package.json'];
+    const users = new Map([
+      ['packages/format', ['apps/web']],
+      ['packages/tokens', ['apps/web']],
+    ]);
+    const built = { kind: 'build', folder: 'apps/web' } as const;
+    const builds = ['apps/web', 'packages/format'];
+    expect(siteOf(files, ['packages/format/src/price.ts'], builds, users)).toEqual(built);
+    expect(siteOf(files, ['packages/tokens/color.json'], builds, users)).toEqual(built);
+    expect(siteOf(files, ['packages/api/src/a.ts'], builds, users)).toEqual({ kind: 'none' });
+    const unpaged = new Map([['packages/format', ['apps/api']]]);
+    expect(siteOf(files, ['packages/format/src/price.ts'], builds, unpaged)).toEqual({
+      kind: 'none',
+    });
+  });
+
   test('takes a plain page beside a built folder as it is', () => {
     const files = ['site/index.html', 'app/package.json'];
     expect(siteOf(files, ['site/index.html'], ['app'])).toMatchObject({ kind: 'site' });
@@ -118,6 +135,8 @@ describe('drawn', () => {
     for (const path of [...templates, ...more, ...others, ...styles])
       expect(drawn(path)).toBe('page');
     expect(drawn('a.php')).toBe('none');
+    for (const path of ['views/home.php', 'resources/views/a/b.php', 'templates/x.php'])
+      expect(drawn(path)).toBe('page');
   });
 
   test('takes the settings of a build, a framework and a design as what a page may be made of', () => {

@@ -14,8 +14,13 @@ export const storyScript = 'build-storybook';
 /** The scripts of a package that make or serve pages. */
 const buildScripts = new Set(['build', 'dev', 'start', 'preview', 'storybook', storyScript]);
 
-/** Where a package names what it takes from outside. */
-const needing = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
+/** The lists of a package's settings that name the packages it needs. */
+export const needing = [
+  'dependencies',
+  'devDependencies',
+  'peerDependencies',
+  'optionalDependencies',
+];
 
 /** The folder of a package that says how its stories are drawn. */
 export const drawnBy = '.storybook';
@@ -109,6 +114,26 @@ export function buildersOf(packages: readonly Package[]): string[] {
   return packages
     .filter(({ scripts }) => scripts.some((name) => buildScripts.has(name)))
     .map(({ folder }) => folder);
+}
+
+/**
+ * Names, for each named package, the built folders whose package needs it, such as an app that uses a package of the workspace.
+ * @param packages The packages of the copy.
+ * @param builders The folders that build their pages.
+ * @returns The folders that need each package, by its folder; a package none needs is left out.
+ */
+export function usersOf(
+  packages: readonly Package[],
+  builders: readonly string[],
+): Map<string, string[]> {
+  const built = packages.filter(({ folder }) => builders.includes(folder));
+  return new Map(
+    packages.flatMap(({ name, folder }) => {
+      if (name === undefined) return [];
+      const users = built.filter((user) => user.folder !== folder && user.needs.includes(name));
+      return users.length === 0 ? [] : [[folder, users.map((user) => user.folder)]];
+    }),
+  );
 }
 
 /**

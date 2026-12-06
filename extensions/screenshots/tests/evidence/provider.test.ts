@@ -240,9 +240,44 @@ describe('screenshots', () => {
     expect(told.given.ok ? told.given.value.section : '').toContain('`app/z.tsx`');
   });
 
-  test('says nothing when only the settings of a package changed and no page shows them', async () => {
-    const none = await ask([left({ 'found.json': { kind: 'none' } })], ['package.json']);
-    expect(none.given).toEqual(ok({ section: '', files: [] }));
+  test('runs nothing and says nothing for a script or a picture of a program with no page, whatever the project sets', async () => {
+    const checkout = await mkdtemp(join(tmpdir(), 'screenshots-checkout-'));
+    await mkdir(join(checkout, 'server'));
+    await writeFile(join(checkout, 'package.json'), '{"dependencies":{"express":"5.0.0"}}');
+    const backend = ['server/index.js', 'docs/logo.png', 'package.json'];
+    for (const settings of [{}, { enabled: false }]) {
+      const { given, ran } = await ask([], backend, checkout, settings);
+      expect([given, ran]).toEqual([ok({ section: '', files: [] }), []]);
+    }
+    const compiler = await ask(
+      [left({ 'found.json': { kind: 'none' } })],
+      ['tsconfig.json'],
+      checkout,
+    );
+    expect([compiler.given, compiler.ran.length]).toEqual([ok({ section: '', files: [] }), 1]);
+    await rm(checkout, { recursive: true });
+  });
+
+  test('says why there is no picture of design tokens, or of the settings of a package that draws with a framework', async () => {
+    const checkout = await mkdtemp(join(tmpdir(), 'screenshots-checkout-'));
+    await writeFile(join(checkout, 'package.json'), '{"devDependencies":{"next":"16.0.0"}}');
+    const none = [left({ 'found.json': { kind: 'none' } })];
+    for (const path of ['packages/tokens/src/color.json', 'package.json']) {
+      const { given } = await ask(none, [path], checkout);
+      expect(given.ok ? given.value.section : '').toContain(`such as \`${path}\``);
+    }
+    await rm(checkout, { recursive: true });
+  });
+
+  test('looks quietly at a script of a package of the workspace, which a folder of pages may use', async () => {
+    const checkout = await mkdtemp(join(tmpdir(), 'screenshots-checkout-'));
+    await mkdir(join(checkout, 'packages/format/src'), { recursive: true });
+    await writeFile(join(checkout, 'packages/format/package.json'), '{"name":"@x/format"}');
+    const none = [left({ 'found.json': { kind: 'none' } })];
+    const { given, ran } = await ask(none, ['packages/format/src/price.ts'], checkout);
+    expect(planIn(ran[0])).toEqual({ task: 'find', changed: ['packages/format/src/price.ts'] });
+    expect(given).toEqual(ok({ section: '', files: [] }));
+    await rm(checkout, { recursive: true });
   });
 
   test('builds both copies over the registries, then looks at what each made with no network', async () => {
@@ -391,6 +426,14 @@ describe('screenshots', () => {
     const dead = look({}, { served: false });
     const { given } = await ask([found, server, server, look({ '/': png }), dead]);
     expect(given.ok ? given.value.section : '').toContain('with this change, its server ended');
+  });
+
+  test('says why when the pages of a site could not be served', async () => {
+    const dead = look({}, { served: false });
+    const { given } = await ask([left({ 'found.json': site }), dead]);
+    const section = given.ok ? given.value.section : '';
+    expect(section).toContain('There is no picture of `web`: on the base commit');
+    expect(section).not.toContain('no page or story');
   });
 
   test('shows the pages whose own file changed first', async () => {

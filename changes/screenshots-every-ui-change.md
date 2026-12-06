@@ -1,3 +1,3 @@
 ### Changed
 
-- The `screenshots` extension looks at more changes: templates a server fills, every style sheet, the settings of a framework, a build tool, a story book or design tokens, and any script below a folder of pages. A change that can draw a page now always gets pictures or a line on its pull request that says why there are none.
+- The `screenshots` extension looks at more changes: templates a server fills, `.php` files in a folder of views or templates, every style sheet, the settings of a framework, a build tool, a story book or design tokens, a `package.json` that names a framework, any script below a folder of pages, and a script of a workspace package that a package of pages needs. A page, the settings of a framework, design tokens or a script below a folder of pages now always get pictures or a line on the pull request that says why there are none; a change to a server's code alone runs nothing and says nothing.
