@@ -19,7 +19,15 @@ import {
   idempotent,
   personWait,
 } from '../shared/define';
-import { catchUpSteps, ciSteps, draftSteps, endSteps, mergeSteps, repairSteps } from './delivery';
+import {
+  catchUpSteps,
+  ciSteps,
+  draftSteps,
+  earlySteps,
+  endSteps,
+  mergeSteps,
+  repairSteps,
+} from './delivery';
 import { answered, checked, decided, fixed, unblocked } from './loop';
 import { asked, Confirmed, confirmed, triaged } from './triage';
 import { released, vetted } from './vetting';
@@ -240,7 +248,7 @@ function changeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * Implement with its proof on base and verify; a refusal goes back to the implementer until it repeats or the attempts run out, which sends the plan back to the planner, and ends the run declined once the run planned again as often as it may; the park after it is kept for runs waiting there at the upgrade.
+ * Implement with its proof on base and verify, then, before the first review round, the check for another change that already makes it; a refusal goes back to the implementer until it repeats or the attempts run out, which sends the plan back to the planner, and ends the run declined once the run planned again as often as it may; the park after it is kept for runs waiting there at the upgrade.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -270,11 +278,12 @@ function implementSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 4,
       kind: 'local',
       show: true,
-      jumps: ['review', 'implement', 'plan', 'ended'],
+      jumps: ['review', 'implement', 'plan', 'ended', 'early-landed'],
       input: z.union([Reviewable, Refused]),
       output: z.union([Reviewable, Slotted, Triaged, Halt]),
       run: (context, state) => checked(ports, context, state),
     }),
+    ...earlySteps(ports),
     closingWait('blocked', 4, Slotted, cardAnswers.blocked),
     defineLocalStep({
       name: 'unblocked',

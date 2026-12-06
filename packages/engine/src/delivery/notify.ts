@@ -477,7 +477,7 @@ async function noticeOf(
  * @param notice The notice.
  * @returns The notice, naming the filed card when there is one, or the database failure.
  */
-async function namedCard(
+async function withFiledCard(
   database: Database,
   run: RunId | null,
   notice: Notice,
@@ -555,7 +555,7 @@ export async function deliveryFrom(
 ): Promise<Result<NoticeDelivery, CallFailure>> {
   const found = await noticeOf(database, queued);
   if (!found.ok) return found;
-  const named = await namedCard(database, message.runId, found.value);
+  const named = await withFiledCard(database, message.runId, found.value);
   if (!named.ok) return named;
   const notice = await chatPeopleOf(database, named.value);
   if (!notice.ok) return notice;
