@@ -45,7 +45,7 @@ const StoredOwner = z.object({
 });
 
 /**
- * Names and links a run's ticket: by the card Edgar filed on a tracker for the run's machine-written item, when it filed one; otherwise by the card's short key when the run kept one, linked to the page the feeder stored for it as `namedCard` allows, so a person's card is linked and a machine finding's own page never is. A run that kept neither, such as a retry or a revision, takes them from its card. Only an https address is a link.
+ * Names and links a run's ticket as `namedCard` does for text kept inside: by the card Edgar filed on a tracker for the run's machine-written item, when it filed one; otherwise by a person's card's short key and the page the feeder stored for it, so a machine finding's own key and page are never shown and it is named by its title. A run that kept neither, such as a retry or a revision, takes them from its card. Only an https address is a link.
  * @param facts The run and its card.
  * @returns The key and the link, each when there is one.
  */
@@ -55,11 +55,14 @@ function ticketOf(facts: RunFacts): {
 } {
   const { run } = facts;
   const item = StoredItem.safeParse(run.input).data?.item;
-  const own = StoredKey.safeParse(run.input);
-  const naming = namingOf(run.settings);
-  const key = naming.filed?.key ?? (own.success ? own.data.item.key : facts.card?.key);
-  if (item === undefined && naming.filed === undefined) return { key, url: facts.card?.url };
-  return { key, url: WebLink.safeParse(namedCard(naming, { url: item?.url }).url).data };
+  const own = StoredKey.safeParse(run.input).data?.item.key;
+  const naming = namingOf(run.settings, undefined);
+  const named = namedCard(naming, { key: own, url: item?.url }, 'internal');
+  const filed = naming.filed !== undefined;
+  return {
+    key: own === undefined && !filed ? facts.card?.key : named.key,
+    url: item === undefined && !filed ? facts.card?.url : WebLink.safeParse(named.url).data,
+  };
 }
 
 /**

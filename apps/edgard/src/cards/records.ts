@@ -43,8 +43,10 @@ import {
   report,
   tellRequesterEnded,
   enqueueQuestion,
+  feedHome,
   namedCard,
   namingOf,
+  type CardDestination,
   runFeedOf,
   notReplay,
   owe,
@@ -59,7 +61,7 @@ import {
   type LocalContext,
   type StepContext,
 } from '@edgar/engine';
-import { sql } from 'kysely';
+import { sql, type RawBuilder } from 'kysely';
 import { z } from 'zod';
 import { errors } from '../error';
 import { enqueueAsk } from '../process/asks';
@@ -213,16 +215,32 @@ export function storedOf(database: Database): CardPorts['stored'] {
 }
 
 /**
- * Builds the port that reads how the run names its cards, as its settings keep it: the card filed for its item, and whether a machine wrote the item.
+ * The mount of the feed a run joined as `alias` came from, in SQL: the feed its settings name in the project that owns it, an archived one when no live one is left; null for a run that came from no feed.
+ * @param alias The run's alias in the query.
+ * @returns The SQL for the mount.
+ */
+function feedMountOf(alias: string): RawBuilder<string | null> {
+  return sql<string | null>`(SELECT feed.extension FROM feeds feed
+    WHERE feed.project_id = ${feedHome(alias)} AND feed.name = ${sql.ref(`${alias}.settings`)}->>'feed'
+    ORDER BY feed.archived_at DESC NULLS FIRST LIMIT 1)`;
+}
+
+/**
+ * Builds the port that reads how the run names its cards, as its settings keep it, with the mount of the feed its item came from: the card filed for its item, whether a machine wrote the item, and its tracker.
  * @param database The worker's database.
  * @returns The port.
  */
 export function cardNamingOf(database: Database): CardPorts['naming'] {
   return async (context) => {
     const row = await reading(database, context, (open) =>
-      open.selectFrom('runs').select('settings').where('id', '=', context.runId).executeTakeFirst(),
+      open
+        .selectFrom('runs as r')
+        .select(['r.settings', feedMountOf('r').as('from_mount')])
+        .where('r.id', '=', context.runId)
+        .executeTakeFirst(),
     );
-    return row.ok ? ok(namingOf(row.value?.settings)) : row;
+    if (!row.ok) return row;
+    return ok(namingOf(row.value?.settings, row.value?.from_mount ?? undefined));
   };
 }
 
@@ -561,7 +579,7 @@ function targetsOf(card: z.infer<typeof RunCard>): string[] {
 const RunPull = z.strictObject({ title: z.string(), url: z.string() });
 
 /**
- * Builds the port that lists the other open cards of the run's project that Edgar has card runs for, newest first, at most 50, in the step's own transaction: each card with an unfinished run that started before this one, by start time and then id, which a card closed upstream would have cancelled, by its run's title and the key and link `namedCard` gives it from its run's settings and input, so a machine finding is named by the card filed for it and never by its own link, with the fix targets of the cards that run carries, the paths its newest plan changes and the pull request it opened, each when it has them.
+ * Builds the port that lists the other open cards of the run's project that Edgar has card runs for, newest first, at most 50, in the step's own transaction: each card with an unfinished run that started before this one, by start time and then id, which a card closed upstream would have cancelled, by its run's title and the key and link `namedCard` gives it for text posted where this run's comments go, so a machine finding is named by the card filed for it and never by its own link, and a card that lives on another mount by its title alone, since triage's and the planner's reasons are posted there, with the fix targets of the cards that run carries, the paths its newest plan changes and the pull request it opened, each when it has them.
  * Only an earlier run counts, so of two runs that triage the same ask filed twice, the later one stands down and the earlier one does the work. A replay is never another card's run; a replay itself sees the runs that started before the run it replays, as that run saw them.
  * shortcut: a card whose runs all ended is left out though it may still be open; read the tracker when triage needs those too.
  * @returns The port.
@@ -572,11 +590,14 @@ export function othersOf(): CardPorts['others'] {
       readonly title: string;
       readonly input: unknown;
       readonly settings: unknown;
+      readonly from_mount: string | null;
+      readonly own_settings: unknown;
       readonly pull: unknown;
       readonly paths: unknown;
     }>`
-      SELECT title, input, settings, pull, paths FROM (
+      SELECT title, input, settings, from_mount, own_settings, pull, paths FROM (
         SELECT DISTINCT ON (r.ticket) r.title, r.input, r.settings, r.created_at,
+          ${feedMountOf('r')} AS from_mount, own.settings AS own_settings,
           (SELECT jsonb_build_object('title', s.output->'plan'->>'title', 'url', s.output->'pull'->>'url')
             FROM steps s WHERE s.run_id = r.id AND s.output->'pull'->>'url' IS NOT NULL
             ORDER BY s.seq DESC, s.iteration DESC LIMIT 1) AS pull,
@@ -600,7 +621,7 @@ export function othersOf(): CardPorts['others'] {
       return [
         {
           title: row.title,
-          ...namedOf(row.settings, card.data.item),
+          ...namedOf(row, card.data.item),
           ...(pull.success ? { pull: pull.data } : {}),
           ...(targets.length === 0 ? {} : { targets }),
           ...(paths.success ? { paths: paths.data } : {}),
@@ -611,16 +632,21 @@ export function othersOf(): CardPorts['others'] {
 }
 
 /**
- * Names another run's card as `namedCard` does, with only the key and the link it may show.
- * @param settings The other run's settings.
+ * Names another run's card as `namedCard` does for text posted where the asking run's comments go, its tracker, with only the key and the link it may show.
+ * @param row The other run's settings and the mount of its feed, and the asking run's own settings.
  * @param item The other run's card, as its input stores it.
  * @returns The key and the link, each when it may be shown.
  */
 function namedOf(
-  settings: unknown,
+  row: {
+    readonly settings: unknown;
+    readonly from_mount: string | null;
+    readonly own_settings: unknown;
+  },
   item: { readonly key?: string | undefined; readonly url: string },
 ): { readonly key?: string; readonly url?: string } {
-  const { key, url } = namedCard(namingOf(settings), item);
+  const to: CardDestination = { mount: namingOf(row.own_settings, undefined).tracker };
+  const { key, url } = namedCard(namingOf(row.settings, row.from_mount ?? undefined), item, to);
   return { ...(key === undefined ? {} : { key }), ...(url === undefined ? {} : { url }) };
 }
 
@@ -654,7 +680,7 @@ const ClaimedLines = z.array(ChangedLines);
 const claimsLimit = 200;
 
 /**
- * Builds the port that takes the project's branch claim lock for the step's transaction, then lists the open card runs of the project, other than this one, never a replay and never one whose pull request merged while it waits for the deploy, that claimed their branch or pushed one, whatever their start, oldest first: each by its title, its card's key and link as `namedCard` gives them, the address of its newest pull request and the changed lines of its latest round, which a run stored before they were kept lacks, and lines that cannot be read are logged and read as none. The lock and the read are two statements, so the read sees every claim committed while the lock was awaited.
+ * Builds the port that takes the project's branch claim lock for the step's transaction, then lists the open card runs of the project, other than this one, never a replay and never one whose pull request merged while it waits for the deploy, that claimed their branch or pushed one, whatever their start, oldest first: each by its title, its card's key and link as `namedCard` gives them for text posted where this run's comments go, the address of its newest pull request and the changed lines of its latest round, which a run stored before they were kept lacks, and lines that cannot be read are logged and read as none. The lock and the read are two statements, so the read sees every claim committed while the lock was awaited.
  * @param logger Hears of stored lines that cannot be read.
  * @returns The port.
  */
@@ -667,10 +693,13 @@ export function claimsOf(logger: Logger): CardPorts['claims'] {
       readonly title: string;
       readonly input: unknown;
       readonly settings: unknown;
+      readonly from_mount: string | null;
+      readonly own_settings: unknown;
       readonly pull: string | null;
       readonly hunks: unknown;
     }>`
-      SELECT r.id, r.title, r.input, r.settings,
+      SELECT r.id, r.title, r.input, r.settings, ${feedMountOf('r')} AS from_mount,
+        own.settings AS own_settings,
         (SELECT s.output->'pull'->>'url' FROM steps s
           WHERE s.run_id = r.id AND s.output->'pull'->>'url' IS NOT NULL
           ORDER BY s.seq DESC, s.iteration DESC LIMIT 1) AS pull,
@@ -695,7 +724,7 @@ export function claimsOf(logger: Logger): CardPorts['claims'] {
       const card = RunCard.safeParse(row.input);
       return {
         title: row.title,
-        ...(card.success ? namedOf(row.settings, card.data.item) : {}),
+        ...(card.success ? namedOf(row, card.data.item) : {}),
         ...(row.pull === null ? {} : { pull: row.pull }),
         hunks: hunks.success ? hunks.data : [],
       };

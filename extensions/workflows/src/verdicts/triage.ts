@@ -1,7 +1,7 @@
 import { silenceReason, type OwedWrite, type UpstreamId } from '@edgar/core';
 import { z } from 'zod';
 import { FactRef } from '@edgar/agents';
-import { PullWatch } from '@edgar/engine';
+import { clipUnits, PullWatch } from '@edgar/engine';
 import { prose } from '../shared/messages';
 import type { OtherCard } from '../shared/state';
 
@@ -52,7 +52,10 @@ export type PersonNeeds = z.infer<typeof PersonNeeds>;
 /** A flag the model sets, or undefined for any other value, so it never sinks the decision. */
 const Flag = z.union([z.boolean(), z.unknown().transform(() => undefined)]);
 
-/** What triage decides about a card assigned to Edgar: "work" goes on to a plan, "nothing" ends the run with the reason on the card, "person" ends it and tells a person where questions go, "review" asks for a review of the pull request it names and ends the run, "move" hands a finding to the project it names, and "wait" waits for the earlier run it names in `run`, by its card's link, to plan, then triages again; "person" may say in `ask`, in one sentence, what the person must do, in `needs` what that act takes, and in `close` how to close the finding the card is in its scanner, with the lines of code that prove it, a close that cannot be read being left out, so it never sinks the decision; "move" may name in `proof` the file that shows the code is in the project it moves to, a proof that cannot be read being left out too; and "elsewhere" says a decline rests on the code being in another project; it never asks first, since an assigned card means go. Its reason is cut at a word past 1000 characters, since no step branches on it, and an answer that leaves its facts out cites none. */
+/** The longest name triage may give the run it waits for, as `TriageAnswer` reads `run`. */
+const runNameLimit = 600;
+
+/** What triage decides about a card assigned to Edgar: "work" goes on to a plan, "nothing" ends the run with the reason on the card, "person" ends it and tells a person where questions go, "review" asks for a review of the pull request it names and ends the run, "move" hands a finding to the project it names, and "wait" waits for the earlier run it names in `run`, by its card as `otherName` lists it, to plan, then triages again; "person" may say in `ask`, in one sentence, what the person must do, in `needs` what that act takes, and in `close` how to close the finding the card is in its scanner, with the lines of code that prove it, a close that cannot be read being left out, so it never sinks the decision; "move" may name in `proof` the file that shows the code is in the project it moves to, a proof that cannot be read being left out too; and "elsewhere" says a decline rests on the code being in another project; it never asks first, since an assigned card means go. Its reason is cut at a word past 1000 characters, since no step branches on it, and an answer that leaves its facts out cites none. */
 export const TriageAnswer = z
   .strictObject({
     decision: z.enum(['work', 'nothing', 'person', 'review', 'move', 'wait']),
@@ -60,7 +63,7 @@ export const TriageAnswer = z
     facts: z.array(CitedFact).max(20).default([]),
     pull: ReviewedPull.optional(),
     project: z.string().max(100).optional(),
-    run: z.string().min(1).max(600).optional(),
+    run: z.string().min(1).max(runNameLimit).optional(),
     ask: prose(1000).optional(),
     needs: z.union([PersonNeeds, z.unknown().transform(() => undefined)]).optional(),
     close: z.union([ProposedClose, z.unknown().transform(() => undefined)]).optional(),
@@ -202,12 +205,12 @@ export function unplanned(others: readonly OtherCard[]): readonly OtherCard[] {
 }
 
 /**
- * Names another card as triage lists it and names it back: by its link, else its key, else its title, since a machine finding not filed yet has neither link nor key.
+ * Names another card as triage lists it and names it back: by its link, else its key, else its title cut to what triage may name it with, since a machine finding not filed yet, or a card on another mount, has neither link nor key.
  * @param other The other card.
  * @returns The name.
  */
 export function otherName(other: Pick<OtherCard, 'title' | 'key' | 'url'>): string {
-  return other.url ?? other.key ?? other.title;
+  return other.url ?? other.key ?? clipUnits(other.title, runNameLimit);
 }
 
 /**

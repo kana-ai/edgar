@@ -150,9 +150,11 @@ Wherever EDGAR names a run's card to a person, it uses one rule, in this order:
 
 1. The card EDGAR filed on the tracker for that run, by its key and link, when it filed one.
 2. Otherwise the card itself, by its key and link, when a person wrote it.
-3. Otherwise only the card's title. A finding a machine wrote, such as a log incident or a scanner alert, is never linked by its own page, which may be a query over a whole project.
+3. Otherwise only the card's title. A finding a machine wrote, such as a log incident or a scanner alert, is never named by its own key or page, which may be a query over a whole project.
 
-This holds for the other open cards triage and the planner read, and so for the reasons they write, such as a duplicate's; for the open run a covered run names; for the other findings of a batch listed under "Also fixes"; for the card a private repository's pull request names; and for the ticket of a run in the web console's runs list. A notice names its own card by the same rule, and keeps the item's page as its original finding.
+A key and link are shown only where the card lives. Text EDGAR posts on a mount, such as a comment on a card or an issue, or a pull request's body, names another card by its key and link only when that card lives on the same mount: the tracker its filed card is on, or else the mount its item came from. Anywhere else it names the card by its title alone, so a card of a private tracker never shows on a public issue. Notices and the web console are for your team, so they follow the rule above wherever the card lives.
+
+This holds for the other open cards triage and the planner read, and so for the reasons they write, such as a duplicate's, which go where the run's comments go; for the open run a covered run names; for the other findings of a batch listed under "Also fixes"; for the card a private repository's pull request names; for the ticket of a run in the web console's runs list; and for the cards of a release's notes. A notice names its own card by the same rule, and keeps the item's page as its original finding, unless the run's settings cannot be read.
 
 ## Replays
 

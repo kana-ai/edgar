@@ -427,7 +427,7 @@ export function world(): World {
     movable: [],
     moveTaken: false,
     partPulls: [],
-    naming: { filed: undefined, machine: false },
+    naming: { filed: undefined, machine: false, from: 'github', tracker: 'github' },
     evidence: new Map(),
     keep: ok({}),
     publicAddress: null,

@@ -3422,7 +3422,7 @@ describe('pull request body', () => {
     const state = world();
     state.project = { ...state.project, private: true };
     state.privateRepository = true;
-    state.naming = { filed: undefined, machine: true };
+    state.naming = { filed: undefined, machine: true, from: 'logs', tracker: 'board' };
     const query = 'https://logs.example.com/query?project=web';
     await drive(flow(state), state, { ...team, item: { ...team.item, key: 'LOG-9', url: query } });
     expect(state.drafts[0]?.title).toBe('Submit the form once per click');
@@ -3437,6 +3437,8 @@ describe('pull request body', () => {
     state.naming = {
       filed: { key: 'ABC-7', url: 'https://tracker.example.com/ABC-7' },
       machine: true,
+      from: 'scanner',
+      tracker: 'board',
     };
     await drive(flow(state), state, { ...team, item: { ...team.item, key: 'GHSA-1' } });
     expect(state.drafts[0]?.title).toBe('ABC-7: Submit the form once per click');
@@ -4107,9 +4109,24 @@ describe('a run that carries a batch of findings', () => {
     expect(slotsOn(state, rider.upstreamId)).toContain('status');
   });
 
-  test('lists a machine finding the change also fixes by its title alone, never by its own link', async () => {
+  test("lists a machine finding the change also fixes by its title alone, never by its own link nor by the run's filed card", async () => {
+    const filed = { key: 'ABC-7', url: 'https://tracker.example.com/ABC-7' };
+    for (const naming of [
+      { filed: undefined, machine: true, from: 'scanner', tracker: 'board' },
+      { filed, machine: true, from: 'scanner', tracker: 'board' },
+    ]) {
+      const state = world();
+      state.naming = naming;
+      await drive(flow(state), state, batched);
+      expect(state.drafts[0]?.body).toContain('**Also fixes.**\n\n- `Move lodash past 4.17.20`\n');
+      expect(state.drafts[0]?.body).not.toContain(rider.url);
+      expect(state.drafts[0]?.body).not.toContain(filed.url);
+    }
+  });
+
+  test("lists a person's card the change also fixes by its title alone when it lives on another mount than the pull request's forge", async () => {
     const state = world();
-    state.naming = { filed: undefined, machine: true };
+    state.naming = { filed: undefined, machine: false, from: 'board', tracker: 'board' };
     await drive(flow(state), state, batched);
     expect(state.drafts[0]?.body).toContain('**Also fixes.**\n\n- `Move lodash past 4.17.20`\n');
     expect(state.drafts[0]?.body).not.toContain(rider.url);

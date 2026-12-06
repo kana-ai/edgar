@@ -134,10 +134,22 @@ describe('filedNotice', () => {
     });
   });
 
-  test("leaves a person's card, a notice with no card, and unreadable settings as they are", () => {
+  test("leaves a person's card and a notice with no card as they are", () => {
     const health: Notice = { kind: 'health', state: 'daily', summary: 'All good.' };
     expect(filedNotice({ mode: 'feeder_team' }, ready)).toEqual(ready);
     expect(filedNotice({ source: 'scanner' }, health)).toEqual(health);
+  });
+
+  test("drops a machine item's own link, the finding too, when the run's filed card cannot be read, and any link when its source cannot be read", () => {
+    const query = 'https://logs.example.com/query?project=web';
+    const logged: Notice = { ...ready, card: { ...finding, url: query } };
+    for (const settings of [{ source: 'logs', filed: { key: '' } }, { source: 7 }, undefined]) {
+      const named = filedNotice(settings, logged);
+      expect(JSON.stringify(named)).not.toContain(query);
+    }
+  });
+
+  test("keeps a person's card link when only the run's filed card cannot be read", () => {
     expect(filedNotice({ filed: { key: '' } }, ready)).toEqual(ready);
   });
 });
@@ -149,46 +161,86 @@ describe('namedCard', () => {
   };
   const card = { key: 'ENG-412', url: 'https://tracker.example.com/issue/ENG-412' };
   const filed = { key: 'ABC-123', url: 'https://tracker.example.com/issue/ABC-123' };
+  const none = { key: undefined, url: undefined };
+  const at = { from: 'issues', tracker: 'board' };
 
   test('names the card filed for a run first, whoever wrote its item', () => {
-    expect(namedCard({ filed, machine: true }, log)).toEqual(filed);
-    expect(namedCard({ filed, machine: false }, card)).toEqual(filed);
+    expect(namedCard({ ...at, filed, machine: true }, log, 'internal')).toEqual(filed);
+    expect(namedCard({ ...at, filed, machine: false }, card, 'internal')).toEqual(filed);
   });
 
   test("names a person's card by its own key and link when nothing was filed for it", () => {
-    expect(namedCard({ filed: undefined, machine: false }, card)).toEqual(card);
-    expect(namedCard({ filed: undefined, machine: false }, { url: card.url })).toEqual({
+    const person = { ...at, filed: undefined, machine: false };
+    expect(namedCard(person, card, 'internal')).toEqual(card);
+    expect(namedCard(person, { url: card.url }, 'internal')).toEqual({
       key: undefined,
       url: card.url,
     });
   });
 
   test("never shows a machine finding's own key or link, so it is named by its title until its card is filed", () => {
-    expect(namedCard({ filed: undefined, machine: true }, log)).toEqual({
-      key: undefined,
-      url: undefined,
-    });
+    expect(namedCard({ ...at, filed: undefined, machine: true }, log, 'internal')).toEqual(none);
+    expect(namedCard({ ...at, filed: undefined, machine: true }, log, { mount: 'issues' })).toEqual(
+      none,
+    );
   });
 
-  test("never returns a machine item's own link, whatever the run filed", () => {
+  test('shows a card filed on a private board only in text posted to that board, never on a public issue', () => {
+    const naming = { ...at, filed, machine: false };
+    expect(namedCard(naming, card, { mount: 'board' })).toEqual(filed);
+    expect(namedCard(naming, card, { mount: 'issues' })).toEqual(none);
+  });
+
+  test("shows a person's card only in text posted to the mount it came from", () => {
+    const naming = { ...at, filed: undefined, machine: false };
+    expect(namedCard(naming, card, { mount: 'issues' })).toEqual(card);
+    expect(namedCard(naming, card, { mount: 'board' })).toEqual(none);
+  });
+
+  test('names a card by its title alone when the mount the text goes to, or the one the card lives on, is not known', () => {
+    expect(namedCard({ ...at, filed, machine: false }, card, { mount: undefined })).toEqual(none);
+    const homeless = { from: undefined, tracker: undefined, filed: undefined, machine: false };
+    expect(namedCard(homeless, card, { mount: undefined })).toEqual(none);
+  });
+
+  test("never returns a machine item's own link, whatever the run filed or where the text goes", () => {
     for (const naming of [
-      { filed, machine: true },
-      { filed: undefined, machine: true },
+      { ...at, filed, machine: true },
+      { ...at, filed: undefined, machine: true },
     ])
-      expect(namedCard(naming, log).url).not.toBe(log.url);
+      for (const to of ['internal', { mount: 'issues' }, { mount: 'board' }] as const)
+        expect(namedCard(naming, log, to).url).not.toBe(log.url);
   });
 });
 
 describe('namingOf', () => {
-  test("reads the filed card and a machine item's source from a run's settings", () => {
-    const filed = { key: 'ABC-123', url: 'https://tracker.example.com/issue/ABC-123' };
-    expect(namingOf({ source: 'logs', filed })).toEqual({ filed, machine: true });
-    expect(namingOf({ source: 'logs' })).toEqual({ filed: undefined, machine: true });
-    expect(namingOf({ mode: 'feeder_team' })).toEqual({ filed: undefined, machine: false });
+  const filed = { key: 'ABC-123', url: 'https://tracker.example.com/issue/ABC-123' };
+
+  test("reads the filed card, a machine item's source and the tracker from a run's settings, with the mount its item came from", () => {
+    expect(namingOf({ source: 'logs', filed, tracker: 'board' }, 'logs')).toEqual({
+      filed,
+      machine: true,
+      from: 'logs',
+      tracker: 'board',
+    });
+    expect(namingOf({ mode: 'feeder_team', tracker: 'issues' }, 'issues')).toEqual({
+      filed: undefined,
+      machine: false,
+      from: 'issues',
+      tracker: 'issues',
+    });
   });
 
-  test('reads settings it cannot read as a machine item with no filed card, so no raw link is shown', () => {
-    expect(namingOf(undefined)).toEqual({ filed: undefined, machine: true });
-    expect(namingOf({ filed: { key: '' } })).toEqual({ filed: undefined, machine: true });
+  test('reads a source it cannot read as a machine item, and keeps a readable source past a filed card it cannot read', () => {
+    expect(namingOf(undefined, undefined).machine).toBe(true);
+    expect(namingOf({ source: 7 }, undefined).machine).toBe(true);
+    expect(namingOf({ source: 'logs', filed: { key: '' } }, undefined)).toMatchObject({
+      filed: undefined,
+      machine: true,
+    });
+    expect(namingOf({ filed: { key: '' } }, undefined)).toMatchObject({
+      filed: undefined,
+      machine: false,
+    });
   });
 });

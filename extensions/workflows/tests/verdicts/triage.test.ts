@@ -5,6 +5,7 @@ import {
   parseTriage,
   ProposedClose,
   seenWrite,
+  otherName,
   waitable,
   waitLimit,
 } from '../../src/verdicts/triage';
@@ -188,6 +189,12 @@ describe('waitable', () => {
     expect(waitable({ others: named }, 'abc-123')).toBe(true);
     expect(waitable({ others: named }, 'Timeouts on search')).toBe(true);
     expect(waitable({ others: named }, 'Errors on checkout')).toBe(false);
+  });
+
+  test('names a card by its title cut to the 600 characters triage may name it with', () => {
+    const title = 'x'.repeat(700);
+    expect(otherName({ title })).toBe('x'.repeat(600));
+    expect(waitable({ others: [{ title }] }, 'x'.repeat(600))).toBe(true);
   });
 
   test('refuses a card whose run has planned', () => {

@@ -81,7 +81,7 @@ function closesOf(url: string, repository: string): number | null {
 }
 
 /**
- * The card the pull request names, the one place its key and address come from: none when the project's repository is public; its key when the project says the repository is private, and its address too once the forge agreed when the pull request opened, so the title carries the key from the start and the update after CI adds the link; the card is named as the engine's `namedCard` names it, so the card filed for a machine-written item stands in for the item, and a machine-written item not filed yet has neither key nor address.
+ * The card the pull request names, the one place its key and address come from: none when the project's repository is public; its key when the project says the repository is private, and its address too once the forge agreed when the pull request opened, so the title carries the key from the start and the update after CI adds the link; the run's own card is named as the engine's `namedCard` names it for text kept inside, since only a private repository shows it, so the card filed for a machine-written item stands in for the item, and a machine-written item not filed yet has neither key nor address.
  * @param state A vetted state, with its pull request once one is open.
  * @param naming How the run names its cards.
  * @returns The card, or undefined.
@@ -91,12 +91,12 @@ function cardReference(
   naming: CardNaming,
 ): CardReference | undefined {
   if (!state.project.private) return undefined;
-  const { key, url } = namedCard(naming, state.input.item);
+  const { key, url } = namedCard(naming, state.input.item, 'internal');
   return { key, url: state.pull?.private === true ? (url ?? null) : null };
 }
 
 /**
- * The other cards of the run's batch the pull request also fixes, each by its title and the link the engine's `namedCard` lets it show: a person's card by its own link, and a machine finding by none, since it has no filed card of its own.
+ * The other cards of the run's batch the pull request also fixes, each by its title and the link the engine's `namedCard` lets it show in text posted to the pull request's forge: a person's card by its own link when it lives on that forge's mount, and otherwise none, as for a machine finding, which has no filed card of its own.
  * @param state A vetted state.
  * @param naming How the run names its cards.
  * @returns The cards.
@@ -105,9 +105,9 @@ function alsoFixesOf(
   state: z.infer<typeof Vetted>,
   naming: CardNaming,
 ): readonly { readonly title: UntrustedText; readonly url?: string }[] {
-  const riders = { filed: undefined, machine: naming.machine };
+  const riders = { ...naming, filed: undefined };
   return state.input.riders.map((rider) => {
-    const { url } = namedCard(riders, rider);
+    const { url } = namedCard(riders, rider, { mount: state.project.mount });
     return { title: untrusted(rider.title), ...(url === undefined ? {} : { url }) };
   });
 }

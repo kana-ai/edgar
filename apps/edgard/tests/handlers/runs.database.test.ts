@@ -301,7 +301,7 @@ describe('runsList', () => {
     expect((await idsOf({ project: 'alerts', search: 'edg-12' }, admin)).ids).toEqual([first]);
   });
 
-  test("never links a machine-written item's own page before its card is filed, nor on its retry", async () => {
+  test('never names or links a machine-written item by its own key or page before its card is filed, nor on its retry', async () => {
     const alerts = await seedProject(database, 'alerts-unfiled');
     const item = { key: 'prod:0a1b2c3d4e5f', url: 'https://logs.example.com/query?project=web' };
     const first = await seedRun(database, alerts, {
@@ -322,8 +322,8 @@ describe('runsList', () => {
       .parse(page.value)
       .runs.map((run) => [run.runId, run.ticketKey, run.ticketUrl]);
     expect(named).toEqual([
-      [retry, item.key, undefined],
-      [first, item.key, undefined],
+      [retry, undefined, undefined],
+      [first, undefined, undefined],
     ]);
   });
 
