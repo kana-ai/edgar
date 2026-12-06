@@ -1375,6 +1375,66 @@ describe('pollFeed on a mount several projects share', () => {
   });
 });
 
+/**
+ * Starts a card's run in a project's feed, ends it as a move ends it, and copies it into a new project that reads no feed of the mount, as a move there starts it: under the first project's feed, which it names as `feed_project`.
+ * @returns The project that owns the feed, and the moved run.
+ */
+async function movedAway(): Promise<{ readonly home: ProjectId; readonly moved: string }> {
+  const home = await oneFeed();
+  await pollOnce(home, [card('c-1')]);
+  await finish(home, 'succeeded');
+  const first = await database()
+    .selectFrom('runs')
+    .selectAll()
+    .where('project_id', '=', home)
+    .executeTakeFirstOrThrow();
+  const elsewhere = await seedProject(database());
+  const { id } = await database()
+    .insertInto('runs')
+    .values({
+      project_id: elsewhere,
+      workflow: first.workflow,
+      workflow_fingerprint: first.workflow_fingerprint,
+      release: first.release,
+      trigger_key: first.trigger_key,
+      title: first.title,
+      ticket: first.ticket,
+      budget_micro_usd: first.budget_micro_usd,
+      deadline_at: first.deadline_at,
+      settings: jsonb({ mode: 'feeder_team', feed: 'cards', feed_project: home, tracker: 'none' }),
+      input: jsonb({}),
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return { home, moved: id };
+}
+
+describe('pollFeed on a card moved to a project that reads no feed of its mount', () => {
+  test('gives a later version to the moved run', async () => {
+    const { home, moved } = await movedAway();
+    await pollOnce(home, [card('c-1', { version: day(2), labels: ['bug', 'later'] })]);
+    const item = await database()
+      .selectFrom('feed_items')
+      .innerJoin('feeds', 'feeds.id', 'feed_items.feed_id')
+      .select('feed_items.run_id')
+      .where('feeds.project_id', '=', home)
+      .where('feed_items.upstream_version', '=', day(2))
+      .executeTakeFirstOrThrow();
+    expect(item.run_id).toBe(moved);
+  });
+
+  test('cancels the moved run when the card is closed upstream', async () => {
+    const { home, moved } = await movedAway();
+    await pollOnce(home, [card('c-1', { version: day(2), state: 'closed' })]);
+    const run = await database()
+      .selectFrom('runs')
+      .select('status')
+      .where('id', '=', moved)
+      .executeTakeFirstOrThrow();
+    expect(run.status).toBe('cancelled');
+  });
+});
+
 const carried = z.object({
   riders: z.array(z.object({ upstreamId: z.string() })).default([]),
 });

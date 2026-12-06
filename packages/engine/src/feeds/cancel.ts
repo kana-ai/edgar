@@ -4,13 +4,14 @@ import { sql } from 'kysely';
 import { cancelRun } from '../store/cancel';
 import { cardClosedSignal, sendSignal } from '../store/signals';
 import { startedBy } from './family';
+import { feedHome } from './moves';
 import type { PageRoutes, PolledFeed, PollOptions, StoredItem } from './types';
 
 /** What the journal keeps as the reason a card's run was cancelled when the card closed upstream. */
 const closedReason = 'The card was closed upstream.';
 
 /**
- * Selects the unfinished runs of a card, in every project that reads the polled mount: the runs the card started and the retries of a run of the card.
+ * Selects the unfinished runs of a card, in every project that reads the polled mount and in every project a run of the card was moved to under one of their feeds: the runs the card started and the retries of a run of the card.
  * @param open The page's transaction.
  * @param feed The polled feed.
  * @param item The item.
@@ -27,7 +28,9 @@ function runsOfCard(
   return open
     .selectFrom('runs')
     .select('id')
-    .where('project_id', 'in', projects)
+    .where((where) =>
+      where.or([where('project_id', 'in', projects), where(feedHome('runs'), 'in', projects)]),
+    )
     .where('ticket', '=', item.upstreamId)
     .where((where) =>
       where.or([

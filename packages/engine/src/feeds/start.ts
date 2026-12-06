@@ -24,6 +24,7 @@ import { requesterOf } from '../delivery/people';
 import { errors } from '../error';
 import { createRun, type CreatedRun, type NewRun } from '../store/runs';
 import { againOf, familyRuns, nextNumber, repeatKey } from './family';
+import { feedHome } from './moves';
 import { batchingOf, joinBatch, type Batching } from './batches';
 import { clean } from './text';
 import { mirrorOf, type Mirror } from './mirror';
@@ -75,7 +76,10 @@ function mirrorFor(
  * @returns The new run, the card it files on its feed's tracker, if it files one, and the requester's granted emails.
  */
 function runOf(
-  feed: Pick<PolledFeed, 'project_id' | 'extension' | 'name' | 'settings' | 'slug' | 'kind'>,
+  feed: Pick<
+    PolledFeed,
+    'project_id' | 'extension' | 'name' | 'settings' | 'slug' | 'kind' | 'home'
+  >,
   item: StoredItem,
   trust: Trust,
   options: PollOptions,
@@ -102,6 +106,7 @@ function runOf(
     settings: {
       mode: trust === 'team' ? 'feeder_team' : 'feeder_outside',
       feed: feed.name,
+      ...(feed.home === undefined ? {} : { feed_project: feed.home }),
       tracker,
       ...(mirror === undefined ? {} : { card: mirror.id }),
       ...(machineWritten(item) ? { source: feed.settings.label ?? feed.extension } : {}),
@@ -320,7 +325,7 @@ async function openRunsWithoutCard(open: DatabaseTransaction, mount: string) {
     .selectFrom('runs')
     .innerJoin('feeds', (join) =>
       join
-        .onRef('feeds.project_id', '=', 'runs.project_id')
+        .on(sql<string>`feeds.project_id`, '=', feedHome('runs'))
         .on(sql<string>`feeds.name`, '=', sql<string>`runs.settings->>'feed'`),
     )
     .select([

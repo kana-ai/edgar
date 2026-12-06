@@ -6,6 +6,7 @@ import { runMoves, runStatuses, type RunStatus } from '../machine/run';
 import type { Workflow } from '../steps/define';
 import { notReplay } from '../store/replay';
 import { filedCard, ofCards } from './family';
+import { feedHome } from './moves';
 import type { CommentFeed, CommentOptions } from './intake';
 import { retrust } from './retrust';
 
@@ -116,7 +117,7 @@ export async function endedRun(
   const tracker = feed.mount ?? feed.extension;
   const mount = sql<
     string | null
-  >`(SELECT f.extension FROM feeds f WHERE f.project_id = runs.project_id AND f.name = runs.settings->>'feed' AND f.archived_at IS NULL ORDER BY f.created_at DESC LIMIT 1)`;
+  >`(SELECT f.extension FROM feeds f WHERE f.project_id = ${feedHome('runs')} AND f.name = runs.settings->>'feed' AND f.archived_at IS NULL ORDER BY f.created_at DESC LIMIT 1)`;
   const runs = await open
     .selectFrom('runs')
     .select(['id', 'project_id', 'workflow', 'status', 'title', 'ticket', 'settings', 'input'])

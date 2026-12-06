@@ -1,5 +1,6 @@
 import {
   ok,
+  projectId,
   runId,
   silenceReason,
   type FeedComment,
@@ -102,7 +103,40 @@ async function renewed(
 }
 
 /**
- * Finds the feed that runs an item: the polled feed on a mount no other project feeds from; on a shared mount, the project that already ran the card keeps it, and otherwise its route decides, with the project whose repository holds its commit. A route to nowhere, by a label conflict, or past a commit no forge tied to one project is worth logging.
+ * Finds where a later version of an item goes when its card's last run was moved to a project that reads no feed of the item's mount: that project, under the feed that still owns the card, the polled feed or another project's feed of the mount.
+ * @param open The page's transaction.
+ * @param feed The polled feed.
+ * @param item The item.
+ * @param page Each project's feed on the mount.
+ * @returns The owning feed, set to start its run in the project the card moved to, or undefined when its last run is no such move.
+ */
+async function movedOwner(
+  open: DatabaseTransaction,
+  feed: PolledFeed,
+  item: StoredItem,
+  page: PageRoutes,
+): Promise<PolledFeed | undefined> {
+  const last = await open
+    .selectFrom('runs')
+    .innerJoin('projects', 'projects.id', 'runs.project_id')
+    .select(['runs.project_id', 'projects.slug', 'projects.archived_at'])
+    .select(sql<string | null>`runs.settings->>'feed_project'`.as('home'))
+    .select(sql<string | null>`runs.settings->>'feed'`.as('feed'))
+    .where('runs.trigger_key', '=', `${feed.extension}:${item.upstreamId}`)
+    .orderBy('runs.created_at', 'desc')
+    .orderBy('runs.id', 'desc')
+    .executeTakeFirst();
+  if (last === undefined || last.home === null || last.archived_at !== null) return undefined;
+  const owner = [feed, ...page.feeds.values()].find(
+    (each) => each.project_id === last.home && each.name === last.feed,
+  );
+  if (owner === undefined) return undefined;
+  const moved = { project_id: projectId.parse(last.project_id), slug: last.slug };
+  return { ...feed, ...owner, ...moved, home: owner.project_id };
+}
+
+/**
+ * Finds the feed that runs an item: the project a card was moved to that reads no feed of the mount keeps it, under the feed that owns it; else the polled feed on a mount no other project feeds from; on a shared mount, the project that already ran the card keeps it, and otherwise its route decides, with the project whose repository holds its commit. A route to nowhere, by a label conflict, or past a commit no forge tied to one project is worth logging.
  * @param open The page's transaction.
  * @param feed The polled feed.
  * @param item The item, its text cleaned.
@@ -117,6 +151,8 @@ async function targetOf(
   options: PollOptions,
   page: PageRoutes,
 ): Promise<Target> {
+  const moved = await movedOwner(open, feed, item, page);
+  if (moved !== undefined) return { feed: moved, note: undefined };
   const routing = options.routes?.get(feed.extension);
   if (routing === undefined) return { feed, note: undefined };
   const owner = await ownerOf(open, feed.extension, item.upstreamId, routing);

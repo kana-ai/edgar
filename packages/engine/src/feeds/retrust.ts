@@ -10,9 +10,10 @@ import { feedSettings } from './sync';
 import { rulesOf, trustOf, type TrustRules } from './trust';
 import type { PollOptions } from './types';
 
-/** A run's settings as a retry reads them: the feed whose rules decided its trust, the mode that trust gave it, and what it kept of its item. */
+/** A run's settings as a retry reads them: the feed whose rules decided its trust, the project that owns that feed when the run was moved to one that reads no feed of its mount, the mode that trust gave it, and what it kept of its item. */
 const retriedSettings = z.object({
   feed: z.string().min(1),
+  feed_project: z.string().min(1).optional(),
   mode: z.enum(['feeder_team', 'feeder_outside']),
   intake: z
     .object({
@@ -142,7 +143,8 @@ export async function retrust(
   if (!kept.success) return same;
   const found = keptItem(kept.data.intake, input);
   if (found === undefined) return same;
-  const rules = await feedRules(open, run.project_id, kept.data.feed, live);
+  const home = kept.data.feed_project ?? run.project_id;
+  const rules = await feedRules(open, home, kept.data.feed, live);
   if (!rules.ok) return rules;
   if (rules.value === undefined) return same;
   const trust = trustOf(found.item, rules.value);

@@ -11,7 +11,7 @@ import {
   type RunId,
 } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
-import { sql } from 'kysely';
+import { sql, type RawBuilder } from 'kysely';
 import { z } from 'zod';
 import { owe } from '../delivery/owe';
 import { append, type CommitRefusal } from '../store/guard';
@@ -104,7 +104,7 @@ const RunFiled = z.object({ tracker: z.string().min(1), card: z.string().min(1) 
  * @param name The feed's name.
  * @returns The feed's mount and settings, or undefined when the project has none.
  */
-export async function feedOf(open: DatabaseTransaction, project: string, name: string) {
+async function feedOf(open: DatabaseTransaction, project: string, name: string) {
   return open
     .selectFrom('feeds')
     .select(['extension', 'settings'])
@@ -112,6 +112,36 @@ export async function feedOf(open: DatabaseTransaction, project: string, name: s
     .where('name', '=', name)
     .orderBy('created_at', 'desc')
     .executeTakeFirst();
+}
+
+/** The part of a run's settings that names the feed it came from, and the project that owns that feed when the run was moved to a project that reads no feed of its mount. */
+const RunSource = z.object({
+  feed: z.string().min(1).optional(),
+  feed_project: z.uuid().optional(),
+});
+
+/**
+ * Names the project whose feed a run came from, in SQL: the run's own project, or, for a run moved to a project that reads no feed of its item's mount, the project whose feed it still runs under.
+ * @param alias The runs table's alias in the query, such as `runs`.
+ * @returns The project's id.
+ */
+export function feedHome(alias: string): RawBuilder<string> {
+  return sql<string>`coalesce((${sql.ref(`${alias}.settings`)}->>'feed_project')::uuid, ${sql.ref(`${alias}.project_id`)})`;
+}
+
+/**
+ * Reads the mount and settings of the feed a run came from, by its name in the project that owns it: the run's own project, or the one its settings name when it was moved to a project that reads no feed of its item's mount.
+ * @param open The step's transaction.
+ * @param run The run's project and settings.
+ * @returns The feed's mount and settings, or undefined when the run came from no feed or its feed is gone.
+ */
+export async function runFeedOf(
+  open: DatabaseTransaction,
+  run: { readonly project_id: string; readonly settings: unknown },
+) {
+  const source = RunSource.safeParse(run.settings);
+  if (!source.success || source.data.feed === undefined) return undefined;
+  return feedOf(open, source.data.feed_project ?? run.project_id, source.data.feed);
 }
 
 /**
@@ -335,9 +365,6 @@ function withAssignee(desired: string, assignee: string): string {
   return JSON.stringify({ ...move, assignee });
 }
 
-/** The part of a run's settings that names the feed it came from. */
-const RunSource = z.object({ feed: z.string().min(1).optional() });
-
 /**
  * Owes a run's move of its card, as a flow's status write names it, the one path every move takes, a flow's step's or the engine's own when it ends the run: the state each card's feed names for the stage, and who the card goes to in the same write.
  * @param open The transaction the move joins.
@@ -358,7 +385,6 @@ export async function oweCardMove(
     .where('id', '=', run)
     .executeTakeFirst();
   if (row === undefined) return;
-  const feed = RunSource.safeParse(row.settings).data?.feed;
-  const source = feed === undefined ? undefined : await feedOf(open, row.project_id, feed);
+  const source = await runFeedOf(open, row);
   await oweMove(open, { ...row, id: run }, source, { target, desired });
 }

@@ -81,6 +81,24 @@ A feeder that reads only the cards assigned to EDGAR, such as the Linear extensi
 
 Some feeders name the request that asks for each version, such as the GitHub review feed, which names a pull request's head commit or the comment that mentioned EDGAR. For such an item, only the request counts: once the newest run has ended, a version with a new request starts the next run, and one with the same request starts nothing, whatever else changed. A version with a new request that arrives while the newest run is still going is not stored, and the feeder offers it again on a later poll, so it starts the next run once that run has ended.
 
+## A card can move to another project
+
+A team card that reached the wrong project moves to the project that holds its code. Triage or the planner names the project and a proof: a file in one of that project's repositories and one line of it, which EDGAR reads on the default branch through the forge before it moves the card. Any project of the workspace that is not archived can take the card, whether or not it reads the card's feeder. The card moves at most 3 times, counted as the other projects that ran it, and never back to a project that already ran it. A replay never moves its card.
+
+Where the moved run starts depends on the project it moves to:
+
+- **A project that reads the same mount.** The run starts under that project's own `[[feeders]]` entry, which must be active, have the same `workflow` and `tracker`, and take the card as the team's: `trust = "team"`, or for a person's card, a feeder whose `team_authors` takes the author. A project whose entry for that mount is paused or refuses the card does not take it.
+- **A project that reads no feeder of that mount.** The run starts under the feeder entry that brought the card, which stays the owner of its item and its card. The run's settings keep that entry's name and its project as `feed_project`. The card is filed on that entry's `tracker`, and the card moves by that entry's `statuses`, as it would have in the first project. The entry's trust rules already took the card as the team's, so the run keeps the `feeder_team` mode, and a retry decides its trust again by that entry's rules.
+
+In both cases a closed card cancels the moved run, a comment on its pull request revises it, and a pause's allowance of the card follows it. A later version of the item starts its next run in the project it moved to, under the same feeder entry.
+
+A decline because the code is in another project is not an answer. Triage and the planner say so with `"elsewhere": true`. Such a decline goes back once, also when no project can take the card. Triage then moves the card with a proof, works it here, or declines it with facts that show no change is needed anywhere; a second decline with `"elsewhere": true` is worked here. The planner's second such decline ends the run declined.
+
+Limits:
+
+- A comment on the card itself reaches a moved run only through the project's own feeder of the card's tracker. A project that reads no feeder of that tracker hears comments on the run's pull request, not on the card.
+- A project whose repositories are not listed with an owner and a name cannot take a card, since no proof can name them.
+
 ## Titles that arrive as JSON
 
 When a feeder gives an item a title that parses as a JSON object or array, such as a raw log line, EDGAR takes the item in with a short summary as its title: the first of `title`, `summary`, `message` or `name`, also one level down, else the compact text cut at a word within 80 characters. The original title, bounded like any title, leads the body. A title that is not valid JSON, or a title such as `[Bug] Export fails`, stays as it is. Every message headline then shows the summary. Changing how text is cleaned never counts as a person's edit, so it starts no run.
