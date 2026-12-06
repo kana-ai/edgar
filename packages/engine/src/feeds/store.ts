@@ -13,6 +13,7 @@ import { sql } from 'kysely';
 import { enqueueSilence } from '../delivery/silence';
 import { storeComments } from './comments';
 import type { CommitVerdict } from './commits';
+import { feedProject } from './moves';
 import { feedsOf, ownerOf, routeOf, type Route, type RouteNote } from './routes';
 import { sightingKey, tell, type Sighting } from './recurrence';
 import { intake, rulesOf, trustOf } from './trust';
@@ -126,9 +127,10 @@ async function movedOwner(
     .orderBy('runs.created_at', 'desc')
     .orderBy('runs.id', 'desc')
     .executeTakeFirst();
-  if (last === undefined || last.home === null || last.archived_at !== null) return undefined;
+  const home = feedProject.parse(last?.home ?? undefined);
+  if (last === undefined || home === undefined || last.archived_at !== null) return undefined;
   const owner = [feed, ...page.feeds.values()].find(
-    (each) => each.project_id === last.home && each.name === last.feed,
+    (each) => each.project_id === home && each.name === last.feed,
   );
   if (owner === undefined) return undefined;
   const moved = { project_id: projectId.parse(last.project_id), slug: last.slug };

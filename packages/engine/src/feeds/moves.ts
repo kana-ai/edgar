@@ -114,19 +114,39 @@ async function feedOf(open: DatabaseTransaction, project: string, name: string) 
     .executeTakeFirst();
 }
 
+/** The project a run's settings name as the owner of its feed, read as none when it is not a uuid, so a bad value is never a move. */
+export const feedProject = z.uuid().optional().catch(undefined);
+
 /** The part of a run's settings that names the feed it came from, and the project that owns that feed when the run was moved to a project that reads no feed of its mount. */
 const RunSource = z.object({
   feed: z.string().min(1).optional(),
-  feed_project: z.uuid().optional(),
+  feed_project: feedProject,
 });
 
+/** A uuid, in the form Postgres writes one, so a value that is not one is read as no move rather than cast. */
+const uuidPattern = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
+
 /**
- * Names the project whose feed a run came from, in SQL: the run's own project, or, for a run moved to a project that reads no feed of its item's mount, the project whose feed it still runs under.
+ * Names the project whose feed a run came from, in SQL: the run's own project, or, for a run moved to a project that reads no feed of its item's mount, the project whose feed it still runs under; a `feed_project` that is not a uuid counts as no move.
  * @param alias The runs table's alias in the query, such as `runs`.
  * @returns The project's id.
  */
 export function feedHome(alias: string): RawBuilder<string> {
-  return sql<string>`coalesce((${sql.ref(`${alias}.settings`)}->>'feed_project')::uuid, ${sql.ref(`${alias}.project_id`)})`;
+  const named = sql`${sql.ref(`${alias}.settings`)}->>'feed_project'`;
+  return sql<string>`coalesce(CASE WHEN ${named} ~* ${uuidPattern} THEN (${named})::uuid END, ${sql.ref(`${alias}.project_id`)})`;
+}
+
+/**
+ * Tells, in SQL, whether a run is one a project's feeds speak for: a run of the project, or a run moved out of it to a project that reads no feed of its mount, which still runs under the project's feed. Every lookup from a feed or an item to its runs goes through it.
+ * @param alias The runs table's alias in the query, such as `runs`.
+ * @param project The project's id, or a query that lists projects.
+ * @returns The condition.
+ */
+export function fedBy(alias: string, project: string | RawBuilder<string>): RawBuilder<boolean> {
+  const own = sql.ref(`${alias}.project_id`);
+  if (typeof project === 'string')
+    return sql<boolean>`(${own} = ${project}::uuid OR ${feedHome(alias)} = ${project}::uuid)`;
+  return sql<boolean>`(${own} IN (${project}) OR ${feedHome(alias)} IN (${project}))`;
 }
 
 /**

@@ -482,6 +482,63 @@ async function requesters(project: ProjectId, keys: string) {
     .execute();
 }
 
+/**
+ * Moves a run to a new project that reads no feed of its mount, as a move there leaves it: under the same feed, which `feed_project` names with its project.
+ * @param run The run.
+ * @param home The project that owns the feed.
+ * @returns The project the run moved to.
+ */
+async function movedOut(run: RunId, home: ProjectId): Promise<ProjectId> {
+  const away = await seedProject(database());
+  await database()
+    .updateTable('runs')
+    .set((row) => ({
+      project_id: away,
+      settings: sql`${row.ref('settings')} || ${jsonb({ feed_project: home })}`,
+    }))
+    .where('id', '=', run)
+    .execute();
+  return away;
+}
+
+describe('a comment on a card moved to a project that reads no feed of its mount', () => {
+  test('starts a revise run of the moved run, in the project it moved to', async () => {
+    const home = await oneFeed();
+    const parent = await readyRun(home);
+    const away = await movedOut(parent, home);
+    expect(await poll(home, [comment('mv1')])).toBe(1);
+    expect((await startedFor(away)).runs).toMatchObject([
+      { trigger_key: 'revise:mv1', input: { runId: parent } },
+    ]);
+  });
+
+  test('answers the open question of the moved run', async () => {
+    const home = await oneFeed();
+    const run = await seedRun(database(), home, 'cards:CARD-1');
+    const question = await seedStep(database(), {
+      run_id: run,
+      name: 'prepare',
+      kind: 'wait',
+      status: 'waiting',
+    });
+    await placeRun(database(), run, 'running');
+    await database()
+      .updateTable('runs')
+      .set({ status: 'waiting', ticket: 'CARD-1', waiting_on: 'person', wait_signal: 'review' })
+      .where('id', '=', run)
+      .execute();
+    await movedOut(run, home);
+    const onCard = { on: upstreamId.parse('CARD-1'), source: 'card' } as const;
+    await poll(home, [comment('mv2', onCard)]);
+    const signals = await database()
+      .selectFrom('signals')
+      .select('dedupe_key')
+      .where('run_id', '=', run)
+      .execute();
+    expect(signals).toEqual([{ dedupe_key: `question:${question}` }]);
+  });
+});
+
 describe('comments', () => {
   test('gives a revise run the card Edgar filed for the run it revises, so its writes reach that card', async () => {
     const project = await oneFeed();
@@ -1458,6 +1515,21 @@ describe('a comment on a card Edgar filed for a run', () => {
       ]);
     },
   );
+
+  test('starts the moved card once more from its declined run, in the project it moved to', async () => {
+    const home = await oneFeed();
+    const ended = await filedRun(home, 'filed-mv', { status: 'cancelled' });
+    await database()
+      .updateTable('runs')
+      .set({ failure: jsonb({ code: 'error_flow_declined' }) })
+      .where('id', '=', ended)
+      .execute();
+    const away = await movedOut(ended, home);
+    expect(await poll(home, [filedOn('filed-mv', 'fmv', { createdAt: soon(60) })])).toBe(1);
+    expect(await reopened(away)).toMatchObject([
+      { trigger_key: 'retry:comment:fmv', retry_of: ended },
+    ]);
+  });
 
   test('starts the card once more from a declined run, one run for the comments of one page, keyed on the newest', async () => {
     const project = await oneFeed();

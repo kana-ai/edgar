@@ -657,18 +657,30 @@ async function joinRun(
   const parent = await revisableRun(open, feed, comment, triggered);
   if (parent !== undefined && workflowFor(options, 'revise') !== undefined) {
     if (!parent.resting) return held(open, feed, parent, kept, options.release);
-    const fresh = page.revisions.get(parent.id) ?? (await firstKept(open, parent, feed));
+    const at = homed(feed, parent.project_id);
+    const fresh = page.revisions.get(parent.id) ?? (await firstKept(open, parent, at));
     return gather(page.revisions, parent.id, fresh, kept, page.slot);
   }
   const ended = await endedRun(open, feed, comment, { ...options, triggered });
   if (ended === undefined) return undefined;
-  return gather(
-    page.reopenings,
-    ended.id,
-    { ended, feed, comments: [], items: [], slot: 0 },
-    kept,
-    page.slot,
-  );
+  const reopening = {
+    ended,
+    feed: homed(feed, ended.project_id),
+    comments: [],
+    items: [],
+    slot: 0,
+  };
+  return gather(page.reopenings, ended.id, reopening, kept, page.slot);
+}
+
+/**
+ * The comment's feed as the run it found sees it: in that run's project, so a run a comment starts for a card moved to a project that reads no feed of its mount starts there, under the same feed.
+ * @param feed The comment's feed.
+ * @param project The found run's project.
+ * @returns The feed, in that project.
+ */
+function homed(feed: CommentFeed, project: string): CommentFeed {
+  return project === feed.project_id ? feed : { ...feed, project_id: projectId.parse(project) };
 }
 
 /**

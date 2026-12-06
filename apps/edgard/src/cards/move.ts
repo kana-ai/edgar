@@ -1,7 +1,14 @@
 import { moveLimit, type CardPorts } from '@edgar/extension-workflows';
 import { err, memberId, microUsd, ok, problem, projectId, runId } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
-import { createRun, feedSettings, followCard, replaying, type FeedSettings } from '@edgar/engine';
+import {
+  createRun,
+  feedProject,
+  feedSettings,
+  followCard,
+  replaying,
+  type FeedSettings,
+} from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
 import { failure } from './records';
@@ -10,7 +17,7 @@ import { failure } from './records';
 const TeamRun = z.looseObject({
   mode: z.literal('feeder_team'),
   feed: z.string().min(1),
-  feed_project: z.uuid().optional(),
+  feed_project: feedProject,
   tracker: z.string().min(1),
   source: z.string().min(1).nullish(),
 });

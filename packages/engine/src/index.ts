@@ -200,7 +200,7 @@ export {
 export { builtInDelivery, builtInOwedTarget, builtInWorkflows } from './workflows/builtin';
 export { demoHoldLimitSeconds, demoSubscriber, demoWorkflow, startDemo } from './workflows/demo';
 export { defaultMentions, mentioned } from './feeds/comments';
-export { feedHome, noteSkip, oweCardMove, runFeedOf, type Skip } from './feeds/moves';
+export { feedHome, feedProject, noteSkip, oweCardMove, runFeedOf, type Skip } from './feeds/moves';
 export { journalSkips, trackerMounts, trackerTarget, type SkipNote } from './feeds/lanes';
 export { failureLog } from './feeds/failures';
 export { pollFeed } from './feeds/poll';

@@ -6,7 +6,7 @@ import { runMoves, runStatuses, type RunStatus } from '../machine/run';
 import type { Workflow } from '../steps/define';
 import { notReplay } from '../store/replay';
 import { filedCard, ofCards } from './family';
-import { feedHome } from './moves';
+import { feedHome, fedBy } from './moves';
 import type { CommentFeed, CommentOptions } from './intake';
 import { retrust } from './retrust';
 
@@ -25,6 +25,7 @@ const startLimit = 20;
 /** A run a comment on its filed card picks back up, with the workflow this worker runs it by, and the settings and input its next run starts with, its trust decided again. */
 export interface Ended {
   readonly id: RunId;
+  readonly project_id: string;
   readonly workflow: Workflow;
   readonly title: string;
   readonly ticket: string | null;
@@ -100,7 +101,7 @@ async function blocked(
 }
 
 /**
- * Finds the run a team member's comment on a card Edgar filed picks back up, in the feed's project: the card's newest run, comment runs and replays aside, ended failed or cancelled, no run of the card or its item still moves, and no later run of the item succeeded; the next run starts from the card's newest run that started from its beginning, with its trust decided again from its item and the grants as they stand now. A run that succeeded, a workflow this worker does not run, an input with no item, a feed that is gone or archived and a feed row that cannot be read start nothing.
+ * Finds the run a team member's comment on a card Edgar filed picks back up, among the runs the feed's project speaks for, its own and those moved out under its feed: the card's newest run, comment runs and replays aside, ended failed or cancelled, no run of the card or its item still moves, and no later run of the item succeeded; the next run starts from the card's newest run that started from its beginning, with its trust decided again from its item and the grants as they stand now. A run that succeeded, a workflow this worker does not run, an input with no item, a feed that is gone or archived and a feed row that cannot be read start nothing.
  * shortcut: a retry a person asks for in the web app at the same moment is not seen until it is stored, so both may start; lock the card's runs if that ever happens.
  * @param open The page's transaction.
  * @param feed The comment's feed.
@@ -122,7 +123,7 @@ export async function endedRun(
     .selectFrom('runs')
     .select(['id', 'project_id', 'workflow', 'status', 'title', 'ticket', 'settings', 'input'])
     .select(['retry_from_stage', 'created_at', mount.as('mount')])
-    .where('project_id', '=', feed.project_id)
+    .where(fedBy('runs', feed.project_id))
     .where(filedCard(tracker, comment.on))
     .where(notReplay('runs'))
     .$if(options.triggered.length > 0, (query) =>
@@ -143,7 +144,8 @@ export async function endedRun(
   const trusted = await retrust(open, start, input, live);
   const decided = trusted.ok ? cardInput(trusted.value.input) : undefined;
   if (!trusted.ok || decided === undefined) return undefined;
-  const { title, ticket } = start;
+  const { title, ticket, project_id } = start;
   const id = runId.parse(start.id);
-  return { id, workflow, title, ticket, settings: trusted.value.settings, input: decided };
+  const { settings } = trusted.value;
+  return { id, project_id, workflow, title, ticket, settings, input: decided };
 }

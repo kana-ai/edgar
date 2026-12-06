@@ -4,7 +4,7 @@ import { sql } from 'kysely';
 import { cancelRun } from '../store/cancel';
 import { cardClosedSignal, sendSignal } from '../store/signals';
 import { startedBy } from './family';
-import { feedHome } from './moves';
+import { fedBy } from './moves';
 import type { PageRoutes, PolledFeed, PollOptions, StoredItem } from './types';
 
 /** What the journal keeps as the reason a card's run was cancelled when the card closed upstream. */
@@ -28,9 +28,7 @@ function runsOfCard(
   return open
     .selectFrom('runs')
     .select('id')
-    .where((where) =>
-      where.or([where('project_id', 'in', projects), where(feedHome('runs'), 'in', projects)]),
-    )
+    .where(fedBy('runs', sql<string>`${sql.join(projects)}`))
     .where('ticket', '=', item.upstreamId)
     .where((where) =>
       where.or([

@@ -6,6 +6,7 @@ import { cancelRun, type Canceller } from '../store/cancel';
 import { notReplay } from '../store/replay';
 import { sameText } from './text';
 import { machineWritten } from './trust';
+import { fedBy } from './moves';
 
 /** The runs a family holds: those its card started, by the card's trigger key and its numbered runs, or, for a sighting with a fingerprint, those of the mount whose item had that fingerprint. */
 export type Family =
@@ -86,7 +87,7 @@ function rootOf(family: Family): RawBuilder<boolean> {
  * Reads a family's runs, newest first: the runs its trigger key or fingerprint names, and every retry of them down the retry chain, since a retry copies the run's card under a trigger key of its own. A retry whose retried run the retention purge deleted is found by its own card or fingerprint, so its decision outlives the run it retried. A replay, and a retry of one, is never in the family: it neither holds nor ends the card's real runs.
  * @param open The transaction.
  * @param family The trigger key, or the mount and fingerprint.
- * @param project The project whose runs count, or undefined on a mount several projects share.
+ * @param project The project whose runs count, with the runs moved out of it under one of its feeds, or undefined on a mount several projects share.
  * @returns The runs.
  */
 export async function familyRuns(
@@ -97,7 +98,7 @@ export async function familyRuns(
   return open
     .withRecursive('family(id)', (creator) => {
       const named = creator.selectFrom('runs').select('id').where(rootOf(family));
-      const roots = project === undefined ? named : named.where('project_id', '=', project);
+      const roots = project === undefined ? named : named.where(fedBy('runs', project));
       return roots.union(
         creator
           .selectFrom('runs')

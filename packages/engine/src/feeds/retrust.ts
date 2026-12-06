@@ -6,6 +6,7 @@ import {
   type JsonValue,
 } from '@edgar/database';
 import { z } from 'zod';
+import { feedProject } from './moves';
 import { feedSettings } from './sync';
 import { rulesOf, trustOf, type TrustRules } from './trust';
 import type { PollOptions } from './types';
@@ -13,7 +14,7 @@ import type { PollOptions } from './types';
 /** A run's settings as a retry reads them: the feed whose rules decided its trust, the project that owns that feed when the run was moved to one that reads no feed of its mount, the mode that trust gave it, and what it kept of its item. */
 const retriedSettings = z.object({
   feed: z.string().min(1),
-  feed_project: z.string().min(1).optional(),
+  feed_project: feedProject,
   mode: z.enum(['feeder_team', 'feeder_outside']),
   intake: z
     .object({

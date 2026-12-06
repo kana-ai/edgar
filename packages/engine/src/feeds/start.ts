@@ -225,6 +225,7 @@ async function placeOf(
     upstreamId: item.upstreamId,
     projectId: feeds.runs.project_id,
     feed: feeds.runs.name,
+    home: feeds.runs.home ?? feeds.runs.project_id,
   };
   const keyed = { ...place, extension: feeds.runs.extension };
   if (recurrence !== undefined) {

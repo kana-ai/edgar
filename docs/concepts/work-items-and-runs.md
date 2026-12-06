@@ -90,13 +90,14 @@ Where the moved run starts depends on the project it moves to:
 - **A project that reads the same mount.** The run starts under that project's own `[[feeders]]` entry, which must be active, have the same `workflow` and `tracker`, and take the card as the team's: `trust = "team"`, or for a person's card, a feeder whose `team_authors` takes the author. A project whose entry for that mount is paused or refuses the card does not take it.
 - **A project that reads no feeder of that mount.** The run starts under the feeder entry that brought the card, which stays the owner of its item and its card. The run's settings keep that entry's name and its project as `feed_project`. The card is filed on that entry's `tracker`, and the card moves by that entry's `statuses`, as it would have in the first project. The entry's trust rules already took the card as the team's, so the run keeps the `feeder_team` mode, and a retry decides its trust again by that entry's rules.
 
-In both cases a closed card cancels the moved run, a comment on its pull request revises it, and a pause's allowance of the card follows it. A later version of the item starts its next run in the project it moved to, under the same feeder entry.
+In both cases the moved run stays part of its card. A closed card cancels it, also once the card has left the feeder's filter, since EDGAR keeps reading the cards of unended runs by id. A person who takes the card cancels it. An answer on the card reaches its open question, a comment on the card or on its pull request revises it, and a comment on a declined or failed run starts the card again, in the project it moved to. A later version of the item starts its next run there, under the same feeder entry, and a new request ends a moved run that waits on a person. Findings batch only with runs under the same feeder entry, never with a same-named entry of another project. A pause's allowance of the card follows the run. A `feed_project` that is not a project id counts as no move.
+
+The project the card moved to keeps its own rules: its `[approvals]` and its protected paths apply to the moved run as to any of its runs.
 
 A decline because the code is in another project is not an answer. Triage and the planner say so with `"elsewhere": true`. Such a decline goes back once, also when no project can take the card. Triage then moves the card with a proof, works it here, or declines it with facts that show no change is needed anywhere; a second decline with `"elsewhere": true` is worked here. The planner's second such decline ends the run declined.
 
 Limits:
 
-- A comment on the card itself reaches a moved run only through the project's own feeder of the card's tracker. A project that reads no feeder of that tracker hears comments on the run's pull request, not on the card.
 - A project whose repositories are not listed with an owner and a name cannot take a card, since no proof can name them.
 
 ## Titles that arrive as JSON
