@@ -623,7 +623,7 @@ async function gateChecked(
 > {
   if (!('refusal' in outcome)) {
     if (outcome.stopped === undefined) return ok(outcome);
-    const { diff: _diff, delta: _delta, ...verified } = outcome;
+    const { diff: _diff, delta: _delta, fixedPaths: _fixedPaths, ...verified } = outcome;
     return ok(new Jump('stage-vet', verified));
   }
   const state = await carried(ports, context, 'gated', Revised);

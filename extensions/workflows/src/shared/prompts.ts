@@ -11,7 +11,7 @@ import {
 } from '../verdicts/triage';
 import { partStatus, siblingsOf } from '../card/parts';
 import { planWaitDays } from '../card/plan';
-import type { Finding, RoundFacts } from '../verdicts/review';
+import { rerunnable, type Finding, type RoundFacts } from '../verdicts/review';
 import { advisoryText, failsOnBaseDifferentlyText, failsOnBaseText } from '../verdicts/verify';
 import type { Posted } from '../pull/state';
 import {
@@ -1028,6 +1028,27 @@ function bounceOpening(state: z.infer<typeof Findings>): string {
 const bounceWork =
   'For the findings you reproduce, make one throwaway copy of the checkout for all of them and install its dependencies there once, then reproduce each finding in it with the narrowest command that shows it, such as one test file rather than the whole suite. Filter long output: keep its end, or search it for the failing test, rather than printing all of it. Never read your own session transcript or log files.';
 
+/** How the bouncer treats a finding with a recorded reproduction: the recorded command may uphold it again with new output, and only a full reproduction may drop it. */
+const rerunRule =
+  'For findings listed under recorded reproductions, run the recorded command again in your throwaway copy of this tree and compare. If it shows the same problem, uphold the finding with the new output as its evidence. If it does not, fails another way, names no command, or the command would write outside your copy or only works in the original checkout, do not run it there: reproduce the finding in full in your copy before you decide. A recorded command can only uphold a finding: dropping one always needs a full reproduction.';
+
+/**
+ * Lists the findings the last round upheld with evidence, in files the last fix did not change, with that evidence, fenced since the bouncer wrote it, so the bouncer may re-run the recorded command rather than reproduce them again.
+ * @param state The state with the reviewer's findings.
+ * @returns The note and the fenced list, or nothing when no finding qualifies.
+ */
+function recordedReproductions(state: z.infer<typeof Findings>): string[] {
+  const reruns = rerunnable(state.findings, state.rounds, state.fixedPaths);
+  if (reruns.length === 0) return [];
+  const lines = reruns.map(
+    (rerun) => `- ${rerun.id} (last round ${rerun.earlier}): ${rerun.evidence}`,
+  );
+  return [
+    'Recorded reproductions: each finding below matches one upheld in the last round, in a file the last fix did not change, with how it was reproduced then. Follow the rule for recorded reproductions above.',
+    whole(lines.join('\n'), 'the recorded reproductions'),
+  ];
+}
+
 /**
  * Sums up the change for the bouncer: the base to read it against and, when the size of its whole diff was kept, the files it changes and their lines, with the changed paths fenced since the repository names them.
  * @param state The state with the reviewer's findings.
@@ -1070,7 +1091,7 @@ function bounceChecks(state: z.infer<typeof Findings>): string[] {
 }
 
 /**
- * The bounce prompt: what stays the same from round to round first, so it reads the same each time, the opening, the card, the plan, the person's instructions, the risk, the limits and the reply; then what each round changes, the change with its files and size, the checks with their verdicts on this tree, the reviewer's findings, the earlier rounds and what the fixer changed.
+ * The bounce prompt: what stays the same from round to round first, so it reads the same each time, the opening, how to work, the rule for recorded reproductions, the card, the plan, the person's instructions, the risk, the limits and the reply; then what each round changes, the change with its files and size, the checks with their verdicts on this tree, the reviewer's findings, the checklist, the recorded reproductions, the earlier rounds and what the fixer changed.
  * @param state The state with the reviewer's findings.
  * @returns The prompt.
  */
@@ -1078,11 +1099,12 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
   const readFirst = state.project.knobs.bounceReadsFirst;
   const findings = state.findings.flatMap((finding) => explained(finding, readFirst));
   const evidence = readFirst
-    ? '"evidence" says what decided it: the file and lines you read, or the command you ran and what it showed, so the fixer starts from it. Give it for every finding you uphold.'
-    : '"evidence" says how you reproduced it and what you saw, so the fixer starts from it.';
+    ? '"evidence" says what decided it: the exact command you ran first, then what it showed, or the file and lines you read, so the fixer starts from it. Give it for every finding you uphold.'
+    : '"evidence" names the exact command you ran first, then what it showed, so the fixer starts from it.';
   return [
     bounceOpening(state),
     bounceWork,
+    rerunRule,
     card(state),
     planned(state),
     ...instructed(state.instructions),
@@ -1093,6 +1115,7 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
     ...bounceChecks(state),
     fence(untrusted(findings.join('\n') || 'No findings.'), 'the reviewer'),
     ...checklist(state.findings),
+    ...recordedReproductions(state),
     ...history(state.rounds),
     ...earlierChanges(state.rounds),
   ].join('\n\n');

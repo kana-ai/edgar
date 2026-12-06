@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import {
   changedLines,
   diffStat,
+  findingKey,
+  rerunnable,
   statPathLimit,
   isTestFile,
   nextRound,
@@ -395,5 +397,66 @@ describe('diffStat', () => {
       statPathLimit,
       `f${statPathLimit - 1}.ts`,
     ]);
+  });
+});
+
+describe('findingKey', () => {
+  test('case, runs of whitespace and trailing punctuation give the same key', () => {
+    const loud = { ...finding, summary: '  SUBMITS\n  twice  !?' };
+    expect(findingKey(loud)).toBe(findingKey(finding));
+    expect(findingKey(finding)).toBe('src/button.ts\nsubmits twice');
+  });
+
+  test('a different path or a different number gives a different key', () => {
+    const counted = { ...finding, summary: 'Submits 2 times.' };
+    expect(findingKey({ ...finding, path: 'src/form.ts' })).not.toBe(findingKey(finding));
+    expect(findingKey({ ...counted, summary: 'Submits 3 times.' })).not.toBe(findingKey(counted));
+  });
+});
+
+describe('rerunnable', () => {
+  const recorded = {
+    ...finding,
+    id: 'old-1',
+    evidence: 'Ran `bun test tests/button.test.ts`: two calls.',
+  };
+  const current = { ...finding, id: 'f9', summary: 'submits twice' };
+  const last = round(1, { upheld: [recorded] });
+  const rerun = [{ id: 'f9', earlier: 'old-1', evidence: recorded.evidence }];
+
+  test('a finding upheld with evidence last round, in a file the fix did not touch, is re-run', () => {
+    expect(rerunnable([current], [last], ['src/form.ts'])).toEqual(rerun);
+  });
+
+  test('a finding in a file the last fix touched is not', () => {
+    expect(rerunnable([current], [last], ['src/button.ts'])).toEqual([]);
+  });
+
+  test('a finding the last round dropped is not', () => {
+    const dropped = round(1, { upheld: [], dropped: [{ finding: recorded, reason: 'Not real.' }] });
+    expect(rerunnable([current], [dropped], ['src/form.ts'])).toEqual([]);
+  });
+
+  test('a finding upheld with no evidence is not', () => {
+    const bare = round(1, { upheld: [finding] });
+    expect(rerunnable([current], [bare], ['src/form.ts'])).toEqual([]);
+  });
+
+  test("nothing is re-run when the fix's paths are unknown", () => {
+    expect(rerunnable([current], [last], undefined)).toEqual([]);
+  });
+
+  test('a check only a person can run is not', () => {
+    const checked = round(1, { upheld: [], personChecks: [{ ...recorded, personCheck: true }] });
+    expect(rerunnable([current], [checked], ['src/form.ts'])).toEqual([]);
+    expect(rerunnable([{ ...current, personCheck: true }], [last], ['src/form.ts'])).toEqual([]);
+  });
+
+  test('a finding whose evidence names a file the fix touched is not', () => {
+    expect(rerunnable([current], [last], ['tests/button.test.ts'])).toEqual([]);
+  });
+
+  test('only the last round counts', () => {
+    expect(rerunnable([current], [last, round(2, { upheld: [] })], ['src/form.ts'])).toEqual([]);
   });
 });
