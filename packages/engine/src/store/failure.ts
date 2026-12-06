@@ -5,13 +5,14 @@ export interface FailureFacts {
   readonly code?: string;
   readonly kind: string;
   readonly message?: string;
+  readonly fix?: string;
   readonly retry?: string;
   readonly progress?: string;
   readonly retryAt?: Date | undefined;
 }
 
 /**
- * Turns failure facts into the JSON a `failure` column stores; never the cause, which can hold vendor text.
+ * Turns failure facts into the JSON a `failure` column stores, with the fix a person reads when the failure has one, so a failure without one keeps the shape it always had; never the cause, which can hold vendor text.
  * @param failure The problem or call failure.
  * @returns The stored JSON.
  */
@@ -22,5 +23,6 @@ export function failureJson(failure: FailureFacts): JsonValue {
     message: failure.message ?? null,
     retry: failure.retry ?? null,
     progress: failure.progress ?? null,
+    ...(failure.fix === undefined ? {} : { fix: failure.fix }),
   };
 }

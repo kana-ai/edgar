@@ -270,6 +270,28 @@ function steady(prompt: string): string {
   return prompt.replace(/data-[0-9a-f]{32}/g, 'data-N');
 }
 
+describe('checks only a person can run, in the review prompts', () => {
+  test('earlier rounds list them apart, marked, and the reviewer is told not to raise them again', () => {
+    const state = reviewable();
+    const [first] = state.rounds;
+    if (first === undefined) throw new Error('no round');
+    const check = {
+      ...plain,
+      id: 'f3',
+      summary: 'No live run on a real database.',
+      personCheck: true as const,
+    };
+    const prompt = reviewPrompt({ ...state, rounds: [{ ...first, personChecks: [check] }] });
+    expect(prompt).toContain(
+      '- for a person f3 src/button.ts [person check]: No live run on a real database.',
+    );
+    expect(prompt).toContain(
+      'Findings for a person wait for a person to run them; do not raise them again.',
+    );
+    expect(reviewPrompt(state)).not.toContain('for a person');
+  });
+});
+
 describe("card.to-pr's review prompts", () => {
   test('the review prompt asks for the lines and why of each finding', () => {
     expect(steady(reviewPrompt(reviewable()))).toBe(

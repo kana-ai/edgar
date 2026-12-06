@@ -118,7 +118,9 @@ export async function unparked(
     };
     return ok(new Jump('ready', { ...state.value, ci: { ...ci, failing: null, stopped } }));
   }
-  const found = problem(errors, 'error_flow_stopped', { step: 'the question about failing CI' });
+  const found = problem(errors, 'error_flow_stopped', {
+    question: 'the question about failing CI',
+  });
   const link = pullLink(state.value.project.repository, state.value.pull);
   return ok(await halted(ports, context, state.value, ciStoppedAskedText(link), found));
 }

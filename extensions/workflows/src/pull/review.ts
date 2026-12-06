@@ -370,7 +370,7 @@ async function sent(
 }
 
 /**
- * Plans the review once per run: the last round's upheld findings, those only a person can check last, numbered F1, F2 and on, split by the level the pull request's author picked, read now, and the rails into those it fixes at once and those it asks about. With a finding to fix, nothing is posted yet: the fix runs first, and the review is posted after it with what it fixed. With none, the review is posted now, every finding open; a review with no finding only comments. It never approves. A forge that cannot post a review stops the run before any fix.
+ * Plans the review once per run: the last round's upheld findings, those only a person can check last, numbered F1, F2 and on, which are posted open and never fixed or asked about, the rest split by the level the pull request's author picked, read now, and the rails into those it fixes at once and those it asks about. With a finding to fix, nothing is posted yet: the fix runs first, and the review is posted after it with what it fixed. With none, the review is posted now, every finding open; a review with no finding only comments. It never approves. A forge that cannot post a review stops the run before any fix.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The reviewed state.
@@ -399,7 +399,11 @@ export async function posted(
   const level = await ports.reviewLevel(context, state.input.item.authorId);
   if (!level.ok) return level;
   const rails = { root: state.slot.path, protected: state.project.protected };
-  const plan = planOf(all, level.value, rails);
+  const plan = planOf(
+    all.filter((finding) => finding.personCheck !== true),
+    level.value,
+    rails,
+  );
   const planned = { exchanges: 0, turns: [], revised: [], asks: [...plan.ask] };
   if (plan.fix.length > 0) {
     const tree = await ports.tree(state.slot, signal);

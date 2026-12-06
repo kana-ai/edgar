@@ -70,6 +70,29 @@ export function reviewsFixOnly(
   return fullFirst && saved !== undefined && fixed && rounds.length + 1 < passes;
 }
 
+/** The most checks only a person can run that a run keeps. */
+const personCheckLimit = 50;
+
+/**
+ * Lists each check only a person can run that a run holds, once by path and summary: those carried across a plan sent back, then each review round's, oldest first, so a check upheld in an earlier round, or before the plan went back, is never lost.
+ * @param state The run's review rounds and the checks it carried across a plan sent back.
+ * @returns The checks.
+ */
+export function personFindings(state: {
+  readonly rounds: readonly RoundFacts[];
+  readonly personChecks?: readonly Finding[];
+}): Finding[] {
+  const all = [
+    ...(state.personChecks ?? []),
+    ...state.rounds.flatMap((round) => round.personChecks ?? []),
+  ];
+  const key = (finding: Finding) => `${finding.path}\n${finding.summary}`;
+  const keys = all.map(key);
+  return all
+    .filter((finding, index) => keys.indexOf(key(finding)) === index)
+    .slice(0, personCheckLimit);
+}
+
 /** The size of the change's whole diff against the base. */
 export type DiffStat = z.infer<typeof DiffStatSchema>;
 

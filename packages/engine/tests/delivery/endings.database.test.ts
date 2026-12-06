@@ -4,7 +4,7 @@ import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { z } from 'zod';
-import { tellEnded } from '../../src/delivery/endings';
+import { endedText, tellEnded } from '../../src/delivery/endings';
 import { cancelRun } from '../../src/store/cancel';
 import { append } from '../../src/store/guard';
 import type { Fence } from '../../src/store/leases';
@@ -429,6 +429,36 @@ describe('tellEnded', () => {
     );
   });
 
+  test("says what a person can do next in the words of the failure's fix, once, in place of the general line", async () => {
+    const fence = await stoppedAt('ended', {
+      message: 'My review still blocks this change.',
+      retry: 'permanent',
+      kind: 'rejected',
+      fix: 'Answer in the thread with how to settle what the review found, or make the change by hand.',
+    });
+    await transaction(database(), async (open) => {
+      await tellEnded(open, fence.runId, 'failed');
+      return ok(undefined);
+    });
+    expect(await commentOf(fence.runId)).toBe(
+      'I stopped. My review still blocks this change. Answer in the thread with how to settle what the review found, or make the change by hand.',
+    );
+  });
+
+  test('a fault in EDGAR itself never quotes its cause or its fix, which name its own steps', async () => {
+    const fence = await stoppedAt('bounced', {
+      message: 'Step bounced returned an output that is not JSON or does not match its schema.',
+      retry: 'permanent',
+      kind: 'internal',
+      fix: 'Fix the step so it returns what its output schema declares.',
+    });
+    await transaction(database(), async (open) => {
+      await tellEnded(open, fence.runId, 'failed');
+      return ok(undefined);
+    });
+    expect(await commentOf(fence.runId)).toBe(endedText('failed'));
+  });
+
   test('never names the step a crashed run broke off at, and points to its run page', async () => {
     const fence = await stoppedAt('implement', null);
     await transaction(database(), async (open) => {
@@ -449,7 +479,12 @@ describe('tellEnded', () => {
  */
 async function stoppedAt(
   step: string,
-  failure: { readonly message: string; readonly retry: string } | null,
+  failure: {
+    readonly message: string;
+    readonly retry: string;
+    readonly kind?: string;
+    readonly fix?: string;
+  } | null,
 ) {
   const fence = await runningRun(database());
   await seedCardThread(database(), fence.runId);

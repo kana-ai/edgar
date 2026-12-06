@@ -207,7 +207,7 @@ function sortedVerdicts(verdicts: z.infer<typeof Verdicts>, evidenced: boolean) 
 }
 
 /**
- * Reads the bouncer's verdicts: a finding it upheld stays, apart from the others when the reviewer or the bouncer marked it as one only a person can check, one it dropped goes with the reason recorded, so a finding it did not reproduce never holds the loop open, the problems it found itself are upheld beside the reviewer's, and its risk of the change as it will ship is kept for the verifier; a reply that leaves a finding or the risk out goes back to the bouncer. With `bounce_reads_first` on, a reply that upholds a finding without evidence goes back too, and a reply asked again that still does drops that finding, so missing evidence never ends the run.
+ * Reads the bouncer's verdicts: a finding it upheld stays, apart from the others when the bouncer's own verdict marks it as one only a person can check, since the reviewer's mark alone counts only when no bouncer ran, one it dropped goes with the reason recorded, so a finding it did not reproduce never holds the loop open, the problems it found itself are upheld beside the reviewer's, and its risk of the change as it will ship is kept for the verifier; a reply that leaves a finding or the risk out goes back to the bouncer. With `bounce_reads_first` on, a reply that upholds a finding without evidence goes back too, and a reply asked again that still does drops that finding, so missing evidence never ends the run.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply The bouncer's reply.
@@ -239,8 +239,9 @@ export async function bounced(
   const confirmed = [
     ...findings.flatMap((finding) => {
       if (!kept.has(finding.id)) return [];
+      const { personCheck: _reviewerMark, ...unmarked } = finding;
       const reproduced = evidence.get(finding.id);
-      const proved = reproduced === undefined ? finding : { ...finding, evidence: reproduced };
+      const proved = reproduced === undefined ? unmarked : { ...unmarked, evidence: reproduced };
       return [marked.has(finding.id) ? { ...proved, personCheck: true as const } : proved];
     }),
     ...own,
@@ -265,11 +266,11 @@ function upheldPersonCheck(upheld: z.infer<typeof Upheld>): string[] {
 }
 
 /**
- * Keeps the findings only a person can check apart from those upheld, so they never reach the fixer, never hold the review loop open and never block a push, whichever of the reviewer or the bouncer marked them.
- * @param confirmed Every finding the bouncer upheld.
+ * Keeps the findings only a person can check apart from those upheld, so they never reach the fixer, never hold the review loop open and never block a push: every way a round's findings are upheld, with the bouncer or without it, splits them here.
+ * @param confirmed Every finding upheld.
  * @returns The findings upheld, and the person checks when there are any.
  */
-function apart(confirmed: readonly z.infer<typeof Finding>[]): {
+export function apart(confirmed: readonly z.infer<typeof Finding>[]): {
   readonly upheld: z.infer<typeof Finding>[];
   readonly personChecks?: z.infer<typeof Finding>[];
 } {

@@ -272,8 +272,7 @@ async function taken(
   const raw = await ports.parent(context, input.runId);
   if (!raw.ok) return raw;
   const parent = Parent.safeParse(raw.value);
-  if (!parent.success)
-    return err(stop(problem(errors, 'error_flow_state_invalid', { step: 'parent' })));
+  if (!parent.success) return err(stop(problem(errors, 'error_flow_state_invalid')));
   const project = await ports.project(context);
   if (!project.ok) return project;
   const { plan, branch, pull, instructions = [] } = parent.data;
@@ -555,8 +554,7 @@ async function gated(
   const raw = await ports.parent(context, state.input.runId);
   if (!raw.ok) return raw;
   const parent = GateParent.safeParse(raw.value);
-  if (!parent.success)
-    return err(stop(problem(errors, 'error_flow_state_invalid', { step: 'parent' })));
+  if (!parent.success) return err(stop(problem(errors, 'error_flow_state_invalid')));
   const {
     extraRound: _extraRound,
     basePassed: _basePassed,
@@ -1046,7 +1044,7 @@ function outcomeOf(state: z.infer<typeof Revised>): RevisedOutcome {
 }
 
 /**
- * The problem a revision whose edits were held back ends with: for a review that still blocks the edits or could not read them, why, each finding still upheld on its own line, the files of the edits not pushed and what a person can do next, which the card's ending says; the refusal itself when it is not a failing check, such as a protected path or a broken check environment; else the failing checks.
+ * The problem a revision whose edits were held back ends with: for a review that still blocks the edits or could not read them, why, each finding still upheld on its own line and the files of the edits not pushed, which the card's ending says before the fix, what a person can do next; the refusal itself when it is not a failing check, such as a protected path or a broken check environment; else the failing checks.
  * @param state The revised state.
  * @param outcome What happened to the edits, held back.
  * @returns The problem.
@@ -1061,7 +1059,7 @@ function heldBack(
     case 'error_review_unread': {
       const { kind, description, fix } = errors[code];
       const upheld = code === 'error_review_blocked' ? (state.open ?? []) : [];
-      const stop = reviewStopText({ upheld, files: state.unpushed ?? [] }, fix);
+      const stop = reviewStopText({ upheld, files: state.unpushed ?? [] });
       return { code, kind, message: `${description}\n\n${stop}`, fix };
     }
     case 'error_checks_environment':

@@ -549,7 +549,8 @@ export function blockedText(reason: string, stop: ReviewStop): string {
     'To go on, fix what is listed by hand, or say on this card how to settle it and start a new run.';
   return [
     `I stopped without a pull request after planning the change again twice, the most a run may. ${sentence(clip(reason, 600))}`,
-    reviewStopText(stop, next),
+    reviewStopText(stop),
+    next,
   ].join('\n\n');
 }
 
@@ -574,12 +575,11 @@ function firstOf(items: readonly string[], noun: string): string[] {
 }
 
 /**
- * What an ending a review stopped says after why: each finding the review still upholds on its own plain line, that the edits were not pushed with the files they change, and what a person can do next; it never names a step.
+ * What an ending a review stopped says after why and before what a person can do next: each finding the review still upholds on its own plain line, and that the edits were not pushed, with the files they change; it never names a step.
  * @param stop The findings still upheld, none when the review could not read the change, and the files the edits change.
- * @param next What a person can do next, as a sentence.
  * @returns The paragraphs.
  */
-export function reviewStopText(stop: ReviewStop, next: string): string {
+export function reviewStopText(stop: ReviewStop): string {
   const lines = stop.upheld.map(
     (finding) => `${clip(plain(finding.summary), 200).replace(/[.!?]+$/, '')} (${finding.path})`,
   );
@@ -596,7 +596,7 @@ export function reviewStopText(stop: ReviewStop, next: string): string {
     files.length === 0
       ? 'I pushed nothing.'
       : `I did not push my edits, which change ${listed(files)}.`;
-  return [...findings, edits, next].join('\n\n');
+  return [...findings, edits].join('\n\n');
 }
 
 /**

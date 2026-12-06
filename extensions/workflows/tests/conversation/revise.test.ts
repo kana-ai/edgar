@@ -772,9 +772,11 @@ describe("a revision passes the first change's gates, then hands its push to the
           'My review still blocks this change.',
           'Each finding my review still upholds:\n- Double submit on Enter (src/button.ts)',
           'I did not push my edits, which change src/button.ts and tests/button.test.ts.',
-          'Answer in the thread with how to settle what the review found, or make the change by hand.',
         ].join('\n\n'),
       );
+      expect(driven.failure).toMatchObject({
+        fix: 'Answer in the thread with how to settle what the review found, or make the change by hand.',
+      });
     },
   );
 
@@ -818,6 +820,9 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(state.log.filter((entry) => entry === 'agent:review')).toHaveLength(2);
     expect(state.log).not.toContain('forge:commit');
     expect(driven.failure?.code).toBe('error_review_unread');
+    expect(driven.failure?.message).toBe(
+      'My review could not read the change, so it was not reviewed.\n\nI did not push my edits, which change src/button.ts and tests/button.test.ts.',
+    );
     expect(replyOf(state).split('\n')[0]).toBe(
       'I did not push my edits: My review could not read the change, so it was not reviewed.',
     );

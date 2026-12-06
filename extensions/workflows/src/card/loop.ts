@@ -13,7 +13,13 @@ import {
   stoppedText,
 } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
-import { nextRound, parkReason, reviewLimits, reviewsFixOnly } from '../verdicts/review';
+import {
+  nextRound,
+  parkReason,
+  personFindings,
+  reviewLimits,
+  reviewsFixOnly,
+} from '../verdicts/review';
 import {
   Reviewed,
   Slotted,
@@ -103,10 +109,7 @@ async function refusedOut(
   const again = replanOf(state, learned.join('\n\n'));
   if (again !== undefined) return new Jump('plan', again);
   const text = refusedText(refusal.message, outputs, repeated ? undefined : state.failures.length);
-  const found = problem(errors, 'error_flow_declined', {
-    step: 'implement',
-    reason: refusal.message,
-  });
+  const found = problem(errors, 'error_flow_declined', { reason: refusal.message });
   return halted(ports, context, state, text, found);
 }
 
@@ -133,7 +136,7 @@ async function emptied(
   const reason = state.work.notes ?? errors.error_change_empty.description;
   const again = replanOf(state, reason);
   if (again !== undefined) return new Jump('plan', again);
-  const found = problem(errors, 'error_flow_declined', { step: 'implement', reason });
+  const found = problem(errors, 'error_flow_declined', { reason });
   return halted(ports, context, state, declinedText('plan', reason), found, undefined, 'done');
 }
 
@@ -194,7 +197,7 @@ function widened(state: z.infer<typeof Reviewed>): z.infer<typeof Reviewed> {
 }
 
 /**
- * Says what the review loop learned for the planner that plans again: why it stopped, every finding the last round upheld, which the new plan must cover, and the files the work in the checkout already changes.
+ * Says what the review loop learned for the planner that plans again: why it stopped, every finding the last round upheld, which the new plan must cover, the checks only a person can run, which it must not build work around, and the files the work in the checkout already changes.
  * @param state The reviewed state.
  * @param reason Why the loop stopped.
  * @returns What the planner reads as the reason the last plan went wrong.
@@ -214,7 +217,16 @@ function learnedFrom(state: z.infer<typeof Reviewed>, reason: string): string {
       : [
           `The work so far changes ${last.changedPaths.join(', ') || 'no file'} (${last.diffLines} changed lines), and it stays in the checkout for the next implementer.`,
         ];
-  return [sentence(reason), ...findings, ...work].join('\n\n');
+  const checks = personFindings(state).map(
+    (finding) => `- ${finding.summary.replace(/[.!?]+$/, '')} (${finding.path})`,
+  );
+  const person =
+    checks.length === 0
+      ? []
+      : [
+          `These checks only a person can run stay for a person; build no work around them:\n${checks.join('\n')}`,
+        ];
+  return [sentence(reason), ...findings, ...person, ...work].join('\n\n');
 }
 
 /**
@@ -233,7 +245,7 @@ async function stuck(
 ): Promise<Jump<'plan', z.infer<typeof Triaged>> | Jump<'ended', z.infer<typeof Halt>>> {
   const again = replanOf(state, learnedFrom(state, reason));
   if (again !== undefined) return new Jump('plan', again);
-  const found = problem(errors, 'error_flow_declined', { step: 'review', reason });
+  const found = problem(errors, 'error_flow_declined', { reason });
   const last = state.rounds.at(-1);
   const left = { upheld: last?.upheld ?? [], files: last?.changedPaths ?? [] };
   return halted(ports, context, state, blockedText(reason, left), found);
@@ -440,7 +452,7 @@ export async function answered(
   if (!state.ok) return state;
   if (answer?.answer === 'stop') {
     const found = problem(errors, 'error_flow_stopped', {
-      step: 'the question after the review',
+      question: 'the question after the review',
     });
     return ok(await halted(ports, context, state.value, stoppedText, found));
   }
@@ -487,7 +499,7 @@ export async function unblocked(
     return ok(new Jump('implement', heard(state.value, answer.text)));
   }
   const found = problem(errors, 'error_flow_stopped', {
-    step: 'the question after the same problem came back',
+    question: 'the question after the same problem came back',
   });
   return ok(await halted(ports, context, state.value, stoppedText, found));
 }

@@ -47,6 +47,7 @@ const Failure = z.strictObject({
   code: z.string().min(1).max(200).nullable(),
   kind: z.string().max(40),
   message: z.string().max(8192).nullable(),
+  fix: z.string().max(8192).nullable().exactOptional(),
   retry: z.string().max(20).nullable(),
   progress: z.string().max(40).nullable(),
 });

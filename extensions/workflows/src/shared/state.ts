@@ -304,7 +304,25 @@ const Decision = z.strictObject({
   by: z.literal('edgar').exactOptional(),
 });
 
-/** After triage decided to work; `replan` is set once the plan went back to the planner, at most `maxReplans` times a run; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage; `decisions` are what was decided when the planner asked, oldest first, absent before the first; `typedValueRefused` is set once a question was sent back for offering an option that needs a person to type a value; `askLimitReached` once a question was sent back because people had already answered as many as a run may ask; `moveRefused` says why Edgar could not move the card where the planner said, once it sent the planner back for it; `declineRefused` why Edgar did not take the planner's decline of a scanner finding, once it sent the planner back for it. */
+/** The lines a finding is about, 1-based on the new side of the change, first to last. */
+const FindingLines = z
+  .strictObject({ start: z.int().min(1), end: z.int().min(1) })
+  .refine((lines) => lines.end >= lines.start, { message: 'end is before start' });
+
+/** One review finding: its id, the file and what is wrong; a reviewer that places it also gives the lines, how much it matters, why, and the exact text that replaces those lines, an empty one deleting them, and a bouncer that upholds it says how it reproduced it. `personCheck` marks a finding whose only demand is a proof the session cannot give, such as a live run against a real database server, so a person runs that check and it never blocks the change. A finding stored before these existed has none of them. */
+export const Finding = z.strictObject({
+  id: z.string().min(1).max(100),
+  path: z.string().min(1).max(500),
+  line: FindingLines.exactOptional(),
+  severity: z.enum(['blocker', 'major', 'suggestion']).exactOptional(),
+  summary: prose(1000),
+  why: prose(1000).exactOptional(),
+  suggestion: z.string().max(20_000).exactOptional(),
+  evidence: prose(2000).exactOptional(),
+  personCheck: z.literal(true).exactOptional(),
+});
+
+/** After triage decided to work; `replan` is set once the plan went back to the planner, at most `maxReplans` times a run; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage; `decisions` are what was decided when the planner asked, oldest first, absent before the first; `typedValueRefused` is set once a question was sent back for offering an option that needs a person to type a value; `askLimitReached` once a question was sent back because people had already answered as many as a run may ask; `moveRefused` says why Edgar could not move the card where the planner said, once it sent the planner back for it; `declineRefused` why Edgar did not take the planner's decline of a scanner finding, once it sent the planner back for it; `personChecks` are the checks only a person can run that a review upheld before the plan went back, so a new plan's review loop still holds the change for them, absent before any. */
 export const Triaged = Seen.extend({
   reason: z.string(),
   replan: Replan.nullable(),
@@ -315,6 +333,7 @@ export const Triaged = Seen.extend({
   askLimitReached: z.literal(true).exactOptional(),
   moveRefused: z.string().exactOptional(),
   declineRefused: z.string().exactOptional(),
+  personChecks: z.array(Finding).max(50).exactOptional(),
 });
 
 /** After triage asked a person first: its reason or question, and, when it asks to close the scanner finding the card is, the note and why; a question stored before it could has none. */
@@ -341,24 +360,6 @@ export const Deciding = Triaged.extend({
 export const Planned = Triaged.extend({
   plan: Plan,
   frozen: z.strictObject({ input: json, configuration: json, digest: z.string() }),
-});
-
-/** The lines a finding is about, 1-based on the new side of the change, first to last. */
-const FindingLines = z
-  .strictObject({ start: z.int().min(1), end: z.int().min(1) })
-  .refine((lines) => lines.end >= lines.start, { message: 'end is before start' });
-
-/** One review finding: its id, the file and what is wrong; a reviewer that places it also gives the lines, how much it matters, why, and the exact text that replaces those lines, an empty one deleting them, and a bouncer that upholds it says how it reproduced it. `personCheck` marks a finding whose only demand is a proof the session cannot give, such as a live run against a real database server, so a person runs that check and it never blocks the change. A finding stored before these existed has none of them. */
-export const Finding = z.strictObject({
-  id: z.string().min(1).max(100),
-  path: z.string().min(1).max(500),
-  line: FindingLines.exactOptional(),
-  severity: z.enum(['blocker', 'major', 'suggestion']).exactOptional(),
-  summary: prose(1000),
-  why: prose(1000).exactOptional(),
-  suggestion: z.string().max(20_000).exactOptional(),
-  evidence: prose(2000).exactOptional(),
-  personCheck: z.literal(true).exactOptional(),
 });
 
 /** The bouncer's risk of the change as it will ship once the upheld findings are fixed, with its reason. */

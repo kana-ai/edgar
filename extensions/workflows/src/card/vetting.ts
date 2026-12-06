@@ -13,7 +13,16 @@ import {
 } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { touchedProtected } from './push';
-import { HoldOption, Reviewed, Vetted, Vetting, type Halt, type HoldAnswer } from '../shared/state';
+import {
+  type Finding,
+  HoldOption,
+  Reviewed,
+  Vetted,
+  Vetting,
+  type Halt,
+  type HoldAnswer,
+} from '../shared/state';
+import { personFindings } from '../verdicts/review';
 import { halted, moved } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
 import { advised, ask, heard, optionsOf } from './questions';
@@ -73,7 +82,7 @@ export async function cleared(
 ): Promise<
   Result<z.infer<typeof Vetted> | Jump<'evidence' | 'ended', z.infer<typeof Vetted>>, CallFailure>
 > {
-  const vetting = personHeld(next.vetting, next.rounds);
+  const vetting = personHeld(next.vetting, next);
   const held = { ...next, vetting };
   const replay = await ports.replay(context);
   if (!replay.ok) return replay;
@@ -132,7 +141,7 @@ export async function released(
     return ok(heard(state.value, answer?.text));
   }
   const found = problem(errors, 'error_flow_stopped', {
-    step: 'the question about the unproven change',
+    question: 'the question about the unproven change',
   });
   return ok(await halted(ports, context, state.value, stoppedText, found));
 }
@@ -178,7 +187,7 @@ export function heldOpen(
       ? []
       : [{ what: cutAtWord(stopped, 300), why: 'My review stopped short of clean.' }];
   const leftOpen = [...placed, ...stop];
-  if (leftOpen.length === 0) return personHeld({ ...vetting, leftOpen }, state.rounds);
+  if (leftOpen.length === 0) return personHeld({ ...vetting, leftOpen }, state);
   return personHeld(
     {
       ...vetting,
@@ -191,7 +200,7 @@ export function heldOpen(
       recommendation: vetting.recommendation ?? 'stop',
       leftOpen,
     },
-    state.rounds,
+    state,
   );
 }
 
@@ -200,51 +209,50 @@ const personReason =
   'My review found checks that my session cannot run, since it has no network, no containers and no real services, so a person must run them before the merge.';
 
 /**
- * Names each check only a person can run that a review round upheld, once, with the path it is about, as a verdict lists it; a check upheld in an earlier round stays, since a later round's fix of the code never runs it.
- * @param rounds The review rounds.
- * @returns The checks, oldest first.
+ * Names a check only a person can run as a verdict lists it: what it asks, with the path it is about.
+ * @param finding The check.
+ * @returns Its line.
  */
-function personChecksOf(rounds: z.infer<typeof Reviewed>['rounds']): string[] {
-  const named = rounds.flatMap((round) =>
-    (round.personChecks ?? []).map((finding) =>
-      cutAtWord(
-        `${finding.summary.replace(/\s+/g, ' ').replace(/[.!?]+$/, '')} (${finding.path})`,
-        600,
-      ),
-    ),
-  );
-  return [...new Set(named)].slice(0, 50);
+function personLine(finding: z.infer<typeof Finding>): string {
+  const summary = finding.summary.replace(/\s+/g, ' ').replace(/[.!?]+$/, '');
+  return cutAtWord(`${summary} (${finding.path})`, 600);
 }
 
 /**
- * Asks a person to run the checks the session cannot, naming each, within the length a verdict's question keeps.
+ * Asks a person to run the checks the session cannot, naming each, after the question a hold from elsewhere already asks, within the length a verdict's question keeps.
  * @param checks The checks.
+ * @param asked The question a hold from elsewhere asks, if any.
  * @returns The question.
  */
-function personQuestion(checks: readonly string[]): string {
-  const opening = `Can a person run ${checks.length === 1 ? 'this check' : `these ${checks.length} checks`} before the merge, which my session cannot run: `;
+function personQuestion(checks: readonly string[], asked: string | undefined): string {
+  const own = asked === undefined ? '' : `${cutAtWord(asked.trim(), 140).replace(/[.!?]*$/, '?')} `;
+  const opening = `${own}Can a person run ${checks.length === 1 ? 'this check' : `these ${checks.length} checks`} before the merge, which my session cannot run: `;
   return `${opening}${cutAtWord(checks.join('; '), 299 - opening.length)}?`;
 }
 
 /**
- * Holds a verdict on a change whose review upheld checks only a person can run: the pull request stays a draft that lists each of them, its question names them, a hold from elsewhere keeps its reason, and the risk is at least medium; a change with none keeps its verdict. Applying it twice gives the same verdict.
+ * Holds a verdict on a change whose review upheld checks only a person can run, also before a plan went back: the pull request stays a draft that lists each of them, its question asks the hold's own question first and then names them, a hold from elsewhere keeps its reason, the risk is at least medium, and a check rated a blocker, or not rated, recommends stop; a change with none keeps its verdict, and so does a verdict that already lists them, so applying it twice gives the same verdict.
  * @param vetting The verdict.
- * @param rounds The review rounds.
+ * @param state The review rounds and the checks carried across a plan sent back.
  * @returns The verdict, held when any person check is upheld.
  */
 function personHeld(
   vetting: z.infer<typeof Vetting>,
-  rounds: z.infer<typeof Reviewed>['rounds'],
+  state: Pick<z.infer<typeof Reviewed>, 'rounds' | 'personChecks'>,
 ): z.infer<typeof Vetting> {
-  const personChecks = personChecksOf(rounds);
-  if (personChecks.length === 0) return vetting;
+  const found = personFindings(state);
+  if (found.length === 0 || vetting.personChecks !== undefined) return vetting;
+  const personChecks = found.map(personLine);
+  const minor: readonly (string | undefined)[] = ['major', 'suggestion'];
+  const blocker = found.some((finding) => !minor.includes(finding.severity));
+  const held = vetting.verdict === 'hold';
   return {
     ...vetting,
     risk: leftRisks[vetting.risk],
-    riskReason: vetting.verdict === 'hold' ? vetting.riskReason : personReason,
+    riskReason: held ? vetting.riskReason : personReason,
     verdict: 'hold',
-    question: personQuestion(personChecks),
-    recommendation: vetting.recommendation ?? 'ship',
+    question: personQuestion(personChecks, held ? vetting.question : undefined),
+    recommendation: blocker ? 'stop' : (vetting.recommendation ?? 'ship'),
     personChecks,
   };
 }

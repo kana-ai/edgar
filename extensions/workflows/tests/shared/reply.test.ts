@@ -1,8 +1,14 @@
 import { Jump } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
+import { ok } from '@edgar/core';
 import type { Reask } from '../../src/shared/state';
-import { replyJson, reread } from '../../src/shared/reply';
+import { carried, replyJson, reread } from '../../src/shared/reply';
+import { errors } from '../../src/error';
+import { cardToPr } from '../../src/card/workflow';
+import { cardRevise } from '../../src/conversation/revise';
+import { pullReview } from '../../src/pull/workflow';
+import { locally, ports, threadPorts, world } from './world';
 
 const Shape = z.strictObject({ title: z.string().max(5), tags: z.array(z.string()).max(1) });
 
@@ -117,5 +123,81 @@ describe('reread', () => {
     const asked = { input: 'card', reask: { step: 'triage', problems: ['x: y'], reply: '{}' } };
     const read = reread('plan', { text: 'no' }, Shape, asked);
     expect(read.ok && read.value instanceof Jump ? read.value.goto : undefined).toBe('plan');
+  });
+});
+
+/**
+ * Names every step of the workflows that review and change code, read from their definitions.
+ * @returns The step names.
+ */
+function stepNames(): readonly string[] {
+  const built = [
+    cardToPr(ports(world())),
+    cardRevise(threadPorts(world())),
+    pullReview(ports(world())),
+  ];
+  return [
+    ...new Set(built.flatMap((each) => (each.ok ? each.value.steps.map((step) => step.name) : []))),
+  ];
+}
+
+/**
+ * Tells whether a text names a step, as a whole word.
+ * @param text The text.
+ * @param step The step's name.
+ * @returns True when the text names it.
+ */
+function names(text: string, step: string): boolean {
+  const escaped = step.replaceAll(/[.*+?^${}()|[\]\\-]/g, String.raw`\$&`);
+  return new RegExp(`(^|[^a-z-])${escaped}($|[^a-z-])`, 'i').test(text);
+}
+
+/**
+ * What a failure says to a person: its sentence and its fix.
+ * @param failure The failure.
+ * @returns Both, joined.
+ */
+function spoken(failure: object): string {
+  const message =
+    'message' in failure && typeof failure.message === 'string' ? failure.message : '';
+  const fix = 'fix' in failure && typeof failure.fix === 'string' ? failure.fix : '';
+  return `${message} ${fix}`;
+}
+
+describe('reply texts never name a step', () => {
+  const steps = stepNames();
+
+  test('the workflows define the steps the guard reads', () => {
+    expect(steps).toContain('bounce');
+    expect(steps).toContain('gate-decided');
+  });
+
+  test('a stored state that no longer parses says so without the step it was stored at', async () => {
+    const stored = { stored: async () => ok({}) };
+    for (const step of steps) {
+      const read = await locally(step, (context) =>
+        carried(stored, context, step, z.strictObject({ needed: z.string() })),
+      );
+      expect(read.ok).toBe(false);
+      if (read.ok) continue;
+      expect({ step, named: names(spoken(read.error), step) }).toEqual({ step, named: false });
+    }
+  });
+
+  test('a reply that still does not match after it was sent back says so without its step', () => {
+    for (const step of steps) {
+      const asked = { input: 'card', reask: { step, problems: ['x: y'], reply: '{}' } };
+      const read = reread(step, { text: 'not json' }, Shape, asked);
+      expect(read.ok).toBe(false);
+      if (read.ok) continue;
+      expect({ step, named: names(spoken(read.error), step) }).toEqual({ step, named: false });
+    }
+  });
+
+  test('no text in the error catalog takes a step name to fill in', () => {
+    const filled = Object.entries(errors).filter(([, entry]) =>
+      `${entry.description} ${entry.fix}`.includes('#{step}'),
+    );
+    expect(filled.map(([code]) => code)).toEqual([]);
   });
 });

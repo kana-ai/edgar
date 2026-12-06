@@ -561,7 +561,7 @@ describe('cardToPr', () => {
     expect(driven.reached.slice(-3)).toEqual(['confirmed', 'triaged', 'ended']);
     expect(driven.failure).toBeUndefined();
     expect(driven.cancelled?.code).toBe('error_flow_declined');
-    expect(driven.cancelled?.message).toBe(`Edgar declined the card at triage: ${reason}`);
+    expect(driven.cancelled?.message).toBe(`Edgar declined the card: ${reason}`);
     expect(state.log).toEqual([
       'owe:reaction:seen',
       'agent:triage',
@@ -1963,19 +1963,29 @@ describe('a check only a person can run', () => {
     personCheck: true,
   };
 
+  /** A code defect beside it. */
+  const defect = {
+    id: 'f2',
+    path: 'src/button.ts',
+    severity: 'blocker',
+    summary: 'Double submit.',
+  };
+
+  /** The bouncer's verdict on f1 as a check only a person can run, and on f2 as a defect. */
+  const live = { id: 'f1', evidence: 'The session has no database server.', personCheck: true };
+  const twice = { id: 'f2', evidence: 'Pressing Enter twice sent two requests.' };
+
   /** The bouncer upholding f1 as a check only a person can run. */
-  const personUpheld = JSON.stringify({
-    upheld: [{ id: 'f1', evidence: 'The session has no database server.', personCheck: true }],
-    dropped: [],
-    ...rated,
-  });
+  const personUpheld = JSON.stringify({ upheld: [live], dropped: [], ...rated });
+
+  /** The planner's reply for the world's card, as the second plan gives it. */
+  const replanned = planReply({ type: 'bug-fix' });
 
   /**
    * Asserts the run opened a draft that names the person check, with nothing sent to the fixer or judged again.
    * @param state The world after the run.
    */
   function heldForPerson(state: World): void {
-    expect(state.log).not.toContain('agent:fix');
     expect(state.log).not.toContain('agent:revet');
     expect(state.log).not.toContain('forge:ready');
     const body = state.drafts[0]?.body ?? '';
@@ -1989,19 +1999,36 @@ describe('a check only a person can run', () => {
     expect(state.stored.get('branch')).toMatchObject({
       vetting: {
         verdict: 'hold',
+        recommendation: 'stop',
         personChecks: ['No live run against a real MySQL 8 server (src/store.ts)'],
       },
     });
   }
 
-  test('one the reviewer marks never reaches the fixer, and opens a draft whose body lists it and whose question names it', async () => {
+  test('one the reviewer and the bouncer both mark never reaches the fixer, and opens a draft whose body lists it and whose question names it', async () => {
     const state = world();
     state.replies.review = JSON.stringify({ findings: [liveRun] });
     state.replies.bounce = personUpheld;
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(driven.cancelled).toBeUndefined();
+    expect(state.log).not.toContain('agent:fix');
     heldForPerson(state);
+  });
+
+  test('one only the reviewer marks, which the bouncer upholds without the mark, is an ordinary finding for the fixer', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({ findings: [liveRun] });
+    state.replies.bounce = JSON.stringify({
+      upheld: [{ id: 'f1', evidence: 'Read it.' }],
+      dropped: [],
+      ...rated,
+    });
+    state.effects.fix = [fixTo('tree-2', clean)];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(1);
+    expect(state.drafts[0]?.body ?? '').not.toContain('Checks a person must run');
   });
 
   test('one only the bouncer marks is held for a person the same way', async () => {
@@ -2011,26 +2038,48 @@ describe('a check only a person can run', () => {
     state.replies.bounce = personUpheld;
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
+    expect(state.log).not.toContain('agent:fix');
     heldForPerson(state);
+  });
+
+  test("with the bouncer off, the reviewer's mark counts, and the check never reaches the fixer", async () => {
+    const state = world();
+    state.project = { ...state.project, stages: { bounce: { approval: 'none', enabled: false } } };
+    state.replies.review = JSON.stringify({ findings: [liveRun] });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).not.toContain('agent:bounce');
+    expect(state.log).not.toContain('agent:fix');
+    heldForPerson(state);
+  });
+
+  test("a check rated major recommends shipping, and the verifier's own hold question comes first", async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({ findings: [{ ...liveRun, severity: 'major' }] });
+    state.replies.bounce = personUpheld;
+    state.replies.vet = JSON.stringify({
+      untested: [],
+      risk: 'medium',
+      riskReason: 'The store query changed',
+      verdict: 'hold',
+      question: 'Is the new index right',
+      recommendation: 'ship',
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const vetting = z
+      .object({ vetting: z.object({ recommendation: z.string(), question: z.string() }) })
+      .parse(state.stored.get('branch')).vetting;
+    expect(vetting.recommendation).toBe('ship');
+    expect(vetting.question).toStartWith('Is the new index right? Can a person run this check');
+    expect(vetting.question).toContain('No live run against a real MySQL 8 server');
   });
 
   test('a code defect beside it still goes to the fixer alone, and the person check never counts as the same findings again', async () => {
     const state = world();
-    const defect = {
-      id: 'f2',
-      path: 'src/button.ts',
-      severity: 'blocker',
-      summary: 'Double submit.',
-    };
     state.replies.review = JSON.stringify({ findings: [liveRun, defect] });
-    const live = { id: 'f1', evidence: 'The session has no database server.', personCheck: true };
-    const twice = { id: 'f2', evidence: 'Pressing Enter twice sent two requests.' };
     state.replies.bounce = JSON.stringify({ upheld: [live, twice], dropped: [], ...rated });
-    const fixedOne = {
-      upheld: [live],
-      dropped: [{ id: 'f2', reason: 'Fixed.' }],
-      ...rated,
-    };
+    const fixedOne = { upheld: [live], dropped: [{ id: 'f2', reason: 'Fixed.' }], ...rated };
     state.effects.fix = [fixTo('tree-2', JSON.stringify(fixedOne))];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
@@ -2040,6 +2089,48 @@ describe('a check only a person can run', () => {
     expect(fix).toContain('Double submit.');
     expect(fix).not.toContain('MySQL');
     expect(state.drafts[0]?.body).toContain('**Checks a person must run.**');
+  });
+
+  test('a check upheld in an earlier round stays named after a later round that does not raise it', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({ findings: [liveRun, defect] });
+    state.replies.bounce = JSON.stringify({ upheld: [live, twice], dropped: [], ...rated });
+    state.effects.fix = [
+      (fixing) => {
+        const fixedTwice = { upheld: [], dropped: [{ id: 'f2', reason: 'Fixed.' }], ...rated };
+        fixTo('tree-2', JSON.stringify(fixedTwice))(fixing);
+        fixing.replies.review = JSON.stringify({ findings: [defect] });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    heldForPerson(state);
+  });
+
+  test('a check upheld beside a defect that sends the plan back is still held and named after the new plan', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({ findings: [liveRun, defect] });
+    state.replies.bounce = JSON.stringify({ upheld: [live, twice], dropped: [], ...rated });
+    state.replies.fix = JSON.stringify({
+      refusal: 'f2 needs src/form.ts, a file outside the plan.',
+    });
+    state.effects.plan = [
+      () => undefined,
+      (planning) => {
+        planning.replies.plan = replanned;
+        planning.replies.review = JSON.stringify({ findings: [] });
+        planning.tree = { ...planning.tree, fingerprint: { kind: 'computed', value: 'tree-9' } };
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
+    const second = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1] ?? '';
+    expect(second).toContain(
+      'These checks only a person can run stay for a person; build no work around them:\n- No live run against a real MySQL 8 server (src/store.ts)',
+    );
+    heldForPerson(state);
   });
 
   test('the reviewer and the bouncer are told what the session cannot do, and how to mark such a finding', async () => {
@@ -2665,7 +2756,7 @@ describe('agents can say no', () => {
     expect(driven.failure).toBeUndefined();
     expect(driven.cancelled?.code).toBe('error_flow_declined');
     expect(driven.cancelled?.message).toBe(
-      'Edgar declined the card at plan: The change belongs in another repository',
+      'Edgar declined the card: The change belongs in another repository',
     );
     expect(comments(state)).toEqual([
       [

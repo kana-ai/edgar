@@ -15,7 +15,7 @@ export const errors = {
   },
   error_flow_declined: {
     kind: 'rejected',
-    description: 'Edgar declined the card at #{step}: #{reason}',
+    description: 'Edgar declined the card: #{reason}',
     fix: 'Nothing to do; a card that needs work starts a new run when it changes.',
   },
   error_flow_decided: {
@@ -53,12 +53,12 @@ export const errors = {
   error_flow_answer_invalid: {
     kind: 'invalid',
     description:
-      "The agent's reply could not be read, even after I asked it once more. A retry from the run's page asks it again.",
-    fix: 'Retry the run from its page. If the #{step} step refuses the reply again, report the run with what was wrong: #{where}: #{reason}',
+      "The agent's reply could not be read, even after it was sent back once. A retry from the run's page sends it again.",
+    fix: 'Retry the run from its page. If the reply is refused again, report the run with what was wrong: #{where}: #{reason}',
   },
   error_flow_state_invalid: {
     kind: 'internal',
-    description: 'The stored state of step #{step} does not match its shape.',
+    description: 'The stored state of a step does not match its shape.',
     fix: 'Report this run; the workflow changed under it.',
   },
   error_base_unproven: {
@@ -117,7 +117,7 @@ export const errors = {
   },
   error_flow_stopped: {
     kind: 'rejected',
-    description: 'A person answered stop to #{step}, so the run ended without a pull request.',
+    description: 'A person answered stop to #{question}, so the run ended without a pull request.',
     fix: 'Start a new run from the card when it should be worked on again.',
   },
   error_paths_unrecorded: {

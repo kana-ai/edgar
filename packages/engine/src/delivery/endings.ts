@@ -41,9 +41,10 @@ export function endedText(ending: Ending): string {
   return `I stopped: the ${stage} stage ran out of time. If it needs longer, raise timeout_minutes under [stages.${stage}] in the project's edgar.toml, then retry the run from its page.`;
 }
 
-/** Why a failed or crashed run stopped, read from the run: the cause its failure gives, whether a retry may help, and its card's short key, never the tracker's own id, which means nothing to a reader; never a step's name, which is the workflow's own word. */
+/** Why a failed or crashed run stopped, read from the run: the cause its failure gives and what a person can do next, both unknown for a fault in EDGAR itself, whose words are for the run's page, whether a retry may help, and its card's short key, never the tracker's own id, which means nothing to a reader; never a step's name, which is the workflow's own word. */
 interface Stopped {
   readonly cause: string | undefined;
+  readonly fix: string | undefined;
   readonly temporary: boolean;
   readonly key: string | undefined;
 }
@@ -55,7 +56,9 @@ interface CardName {
 
 /** The part of a run's failure the card is told. */
 const RunFailure = z.object({
+  kind: z.string().nullable().optional(),
   message: z.string().nullable().optional(),
+  fix: z.string().nullable().optional(),
   retry: z.string().nullable().optional(),
 });
 
@@ -86,7 +89,7 @@ export async function cardNameOf(open: DatabaseTransaction, run: RunId): Promise
 }
 
 /**
- * Reads why a run stopped: the cause and retry state of the run's failure, and its card's short key.
+ * Reads why a run stopped: the cause, fix and retry state of the run's failure, and its card's short key.
  * @param open The transaction that ends the run.
  * @param run The run.
  * @returns Why it stopped; a run with no failure leaves that part unknown.
@@ -98,8 +101,10 @@ async function stoppedOf(open: DatabaseTransaction, run: RunId): Promise<Stopped
     .where('id', '=', run)
     .executeTakeFirst();
   const failure = RunFailure.safeParse(row?.failure);
+  const spoken = failure.success && failure.data.kind !== 'internal' ? failure.data : undefined;
   return {
-    cause: failure.success ? (failure.data.message ?? undefined) : undefined,
+    cause: spoken?.message ?? undefined,
+    fix: spoken?.fix ?? undefined,
     temporary: failure.success && failure.data.retry === 'temporary',
     key: (await cardNameOf(open, run)).key,
   };
@@ -116,16 +121,17 @@ function sentence(text: string): string {
 }
 
 /**
- * What the card is told: a failed run says why it stopped, and says to retry only when its failure may pass on its own; any other ending, or a failed run with no cause, says what it always said. No ending names a step, since a step's name is the workflow's own word, which means nothing on a card.
+ * What the card is told: a failed run says why it stopped, then what a person can do next in the words of its failure's fix, once, or, with no fix, says to retry only when its failure may pass on its own; any other ending, a failed run with no cause, or a fault in EDGAR itself, says what it always said. No ending names a step, since a step's name is the workflow's own word, which means nothing on a card.
  * @param ending How the engine ended the run.
  * @param stopped Why the run stopped.
  * @returns The sentences.
  */
 function stoppedText(ending: Ending, stopped: Stopped): string {
   if (ending !== 'failed' || stopped.cause === undefined) return endedText(ending);
-  const next = stopped.temporary
+  const general = stopped.temporary
     ? 'If it looks like a one-off, retry the run from its page and I will pick it up again.'
     : 'A person needs to look at it before it is retried.';
+  const next = stopped.fix === undefined ? general : sentence(stopped.fix);
   return `I stopped. ${sentence(stopped.cause)} ${next}`;
 }
 
