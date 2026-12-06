@@ -20,7 +20,7 @@ import {
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { owe } from '../delivery/owe';
-import { cardClosedSignal, pullSignal, sendSignal } from '../store/signals';
+import { cardClosedSignal, partEndedSignal, pullSignal, sendSignal } from '../store/signals';
 import { settleKept, StoredFeed, storeComments, takeHeld } from './comments';
 import type { CommentFeed, CommentOptions } from './intake';
 import {
@@ -34,11 +34,11 @@ import {
 } from './due';
 import { faultOf, troubled, type WatchFailure, type WatchFault } from './faults';
 import { feedHome } from './moves';
-import { writerUnderWay } from './revisions';
+import { attemptsOf, writerUnderWay } from './revisions';
 
 const repositoryPattern = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9_.-]{1,100}$/;
 
-/** The input of a step that waits on `pull.closed`: which forge mount, repository and pull request to watch, and with `announce`, whether nobody was told of the pull request yet, so the wait also ends once a person marks it ready for review; a watch kept before it said so listens too, so its run decides once. */
+/** The input of a step that waits on `pull.closed`: which forge mount, repository and pull request to watch, and with `announce`, whether nobody was told of the pull request yet, so the wait also ends once a person marks it ready for review; a watch kept before it said so listens too, so its run decides once; and with `parts`, that its run is one member of a change across repositories, so the watch also reads the endings the other members kept on it. */
 export const PullWatch = z.strictObject({
   mount: z.string().min(1).max(63),
   repository: z.custom<RepositoryName>(
@@ -46,6 +46,7 @@ export const PullWatch = z.strictObject({
   ),
   number: z.int().min(1),
   announce: z.boolean().exactOptional(),
+  parts: z.literal(true).exactOptional(),
 });
 
 /** What one watch pass did: pull requests read, runs signalled on a merge, a close or a conflict, and the runs whose read or send failed, with why. */
@@ -275,6 +276,42 @@ async function toldClosed(
 }
 
 /**
+ * The word an open pull request whose watch names parts gets once another member of its run's change kept an ending on the run, or on the first attempt it retries, that no step took yet: one per ending, so the run judges its change again once for each.
+ * @param database The typed database.
+ * @param row The waiting run.
+ * @param pull The pull request as the forge reports it.
+ * @returns The signal's dedupe key and payload, undefined while no ending waits, or the database failure.
+ */
+async function partWord(
+  database: Database,
+  row: WaitingRow,
+  pull: PullRequest,
+): Promise<
+  Result<{ readonly dedupeKey: string; readonly payload: JsonValue } | undefined, DatabaseFailure>
+> {
+  const kept = await transaction(database, async (open) => {
+    const first = (await attemptsOf(open, runId.parse(row.runId))).at(-1);
+    if (first === undefined) return ok(undefined);
+    const signal = await open
+      .selectFrom('signals')
+      .select('id')
+      .where('run_id', '=', first)
+      .where('name', '=', partEndedSignal)
+      .where('status', '=', 'kept')
+      .orderBy('created_at')
+      .orderBy('id')
+      .executeTakeFirst();
+    return ok(signal?.id);
+  });
+  if (!kept.ok || kept.value === undefined) return kept.ok ? ok(undefined) : kept;
+  const { number, url, headSha } = pull;
+  return ok({
+    dedupeKey: `${number}:part:${kept.value}`,
+    payload: { number, state: 'part_ended', url, head: headSha, draft: pull.draft },
+  });
+}
+
+/**
  * Starts the revision a resting run owes for the comments kept while it was busy, once.
  * @param database The typed database.
  * @param row The waiting run.
@@ -295,11 +332,11 @@ async function taken(
 }
 
 /**
- * Reads one watched pull request and signals its run once the forge says it was merged, closed, conflicts with its base, or, for one nobody was told of yet, is ready for review.
+ * Reads one watched pull request and signals its run once the forge says it was merged, closed, conflicts with its base, or, for one nobody was told of yet, is ready for review, or, for one still open whose watch names parts, once another member of its run's change kept an ending no step took yet; a watch with no parts reads no ending.
  * @param database The typed database.
  * @param row The waiting run and its step input.
  * @param options The forges, release and stop signal.
- * @returns 'open' while it keeps waiting, 'closed' once signalled, or the fault when the input, the forge mount, the read, the comments or the send failed.
+ * @returns 'open' while it keeps waiting, 'closed' once signalled, or the fault when the input, the forge mount, the read, the part endings, the comments or the send failed.
  */
 async function watchOne(
   database: Database,
@@ -312,7 +349,13 @@ async function watchOne(
   if (forge === undefined) return faultOf('forge_unmounted');
   const pull = await forge.pull(watch.data.repository, watch.data.number, options.signal);
   if (!pull.ok) return faultOf('pull', pull.error);
-  const word = wordOf(pull.value, watch.data.announce);
+  const own = wordOf(pull.value, watch.data.announce);
+  const told =
+    own === undefined && watch.data.parts === true
+      ? await partWord(database, row, pull.value)
+      : ok(own);
+  if (!told.ok) return faultOf('part_ended', told.error);
+  const word = told.value;
   if (word === undefined)
     return (
       (await toldClosed(database, row, watch.data)) ??
@@ -340,7 +383,7 @@ async function watchOne(
 }
 
 /**
- * One watch pass, whose forge calls are background work: first, once per interval across every worker, the comments kept for busy runs that nothing else will take are acted on, as `settleKept` says, each run on its own so one that fails is reported and never stops the pass (when even the claim of the sweep or the list of those runs cannot be read, the claim of waiting runs right after reports the database failure); then each run waiting on `pull.closed` whose check is due is claimed under a lease, so one worker checks it per interval, the pass starting no check that could outlive the lease, and gets the forge's word on its pull request; merged, closed, a conflict, or a person marking ready a pull request nobody was told of yet sends the signal once, so the run goes on and decides; on one still open, the comments kept for it are taken and the comments written since the wait began go to the comment intake. A run the pass did not check, as when it stopped for its budget or a shutdown, or whose check a shutdown cut off, which counts as no failure, is due again at once.
+ * One watch pass, whose forge calls are background work: first, once per interval across every worker, the comments kept for busy runs that nothing else will take are acted on, as `settleKept` says, each run on its own so one that fails is reported and never stops the pass (when even the claim of the sweep or the list of those runs cannot be read, the claim of waiting runs right after reports the database failure); then each run waiting on `pull.closed` whose check is due is claimed under a lease, so one worker checks it per interval, the pass starting no check that could outlive the lease, and gets the forge's word on its pull request; merged, closed, a conflict, a person marking ready a pull request nobody was told of yet, or an ending another part of the run's change kept on it sends the signal once, so the run goes on and decides; on one still open, the comments kept for it are taken and the comments written since the wait began go to the comment intake. A run the pass did not check, as when it stopped for its budget or a shutdown, or whose check a shutdown cut off, which counts as no failure, is due again at once.
  * @param database The typed database.
  * @param options The forges, release, stop signal, pass size, check interval and check budget.
  * @returns The tally, or the database failure of the claim or of giving unchecked runs back.

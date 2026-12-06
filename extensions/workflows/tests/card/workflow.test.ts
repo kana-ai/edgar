@@ -153,6 +153,7 @@ const loopOnly = new Set([
   'plan-again',
   'blocked',
   'unblocked',
+  'hear-fix',
   'fix',
   'fixed',
   'park',
@@ -163,6 +164,7 @@ const loopOnly = new Set([
   'pace-again',
   'triage-wait',
   'triage-again',
+  'hear-ci-fix',
   'ci-fix',
   'ci-fixed',
   'ci-verify',
@@ -172,11 +174,13 @@ const loopOnly = new Set([
   'ci-answered',
   'catch-up-merge',
   'catch-up-merged',
+  'hear-catch-up',
   'catch-up',
   'caught-up',
   'catch-up-park',
   'catch-up-answered',
   'revet-read',
+  'hear-revet',
   'revet',
   'revetted',
   'pushed-slot',
@@ -1722,16 +1726,18 @@ describe('review loop', () => {
     const state = world();
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(fromReview(driven.reached).slice(0, 15)).toEqual([
+    expect(fromReview(driven.reached).slice(0, 17)).toEqual([
       'review',
       'reviewed',
       'stage-bounce',
+      'hear-bounce',
       'bounce',
       'bounced',
       'round',
       'decided',
       'collect',
       'stage-vet',
+      'hear-vet',
       'vet',
       'vetted',
       'evidence',
@@ -1752,19 +1758,22 @@ describe('review loop', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(fromReview(driven.reached).slice(0, 18)).toEqual([
+    expect(fromReview(driven.reached).slice(0, 21)).toEqual([
       'review',
       'reviewed',
       'stage-bounce',
+      'hear-bounce',
       'bounce',
       'bounced',
       'round',
       'decided',
+      'hear-fix',
       'fix',
       'fixed',
       'verify',
       'checked',
       'stage-review',
+      'hear-review',
       'review',
       'reviewed',
       'round',
@@ -1790,28 +1799,33 @@ describe('review loop', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(driven.reached.filter((step) => step === 'early-landed')).toHaveLength(1);
-    expect(fromReview(driven.reached).slice(0, 22)).toEqual([
+    expect(fromReview(driven.reached).slice(0, 27)).toEqual([
       'review',
       'reviewed',
       'stage-bounce',
+      'hear-bounce',
       'bounce',
       'bounced',
       'round',
       'decided',
+      'hear-fix',
       'fix',
       'fixed',
       'verify',
       'checked',
       'stage-review',
+      'hear-review',
       'review',
       'reviewed',
       'stage-bounce',
+      'hear-bounce',
       'bounce',
       'bounced',
       'round',
       'decided',
       'collect',
       'stage-vet',
+      'hear-vet',
       'vet',
     ]);
     expect(state.stored.get('branch')).toMatchObject({
@@ -1906,11 +1920,12 @@ describe('review loop', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.cancelled?.code).toBe('error_flow_declined');
     const round = ['review', 'reviewed', 'round', 'decided'];
-    expect(fromReview(driven.reached).slice(0, 12)).toEqual([
+    expect(fromReview(driven.reached).slice(0, 13)).toEqual([
       ...round,
       'verify',
       'checked',
       'stage-review',
+      'hear-review',
       ...round,
       'plan',
     ]);
@@ -1934,7 +1949,7 @@ describe('review loop', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(state.asked).toEqual([]);
-    expect(fromReview(driven.reached).slice(0, 8)).toEqual([
+    expect(fromReview(driven.reached).slice(0, 9)).toEqual([
       'review',
       'reviewed',
       'round',
@@ -1942,6 +1957,7 @@ describe('review loop', () => {
       'verify',
       'checked',
       'stage-review',
+      'hear-review',
       'review',
     ]);
     expect(state.log).not.toContain('agent:fix');
@@ -2587,12 +2603,13 @@ describe('implementer retry', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(11, 20)).toEqual([
+    expect(driven.reached.slice(12, 22)).toEqual([
       'implement',
       'implemented',
       'base',
       'verify',
       'checked',
+      'hear-implement',
       'implement',
       'implemented',
       'base',
@@ -2955,8 +2972,9 @@ describe('CI', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     const from = driven.reached.indexOf('ci-fix');
-    expect(driven.reached.slice(from - 1, from + 7)).toEqual([
+    expect(driven.reached.slice(from - 2, from + 7)).toEqual([
       'ci-next',
+      'hear-ci-fix',
       'ci-fix',
       'ci-fixed',
       'ci-verify',
@@ -3712,6 +3730,7 @@ const moved = 'c'.repeat(40);
 const catchUpSteps = new Set([
   'catch-up-merge',
   'catch-up-merged',
+  'hear-catch-up',
   'catch-up',
   'caught-up',
   'catch-up-park',
@@ -3847,6 +3866,7 @@ describe('catching up with the base', () => {
       'merged',
       'catch-up-merge',
       'catch-up-merged',
+      'hear-catch-up',
       'catch-up',
       'caught-up',
       ...backToMerge,
@@ -5419,7 +5439,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     const gates = driven.reached.flatMap((step, index) =>
-      step === 'revet' && driven.reached[index - 2] === 'revet-gate' ? [index] : [],
+      step === 'revet' && driven.reached[index - 3] === 'revet-gate' ? [index] : [],
     );
     expect(gates).toHaveLength(2);
     expect(driven.reached.indexOf('catch-up-merge')).toBeLessThan(gates[1] ?? -1);

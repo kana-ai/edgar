@@ -193,6 +193,9 @@ function familyOf(
   };
 }
 
+/** The codes a declined card's run ends with: Edgar declined it, or declined it because another part of its change was declined. */
+const declinedCodes: ReadonlySet<string> = new Set(['error_flow_declined', 'error_flow_followed']);
+
 /**
  * Reads the run a new sighting is judged by, the newest run of its family: the run that declined the card, or the run that fixed it, when that run succeeded after waiting for its fix to deploy; the next recurrence's number comes with a fix, one past the highest the family used, so its trigger key stays unique.
  * @param open The transaction.
@@ -210,7 +213,7 @@ async function earlierOf(
   if (latest === undefined) return undefined;
   const card = trackerCard(latest.settings, latest.ticket);
   const id = runId.parse(latest.id);
-  if (latest.status === 'cancelled' && latest.code === 'error_flow_declined')
+  if (latest.status === 'cancelled' && declinedCodes.has(latest.code ?? ''))
     return { kind: 'declined', declined: { id, card }, said: latest.said ?? '', runs };
   if (latest.status !== 'succeeded') return undefined;
   const waits = await open

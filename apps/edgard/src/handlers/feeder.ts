@@ -63,7 +63,7 @@ async function projectRows(reader: Database, mount: string): Promise<readonly Pr
       SELECT count(*)::int AS came,
         count(r.id)::int AS started,
         count(*) FILTER (WHERE r.status = 'cancelled'
-          AND r.failure->>'code' IN ('error_flow_declined', 'error_flow_read_only'))::int AS declined,
+          AND r.failure->>'code' IN ('error_flow_declined', 'error_flow_followed', 'error_flow_read_only'))::int AS declined,
         count(*) FILTER (WHERE i.run_id IS NULL AND coalesce(i.state, 'open') = 'open')::int AS waiting
       FROM feed_items i LEFT JOIN runs r ON r.id = i.run_id
       WHERE i.feed_id = f.id AND i.received_at > now() - interval '7 days'

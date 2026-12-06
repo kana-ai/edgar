@@ -389,6 +389,20 @@ export function closedText(link: string, state: 'merged' | 'closed'): string {
 }
 
 /**
+ * The comment a card gets once for each ending of another member of its change across repositories heard while its pull request waits for its merge, saying what Edgar did with the pull request.
+ * @param ended The member's project, ending and reason.
+ * @param done What Edgar did with the pull request, as a clause.
+ * @returns The comment.
+ */
+export function partEndedText(
+  ended: { readonly project: string; readonly ending: string; readonly reason: string },
+  done: string,
+): string {
+  const why = cutAtWord(ended.reason, 600);
+  return `Another part of this change, in ${ended.project}, ended ${ended.ending} without a pull request: ${sentence(why)} ${sentence(done)} Check whether this change is still needed before you merge it, or close it.`;
+}
+
+/**
  * The comment a card gets once its merged fix runs on every fleet of an environment.
  * @param environment The environment.
  * @param fleets The fleets, each with when it got the build.
