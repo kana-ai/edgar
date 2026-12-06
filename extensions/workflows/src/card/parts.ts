@@ -2,7 +2,7 @@ import { ok, type CallFailure, type Result } from '@edgar/core';
 import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { replanOf } from './implement';
-import { freeze, Plan, PlanAsk, PlanDecline, PlanMove, type PlanPart } from './plan';
+import { freeze, Plan, PlanAsk, PlanDecline, PlanMove, type PlanPart, PlanWait } from './plan';
 import { cutAtWord } from '../shared/messages';
 import type { CardPorts, HeardPart, PartEnded, PartPull } from '../shared/ports';
 import {
@@ -18,14 +18,14 @@ import {
 } from '../shared/state';
 
 /**
- * The shape a planner's reply is read with: a plan, whose parts each name another project of the workspace once, a question for a person, a move to another project, or a decline.
+ * The shape a planner's reply is read with: a plan, whose parts each name another project of the workspace once, a question for a person, a move to another project, a decline, or a wait for a time.
  * @param project The run's project, with the workspace's other projects.
  * @returns The schema.
  */
 export function planReply(project: ProjectFacts) {
   const names = project.neighbours.map((neighbour) => neighbour.project);
-  return z.union([PlanDecline, PlanMove, PlanAsk, Plan]).superRefine((value, context) => {
-    if ('decline' in value || 'move' in value || 'ask' in value) return;
+  return z.union([PlanDecline, PlanMove, PlanAsk, PlanWait, Plan]).superRefine((value, context) => {
+    if ('decline' in value || 'move' in value || 'ask' in value || 'wait' in value) return;
     const named = new Set<string>();
     for (const [index, part] of (value.parts ?? []).entries()) {
       const known = names.includes(part.project);

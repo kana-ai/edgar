@@ -10,7 +10,7 @@ import {
 import { cardStage, PullWatch } from '@edgar/engine';
 import { z } from 'zod';
 import { FactRef } from '@edgar/agents';
-import { OptionNeeds, Plan, type Json } from '../card/plan';
+import { OptionNeeds, Plan, planWaitLimit, type Json } from '../card/plan';
 import { reviewLimits } from '../verdicts/review';
 import { ProposedClose, waitLimit } from '../verdicts/triage';
 import { prose } from './messages';
@@ -322,7 +322,7 @@ export const Finding = z.strictObject({
   personCheck: z.literal(true).exactOptional(),
 });
 
-/** After triage decided to work; `replan` is set once the plan went back to the planner, at most `maxReplans` times a run; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage; `decisions` are what was decided when the planner asked, oldest first, absent before the first; `typedValueRefused` is set once a question was sent back for offering an option that needs a person to type a value; `askLimitReached` once a question was sent back because people had already answered as many as a run may ask; `moveRefused` says why Edgar could not move the card where the planner said, once it sent the planner back for it; `declineRefused` why Edgar did not take the planner's decline of a scanner finding, once it sent the planner back for it; `personChecks` are the checks only a person can run that a review upheld before the plan went back, so a new plan's review loop still holds the change for them, absent before any. */
+/** After triage decided to work; `replan` is set once the plan went back to the planner, at most `maxReplans` times a run; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage; `decisions` are what was decided when the planner asked, oldest first, absent before the first; `typedValueRefused` is set once a question was sent back for offering an option that needs a person to type a value; `askLimitReached` once a question was sent back because people had already answered as many as a run may ask; `moveRefused` says why Edgar could not move the card where the planner said, once it sent the planner back for it; `declineRefused` why Edgar did not take the planner's decline of a scanner finding, once it sent the planner back for it; `personChecks` are the checks only a person can run that a review upheld before the plan went back, so a new plan's review loop still holds the change for them, absent before any; `planWaits` how many times the run waited for a time its planner named, and `planWaitFrom` when its first such wait was decided, which the waits' days count from, both absent before the first. */
 export const Triaged = Seen.extend({
   reason: z.string(),
   replan: Replan.nullable(),
@@ -334,7 +334,12 @@ export const Triaged = Seen.extend({
   moveRefused: z.string().exactOptional(),
   declineRefused: z.string().exactOptional(),
   personChecks: z.array(Finding).max(50).exactOptional(),
+  planWaits: z.int().min(1).max(planWaitLimit).exactOptional(),
+  planWaitFrom: z.iso.datetime({ offset: true }).exactOptional(),
 });
+
+/** While the run waits for the time its planner named before planning again: that time, as an ISO time with its offset. */
+export const PlanWaiting = Triaged.extend({ until: z.iso.datetime({ offset: true }) });
 
 /** After triage asked a person first: its reason or question, and, when it asks to close the scanner finding the card is, the note and why; a question stored before it could has none. */
 export const Asking = Seen.extend({

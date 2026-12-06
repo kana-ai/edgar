@@ -287,6 +287,22 @@ describe("the planner's close", () => {
     expect(unfixed.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
   });
 
+  test('a fix merged but not yet deployed declines citing its commit and ends done, never a wait, since a deploy is an event and not a clock time', async () => {
+    const sha = 'c'.repeat(40);
+    const fixed = world();
+    fixed.onMain.add(sha);
+    const fact = { kind: 'commit', repository: 'octo/example', sha };
+    fixed.replies.plan = JSON.stringify({
+      decline: 'Merged, waiting on the deploy.',
+      facts: [fact],
+    });
+    const driven = await drive(flow(fixed), fixed, finding);
+    expect(driven.reached).not.toContain('plan-wait');
+    expect(moves(fixed).at(-1)).toBe('done');
+    const plan = fixed.prompts.find((prompt) => prompt.includes('Plan the change.')) ?? '';
+    expect(plan).toContain('a fix already on the default branch still declines citing its commit');
+  });
+
   test('a decline citing a commit on the default branch ends already fixed even when a fix exists, never with a person', async () => {
     const sha = 'e'.repeat(40);
     const fixed = world();

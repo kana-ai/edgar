@@ -1,6 +1,7 @@
 import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import type { z } from 'zod';
+import { planReply } from '../../src/card/parts';
 import { cardToPr } from '../../src/card/workflow';
 import type { HeardPart, PartEnded } from '../../src/shared/ports';
 import type { Halt as HaltState } from '../../src/shared/state';
@@ -551,5 +552,15 @@ describe('the hearing of part endings', () => {
       );
       expect(past.map((step) => step.name)).toEqual([]);
     }
+  });
+});
+
+describe("the planner's wait", () => {
+  test('a wait reads with an ISO time to wait until, and never without one', () => {
+    const reply = planReply(world().project);
+    const wait = { wait: 'The fixed release is not a day old yet.', until: '2026-01-03T04:00:00Z' };
+    expect(reply.safeParse(wait).success).toBe(true);
+    expect(reply.safeParse({ wait: wait.wait }).success).toBe(false);
+    expect(reply.safeParse({ ...wait, until: 'tomorrow' }).success).toBe(false);
   });
 });
