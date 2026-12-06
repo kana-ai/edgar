@@ -4,7 +4,7 @@ The `screenshots` extension shows what a change does to the pages it reaches: pi
 
 ## What it does
 
-- It looks at the files a change touched. A change that cannot draw a page runs nothing and says nothing.
+- It looks at the files a change touched, and errs toward looking: pages, components, templates a server fills, style sheets, pictures and fonts, the settings of a framework, a build tool, a story book or design tokens, and a script below a folder that holds any of them. A change that cannot draw a page runs nothing and says nothing. A change that can always gets pictures or a line that says why there are none, such as a project that turns them off or no page or story that shows it.
 - It finds the pages by itself, in a project of plain files and in one that builds its pages with any framework. No project has to list its pages. One that needs it can [say how](#settings-of-a-project) they are made.
 - It opens each page in a browser, on a clean copy of the base commit and on one with the change, and follows the links of the site.
 - A page that looks different is shown before and after. A new page is shown as new, and one that is gone as it was.
@@ -87,7 +87,7 @@ pages = ["/", "/settings"]
 
 | Key       | Type            | Default | Allowed values                                                         | What it does                                                                                                                                                                                                  |
 | --------- | --------------- | ------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `enabled` | boolean         | `true`  | `true`, `false`                                                        | `false` takes no picture of this project.                                                                                                                                                                     |
+| `enabled` | boolean         | `true`  | `true`, `false`                                                        | `false` takes no picture of this project; a change that can draw a page says so on its pull request.                                                                                                          |
 | `folder`  | string          | `.`     | A folder of the repository; only with `prepare` or `serve`             | Where the two lines run. A change in it uses them; a change outside it is found [as above](#how-it-finds-the-pages).                                                                                          |
 | `prepare` | string          | none    | A line of the shell, at most 1,000 characters                          | Runs in place of the install and the `build` script, on both copies, where only the package registries are reachable. Without `serve`, its pages are found [as a build's](#how-it-builds).                    |
 | `serve`   | string          | none    | A line of the shell, at most 1,000 characters                          | Serves the pages, in place of what a build made, with no network. It is told its port in `PORT`, or says its own address. Without `prepare`, the package in the folder, if any, is installed and built first. |
@@ -129,7 +129,7 @@ Nothing itself. EDGAR puts the section on the pull request and keeps the picture
 - A page is waited for until it asks for nothing more, 10 seconds at most, and then shown as it is. A stream it keeps open is not waited for.
 - A build may take four minutes, and a server one minute to be ready.
 - A build that reads a service, a database or a private registry fails, and the section says which step did. The project's own [setup steps](../reference/configuration.md) run first, and can install what the build needs. The project's [`prepare` and `serve`](#settings-of-a-project) can do without it.
-- A change to code alone, such as a handler of a server that draws pages, takes no picture: a changed file must be one a page is made of.
+- A change to code alone, such as a handler of a server that draws pages, takes no picture: a changed file must be one a page is made of, or a script below a folder of pages.
 - It shares the time all evidence providers have: 20 minutes together. A look that was stopped counts what it left out as not looked at, never as new or gone.
 - A change that reaches a story shows stories only. An import through a name that a bundler or `tsconfig.json` maps to another path is followed only when the paths end the same; a change of a configuration file, such as Tailwind's, reaches no story.
 - Not yet built: pages behind a sign-in, other window sizes, dark colours, and pages after a click.
@@ -146,7 +146,8 @@ A failure of the sandbox itself has its own code, such as `error_check_refused` 
 
 ## Troubleshooting
 
-- **No section appears.** The change touched no file that draws a page, no page was found over it, or the project sets `enabled = false`.
+- **No section appears.** The change touched no file that can draw a page, or only the settings of a package or its compiler.
+- **The section says there is no picture.** The project sets `enabled = false`, or no page or story that shows the change was found: name its `pages`, or its `prepare` and `serve` lines.
 - **The section says why there is no picture of a folder.** It names the copy and the step: the program that builds it is not on the host, its packages could not be installed, its `prepare` line or its build failed, nothing makes or serves a page, or its server was not ready. EDGAR's log has the line `screenshots program failed` with what the step said.
 - **Every page is `not ready in time` or could not be drawn.** The browser does not run as an agent user. EDGAR's log has the line `screenshots program failed` with what it said.
 - **A page is named as not compared.** It differs each time it is drawn, so a difference would say nothing.

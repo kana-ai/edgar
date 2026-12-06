@@ -19,12 +19,12 @@ import { readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { errors } from '../error';
 import type { Built, Lines, Plan, Source } from '../program/shapes';
-import { drawn, within } from '../program/site';
+import { drawn, marks, within } from '../program/site';
 import { addressOf } from '../program/walk';
 import { programSources } from '../source/files';
 import { builtOf, foundOf, lookOf } from './answer';
 import { compared, type Looked } from './compare';
-import { unseen } from './failure';
+import { unseen, untaken } from './failure';
 import { shown } from './section';
 import { Settings } from './settings';
 
@@ -242,29 +242,41 @@ function changedIn(work: Work, root: string): string[] {
 }
 
 /**
- * Tells whether a changed file can draw a page: a script only where the files of a page are beside it, which are read by their names alone.
+ * Tells whether a folder of the checkout, or one above it, holds the files of a page or the settings of a framework, each folder read once.
  * @param checkout The run's checkout.
- * @param path The file.
- * @returns True when it can.
+ * @param folder The folder, `.` for the top.
+ * @param read The folders read so far, with what they hold.
+ * @returns True when one does.
  */
-async function draws(checkout: string, path: string): Promise<boolean> {
-  const does = drawn(path);
-  if (does !== 'script') return does !== 'none';
-  const names = await fromPromise(() => readdir(join(checkout, dirname(path))), describeThrown);
-  return names.ok && names.value.some((name) => drawn(name) === 'page');
+async function underPages(
+  checkout: string,
+  folder: string,
+  read: Map<string, boolean>,
+): Promise<boolean> {
+  const known = read.get(folder);
+  if (known !== undefined) return known;
+  const names = await fromPromise(() => readdir(join(checkout, folder)), describeThrown);
+  const here = names.ok && names.value.some((name) => marks(name));
+  const above = dirname(folder);
+  const found = here || (folder !== '.' && (await underPages(checkout, above, read)));
+  read.set(folder, found);
+  return found;
 }
 
 /**
- * Keeps the changed files that can draw a page, as many as a plan may name.
+ * Keeps the changed files that can draw a page, as many as a plan may name: a script only below a folder that holds the files of a page or the settings of a framework, which are read by their names alone.
  * @param request The change.
  * @returns The files.
  */
 async function drawing({ checkout, changedPaths }: EvidenceRequest): Promise<string[]> {
   const kept: string[] = [];
+  const read = new Map<string, boolean>();
   let characters = 0;
   for (const path of changedPaths) {
     if (kept.length === planned.files) break;
-    if (!(await draws(checkout, path))) continue;
+    const does = drawn(path);
+    if (does === 'none') continue;
+    if (does === 'script' && !(await underPages(checkout, dirname(path), read))) continue;
     characters += path.length;
     if (characters > planned.characters) break;
     kept.push(path);
@@ -288,14 +300,12 @@ function linesFor(
 }
 
 /**
- * Takes the pictures of the pages a change reaches, before and after. A change with no file that can draw a page runs nothing, and neither does a project that turned them off.
+ * Takes the pictures of the pages or stories that show the changed files that can draw a page, before and after.
  * @param work The collection.
- * @returns The evidence, or why it could not be taken.
+ * @param changed The changed files that can draw a page.
+ * @returns The evidence, empty when nothing shows them, or why it could not be taken.
  */
-async function collected(work: Work): Promise<Result<RunEvidence, ProviderError>> {
-  if (!work.settings.enabled) return ok(nothing);
-  const changed = await drawing(work.request);
-  if (changed.length === 0) return ok(nothing);
+async function taken(work: Work, changed: string[]): Promise<Result<RunEvidence, ProviderError>> {
   const lines = linesFor(work.settings, changed);
   if (lines !== undefined)
     return builtThrough(work, { folder: work.settings.folder, stories: [], lines });
@@ -328,6 +338,20 @@ async function collected(work: Work): Promise<Result<RunEvidence, ProviderError>
       found.value satisfies never;
       throw new Error('unreachable');
   }
+}
+
+/**
+ * Takes the pictures of the pages a change reaches, before and after. A change with no file that can draw a page runs nothing and says nothing; one that can draw a page always shows pictures or says why there are none, such as a project that turned them off.
+ * @param work The collection.
+ * @returns The evidence, or why it could not be taken.
+ */
+async function collected(work: Work): Promise<Result<RunEvidence, ProviderError>> {
+  const changed = await drawing(work.request);
+  if (changed.length === 0) return ok(nothing);
+  if (!work.settings.enabled) return ok(untaken(changed, true));
+  const evidence = await taken(work, changed);
+  if (!evidence.ok || evidence.value.section !== '') return evidence;
+  return ok(untaken(changed, false));
 }
 
 /**

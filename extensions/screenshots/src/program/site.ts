@@ -3,13 +3,22 @@ import type { Found } from './shapes';
 /** The most pages a look starts from, and the most it looks at. */
 export const pageLimit = 40;
 
-/** A page, or a file only a page is made of. */
-const pageFile = /\.(?:html?|css|scss|sass|less|jsx|tsx|vue|svelte|astro)$/i;
+/** A page, a template a server fills, or a file only a page is made of. */
+const pageFile =
+  /(?:\.(?:html?|css|scss|sass|less|styl|pcss|postcss|jsx|tsx|vue|svelte|astro|mdx|hbs|handlebars|ejs|pug|jade|njk|nunjucks|liquid|erb|haml|slim|twig|mustache|jinja2?|j2|gohtml|tmpl|cshtml|razor|heex|leex|eex|jsp)|\.blade\.php)$/i;
+
+/** The settings of a framework, a build tool or a story book, which a page may be made of and which mark a folder of pages. */
+const frameworkFile =
+  /(?:^|\/)(?:(?:vite|next|nuxt|astro|svelte|remix|gatsby|webpack|rollup|rspack|tailwind|postcss|quasar|vue)\.config\.[cm]?[jt]s|angular\.json|\.storybook(?:\/[^/]+)?)$/i;
+
+/** The settings of a package, its compiler or its design tokens, which a page may be made of as much as a program with none. */
+const settingFile =
+  /(?:^|\/)(?:package\.json|tsconfig(?:\.[\w-]+)?\.json|[\w.-]*tokens?\.json|tokens\/[^/]+\.json)$/i;
 
 /** A file a page may be made of, which a program with no page has too. */
 const partFile = /\.(?:m?js|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf)$/i;
 
-/** A script, which draws a page only beside the files of one. */
+/** A script, which draws a page only below a folder of pages. */
 const scriptFile = /\.(?:m?ts|m?js)$/i;
 
 /** A file a browser opens as a page. */
@@ -22,8 +31,26 @@ const htmlFile = /\.html?$/i;
  */
 export function drawn(path: string): 'page' | 'part' | 'script' | 'none' {
   if (pageFile.test(path)) return 'page';
-  if (partFile.test(path)) return 'part';
+  if (partFile.test(path) || frameworkFile.test(path) || settingFile.test(path)) return 'part';
   return scriptFile.test(path) ? 'script' : 'none';
+}
+
+/**
+ * Tells whether a file's name marks its folder as one of pages: a page's file, or the settings of a framework.
+ * @param name The file's name or path.
+ * @returns True when it does.
+ */
+export function marks(name: string): boolean {
+  return pageFile.test(name) || frameworkFile.test(name);
+}
+
+/**
+ * Tells whether a file is only the settings of a package, its compiler or its design tokens, which alone say too little to tell a reader there is no picture.
+ * @param path The file.
+ * @returns True when it is.
+ */
+export function bare(path: string): boolean {
+  return settingFile.test(path);
 }
 
 /**
@@ -58,7 +85,7 @@ export function within(folder: string, path: string): string | undefined {
 }
 
 /**
- * Tells whether a changed file of a folder that builds its pages can draw one: a page's file always, a script beside a page's file, and a picture or font where the folder has any.
+ * Tells whether a changed file of a folder that builds its pages can draw one: a page's file always, and any other file where the folder has the files of a page.
  * @param files The files of the copy.
  * @param builder The folder.
  * @param path The changed file.
@@ -66,11 +93,9 @@ export function within(folder: string, path: string): string | undefined {
  */
 function reaches(files: ReadonlySet<string>, builder: string, path: string): boolean {
   if (pageFile.test(path)) return true;
-  const script = scriptFile.test(path);
-  const top = script ? (foldersOf(path).at(-1) ?? '.') : builder;
   return [...files].some((file) => {
-    const name = within(top, file);
-    return name !== undefined && pageFile.test(name) && !(script && name.includes('/'));
+    const name = within(builder, file);
+    return name !== undefined && pageFile.test(name);
   });
 }
 

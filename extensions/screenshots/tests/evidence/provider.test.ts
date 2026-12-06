@@ -156,6 +156,21 @@ describe('screenshots', () => {
     await rm(checkout, { recursive: true });
   });
 
+  test('runs for a changed script below a folder with the files of a page or the settings of a framework', async () => {
+    const checkout = await mkdtemp(join(tmpdir(), 'screenshots-checkout-'));
+    await mkdir(join(checkout, 'web/src/lib'), { recursive: true });
+    await mkdir(join(checkout, 'site/lib'), { recursive: true });
+    await mkdir(join(checkout, 'server'));
+    await writeFile(join(checkout, 'web/src/main.tsx'), 'x');
+    await writeFile(join(checkout, 'site/next.config.mjs'), 'x');
+    await writeFile(join(checkout, 'server/main.ts'), 'x');
+    const none = [left({ 'found.json': { kind: 'none' } })];
+    const changed = ['web/src/lib/format.ts', 'site/lib/a.ts', 'server/main.ts'];
+    const found = await ask(none, changed, checkout);
+    expect(planIn(found.ran[0])).toEqual({ task: 'find', changed: changed.slice(0, 2) });
+    await rm(checkout, { recursive: true });
+  });
+
   test('finds the pages, then looks at the base, the change and the base again, with no network', async () => {
     const base = look({ '/': png, '/a.html': png });
     const { given, ran } = await ask([
@@ -211,8 +226,22 @@ describe('screenshots', () => {
     expect(given.ok ? given.value.section : '').toContain('looks the same as before');
   });
 
-  test('says nothing when there are no pages', async () => {
-    const none = await ask([left({ 'found.json': { kind: 'none' } })]);
+  test('says why there is no picture when no page or story shows a change that can draw one', async () => {
+    const none = await ask([left({ 'found.json': { kind: 'none' } })], ['web/a.css', 'web/b.css']);
+    const section = none.given.ok ? none.given.value.section : '';
+    expect(section).toStartWith('### Screenshots\n\nThere is no picture of this change:');
+    expect(section).toContain('`web/a.css`');
+    expect(section).toContain('no page or story that shows them was found');
+    const found = left({
+      'found.json': { kind: 'stories', folder: 'app', stories: ['app/z.stories.tsx'] },
+    });
+    const untold = made({ kind: 'stories', root: 'app/book', stories: [] });
+    const told = await ask([found, untold, untold], ['app/z.tsx']);
+    expect(told.given.ok ? told.given.value.section : '').toContain('`app/z.tsx`');
+  });
+
+  test('says nothing when only the settings of a package changed and no page shows them', async () => {
+    const none = await ask([left({ 'found.json': { kind: 'none' } })], ['package.json']);
     expect(none.given).toEqual(ok({ section: '', files: [] }));
   });
 
@@ -483,10 +512,14 @@ describe('screenshots', () => {
 });
 
 describe('the settings of a project', () => {
-  test('turn the pictures off', async () => {
+  test('turn the pictures off, which a change that can draw a page is told', async () => {
     const { given, ran } = await ask([], ['web/a.html'], '/nowhere', { enabled: false });
-    expect(given).toEqual(ok({ section: '', files: [] }));
+    expect(given.ok ? given.value.section : '').toBe(
+      '### Screenshots\n\nThere is no picture of this change: the project turns pictures off, and it touches files that can draw a page, such as `web/a.html`.',
+    );
     expect(ran).toEqual([]);
+    const quiet = await ask([], ['src/a.go'], '/nowhere', { enabled: false });
+    expect(quiet.given).toEqual(ok({ section: '', files: [] }));
   });
 
   test('build and serve a folder with their own lines, without looking for its pages', async () => {

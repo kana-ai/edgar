@@ -1,5 +1,6 @@
 import type { RunEvidence, SandboxProgram } from '@edgar/core';
 import type { Built } from '../program/shapes';
+import { bare } from '../program/site';
 
 /** Why a copy's pages could not be reached: a step of its build failed, or its own server was not ready. */
 export type Failure = Extract<Built, { kind: 'failed' }>['step'] | 'server';
@@ -52,4 +53,23 @@ export function unseen(
     section: `### Screenshots\n\nThere is no picture of ${named}: ${where}, ${reason}.`,
     files: [],
   };
+}
+
+/**
+ * Says that a change that can draw a page has no picture, and why: the project turns them off, or no page or story that shows it was found.
+ * @param changed The changed files that can draw a page.
+ * @param off Whether the project turns them off.
+ * @returns The section, or nothing when only the settings of a package changed.
+ */
+export function untaken(changed: readonly string[], off: boolean): RunEvidence {
+  const telling = changed.filter((path) => !bare(path));
+  if (telling.length === 0) return { section: '', files: [] };
+  const named = telling
+    .slice(0, 3)
+    .map((path) => `\`${path.replaceAll(/[^A-Za-z0-9/._@-]/g, '?').slice(0, 80)}\``)
+    .join(', ');
+  const why = off
+    ? `the project turns pictures off, and it touches files that can draw a page, such as ${named}.`
+    : `it touches files that can draw a page, such as ${named}, but no page or story that shows them was found. A project can name its pages, or the lines that build and serve them, in its settings of this extension.`;
+  return { section: `### Screenshots\n\nThere is no picture of this change: ${why}`, files: [] };
 }
