@@ -9,6 +9,7 @@ import {
   type EvidenceRequest,
   type Problem,
   type ProviderError,
+  upstreamId,
 } from '@edgar/core';
 import {
   adoptable,
@@ -31,11 +32,14 @@ import {
 } from '../../src/card/catalog';
 import { cardAnswers } from '../../src/card/catalog';
 import { cardToPr } from '../../src/card/workflow';
+import { announceEnded } from '../../src/card/cycle';
+import { unjudged } from '../../src/card/revet';
 import { checksSeconds } from '../../src/shared/define';
 import type { TreeFacts } from '../../src/shared/ports';
 import {
   base,
   drive,
+  locally,
   made,
   moves,
   ports,
@@ -260,9 +264,9 @@ describe('cardToPr', () => {
       'pace',
       'forge:findPull',
       'forge:openDraft',
-      `owe:comment:opened:${run}`,
       'forge:editBody',
       'forge:ready',
+      `owe:comment:opened:${run}`,
       'owe:status',
       `owe:comment:merged:${run}`,
       'owe:status',
@@ -309,7 +313,7 @@ describe('cardToPr', () => {
     expect(comments(state)).toEqual([
       [
         `comment:opened:${run}`,
-        `I opened a pull request for this: ${pullLink}. My checks ran on this change: unit passed. The test written for the fault, button, failed on the base commit, as it must. CI is running. It needs a review and a merge.`,
+        `I opened a pull request for this: ${pullLink}. My checks ran on this change: unit passed. The test written for the fault, button, failed on the base commit, as it must. CI passed. It needs a review and a merge.`,
       ],
       [`comment:merged:${run}`, `Merged in ${pullLink}.`],
     ]);
@@ -343,7 +347,7 @@ describe('cardToPr', () => {
     [
       'no checks and CI',
       { checks: [], ci: 'expected' as const },
-      'No check of mine ran on this change: the project lists none. The test written for the fault, button, failed on the base commit, as it must. CI is running.',
+      'No check of mine ran on this change: the project lists none. The test written for the fault, button, failed on the base commit, as it must. CI passed.',
     ],
     [
       'checks and no CI',
@@ -399,6 +403,7 @@ describe('cardToPr', () => {
       mount: 'github',
       repository: 'octo/example',
       number: 7,
+      announce: false,
     });
   });
 
@@ -1515,7 +1520,7 @@ describe('card status', () => {
     expect(moves(declined)).toEqual(['working:edgar', 'waiting:requester']);
   });
 
-  test('moves a held change straight to review, since its draft asks nobody', async () => {
+  test('never moves a held change to review: its draft stays in working, since nothing asks for its review', async () => {
     const state = world();
     state.replies.vet = JSON.stringify({
       untested: [],
@@ -1526,7 +1531,7 @@ describe('card status', () => {
       recommendation: 'stop',
     });
     await drive(flow(state), state, team);
-    expect(moves(state)).toEqual(['working:edgar', 'review', 'done']);
+    expect(moves(state)).toEqual(['working:edgar', 'done']);
   });
 
   test('moves the card to waiting, handed to the person who asked, when triage says a person must act', async () => {
@@ -3076,7 +3081,7 @@ describe('CI', () => {
     const later = new Date(start.getTime() + 3 * 60_000);
     const timed = {
       ...ports(state),
-      now: () => (state.log.includes(`owe:comment:opened:${run}`) ? later : start),
+      now: () => (state.stored.has('opened') ? later : start),
     };
     const built = cardToPr(timed);
     if (!built.ok) throw new Error(built.error.code);
@@ -3778,7 +3783,7 @@ describe('cardToPr limits', () => {
     const late = new Date(start.getTime() + 31 * 60_000);
     const timed = {
       ...ports(state),
-      now: () => (state.log.includes(`owe:comment:opened:${run}`) ? late : start),
+      now: () => (state.stored.has('opened') ? late : start),
     };
     const built = cardToPr(timed);
     if (!built.ok) throw new Error(built.error.code);
@@ -3787,8 +3792,11 @@ describe('cardToPr limits', () => {
     expect(state.log).not.toContain('forge:ready');
     expect(comments(state).at(-1)).toEqual([
       `comment:ended:${run}`,
-      `I left my pull request ${pullLink} as a draft: its CI did not finish within the time this workspace allows.`,
+      `I left my pull request ${pullLink} as a draft: its CI did not finish within the time this workspace allows. It is a draft, not ready for review.`,
     ]);
+    expect(state.stored.get('ended')).toMatchObject({
+      watch: { mount: 'github', repository: 'octo/example', number: 7, announce: true },
+    });
   });
 
   test('CI still running within ci_wait_minutes keeps waiting', async () => {
@@ -4237,6 +4245,7 @@ describe('no question after implementation', () => {
   });
   const heldWhy =
     'as a draft because the submit path also writes payments, and no check drove it. What to check: Is a charge sent again after a timeout safe for the payments service?';
+  const notReady = 'It is a draft, not ready for review.';
 
   test('a held change opens a draft pull request that says why and what to check, never marks it ready, asks nobody, and waits for the merge', async () => {
     const state = world();
@@ -4250,11 +4259,12 @@ describe('no question after implementation', () => {
     expect(driven.reached).toContain('merge');
     expect(state.drafts[0]?.body).toContain(`I chose to open this ${heldWhy}`);
     expect(state.edits.at(-1)?.body).toContain(`I chose to open this ${heldWhy}`);
-    expect(comments(state)).toContainEqual([
-      `comment:draft:${run}`,
-      `I opened my pull request ${pullLink} ${heldWhy}`,
+    expect(comments(state)).toEqual([
+      [`comment:draft:${run}`, `I opened my pull request ${pullLink} ${heldWhy} ${notReady}`],
+      [`comment:merged:${run}`, `Merged in ${pullLink}.`],
     ]);
-    expect(moves(state)).toEqual(['working:edgar', 'review', 'done']);
+    expect(state.notified).toEqual([]);
+    expect(moves(state)).toEqual(['working:edgar', 'done']);
   });
 
   test('a review loop that never gets clean plans again twice, then ends declined with the blocker on the card, asking nobody', async () => {
@@ -4290,10 +4300,13 @@ describe('no question after implementation', () => {
     expect(state.edits.at(-1)?.body).toContain(
       'This repository has no CI and Edgar ran no checks, so nothing tested this change. The pull request stays a draft.',
     );
-    expect(comments(state)).toContainEqual([
-      `comment:draft:${run}`,
-      `I left my pull request ${pullLink} as a draft: this repository has no CI, so nothing has tested it. No check of mine ran on this change: the project lists none. The test written for the fault, button, failed on the base commit, as it must.`,
+    expect(comments(state).slice(0, -1)).toEqual([
+      [
+        `comment:draft:${run}`,
+        `I left my pull request ${pullLink} as a draft: this repository has no CI, so nothing has tested it. No check of mine ran on this change: the project lists none. The test written for the fault, button, failed on the base commit, as it must. ${notReady}`,
+      ],
     ]);
+    expect(state.notified).toEqual([]);
   });
 
   test("the implementer's spent refusals plan again twice, then end the run declined with the refusal on the card, asking nobody", async () => {
@@ -6200,3 +6213,543 @@ const unexpectedRead: ProviderError = {
   target: undefined,
   cause: undefined,
 };
+
+describe('a pull request is announced only once it is ready for review', () => {
+  const pushedHead = 'e'.repeat(40);
+  const laterHead = 'f'.repeat(40);
+  const held = {
+    untested: [],
+    risk: 'high',
+    riskReason: 'Every database connection now requires TLS, and no check could test that',
+    verdict: 'hold',
+    question: 'Does every database the service reaches accept TLS',
+    recommendation: 'stop',
+  };
+  const shipped = {
+    untested: [],
+    risk: 'low',
+    riskReason: 'CI ran the whole test suite on the head and it passed',
+    verdict: 'ship',
+  };
+
+  /**
+   * The merge wait's word when a revision pushed to the pull request and handed the push over.
+   * @param head The pushed head.
+   * @param vetting The revision's verifier verdict.
+   * @returns The signal's payload.
+   */
+  function handed(head: string, vetting: object): object {
+    return { repository: 'octo/example', number: 7, state: 'pushed', url: pullUrl, head, vetting };
+  }
+
+  /**
+   * Lists what told people of the pull request: the opened comment, the ready notices and the moves to review.
+   * @param state The world.
+   * @returns Each announcement, in order of kind.
+   */
+  function announcements(state: World): readonly string[] {
+    return [
+      ...comments(state)
+        .filter(([slot]) => slot === `comment:opened:${run}`)
+        .map(() => 'opened'),
+      ...state.notified.filter((entry) => entry.key === 'pulls_ready').map(() => 'pulls_ready'),
+      ...moves(state).filter((stage) => stage.startsWith('review')),
+    ];
+  }
+
+  test('a held draft tells the card only why it is held, and nothing else, until it is merged', async () => {
+    const state = world();
+    state.replies.vet = JSON.stringify(held);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).not.toContain('forge:ready');
+    expect(announcements(state)).toEqual([]);
+    expect(comments(state)[0]?.[1]).toEndWith('It is a draft, not ready for review.');
+  });
+
+  test('a person marking the held draft ready announces it once, with the card moved to review then', async () => {
+    const state = world();
+    state.replies.vet = JSON.stringify(held);
+    state.pulls = [{ number: 7, state: 'ready', url: pullUrl, head: made }];
+    const watches: unknown[] = [];
+    const seen = (next: World) => {
+      watches.push(next.stored.get('merge'));
+    };
+    state.effects.merge = [seen, seen];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.slice(driven.reached.indexOf('merge'))).toEqual([
+      'merge',
+      'merged',
+      'merge',
+      'merged',
+      'ended',
+    ]);
+    expect(watches.map((watch) => PullWatch.parse(watch).announce)).toEqual([true, false]);
+    expect(comments(state).map(([slot]) => slot)).toEqual([
+      `comment:draft:${run}`,
+      `comment:opened:${run}`,
+      `comment:merged:${run}`,
+    ]);
+    expect(state.notified).toMatchObject([{ key: 'pulls_ready', notice: { draft: false } }]);
+    expect(moves(state)).toEqual(['working:edgar', 'review', 'done']);
+  });
+
+  test("the verifier's second look that ships a held change announces it only after it is marked ready", async () => {
+    const state = world();
+    state.replies.vet = JSON.stringify(held);
+    state.replies.revet = JSON.stringify(shipped);
+    await drive(flow(state), state, team);
+    const readied = state.log.indexOf('forge:ready');
+    expect(readied).toBeGreaterThan(-1);
+    expect(state.log.indexOf(`owe:comment:opened:${run}`)).toBeGreaterThan(readied);
+    expect(announcements(state)).toEqual(['opened', 'pulls_ready', 'review']);
+  });
+
+  test('a revision that gets the held draft ready announces it then, once, and a later held push only says why it is a draft again', async () => {
+    const state = world();
+    state.replies.vet = JSON.stringify(held);
+    state.pulls = [handed(pushedHead, shipped), handed(laterHead, held)];
+    state.effects.merge = [
+      (next) => {
+        next.heads.set(`edgar/${run}`, pushedHead);
+        next.replies.revet = JSON.stringify(shipped);
+      },
+      (next) => {
+        next.heads.set(`edgar/${run}`, laterHead);
+        next.holds.add(`${laterHead}>${pushedHead}`);
+        next.replies.revet = JSON.stringify(held);
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain('forge:toDraft');
+    expect(comments(state).map(([slot]) => slot)).toEqual([
+      `comment:draft:${run}`,
+      `comment:opened:${run}`,
+      `comment:draft-2:${run}`,
+      `comment:merged:${run}`,
+    ]);
+    expect(announcements(state)).toEqual(['opened', 'pulls_ready', 'review']);
+  });
+
+  test('a ready pull request announced at once is never announced again after a push a revision hands over', async () => {
+    const state = world();
+    state.pulls = [handed(pushedHead, shipped)];
+    state.effects.merge = [
+      (next) => {
+        next.heads.set(`edgar/${run}`, pushedHead);
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(announcements(state)).toEqual(['opened', 'pulls_ready', 'review', 'review']);
+  });
+});
+
+describe('a run adopted from before Edgar kept whether it announced its pull request', () => {
+  const pushedHead = 'e'.repeat(40);
+  const held = {
+    untested: [],
+    risk: 'high',
+    riskReason: 'Every database connection now requires TLS, and no check could test that',
+    verdict: 'hold',
+    question: 'Does every database the service reaches accept TLS',
+    recommendation: 'stop',
+  };
+  const shipped = {
+    untested: [],
+    risk: 'low',
+    riskReason: 'CI ran the whole test suite on the head and it passed',
+    verdict: 'ship',
+  };
+
+  /**
+   * Makes the run waiting for the merge look as a release before this one stored it: no word on its state or its watch of whether it announced.
+   * @param next The world at the merge wait.
+   */
+  function adopted(next: World): void {
+    const { unannounced: _unannounced, ...old } = z
+      .object({ unannounced: z.unknown() })
+      .partial()
+      .loose()
+      .parse(next.stored.get('watch'));
+    next.stored.set('watch', old);
+    const { announce: _announce, ...watch } = PullWatch.parse(next.stored.get('merge'));
+    next.stored.set('merge', watch);
+  }
+
+  /**
+   * Lists what told people of the pull request: the opened comment, the ready notices and the moves to review.
+   * @param state The world.
+   * @returns Each announcement, in order of kind.
+   */
+  function announcements(state: World): readonly string[] {
+    return [
+      ...comments(state)
+        .filter(([slot]) => slot === `comment:opened:${run}`)
+        .map(() => 'opened'),
+      ...state.notified.filter((entry) => entry.key === 'pulls_ready').map(() => 'pulls_ready'),
+      ...moves(state).filter((stage) => stage.startsWith('review')),
+    ];
+  }
+
+  test('a held draft nothing announced is announced once when a person marks it ready', async () => {
+    const state = world();
+    state.replies.vet = JSON.stringify(held);
+    state.pulls = [{ number: 7, state: 'ready', url: pullUrl, head: made }];
+    state.effects.merge = [adopted];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(announcements(state)).toEqual(['opened', 'pulls_ready', 'review']);
+  });
+
+  test("a held draft nothing announced is announced once when Edgar's own decision on a push readies it", async () => {
+    const state = world();
+    state.replies.vet = JSON.stringify(held);
+    state.pulls = [
+      {
+        repository: 'octo/example',
+        number: 7,
+        state: 'pushed',
+        url: pullUrl,
+        head: pushedHead,
+        vetting: shipped,
+      },
+    ];
+    state.effects.merge = [
+      (next) => {
+        adopted(next);
+        next.heads.set(`edgar/${run}`, pushedHead);
+        next.replies.revet = JSON.stringify(shipped);
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain('forge:ready');
+    expect(announcements(state)).toEqual(['opened', 'pulls_ready', 'review']);
+  });
+
+  test('a held draft whose old run queued a draft notice is announced once when a person marks it ready, its opened comment edited in place', async () => {
+    const state = world();
+    state.replies.vet = JSON.stringify(held);
+    state.pulls = [{ number: 7, state: 'ready', url: pullUrl, head: made }];
+    const legacy = 'I opened a draft pull request for this.';
+    state.effects.merge = [
+      (next) => {
+        adopted(next);
+        next.owed.push({
+          operationId: `${run}:comment:opened`,
+          target: upstreamId.parse('octo/example#12'),
+          slot: `comment:opened:${run}`,
+          desired: legacy,
+          queuedAt: new Date(0),
+        });
+        next.notified.push({
+          key: 'pulls_ready',
+          notice: {
+            kind: 'pulls_ready',
+            draft: true,
+            card: undefined,
+            change: undefined,
+            summary: 'Fix the button',
+            source: undefined,
+            behalf: undefined,
+            pulls: [],
+            risk: undefined,
+          },
+        });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const opened = comments(state).filter(([slot]) => slot.includes(':opened:'));
+    expect(opened.map(([slot]) => slot)).toEqual([
+      `comment:opened:${run}`,
+      `comment:opened:${run}`,
+    ]);
+    expect(opened.at(-1)?.[1]).not.toBe(legacy);
+    const ready = state.notified.filter(
+      (entry) => entry.notice.kind === 'pulls_ready' && entry.notice.draft !== true,
+    );
+    expect(ready).toHaveLength(1);
+    expect(moves(state).filter((stage) => stage.startsWith('review'))).toEqual(['review']);
+  });
+
+  test.each([
+    ['a ready notice went out for it', false],
+    ['Edgar last left it ready, though no ready notice is found', true],
+  ])('a pull request announced before is never announced again: %s', async (_name, lost) => {
+    const state = world();
+    state.pulls = [
+      {
+        repository: 'octo/example',
+        number: 7,
+        state: 'pushed',
+        url: pullUrl,
+        head: pushedHead,
+        vetting: shipped,
+      },
+    ];
+    state.effects.merge = [
+      (next) => {
+        adopted(next);
+        next.heads.set(`edgar/${run}`, pushedHead);
+        if (lost) next.notified.splice(0);
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const again = lost
+      ? ['opened', 'review', 'review']
+      : ['opened', 'pulls_ready', 'review', 'review'];
+    expect(announcements(state)).toEqual(again);
+  });
+});
+
+describe('what a comment asked Edgar to do itself, the run does once its gates pass', () => {
+  const held = {
+    untested: [{ what: 'TLS on every database', why: 'No check reaches a database' }],
+    risk: 'high',
+    riskReason: 'Every database connection now requires TLS, and no check could test that',
+    verdict: 'hold',
+    question: 'Does every database the service reaches accept TLS',
+    recommendation: 'stop',
+  };
+  const untouched = {
+    untested: [],
+    risk: 'low',
+    riskReason: 'No code changed with this comment.',
+    verdict: 'ship',
+  };
+
+  /**
+   * Drives a run whose merge wait hears a comment's asks with no push, at the head Edgar already decided on.
+   * @param vet The verifier's verdict, also on its second look.
+   * @param asks What the comment asked.
+   * @param vetting The verdict the hand-over went with.
+   * @returns The world.
+   */
+  async function asked(vet: unknown, asks: unknown, vetting: unknown = untouched): Promise<World> {
+    const state = world();
+    state.replies.vet = JSON.stringify(vet);
+    state.pulls = [
+      {
+        repository: 'octo/example',
+        number: 7,
+        state: 'pushed',
+        url: pullUrl,
+        head: made,
+        vetting,
+        asks,
+      },
+    ];
+    state.effects.merge = [
+      (next) => {
+        next.replies.revet = JSON.stringify(vet);
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    return state;
+  }
+
+  test("a person's ask to mark ready never lifts a finding the review still upholds", async () => {
+    const leftOpen = [{ what: 'TLS on every database', why: 'Upheld', path: 'src/db.ts' }];
+    const state = await asked(held, { mark: 'ready' }, { ...held, leftOpen });
+    expect(state.log).not.toContain('forge:ready');
+    expect(state.notified.filter((entry) => entry.key === 'pulls_ready')).toEqual([]);
+  });
+
+  test("a person's ask to mark ready never lifts CI that stopped", async () => {
+    const state = world();
+    state.replies.vet = JSON.stringify(held);
+    state.pulls = [
+      {
+        repository: 'octo/example',
+        number: 7,
+        state: 'pushed',
+        url: pullUrl,
+        head: made,
+        vetting: untouched,
+        asks: { mark: 'ready' },
+      },
+    ];
+    state.effects.merge = [
+      (next) => {
+        next.checks = [[{ id: '1', name: 'build', verdict: 'failed' }]];
+        next.shaChecks.set(base, [{ id: '1', name: 'build', verdict: 'passed' }]);
+        next.replies.fix = JSON.stringify({ refusal: 'The build needs a change in another file' });
+      },
+    ];
+    await drive(flow(state), state, team);
+    expect(state.log).toContain('forge:rerun:1');
+    expect(state.log).not.toContain('forge:ready');
+  });
+
+  test('an ask to turn a ready pull request back into a draft does so', async () => {
+    const state = await asked(
+      { untested: [], risk: 'low', riskReason: 'CI passed', verdict: 'ship' },
+      { mark: 'draft' },
+    );
+    expect(state.log.filter((entry) => entry === 'forge:toDraft')).toEqual(['forge:toDraft']);
+  });
+
+  test('an ask for a review asks the forge once the pull request is ready, and an ask to move the card moves it', async () => {
+    const state = await asked(held, { mark: 'ready', review: true, stage: 'waiting' });
+    expect(state.log.indexOf('forge:requestReview')).toBeGreaterThan(
+      state.log.indexOf('forge:ready'),
+    );
+    expect(state.log.filter((entry) => entry === 'forge:requestReview')).toHaveLength(1);
+    expect(moves(state)).toContain('waiting');
+  });
+
+  test("a person's ask holds only on the head it was made on: a catch-up's new head is decided without it", async () => {
+    const state = world();
+    state.replies.vet = JSON.stringify(held);
+    state.conflicts = [];
+    state.replies['catch-up'] = resolved;
+    state.pulls = [
+      {
+        repository: 'octo/example',
+        number: 7,
+        state: 'pushed',
+        url: pullUrl,
+        head: made,
+        vetting: untouched,
+        asks: { mark: 'ready' },
+      },
+      { number: 7, state: 'conflicting', url: pullUrl, head: made },
+    ];
+    state.effects.merge = [
+      (next) => {
+        next.replies.revet = JSON.stringify(held);
+      },
+      (next) => {
+        next.heads.set('main', moved);
+        next.commit = ok({ sha: 'e'.repeat(40) });
+      },
+    ];
+    expect((await drive(flow(state), state, team)).failure).toBeUndefined();
+    expect(state.log).toContain(`merge:${made}:${moved}`);
+    const ready = state.log.indexOf('forge:ready');
+    expect(ready).toBeGreaterThan(-1);
+    expect(state.log.indexOf('forge:toDraft')).toBeGreaterThan(ready);
+  });
+
+  test("a person's ask to mark ready never lifts the hold of a push nobody judged, even once Edgar's checks passed on it", async () => {
+    const state = world();
+    state.replies.vet = JSON.stringify(held);
+    state.pulls = [
+      {
+        repository: 'octo/example',
+        number: 7,
+        state: 'pushed',
+        url: pullUrl,
+        head: made,
+        vetting: unjudged,
+        asks: { mark: 'ready' },
+      },
+    ];
+    state.effects.merge = [
+      (next) => {
+        next.replies.revet = 'not a verdict';
+      },
+    ];
+    expect((await drive(flow(state), state, team)).failure).toBeUndefined();
+    expect(state.checkout).toContain('checks');
+    expect(state.log).not.toContain('forge:ready');
+  });
+
+  test('an ask is not kept through a later hand-over that asks nothing', async () => {
+    const state = world();
+    state.replies.vet = JSON.stringify(held);
+    state.pulls = [
+      {
+        repository: 'octo/example',
+        number: 7,
+        state: 'pushed',
+        url: pullUrl,
+        head: made,
+        vetting: untouched,
+        asks: { mark: 'ready' },
+      },
+      {
+        repository: 'octo/example',
+        number: 7,
+        state: 'pushed',
+        url: pullUrl,
+        head: made,
+        vetting: held,
+      },
+    ];
+    state.effects.merge = [
+      (next) => {
+        next.replies.revet = JSON.stringify(held);
+      },
+    ];
+    expect((await drive(flow(state), state, team)).failure).toBeUndefined();
+    const ready = state.log.indexOf('forge:ready');
+    expect(ready).toBeGreaterThan(-1);
+    expect(state.log.indexOf('forge:toDraft')).toBeGreaterThan(ready);
+  });
+
+  test('an ask for a review of a pull request that stays a draft asks nobody', async () => {
+    const state = await asked(held, { review: true });
+    expect(state.log).not.toContain('forge:requestReview');
+  });
+});
+
+describe('a run that ended with a draft nobody was told of', () => {
+  const held = {
+    untested: [{ what: 'TLS on every database', why: 'No check reaches a database' }],
+    risk: 'high',
+    riskReason: 'Every database connection now requires TLS, and no check could test that',
+    verdict: 'hold',
+    question: 'Does every database the service reaches accept TLS',
+    recommendation: 'stop',
+  };
+  const pull = {
+    number: 7,
+    url: pullUrl,
+    head: `edgar/${run}`,
+    headSha: made,
+    draft: false,
+    state: 'open',
+  } as const;
+
+  /**
+   * Drives a held draft to its merge wait and returns the state the run would end with, and a fresh world for what comes after.
+   * @returns The stored state and the world.
+   */
+  async function ended(): Promise<{ readonly stored: unknown; readonly after: World }> {
+    const state = world();
+    state.replies.vet = JSON.stringify(held);
+    await drive(flow(state), state, team);
+    return { stored: state.stored.get('watch'), after: world() };
+  }
+
+  test('is announced once when a person marks its pull request ready on the forge', async () => {
+    const { stored, after } = await ended();
+    const told = await locally('ended', (context) =>
+      announceEnded(ports(after), context, stored, pull),
+    );
+    expect(told).toBe(true);
+    expect(comments(after).map(([slot]) => slot)).toEqual([`comment:opened:${run}`]);
+    expect(moves(after)).toEqual(['review']);
+    expect(after.notified.map((entry) => entry.key)).toEqual(['pulls_ready']);
+  });
+
+  test('announces nothing while its pull request is a draft, closed, or was announced', async () => {
+    const { stored, after } = await ended();
+    const announced = { ...z.object({}).loose().parse(stored), unannounced: false };
+    const told = await locally('ended', async (context) => [
+      await announceEnded(ports(after), context, stored, { ...pull, draft: true }),
+      await announceEnded(ports(after), context, stored, { ...pull, state: 'closed' }),
+      await announceEnded(ports(after), context, announced, pull),
+    ]);
+    expect(told).toEqual([false, false, false]);
+    expect(after.owed).toEqual([]);
+    expect(after.notified).toEqual([]);
+  });
+});

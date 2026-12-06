@@ -7,7 +7,7 @@ import {
   type ErrorKind,
   type Problem,
 } from '@edgar/core';
-import { PullWatch } from '@edgar/engine';
+import { cardStage, PullWatch } from '@edgar/engine';
 import { z } from 'zod';
 import { FactRef } from '@edgar/agents';
 import { OptionNeeds, Plan, type Json } from '../card/plan';
@@ -556,7 +556,7 @@ const Untested = z.strictObject({ what: prose(300), why: prose(1000) });
 /** One thing a review left open: what and why, as the hold lists it, with the path of the finding it came from, which an entry stored before paths were kept lacks. */
 const LeftOpen = Untested.extend({ path: z.string().min(1).max(500).exactOptional() });
 
-/** What the verifier answers: what no check proved, the risk with its reason, whether the change may go to a ready pull request or must stay a draft, what the diff does in its words, and for a hold what a person reviewing the draft must check, as a question, with the answer it recommends; a reply from before those last fields has none. `leftOpen` is never the verifier's: Edgar sets it on a change pushed with what its review still upholds, which holds the change until a later revision's review clears it, whatever a second look says; an empty list is a revision's review that left nothing open, and none is a verdict that did not review the change; each entry keeps the path of the finding it came from, so a later revision's review finds it again. */
+/** What the verifier answers: what no check proved, the risk with its reason, whether the change may go to a ready pull request or must stay a draft, what the diff does in its words, and for a hold what a person reviewing the draft must check, as a question, with the answer it recommends; a reply from before those last fields has none. `unjudged` is never the verifier's either: Edgar sets it on the hold a push nobody judged carries, kept while that hold holds, so a person's mark-ready never lifts it; `leftOpen` is never the verifier's: Edgar sets it on a change pushed with what its review still upholds, which holds the change until a later revision's review clears it, whatever a second look says; an empty list is a revision's review that left nothing open, and none is a verdict that did not review the change; each entry keeps the path of the finding it came from, so a later revision's review finds it again. */
 export const Vetting = z.strictObject({
   untested: z.array(Untested).max(50),
   risk: z.enum(['low', 'medium', 'high']),
@@ -566,6 +566,7 @@ export const Vetting = z.strictObject({
   question: z.string().trim().pipe(prose(300)).optional(),
   recommendation: HoldOption.optional(),
   leftOpen: z.array(LeftOpen).max(50).exactOptional(),
+  unjudged: z.literal(true).exactOptional(),
 });
 
 /** After the verifier read the change; `claimed` is set once the run claimed its branch, so no other run's change of the same lines pushes after it. */
@@ -670,7 +671,15 @@ const CatchUp = z
   })
   .default(noCatchUp);
 
-/** After the draft pull request was opened, whether the forge said its repository is private, false for a state stored before it did, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, its catch-ups with the base, the head the verifier judged again with CI's result, absent before it did, how many pushes revisions handed over, absent before the first, whether the last push handed over came with no check of Edgar's run on it, whether Edgar last left the pull request a draft or ready and the head it decided on, absent before it first decided, so a person's later choice holds on that head and every new head gets a fresh decision, and the choice a person had made that the last decision overrode, which the card hears, and what CI reported on the head the verifier's second look read, absent before it read any. */
+/** What a person asked in a comment that Edgar's workflow does itself, for the run that opened the pull request to act on once its gates pass: mark it ready or back to a draft, ask for a review, run the checks again, move the card. */
+export const Asks = z.strictObject({
+  mark: z.enum(['draft', 'ready']).exactOptional(),
+  review: z.literal(true).exactOptional(),
+  checks: z.literal(true).exactOptional(),
+  stage: cardStage.exclude(['review']).exactOptional(),
+});
+
+/** After the draft pull request was opened, whether the forge said its repository is private, false for a state stored before it did, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, its catch-ups with the base, the head the verifier judged again with CI's result, absent before it did, how many pushes revisions handed over, absent before the first, whether the last push handed over came with no check of Edgar's run on it, whether Edgar last left the pull request a draft or ready and the head it decided on, absent before it first decided, so a person's later choice holds on that head and every new head gets a fresh decision, and the choice a person had made that the last decision overrode, which the card hears, what CI reported on the head the verifier's second look read, absent before it read any, whether nobody was told of the pull request yet, true when it opens as a draft and false once it is announced ready for review, absent for a state stored before this was kept, which is settled once from what was sent and decided, and what the comment of the last push handed over asked Edgar to do itself, on the head it was handed over at, which holds only while that head stands. */
 export const Drafted = Committed.extend({
   pull: z.strictObject({
     number: z.int().min(1),
@@ -687,6 +696,8 @@ export const Drafted = Committed.extend({
   markedAt: commitId.exactOptional(),
   overrode: z.enum(['draft', 'ready']).exactOptional(),
   reports: CiEvidence.exactOptional(),
+  unannounced: z.boolean().exactOptional(),
+  asks: Asks.extend({ head: commitId }).exactOptional(),
 });
 
 /** A person's instruction for the next round, given beside an option or alone. */
@@ -790,6 +801,14 @@ export const PullClosed = z.object({
     .optional(),
 });
 
+/** What the merge wait ends with when a person marked ready for review a pull request nobody was told of yet: its number, link and the head the forge read. */
+export const PullReadied = z.strictObject({
+  number: z.int(),
+  state: z.literal('ready'),
+  url: z.string(),
+  head: commitId,
+});
+
 /** What the merge wait ends with when the pull request conflicts with its base: its number, link and the head the forge read. */
 export const PullConflict = z.strictObject({
   number: z.int(),
@@ -798,7 +817,7 @@ export const PullConflict = z.strictObject({
   head: commitId,
 });
 
-/** What the merge wait ends with when a revision pushed to the pull request and handed the push over: its repository, number, link, the head it pushed, its verifier's verdict on what it changed, and what Edgar's own checks ran on the pushed tree, absent when none ran on it, as for a review's fixes. */
+/** What the merge wait ends with when a revision pushed to the pull request and handed the push over: its repository, number, link, the head it pushed, or the head it read when it pushed nothing and only asks, its verifier's verdict on what it changed, what Edgar's own checks ran on the pushed tree, absent when none ran on it, as for a review's fixes, and what the comment asked Edgar to do itself. */
 export const PullPushed = z.strictObject({
   repository: z.string().min(1),
   number: z.int(),
@@ -807,6 +826,7 @@ export const PullPushed = z.strictObject({
   head: commitId,
   vetting: Vetting,
   verify: VerifyFacts.exactOptional(),
+  asks: Asks.exactOptional(),
 });
 export type PullPushed = z.infer<typeof PullPushed>;
 
@@ -822,7 +842,7 @@ const errorKinds = [
   'internal',
 ] as const satisfies readonly ErrorKind[];
 
-/** A run that told the card why it ends and now stops with the problem; the step that owed the comment hands it to the last step, since a failing step's writes roll back. */
+/** A run that told the card why it ends and now stops with the problem; the step that owed the comment hands it to the last step, since a failing step's writes roll back; with `watch`, the run leaves a draft nobody was told of, which the pull watch keeps reading after the end, so a person marking it ready announces it. */
 export const Halt = z.strictObject({
   halt: z.strictObject({
     code: z.templateLiteral(['error_', z.string()]),
@@ -830,6 +850,7 @@ export const Halt = z.strictObject({
     message: z.string(),
     fix: z.string(),
   }),
+  watch: PullWatch.exactOptional(),
 });
 
 /** A card whose only ask was a review: Edgar asked for it and told the card, so the run ends done with the pull request's link. */

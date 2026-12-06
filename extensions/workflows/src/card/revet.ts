@@ -161,4 +161,5 @@ export const unjudged: z.infer<typeof Vetting> = {
   verdict: 'hold',
   question: 'Does the push do what was asked, and nothing more?',
   recommendation: 'ship',
+  unjudged: true,
 };

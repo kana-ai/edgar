@@ -101,7 +101,7 @@ function forgeOf(states: ReadonlyMap<number, Said>): Forge {
 }
 
 /**
- * Seeds a run waiting on `pull.closed` with its waiting step.
+ * Seeds a run waiting on `pull.closed` with its waiting step, whose watch says its pull request was announced unless the input says otherwise.
  * @param input The waiting step's input.
  * @returns The run id.
  */
@@ -122,7 +122,9 @@ async function waitingOn(input: unknown): Promise<RunId> {
     name: 'merge',
     kind: 'wait',
     status: 'waiting',
-    input: JSON.stringify(input),
+    input: JSON.stringify(
+      typeof input === 'object' && input !== null ? { announce: false, ...input } : input,
+    ),
   });
   return fence.runId;
 }
@@ -757,7 +759,12 @@ describe('watchPulls reading comments', () => {
       name: 'merge',
       kind: 'wait',
       status: 'waiting',
-      input: JSON.stringify({ mount: 'github', repository: 'acme/app', number: 7 }),
+      input: JSON.stringify({
+        mount: 'github',
+        repository: 'acme/app',
+        number: 7,
+        announce: false,
+      }),
     });
     await placeRun(database(), run, 'running');
     await database()
@@ -849,7 +856,12 @@ describe('watchPulls reading comments', () => {
       created_at: first,
       started_at: first,
       finished_at: first,
-      input: JSON.stringify({ mount: 'github', repository: 'acme/app', number: 7 }),
+      input: JSON.stringify({
+        mount: 'github',
+        repository: 'acme/app',
+        number: 7,
+        announce: false,
+      }),
     });
     const asked: Date[] = [];
     const forge: Forge = {
@@ -909,5 +921,219 @@ describe('watchPulls reading comments', () => {
     const project = await cardRunWaiting();
     await watchPulls(database(), reading([review('review:2', '999')]));
     expect(await revisions(project)).toEqual([]);
+  });
+});
+
+describe('watchPulls on runs that ended with a draft nobody was told of', () => {
+  /**
+   * Seeds a run that ended, its watch kept at its end still asking to hear its pull request marked ready.
+   * @param number Its pull request's number.
+   * @param minutesAgo How long ago it ended.
+   * @param status How it ended.
+   * @returns The run id.
+   */
+  async function endedOn(
+    number: number,
+    minutesAgo: number,
+    status: 'failed' | 'cancelled' = 'failed',
+  ): Promise<RunId> {
+    const fence = await runningRun(database());
+    await database()
+      .updateTable('runs')
+      .set({
+        status,
+        finished_at: new Date(Date.now() - minutesAgo * 60_000),
+        failure: jsonb({ code: 'error_ci_stopped' }),
+      })
+      .where('id', '=', fence.runId)
+      .execute();
+    const watch = { mount: 'github', repository: 'octo/example', number, announce: true };
+    await seedStep(database(), {
+      run_id: fence.runId,
+      name: 'ended',
+      kind: 'local',
+      input: JSON.stringify({ halt: { code: 'error_ci_stopped' }, watch }),
+    });
+    return fence.runId;
+  }
+
+  test('reads each at most once per interval, least recently checked first, stops for good on a merged, closed or unreadable one, and announces each ready one once', async () => {
+    const reads = new Map<number, number>();
+    const said = (number: number): PullRequest['state'] | 'gone' | 'ready' => {
+      if (number <= 107) return 'merged';
+      if (number <= 114) return 'closed';
+      return number <= 120 ? 'gone' : 'ready';
+    };
+    const never = async () => err(unavailable);
+    const forge: Forge = {
+      head: never,
+      branch: never,
+      commit: never,
+      findPull: never,
+      openDraft: never,
+      checks: never,
+      rerun: never,
+      ready: never,
+      pull: async (_repository, number) => {
+        reads.set(number, (reads.get(number) ?? 0) + 1);
+        const state = said(number);
+        if (state === 'gone') return err({ ...unavailable, kind: 'not_found', retry: 'permanent' });
+        const url = `https://github.com/octo/example/pull/${number}`;
+        const open = state === 'ready';
+        return ok({
+          number,
+          url,
+          head: 'h',
+          headSha: 'a'.repeat(40),
+          draft: false,
+          state: open ? 'open' : state,
+        });
+      },
+    };
+    const numbers = Array.from({ length: 25 }, (_, index) => 101 + index);
+    const runs = new Map<string, number>();
+    for (const number of numbers) runs.set(await endedOn(number, 200 - number), number);
+    const announced: number[] = [];
+    const options = {
+      forges: new Map([['github', forge]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 5,
+      checkSeconds: 3600,
+      late: async (_open: unknown, run: RunId) => {
+        const number = runs.get(run);
+        if (number !== undefined) announced.push(number);
+      },
+    };
+    for (const _pass of [1, 2, 3, 4, 5, 6]) await watchPulls(database(), options);
+    expect(announced.toSorted((a, b) => a - b)).toEqual([121, 122, 123, 124, 125]);
+    expect(numbers.map((number) => reads.get(number) ?? 0)).toEqual(numbers.map(() => 1));
+  });
+
+  /**
+   * A forge whose only working read is `pull`, saying each pull request is as the map has it now.
+   * @param states What each pull request is, by number.
+   * @returns The forge.
+   */
+  function forgeSaying(states: Map<number, 'ready' | 'merged'>): Forge {
+    const never = async () => err(unavailable);
+    return {
+      head: never,
+      branch: never,
+      commit: never,
+      findPull: never,
+      openDraft: never,
+      checks: never,
+      rerun: never,
+      ready: never,
+      pull: async (_repository, number) => {
+        const said = states.get(number) ?? 'ready';
+        const url = `https://github.com/octo/example/pull/${number}`;
+        const state = said === 'ready' ? 'open' : 'merged';
+        return ok({ number, url, head: 'h', headSha: 'a'.repeat(40), draft: false, state });
+      },
+    };
+  }
+
+  test('never announces a run a person cancelled, whatever its pull request becomes', async () => {
+    const cancelled = await endedOn(301, 1, 'cancelled');
+    const announced: string[] = [];
+    await watchPulls(database(), {
+      forges: new Map([['github', forgeSaying(new Map())]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      checkSeconds: 0,
+      late: async (_open: unknown, run: RunId) => {
+        announced.push(run);
+      },
+    });
+    expect(announced).not.toContain(cancelled);
+  });
+
+  test("the end of an ended run's watch leaves the merge watch's own check alone, so a run back at its merge wait hears its merge", async () => {
+    await forgetPullWaits();
+    const states = new Map<number, 'ready' | 'merged'>([[302, 'ready']]);
+    const run = await endedOn(302, 1);
+    await database()
+      .insertInto('watch_checks')
+      .values({ run_id: run, due_at: sql<Date>`now() - interval '1 minute'` })
+      .execute();
+    const announced: string[] = [];
+    const options = {
+      forges: new Map([['github', forgeSaying(states)]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      checkSeconds: 0,
+      late: async (_open: unknown, late: RunId) => {
+        announced.push(late);
+      },
+    };
+    await watchPulls(database(), options);
+    expect(announced).toEqual([run]);
+    const back = await transaction(database(), async (open) => {
+      await sql`SET LOCAL session_replication_role = replica`.execute(open);
+      await open
+        .updateTable('runs')
+        .set({
+          status: 'waiting',
+          waiting_on: 'signal',
+          wait_signal: pullSignal,
+          wake_at: sql<Date>`now() + interval '14 days'`,
+          finished_at: null,
+          failure: null,
+        })
+        .where('id', '=', run)
+        .execute();
+      return ok(undefined);
+    });
+    expect(back.ok).toBe(true);
+    await seedStep(database(), {
+      run_id: run,
+      name: 'merge',
+      kind: 'wait',
+      status: 'waiting',
+      seq: 1,
+      iteration: 1,
+      input: JSON.stringify({
+        mount: 'github',
+        repository: 'octo/example',
+        number: 302,
+        announce: false,
+      }),
+    });
+    states.set(302, 'merged');
+    await watchPulls(database(), options);
+    expect(await stateOf(run)).toMatchObject({ payloads: [{ number: 302, state: 'merged' }] });
+  });
+
+  test("drops an ended run's check once the run left the 14 days or is gone, and keeps a stopped one inside them", async () => {
+    const old = await endedOn(303, 15 * 24 * 60);
+    const stopped = await endedOn(304, 1);
+    const gone = crypto.randomUUID();
+    await database()
+      .insertInto('watch_sweeps')
+      .values(
+        [old, stopped, gone].map((run) => ({
+          name: `end:${run}`,
+          due_at: sql<Date>`'infinity'::timestamptz`,
+        })),
+      )
+      .execute();
+    await watchPulls(database(), {
+      forges: new Map([['github', forgeSaying(new Map())]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      checkSeconds: 0,
+      late: async () => {},
+    });
+    const left = await database()
+      .selectFrom('watch_sweeps')
+      .select('name')
+      .where('name', 'in', [`end:${old}`, `end:${stopped}`, `end:${gone}`])
+      .execute();
+    expect(left.map((row) => row.name)).toEqual([`end:${stopped}`]);
   });
 });

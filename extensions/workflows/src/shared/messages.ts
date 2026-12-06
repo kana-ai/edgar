@@ -12,6 +12,9 @@ import type { QuestionOption } from './ports';
 import type { EvidenceEntry, RunInput } from './state';
 import { advisoryText, failsOnBaseText } from '../verdicts/verify';
 
+/** Every notice but the ready notice, which only an announcement carries. */
+type OtherNotice = Exclude<QueuedNotice, { readonly kind: 'pulls_ready' }>;
+
 /**
  * Adds sentences to a question, just before where to answer.
  * @param prompt The question.
@@ -270,10 +273,10 @@ export function ranOf(facts: RanFacts): { readonly text: string; readonly any: b
 }
 
 /**
- * The comment a card gets when its pull request opens: what Edgar's checks ran, in the words the body and the verifier read, then the CI, naming the images it shows at the top, on behalf of whoever the card is a request of, by name and never by address, since a card comment cannot tag a chat user.
+ * The comment a card gets once its pull request is ready for review, never while it is a draft: what Edgar's checks ran, in the words the body and the verifier read, then what CI said, naming the images it shows at the top, on behalf of whoever the card is a request of, by name and never by address, since a card comment cannot tag a chat user.
  * @param link The pull request's link.
  * @param ran What Edgar's checks ran, from `ranOf`.
- * @param ci Whether the repository runs CI.
+ * @param ci What CI said: passed, shown on the pull request, or none for a repository with no CI.
  * @param behalf The name of whoever the card is a request of, when the feeder named one.
  * @param images How many images the run kept, such as screenshots, which the pull request shows at the top.
  * @returns The comment.
@@ -281,16 +284,18 @@ export function ranOf(facts: RanFacts): { readonly text: string; readonly any: b
 export function openedText(
   link: string,
   ran: { readonly text: string; readonly any: boolean },
-  ci: 'expected' | 'none',
+  ci: 'passed' | 'shown' | 'none',
   behalf: string | undefined,
   images = 0,
 ): string {
   const after =
-    ci === 'expected'
-      ? 'CI is running.'
-      : ran.any
-        ? 'This repository has no CI.'
-        : 'This repository has no CI, so nothing has tested it.';
+    ci === 'passed'
+      ? 'CI passed.'
+      : ci === 'shown'
+        ? 'The pull request shows where its CI stands.'
+        : ran.any
+          ? 'This repository has no CI.'
+          : 'This repository has no CI, so nothing has tested it.';
   const shown = behalf?.split('@')[0]?.trim() ?? '';
   const forWhom = shown === '' ? '' : ` on behalf of ${shown}`;
   const shows =
@@ -299,6 +304,9 @@ export function openedText(
       : ` It shows ${images} ${images === 1 ? 'image' : 'images'} of the change at the top.`;
   return `I opened a pull request for this${forWhom}: ${link}. ${ran.text} ${after}${shows} It needs a review and a merge.`;
 }
+
+/** What a hold says of a pull request kept a draft, so nobody reads it as asking for a review. */
+const notReady = 'It is a draft, not ready for review.';
 
 /**
  * The comment a card gets when CI stopped its pull request, which stays a draft.
@@ -316,14 +324,14 @@ export function ciStoppedText(
   ran: string,
 ): string {
   if (stopped.reason === 'unverified')
-    return `I left my pull request ${link} as a draft: this repository has no CI, so nothing has tested it. ${ran}`;
+    return `I left my pull request ${link} as a draft: this repository has no CI, so nothing has tested it. ${ran} ${notReady}`;
   if (stopped.reason === 'timed_out')
-    return `I left my pull request ${link} as a draft: its CI did not finish within the time this workspace allows${stopped.checks.length === 0 ? '' : ` (still waiting on ${stopped.checks.join(', ')})`}.`;
+    return `I left my pull request ${link} as a draft: its CI did not finish within the time this workspace allows${stopped.checks.length === 0 ? '' : ` (still waiting on ${stopped.checks.join(', ')})`}. ${notReady}`;
   return `CI failed on my pull request ${link}: ${stopped.checks.join(', ')}. It stays a draft until those checks pass.`;
 }
 
 /**
- * The comment a card gets when the verifier held the change, so its pull request stays a draft for a person to review.
+ * The comment a card gets when the verifier held the change, so its pull request stays a draft for a person to decide on: the only words about a draft, which say it is not ready for review.
  * @param link The pull request's link.
  * @param riskReason The verifier's reason for the risk.
  * @param question What the verifier said a person must judge, when it said.
@@ -339,9 +347,9 @@ export function heldText(
   const because = heldBecause(riskReason, question);
   switch (how) {
     case 'opened':
-      return `I opened my pull request ${link} as a draft ${because}`;
+      return `I opened my pull request ${link} as a draft ${because} ${notReady}`;
     case 'kept':
-      return `My pull request ${link} stays a draft after the latest push ${because}`;
+      return `My pull request ${link} stays a draft after the latest push ${because} ${notReady}`;
     case 'ready':
       return `My pull request ${link} should be a draft ${because} This forge cannot turn it back into one, so it stays ready for review.`;
     default:
@@ -660,6 +668,35 @@ export interface RevisedSaid {
   readonly answered: readonly { readonly answer: string }[];
   readonly refused: readonly { readonly reason: string; readonly point?: string }[];
   readonly noticed: readonly { readonly what: string; readonly where: string }[];
+  readonly left?: readonly LeftPoint[];
+}
+
+/** A point the reviser left to Edgar, as what it asks Edgar to do: mark ready or back to a draft, ask for a review, run the checks again, or move the card to a stage. */
+type LeftPoint =
+  | { readonly action: 'ready' | 'draft' | 'review' | 'checks' }
+  | { readonly action: 'card'; readonly stage: string };
+
+/**
+ * What Edgar does for a point left to it, and when, as the reply says it.
+ * @param point The point.
+ * @returns The line.
+ */
+function leftLine(point: LeftPoint): string {
+  switch (point.action) {
+    case 'ready':
+      return 'Mark it ready for review, unless a check fails or my review still upholds a finding';
+    case 'draft':
+      return 'Turn it back into a draft';
+    case 'review':
+      return 'Ask for a review once it is ready for review';
+    case 'checks':
+      return 'Run its checks again';
+    case 'card':
+      return `Move the card to ${point.stage}`;
+    default:
+      point satisfies never;
+      throw new Error('unreachable');
+  }
 }
 
 /** What happened to the reviser's edits: pushed to the pull request, with what the verifier held for a person to check and how the pull request stands after the push; nothing to push; held back by failing checks, with those that fail on the base commit too apart; or held back for another reason, such as a protected path or a broken check environment. */
@@ -769,21 +806,30 @@ function withoutStop(line: string): string {
 }
 
 /**
- * The points a revise reply lists as not done: each the reviser refused, named by its point when it gave one, then, when nothing was pushed, each change it made, since none of them reached the pull request.
+ * The points a revise reply lists as not done: each the reviser refused, named by its point when it gave one, then, when nothing was pushed, each change it made, since none of them reached the pull request, and, when the edits were held back or a question is open, each point left to Edgar, since nothing was handed on.
  * @param said The reviser's lists.
- * @param pushed Whether the edits were pushed.
+ * @param outcome What happened to the edits.
  * @returns One line each.
  */
-function notDoneLines(said: RevisedSaid, pushed: boolean): string[] {
+function notDoneLines(said: RevisedSaid, outcome: RevisedOutcome): string[] {
+  const pushed = outcome.kind === 'pushed';
   const refused = said.refused.map((entry) =>
     entry.point === undefined ? entry.reason : `${withoutStop(entry.point)}: ${entry.reason}`,
   );
   if (pushed) return refused;
-  return [...said.done.map((entry) => `${withoutStop(entry.change)}, not pushed`), ...refused];
+  const left =
+    outcome.kind === 'unchanged'
+      ? []
+      : (said.left ?? []).map((entry) => `${withoutStop(leftLine(entry))}, since nothing went on`);
+  return [
+    ...said.done.map((entry) => `${withoutStop(entry.change)}, not pushed`),
+    ...refused,
+    ...left,
+  ];
 }
 
 /**
- * The reply a revise run posts in the comment's thread: what happened to the edits, then each list the reviser gave.
+ * The reply a revise run posts in the comment's thread: what happened to the edits, then each list the reviser gave, with what it left to Edgar, such as marking the pull request ready, apart from what it did not do.
  * @param said The reviser's lists.
  * @param outcome What happened to the edits.
  * @returns The reply.
@@ -799,7 +845,13 @@ export function revisedText(said: RevisedSaid, outcome: RevisedOutcome): string 
       'Answers:',
       said.answered.map((entry) => entry.answer),
     ),
-    ...list('Not done:', notDoneLines(said, pushed)),
+    ...list('Not done:', notDoneLines(said, outcome)),
+    ...list(
+      'When I decide again on the pull request, once its checks pass, I will:',
+      outcome.kind === 'pushed' || outcome.kind === 'unchanged'
+        ? (said.left ?? []).map(leftLine)
+        : [],
+    ),
     ...list(
       'I noticed these and left them alone:',
       said.noticed.map((entry) => `${entry.what} (${entry.where})`),
@@ -839,18 +891,16 @@ function cardOf(item: NoticeItem): NoticeCard {
  * @param plan The plan, for the kind of change, the title and the risk.
  * @param pull The ready pull request.
  * @param notices The project's notices whose paths the change touches.
- * @param draft Whether the pull request stays a draft, when that is known.
- * @returns The notice.
+ * @returns The notice, which says the pull request is ready, never a draft.
  */
 export function pullsReady(
   input: RunInput,
   plan: Plan,
   pull: NoticePull,
   notices: readonly string[],
-  draft?: boolean,
-): QueuedNotice {
+): Extract<QueuedNotice, { readonly kind: 'pulls_ready' }> {
   return {
-    ...(draft === undefined ? {} : { draft }),
+    draft: false,
     kind: 'pulls_ready',
     card: cardOf(input.item),
     change: changes[plan.type],
@@ -899,7 +949,7 @@ export function reviewDone(
   pull: NoticePull,
   summary: string,
   judged?: Judged,
-): QueuedNotice {
+): OtherNotice {
   return {
     kind: 'review_done',
     card: cardOf(input.item),
@@ -931,7 +981,7 @@ function behalfOf(input: RunInput): NoticePerson | undefined {
  * @param ask What the person must do in one sentence, when triage said it; else a reason too long for the brief is told by its last sentence, which says what to do.
  * @returns The notice.
  */
-export function declinedNotice(input: RunInput, reason: string, ask?: string): QueuedNotice {
+export function declinedNotice(input: RunInput, reason: string, ask?: string): OtherNotice {
   const brief = briefOf(
     'A person needs to take it from here.',
     ...(ask === undefined ? [] : [ask]),
@@ -1026,9 +1076,9 @@ export function questionNotice(
   count: number,
   question: Asking & { readonly personal?: boolean },
   pulls: readonly NoticePull[] = [],
-): { readonly notice: QueuedNotice; readonly key: string } {
+): { readonly notice: OtherNotice; readonly key: string } {
   const first = `question:${waitStep}`;
-  const notice: QueuedNotice = {
+  const notice: OtherNotice = {
     kind: 'question',
     card: cardOf(item),
     question: question.prompt,

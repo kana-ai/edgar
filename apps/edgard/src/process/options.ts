@@ -1,3 +1,4 @@
+import { lateAnnounceOf } from '../cards/records';
 import {
   loadWorkspace,
   type AccessSection,
@@ -40,7 +41,7 @@ export function watchOf(
   signal: AbortSignal,
 ): WatchOptions {
   const intake = { comments, kinds: sources.forgeKinds };
-  return { forges: sources.forges, release, signal, limit: 50, intake };
+  return { forges: sources.forges, release, signal, limit: 50, intake, late: lateAnnounceOf() };
 }
 
 /**
