@@ -123,11 +123,13 @@ function targetOf(repo: string, dependency: Alert['dependency']): Pick<FeedItem,
 
 /**
  * Maps one Dependabot alert to a feed item: its advisory text untrusted, the description fenced as data, its link built on github.com, a dismissed or fixed alert closed, and a svc: label with the repository's name, so a mount several projects share routes the alert to the project of that name or alias; every alert is a dependency to move, so one change may fix several, its fix target is its repository and its package's ecosystem and name, and its finding is its repository, advisory and manifest, which a newer alert for them shares.
+ * It also says whether a fixed version exists, and marks an alert whose advisory the mount lists as accepted, so Edgar may close it as a risk to tolerate.
  * @param repo The repository.
  * @param alert The alert.
+ * @param accepted The advisory ids the mount lists as accepted.
  * @returns The feed item, written by `finding:dependabot:<repo>`.
  */
-function alertItem(repo: string, alert: Alert): FeedItem {
+function alertItem(repo: string, alert: Alert, accepted: ReadonlySet<string>): FeedItem {
   const advisory = alert.security_advisory;
   const vulnerable = alert.security_vulnerability;
   const named = oneLine(
@@ -159,6 +161,8 @@ function alertItem(repo: string, alert: Alert): FeedItem {
     batch: 'dependencies',
     findings: [`${repo}|${advisory.ghsa_id}|${alert.dependency.manifest_path}`],
     ...targetOf(repo, alert.dependency),
+    fixable: vulnerable.first_patched_version !== null,
+    ...(accepted.has(advisory.ghsa_id) ? { riskAccepted: true } : {}),
     url,
     state: alert.state === 'open' ? 'open' : 'closed',
     ...(priority === undefined ? {} : { priority }),
@@ -255,12 +259,13 @@ async function pollAlerts(
     turn: complete ? 0 : turn + (step.done ? 1 : 0),
     repos: sweeps.map((each, index) => (index === turn ? step.next : each)),
   };
-  const items = step.fresh.map((alert) => alertItem(repo, alert));
+  const accepted = new Set(context.options.accepted_advisories ?? []);
+  const items = step.fresh.map((alert) => alertItem(repo, alert, accepted));
   return ok({ items, next: feedPosition.parse(JSON.stringify(next)), complete });
 }
 
 /**
- * Builds the Dependabot feeder: the alerts of the configured repositories as machine-written work items, newest change first, one page per poll; a dismissed or fixed alert closes its item. On a mount that sets `upstream = true`, it can also dismiss one of its alerts on a person's word.
+ * Builds the Dependabot feeder: the alerts of the configured repositories as machine-written work items, newest change first, one page per poll; a dismissed or fixed alert closes its item. On a mount that sets `upstream = true`, it can also dismiss one of its alerts on a person's word, or as a risk to tolerate Edgar proved, as `tolerable_risk`.
  * @param context The options, the token and the host's fetcher.
  * @returns The feeder.
  */
@@ -271,5 +276,6 @@ export function alertsFeeder(context: GithubFeedContext): Feeder {
     machine: true,
     poll,
     silence: (silence, signal) => dismissAlert(context, silence, signal),
+    toleratesRisk: true,
   };
 }

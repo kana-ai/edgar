@@ -1,30 +1,39 @@
-import { problem } from '@edgar/core';
+import { problem, type SilenceReason } from '@edgar/core';
 import type { Jump, LocalContext } from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '../error';
 import { closeQuestion, cutAtWord, silencedText } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { AskOption, type Asking, type Halt, type RunInput, type Seen } from '../shared/state';
-import type { ProposedClose } from '../verdicts/triage';
+import type { CloseReason, ProposedClose } from '../verdicts/triage';
 import { optionsOf, raise } from './questions';
 import { halted } from './tracker';
 
 /** The longest note a scanner is given. */
 const longestNote = 2000;
 
+/** The reason a scanner hears for each reason Edgar closes a finding: a risk to tolerate is the scanner's accepted risk, which only a scanner that tolerates risk takes from Edgar. */
+const scannerReasons = {
+  inaccurate: 'inaccurate',
+  unused: 'unused',
+  tolerable: 'accepted',
+} as const satisfies Record<CloseReason, SilenceReason>;
+
 /**
- * Tells whether a run may close its findings itself: it is a team's run, and the item it came from is from a mount that can close findings. A close's proof is checked before, in the step that reads the reply.
+ * Tells whether a run may close its findings itself for a reason: it is a team's run, and the item it came from is from a mount that can close findings for that reason. A close's proof is checked before, in the step that reads the reply.
  * @param ports The ports.
  * @param context The step's context.
  * @param input The run input.
+ * @param reason Why Edgar closes them.
  * @returns Whether it may.
  */
 async function closable(
   ports: CardPorts,
   context: LocalContext,
   input: RunInput,
+  reason: CloseReason,
 ): Promise<boolean> {
-  return input.trust === 'team' && (await ports.closable(context));
+  return input.trust === 'team' && (await ports.closable(context, scannerReasons[reason]));
 }
 
 /**
@@ -43,7 +52,8 @@ export async function closeOffered(
   reason: string,
   close: ProposedClose | undefined,
 ): Promise<z.infer<typeof Asking> | undefined> {
-  if (close === undefined || !(await closable(ports, context, seen.input))) return undefined;
+  if (close === undefined || !(await closable(ports, context, seen.input, close.reason)))
+    return undefined;
   await raise(ports, context, seen.input.item, {
     waitStep: 'ask',
     ...closeQuestion(reason, close.note),
@@ -74,7 +84,8 @@ export async function closed(
   words: string | undefined,
 ): Promise<Jump<'ended', z.infer<typeof Halt>> | undefined> {
   const note = words === undefined ? close.note : cutAtWord(words, longestNote);
-  if (!(await ports.close(context, { note, reason: close.reason }))) return undefined;
+  if (!(await ports.close(context, { note, reason: scannerReasons[close.reason] })))
+    return undefined;
   const found = problem(errors, 'error_flow_decided', { reason: note });
   return halted(ports, context, seen, silencedText(note), found);
 }
@@ -95,7 +106,7 @@ export async function closedAtOnce(
   close: ProposedClose | undefined,
   proven: boolean,
 ): Promise<Jump<'ended', z.infer<typeof Halt>> | undefined> {
-  if (!proven || close === undefined || !(await closable(ports, context, seen.input)))
+  if (!proven || close === undefined || !(await closable(ports, context, seen.input, close.reason)))
     return undefined;
   return closed(ports, context, seen, close, undefined);
 }

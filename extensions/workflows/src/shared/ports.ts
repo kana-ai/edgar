@@ -129,9 +129,9 @@ export interface CardPorts {
   readonly releaseWriter: (context: LocalContext) => Promise<void>;
   /** Tells whether the run is a replay, in a local step's own transaction: a replay ends before the branch with its change and findings kept, asks the forge for nothing that writes, and writes nothing outward. */
   readonly replay: (context: StepContext) => Promise<Result<boolean, CallFailure>>;
-  /** Tells whether the item the run came from is from a mount that can close findings in its scanner. */
-  readonly closable: (context: LocalContext) => Promise<boolean>;
-  /** Owes closing in its scanner the item the run came from and each other finding its batch carries, with the decision, in the step's own transaction and once per run and item, each as it was when the run started, so a scanner leaves open what it found since, which nobody judged; false when its mount cannot close findings, so nothing was owed. */
+  /** Tells whether the item the run came from is from a mount that can close findings in its scanner for a reason Edgar decided: any reason a mount that closes findings takes, but `accepted` only from a mount whose scanner tolerates risk. */
+  readonly closable: (context: LocalContext, reason: SilenceReason) => Promise<boolean>;
+  /** Owes closing in its scanner the item the run came from and each other finding its batch carries, with the decision, in the step's own transaction and once per run and item, each as it was when the run started, so a scanner leaves open what it found since, which nobody judged; false when its mount cannot close findings, or not for that reason, so nothing was owed. */
   readonly close: (context: LocalContext, decision: CloseDecision) => Promise<boolean>;
   /** Queues a notice for people, such as a Slack post, in the step's own transaction; a repeat of the same key in the run is kept once. */
   readonly notify: (context: LocalContext, notice: QueuedNotice, key: string) => Promise<void>;

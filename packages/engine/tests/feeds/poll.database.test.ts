@@ -1567,6 +1567,23 @@ describe('pollFeed on findings that name what one change fixes', () => {
     });
   });
 
+  test('carries whether a fix exists and the owner accepted a finding on the run and its riders, and nothing for a finding with no word', async () => {
+    const project = await oneFeed({ trust: 'team', batch });
+    const items = [
+      finding('d-1', { batch: 'dependencies', fixable: false, riskAccepted: true }),
+      finding('d-2', { batch: 'dependencies', fixable: true }),
+      finding('d-3', { batch: 'dependencies' }),
+    ];
+    await pollFeed(database(), options(feeder([ok(page(items, 'p-1'))]).feeder));
+    const stored = await storedFor(project);
+    const input = stored.runs.find((run) => run.trigger_key === 'cards:d-1')?.input;
+    expect(input).toMatchObject({
+      item: { fixable: false, riskAccepted: true },
+      riders: [{ fixable: true }, {}],
+    });
+    expect(JSON.stringify(input)).not.toContain('"riskAccepted":false');
+  });
+
   test.each([
     ['nobody may stop', sql`cancel_requested_at = now()`],
     ['no worker took', sql`epoch = 1`],

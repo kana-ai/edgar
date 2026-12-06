@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import type { SilenceRequest } from '@edgar/extension-workflows';
-import { ok, runId as runIdSchema, upstreamId, type RunId } from '@edgar/core';
+import { ok, runId as runIdSchema, upstreamId, type RunId, type SilenceReason } from '@edgar/core';
 import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { silenceSubscriber } from '@edgar/engine';
@@ -166,14 +166,21 @@ describe('the silence port', () => {
  * Asks whether a run's own item can be closed, then closes it twice, and reads what the outbox then holds for that run.
  * @param mounts The mounts whose feeder can close findings.
  * @param run The run.
+ * @param reason Why Edgar closes it.
+ * @param tolerating The mounts whose feeder tolerates risk.
  * @returns What the ports answered and the outbox rows.
  */
-async function closedTwice(mounts: ReadonlySet<string>, run: RunId) {
-  const ports = closingOf(mounts);
+async function closedTwice(
+  mounts: ReadonlySet<string>,
+  run: RunId,
+  reason: SilenceReason = 'inaccurate',
+  tolerating: ReadonlySet<string> = new Set(),
+) {
+  const ports = closingOf(mounts, tolerating);
   const answers = await transaction(fresh.database, async (open) => {
     const context = { runId: run, step: 'asked', transaction: open };
-    const decision = { note: words.note, reason: 'inaccurate' } as const;
-    const closable = await ports.closable(context);
+    const decision = { note: words.note, reason };
+    const closable = await ports.closable(context, reason);
     return ok([
       closable,
       await ports.close(context, decision),
@@ -251,6 +258,17 @@ describe("closing a run's own item", () => {
         },
       })),
     );
+  });
+
+  test('owes an accepted risk only on a mount whose scanner tolerates risk', async () => {
+    const { alert } = await seeded('tolerating');
+    const mounts = new Set(['github-alerts']);
+    const refused = await closedTwice(mounts, alert, 'accepted');
+    expect(refused.answers).toEqual({ ok: true, value: [false, false, false] });
+    expect(refused.rows).toEqual([]);
+    const taken = await closedTwice(mounts, alert, 'accepted', mounts);
+    expect(taken.answers).toEqual({ ok: true, value: [true, true, true] });
+    expect(taken.rows).toMatchObject([{ payload: { reason: 'accepted' } }]);
   });
 
   test('is neither offered nor owed when its mount cannot close findings, or the run came from no feed', async () => {

@@ -23,10 +23,15 @@ export type MoveProof = z.infer<typeof MoveProof>;
 /** The most proof lines one close names. */
 export const closeProofLimit = 5;
 
-/** The close of a scanner finding triage or the planner proposes: the note the scanner keeps, why, and from 1 to 5 lines of the run's own repository that show the code checked; never that a person accepts the risk, which is theirs to say. A close stored before proofs were asked for has none, and a close with none is never taken. */
+/** Why Edgar closes a finding itself: the finding is wrong, the code does not use what it names, or it is a risk to tolerate, since no fix exists and the code never reaches it, or the owner accepted it; never that a person accepts a risk, which is theirs to say. */
+export const CloseReason = z.enum([...silenceReason.exclude(['accepted']).options, 'tolerable']);
+/** Why Edgar closes a finding itself. */
+export type CloseReason = z.infer<typeof CloseReason>;
+
+/** The close of a scanner finding triage or the planner proposes: the note the scanner keeps, why, and from 1 to 5 lines of the run's own repository that show the code checked. A close stored before proofs were asked for has none, and a close with none is never taken, but for a risk to tolerate whose every finding the owner accepted. */
 export const ProposedClose = z.strictObject({
   note: prose(160),
-  reason: silenceReason.exclude(['accepted']),
+  reason: CloseReason,
   proof: z.array(MoveProof).max(closeProofLimit).default([]),
 });
 /** A close triage or the planner proposes. */

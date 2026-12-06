@@ -412,14 +412,34 @@ function waitNote(state: z.infer<typeof Seen>): string[] {
   ];
 }
 
-/** How a close is written, for triage and the planner alike. */
-const closeShape = `"close": {"note": one sentence of at most 160 characters that says what you checked, "reason": "inaccurate" | "unused", "proof": [1 to ${closeProofLimit} lines, each {"repository": "owner/name", "path": a file path, "quote": one line of that file, copied exactly, at least 12 characters besides spaces}]}`;
+/**
+ * How a close is written, for triage and the planner alike.
+ * @param tolerable Whether the card may also be closed as a risk to tolerate.
+ * @returns The shape of "close".
+ */
+function closeShape(tolerable: boolean): string {
+  const reasons = tolerable ? '"inaccurate" | "unused" | "tolerable"' : '"inaccurate" | "unused"';
+  return `"close": {"note": one sentence of at most 160 characters that says what you checked, "reason": ${reasons}, "proof": [1 to ${closeProofLimit} lines, each {"repository": "owner/name", "path": a file path, "quote": one line of that file, copied exactly, at least 12 characters besides spaces}]}`;
+}
 
 /** What triage and the planner are told about which closes Edgar takes and how it checks them. */
 const closeLimits = `Each proof line is from this project's own repository and quotes the code you checked, such as the only callers or the import that shows the named package is never loaded. Edgar reads each file on the default branch, and closes the finding in its scanner itself with your note, along with every other finding this card carries, only when every line is there; when one is not, or the file cannot be read, nothing is closed. Leave "close" out when any part of the finding is true, when someone would have to accept a risk, and when only the text of the finding says it is wrong.`;
 
 /**
- * Tells triage or the planner how to propose closing a scanner finding: only on a team's card of findings, and only for findings it checked in the code are wrong or name what the code does not use, with the lines that prove it.
+ * Tells when the card's findings may be closed as a risk to tolerate: only when none has a fixed version, with proof lines that show the code is never reached, or with none when the owner accepted every one; never when one has a fix, or the scanner does not say, since the run then fixes it, accepted or not.
+ * @param input The run input.
+ * @returns The note, or nothing when no such close is allowed.
+ */
+function tolerableNote(input: RunInput): string | undefined {
+  const items = [input.item, ...input.riders];
+  if (!items.every((item) => item.fixable === false)) return undefined;
+  if (items.every((item) => item.riskAccepted === true))
+    return 'No fixed version exists for this card\'s findings, and the workspace\'s owner accepted their risk. When the code needs no change for them, you may close the card with "reason": "tolerable" and no proof lines.';
+  return 'No fixed version exists for this card\'s findings. When the lines you quote show the vulnerable code is never reached in this project, you may close it with "reason": "tolerable". This is the one risk Edgar closes itself; leave it out when the code may be reached.';
+}
+
+/**
+ * Tells triage or the planner how to propose closing a scanner finding: only on a team's card of findings, and only for findings it checked in the code are wrong, name what the code does not use, or are a risk to tolerate, with the lines that prove it.
  * @param input The run input.
  * @param step Triage, which proposes a close with "person", or the planner, which proposes it with a decline.
  * @returns The note, or nothing for any other card.
@@ -427,12 +447,15 @@ const closeLimits = `Each proof line is from this project's own repository and q
 function closeNote(input: RunInput, step: 'triage' | 'plan'): string[] {
   const { findings = [] } = input.item;
   if (findings.length === 0 || input.trust !== 'team') return [];
+  const tolerable = tolerableNote(input);
+  const shape = closeShape(tolerable !== undefined);
   const how =
     step === 'triage'
-      ? `decide "person" and also add ${closeShape}`
-      : `reply {"decline": string, ${closeShape}} instead of a plan`;
+      ? `decide "person" and also add ${shape}`
+      : `reply {"decline": string, ${shape}} instead of a plan`;
   return [
     `This card is a finding of a scanner. When you checked in the code that the whole finding is wrong ("inaccurate"), or that the code does not use what it names ("unused"), ${how}. ${closeLimits}`,
+    ...(tolerable === undefined ? [] : [tolerable]),
   ];
 }
 

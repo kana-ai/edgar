@@ -264,3 +264,101 @@ describe("the planner's close", () => {
     expect(plain.prompts.some((prompt) => prompt.includes('"close": {'))).toBe(false);
   });
 });
+
+describe('a risk to tolerate', () => {
+  const tolerable = {
+    note: 'The vulnerable parser is never loaded',
+    reason: 'tolerable',
+    proof: [line],
+  };
+
+  /**
+   * A finding with the facts its scanner gave.
+   * @param id The finding's upstream id.
+   * @param facts Whether a fix exists and whether the owner accepted its risk.
+   * @returns The card.
+   */
+  function scanned(
+    id: string,
+    facts: { readonly fixable?: boolean; readonly riskAccepted?: true },
+  ) {
+    return { ...findingItem(id), ...facts };
+  }
+
+  /**
+   * A world whose mount closes findings and tolerates risk, and whose triage proposes a close.
+   * @param proposed The close triage proposes.
+   * @returns The world.
+   */
+  function tolerating(proposed: unknown = tolerable): World {
+    const state = proposing(proposed);
+    state.tolerates = true;
+    return state;
+  }
+
+  test('closes a finding with no fix whose quoted code is never reached, as an accepted risk to the scanner', async () => {
+    const state = tolerating();
+    const input = { ...finding, item: scanned('octo/example#12', { fixable: false }) };
+    const driven = await drive(flow(state), state, input);
+    expect(driven.cancelled?.code).toBe('error_flow_decided');
+    expect(state.silenced).toEqual([{ note: tolerable.note, reason: 'accepted' }]);
+    expect(moves(state).at(-1)).toBe('done');
+  });
+
+  test.each([
+    ['a fix exists', { fixable: true }],
+    ['the scanner does not say whether a fix exists', {}],
+    ['a fix exists, though the owner accepted the advisory', { fixable: true, riskAccepted: true }],
+  ] as const)(
+    'closes nothing when %s, and the run goes on as without a close',
+    async (_case, facts) => {
+      const state = tolerating();
+      const input = { ...finding, item: scanned('octo/example#12', facts) };
+      expectDeclined(state, await drive(flow(state), state, input));
+    },
+  );
+
+  test('closes nothing on a scanner that does not tolerate risk, so its risks stay with a person', async () => {
+    const state = proposing(tolerable);
+    const input = { ...finding, item: scanned('octo/example#12', { fixable: false }) };
+    expectDeclined(state, await drive(flow(state), state, input));
+  });
+
+  test('closes an accepted advisory with no fix without proof lines, and an unaccepted one only with them', async () => {
+    const bare = { ...tolerable, proof: [] };
+    const accepted = tolerating(bare);
+    const listed = { fixable: false, riskAccepted: true } as const;
+    await drive(flow(accepted), accepted, { ...finding, item: scanned('octo/example#12', listed) });
+    expect(accepted.silenced).toEqual([{ note: tolerable.note, reason: 'accepted' }]);
+    const unlisted = tolerating(bare);
+    const input = { ...finding, item: scanned('octo/example#12', { fixable: false }) };
+    expectDeclined(unlisted, await drive(flow(unlisted), unlisted, input));
+  });
+
+  test('needs proof lines for a batch unless the owner accepted every finding it carries', async () => {
+    const bare = { ...tolerable, proof: [] };
+    const state = tolerating(bare);
+    const input = {
+      ...finding,
+      item: scanned('octo/example#12', { fixable: false, riskAccepted: true }),
+      riders: [scanned('octo/example#13', { fixable: false })],
+    };
+    expectDeclined(state, await drive(flow(state), state, input));
+  });
+
+  test('tells triage of a risk to tolerate only when no finding of the card has a fix', async () => {
+    const told = tolerating();
+    await drive(flow(told), told, {
+      ...finding,
+      item: scanned('octo/example#12', { fixable: false }),
+    });
+    const fixable = tolerating();
+    await drive(flow(fixable), fixable, {
+      ...finding,
+      item: scanned('octo/example#12', { fixable: true }),
+    });
+    expect(told.prompts[0]).toContain('"reason": "inaccurate" | "unused" | "tolerable"');
+    expect(fixable.prompts[0]).toContain('"reason": "inaccurate" | "unused",');
+    expect(fixable.prompts[0]).not.toContain('"tolerable"');
+  });
+});

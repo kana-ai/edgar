@@ -239,7 +239,7 @@ export async function confirmed(
   if (!failed.ok) return failed;
   const unconfirmed = [...unchecked, ...failed.value];
   if (!closing || failed.value.length > 0) return ok({ text: reply.text, unconfirmed });
-  const proven = await closeHeld(ports, stored.value.project, verdict.close, signal);
+  const proven = await closeHeld(ports, stored.value, verdict.close, signal);
   return ok({ text: reply.text, unconfirmed, ...(proven ? { proven } : {}) });
 }
 

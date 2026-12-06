@@ -92,6 +92,18 @@ export function silencingOf(sources: Sources): ReadonlyMap<string, Feeder> {
 }
 
 /**
+ * Picks the mounts whose feeder closes findings and also takes a close Edgar decides as an accepted risk.
+ * @param sources The worker's sources.
+ * @returns Those mounts.
+ */
+export function toleratingOf(sources: Sources): ReadonlySet<string> {
+  const silencing = silencingOf(sources);
+  return new Set(
+    [...silencing].filter(([, feeder]) => feeder.toleratesRisk === true).map(([mount]) => mount),
+  );
+}
+
+/**
  * Says whether a notifier is a mail list rather than a chat: its sender to one person sends email.
  * @param notifier The notifier.
  * @returns True for a mail list.

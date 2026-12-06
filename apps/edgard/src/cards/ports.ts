@@ -83,7 +83,7 @@ import {
 import { movableOf, moveOf } from './move';
 import { partsOf, startPartOf } from './parts';
 
-/** What the card.to-pr ports are built from, all of which the worker already holds: the database, the loaded workspace and its variables, the session settings, the forges and the evidence providers by mount, the mounts whose feeder can close findings in their scanner, the git options, the logger, the registry tunnel's URL, the runs' slot environments, and the address pull requests link kept images under, when it is set. */
+/** What the card.to-pr ports are built from, all of which the worker already holds: the database, the loaded workspace and its variables, the session settings, the forges and the evidence providers by mount, the mounts whose feeder can close findings in their scanner and those of them whose scanner tolerates risk, the git options, the logger, the registry tunnel's URL, the runs' slot environments, and the address pull requests link kept images under, when it is set. */
 export interface CardContext {
   readonly database: Database;
   readonly workspace: Workspace;
@@ -92,6 +92,7 @@ export interface CardContext {
   readonly forges: ReadonlyMap<string, Forge>;
   readonly evidence: ReadonlyMap<string, EvidenceProvider>;
   readonly silences: ReadonlySet<string>;
+  readonly tolerating: ReadonlySet<string>;
   readonly git: GitPortOptions;
   readonly logger: Logger;
   readonly registryProxyUrl: string;
@@ -296,7 +297,7 @@ export function cardPorts(context: CardContext): CardPorts {
     replay: replayOf(database),
     notify: notifyOf(),
     unfinished: unfinishedOf(),
-    ...closingOf(context.silences),
+    ...closingOf(context.silences, context.tolerating),
     forges: context.forges,
     limits: limitsOf(workspace),
     others: othersOf(),

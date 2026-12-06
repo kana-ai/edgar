@@ -151,7 +151,7 @@ function ownerOf(item: StoredItem) {
 export type RunItem = ReturnType<typeof itemInput>;
 
 /**
- * The item as a run carries it, its text plain stored text, with its short key, whose request it is, whom it belongs to, its findings and fix targets, comments, links and the request that asked for the run when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
+ * The item as a run carries it, its text plain stored text, with its short key, whose request it is, whom it belongs to, its findings and fix targets, whether a fix exists and whether its risk was accepted, comments, links and the request that asked for the run when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
  * @param item The item, its text clipped.
  * @returns The run's copy of the item.
  */
@@ -175,6 +175,8 @@ export function itemInput(item: StoredItem) {
     ...(item.targets === undefined || item.targets.length === 0
       ? {}
       : { targets: [...item.targets] }),
+    ...(item.fixable === undefined ? {} : { fixable: item.fixable }),
+    ...(item.riskAccepted === true ? { riskAccepted: true } : {}),
     ...(item.comments.length === 0 ? {} : { comments: [...item.comments] }),
     ...(item.links.length === 0 ? {} : { links: [...item.links] }),
     ...(item.request === undefined ? {} : { request: item.request }),

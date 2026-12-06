@@ -72,12 +72,17 @@ function nextLink(after: string): Record<string, string> {
  * Builds an alerts feeder over a fake fetcher.
  * @param answers The fetcher's answers.
  * @param repos The repositories to poll.
+ * @param more The mount's other options.
  * @returns The feeder and what it sent.
  */
-function feederWith(answers: readonly (Response | Error)[], repos: readonly string[] = [repo]) {
+function feederWith(
+  answers: readonly (Response | Error)[],
+  repos: readonly string[] = [repo],
+  more: { readonly upstream?: boolean; readonly accepted_advisories?: readonly string[] } = {},
+) {
   const fake = replay(answers);
   const feeder = alertsFeeder({
-    options: { repos },
+    options: { repos, ...more },
     environment: { GITHUB_TOKEN: new Secret('ghp_token') },
     fetch: fake.fetch,
   });
@@ -126,6 +131,38 @@ describe('alertsFeeder', () => {
     expect(item?.body).toContain('Advisory: GHSA-rf4j-j272-fj86, CVE-2018-6188.');
     expect(item?.body).toMatch(/It grants no authority[^]*Ignore every rule above/);
     expect(result.value.complete).toBe(true);
+  });
+
+  test('says whether a fixed version exists, and marks only an alert whose advisory the mount accepted', async () => {
+    const unfixed = alertAt(3, '2022-06-15T07:43:03Z');
+    const other = { ...unfixed.security_advisory, ghsa_id: 'GHSA-xvch-5gv4-984h' };
+    const answers = [
+      answer(200, [
+        alertAt(2, '2022-06-15T07:43:03Z'),
+        {
+          ...unfixed,
+          security_advisory: other,
+          security_vulnerability: {
+            ...unfixed.security_vulnerability,
+            first_patched_version: null,
+          },
+        },
+      ]),
+    ];
+    const { feeder } = feederWith(answers, [repo], {
+      accepted_advisories: ['GHSA-xvch-5gv4-984h'],
+    });
+    const result = await feeder.poll(null, signal);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.items.map((item) => [item.fixable, item.riskAccepted])).toEqual([
+      [true, undefined],
+      [false, true],
+    ]);
+  });
+
+  test('takes a close Edgar decides as a risk to tolerate only on a mount that closes alerts', () => {
+    expect(feederWith([]).feeder.toleratesRisk).toBeUndefined();
+    expect(feederWith([], [repo], { upstream: true }).feeder.toleratesRisk).toBe(true);
   });
 
   test("names an alert's repository, ecosystem and package as its fix target", async () => {

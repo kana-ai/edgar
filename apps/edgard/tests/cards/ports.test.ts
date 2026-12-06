@@ -39,6 +39,7 @@ const context: CardContext = {
   forges: new Map<string, Forge>(),
   evidence: new Map(),
   silences: new Set<string>(),
+  tolerating: new Set<string>(),
   git: {},
   registryProxyUrl: 'http://127.0.0.1:7002',
   logger: { log: () => undefined },

@@ -1,5 +1,5 @@
 import type { AnswerPorts, CardPorts, SilenceRequest } from '@edgar/extension-workflows';
-import { upstreamId, type UpstreamId } from '@edgar/core';
+import { upstreamId, type SilenceReason, type UpstreamId } from '@edgar/core';
 import { enqueueSilence, type LocalContext } from '@edgar/engine';
 import { sql } from 'kysely';
 import { z } from 'zod';
@@ -194,19 +194,24 @@ export function silenceOf(mounts: ReadonlySet<string>): AnswerPorts['silence'] {
 }
 
 /**
- * Builds the ports that offer and owe closing, in its scanner, the item a run came from and each other finding its batch carries, on the run's own mount, one close per item keyed by the run and the item, so a step run again owes each once, and each as it was when the run started, so what the scanner found since stays open.
+ * Builds the ports that offer and owe closing, in its scanner, the item a run came from and each other finding its batch carries, on the run's own mount, one close per item keyed by the run and the item, so a step run again owes each once, and each as it was when the run started, so what the scanner found since stays open. A close Edgar decides as an accepted risk is offered and owed only on a mount whose scanner tolerates risk.
  * @param mounts The mounts whose feeder can close findings: those that set upstream = true.
+ * @param tolerating Those of them whose feeder tolerates risk.
  * @returns The ports.
  */
-export function closingOf(mounts: ReadonlySet<string>): Pick<CardPorts, 'closable' | 'close'> {
-  const closableSource = async (context: LocalContext) => {
+export function closingOf(
+  mounts: ReadonlySet<string>,
+  tolerating: ReadonlySet<string>,
+): Pick<CardPorts, 'closable' | 'close'> {
+  const closableSource = async (context: LocalContext, reason: SilenceReason) => {
     const source = await runSource(context, context.runId);
-    return source !== undefined && mounts.has(source.mount) ? source : undefined;
+    if (source === undefined || !mounts.has(source.mount)) return undefined;
+    return reason !== 'accepted' || tolerating.has(source.mount) ? source : undefined;
   };
   return {
-    closable: async (context) => (await closableSource(context)) !== undefined,
+    closable: async (context, reason) => (await closableSource(context, reason)) !== undefined,
     close: async (context, decision) => {
-      const source = await closableSource(context);
+      const source = await closableSource(context, decision.reason);
       if (source === undefined) return false;
       const decided = { ...decision, at: source.readAt };
       for (const item of [source, ...source.riders]) {

@@ -22,6 +22,7 @@ import {
   type ReviewDismissal,
   type ReviewLevel,
   type ReviewRequest,
+  type SilenceReason,
 } from '@edgar/core';
 import type { Tables } from '@edgar/database';
 import {
@@ -162,6 +163,7 @@ export interface World {
   readonly asked: AskedQuestion[];
   readonly decided: DecidedAnswer[];
   closable: boolean;
+  tolerates: boolean;
   replay: boolean;
   readonly silenced: CloseDecision[];
   readonly notified: { readonly key: string; readonly notice: QueuedNotice }[];
@@ -334,6 +336,7 @@ export function world(): World {
     effects: {},
     answers: [],
     closable: false,
+    tolerates: false,
     replay: false,
     silenced: [],
     owed: [],
@@ -618,10 +621,11 @@ export function ports(state: World): CardPorts {
       state.answers.unshift({ answer: decided.optionId });
     },
     replay: async () => ok(state.replay),
-    closable: async () => state.closable,
+    closable: async (_context, reason) => takes(state, reason),
     close: async (_context, decision) => {
-      if (state.closable) state.silenced.push(decision);
-      return state.closable;
+      const taken = takes(state, decision.reason);
+      if (taken) state.silenced.push(decision);
+      return taken;
     },
     notify: async (_context, notice, key) => {
       state.notified.push({ key, notice });
@@ -881,6 +885,16 @@ export function threadPorts(state: World): RevisePorts {
       return state.logTail;
     },
   };
+}
+
+/**
+ * Tells whether the world's mount takes a close for a reason: any reason when it closes findings, and an accepted risk only when its scanner also tolerates risk.
+ * @param state The world.
+ * @param reason Why the close is made.
+ * @returns Whether it takes the close.
+ */
+function takes(state: World, reason: SilenceReason): boolean {
+  return state.closable && (reason !== 'accepted' || state.tolerates);
 }
 
 /**

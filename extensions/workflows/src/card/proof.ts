@@ -10,7 +10,7 @@ import type { StepContext } from '@edgar/engine';
 import { z } from 'zod';
 import type { CardPorts } from '../shared/ports';
 import { carried, Reply, replyJson } from '../shared/reply';
-import { Triaged, type ProjectFacts } from '../shared/state';
+import { Triaged, type ProjectFacts, type RunInput } from '../shared/state';
 import type { MoveProof, ProposedClose } from '../verdicts/triage';
 import { PlanDecline, PlanMove } from './plan';
 import { forgeOf } from './push';
@@ -150,20 +150,37 @@ export async function disproof(
 }
 
 /**
- * Checks the proof of a close, by triage or the planner: it names from 1 to `closeProofLimit` lines, each in the run's own repository, and the file of each holds its line on the default branch, read through the forge. Unlike a move, a check that cannot be made fails the close: no proof, a forge that cannot read files, one that is out, or a file it refuses, since closing a finding on a reading nothing proved could hide a real one.
+ * Tells what a close rests on: its proof lines, for a finding that is wrong or names what the code does not use; for a risk to tolerate, which needs every finding the run carries to have no fixed version, the owner's recorded acceptance when they accepted every one, else its proof lines; and nothing for a risk to tolerate any finding with a fix or no word on one, which the run fixes instead, whatever the owner accepted.
+ * @param input The run input, with the findings it carries.
+ * @param close The close proposed.
+ * @returns What the close rests on.
+ */
+function closeGround(input: RunInput, close: ProposedClose): 'proof' | 'accepted' | 'refused' {
+  if (close.reason !== 'tolerable') return 'proof';
+  const items = [input.item, ...input.riders];
+  if (!items.every((item) => item.fixable === false)) return 'refused';
+  return items.every((item) => item.riskAccepted === true) ? 'accepted' : 'proof';
+}
+
+/**
+ * Checks the proof of a close, by triage or the planner: it names from 1 to `closeProofLimit` lines, each in the run's own repository, and the file of each holds its line on the default branch, read through the forge; a risk to tolerate needs none when the owner accepted every finding, and is never proven when one has a fix, or no word on one. Unlike a move, a check that cannot be made fails the close: no proof, a forge that cannot read files, one that is out, or a file it refuses, since closing a finding on a reading nothing proved could hide a real one.
  * @param ports The ports, for the forge.
- * @param project The run's project.
+ * @param state The run's project and input.
  * @param close The close proposed, if any.
  * @param signal Stops the forge calls.
- * @returns Whether every line held.
+ * @returns Whether the close is proven.
  */
 export async function closeHeld(
   ports: Pick<CardPorts, 'forges'>,
-  project: ProjectFacts,
+  state: { readonly project: ProjectFacts; readonly input: RunInput },
   close: ProposedClose | undefined,
   signal: AbortSignal,
 ): Promise<boolean> {
-  if (close === undefined || close.proof.length === 0) return false;
+  if (close === undefined) return false;
+  const ground = closeGround(state.input, close);
+  if (ground !== 'proof') return ground === 'accepted';
+  const { project } = state;
+  if (close.proof.length === 0) return false;
   const forge = forgeOf(ports, project.mount);
   const reader = forge.ok ? forge.value.fileText : undefined;
   if (reader === undefined) return false;
@@ -198,7 +215,7 @@ export async function checkedPlan(
   const stored = await carried(ports, context, 'plan', Triaged);
   if (!stored.ok) return stored;
   if (!moving.success)
-    return ok({ ...reply, proven: await closeHeld(ports, stored.value.project, close, signal) });
+    return ok({ ...reply, proven: await closeHeld(ports, stored.value, close, signal) });
   const { project, proof } = moving.data.move;
   const why = await disproof(ports, stored.value, project, proof, signal);
   return ok(why === undefined ? reply : { ...reply, disproved: why });

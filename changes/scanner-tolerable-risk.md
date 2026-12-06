@@ -1,0 +1,3 @@
+### Added
+
+- EDGAR can dismiss a Dependabot alert as `tolerable_risk` itself when the alert has no patched version and lines of the project's code it quotes show the vulnerable code is never reached. A new `accepted_advisories` option on a `dependabot` mount lists advisories whose risk you accept: an alert of one needs no quoted lines, but only when it has no patched version either, so an alert with a fix is always worked. The Dependabot feeder now says on each alert whether a fix exists. Only a scanner that offers it takes such a close, so EDGAR never accepts a risk in Aikido or Vanta. See [GitHub](docs/guides/github.md).

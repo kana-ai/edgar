@@ -42,7 +42,8 @@ Sometimes the team decides an alert needs no change: the risk is accepted, the a
 - The reason is `tolerable_risk`. It is `inaccurate` or `not_used` when the person says the advisory is wrong or the package is not used.
 - The dismissal is owed through the outbox in the same transaction as the answer, so it is retried after an outage and never lost.
 - Before it dismisses, EDGAR reads the alert. An alert that is no longer open is left as it is. One that changed after the person decided, such as one reopened since, is left open with `error_github_alert_changed`.
-- Triage, or the planner when it declines the card, may also propose the close itself, when it checked in the code that the whole finding is wrong (`inaccurate`) or names what the code does not use (`unused`). It quotes 1 to 5 lines of the project's own repository that show the code it checked. EDGAR reads each file on the default branch, and closes the finding itself, with that note, only when every quoted line is there and every commit it cites is on the default branch. A file it cannot read, or a forge that is down, closes nothing. A run that carries a batch of findings closes every one of them. EDGAR says on the card what it decided and why; otherwise the run ends with what a person must do. EDGAR never closes a finding because a risk is accepted: that stays with a person. A close EDGAR decides dismisses the alert as `inaccurate` or `not_used`, never as `tolerable_risk`. A run that still waits at the close question of an earlier release closes the finding when a person chooses **Close it in the scanner**, and their own words beside that choice replace the note. An alert that changed since the run started is left open.
+- Triage, or the planner when it declines the card, may also propose the close itself, when it checked in the code that the whole finding is wrong (`inaccurate`) or names what the code does not use (`unused`). It quotes 1 to 5 lines of the project's own repository that show the code it checked. EDGAR reads each file on the default branch, and closes the finding itself, with that note, only when every quoted line is there and every commit it cites is on the default branch. A file it cannot read, or a forge that is down, closes nothing. A run that carries a batch of findings closes every one of them. EDGAR says on the card what it decided and why; otherwise the run ends with what a person must do. A close EDGAR decides dismisses the alert as `inaccurate` or `not_used`.
+- EDGAR also dismisses an alert as `tolerable_risk` itself, but only when the alert has no first patched version and the quoted lines show the vulnerable code is never reached in the project. An advisory listed in `accepted_advisories` needs no quoted lines, but only when it has no patched version either: an alert with a fix is always worked, listed or not. A batch is dismissed this way only when every alert it carries qualifies. Only this extension takes such a close; EDGAR never accepts a risk for a scanner that does not offer it, such as Aikido or Vanta. A run that still waits at the close question of an earlier release closes the finding when a person chooses **Close it in the scanner**, and their own words beside that choice replace the note. An alert that changed since the run started is left open.
 - When the dismissal fails for good, the alert stays open, and the run's page shows why. An item from a mount without `upstream: true` is not closed, and the answer says so.
 - Once a close is delivered, EDGAR keeps the decision for this mount, by the alert's repository, advisory id and manifest. When a later sweep opens a newer record whose findings all have a kept decision, EDGAR owes the same close again, with the same words and reason, instead of starting a run. The poll's log lists such items as `renewed`. A record with any finding nobody decided starts a run as before.
 - The [Aikido](aikido.md#close-a-finding-on-a-persons-word) and [Vanta](vanta.md#close-a-finding-on-a-persons-word) extensions close a finding the same way.
@@ -218,22 +219,24 @@ A feeder then names `mount = "oss"`.
 
 ## Options
 
-| Option            | Type            | Default  | Allowed values                  | What it does                                          |
-| ----------------- | --------------- | -------- | ------------------------------- | ----------------------------------------------------- |
-| `repos`           | list of strings | none     | 1 to 25 `owner/name` entries    | The repositories the feeder reads.                    |
-| `label`           | string          | none     | 1 to 50 characters              | Only issues with this label become work items.        |
-| `feed`            | string          | `issues` | `issues`, `dependabot`, `pulls` | What the feeder reads.                                |
-| `upstream`        | boolean         | `false`  | `true`, `false`                 | Lets EDGAR dismiss an alert on a team member's word.  |
-| `review_label`    | string          | none     | 1 to 50 characters              | A pull request with this label asks for a review.     |
-| `review_requests` | boolean         | `false`  | `true`, `false`                 | A review request to EDGAR's own account asks for one. |
-| `review_teams`    | list of strings | none     | 1 to 20 team slugs              | A review request to one of these teams asks for one.  |
-| `review_mentions` | boolean         | `false`  | `true`, `false`                 | An `@<account> review` comment asks for a review.     |
+| Option                | Type            | Default  | Allowed values                                       | What it does                                                                                                                                  |
+| --------------------- | --------------- | -------- | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `repos`               | list of strings | none     | 1 to 25 `owner/name` entries                         | The repositories the feeder reads.                                                                                                            |
+| `label`               | string          | none     | 1 to 50 characters                                   | Only issues with this label become work items.                                                                                                |
+| `feed`                | string          | `issues` | `issues`, `dependabot`, `pulls`                      | What the feeder reads.                                                                                                                        |
+| `upstream`            | boolean         | `false`  | `true`, `false`                                      | Lets EDGAR dismiss an alert on a team member's word.                                                                                          |
+| `accepted_advisories` | list of strings | none     | 1 to 500 advisory ids, such as `GHSA-xvch-5gv4-984h` | Advisories whose risk you accept: EDGAR may dismiss an alert of one as `tolerable_risk` without quoting code, when it has no patched version. |
+| `review_label`        | string          | none     | 1 to 50 characters                                   | A pull request with this label asks for a review.                                                                                             |
+| `review_requests`     | boolean         | `false`  | `true`, `false`                                      | A review request to EDGAR's own account asks for one.                                                                                         |
+| `review_teams`        | list of strings | none     | 1 to 20 team slugs                                   | A review request to one of these teams asks for one.                                                                                          |
+| `review_mentions`     | boolean         | `false`  | `true`, `false`                                      | An `@<account> review` comment asks for a review.                                                                                             |
 
 The rules between options:
 
 - Without `repos`, the feeder reads nothing.
 - `label` works only with `feed: 'issues'`.
 - `upstream` works only with `feed: 'dependabot'`.
+- `accepted_advisories` works only with `feed: 'dependabot'`, and each entry is a `GHSA-` id as GitHub shows it.
 - The four `review_` options work only with `feed: 'pulls'`, and a `pulls` mount needs at least one of them.
 - A team slug is lowercase letters, digits, hyphens and underscores, up to 100 characters, as GitHub shows it.
 

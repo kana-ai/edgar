@@ -68,6 +68,17 @@ describe('github', () => {
     ]);
   });
 
+  test('takes accepted advisories only as GitHub advisory ids, on a mount that feeds Dependabot alerts', () => {
+    const parse = (options: unknown) => github.definition.options.safeParse(options).success;
+    expect([
+      parse({ feed: 'dependabot', accepted_advisories: ['GHSA-rf4j-j272-fj86'] }),
+      parse({ feed: 'dependabot', accepted_advisories: ['CVE-2018-6188'] }),
+      parse({ feed: 'dependabot', accepted_advisories: ['ghsa-rf4j-j272-fj86'] }),
+      parse({ feed: 'dependabot', accepted_advisories: [] }),
+      parse({ feed: 'issues', accepted_advisories: ['GHSA-rf4j-j272-fj86'] }),
+    ]).toEqual([true, false, false, false, false]);
+  });
+
   test('takes a review label, review requests, review teams or mentions only on a mount that feeds pull requests, and needs one there', () => {
     const parse = (options: unknown) => github.definition.options.safeParse(options).success;
     expect([
