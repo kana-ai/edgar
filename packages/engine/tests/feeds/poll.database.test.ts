@@ -2352,6 +2352,28 @@ describe('pollFeed on a card whose run finished', () => {
     ]);
   });
 
+  test('starts nothing for a later version of a card its run handed to a person and got back while it worked, once that run ended', async () => {
+    const project = await oneFeed();
+    await pollOnce(project, [card('c-1', { assignedToEdgar: true })]);
+    await pollOnce(project, [card('c-1', { version: day(2) })]);
+    await pollOnce(project, [card('c-1', { assignedToEdgar: true, version: day(3) })]);
+    await finish(project, 'succeeded');
+    const later = card('c-1', { assignedToEdgar: true, version: day(4), labels: ['testing'] });
+    expect(await pollOnce(project, [later])).toBe(0);
+    expect((await familyOf(project)).runs).toEqual([['cards:c-1', 'succeeded']]);
+  });
+
+  test('starts the next run of a card closed while its run worked, which ended it, and reopened', async () => {
+    const project = await oneFeed();
+    await pollOnce(project, [card('c-1')]);
+    await pollOnce(project, [card('c-1', { state: 'closed', version: day(2) })]);
+    expect(await pollOnce(project, [card('c-1', { version: day(3) })])).toBe(1);
+    expect((await familyOf(project)).runs).toEqual([
+      ['cards:c-1', 'cancelled'],
+      ['cards:c-1:recurrence:1', 'pending'],
+    ]);
+  });
+
   test('starts nothing for a new version that changes neither text, state nor assignee, such as a label Edgar set, and links it to the finished run', async () => {
     const project = await oneFeed();
     await pollOnce(project, [card('c-1')]);

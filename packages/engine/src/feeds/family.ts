@@ -196,8 +196,8 @@ type Version = Pick<FeedItem, 'upstreamId' | 'assignedToEdgar' | 'request' | 'au
 };
 
 /**
- * Decides what a new open version of a card means once the card has a run: when its newest run, retries counted, finished, and the version names a request other than the one that run works on, or names none and its title or text differs from the card that run works on, or since that run started a version of it was closed, or was not assigned to Edgar while this one is, or a machine-written card's same text is due for its one recheck (`stale`), the next run of the card starts; otherwise the newest run takes the version, so Edgar's own comments and labels after a run start nothing.
- * shortcut: a feed that reads only the cards assigned to Edgar never sees one handed to a person, so handing it back starts nothing unless it was also edited or reopened; carry the hand-over time on the item if that is ever needed.
+ * Decides what a new open version of a card means once the card has a run: when its newest run, retries counted, finished, and the version names a request other than the one that run works on, or names none and its title or text differs from the card that run works on, or since that run ended a version of it was closed, or was not assigned to Edgar while this one is, or a machine-written card's same text is due for its one recheck (`stale`), the next run of the card starts; otherwise the newest run takes the version, so Edgar's own comments and labels after a run start nothing.
+ * Only versions received once that run ended tell whether the card left and came back; a feed that reads only the cards assigned to Edgar still reads one its live run handed to a person, but what happened to the card while a run worked on it never starts the next one.
  * @param open The page's transaction.
  * @param feed The feed that stored the version, the card's mount and the project that runs it.
  * @param item The version, its text cleaned as a run's input keeps it.
@@ -218,7 +218,8 @@ export async function againOf(
   const worked = firstOf(runs, newest);
   if (item.request !== undefined) return worked.request === item.request ? stays : again;
   const edited = worked.title !== item.title || worked.body !== item.body;
-  if (edited || (await leftSince(open, feed.storedBy, item, newest.created_at))) return again;
+  const since = newest.finished_at ?? newest.created_at;
+  if (edited || (await leftSince(open, feed.storedBy, item, since))) return again;
   if (!machineWritten(item)) return stays;
   return stale(newest.finished_at, workedText(runs, item), new Date()) ? again : stays;
 }
@@ -264,11 +265,11 @@ export async function waits(
 }
 
 /**
- * Whether a card left Edgar since a time: a version of it stored since then was closed, or was not assigned to Edgar while the new one is.
+ * Whether a card left Edgar since a time, the end of its newest run: a version of it stored since then, or in the transaction that ended the run, such as the close that cancelled it, was closed, or was not assigned to Edgar while the new one is.
  * @param open The page's transaction.
  * @param stored The feed that stores the card's versions.
  * @param item The new version.
- * @param since When the card's newest run started.
+ * @param since When the card's newest run ended.
  * @returns Whether it left.
  */
 export async function leftSince(
@@ -282,7 +283,7 @@ export async function leftSince(
     .select('id')
     .where('feed_id', '=', stored)
     .where('upstream_id', '=', item.upstreamId)
-    .where('received_at', '>', since)
+    .where('received_at', '>=', since)
     .where((where) =>
       where.or([
         where('state', 'in', ['closed', 'merged']),
