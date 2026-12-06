@@ -112,6 +112,7 @@ export {
 } from './delivery/outbox';
 export { owe, type OwedInput } from './delivery/owe';
 export {
+  cardKeysOf,
   linkHostsOf,
   publicFeeder,
   publicForge,

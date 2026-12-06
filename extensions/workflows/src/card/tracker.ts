@@ -204,7 +204,7 @@ async function ending(
  * @param state Any state with the run input.
  * @param text What the comment says.
  * @param found The problem the run ends with.
- * @param to `source` to say it where the run's item came from, such as the pull request a review is on, instead of on the card, which then does not move.
+ * @param to `source` to say it where the run's item came from, such as the pull request a review is on, instead of on the card, which moves all the same, owed before the comment since the two go to different places.
  * @param end How the end leaves the card, when the problem's code alone does not tell, as a decline that found nothing to change.
  * @returns The jump to the last step.
  */
@@ -217,6 +217,7 @@ export async function halted(
   to?: 'source',
   end: CardEnd = endOf(found.code),
 ): Promise<Jump<'ended', z.infer<typeof Halt>>> {
+  if (to === 'source') await ending(ports, context, state, end);
   await comment(ports, context, state, 'ended', text, to);
   if (to === undefined) await ending(ports, context, state, end);
   return new Jump('ended', { halt: found });

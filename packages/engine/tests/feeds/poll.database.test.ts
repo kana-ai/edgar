@@ -23,6 +23,7 @@ import { jsonb, transaction, type JsonValue } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { z } from 'zod';
+import { cardKeysOf } from '../../src/delivery/public';
 import { commitChecksOf } from '../../src/feeds/commits';
 import { pollFeed } from '../../src/feeds/poll';
 import { fileOpenRuns } from '../../src/feeds/start';
@@ -2929,6 +2930,132 @@ describe('pollFeed on an item that names its request', () => {
       ['c-2', day(2), 'cards:c-2'],
     ]);
     expect(runs[1]?.input).not.toHaveProperty('item.request');
+  });
+});
+
+describe('pollFeed on an item that answers requests, on a tracker of another mount', () => {
+  const keys = cardKeysOf(new Map([['board', async () => ok(['ACME'])]]));
+
+  /**
+   * Polls a project's feed once over the given items, with the board's key prefixes known.
+   * @param project The project.
+   * @param items The items.
+   * @returns How many runs it started.
+   */
+  async function pollKnown(project: ProjectId, items: readonly FeedItem[]): Promise<number> {
+    await due(project);
+    const source = feeder([ok(page(items, crypto.randomUUID()))]).feeder;
+    const tally = await pollFeed(database(), { ...options(source), cardKeys: keys });
+    return tally.ok ? (tally.value?.started ?? -1) : -1;
+  }
+
+  /**
+   * Reads the cards a project's runs write to and the cards their filings name.
+   * @param project The project.
+   * @returns Each run's trigger key and card, and each owed filing's target and run's trigger key.
+   */
+  async function cardsOf(project: ProjectId) {
+    const runs = await database()
+      .selectFrom('runs')
+      .select(['id', 'trigger_key', sql<string | null>`settings->>'card'`.as('card')])
+      .where('project_id', '=', project)
+      .orderBy('trigger_key')
+      .execute();
+    const keyOf = new Map(runs.map((run) => [run.id, run.trigger_key]));
+    const filed = await database()
+      .selectFrom('owed_writes')
+      .select(['target', 'run_id'])
+      .where('slot', '=', 'file')
+      .where(
+        'run_id',
+        'in',
+        runs.map((run) => run.id),
+      )
+      .orderBy('target')
+      .execute();
+    return {
+      runs: runs.map((run) => [run.trigger_key, run.card]),
+      filed: filed.map((row) => [row.target, keyOf.get(row.run_id ?? '') ?? null]),
+    };
+  }
+
+  test("files one card for every run of the item, so a second request uses the card the first filed and owes its filing again for the new run's key", async () => {
+    const project = await oneFeed({ tracker: 'board', trust: 'team' });
+    expect(await pollKnown(project, [card('c-1', { request: 'head-a' })])).toBe(1);
+    await finish(project, 'succeeded');
+    expect(await pollKnown(project, [card('c-1', { version: day(2), request: 'head-b' })])).toBe(1);
+    const id = cardIdOf(`${project}:cards:c-1`);
+    expect(await cardsOf(project)).toEqual({
+      runs: [
+        ['cards:c-1', id],
+        ['cards:c-1:recurrence:1', id],
+      ],
+      filed: [[id, 'cards:c-1:recurrence:1']],
+    });
+    const recorded = await database()
+      .selectFrom('filed_cards')
+      .select('card')
+      .where('tracker', '=', 'board')
+      .where('card', 'in', [id, cardIdOf(`${project}:cards:c-1:recurrence:1`)])
+      .execute();
+    expect(recorded).toEqual([{ card: id }]);
+  });
+
+  test('uses the card the item names by a key of the tracker in its title, branch or text, and files one for a key of no prefix the tracker declares', async () => {
+    const project = await oneFeed({ tracker: 'board', trust: 'team' });
+    const items = [
+      card('c-1', { request: 'head-a', title: untrusted('Fix the footer (ACME-12)') }),
+      card('c-2', { request: 'head-a', branch: 'jo/acme-34-footer' }),
+      card('c-3', { request: 'head-a', body: untrusted('Part of ACME-56.') }),
+      card('c-4', { request: 'head-a', title: untrusted('Fix OTHER-9') }),
+    ];
+    expect(await pollKnown(project, items)).toBe(4);
+    const filed = cardIdOf(`${project}:cards:c-4`);
+    expect(await cardsOf(project)).toEqual({
+      runs: [
+        ['cards:c-1', 'ACME-12'],
+        ['cards:c-2', 'ACME-34'],
+        ['cards:c-3', 'ACME-56'],
+        ['cards:c-4', filed],
+      ],
+      filed: [[filed, 'cards:c-4']],
+    });
+  });
+
+  test('files a card for an item that answers no request whatever key its text names, on a card of its own run', async () => {
+    const project = await oneFeed({ tracker: 'board', trust: 'team' });
+    expect(await pollKnown(project, [card('c-1', { title: untrusted('ACME-12') })])).toBe(1);
+    const id = cardIdOf(`${project}:cards:c-1`);
+    expect(await cardsOf(project)).toEqual({
+      runs: [['cards:c-1', id]],
+      filed: [[id, 'cards:c-1']],
+    });
+  });
+
+  test('files an open run of the item late on the card its earlier runs filed, or the card its text names, once the feed names the tracker', async () => {
+    const project = await oneFeed({ trust: 'team' });
+    await pollKnown(project, [card('c-1', { request: 'head-a' })]);
+    await finish(project, 'succeeded');
+    await pollKnown(project, [
+      card('c-1', { version: day(2), request: 'head-b' }),
+      card('c-2', { request: 'head-a', body: untrusted('Closes ACME-7.') }),
+    ]);
+    await sql`UPDATE feeds SET settings = settings || ${jsonb({ tracker: 'board' })} WHERE project_id = ${project}`.execute(
+      database(),
+    );
+    const pattern = await keys('board', new AbortController().signal);
+    const kinds = options(feeder([]).feeder).kinds;
+    const named = { tracker: 'board', pattern };
+    expect(await fileOpenRuns(database(), { extension: 'cards' }, kinds, named)).toEqual(ok(2));
+    const id = cardIdOf(`${project}:cards:c-1`);
+    expect(await cardsOf(project)).toEqual({
+      runs: [
+        ['cards:c-1', null],
+        ['cards:c-1:recurrence:1', id],
+        ['cards:c-2', 'ACME-7'],
+      ],
+      filed: [[id, 'cards:c-1:recurrence:1']],
+    });
   });
 });
 

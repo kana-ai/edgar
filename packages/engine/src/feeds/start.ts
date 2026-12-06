@@ -27,7 +27,7 @@ import { againOf, familyRuns, nextNumber, repeatKey } from './family';
 import { feedHome, feedNamed } from './moves';
 import { batchingOf, joinBatch, type Batching } from './batches';
 import { clean } from './text';
-import { mirrorOf, type Mirror } from './mirror';
+import { mirrorOf, namedKey, type Mirror } from './mirror';
 import { seenOf, type Sighting } from './recurrence';
 import { intake, machineWritten, requesterEmails, rulesOf } from './trust';
 import { cleanedOf, filedOf, insertItem, itemInput, misfitOf } from './items';
@@ -41,17 +41,17 @@ interface PlannedRun {
 }
 
 /**
- * Plans the card a new run files on its feed's tracker, as mirrorOf decides.
- * @param feed The claimed feed: its mount and that mount's kind, its tracker and label.
+ * Plans the card a new run files on its feed's tracker, as mirrorOf decides. An item that answers requests, such as a pull request handed over for review, keeps one card across its runs, keyed by the item rather than the run, so a later request writes to the card the first filed; and when its title, branch or text names a card of the tracker by key, it uses that card.
+ * @param feed The claimed feed: its project, its mount and that mount's kind, its tracker and label.
  * @param item The item.
- * @param key The card's key: the run's project and trigger key.
+ * @param keys The run's trigger key, and the pattern of the tracker's card keys, if known.
  * @param kinds The extension kind of every mount, when known.
  * @returns The card, or undefined when the run files none.
  */
 function mirrorFor(
-  feed: Pick<PolledFeed, 'extension' | 'settings' | 'kind'>,
+  feed: Pick<PolledFeed, 'project_id' | 'extension' | 'settings' | 'kind'>,
   item: StoredItem,
-  key: string,
+  keys: { readonly trigger: string; readonly cards: RegExp | undefined },
   kinds: ReadonlyMap<string, string> | undefined,
 ): Mirror | undefined {
   const { tracker, label } = feed.settings;
@@ -62,7 +62,11 @@ function mirrorFor(
     trackerKind: kinds?.get(tracker),
     label,
   };
-  return mirrorOf(filing, { title: item.title, url: item.url, machine: machineWritten(item) }, key);
+  const requested = item.request !== undefined;
+  const card = requested ? `${feed.extension}:${item.upstreamId}` : keys.trigger;
+  const named = requested ? namedKey(item, keys.cards) : undefined;
+  const mirrored = { title: item.title, url: item.url, machine: machineWritten(item), named };
+  return mirrorOf(filing, mirrored, `${feed.project_id}:${card}`);
 }
 
 /**
@@ -73,6 +77,7 @@ function mirrorFor(
  * @param options The workflow, release, budget and deadline.
  * @param batching The finding's batch, or undefined when it is worked alone.
  * @param repeat The run's number when it is not the card's first, and the fixed run whose fix did not hold when the item is seen again on a build that holds it.
+ * @param keys The pattern of the card keys of the feed's tracker, when known.
  * @returns The new run, the card it files on its feed's tracker, if it files one, and the requester's granted emails.
  */
 function runOf(
@@ -85,6 +90,7 @@ function runOf(
   options: PollOptions,
   batching: Batching | undefined,
   repeat?: { readonly n: number; readonly of?: RunId },
+  keys?: RegExp,
 ): PlannedRun {
   const workflow = options.workflows.find((candidate) => candidate.name === feed.settings.workflow);
   if (workflow === undefined)
@@ -92,7 +98,7 @@ function runOf(
   const key = `${feed.extension}:${item.upstreamId}`;
   const triggerKey = repeat === undefined ? key : repeatKey(key, repeat.n);
   const tracker = feed.settings.tracker;
-  const mirror = mirrorFor(feed, item, `${feed.project_id}:${triggerKey}`, options.kinds);
+  const mirror = mirrorFor(feed, item, { trigger: triggerKey, cards: keys }, options.kinds);
   const run: NewRun = {
     projectId: feed.project_id,
     workflow,
@@ -256,7 +262,7 @@ async function placeOf(
 /**
  * Starts the run a stored item wakes, or puts a batched finding into the run of its batch, and links the item's row to that run; a sighting whose fix did not hold starts a recurrence of the fixed run, never batched; a card that already ran links to its newest run, or starts its next run when it came back after that run finished.
  * @param open The page's transaction.
- * @param feeds The polled feed, which stored the item, the feed that runs it, and the item's recurrence when it is one.
+ * @param feeds The polled feed, which stored the item, the feed that runs it, the item's recurrence when it is one, and the card keys of the polled feed's tracker, which name a card only for a running feed of the same tracker.
  * @param item The item, its text cleaned.
  * @param trust Whether its author is on the team, by the running feed's rules.
  * @param options The tick's options.
@@ -269,6 +275,7 @@ export async function runFor(
     readonly polled: PolledFeed;
     readonly runs: PolledFeed;
     readonly recurrence: Exclude<Sighting, { readonly kind: 'told' }> | undefined;
+    readonly keys?: RegExp | undefined;
   },
   item: StoredItem,
   trust: Trust,
@@ -276,9 +283,11 @@ export async function runFor(
   row: string,
 ): Promise<'stored' | 'started'> {
   const { batching, joined, repeat } = await placeOf(open, feeds, item, trust);
+  const tracker = feeds.runs.settings.tracker;
+  const keys = tracker === feeds.polled.settings.tracker ? feeds.keys : undefined;
   const run =
     joined === undefined
-      ? await startRun(open, runOf(feeds.runs, item, trust, options, batching, repeat))
+      ? await startRun(open, runOf(feeds.runs, item, trust, options, batching, repeat, keys))
       : { runId: joined, created: false };
   await open
     .updateTable('feed_items')
@@ -289,7 +298,7 @@ export async function runFor(
 }
 
 /**
- * Creates a run on behalf of its requester when they are a member, and owes the filing of its card on its feed's tracker when it files one.
+ * Creates a run on behalf of its requester when they are a member, and owes the filing of its card on its feed's tracker when it files one; a card its item names is on the tracker already, and is not filed.
  * @param open The page's transaction.
  * @param planned The run, the card it files and the requester's granted emails.
  * @param requester The member who asked for the run, such as an Admin who asked for a card; null to find the requester from the item.
@@ -303,7 +312,7 @@ async function startRun(
   const requestedBy = requester ?? (await requesterOf(open, planned.asked));
   const run = await createRun(open, { ...planned.run, requestedBy });
   const { mirror } = planned;
-  if (run.created && mirror !== undefined)
+  if (run.created && mirror?.desired !== undefined)
     await owe(open, {
       extension: mirror.tracker,
       target: mirror.id,
@@ -318,7 +327,7 @@ async function startRun(
  * Reads, locked for this transaction and skipping any another one holds, the open runs an item of a mount started, or their retries, that have no card while the project's feed of that mount names a tracker other than itself.
  * @param open The transaction.
  * @param mount The polled mount.
- * @returns The runs with their feed's tracker and label, their item's link and its author.
+ * @returns The runs with their feed's tracker and label, their item's link, text and author, and whether it answers requests.
  */
 async function openRunsWithoutCard(open: DatabaseTransaction, mount: string) {
   return open
@@ -333,8 +342,15 @@ async function openRunsWithoutCard(open: DatabaseTransaction, mount: string) {
       'runs.project_id',
       'runs.title',
       'runs.trigger_key',
+      'runs.ticket',
       sql<string>`coalesce(runs.input #>> '{item,url}', runs.input #>> '{input,item,url}', '')`.as(
         'url',
+      ),
+      sql<string>`coalesce(runs.input #>> '{item,body}', runs.input #>> '{input,item,body}', '')`.as(
+        'body',
+      ),
+      sql<boolean>`coalesce(runs.input #> '{item,request}', runs.input #> '{input,item,request}') IS NOT NULL`.as(
+        'requested',
       ),
       sql<string>`coalesce(runs.settings #>> '{intake,author,id}', '')`.as('author'),
       sql<string>`feeds.settings->>'tracker'`.as('tracker'),
@@ -361,42 +377,69 @@ async function openRunsWithoutCard(open: DatabaseTransaction, mount: string) {
     .execute();
 }
 
+/** An open run late filing reads: its project, title, trigger key and ticket, its item's link, text and author, whether that item answers requests, and its feed's tracker and label. */
+type OpenRun = Awaited<ReturnType<typeof openRunsWithoutCard>>[number];
+
 /**
- * Files a card for each open run an item of the polled mount started whose run has none yet while its project's feed of that mount files one for it, such as a run started before the feed named its tracker; a shared mount's runs count in every project that reads it, each by its own feed of that mount. Only the runs an item started count, and their retries: an answer replies where its comment is, a revision writes to its parent's filed card, and a part keeps the card its parent had when it started.
- * shortcut: a retry of a part run counts as a run an item started when its project's feed of the same name files cards; check the retry chain's first key if parts of one change ever get cards of their own. A run another transaction holds is left for the next tick. The run's settings take the feed's tracker and the card, and the card is owed once, as for a new run. A replay files nothing.
+ * Plans the card an open run gets late, as a new run of its item would: an item that answers requests keeps the card keyed by the item, so a later run writes to the card an earlier run filed, and uses a card its title or text names on the tracker.
+ * @param row The open run.
+ * @param mount The polled mount, and the extension kind of every mount.
+ * @param mount.extension The polled mount.
+ * @param mount.kinds The extension kind of every mount.
+ * @param keys The pattern of the card keys of the run's tracker, when known.
+ * @returns The card, or undefined when the run files none.
+ */
+function lateMirror(
+  row: OpenRun,
+  mount: { readonly extension: string; readonly kinds: ReadonlyMap<string, string> },
+  keys: RegExp | undefined,
+): Mirror | undefined {
+  const filing = {
+    mount: mount.extension,
+    kind: mount.kinds.get(mount.extension) ?? mount.extension,
+    tracker: row.tracker,
+    trackerKind: mount.kinds.get(row.tracker),
+    label: row.label ?? undefined,
+  };
+  const item = {
+    title: row.title,
+    url: row.url,
+    machine: machineWritten({ author: { id: row.author, email: undefined } }),
+    named: row.requested ? namedKey(row, keys) : undefined,
+  };
+  const card =
+    row.requested && row.ticket !== null ? `${mount.extension}:${row.ticket}` : row.trigger_key;
+  return mirrorOf(filing, item, `${row.project_id}:${card}`);
+}
+
+/**
+ * Files a card for each open run an item of the polled mount started whose run has none yet while its project's feed of that mount files one for it, such as a run started before the feed named its tracker; a shared mount's runs count in every project that reads it, each by its own feed of that mount. Only the runs an item started count, and their retries: an answer replies where its comment is, a revision writes to its parent's filed card, and a part keeps the card its parent had when it started. A run whose item answers requests gets the card its item's earlier runs filed, or a card its item names, as a new run would.
+ * shortcut: a retry of a part run counts as a run an item started when its project's feed of the same name files cards; check the retry chain's first key if parts of one change ever get cards of their own. A run another transaction holds is left for the next tick. The run's settings take the feed's tracker and the card, and the card is owed once, as for a new run. A replay files nothing. A run's kept item holds no branch, so only its title and text name a card.
  * @param database The typed database.
  * @param feed The polled feed: its mount.
  * @param kinds The extension kind of every mount.
+ * @param keys A tracker mount and the pattern of its card keys, which name a card only for runs of that tracker.
  * @returns How many runs it owed a card for, or the database failure.
  */
 export async function fileOpenRuns(
   database: Database,
   feed: Pick<PolledFeed, 'extension'>,
   kinds: ReadonlyMap<string, string> = new Map(),
+  keys?: { readonly tracker: string; readonly pattern: RegExp | undefined },
 ): Promise<Result<number, DatabaseFailure>> {
   return transaction(database, async (open) => {
     const rows = await openRunsWithoutCard(open, feed.extension);
-    const kind = kinds.get(feed.extension) ?? feed.extension;
+    const mount = { extension: feed.extension, kinds };
     const owed = rows.flatMap((row) => {
-      const filing = {
-        mount: feed.extension,
-        kind,
-        tracker: row.tracker,
-        trackerKind: kinds.get(row.tracker),
-        label: row.label ?? undefined,
-      };
-      const item = {
-        title: row.title,
-        url: row.url,
-        machine: machineWritten({ author: { id: row.author, email: undefined } }),
-      };
-      const mirror = mirrorOf(filing, item, `${row.project_id}:${row.trigger_key}`);
+      const known = row.tracker === keys?.tracker ? keys.pattern : undefined;
+      const mirror = lateMirror(row, mount, known);
       return mirror === undefined ? [] : [{ run: runId.parse(row.id), mirror }];
     });
     for (const { run, mirror } of owed) {
       await sql`UPDATE runs SET settings = settings || ${jsonb({ tracker: mirror.tracker, card: mirror.id })} WHERE id = ${run}`.execute(
         open,
       );
+      if (mirror.desired === undefined) continue;
       await owe(open, {
         extension: mirror.tracker,
         target: mirror.id,

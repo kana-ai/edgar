@@ -32,10 +32,11 @@ import type {
   UntoldNote,
 } from './types';
 
-/** What a page's items are decided with before its transaction: the sightings of fixed cards, and what the forges said about each item's commit. */
+/** What a page's items are decided with before its transaction: the sightings of fixed cards, what the forges said about each item's commit, and the card keys of the feed's tracker. */
 export interface Decided {
   readonly sightings: ReadonlyMap<string, Sighting>;
   readonly holders: ReadonlyMap<string, CommitVerdict>;
+  readonly keys: RegExp | undefined;
 }
 
 /**
@@ -175,7 +176,7 @@ async function targetOf(
  * @param feed The polled feed.
  * @param raw The item as the feeder read it.
  * @param options The tick's options.
- * @param page Each project's feed on the mount, where an item that routed nowhere or by a label conflict is noted, and the page's sightings of fixed cards.
+ * @param page Each project's feed on the mount, where an item that routed nowhere or by a label conflict is noted, the page's sightings of fixed cards, and the card keys of the feed's tracker.
  * @returns skipped, stored (no run, routed nowhere, a sighting the fixed card is told of, or an existing run took the new version), or started.
  */
 async function storeItem(
@@ -212,7 +213,7 @@ async function storeItem(
     return 'stored';
   }
   const owned = trustOf(raw, rulesOf(target.feed, options));
-  const feeds = { polled: feed, runs: target.feed, recurrence: sighting };
+  const feeds = { polled: feed, runs: target.feed, recurrence: sighting, keys: page.keys };
   return runFor(open, feeds, item, owned, options, inserted.id);
 }
 

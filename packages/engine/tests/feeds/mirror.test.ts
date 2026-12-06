@@ -1,7 +1,14 @@
 import { describe, expect, test } from 'bun:test';
-import type { Notice } from '@edgar/core';
+import { upstreamId, type Notice } from '@edgar/core';
 import { z } from 'zod';
-import { filedNotice, mirrorOf, namedCard, namingOf, trackerCard } from '../../src/feeds/mirror';
+import {
+  filedNotice,
+  mirrorOf,
+  namedCard,
+  namedKey,
+  namingOf,
+  trackerCard,
+} from '../../src/feeds/mirror';
 
 describe('trackerCard', () => {
   test("writes back to the card filed for a run, else to the run's own item, and nowhere without a tracker", () => {
@@ -64,6 +71,33 @@ describe('mirrorOf', () => {
     const machine = { ...report, machine: true };
     expect(mirrorOf({ ...reports, tracker: 'none' }, machine, 'k')).toBeUndefined();
     expect(mirrorOf({ ...reports, tracker: 'reports' }, machine, 'k')).toBeUndefined();
+  });
+
+  test('uses the card an item names on the tracker, with nothing to file, and only where it would file one', () => {
+    const named = { ...report, named: 'ACME-12' };
+    expect(mirrorOf(reports, named, 'k')).toEqual({
+      tracker: 'board',
+      id: upstreamId.parse('ACME-12'),
+      desired: undefined,
+    });
+    expect(mirrorOf({ ...reports, tracker: 'reports' }, named, 'k')).toBeUndefined();
+  });
+});
+
+describe('namedKey', () => {
+  const keys = /\b(?:ACME|OPS)-\d+\b/;
+
+  test('finds the first key of the tracker in the title, then the branch in any case, then the text', () => {
+    const item = { title: 'Fix the footer', body: 'Part of OPS-3.' };
+    expect(namedKey({ ...item, title: 'Fix the footer (ACME-12)' }, keys)).toBe('ACME-12');
+    expect(namedKey({ ...item, branch: 'jo/acme-34-footer' }, keys)).toBe('ACME-34');
+    expect(namedKey(item, keys)).toBe('OPS-3');
+  });
+
+  test('finds none for a key of another prefix, a prefix inside a word, or a tracker that declares none', () => {
+    const item = { title: 'Fix OTHER-9 and XACME-1', branch: 'main', body: 'AES-256' };
+    expect(namedKey(item, keys)).toBeUndefined();
+    expect(namedKey({ ...item, title: 'ACME-12' }, undefined)).toBeUndefined();
   });
 });
 

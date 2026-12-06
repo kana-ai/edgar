@@ -5,6 +5,7 @@ import { read, type Database, type DatabaseFailure } from '@edgar/database';
 import type { Check } from '@edgar/doctor';
 import {
   breakOnCrashes,
+  cardKeysOf,
   commitChecksOf,
   pollFeed,
   runSchedules,
@@ -15,6 +16,7 @@ import {
   type DeployOptions,
   type DeployTarget,
   type Engine,
+  type KeySource,
   type PollOptions,
   type SpendCaps,
 } from '@edgar/engine';
@@ -304,7 +306,13 @@ export async function run(
   const held = new Map<string, boolean>();
   const fixes = { releases: sources.releases, forges: sources.forges, held };
   const commits = commitChecksOf(sources.forges);
-  const polled = { ...feeds, access: { grants: access.grants, bots: [] }, routes, fixes, commits };
+  const prefixes = [...sources.trackers].map(([mount, tracker]): [string, KeySource] => [
+    mount,
+    tracker.keyPrefixes,
+  ]);
+  const cardKeys = cardKeysOf(new Map(prefixes));
+  const grants = { grants: access.grants, bots: [] };
+  const polled = { ...feeds, access: grants, routes, fixes, commits, cardKeys };
   const feeding = feedLoops(database, polled, access, logger);
   const watch = watchOf(sources, polled, release, signal);
   const watching = watchLoop('pull', () => watchPulls(database, watch), signal, logger);

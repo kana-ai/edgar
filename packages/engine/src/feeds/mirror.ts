@@ -1,4 +1,4 @@
-import { cardIdOf, type Notice, type NoticeCard, type UpstreamId } from '@edgar/core';
+import { cardIdOf, upstreamId, type Notice, type NoticeCard, type UpstreamId } from '@edgar/core';
 import { z } from 'zod';
 
 /** A run's settings as far as its tracker card goes: the tracker mount, and the card Edgar filed there for an item that is no card on it, if it did. */
@@ -16,11 +16,11 @@ const noTracker = 'none';
 /** The longest title a filed card takes. */
 const titleLength = 200;
 
-/** The card a run files for an item that is no card on its feed's tracker: the tracker mount, the id the card is filed under, and the card as the owed `file` write stores it. */
+/** The card a run writes to for an item that is no card on its feed's tracker: the tracker mount, the id the card is filed under, and the card as the owed `file` write stores it, or, for a card the item names that the tracker already holds, its key as the id and nothing to file. */
 export interface Mirror {
   readonly tracker: string;
   readonly id: UpstreamId;
-  readonly desired: string;
+  readonly desired: string | undefined;
 }
 
 /**
@@ -61,18 +61,25 @@ function filesCard(feed: FilingFeed, machine: boolean): boolean {
 }
 
 /**
- * Plans the card a run files on its feed's tracker when its item is no card there, as filesCard decides: a scanner finding, a log incident, an issue or a report from an application, as earlier versions filed each finding; the card carries the item's title and link, never its body, and wears the feeder's label; its filing records it, which keeps it from waking a run of its own, so its text carries no hidden marker.
+ * Plans the card a run files on its feed's tracker when its item is no card there, as filesCard decides: a scanner finding, a log incident, an issue, a report from an application or a pull request handed over for review, as earlier versions filed each finding; the card carries the item's title and link, never its body, and wears the feeder's label; its filing records it, which keeps it from waking a run of its own, so its text carries no hidden marker. An item that names a card the tracker holds, such as a pull request whose title names ENG-412, uses that card, and nothing is filed.
  * @param feed The feed.
- * @param item The item's title, link and whether a machine wrote it.
- * @param key The card's key: the run's project and trigger key.
+ * @param item The item's title, link, whether a machine wrote it, and the key of the card it names on the tracker, if any.
+ * @param key The card's key: the run's project and the trigger key of the item's card.
  * @returns The card, or undefined when the run writes back to its own item or nowhere.
  */
 export function mirrorOf(
   feed: FilingFeed,
-  item: { readonly title: string; readonly url: string; readonly machine: boolean },
+  item: {
+    readonly title: string;
+    readonly url: string;
+    readonly machine: boolean;
+    readonly named?: string | undefined;
+  },
   key: string,
 ): Mirror | undefined {
   if (!filesCard(feed, item.machine)) return undefined;
+  if (item.named !== undefined)
+    return { tracker: feed.tracker, id: upstreamId.parse(item.named), desired: undefined };
   const title = item.title.trim().slice(0, titleLength) || `An item from ${feed.mount}`;
   const body = `EDGAR is working on this item from ${feed.mount}: ${item.url}`;
   const labels = feed.label === undefined ? {} : { labels: [feed.label] };
@@ -81,6 +88,21 @@ export function mirrorOf(
     id: cardIdOf(key),
     desired: JSON.stringify({ key, title, body, ...labels }),
   };
+}
+
+/**
+ * Finds the card an item names on its feed's tracker by key, such as ENG-412: the first key of the tracker's own prefixes in its title, then in its branch, read in capitals since a branch is often written in small letters, then in its text.
+ * @param item The item's title, branch, if it has one, and text.
+ * @param keys The pattern of the tracker's card keys, or undefined when it declares none.
+ * @returns The key, or undefined when the item names none.
+ */
+export function namedKey(
+  item: { readonly title: string; readonly branch?: string | undefined; readonly body: string },
+  keys: RegExp | undefined,
+): string | undefined {
+  if (keys === undefined) return undefined;
+  const texts = [item.title, item.branch?.toUpperCase() ?? '', item.body];
+  return texts.map((text) => keys.exec(text)?.[0]).find((found) => found !== undefined);
 }
 
 /** Each field of a run's settings that naming reads, read on its own, so one that cannot be read leaves the others. */

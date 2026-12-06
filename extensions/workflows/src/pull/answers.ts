@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { errors } from '../error';
 import { forgeOf } from '../card/push';
 import { ask } from '../card/questions';
-import { comment, halted } from '../card/tracker';
+import { comment, halted, moved } from '../card/tracker';
 import { briefOf, cutAtWord, plain, prose } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { carried, reread, type Reply } from '../shared/reply';
@@ -732,7 +732,7 @@ async function exchanged(
 }
 
 /**
- * Follows a person's answer to the question after a review: Apply all, Apply with ids, or Skip counts only from the pull request's author or a workspace Admin, including a web or chat answer whose person's grant links their forge account, so any other is told so, and a web answer that names nobody is told its account is not linked; an Apply whose ids match no finding is told the ids that do. The reason goes at the start of the next question, so it is one comment. Either way the comments are read again before the question is asked again, so an answer the author wrote in the same moment, which the engine hands to no run once this one woke the wait, still counts. Words alone go to the reviewer, from anyone on the team. An `Apply` under a finding's note is kept as applied, so the next read joins it with the author's other answers. A refusal and a discussion each count toward the limit.
+ * Follows a person's answer to the question after a review, moving the card back to working, handed to no one: Apply all, Apply with ids, or Skip counts only from the pull request's author or a workspace Admin, including a web or chat answer whose person's grant links their forge account, so any other is told so, and a web answer that names nobody is told its account is not linked; an Apply whose ids match no finding is told the ids that do. The reason goes at the start of the next question, so it is one comment. Either way the comments are read again before the question is asked again, so an answer the author wrote in the same moment, which the engine hands to no run once this one woke the wait, still counts. Words alone go to the reviewer, from anyone on the team. An `Apply` under a finding's note is kept as applied, so the next read joins it with the author's other answers. A refusal and a discussion each count toward the limit.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param answer The person's answer, or null once the question closed unanswered, which goes to the reply with what it asked still open.
@@ -755,6 +755,7 @@ export async function chosen(
     return ok(
       new Jump('replied', { ...state, review: { ...state.review, chosen: [], lapsed: true } }),
     );
+  await moved(ports, context, state, 'working');
   const choice = choiceOf(answer, state.review.findings);
   const allowed = await approver(ports, context, state, answer.by);
   if (!allowed.ok) return allowed;

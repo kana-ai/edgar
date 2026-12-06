@@ -221,6 +221,27 @@ async function prefixesOf(
   return asked.value;
 }
 
+/** How a tracker mount's card keys read, as a pattern of its declared prefixes, such as ENG for ENG-412: undefined when the mount declares none or its prefixes were never read. */
+export type CardKeys = (tracker: string, signal: AbortSignal) => Promise<RegExp | undefined>;
+
+/**
+ * Builds the reader of each tracker mount's card keys, from the prefixes its tracker declares, each list kept for an hour and a failed read keeping the last good one, as the scrubber reads them.
+ * @param sources How each tracker mount tells its key prefixes, by mount id.
+ * @param now The clock the kept lists are aged by.
+ * @returns The reader.
+ */
+export function cardKeysOf(
+  sources: ReadonlyMap<string, KeySource>,
+  now: () => number = Date.now,
+): CardKeys {
+  const kept: Kept = { visibility: new Map(), prefixes: new Map(), now };
+  return async (tracker, signal) => {
+    const source = sources.get(tracker);
+    const prefixes = source === undefined ? undefined : await prefixesOf(source, kept, signal);
+    return prefixes === undefined ? undefined : keyPattern(prefixes);
+  };
+}
+
 /**
  * Reads the keys a write to a public or unknown repository drops: those of the prefixes every other tracker declares; when a tracker never answered, any text of a key's shape for this one write, and the next write asks again.
  * @param sources The other trackers' prefix lookups.

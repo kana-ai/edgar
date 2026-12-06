@@ -110,16 +110,32 @@ function heldOf(extension: string, options: PollOptions): NonNullable<PollTally[
 }
 
 /**
+ * Reads the card keys of the tracker a feed names, under the tick's timeout and before any transaction, when it names a tracker of another mount and the tick can read keys.
+ * @param feed The claimed feed.
+ * @param options The card keys reader, the timeout and the stop signal.
+ * @returns The pattern of the tracker's card keys, or undefined when none is known.
+ */
+async function trackerKeys(feed: ClaimedFeed, options: PollOptions): Promise<RegExp | undefined> {
+  const { tracker } = feed.settings;
+  if (options.cardKeys === undefined || tracker === 'none' || tracker === feed.extension)
+    return undefined;
+  const signal = inBackground(options.signal, AbortSignal.timeout(options.timeoutSeconds * 1000));
+  return options.cardKeys(tracker, signal);
+}
+
+/**
  * Reads pages from the claimed feed and commits each, until it is caught up, its cursor repeats, another poller wins, a call fails, or the page bound is reached.
  * @param database The typed database.
  * @param feed The claimed feed.
  * @param options The tick's options.
+ * @param keys The card keys of the feed's tracker, read before the tick.
  * @returns The tally, or the database failure.
  */
 async function pages(
   database: Database,
   feed: ClaimedFeed,
   options: PollOptions,
+  keys: RegExp | undefined,
 ): Promise<Result<PollTally, DatabaseFailure>> {
   const mounted = options.feeders.get(feed.extension);
   if (mounted === undefined)
@@ -147,7 +163,7 @@ async function pages(
     if (!holders.ok) return failed(database, current, holders.error, summary());
     if (heldBack(current.extension, page.value, holders.value, options.commits))
       return ok({ ...summary(), outcome: 'more', held: heldOf(current.extension, options) });
-    const decided = { sightings: sightings.value, holders: holders.value };
+    const decided = { sightings: sightings.value, holders: holders.value, keys };
     const more = !page.value.complete && page.value.next !== current.position;
     const last = tally.pages + 1 >= options.maxPages;
     const due = !more ? current.poll_seconds : last ? 0 : leaseSeconds(options);
@@ -169,7 +185,7 @@ async function pages(
 }
 
 /**
- * Runs one poll tick: claims the feed due longest and reads it page by page, each page committed with its items, runs and cursor in one transaction, then files a card for each of its open runs that has none when the feed files cards, and ends the waiting runs of the cards a person took; a failure of that last check is named in the tally and fails nothing.
+ * Runs one poll tick: claims the feed due longest, reads the card keys of its tracker, and reads it page by page, each page committed with its items, runs and cursor in one transaction, then files a card for each of its open runs that has none when the feed files cards, and ends the waiting runs of the cards a person took; a failure of that last check is named in the tally and fails nothing.
  * @param database The typed database.
  * @param options The feeders, workflows, trust rules, run defaults and bounds.
  * @returns What the tick did, undefined when no feed was due, or the database failure.
@@ -185,9 +201,11 @@ export async function pollFeed(
   const parsed = parseRow(claimedFeed, 'feeds', row.feed_id, row);
   if (!parsed.ok)
     return failed(database, row, parsed.error, { feed: row.name, pages: 0, stored: 0, started: 0 });
-  const polled = await pages(database, parsed.value, options);
+  const keys = await trackerKeys(parsed.value, options);
+  const polled = await pages(database, parsed.value, options, keys);
   if (!polled.ok) return polled;
-  const late = await fileOpenRuns(database, parsed.value, options.kinds);
+  const named = { tracker: parsed.value.settings.tracker, pattern: keys };
+  const late = await fileOpenRuns(database, parsed.value, options.kinds, named);
   if (!late.ok) return late;
   const feeder = options.feeders.get(row.extension)?.feeder;
   const taken = await endTakenRuns(database, parsed.value, feeder, options);
