@@ -62,6 +62,7 @@ import {
   adminOf,
   askOf,
   claimsOf,
+  familyOf,
   decideOf,
   commentOf,
   failure,
@@ -273,7 +274,7 @@ function missedOf(logger: CardContext['logger']): CardPorts['missed'] {
 }
 
 /**
- * Builds the port that logs, as a warning with the run and why, that the forge could not be read for the pull requests merged or closed lately, so the run went on without that check.
+ * Builds the port that logs, as a warning with the run and why, that another change could not be compared with the run's, so the run went on without counting it.
  * @param logger The worker's logger.
  * @returns The port.
  */
@@ -285,7 +286,20 @@ function uncheckedOf(logger: CardContext['logger']): CardPorts['unchecked'] {
       code: failure.code,
       reason: failure.message,
     };
-    logger.log('warn', 'closed pull requests unread', fields);
+    logger.log('warn', 'change not compared', fields);
+  };
+}
+
+/**
+ * Builds the ports a run compares its change with other changes through: the other open runs' claims, the pull requests its own card's runs opened, and the log of a change it could not compare.
+ * @param context What the worker holds.
+ * @returns The ports.
+ */
+function comparingOf(context: CardContext): Pick<CardPorts, 'claims' | 'family' | 'unchecked'> {
+  return {
+    claims: claimsOf(context.logger),
+    family: familyOf(context.database),
+    unchecked: uncheckedOf(context.logger),
   };
 }
 
@@ -321,7 +335,7 @@ export function cardPorts(context: CardContext): CardPorts {
     forges: context.forges,
     limits: limitsOf(workspace),
     others: othersOf(),
-    claims: claimsOf(context.logger),
+    ...comparingOf(context),
     startPart: startPartOf(),
     movable: movableOf(),
     move: moveOf(),
@@ -340,7 +354,6 @@ export function cardPorts(context: CardContext): CardPorts {
     sandbox: sandboxOf(checks),
     keep: keepOf(settings.runsRoot, recordOf(database)),
     missed: missedOf(context.logger),
-    unchecked: uncheckedOf(context.logger),
     publicAddress: context.publicAddress ?? null,
     now: () => new Date(),
     admin: adminOf(database, workspace.file.access),

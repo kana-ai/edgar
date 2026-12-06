@@ -17,6 +17,7 @@ import {
   adminOf,
   askOf,
   claimsOf,
+  familyOf,
   commentOf,
   decideOf,
   filedOf,
@@ -1808,6 +1809,31 @@ describe('the others port', () => {
         },
         { title: 'Card p-plain', url: 'https://tracker.example.com/p-plain' },
       ]),
+    );
+  });
+
+  test("lists the pull requests the runs of the asking run's own card opened in its project, and no other card's", async () => {
+    const project = await seedProject(fresh.database, 'family');
+    const elsewhere = await seedProject(fresh.database, 'family-elsewhere');
+    const asking = await carded(project, 'f-own');
+    const earlier = await carded(project, 'f-own', { status: 'cancelled', minutes: 30 });
+    const other = await carded(project, 'f-other');
+    const away = await carded(elsewhere, 'f-own');
+    for (const [run, number] of [
+      [earlier, 21],
+      [other, 22],
+      [away, 23],
+    ] as const) {
+      const step = await seedStep(fresh.database, run, { name: 'draft', seq: 0, stage: 6 });
+      const output = { pull: { number, url: `https://example.com/octo/web/pull/${number}` } };
+      await fresh.database
+        .updateTable('steps')
+        .set({ output: jsonb(output) })
+        .where('id', '=', step)
+        .execute();
+    }
+    expect(await familyOf(fresh.database)({ runId: asking, step: 'landed' })).toEqual(
+      ok(['https://example.com/octo/web/pull/21']),
     );
   });
 

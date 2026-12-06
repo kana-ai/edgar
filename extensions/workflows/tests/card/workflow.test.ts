@@ -133,6 +133,8 @@ function comments(state: World): readonly (readonly [string, string])[] {
 
 /** The steps only a loop or a park reaches, never a clean first pass. */
 const loopOnly = new Set([
+  'overlap-wait',
+  'overlap-again',
   'approve-implement',
   'approved-implement',
   'approve-review',

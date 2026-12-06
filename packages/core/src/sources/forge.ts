@@ -54,6 +54,14 @@ export interface ClosedPull {
   readonly paths: readonly string[];
 }
 
+/** What a list of closed pull requests asks for: the repository, the branch they went into, the earliest close kept, and whether a list the forge kept from a moment ago may answer, false when the reader must see every close up to now. */
+export interface ClosedPullsRequest {
+  readonly repository: RepositoryName;
+  readonly base: string;
+  readonly since: Date;
+  readonly fresh: boolean;
+}
+
 /** One file a pull request changes: its path and its hunks in unified diff form against the pull request's base, absent when the forge sends none, such as for a binary or very large file. */
 export interface FilePatch {
   readonly path: string;
@@ -226,10 +234,9 @@ export interface Forge {
     since: Date,
     signal: AbortSignal,
   ) => Promise<Result<readonly FeedComment[], ProviderError>>;
-  /** The repository's pull requests merged or closed since a time, newest first, as many as the forge lists in one read; optional, since not every forge can list them. */
+  /** The repository's pull requests into one branch merged or closed since a time, newest first, read page by page back to that time, as far as the forge's page limit goes; optional, since not every forge can list them. */
   readonly closedPulls?: (
-    repository: RepositoryName,
-    since: Date,
+    request: ClosedPullsRequest,
     signal: AbortSignal,
   ) => Promise<Result<readonly ClosedPull[], ProviderError>>;
   /** The files a pull request changes, each with its patch; optional, since not every forge serves patches. */

@@ -12,6 +12,7 @@ import {
   type CheckEvidence,
   type CheckRun,
   type ClosedPull,
+  type ClosedPullsRequest,
   type CommitRequest,
   type DraftRequest,
   type EvidenceProvider,
@@ -226,12 +227,16 @@ export interface World {
   claims: ClaimedChange[];
   /** What the forge answers when asked for the pull requests merged or closed lately. */
   closedPulls: Result<readonly ClosedPull[], ProviderError>;
-  /** Whether each time the forge was asked for them was background work, kept apart from the log, which the other tests read whole. */
-  readonly closedReads: boolean[];
+  /** Each time the forge was asked for them: what was asked and whether it was background work, kept apart from the log, which the other tests read whole. */
+  readonly closedReads: { readonly request: ClosedPullsRequest; readonly background: boolean }[];
+  /** What the forge answers when asked whether one commit holds another, when set, in place of the world's commits. */
+  containsFailure: ProviderError | undefined;
   /** What the forge answers when asked for a pull request's patches, when set, in place of the files kept for it. */
   patchFailure: ProviderError | undefined;
   /** The files of each closed pull request, with their patches, by number. */
   readonly patches: Map<number, readonly FilePatch[]>;
+  /** The links of the pull requests the run's own card's runs opened. */
+  family: readonly string[];
   readonly started: { readonly project: string; readonly input: RunInput }[];
   readonly moves: { readonly project: string; readonly input: RunInput }[];
   movable: readonly string[];
@@ -413,8 +418,10 @@ export function world(): World {
     claims: [],
     closedPulls: ok([]),
     closedReads: [],
+    containsFailure: undefined,
     patchFailure: undefined,
     patches: new Map(),
+    family: [],
     started: [],
     moves: [],
     movable: [],
@@ -519,8 +526,8 @@ function forge(state: World): Forge {
       return answer;
     },
     pull: async () => state.pullRead ?? ok(livePull(state)),
-    closedPulls: async (_repository, _since, signal) => {
-      state.closedReads.push(isBackground(signal));
+    closedPulls: async (request, signal) => {
+      state.closedReads.push({ request, background: isBackground(signal) });
       return state.closedPulls;
     },
     patches: async (_repository, number) =>
@@ -574,11 +581,13 @@ function forge(state: World): Forge {
       return logged(state, 'forge:editBody', undefined);
     },
     contains: async (_repository, ancestor, commit) =>
-      logged(
-        state,
-        `forge:contains:${ancestor.slice(0, 7)}`,
-        state.onMain.has(ancestor) || state.holds.has(`${commit}>${ancestor}`),
-      ),
+      state.containsFailure !== undefined
+        ? err(state.containsFailure)
+        : logged(
+            state,
+            `forge:contains:${ancestor.slice(0, 7)}`,
+            state.onMain.has(ancestor) || state.holds.has(`${commit}>${ancestor}`),
+          ),
     label: async (_repository, number, labels) => {
       state.log.push('forge:label');
       state.labeled.push({ number, labels });
@@ -768,6 +777,7 @@ export function ports(state: World): CardPorts {
     missed: (_context, mount, failure) => {
       state.log.push(`missed:${mount}:${failure.code}`);
     },
+    family: async () => ok(state.family),
     unchecked: (_context, failure) => {
       state.log.push(`unchecked:${failure.code}`);
     },

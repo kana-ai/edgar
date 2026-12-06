@@ -1,30 +1,49 @@
-import { ok, type ClosedPull, type FilePatch, type ProviderError, type Result } from '@edgar/core';
+import {
+  ok,
+  type ClosedPull,
+  type ClosedPullsRequest,
+  type FilePatch,
+  type ProviderError,
+  type Result,
+} from '@edgar/core';
 import { z } from 'zod';
 import { query, send, Sha, validNames, type GithubForgeContext } from './request';
 
-/** How long one repository's list of closed pull requests is reused, in seconds: one pass of the runs that check it. */
+/** How long one list of closed pull requests may answer a reader that takes a kept one, in seconds: one pass of the runs that read it. */
 const listSeconds = 60;
 
-/** The most pull requests one list reads, newest update first. */
-const listLimit = 50;
+/** The pull requests one page of the list reads, newest update first. */
+const pageSize = 50;
+
+/** The most pages one list reads before it stops, whatever time it reached. */
+const pageLimit = 10;
 
 /** The most files a pull request's list or patches read. */
 const fileLimit = 100;
 
-/** The most pull requests whose patches one forge keeps. */
-const patchesKept = 500;
+/** The most pull requests whose patches, and the most commit pairs whose ancestry, one forge keeps. */
+const keptLimit = 500;
 
-/** What one GitHub forge keeps between calls: each repository's closed pull requests with when they were read, and each pull request's patches, which a closed pull request no longer changes. */
-export interface ClosedCache {
-  readonly lists: Map<string, { readonly at: number; readonly pulls: readonly ClosedPull[] }>;
-  readonly patches: Map<string, readonly FilePatch[]>;
+/** One kept list: when it was read, back to which time, and the pull requests. */
+interface KeptList {
+  readonly at: number;
+  readonly since: number;
+  readonly pulls: readonly ClosedPull[];
 }
 
-const closedQuery = `query ($owner: String!, $name: String!, $first: Int!, $files: Int!) {
+/** What one GitHub forge keeps between calls: each repository's and branch's closed pull requests, each pull request's patches, which a closed pull request no longer changes, and whether one commit holds another, which never changes. */
+export interface ClosedCache {
+  readonly lists: Map<string, KeptList>;
+  readonly patches: Map<string, readonly FilePatch[]>;
+  readonly contains: Map<string, boolean>;
+}
+
+const closedQuery = `query ($owner: String!, $name: String!, $base: String!, $first: Int!, $files: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
-    pullRequests(states: [MERGED, CLOSED], first: $first, orderBy: {field: UPDATED_AT, direction: DESC}) {
+    pullRequests(states: [MERGED, CLOSED], baseRefName: $base, first: $first, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
       nodes {
-        number url title merged closedAt
+        number url title merged closedAt updatedAt
         mergedBy { login }
         mergeCommit { oid }
         files(first: $files) { nodes { path } }
@@ -44,6 +63,7 @@ const ClosedNode = z.object({
   title: z.string().max(1000),
   merged: z.boolean(),
   closedAt: z.iso.datetime().nullable(),
+  updatedAt: z.iso.datetime(),
   mergedBy: Actor.default(null),
   mergeCommit: z.object({ oid: Sha }).nullable().default(null),
   files: z
@@ -55,12 +75,21 @@ const ClosedNode = z.object({
   }),
 });
 
-/** The data of the GraphQL list. */
-const Closed = z.object({
+/** The data of one page of the GraphQL list. */
+const ClosedPage = z.object({
   repository: z.object({
-    pullRequests: z.object({ nodes: z.array(ClosedNode).max(listLimit) }),
+    pullRequests: z.object({
+      pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().max(200).nullable() }),
+      nodes: z.array(ClosedNode).max(pageSize),
+    }),
   }),
 });
+
+/** One page read: its closed pull requests and the cursor of the next page, null when the list ends there. */
+interface PageRead {
+  readonly pulls: readonly ClosedPull[];
+  readonly next: string | null;
+}
 
 /** One file of a pull request as the REST list sends it. */
 const PullFile = z.object({ filename: z.string().max(1000), patch: z.string().optional() });
@@ -86,63 +115,111 @@ function toClosed(node: z.output<typeof ClosedNode>, closedAt: string): ClosedPu
 }
 
 /**
- * Lists the repository's pull requests merged or closed since a time, newest update first, from one read of the 50 updated last, which every call of the next minute reuses; a failed read is never kept.
- * shortcut: only the 50 closed pull requests updated last are read, and 100 files of each; read more pages once a repository closes more in a month.
+ * Lists the repository's pull requests into one branch merged or closed since a time, newest update first: a list kept from the last minute that reaches back as far answers a reader that takes one; any other read goes page by page until a page's last update is older than that time, at most 10 pages of 50, and is kept. A failed read is never kept.
+ * shortcut: past 10 pages, and past 100 files of one pull request, the rest is not read; a match there is missed, so the run goes on as it would without the check.
  * @param context The token and the fetcher.
  * @param cache The forge's kept lists.
- * @param repository The repository as owner/name.
- * @param since The earliest close to keep.
- * @param signal Cancels the call; one marked background is refused first when the quota runs low.
+ * @param request The repository, the branch, the earliest close and whether a kept list may answer.
+ * @param signal Cancels the calls; one marked background is refused first when the quota runs low.
  * @returns The closed pull requests, or the failure.
  */
 export async function closedPulls(
   context: GithubForgeContext,
   cache: ClosedCache,
-  repository: string,
-  since: Date,
+  request: ClosedPullsRequest,
   signal: AbortSignal,
 ): Promise<Result<readonly ClosedPull[], ProviderError>> {
-  const operation = 'pulls.closed';
-  const named = validNames(operation, [['repository', repository]]);
+  const { repository, base } = request;
+  const named = validNames('pulls.closed', [
+    ['repository', repository],
+    ['branch', base],
+  ]);
   if (!named.ok) return named;
-  const kept = cache.lists.get(repository);
-  const fresh = kept !== undefined && Date.now() - kept.at < listSeconds * 1000;
-  const pulls = fresh ? ok(kept.pulls) : await readClosed(context, repository, signal);
+  const key = `${repository}#${base}`;
+  const since = request.since.getTime();
+  const kept = cache.lists.get(key);
+  const usable =
+    !request.fresh &&
+    kept !== undefined &&
+    kept.since <= since &&
+    Date.now() - kept.at < listSeconds * 1000;
+  const pulls = usable ? ok(kept.pulls) : await readClosed(context, request, signal);
   if (!pulls.ok) return pulls;
-  if (!fresh) cache.lists.set(repository, { at: Date.now(), pulls: pulls.value });
-  return ok(pulls.value.filter((pull) => pull.closedAt.getTime() >= since.getTime()));
+  if (!usable) cache.lists.set(key, { at: Date.now(), since, pulls: pulls.value });
+  return ok(pulls.value.filter((pull) => pull.closedAt.getTime() >= since));
 }
 
 /**
- * Reads the repository's 50 closed pull requests updated last in one GraphQL call.
+ * Reads one page of the closed pull requests into one branch, newest update first.
  * @param context The token and the fetcher.
- * @param repository The repository as owner/name.
+ * @param request The repository, the branch and the earliest close.
+ * @param after The cursor the page starts after, null for the first.
  * @param signal Cancels the call.
+ * @returns The page's closed pull requests and the cursor of the next page, null when the list ended or the page reached back past the earliest close, or the failure.
+ */
+async function readPage(
+  context: GithubForgeContext,
+  request: ClosedPullsRequest,
+  after: string | null,
+  signal: AbortSignal,
+): Promise<Result<PageRead, ProviderError>> {
+  const { repository, base } = request;
+  const [owner = '', name = ''] = repository.split('/');
+  const variables = { owner, name, base, first: pageSize, files: fileLimit, after };
+  const read = await query(
+    context,
+    { operation: 'pulls.closed', repository, document: closedQuery, variables },
+    ClosedPage,
+    signal,
+  );
+  if (!read.ok) return read;
+  const { nodes, pageInfo } = read.value.repository.pullRequests;
+  const pulls = nodes.flatMap((node) =>
+    node.closedAt === null ? [] : [toClosed(node, node.closedAt)],
+  );
+  const last = nodes.at(-1);
+  const older = last === undefined || Date.parse(last.updatedAt) < request.since.getTime();
+  return ok({ pulls, next: older || !pageInfo.hasNextPage ? null : pageInfo.endCursor });
+}
+
+/**
+ * Reads the closed pull requests into one branch page by page, newest update first, until a page ends before the earliest close wanted, the list ends, or 10 pages were read; a pull request closed after that time was updated after it too, so none is missed before the limit.
+ * @param context The token and the fetcher.
+ * @param request The repository, the branch and the earliest close.
+ * @param signal Cancels the calls.
  * @returns The closed pull requests, or the failure.
  */
 async function readClosed(
   context: GithubForgeContext,
-  repository: string,
+  request: ClosedPullsRequest,
   signal: AbortSignal,
 ): Promise<Result<readonly ClosedPull[], ProviderError>> {
-  const [owner = '', name = ''] = repository.split('/');
-  const variables = { owner, name, first: listLimit, files: fileLimit };
-  const read = await query(
-    context,
-    { operation: 'pulls.closed', repository, document: closedQuery, variables },
-    Closed,
-    signal,
-  );
-  if (!read.ok) return read;
-  return ok(
-    read.value.repository.pullRequests.nodes.flatMap((node) =>
-      node.closedAt === null ? [] : [toClosed(node, node.closedAt)],
-    ),
-  );
+  const pulls: ClosedPull[] = [];
+  let after: string | null = null;
+  for (let page = 0; page < pageLimit; page += 1) {
+    const read: Result<PageRead, ProviderError> = await readPage(context, request, after, signal);
+    if (!read.ok) return read;
+    pulls.push(...read.value.pulls);
+    if (read.value.next === null) break;
+    after = read.value.next;
+  }
+  return ok(pulls);
 }
 
 /**
- * Reads the files a pull request changes, each with its patch, from GitHub's first page of 100; a pull request read once is kept, and the oldest kept is dropped past 500.
+ * Keeps one answer in a bounded map, dropping the oldest kept past 500.
+ * @param map The map.
+ * @param key The answer's key.
+ * @param value The answer.
+ */
+function keep<T>(map: Map<string, T>, key: string, value: T): void {
+  map.set(key, value);
+  const oldest = map.keys().next();
+  if (map.size > keptLimit && oldest.done !== true) map.delete(oldest.value);
+}
+
+/**
+ * Reads the files a pull request changes, each with its patch, from GitHub's first page of 100; a pull request read once is kept.
  * @param context The token and the fetcher.
  * @param cache The forge's kept patches.
  * @param repository The repository as owner/name.
@@ -174,8 +251,25 @@ export async function patches(
     path: filename,
     ...(patch === undefined ? {} : { patch }),
   }));
-  cache.patches.set(key, files);
-  const oldest = cache.patches.keys().next();
-  if (cache.patches.size > patchesKept && oldest.done !== true) cache.patches.delete(oldest.value);
+  keep(cache.patches, key, files);
   return ok(files);
+}
+
+/**
+ * Answers whether one commit holds another from what the forge kept, since ancestry never changes, or else asks and keeps the answer; a failure is never kept.
+ * @param cache The forge's kept answers.
+ * @param key The repository and the two commits.
+ * @param ask Asks the forge.
+ * @returns Whether the commit holds the other, or the failure.
+ */
+export async function keptContains(
+  cache: ClosedCache,
+  key: string,
+  ask: () => Promise<Result<boolean, ProviderError>>,
+): Promise<Result<boolean, ProviderError>> {
+  const kept = cache.contains.get(key);
+  if (kept !== undefined) return ok(kept);
+  const asked = await ask();
+  if (asked.ok) keep(cache.contains, key, asked.value);
+  return asked;
 }

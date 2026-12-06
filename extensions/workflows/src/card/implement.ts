@@ -54,7 +54,8 @@ export async function slotted(
     return err(stop(problem(errors, 'error_base_missing', { repository, branch: defaultBranch })));
   const path = await ports.slot(context, repository, head.value, signal);
   if (!path.ok) return path;
-  const slot = { path: path.value, base: head.value };
+  const at = state.input.base === null ? { at: ports.now().toISOString() } : {};
+  const slot = { path: path.value, base: head.value, ...at };
   return ok({
     ...state,
     slot,

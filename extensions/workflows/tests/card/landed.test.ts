@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, test } from 'bun:test';
-import { err, ok, type ClosedPull, type ProviderError } from '@edgar/core';
+import { err, ok, type ClosedPull, type Forge, type ProviderError } from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
 import { patchLines } from '../../src/card/landed';
 import { cardToPr } from '../../src/card/workflow';
-import { Seen, type ChangedLines } from '../../src/shared/state';
+import { Seen, Vetted, type ChangedLines } from '../../src/shared/state';
 import { base, drive, ports, run, unexpected, world, type World } from '../shared/world';
 
 const team = {
@@ -26,6 +26,7 @@ const team = {
 const askedAgain = {
   ...team,
   instruction: 'Upgrade minimatch again; the earlier pull request was closed by mistake.',
+  instructedAt: '2026-01-02T04:00:00Z',
 };
 
 /** The patch of an upgrade of minimatch in package.json, as the forge sends it. */
@@ -45,6 +46,9 @@ const otherUpgrade = upgrade
   .replace('-    "minimatch": "^3.0.4",', '     "minimatch": "^3.0.4",')
   .replace('+    "minimatch": "^3.1.2",', '-    "semver": "^7.5.4",')
   .replace('     "semver": "^7.5.4",', '+    "semver": "^7.6.0",');
+
+/** The same upgrade to another version: the same line, other content. */
+const otherVersion = upgrade.replace('+    "minimatch": "^3.1.2",', '+    "minimatch": "^3.1.1",');
 
 /** The merge commit of the merged pull request. */
 const mergeCommit = 'c'.repeat(40);
@@ -66,7 +70,7 @@ function closedPull(
     url: `https://example.com/octo/example/pull/${number}`,
     title,
     state,
-    closedAt: new Date('2026-01-01T12:00:00Z'),
+    closedAt: new Date('2026-01-02T03:04:05Z'),
     closedBy: 'acme-maintainer',
     ...(state === 'merged' ? { mergeCommit } : {}),
     paths: ['package.json'],
@@ -86,12 +90,26 @@ const limited: ProviderError = {
  * @param state The world.
  * @returns The workflow.
  */
-function flow(state: World): Workflow {
+function flow(state: World, forge?: (real: Forge) => Forge): Workflow {
   const own: ChangedLines[] = [patchLines({ path: 'package.json', patch: upgrade })];
   state.tree = { ...state.tree, recorded: ['package.json'], changed: ['package.json'], hunks: own };
-  const built = cardToPr(ports(state));
+  const faked = ports(state);
+  const real = faked.forges.get('github');
+  const forges =
+    forge === undefined || real === undefined ? faked.forges : new Map([['github', forge(real)]]);
+  const built = cardToPr({ ...faked, forges });
   if (!built.ok) throw new Error(built.error.code);
   return built.value;
+}
+
+/**
+ * The same forge, with no way to tell whether one commit holds another.
+ * @param real The forge.
+ * @returns The forge without `contains`.
+ */
+function withoutContains(real: Forge): Forge {
+  const { contains, ...rest } = real;
+  return contains === undefined ? real : rest;
 }
 
 /**
@@ -203,7 +221,7 @@ describe('the check against pull requests merged or closed lately', () => {
   test('reads the forge as background work, so a low quota refuses it before any step', async () => {
     const state = world();
     await drive(flow(state), state, team);
-    expect(state.closedReads).toEqual([true, true]);
+    expect(state.closedReads.map((read) => read.background)).toEqual([true, true]);
   });
 });
 
@@ -226,6 +244,139 @@ function closedAtTime(
 ): ClosedPull {
   return { ...closedPull(number, state, title), closedAt: new Date(closedAt) };
 }
+
+describe('a pull request merged or closed lately covers only the very same change', () => {
+  test.each(['merged', 'closed'] as const)(
+    'a %s pull request that changes the same line differently never covers the run',
+    async (closed) => {
+      const state = world();
+      state.closedPulls = ok([closedPull(34, closed, 'Bump minimatch to 3.1.1')]);
+      state.patches.set(34, [{ path: 'package.json', patch: otherVersion }]);
+      const driven = await drive(flow(state), state, team);
+      expect(driven.cancelled).toBeUndefined();
+      expect(state.drafts).toHaveLength(1);
+      const named = state.drafts[0]?.body.includes('https://example.com/octo/example/pull/34');
+      expect(named).toBe(closed === 'closed');
+    },
+  );
+
+  test('a file the forge sends no patch for never covers the run, and is noted on the run log', async () => {
+    const state = world();
+    state.closedPulls = ok([closedPull(35, 'closed', 'Regenerate the lockfile')]);
+    state.patches.set(35, [{ path: 'package.json' }]);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.drafts).toHaveLength(1);
+    expect(state.log).toContain('unchecked:error_change_unknown');
+  });
+
+  test('lists only pull requests into the default branch, afresh, back to 30 days or the base when earlier', async () => {
+    const state = world();
+    await drive(flow(state), state, team);
+    const [triage, check] = state.closedReads.map((read) => read.request);
+    expect(check).toMatchObject({ repository: 'octo/example', base: 'main', fresh: true });
+    expect(triage).toMatchObject({ base: 'main', fresh: false });
+    expect(check?.since.toISOString()).toBe('2025-12-03T03:04:05.000Z');
+  });
+
+  test('a pull request closed more than 30 days ago never covers the run', async () => {
+    const state = world();
+    const old = { ...closedPull(36, 'closed'), closedAt: new Date('2025-12-01T00:00:00Z') };
+    state.closedPulls = ok([old]);
+    state.patches.set(36, [{ path: 'package.json', patch: upgrade }]);
+    expect((await drive(flow(state), state, team)).cancelled).toBeUndefined();
+    expect(state.drafts).toHaveLength(1);
+  });
+
+  test("a pull request its own card's runs closed never covers the run, and one they merged still does", async () => {
+    const closed = world();
+    closed.closedPulls = ok([closedPull(37, 'closed')]);
+    closed.patches.set(37, [{ path: 'package.json', patch: upgrade }]);
+    closed.family = ['https://example.com/octo/example/pull/37'];
+    expect((await drive(flow(closed), closed, team)).cancelled).toBeUndefined();
+    const merged = world();
+    merged.closedPulls = ok([closedPull(38, 'merged')]);
+    merged.patches.set(38, [{ path: 'package.json', patch: upgrade }]);
+    merged.family = ['https://example.com/octo/example/pull/38'];
+    expect((await drive(flow(merged), merged, team)).cancelled?.code).toBe('error_change_covered');
+  });
+
+  test.each([
+    ['written before the close', { ...askedAgain, instructedAt: '2026-01-01T00:00:00Z' }],
+    ['with no time', { ...team, instruction: askedAgain.instruction }],
+  ])('an instruction %s does not reopen a closed change', async (_when, input) => {
+    const state = world();
+    state.closedPulls = ok([closedPull(33, 'closed')]);
+    state.patches.set(33, [{ path: 'package.json', patch: upgrade }]);
+    expect((await drive(flow(state), state, input)).cancelled?.code).toBe('error_change_covered');
+  });
+
+  test('a merged match ends the run even when a person asked again, and wins over a closed one listed first', async () => {
+    const state = world();
+    state.closedPulls = ok([closedPull(33, 'closed'), closedPull(31, 'merged')]);
+    state.patches.set(33, [{ path: 'package.json', patch: upgrade }]);
+    state.patches.set(31, [{ path: 'package.json', patch: upgrade }]);
+    const driven = await drive(flow(state), state, askedAgain);
+    expect(driven.cancelled?.code).toBe('error_change_covered');
+    expect(endedComment(state)).toContain(
+      'already merged in https://example.com/octo/example/pull/31',
+    );
+    expect(state.log).not.toContain('forge:patches:33');
+  });
+
+  test('a forge that cannot tell whether the base holds a merge, or fails to, never counts it', async () => {
+    const failing = world();
+    failing.closedPulls = ok([closedPull(31, 'merged')]);
+    failing.patches.set(31, [{ path: 'package.json', patch: upgrade }]);
+    failing.containsFailure = limited;
+    expect((await drive(flow(failing), failing, team)).cancelled).toBeUndefined();
+    expect(failing.log).toContain('unchecked:error_github_rate_limited');
+    const blind = world();
+    blind.closedPulls = ok([closedPull(31, 'merged')]);
+    blind.patches.set(31, [{ path: 'package.json', patch: upgrade }]);
+    expect((await drive(flow(blind, withoutContains), blind, team)).cancelled).toBeUndefined();
+  });
+
+  test('a run that already claimed its branch, and a replay, read nothing', async () => {
+    const claimed = world();
+    await drive(flow(claimed), claimed, team);
+    const again = world();
+    const state = Vetted.parse(claimed.stored.get('branch'));
+    await drive(flow(again), again, state, 'landed');
+    expect(again.closedReads).toEqual([]);
+    const replay = world();
+    replay.replay = true;
+    await drive(flow(replay), replay, team);
+    expect(replay.closedReads).toEqual([]);
+  });
+});
+
+describe('a run that waited for an open run changing the same lines differently', () => {
+  test.each([
+    ['the very same change, ends covered', upgrade, 'error_change_covered'],
+    ['another change, goes on', otherVersion, undefined],
+  ] as const)('once that pull request merged with %s', async (_what, patch, code) => {
+    const state = world();
+    const near = patchLines({ path: 'package.json', patch: otherVersion });
+    state.claims = [
+      {
+        title: 'Bump minimatch to 3.1.1',
+        pull: 'https://example.com/octo/example/pull/39',
+        hunks: [near],
+      },
+    ];
+    state.effects['overlap-wait'] = [
+      (now) => {
+        now.claims = [];
+        now.closedPulls = ok([closedPull(39, 'merged', 'Bump minimatch to 3.1.1')]);
+        now.patches.set(39, [{ path: 'package.json', patch }]);
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.reached).toContain('overlap-again');
+    expect(driven.cancelled?.code).toBe(code);
+  });
+});
 
 describe('what triage reads of the pull requests merged or closed lately', () => {
   test('lists at most 10, merged in the last 7 days or closed in the last 30, that name a package the card fixes', async () => {

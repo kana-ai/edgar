@@ -17,7 +17,7 @@ export type CiState =
       readonly checks: readonly string[];
     };
 
-/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the sentence that says what Edgar's checks ran, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, why no test fails on the base commit, or null, triage's reason as the cause, the verifier's risk, the card the title and the first line name, when the repository is private, the other parts of a change across repositories, what the evidence providers gave, and the address their kept images are linked under, or null, whether the project turns review off, the decisions before the plan, why the pull request stays a draft and what to check when the verifier held it, or null, and the pull request closed without merging that made the same change, when a person asked for it again. */
+/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the sentence that says what Edgar's checks ran, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, why no test fails on the base commit, or null, triage's reason as the cause, the verifier's risk, the card the title and the first line name, when the repository is private, the other parts of a change across repositories, what the evidence providers gave, and the address their kept images are linked under, or null, whether the project turns review off, the decisions before the plan, why the pull request stays a draft and what to check when the verifier held it, or null, and the other pull requests a reviewer reads beside it: the one closed without merging that made the same change, when a person asked for it again after it closed, one closed without merging that changed some of the same lines differently, and the open ones that change some of the same lines differently, which the run waited for until the wait ran out. */
 export interface BodyInput {
   readonly plan: Plan;
   readonly cardTitle: UntrustedText;
@@ -48,6 +48,8 @@ export interface BodyInput {
   readonly held: string | null;
   readonly left: string | null;
   readonly reopens?: string;
+  readonly touched?: string;
+  readonly near?: readonly { readonly title: UntrustedText; readonly url: string }[];
 }
 
 const typePrefix =
@@ -504,6 +506,36 @@ export function pullTitle(plan: Plan, card?: CardReference): string {
 }
 
 /**
+ * The lines that name the other pull requests a reviewer reads beside this one: the same change closed before, which a person asked for again, one closed before that changed some of the same lines differently, and the open ones that change some of the same lines differently.
+ * @param input The body input.
+ * @returns The lines, none when there are none.
+ */
+function relatedLines(input: Pick<BodyInput, 'reopens' | 'touched' | 'near'>): string[] {
+  const near = input.near ?? [];
+  return [
+    ...(input.reopens === undefined
+      ? []
+      : [
+          `A person asked for this change again on the card; the same change was closed without merging in ${scrub(input.reopens)}.`,
+          '',
+        ]),
+    ...(input.touched === undefined
+      ? []
+      : [
+          `A pull request closed without merging, ${scrub(input.touched)}, changed some of the same lines differently.`,
+          '',
+        ]),
+    ...(near.length === 0
+      ? []
+      : [
+          'These open pull requests change some of the same lines differently; I waited 3 days for them, so review them together:',
+          ...near.map((pull) => `- ${code(pull.title)}: ${scrub(pull.url)}`),
+          '',
+        ]),
+  ];
+}
+
+/**
  * The section that links the other parts of a change across repositories, each by the pull request it opened, or as not opened yet.
  * @param parts The other parts.
  * @returns The lines, or none for a change in one repository.
@@ -577,12 +609,7 @@ export function pullText(input: BodyInput): { readonly title: string; readonly b
     ...(input.held === null ? [] : [input.held, '']),
     ...(input.left === null ? [] : [input.left, '']),
     ...(input.closes === null ? [] : [`Closes #${input.closes}.`, '']),
-    ...(input.reopens === undefined
-      ? []
-      : [
-          `A person asked for this change again on the card; the same change was closed without merging in ${scrub(input.reopens)}.`,
-          '',
-        ]),
+    ...relatedLines(input),
     ...partLines(input.parts),
     ...evidenceLines(input.evidence, input.publicAddress),
     ...reviewFold(input),

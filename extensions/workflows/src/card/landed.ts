@@ -6,12 +6,14 @@ import {
   type ClosedPull,
   type FilePatch,
   type Forge,
+  problem,
   type ProviderError,
   type Result,
 } from '@edgar/core';
 import type { StepContext } from '@edgar/engine';
 import type { z } from 'zod';
 import type { CardPorts } from '../shared/ports';
+import { errors } from '../error';
 import {
   landedLimit,
   type ChangedLines,
@@ -19,7 +21,7 @@ import {
   type Seen,
   type Vetted,
 } from '../shared/state';
-import { bounded, overlapping } from './claim';
+import { likeness, type Likeness } from './claim';
 
 /** How far back a pull request closed without merging still counts, in days. */
 const closedDays = 30;
@@ -30,7 +32,7 @@ const mergedDays = 7;
 /** One day, in milliseconds. */
 const day = 24 * 3600 * 1000;
 
-/** The most pull requests one check reads the patches of, those that share a file with the change. */
+/** The most pull requests of each state one check reads the patches of, among those that share a file with the change, newest first. */
 const candidateLimit = 10;
 
 /** A hunk header, with the first old line number. */
@@ -112,6 +114,7 @@ function landedOf(pull: ClosedPull): LandedPull {
     title: pull.title.slice(0, 1000),
     url: pull.url,
     state: pull.state,
+    closedAt: pull.closedAt.toISOString(),
     ...(pull.closedBy === undefined ? {} : { closedBy: pull.closedBy }),
     paths: pull.paths.slice(0, 20),
   };
@@ -130,70 +133,189 @@ function unread<T>(ports: CardPorts, context: StepContext, state: T, failure: Pr
   return state;
 }
 
-/**
- * Tells whether a closed pull request makes the same change as the run: it changes lines the run's change overlaps, by the claim's rules, and a merged one is not already in the run's base. A forge that serves no patches, or cannot tell whether a merge is in the base, matches nothing.
- * shortcut: the patch's line numbers are read as of the run's base, as the claim reads another run's; a commit between them that moves lines can hide or fake a match.
- * @param forge The project's forge.
- * @param state The vetted state.
- * @param own The run's changed lines.
- * @param pull The closed pull request.
- * @param signal Stops the calls.
- * @returns True when it makes the same change, or the forge's failure.
- */
-async function repeats(
-  forge: Forge,
-  state: z.infer<typeof Vetted>,
-  own: readonly ChangedLines[],
-  pull: ClosedPull,
-  signal: AbortSignal,
-): Promise<Result<boolean, ProviderError>> {
-  const { repository } = state.project;
-  if (forge.patches === undefined) return ok(false);
-  const read = await forge.patches(repository, pull.number, signal);
-  if (!read.ok) return read;
-  if (!overlapping(own, bounded(read.value.map(patchLines)))) return ok(false);
-  if (pull.state === 'closed') return ok(true);
-  if (pull.mergeCommit === undefined || forge.contains === undefined) return ok(false);
-  const held = await forge.contains(repository, pull.mergeCommit, state.slot.base, signal);
-  return held.ok ? ok(!held.value) : held;
+/** What one check reads against: the vetted state, the run's changed lines, the links of the pull requests its card's own runs opened, and the signal of its background reads. */
+interface Search {
+  readonly state: z.infer<typeof Vetted>;
+  readonly own: readonly ChangedLines[];
+  readonly family: ReadonlySet<string>;
+  readonly signal: AbortSignal;
 }
 
 /**
- * Finds the closed pull request the run's change repeats among those that change one of its files, at most 10, newest first: a merged one wins over one closed without merging.
+ * Tells how a closed pull request's patches stand against the run's change, by `likeness`; a file the forge sent no patch for, or a forge that serves none, is unknown, which is noted on the run's log and never the same.
+ * @param ports The ports.
+ * @param context The step's context.
  * @param forge The project's forge.
- * @param state The vetted state.
- * @param own The run's changed lines.
- * @param pulls The pull requests closed lately.
- * @param signal Stops the calls.
+ * @param search What the check reads against.
+ * @param pull The closed pull request.
+ * @returns How it stands, or the forge's failure.
+ */
+async function standing(
+  ports: CardPorts,
+  context: StepContext,
+  forge: Forge,
+  search: Search,
+  pull: ClosedPull,
+): Promise<Result<Likeness, ProviderError>> {
+  const read =
+    forge.patches === undefined
+      ? ok([])
+      : await forge.patches(search.state.project.repository, pull.number, search.signal);
+  if (!read.ok) return read;
+  const found =
+    forge.patches === undefined ? 'unknown' : likeness(search.own, read.value.map(patchLines));
+  if (found === 'unknown')
+    ports.unchecked(context, problem(errors, 'error_change_unknown', { title: pull.title }));
+  return ok(found);
+}
+
+/**
+ * Tells whether a merged pull request is missing from the run's base, so its change came after; a forge that cannot tell, or a failure to ask, which is noted, never counts it.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param forge The project's forge.
+ * @param search What the check reads against.
+ * @param pull The merged pull request.
+ * @returns True only when the forge says the base lacks its merge.
+ */
+async function afterBase(
+  ports: CardPorts,
+  context: StepContext,
+  forge: Forge,
+  search: Search,
+  pull: ClosedPull,
+): Promise<boolean> {
+  if (pull.mergeCommit === undefined || forge.contains === undefined) return false;
+  const { repository } = search.state.project;
+  const base = search.state.slot.base;
+  const held = await forge.contains(repository, pull.mergeCommit, base, search.signal);
+  if (held.ok) return !held.value;
+  unread(ports, context, undefined, held.error);
+  return false;
+}
+
+/**
+ * Finds the first merged pull request, newest first, that provably makes the run's change and came after its base.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param forge The project's forge.
+ * @param search What the check reads against.
+ * @param pulls The merged pull requests that share a file with the change.
  * @returns The pull request, none, or the forge's failure.
  */
-async function repeated(
+async function mergedMatch(
+  ports: CardPorts,
+  context: StepContext,
   forge: Forge,
-  state: z.infer<typeof Vetted>,
-  own: readonly ChangedLines[],
+  search: Search,
   pulls: readonly ClosedPull[],
-  signal: AbortSignal,
 ): Promise<Result<ClosedPull | undefined, ProviderError>> {
-  const paths = new Set(own.map((file) => file.path));
-  const candidates = pulls
-    .filter((pull) => pull.paths.some((path) => paths.has(path)))
-    .slice(0, candidateLimit);
-  const matched: ClosedPull[] = [];
-  for (const pull of candidates) {
-    const same = await repeats(forge, state, own, pull, signal);
-    if (!same.ok) return same;
-    if (same.value) matched.push(pull);
+  for (const pull of pulls) {
+    const found = await standing(ports, context, forge, search, pull);
+    if (!found.ok) return found;
+    if (found.value === 'same' && (await afterBase(ports, context, forge, search, pull)))
+      return ok(pull);
   }
-  return ok(matched.find((pull) => pull.state === 'merged') ?? matched[0]);
+  return ok(undefined);
 }
 
 /**
- * Before the claim, compares the run's change with the repository's pull requests merged since the run's base and those closed without merging in the last 30 days, and keeps the one it repeats for the claim to act on. Every forge read is background work, so a low quota refuses it first; a forge that cannot list them, a rate limit or any failure to read is noted on the run's log and leaves the run as it would be without the check, never covered and never failed. A run that claimed its branch, or has no changed lines, is not checked.
+ * Finds the first pull request closed without merging, newest first, that provably makes the run's change, and else the first that changed some of the same lines differently.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param forge The project's forge.
+ * @param search What the check reads against.
+ * @param pulls The closed pull requests that share a file with the change, none of its card's own runs.
+ * @returns The match as `landed` or the near one as `touched`, either absent, or the forge's failure.
+ */
+async function closedMatch(
+  ports: CardPorts,
+  context: StepContext,
+  forge: Forge,
+  search: Search,
+  pulls: readonly ClosedPull[],
+): Promise<Result<{ landed?: LandedPull; touched?: LandedPull }, ProviderError>> {
+  let touched: LandedPull | undefined;
+  for (const pull of pulls) {
+    const found = await standing(ports, context, forge, search, pull);
+    if (!found.ok) return found;
+    if (found.value === 'same') return ok({ landed: landedOf(pull) });
+    if (found.value === 'different') touched ??= landedOf(pull);
+  }
+  return ok(touched === undefined ? {} : { touched });
+}
+
+/**
+ * Picks the pull requests a check compares: those that share a file with the change, merged after the run's base was read when it knows when, and closed without merging in the last 30 days by anyone but its card's own runs, at most 10 of each, newest first, the window applied first.
+ * @param search What the check reads against.
+ * @param pulls The pull requests the forge listed.
+ * @param now The time now.
+ * @returns The merged and the closed ones.
+ */
+function candidates(
+  search: Search,
+  pulls: readonly ClosedPull[],
+  now: number,
+): { readonly merged: readonly ClosedPull[]; readonly closed: readonly ClosedPull[] } {
+  const paths = new Set(search.own.map((file) => file.path));
+  const read = search.state.slot.at;
+  const sharing = pulls.filter((pull) => pull.paths.some((path) => paths.has(path)));
+  const merged = sharing.filter(
+    (pull) =>
+      pull.state === 'merged' &&
+      (read === undefined || pull.closedAt.getTime() >= Date.parse(read)),
+  );
+  const closed = sharing.filter(
+    (pull) =>
+      pull.state === 'closed' &&
+      pull.closedAt.getTime() >= now - closedDays * day &&
+      !search.family.has(pull.url),
+  );
+  return { merged: merged.slice(0, candidateLimit), closed: closed.slice(0, candidateLimit) };
+}
+
+/**
+ * Compares the run's change with the pull requests the forge listed: a merged one that provably makes it wins, then a closed one that does, else a closed one that changed some of the same lines differently.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param forge The project's forge.
+ * @param search What the check reads against.
+ * @param pulls The pull requests the forge listed.
+ * @returns What the claim acts on, or the forge's failure.
+ */
+async function matched(
+  ports: CardPorts,
+  context: StepContext,
+  forge: Forge,
+  search: Search,
+  pulls: readonly ClosedPull[],
+): Promise<Result<{ landed?: LandedPull; touched?: LandedPull }, ProviderError>> {
+  const { merged, closed } = candidates(search, pulls, ports.now().getTime());
+  const first = await mergedMatch(ports, context, forge, search, merged);
+  if (!first.ok) return first;
+  if (first.value !== undefined) return ok({ landed: landedOf(first.value) });
+  return closedMatch(ports, context, forge, search, closed);
+}
+
+/**
+ * The earliest close a check lists: 30 days ago, or the time the run's base was read when that is earlier.
+ * @param state The vetted state.
+ * @param now The time now.
+ * @returns The time.
+ */
+function sinceOf(state: z.infer<typeof Vetted>, now: number): Date {
+  const window = now - closedDays * day;
+  const read = state.slot.at === undefined ? window : Date.parse(state.slot.at);
+  return new Date(Math.min(window, read));
+}
+
+/**
+ * Before the claim, reads afresh the pull requests into the project's default branch merged since the run's base and those closed without merging in the last 30 days, by anyone but the runs of its own card, and keeps for the claim the one that provably makes the same change, or a closed one that changed some of the same lines differently, which its pull request then names. Every forge read is background work, so a low quota refuses it first; a forge that cannot list them, a rate limit or any failure to read is noted on the run's log and leaves the run as it would be without the check, never covered and never failed. A run that claimed its branch and a run with no changed lines are not checked, and a replay ends at vetting, before this step.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The vetted state.
  * @param signal Stops the calls.
- * @returns The state, with the pull request it repeats when one does.
+ * @returns The state, with what the claim acts on.
  */
 export async function landedChecked(
   ports: CardPorts,
@@ -205,13 +327,17 @@ export async function landedChecked(
   const forge = ports.forges.get(state.project.mount);
   if (state.claimed === true || own.length === 0 || forge?.closedPulls === undefined)
     return ok(state);
+  const family = await ports.family(context);
+  if (!family.ok) return family;
+  const { repository, defaultBranch } = state.project;
+  const since = sinceOf(state, ports.now().getTime());
   const background = inBackground(signal);
-  const since = new Date(ports.now().getTime() - closedDays * day);
-  const listed = await forge.closedPulls(state.project.repository, since, background);
+  const request = { repository, base: defaultBranch, since, fresh: true };
+  const listed = await forge.closedPulls(request, background);
   if (!listed.ok) return ok(unread(ports, context, state, listed.error));
-  const found = await repeated(forge, state, own, listed.value, background);
-  if (!found.ok) return ok(unread(ports, context, state, found.error));
-  return ok(found.value === undefined ? state : { ...state, landed: landedOf(found.value) });
+  const search = { state, own, family: new Set(family.value), signal: background };
+  const found = await matched(ports, context, forge, search, listed.value);
+  return ok(found.ok ? { ...state, ...found.value } : unread(ports, context, state, found.error));
 }
 
 /**
@@ -222,9 +348,8 @@ export async function landedChecked(
 function packagesOf(state: z.infer<typeof Seen>): string[] {
   const { item, riders } = state.input;
   const targets = [item, ...riders].flatMap((card) => card.targets ?? []);
-  return [
-    ...new Set(targets.map((target) => target.split('|').at(-1)?.trim().toLowerCase() ?? '')),
-  ].filter((name) => name !== '');
+  const names = targets.map((target) => target.split('|').at(-1)?.trim().toLowerCase() ?? '');
+  return [...new Set(names)].filter((name) => name !== '');
 }
 
 /**
@@ -240,7 +365,7 @@ function names(pull: ClosedPull, name: string): boolean {
 }
 
 /**
- * Before triage, reads the repository's pull requests merged in the last 7 days and closed without merging in the last 30, those that name a package the card fixes, or for a card that names none the newest, at most 10, so triage sees a change already merged or closed. The read is background work; a forge that cannot list them, a rate limit or any failure leaves the list empty, noted on the run's log, and never fails the run.
+ * Before triage, reads the pull requests into the project's default branch merged in the last 7 days and closed without merging in the last 30, those that name a package the card fixes, or for a card that names none the newest, at most 10, the window applied first, so triage sees a change already merged or closed. A replay reads none, so it never sees the fix it replays. The read is background work and may take the list the forge kept from the last minute; a forge that cannot list them, a rate limit or any failure leaves the list empty, noted on the run's log, and never fails the run.
  * shortcut: a card that names no package matches by nothing it fixes, so it gets the newest; match by the paths it names once cards carry them.
  * @param ports The ports.
  * @param context The step's context.
@@ -256,9 +381,17 @@ export async function recentRead(
 ): Promise<Result<z.infer<typeof Seen>, CallFailure>> {
   const forge = ports.forges.get(state.project.mount);
   if (forge?.closedPulls === undefined) return ok(state);
+  const replay = await ports.replay(context);
+  if (!replay.ok || replay.value) return replay.ok ? ok(state) : replay;
   const now = ports.now().getTime();
-  const since = new Date(now - closedDays * day);
-  const listed = await forge.closedPulls(state.project.repository, since, inBackground(signal));
+  const { repository, defaultBranch } = state.project;
+  const request = {
+    repository,
+    base: defaultBranch,
+    since: new Date(now - closedDays * day),
+    fresh: false,
+  };
+  const listed = await forge.closedPulls(request, inBackground(signal));
   if (!listed.ok) return ok(unread(ports, context, state, listed.error));
   const fresh = listed.value.filter(
     (pull) => pull.state === 'closed' || pull.closedAt.getTime() >= now - mergedDays * day,

@@ -138,6 +138,7 @@ export {
   type CheckRun,
   type CheckVerdict,
   type ClosedPull,
+  type ClosedPullsRequest,
   type CommitFile,
   type CommitRequest,
   type DraftRequest,

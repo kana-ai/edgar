@@ -34,6 +34,12 @@ export const errors = {
       '"#{title}" already makes the same change to the same lines (#{pull}): an open run or a pull request merged or closed lately. Nothing was pushed.',
     fix: 'Nothing to do; read that pull request. If the change is still needed after it merged or closed, ask again on the card and say why.',
   },
+  error_change_unknown: {
+    kind: 'unavailable',
+    description:
+      '"#{title}" changes a file this run changes, and its lines there could not be read, so it was not counted as the same change.',
+    fix: 'Nothing to do; the run went on. Read both changes if they look alike.',
+  },
   error_flow_read_only: {
     kind: 'denied',
     description: "The card's author is outside the team, so the run answered without pushing.",

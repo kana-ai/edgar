@@ -27,6 +27,12 @@ const minimatch = [
   { path: 'yarn.lock', ranges: [{ start: 1201, count: 4, added: '2b2b2b2b2b2b2b2b' }] },
 ];
 
+/** An upgrade of the same package to another version: the same lines, other content. */
+const otherMinimatch = [
+  { path: 'package.json', ranges: [{ start: 42, count: 1, added: '9e9e9e9e9e9e9e9e' }] },
+  { path: 'yarn.lock', ranges: [{ start: 1201, count: 4, added: '8f8f8f8f8f8f8f8f' }] },
+];
+
 /** The lines an upgrade of another package replaces in the same two files. */
 const semver = [
   { path: 'package.json', ranges: [{ start: 47, count: 1, added: '3c3c3c3c3c3c3c3c' }] },
@@ -193,5 +199,44 @@ describe('the claim before the branch', () => {
     const driven = await drive(flow(again, minimatch), again, claimed, 'claim');
     expect(driven.cancelled).toBeUndefined();
     expect(again.log).toContain('forge:branch');
+  });
+
+  test('waits silently for another open run that changes the same lines differently, and goes on once it is gone', async () => {
+    const state = world();
+    state.claims = [claimant(otherMinimatch)];
+    state.effects['overlap-wait'] = [
+      (now) => {
+        now.claims = [];
+      },
+    ];
+    const driven = await drive(flow(state, minimatch), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    const waited = driven.reached.indexOf('overlap-wait');
+    expect(driven.reached.slice(waited - 2, waited + 5)).toEqual([
+      'landed',
+      'claim',
+      'overlap-wait',
+      'overlap-again',
+      'landed',
+      'claim',
+      'branch',
+    ]);
+    expect(state.notified.map((entry) => entry.key)).toEqual(['pulls_ready']);
+    expect(state.drafts).toHaveLength(1);
+    expect(state.drafts[0]?.body).not.toContain(otherPull);
+  });
+
+  test('goes on after waiting 3 days for a run that still changes the same lines differently, naming its pull request', async () => {
+    const state = world();
+    state.claims = [claimant(otherMinimatch)];
+    state.effects['overlap-wait'] = [
+      (now) => {
+        now.now = new Date(now.now.getTime() + 3 * 24 * 3600 * 1000);
+      },
+    ];
+    const driven = await drive(flow(state, minimatch), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'overlap-wait')).toHaveLength(1);
+    expect(state.drafts[0]?.body).toContain(otherPull);
   });
 });

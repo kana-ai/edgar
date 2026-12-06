@@ -14,7 +14,7 @@ import {
 } from '@edgar/engine';
 import { z } from 'zod';
 import { cardAgents, cardAnswers, deployWaitSeconds, mergeWaitSeconds } from './catalog';
-import { claimed } from './claim';
+import { claimed, overlapCheckSeconds, overlapRechecked } from './claim';
 import { landedChecked } from './landed';
 import {
   behind,
@@ -100,36 +100,48 @@ function paceSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The check against the pull requests merged since the run's base or closed lately, then the claim of the branch, which ends a change one of them or another open run already makes before anything is pushed.
+ * The check against the pull requests merged since the run's base or closed lately, the claim of the branch, which ends a change one of them or another open run already makes before anything is pushed, and the silent wait, checked again every 30 minutes, for an open run that changes some of the same lines differently.
  * @param ports The ports.
  * @returns The steps.
  */
 function claimSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
-  const landed = idempotent(
-    'landed',
-    6,
-    { input: Vetted, output: Vetted },
-    (state) => state.project.repository,
-    (context, state, signal) => landedChecked(ports, context, state, signal),
-  );
-  return [landed, claimStep(ports)];
-}
-
-/**
- * The claim of the branch, which ends a change a closed pull request or another open run already makes before anything is pushed.
- * @param ports The ports.
- * @returns The step.
- */
-function claimStep(ports: CardPorts): Step<unknown, unknown> {
-  return defineLocalStep({
-    name: 'claim',
-    stage: 6,
-    kind: 'local',
-    jumps: ['ended'],
-    input: Vetted,
-    output: z.union([Vetted, Halt]),
-    run: (context, state) => claimed(ports, context, state),
-  });
+  return [
+    idempotent(
+      'landed',
+      6,
+      { input: Vetted, output: Vetted },
+      (state) => state.project.repository,
+      (context, state, signal) => landedChecked(ports, context, state, signal),
+    ),
+    defineLocalStep({
+      name: 'claim',
+      stage: 6,
+      kind: 'local',
+      jumps: ['ended', 'overlap-wait', 'branch'],
+      input: Vetted,
+      output: z.union([Vetted, Halt]),
+      run: (context, state) => claimed(ports, context, state),
+    }),
+    defineWaitStep({
+      name: 'overlap-wait',
+      stage: 6,
+      kind: 'wait',
+      on: 'time',
+      timeoutSeconds: overlapCheckSeconds,
+      outlivesDeadline: true,
+      input: Vetted,
+      output: z.unknown(),
+    }),
+    defineLocalStep({
+      name: 'overlap-again',
+      stage: 6,
+      kind: 'local',
+      jumps: ['landed'],
+      input: z.unknown(),
+      output: Vetted,
+      run: (context) => overlapRechecked(ports, context),
+    }),
+  ];
 }
 
 /**
