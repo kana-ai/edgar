@@ -27,7 +27,7 @@ const scannerReasons = {
  * @param reason Why Edgar closes them.
  * @returns Whether it may.
  */
-async function closable(
+export async function closable(
   ports: CardPorts,
   context: LocalContext,
   input: RunInput,

@@ -12,9 +12,9 @@ import {
   stoppedText,
 } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
-import { closeOffered, closed } from './close';
+import { closable, closeOffered, closed } from './close';
 import { handedOver } from './move';
-import { closeHeld, disproof } from './proof';
+import { closeUnproven, disproof } from './proof';
 import { forgeOf } from './push';
 import {
   Asking,
@@ -37,11 +37,12 @@ import {
   type TriageVerdict,
 } from '../verdicts/triage';
 
-/** A triage reply, with each commit a decline cites that Edgar could not confirm on the project's default branch, a reply stored before the check read as none, for a review, the link of the pull request Edgar asked to review with its address, which a reply stored before it lacks, or why it could not ask, for a move, why its proof did not hold, absent when it held, could not be checked or was never checked, and, for a proposed close, whether every proof line held and every commit it cites is on the default branch, absent when not or for a reply stored before the check. */
+/** A triage reply, with each commit a decline cites that Edgar could not confirm on the project's default branch, a reply stored before the check read as none, for a review, the link of the pull request Edgar asked to review with its address, which a reply stored before it lacks, or why it could not ask, for a move, why its proof did not hold, absent when it held, could not be checked or was never checked, and, for a proposed close, whether every proof line held and every commit it cites is on the default branch, absent when not or for a reply stored before the check, with why not. */
 export const Confirmed = Reply.extend({
   unconfirmed: z.array(z.string().min(1).max(300)).max(20).default([]),
   disproved: z.string().min(1).max(300).optional(),
   proven: z.boolean().optional(),
+  unproven: z.string().min(1).max(300).optional(),
   review: z
     .union([
       z.strictObject({
@@ -238,9 +239,16 @@ export async function confirmed(
   const failed = await unconfirmedCommits(ports, context, stored.value, commits, signal);
   if (!failed.ok) return failed;
   const unconfirmed = [...unchecked, ...failed.value];
-  if (!closing || failed.value.length > 0) return ok({ text: reply.text, unconfirmed });
-  const proven = await closeHeld(ports, stored.value, verdict.close, signal);
-  return ok({ text: reply.text, unconfirmed, ...(proven ? { proven } : {}) });
+  if (!closing || verdict.close === undefined) return ok({ text: reply.text, unconfirmed });
+  const why =
+    failed.value.length > 0
+      ? `A commit it cites could not be confirmed: ${failed.value.join('; ')}`.slice(0, 300)
+      : await closeUnproven(ports, stored.value, verdict.close, signal);
+  return ok({
+    text: reply.text,
+    unconfirmed,
+    ...(why === undefined ? { proven: true } : { unproven: why }),
+  });
 }
 
 /**
@@ -387,6 +395,89 @@ async function movedOrWorked(
   return ok(await worked(ports, context, { ...seen, reason: over.value, replan: null, facts }));
 }
 
+/** What triage hears when it said "person" on a finding its scanner can close, with no close. */
+const personRules = [
+  'decision: "person" is only for an act Edgar cannot do, such as a setting in a console, a credential, money or another team\'s system.',
+  'A finding you judged wrong ("inaccurate") or unused ("unused") carries "close" with its proof lines; a finding that is real is "work".',
+];
+
+/** What triage hears when its "person" asks to accept or record a risk on a finding that has a fix or that its scanner can close. */
+const holdRule =
+  "Follow the finding's ticket and fix it: upgrade to the fixed release and move every consumer to it (override or pin, patch to its API, test). A recorded hold or risk acceptance never ends the work.";
+
+/** What becomes of a "person" on a team's scanner finding: sent back to triage once with what to change, worked, or left as it is. */
+interface PersonCheck {
+  readonly back?: readonly string[];
+  readonly work?: string;
+}
+
+/**
+ * Says why a proposed close cannot be taken though the finding's scanner can close findings: its proof or a commit did not hold, or the scanner does not take a close for that reason.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param seen The state.
+ * @param reply Triage's reply, with whether the close is proven.
+ * @param close The close proposed.
+ * @returns Why, or undefined when it can be taken.
+ */
+async function closeRefused(
+  ports: CardPorts,
+  context: LocalContext,
+  seen: z.infer<typeof Seen>,
+  reply: z.infer<typeof Confirmed>,
+  close: NonNullable<TriageVerdict['close']>,
+): Promise<string | undefined> {
+  if (reply.proven !== true) return reply.unproven ?? 'Its proof was not checked.';
+  if (await closable(ports, context, seen.input, close.reason)) return undefined;
+  return "This finding's scanner does not take a close for that reason.";
+}
+
+/**
+ * Checks a "person" on a team's scanner finding, since Edgar asks a person only for an act nothing else can do: a close that cannot be taken, a "person" with no close on a finding its scanner can close, and a "person" to accept or record a risk on a finding that has a fix or can be closed each go back to triage once a run; a second time, the close and the risk are worked, and a "person" with no close is handed on as before. A card whose scanner cannot close findings and asks no risk is left as it is.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param seen The state, with how many times triage was sent back.
+ * @param reply Triage's reply.
+ * @param verdict Triage's decision.
+ * @returns What to tell triage, why the card is worked, or undefined to read the reply as it is.
+ */
+async function personChecked(
+  ports: CardPorts,
+  context: LocalContext,
+  seen: z.infer<typeof Seen>,
+  reply: z.infer<typeof Confirmed>,
+  verdict: TriageVerdict,
+): Promise<PersonCheck | undefined> {
+  if (verdict.decision !== 'person' || seen.input.trust !== 'team' || !isFinding(seen))
+    return undefined;
+  const { close } = verdict;
+  const items = [seen.input.item, ...seen.input.riders];
+  const canClose = await ports.closable(context, 'inaccurate');
+  const holds =
+    verdict.needs === 'risk' && (canClose || items.some((item) => item.fixable === true));
+  const refused =
+    close !== undefined && canClose
+      ? await closeRefused(ports, context, seen, reply, close)
+      : undefined;
+  if (seen.retriaged === undefined) {
+    const back = [
+      ...(refused === undefined ? [] : [`close: ${refused}`]),
+      ...(close === undefined && canClose ? personRules : []),
+      ...(holds ? [holdRule] : []),
+    ];
+    return back.length === 0 ? undefined : { back };
+  }
+  if (refused !== undefined)
+    return {
+      work: `Triage proposed closing this finding, but Edgar could not take it: ${refused} So the card is worked.`,
+    };
+  if (holds)
+    return {
+      work: 'Triage asked a person to accept or record a risk on a finding Edgar can fix. A recorded hold never ends the work, so the card is worked.',
+    };
+  return undefined;
+}
+
 /** Where triage's answer leads: the plan, the end of the run, triage again, or the wait for an earlier run. */
 type TriagedJump = Jump<
   'analyze' | 'plan' | 'ended' | 'triage' | 'triage-wait',
@@ -445,6 +536,32 @@ function sentBack(
   return new Jump('triage', { ...stored, reask });
 }
 
+/** The decision Edgar acts on and the reason it carries. */
+interface Ruling {
+  readonly acted: TriageVerdict['decision'];
+  readonly why: string;
+}
+
+/**
+ * Sends triage back with what to change, counted so it happens once a run.
+ * @param reply Triage's reply.
+ * @param seen The state.
+ * @param problems What triage must change.
+ * @returns The jump back to triage.
+ */
+function retriage(
+  reply: z.infer<typeof Confirmed>,
+  seen: z.infer<typeof Seen>,
+  problems: readonly string[],
+): Jump<'triage', z.infer<typeof Seen>> {
+  const reask = {
+    step: 'triage',
+    problems: problems.map((problem) => problem.slice(0, 300)),
+    reply: reply.text.slice(0, reaskReplyLimit),
+  };
+  return new Jump('triage', { ...seen, retriaged: 1, reask });
+}
+
 /**
  * Reads what triage's answer becomes once Edgar checked it: the card is worked, with triage's reason and why, when a finding's "nothing" cites no fact, a wait may not be taken, a "nothing" cites a commit Edgar could not confirm, a move's proof still did not hold after triage was asked again, or a decline that says the code is elsewhere was given again; otherwise the decision stands.
  * @param verdict Triage's decision.
@@ -456,7 +573,7 @@ function ruling(
   verdict: TriageVerdict,
   reply: z.infer<typeof Confirmed>,
   seen: z.infer<typeof Seen>,
-): { readonly acted: TriageVerdict['decision']; readonly why: string } {
+): Ruling {
   const { decision, reason, facts } = verdict;
   const notes = [
     decision === 'nothing' && isFinding(seen) && facts.length === 0 ? unprovenNote : undefined,
@@ -497,7 +614,11 @@ export async function triaged(
   if (back !== undefined) return ok(back);
   const { reask: _reask, ...seen } = stored.value;
   const { reason, facts } = verdict;
-  const { acted, why } = ruling(verdict, reply, seen);
+  const check = await personChecked(ports, context, seen, reply, verdict);
+  if (check?.back !== undefined) return ok(retriage(reply, seen, check.back));
+  const work: Ruling | undefined =
+    check?.work === undefined ? undefined : { acted: 'work', why: `${reason}\n\n${check.work}` };
+  const { acted, why } = work ?? ruling(verdict, reply, seen);
   switch (acted) {
     case 'work':
       return ok(

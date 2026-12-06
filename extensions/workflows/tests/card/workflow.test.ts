@@ -984,15 +984,16 @@ describe('cardToPr', () => {
         [{ kind: 'commit', repository: 'octo/example', sha: 'f'.repeat(40) }],
       ],
     ])(
-      'closes nothing when %s, and ends with what a person must do, asking nobody',
+      'closes nothing when %s, goes back to triage once, and then works the card, asking nobody',
       async (_case, facts) => {
         const state = proposing();
         state.replies.triage = JSON.stringify({ decision: 'person', reason, facts, close });
         const driven = await drive(flow(state), state, finding);
-        expect(driven.cancelled?.code).toBe('error_flow_declined');
+        expect(driven.reached).toContain('plan');
+        expect(state.log.filter((entry) => entry === 'agent:triage')).toHaveLength(2);
         expect(state.silenced).toEqual([]);
         expect(state.asked).toEqual([]);
-        expect(state.notified.map((entry) => entry.key)).toEqual(['declined']);
+        expect(state.notified.map((entry) => entry.key)).not.toContain('declined');
       },
     );
 
@@ -1052,12 +1053,12 @@ describe('cardToPr', () => {
     });
 
     test.each([
-      ['its mount cannot close findings', finding, close, false],
-      ['triage would have someone accept a risk', finding, { note, reason: 'accepted' }, true],
-      ['triage proposes no note', finding, { reason: 'unused' }, true],
+      ['its mount cannot close findings', finding, close, false, 1],
+      ['triage would have someone accept a risk', finding, { note, reason: 'accepted' }, true, 2],
+      ['triage proposes no note', finding, { reason: 'unused' }, true, 2],
     ])(
       'offers no close, and ends with what a person must do, asking nobody, when %s',
-      async (_case, input, proposed, closable) => {
+      async (_case, input, proposed, closable, triages) => {
         const state = proposing(proposed);
         state.closable = closable;
         const driven = await drive(flow(state), state, input);
@@ -1065,7 +1066,7 @@ describe('cardToPr', () => {
         expect(driven.cancelled?.code).toBe('error_flow_declined');
         expect(state.asked).toEqual([]);
         expect(state.silenced).toEqual([]);
-        expect(state.log.filter((entry) => entry === 'agent:triage')).toHaveLength(1);
+        expect(state.log.filter((entry) => entry === 'agent:triage')).toHaveLength(triages);
       },
     );
 

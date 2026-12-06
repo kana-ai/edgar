@@ -3,8 +3,8 @@ import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { cardToPr } from '../../src/card/workflow';
 import type { CardPorts } from '../../src/shared/ports';
-import { Asking } from '../../src/shared/state';
-import { drive, moves, ports, unexpected, world, type World } from '../shared/world';
+import { Asking, Seen } from '../../src/shared/state';
+import { drive, moves, ports, unexpected, world, type Driven, type World } from '../shared/world';
 
 /**
  * A scanner finding on a team's card, as a run carries it.
@@ -93,6 +93,20 @@ function withoutFileText(built: CardPorts): CardPorts {
 }
 
 /**
+ * Expects triage to have been sent back once about its close, and the card then worked, with nothing closed and nobody asked.
+ * @param state The world.
+ * @param driven The driven run.
+ */
+function expectWorked(state: World, driven: Driven) {
+  expect(state.log.filter((entry) => entry === 'agent:triage')).toHaveLength(2);
+  expect(state.prompts[1]).toContain('- close: ');
+  expect(driven.reached).toContain('plan');
+  expect(state.silenced).toEqual([]);
+  expect(state.asked).toEqual([]);
+  expect(state.notified.some((entry) => entry.key === 'declined')).toBe(false);
+}
+
+/**
  * Expects the run to have closed nothing and handed the card to a person, as triage's "person" does without a close.
  * @param state The world.
  * @param driven The driven run.
@@ -118,10 +132,10 @@ describe("triage's close", () => {
     expect(moves(state).at(-1)).toBe('done');
   });
 
-  test('a proof quote the file does not hold declines the card to a person and closes nothing', async () => {
+  test('a proof quote the file does not hold goes back to triage once, then the card is worked, closing nothing', async () => {
     const state = proposing();
     state.fileRead = ok('func other() {}\n');
-    expectDeclined(state, await drive(flow(state), state, finding));
+    expectWorked(state, await drive(flow(state), state, finding));
   });
 
   test.each([
@@ -131,12 +145,12 @@ describe("triage's close", () => {
   ])('closes nothing when %s, failing closed', async (_case, read) => {
     const state = proposing();
     state.fileRead = read;
-    expectDeclined(state, await drive(flow(state), state, finding));
+    expectWorked(state, await drive(flow(state), state, finding));
   });
 
   test('closes nothing when the forge cannot read files', async () => {
     const state = proposing();
-    expectDeclined(state, await drive(flow(state, withoutFileText), state, finding));
+    expectWorked(state, await drive(flow(state, withoutFileText), state, finding));
   });
 
   test.each([
@@ -146,15 +160,11 @@ describe("triage's close", () => {
       'one line of two that does not hold',
       { ...close, proof: [line, { ...line, quote: 'x'.repeat(20) }] },
     ],
-    [
-      'six lines, past the most a close names',
-      { ...close, proof: Array.from({ length: 6 }, () => line) },
-    ],
     ['no proof lines', { note, reason: 'inaccurate', proof: [] }],
     ['a close with no proof, as before', { note, reason: 'inaccurate' }],
   ])('closes nothing with %s', async (_case, proposed) => {
     const state = proposing(proposed);
-    expectDeclined(state, await drive(flow(state), state, finding));
+    expectWorked(state, await drive(flow(state), state, finding));
   });
 
   test.each([
@@ -165,13 +175,19 @@ describe("triage's close", () => {
     ],
   ])('closes nothing when it cites only %s and gives no proof lines', async (_case, fact) => {
     const state = proposing({ note, reason: 'unused' }, [fact]);
-    expectDeclined(state, await drive(flow(state), state, finding));
+    expectWorked(state, await drive(flow(state), state, finding));
   });
 
   test('closes nothing when a commit it cites is not on the default branch, though its proof held', async () => {
     const commit = { kind: 'commit', repository: 'octo/example', sha: 'f'.repeat(40) };
     const state = proposing(close, [commit]);
+    expectWorked(state, await drive(flow(state), state, finding));
+  });
+
+  test('reads six proof lines as no close at all, so triage hears what "person" is for once, and a second such reply goes to a person', async () => {
+    const state = proposing({ ...close, proof: Array.from({ length: 6 }, () => line) });
     expectDeclined(state, await drive(flow(state), state, finding));
+    expect(state.prompts[1]).toContain('only for an act Edgar cannot do');
   });
 
   test('never closes a risk someone must accept, even with proof lines that hold', async () => {
@@ -314,14 +330,14 @@ describe('a risk to tolerate', () => {
     async (_case, facts) => {
       const state = tolerating();
       const input = { ...finding, item: scanned('octo/example#12', facts) };
-      expectDeclined(state, await drive(flow(state), state, input));
+      expectWorked(state, await drive(flow(state), state, input));
     },
   );
 
-  test('closes nothing on a scanner that does not tolerate risk, so its risks stay with a person', async () => {
+  test('closes nothing on a scanner that does not tolerate risk: triage hears why once, then the card is worked', async () => {
     const state = proposing(tolerable);
     const input = { ...finding, item: scanned('octo/example#12', { fixable: false }) };
-    expectDeclined(state, await drive(flow(state), state, input));
+    expectWorked(state, await drive(flow(state), state, input));
   });
 
   test('closes an accepted advisory with no fix without proof lines, and an unaccepted one only with them', async () => {
@@ -332,7 +348,7 @@ describe('a risk to tolerate', () => {
     expect(accepted.silenced).toEqual([{ note: tolerable.note, reason: 'accepted' }]);
     const unlisted = tolerating(bare);
     const input = { ...finding, item: scanned('octo/example#12', { fixable: false }) };
-    expectDeclined(unlisted, await drive(flow(unlisted), unlisted, input));
+    expectWorked(unlisted, await drive(flow(unlisted), unlisted, input));
   });
 
   test('needs proof lines for a batch unless the owner accepted every finding it carries', async () => {
@@ -343,7 +359,7 @@ describe('a risk to tolerate', () => {
       item: scanned('octo/example#12', { fixable: false, riskAccepted: true }),
       riders: [scanned('octo/example#13', { fixable: false })],
     };
-    expectDeclined(state, await drive(flow(state), state, input));
+    expectWorked(state, await drive(flow(state), state, input));
   });
 
   test('tells triage of a risk to tolerate only when no finding of the card has a fix', async () => {
@@ -360,5 +376,156 @@ describe('a risk to tolerate', () => {
     expect(told.prompts[0]).toContain('"reason": "inaccurate" | "unused" | "tolerable"');
     expect(fixable.prompts[0]).toContain('"reason": "inaccurate" | "unused",');
     expect(fixable.prompts[0]).not.toContain('"tolerable"');
+  });
+});
+
+describe('a "person" on a scanner finding', () => {
+  const reason = 'I traced each caller, and none lets outside text reach the query.';
+
+  /**
+   * A world whose mount closes findings, and whose triage replies in turn with each reply given, the last one from then on.
+   * @param replies Triage's replies, in order.
+   * @returns The world.
+   */
+  function replying(...replies: readonly object[]): World {
+    const state = world();
+    state.closable = true;
+    const texts = replies.map((reply) => JSON.stringify(reply));
+    state.replies.triage = texts[0] ?? '';
+    state.effects['triage'] = texts.map((text) => (current: World) => {
+      current.replies.triage = text;
+    });
+    return state;
+  }
+
+  /**
+   * Counts how many times triage ran.
+   * @param state The world.
+   * @returns The count.
+   */
+  function triages(state: World): number {
+    return state.log.filter((entry) => entry === 'agent:triage').length;
+  }
+
+  const bareClose = {
+    decision: 'person',
+    reason,
+    facts: [],
+    close: { note, reason: 'inaccurate' },
+  };
+  const provenClose = { ...bareClose, close };
+  const prose = { decision: 'person', reason, facts: [], ask: 'Close it in Aikido.' };
+  const risk = { ...prose, ask: 'Record the accepted risk in the scanner.', needs: 'risk' };
+  const setting = { ...prose, ask: 'Turn on the scan in the console.', needs: 'access' };
+
+  test('a close with no proof lines, as triage gave it in production, goes back once and is closed when the second reply proves it', async () => {
+    const state = replying(bareClose, provenClose);
+    const driven = await drive(flow(state), state, finding);
+    expect(triages(state)).toBe(2);
+    expect(state.prompts[1]).toContain('The close names no proof lines');
+    expect(driven.cancelled?.code).toBe('error_flow_decided');
+    expect(state.silenced).toEqual([{ note, reason: 'inaccurate' }]);
+    expect(state.notified).toEqual([]);
+  });
+
+  test('a close still unproven on the second reply works the card, and nobody is asked', async () => {
+    const state = replying(bareClose, bareClose);
+    expectWorked(state, await drive(flow(state), state, finding));
+    expect(JSON.stringify(state.stored.get('plan'))).toContain('Edgar could not take it');
+  });
+
+  test('a "person" in prose with no close goes back once with what "person" is for, and is closed when the second reply proves it', async () => {
+    const state = replying(prose, provenClose);
+    const driven = await drive(flow(state), state, finding);
+    expect(triages(state)).toBe(2);
+    expect(state.prompts[1]).toContain('only for an act Edgar cannot do');
+    expect(driven.cancelled?.code).toBe('error_flow_decided');
+    expect(state.silenced).toEqual([{ note, reason: 'inaccurate' }]);
+  });
+
+  test('an act only a person can do, given twice, still goes to a person as before', async () => {
+    const state = replying(setting, setting);
+    const driven = await drive(flow(state), state, finding);
+    expect(triages(state)).toBe(2);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.notified.map((entry) => entry.key)).toEqual(['declined']);
+    expect(moves(state).at(-1)).toBe('waiting:requester');
+  });
+
+  test('a risk to accept or record, given twice, is worked with the finding fixed, never handed to a person', async () => {
+    const state = replying(risk, risk);
+    const driven = await drive(flow(state), state, finding);
+    expect(triages(state)).toBe(2);
+    expect(state.prompts[1]).toContain(
+      'upgrade to the fixed release and move every consumer to it',
+    );
+    expect(state.prompts[1]).toContain('A recorded hold or risk acceptance never ends the work');
+    expect(driven.reached).toContain('plan');
+    expect(state.notified.some((entry) => entry.key === 'declined')).toBe(false);
+  });
+
+  test('a risk on a finding with a fix is worked even when its scanner cannot close findings', async () => {
+    const state = replying(risk, risk);
+    state.closable = false;
+    const input = { ...finding, item: { ...finding.item, fixable: true } };
+    const driven = await drive(flow(state), state, input);
+    expect(triages(state)).toBe(2);
+    expect(driven.reached).toContain('plan');
+  });
+
+  test('a card whose scanner cannot close findings, with no risk on a fix, is handed to a person at once as before', async () => {
+    for (const reply of [prose, bareClose, setting]) {
+      const state = replying(reply);
+      state.closable = false;
+      const driven = await drive(flow(state), state, finding);
+      expect(triages(state)).toBe(1);
+      expect(driven.cancelled?.code).toBe('error_flow_declined');
+    }
+  });
+
+  test('goes back at most once a run: a later triage after a wait is read as a second reply', async () => {
+    const other = { title: 'Other', url: 'https://example.com/octo/example/issues/40' };
+    const waiting = {
+      decision: 'wait',
+      reason: 'Another run may fix it.',
+      facts: [],
+      run: other.url,
+    };
+    const state = replying(bareClose, waiting, bareClose);
+    state.others = [other];
+    const driven = await drive(flow(state), state, finding);
+    expect(triages(state)).toBe(3);
+    expect(driven.reached.filter((step) => step === 'triage-wait')).toHaveLength(1);
+    expect(driven.reached).toContain('plan');
+    expect(state.silenced).toEqual([]);
+  });
+
+  test('never cycles: a card worked after an unproven close whose planner declines with an unproven close ends declined', async () => {
+    const state = replying(bareClose, bareClose);
+    state.replies.plan = JSON.stringify({
+      decline: 'No change is needed.',
+      close: { note, reason: 'unused' },
+    });
+    const driven = await drive(flow(state), state, finding);
+    expect(triages(state)).toBe(2);
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(1);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.silenced).toEqual([]);
+  });
+
+  test('never applies to an outside author\'s card, a "nothing" or a move', async () => {
+    const outside = replying(bareClose);
+    await drive(flow(outside), outside, { ...finding, trust: 'outside' });
+    expect(triages(outside)).toBe(1);
+    const nothing = replying({ decision: 'nothing', reason, facts: [] });
+    await drive(flow(nothing), nothing, finding);
+    expect(nothing.prompts[1] ?? '').not.toContain('only for an act Edgar cannot do');
+  });
+
+  test('a state stored before the count still parses, and a stored count keeps the run from going back again', () => {
+    const seen = { input: finding, project: world().project };
+    expect(Seen.safeParse(seen).success).toBe(true);
+    expect(Seen.safeParse({ ...seen, retriaged: 1 }).success).toBe(true);
+    expect(Seen.safeParse({ ...seen, retriaged: 2 }).success).toBe(false);
   });
 });

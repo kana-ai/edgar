@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { errors } from '../error';
 import { prose } from '../shared/messages';
-import { MoveProof, ProposedClose } from '../verdicts/triage';
+import { MoveProof, PersonNeeds, ProposedClose } from '../verdicts/triage';
 
 /** A path relative to the repository root, as a plan names it. */
 export const repositoryPath = z
@@ -63,15 +63,7 @@ export const PlanMove = z.strictObject({
 });
 
 /** What carrying out an option needs beyond Edgar's own work: `nothing`, a value a person types (`input`), or an authority only a person holds. */
-export const OptionNeeds = z.enum([
-  'nothing',
-  'input',
-  'money',
-  'access',
-  'production',
-  'risk',
-  'irreversible',
-]);
+export const OptionNeeds = z.enum(['nothing', ...PersonNeeds.options]);
 
 const optionId = z
   .string()

@@ -1,0 +1,3 @@
+### Changed
+
+- A close triage proposes on a scanner finding that EDGAR cannot prove, such as one with no lines of code or a line the file does not hold, no longer goes to a person. Triage hears once what failed, and when its second answer still does not hold, EDGAR works the finding. A "person" answer on a finding the scanner can close, with no close, goes back to triage once with what "person" is for. A request to accept or record a risk on a finding that has a fix also goes back once, and is then worked: EDGAR follows the finding and upgrades to the fixed release instead. A setting only an admin can change, a credential or money still goes to a person. See [Workflows](docs/concepts/workflows.md).

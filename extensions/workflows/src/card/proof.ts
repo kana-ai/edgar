@@ -162,33 +162,46 @@ function closeGround(input: RunInput, close: ProposedClose): 'proof' | 'accepted
   return items.every((item) => item.riskAccepted === true) ? 'accepted' : 'proof';
 }
 
+/** Why a risk to tolerate is not taken. */
+const fixedText =
+  'A finding of this card has a fixed version, or its scanner does not say: a risk to tolerate is closed only when no fix exists, so work the card.';
+
 /**
  * Checks the proof of a close, by triage or the planner: it names from 1 to `closeProofLimit` lines, each in the run's own repository, and the file of each holds its line on the default branch, read through the forge; a risk to tolerate needs none when the owner accepted every finding, and is never proven when one has a fix, or no word on one. Unlike a move, a check that cannot be made fails the close: no proof, a forge that cannot read files, one that is out, or a file it refuses, since closing a finding on a reading nothing proved could hide a real one.
  * @param ports The ports, for the forge.
  * @param state The run's project and input.
- * @param close The close proposed, if any.
+ * @param close The close proposed.
  * @param signal Stops the forge calls.
- * @returns Whether the close is proven.
+ * @returns Why the close is not proven, in one sentence, or undefined when it is.
  */
-export async function closeHeld(
+export async function closeUnproven(
   ports: Pick<CardPorts, 'forges'>,
   state: { readonly project: ProjectFacts; readonly input: RunInput },
-  close: ProposedClose | undefined,
+  close: ProposedClose,
   signal: AbortSignal,
-): Promise<boolean> {
-  if (close === undefined) return false;
+): Promise<string | undefined> {
   const ground = closeGround(state.input, close);
-  if (ground !== 'proof') return ground === 'accepted';
+  if (ground === 'accepted') return undefined;
+  if (ground === 'refused') return fixedText;
   const { project } = state;
-  if (close.proof.length === 0) return false;
+  if (close.proof.length === 0)
+    return 'The close names no proof lines: quote the lines of code you checked.';
   const forge = forgeOf(ports, project.mount);
   const reader = forge.ok ? forge.value.fileText : undefined;
-  if (reader === undefined) return false;
+  if (reader === undefined)
+    return "This project's forge cannot read files, so no proof can be checked.";
   for (const line of close.proof) {
-    if (line.repository.toLowerCase() !== project.repository.toLowerCase()) return false;
-    if ((await quoteRead(reader, project.repository, line, signal)) !== 'held') return false;
+    if (line.repository.toLowerCase() !== project.repository.toLowerCase())
+      return `A proof line names ${line.repository}, not this project's repository ${project.repository}.`.slice(
+        0,
+        reasonLimit,
+      );
+    const read = await quoteRead(reader, project.repository, line, signal);
+    if (read === 'out')
+      return 'The forge could not be reached, so the proof lines could not be checked.';
+    if (read !== 'held') return read.why.slice(0, reasonLimit);
   }
-  return true;
+  return undefined;
 }
 
 /**
@@ -215,7 +228,12 @@ export async function checkedPlan(
   const stored = await carried(ports, context, 'plan', Triaged);
   if (!stored.ok) return stored;
   if (!moving.success)
-    return ok({ ...reply, proven: await closeHeld(ports, stored.value, close, signal) });
+    return ok({
+      ...reply,
+      proven:
+        close !== undefined &&
+        (await closeUnproven(ports, stored.value, close, signal)) === undefined,
+    });
   const { project, proof } = moving.data.move;
   const why = await disproof(ports, stored.value, project, proof, signal);
   return ok(why === undefined ? reply : { ...reply, disproved: why });

@@ -12,6 +12,13 @@ import {
 const commit = { kind: 'commit', repository: 'octo/example', sha: 'a'.repeat(40) } as const;
 
 describe('parseTriage', () => {
+  test("keeps what a person's act takes, and drops a value it does not know, so it never sinks the answer", () => {
+    const answer = { decision: 'person', reason: 'A setting.', facts: [], ask: 'Turn it on.' };
+    expect(parseTriage({ ...answer, needs: 'risk' })).toMatchObject({ needs: 'risk' });
+    expect(parseTriage({ ...answer, needs: 'later' })).not.toHaveProperty('needs');
+    expect(parseTriage({ ...answer, needs: 'later' }).decision).toBe('person');
+  });
+
   test('a well-formed answer keeps its decision, reason and facts', () => {
     const answer = { decision: 'work' as const, reason: 'The button is broken.', facts: [commit] };
     expect(parseTriage(answer)).toEqual({ ...answer, unreadable: 0, issues: [] });
