@@ -969,7 +969,8 @@ export async function merged(
     );
   }
   const watch = deployWatchOf(ports, state.value, closed);
-  await moved(ports, context, state.value, watch === undefined ? 'done' : 'testing');
+  await moved(ports, context, state.value, 'testing');
+  if (watch === undefined) await moved(ports, context, state.value, 'done');
   return ok(watch ?? new Jump('ended', closed));
 }
 
