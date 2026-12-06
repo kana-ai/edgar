@@ -7,7 +7,7 @@ import {
   type RunOutcome,
 } from '@edgar/contracts';
 import type { JsonValue } from '@edgar/database';
-import { deploySignal, filedCard, pullSignal } from '@edgar/engine';
+import { deploySignal, namedCard, namingOf, pullSignal } from '@edgar/engine';
 import { z } from 'zod';
 import {
   cents,
@@ -45,7 +45,25 @@ const StoredOwner = z.object({
 });
 
 /**
- * Builds one run list row; the ticket is named and linked by the card Edgar filed on a tracker for the run's machine-written item, such as a Linear key, when it filed one; otherwise it links to the page the feeder stored for it, when that is an https address, and is named by the card's short key when the run kept one. A run that kept neither, such as a retry or a revision, takes them from its card. Stages show one-based; a failed or declined run shows the step and stage it stopped at, not the end a declined card jumps to. `version` is the run's `event_count`, which every guarded write raises, so actions compare it. The total counts the stages that have steps, since steps are written as the run reaches them. A person wait needs a question; no table holds approvals yet, so none is ever needed. Spend and cap are null for a reader who may not see costs.
+ * Names and links a run's ticket: by the card Edgar filed on a tracker for the run's machine-written item, when it filed one; otherwise by the card's short key when the run kept one, linked to the page the feeder stored for it as `namedCard` allows, so a person's card is linked and a machine finding's own page never is. A run that kept neither, such as a retry or a revision, takes them from its card. Only an https address is a link.
+ * @param facts The run and its card.
+ * @returns The key and the link, each when there is one.
+ */
+function ticketOf(facts: RunFacts): {
+  readonly key: string | undefined;
+  readonly url: string | undefined;
+} {
+  const { run } = facts;
+  const item = StoredItem.safeParse(run.input).data?.item;
+  const own = StoredKey.safeParse(run.input);
+  const naming = namingOf(run.settings);
+  const key = naming.filed?.key ?? (own.success ? own.data.item.key : facts.card?.key);
+  if (item === undefined && naming.filed === undefined) return { key, url: facts.card?.url };
+  return { key, url: WebLink.safeParse(namedCard(naming, { url: item?.url }).url).data };
+}
+
+/**
+ * Builds one run list row; the ticket is named and linked as `ticketOf` says. Stages show one-based; a failed or declined run shows the step and stage it stopped at, not the end a declined card jumps to. `version` is the run's `event_count`, which every guarded write raises, so actions compare it. The total counts the stages that have steps, since steps are written as the run reaches them. A person wait needs a question; no table holds approvals yet, so none is ever needed. Spend and cap are null for a reader who may not see costs.
  * @param facts The run and what it needs of its project, requester and steps.
  * @param now The time elapsed is counted to while the run is not finished.
  * @param costs Whether the reader may see costs.
@@ -57,13 +75,7 @@ export function listItem(facts: RunFacts, now: Date, costs: boolean): RunListIte
     run.status === 'failed' || declinedRun(run.status, failureCodeOf(run.failure).failureCode);
   const current = stopped ? stoppedStep(facts.steps) : currentStep(facts.steps);
   const detail = run.park_reason ?? failureText(run.failure) ?? current?.name ?? '';
-  const stored = StoredItem.safeParse(run.input);
-  const own = StoredKey.safeParse(run.input);
-  const filed = filedCard(run.settings);
-  const key = filed?.key ?? (own.success ? own.data.item.key : facts.card?.key);
-  const filedUrl = WebLink.safeParse(filed?.url).data;
-  const url =
-    filed === undefined ? (stored.success ? stored.data.item.url : facts.card?.url) : filedUrl;
+  const { key, url } = ticketOf(facts);
   return {
     runId: run.id,
     version: run.event_count,

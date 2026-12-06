@@ -196,10 +196,11 @@ export type Reask = z.infer<typeof Reask>;
 /** The optional field every state an agent step reads carries for its one second try. */
 export const reask = Reask.optional();
 
-/** Another open card of the project that Edgar has a run for: its title, untrusted, its link, the title and link of the pull request its run opened, absent before one opened and on a card read before pull requests were listed, and, when known, the fix targets its run carries and the paths its plan changes. */
+/** Another open card of the project that Edgar has a run for: its title, untrusted, its key and its link as the engine's `namedCard` names it, each when it may be shown, so a machine finding not filed yet has neither, the title and link of the pull request its run opened, absent before one opened and on a card read before pull requests were listed, and, when known, the fix targets its run carries and the paths its plan changes. */
 const OtherCard = z.strictObject({
   title: z.string(),
-  url: z.string(),
+  key: z.string().exactOptional(),
+  url: z.string().exactOptional(),
   pull: z.strictObject({ title: z.string(), url: z.string() }).exactOptional(),
   targets: z.array(z.string().max(500)).max(100).exactOptional(),
   paths: z.array(z.string().max(500)).max(200).exactOptional(),

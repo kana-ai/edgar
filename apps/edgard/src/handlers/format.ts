@@ -22,11 +22,6 @@ export const cardKey = sql<
   string | null
 >`coalesce(runs.settings #>> '{filed,key}', nullif(runs.input #>> '{item,key}', ''))`;
 
-/** The link of the card `cardKey` names, read beside it. */
-export const cardUrl = sql<
-  string | null
->`case when runs.settings #>> '{filed,key}' is not null then runs.settings #>> '{filed,url}' else runs.input #>> '{item,url}' end`;
-
 /**
  * Says what started a run, and for a retry what started its ticket's first run.
  * @param triggerKey The run's trigger key.

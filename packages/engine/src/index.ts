@@ -218,7 +218,13 @@ export { retrust, type LiveAccess, type Retrusted } from './feeds/retrust';
 export { answerWords, replyAnswer } from './feeds/questions';
 export { type PollOptions, type PollTally } from './feeds/types';
 export { type RunItem } from './feeds/items';
-export { filedCard, trackerCard } from './feeds/mirror';
+export {
+  namedCard,
+  namingOf,
+  trackerCard,
+  type CardNaming,
+  type NamedCard,
+} from './feeds/mirror';
 export {
   claimWriter,
   pullRuns,

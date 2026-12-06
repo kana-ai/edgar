@@ -202,9 +202,18 @@ export function unplanned(others: readonly OtherCard[]): readonly OtherCard[] {
 }
 
 /**
+ * Names another card as triage lists it and names it back: by its link, else its key, else its title, since a machine finding not filed yet has neither link nor key.
+ * @param other The other card.
+ * @returns The name.
+ */
+export function otherName(other: Pick<OtherCard, 'title' | 'key' | 'url'>): string {
+  return other.url ?? other.key ?? other.title;
+}
+
+/**
  * Tells whether triage may wait for the run it names: the run has waited fewer than `waitLimit` times, and the named card is still open with a run that has not planned.
  * @param state The other cards as triage read them, and how many times the run waited.
- * @param run The link of the card whose run triage waits for.
+ * @param run The card whose run triage waits for, as `otherName` lists it.
  * @returns True when the wait is allowed.
  */
 export function waitable(
@@ -213,13 +222,13 @@ export function waitable(
 ): boolean {
   if ((state.waits ?? 0) >= waitLimit || run === undefined) return false;
   const named = linkKey(run);
-  return unplanned(state.others).some((other) => linkKey(other.url) === named);
+  return unplanned(state.others).some((other) => linkKey(otherName(other)) === named);
 }
 
 /**
- * Reduces a card link to what tells two cards apart, so a link triage echoes with another case, spaces or a trailing slash still names the same card.
- * @param link The link.
- * @returns The link trimmed, in lower case, without trailing slashes.
+ * Reduces a card's name to what tells two cards apart, so a name triage echoes with another case, spaces or a trailing slash still names the same card.
+ * @param link The name, most often a link.
+ * @returns The name trimmed, in lower case, without trailing slashes.
  */
 function linkKey(link: string): string {
   return link.trim().toLowerCase().replace(/\/+$/, '');

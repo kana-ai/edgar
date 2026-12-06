@@ -1,7 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import type { Notice } from '@edgar/core';
 import { z } from 'zod';
-import { filedNotice, mirrorOf, trackerCard } from '../../src/feeds/mirror';
+import {
+  filedNotice,
+  mirrorOf,
+  namedCard,
+  namingOf,
+  trackerCard,
+} from '../../src/feeds/mirror';
 
 describe('trackerCard', () => {
   test("writes back to the card filed for a run, else to the run's own item, and nowhere without a tracker", () => {
@@ -118,7 +124,7 @@ describe('filedNotice', () => {
     });
   });
 
-  test('names the source of a review done for its headline, and keeps its card link until the card is filed', () => {
+  test("names the source of a review done for its headline, and never links a finding's own page before its card is filed", () => {
     const done: Notice = {
       kind: 'review_done',
       card: finding,
@@ -129,7 +135,7 @@ describe('filedNotice', () => {
     };
     expect(filedNotice({ source: 'scanner' }, done)).toEqual({
       ...done,
-      card: { ...finding, source: 'scanner' },
+      card: { ...finding, url: undefined, source: 'scanner' },
       source: 'scanner',
     });
   });
@@ -139,5 +145,53 @@ describe('filedNotice', () => {
     expect(filedNotice({ mode: 'feeder_team' }, ready)).toEqual(ready);
     expect(filedNotice({ source: 'scanner' }, health)).toEqual(health);
     expect(filedNotice({ filed: { key: '' } }, ready)).toEqual(ready);
+  });
+});
+
+describe('namedCard', () => {
+  const log = { key: 'LOG-9', url: 'https://logs.example.com/query?project=web&q=severity%3DERROR' };
+  const card = { key: 'ENG-412', url: 'https://tracker.example.com/issue/ENG-412' };
+  const filed = { key: 'ABC-123', url: 'https://tracker.example.com/issue/ABC-123' };
+
+  test('names the card filed for a run first, whoever wrote its item', () => {
+    expect(namedCard({ filed, machine: true }, log)).toEqual(filed);
+    expect(namedCard({ filed, machine: false }, card)).toEqual(filed);
+  });
+
+  test("names a person's card by its own key and link when nothing was filed for it", () => {
+    expect(namedCard({ filed: undefined, machine: false }, card)).toEqual(card);
+    expect(namedCard({ filed: undefined, machine: false }, { url: card.url })).toEqual({
+      key: undefined,
+      url: card.url,
+    });
+  });
+
+  test("never shows a machine finding's own key or link, so it is named by its title until its card is filed", () => {
+    expect(namedCard({ filed: undefined, machine: true }, log)).toEqual({
+      key: undefined,
+      url: undefined,
+    });
+  });
+
+  test("never returns a machine item's own link, whatever the run filed", () => {
+    for (const naming of [
+      { filed, machine: true },
+      { filed: undefined, machine: true },
+    ])
+      expect(namedCard(naming, log).url).not.toBe(log.url);
+  });
+});
+
+describe('namingOf', () => {
+  test("reads the filed card and a machine item's source from a run's settings", () => {
+    const filed = { key: 'ABC-123', url: 'https://tracker.example.com/issue/ABC-123' };
+    expect(namingOf({ source: 'logs', filed })).toEqual({ filed, machine: true });
+    expect(namingOf({ source: 'logs' })).toEqual({ filed: undefined, machine: true });
+    expect(namingOf({ mode: 'feeder_team' })).toEqual({ filed: undefined, machine: false });
+  });
+
+  test('reads settings it cannot read as a machine item with no filed card, so no raw link is shown', () => {
+    expect(namingOf(undefined)).toEqual({ filed: undefined, machine: true });
+    expect(namingOf({ filed: { key: '' } })).toEqual({ filed: undefined, machine: true });
   });
 });

@@ -1,10 +1,10 @@
 import { WebLink } from '@edgar/contracts';
 import { ok, type Result } from '@edgar/core';
 import { read, type Database, type DatabaseFailure, type JsonValue } from '@edgar/database';
-import { pullSignal } from '@edgar/engine';
+import { namedCard, namingOf, pullSignal } from '@edgar/engine';
 import { sql } from 'kysely';
 import type { Visible } from './projects';
-import { cardKey, cardUrl, sourcePattern } from './format';
+import { cardKey, sourcePattern } from './format';
 import { type CardFacts, type PullEnd, PullEndWord, type RunFacts, type RunRecord } from './record';
 import { pullUrlOf } from './view';
 
@@ -17,7 +17,7 @@ interface TicketFacts {
 }
 
 /**
- * Reads what the tickets of some runs share with their other runs: the newest card key and page one of them stored, the place of each revision among its ticket's revisions, and when its newest revision was created.
+ * Reads what the tickets of some runs share with their other runs: the newest card key one of them stored, with the page `namedCard` lets it show, the place of each revision among its ticket's revisions, and when its newest revision was created.
  * @param reader The typed database.
  * @param runs The runs.
  * @returns The cards and newest revisions by project and ticket, and the revision numbers by run id.
@@ -32,7 +32,7 @@ async function ticketsOf(reader: Database, runs: readonly RunRecord[]): Promise<
     .distinctOn(['project_id', 'ticket'])
     .select(['project_id', 'ticket'])
     .select(sql<string>`${cardKey}`.as('key'))
-    .select(cardUrl.as('url'))
+    .select(['settings', sql<string | null>`runs.input #>> '{item,url}'`.as('url')])
     .where('project_id', 'in', projects)
     .where('ticket', 'in', tickets)
     .where(sql<boolean>`${cardKey} is not null`)
@@ -94,12 +94,16 @@ async function originsOf(
 }
 
 /**
- * Builds a card from the key and page a run stored, keeping the page only when it is an https address.
- * @param card The stored key and page.
+ * Builds a card from the key a run stored and the page `namedCard` lets it show, the filed card's for a machine-written item and none before it is filed, keeping the page only when it is an https address.
+ * @param card The stored key, the run's settings and its item's own page.
  * @returns The card.
  */
-function cardOf(card: { readonly key: string; readonly url: string | null }): CardFacts {
-  const url = WebLink.safeParse(card.url);
+function cardOf(card: {
+  readonly key: string;
+  readonly settings: JsonValue;
+  readonly url: string | null;
+}): CardFacts {
+  const url = WebLink.safeParse(namedCard(namingOf(card.settings), { url: card.url ?? undefined }).url);
   return url.success ? { key: card.key, url: url.data } : { key: card.key };
 }
 

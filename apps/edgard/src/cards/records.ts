@@ -43,7 +43,8 @@ import {
   report,
   tellRequesterEnded,
   enqueueQuestion,
-  filedCard,
+  namedCard,
+  namingOf,
   runFeedOf,
   notReplay,
   owe,
@@ -212,16 +213,16 @@ export function storedOf(database: Database): CardPorts['stored'] {
 }
 
 /**
- * Builds the port that reads the card filed for the run's machine-written item, as the run's settings keep it.
+ * Builds the port that reads how the run names its cards, as its settings keep it: the card filed for its item, and whether a machine wrote the item.
  * @param database The worker's database.
  * @returns The port.
  */
-export function filedOf(database: Database): CardPorts['filed'] {
+export function cardNamingOf(database: Database): CardPorts['naming'] {
   return async (context) => {
     const row = await reading(database, context, (open) =>
       open.selectFrom('runs').select('settings').where('id', '=', context.runId).executeTakeFirst(),
     );
-    return row.ok ? ok(filedCard(row.value?.settings)) : row;
+    return row.ok ? ok(namingOf(row.value?.settings)) : row;
   };
 }
 
@@ -534,9 +535,9 @@ export function paceOf(): CardPorts['pace'] {
 /** The fix targets a card a run carries names, none for a card stored before them. */
 const Targets = z.object({ targets: z.array(z.string()).optional() });
 
-/** What a run's stored input says of its card: its link, and the fix targets of its card and of each other card it carries. */
+/** What a run's stored input says of its card: its key, when it has one, its link, and the fix targets of its card and of each other card it carries. */
 const RunCard = z.object({
-  item: Targets.extend({ url: z.string() }),
+  item: Targets.extend({ url: z.string(), key: z.string().optional() }),
   riders: z.array(Targets).optional(),
 });
 
@@ -560,7 +561,7 @@ function targetsOf(card: z.infer<typeof RunCard>): string[] {
 const RunPull = z.strictObject({ title: z.string(), url: z.string() });
 
 /**
- * Builds the port that lists the other open cards of the run's project that Edgar has card runs for, newest first, at most 50, in the step's own transaction: each card with an unfinished run that started before this one, by start time and then id, which a card closed upstream would have cancelled, by its run's title and the link its run input carries, with the fix targets of the cards that run carries, the paths its newest plan changes and the pull request it opened, each when it has them.
+ * Builds the port that lists the other open cards of the run's project that Edgar has card runs for, newest first, at most 50, in the step's own transaction: each card with an unfinished run that started before this one, by start time and then id, which a card closed upstream would have cancelled, by its run's title and the key and link `namedCard` gives it from its run's settings and input, so a machine finding is named by the card filed for it and never by its own link, with the fix targets of the cards that run carries, the paths its newest plan changes and the pull request it opened, each when it has them.
  * Only an earlier run counts, so of two runs that triage the same ask filed twice, the later one stands down and the earlier one does the work. A replay is never another card's run; a replay itself sees the runs that started before the run it replays, as that run saw them.
  * shortcut: a card whose runs all ended is left out though it may still be open; read the tracker when triage needs those too.
  * @returns The port.
@@ -570,11 +571,12 @@ export function othersOf(): CardPorts['others'] {
     const latest = await sql<{
       readonly title: string;
       readonly input: unknown;
+      readonly settings: unknown;
       readonly pull: unknown;
       readonly paths: unknown;
     }>`
-      SELECT title, input, pull, paths FROM (
-        SELECT DISTINCT ON (r.ticket) r.title, r.input, r.created_at,
+      SELECT title, input, settings, pull, paths FROM (
+        SELECT DISTINCT ON (r.ticket) r.title, r.input, r.settings, r.created_at,
           (SELECT jsonb_build_object('title', s.output->'plan'->>'title', 'url', s.output->'pull'->>'url')
             FROM steps s WHERE s.run_id = r.id AND s.output->'pull'->>'url' IS NOT NULL
             ORDER BY s.seq DESC, s.iteration DESC LIMIT 1) AS pull,
@@ -598,7 +600,7 @@ export function othersOf(): CardPorts['others'] {
       return [
         {
           title: row.title,
-          url: card.data.item.url,
+          ...namedOf(row.settings, card.data.item),
           ...(pull.success ? { pull: pull.data } : {}),
           ...(targets.length === 0 ? {} : { targets }),
           ...(paths.success ? { paths: paths.data } : {}),
@@ -606,6 +608,20 @@ export function othersOf(): CardPorts['others'] {
       ];
     });
   };
+}
+
+/**
+ * Names another run's card as `namedCard` does, with only the key and the link it may show.
+ * @param settings The other run's settings.
+ * @param item The other run's card, as its input stores it.
+ * @returns The key and the link, each when it may be shown.
+ */
+function namedOf(
+  settings: unknown,
+  item: { readonly key?: string | undefined; readonly url: string },
+): { readonly key?: string; readonly url?: string } {
+  const { key, url } = namedCard(namingOf(settings), item);
+  return { ...(key === undefined ? {} : { key }), ...(url === undefined ? {} : { url }) };
 }
 
 /** The most pull request links of a card's own runs the family port reads. */
@@ -638,7 +654,7 @@ const ClaimedLines = z.array(ChangedLines);
 const claimsLimit = 200;
 
 /**
- * Builds the port that takes the project's branch claim lock for the step's transaction, then lists the open card runs of the project, other than this one, never a replay and never one whose pull request merged while it waits for the deploy, that claimed their branch or pushed one, whatever their start, oldest first: each by its title, the address of its newest pull request and the changed lines of its latest round, which a run stored before they were kept lacks, and lines that cannot be read are logged and read as none. The lock and the read are two statements, so the read sees every claim committed while the lock was awaited.
+ * Builds the port that takes the project's branch claim lock for the step's transaction, then lists the open card runs of the project, other than this one, never a replay and never one whose pull request merged while it waits for the deploy, that claimed their branch or pushed one, whatever their start, oldest first: each by its title, its card's key and link as `namedCard` gives them, the address of its newest pull request and the changed lines of its latest round, which a run stored before they were kept lacks, and lines that cannot be read are logged and read as none. The lock and the read are two statements, so the read sees every claim committed while the lock was awaited.
  * @param logger Hears of stored lines that cannot be read.
  * @returns The port.
  */
@@ -649,10 +665,12 @@ export function claimsOf(logger: Logger): CardPorts['claims'] {
     const claimed = await sql<{
       readonly id: string;
       readonly title: string;
+      readonly input: unknown;
+      readonly settings: unknown;
       readonly pull: string | null;
       readonly hunks: unknown;
     }>`
-      SELECT r.id, r.title,
+      SELECT r.id, r.title, r.input, r.settings,
         (SELECT s.output->'pull'->>'url' FROM steps s
           WHERE s.run_id = r.id AND s.output->'pull'->>'url' IS NOT NULL
           ORDER BY s.seq DESC, s.iteration DESC LIMIT 1) AS pull,
@@ -674,8 +692,10 @@ export function claimsOf(logger: Logger): CardPorts['claims'] {
           run: row.id,
           code: hunks.error.issues[0]?.code,
         });
+      const card = RunCard.safeParse(row.input);
       return {
         title: row.title,
+        ...(card.success ? namedOf(row.settings, card.data.item) : {}),
         ...(row.pull === null ? {} : { pull: row.pull }),
         hunks: hunks.success ? hunks.data : [],
       };

@@ -233,7 +233,7 @@ async function compared(
   if (covering !== undefined) {
     const pull = covering.pull ?? 'no pull request yet';
     const found = problem(errors, 'error_change_covered', { title: covering.title, pull });
-    const text = coveredText(covering.title, covering.pull);
+    const text = coveredText(covering);
     return halted(ports, context, state, text, found);
   }
   for (const { claim } of claims.filter((entry) => entry.likeness === 'unknown'))

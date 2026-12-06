@@ -11,14 +11,21 @@ import {
   type CommitRequest,
   type Forge,
   type Result,
+  type UntrustedText,
 } from '@edgar/core';
-import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
+import {
+  Jump,
+  namedCard,
+  type CardNaming,
+  type LocalContext,
+  type StepContext,
+} from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '../error';
 import { pullText, pullTitle, type CardReference, type CiState } from './body';
 import { heldBecause, pullsLimitedText, ranOf } from '../shared/messages';
 import { partsOf } from './parts';
-import type { CardPorts, FiledCard, PartPull, SlotFacts } from '../shared/ports';
+import type { CardPorts, PartPull, SlotFacts } from '../shared/ports';
 import { current, teamOnly } from './guards';
 import { halted } from './tracker';
 import { carried } from '../shared/reply';
@@ -74,18 +81,35 @@ function closesOf(url: string, repository: string): number | null {
 }
 
 /**
- * The card the pull request names, the one place its key and address come from: none when the project's repository is public; its key when the project says the repository is private, and its address too once the forge agreed when the pull request opened, so the title carries the key from the start and the update after CI adds the link; the card filed for a machine-written item stands in for the item.
+ * The card the pull request names, the one place its key and address come from: none when the project's repository is public; its key when the project says the repository is private, and its address too once the forge agreed when the pull request opened, so the title carries the key from the start and the update after CI adds the link; the card is named as the engine's `namedCard` names it, so the card filed for a machine-written item stands in for the item, and a machine-written item not filed yet has neither key nor address.
  * @param state A vetted state, with its pull request once one is open.
- * @param filed The card filed for the run's machine-written item, if any.
+ * @param naming How the run names its cards.
  * @returns The card, or undefined.
  */
 function cardReference(
   state: z.infer<typeof Vetted> & { readonly pull?: { readonly private: boolean } },
-  filed: FiledCard | undefined,
+  naming: CardNaming,
 ): CardReference | undefined {
   if (!state.project.private) return undefined;
-  const { key, url } = filed ?? state.input.item;
-  return { key, url: state.pull?.private === true ? url : null };
+  const { key, url } = namedCard(naming, state.input.item);
+  return { key, url: state.pull?.private === true ? (url ?? null) : null };
+}
+
+/**
+ * The other cards of the run's batch the pull request also fixes, each by its title and the link the engine's `namedCard` lets it show: a person's card by its own link, and a machine finding by none, since it has no filed card of its own.
+ * @param state A vetted state.
+ * @param naming How the run names its cards.
+ * @returns The cards.
+ */
+function alsoFixesOf(
+  state: z.infer<typeof Vetted>,
+  naming: CardNaming,
+): readonly { readonly title: UntrustedText; readonly url?: string }[] {
+  const riders = { filed: undefined, machine: naming.machine };
+  return state.input.riders.map((rider) => {
+    const { url } = namedCard(riders, rider);
+    return { title: untrusted(rider.title), ...(url === undefined ? {} : { url }) };
+  });
 }
 
 /**
@@ -105,7 +129,7 @@ function leftText(decided: 'draft' | 'ready'): string {
  * @param ports The run limits, with the diff lines past which the body calls the change large, and the address the body links kept images under.
  * @param ci The CI as the body reports it.
  * @param pulls The pull requests the other parts of a change across repositories opened so far, none before they are read.
- * @param filed The card filed for the run's machine-written item, which the title and body name in place of the item.
+ * @param naming How the run names its cards: the card filed for its machine-written item, which the title and body name in place of the item, and whether a machine wrote its items.
  * @param left Edgar's decision, when a person set the pull request otherwise since Edgar's last one, which the body then states.
  * @returns The title and body.
  */
@@ -113,8 +137,8 @@ export function textOf(
   state: z.infer<typeof Vetted> & { readonly pull?: { readonly private: boolean } },
   ports: Pick<CardPorts, 'limits' | 'publicAddress'>,
   ci: CiState,
-  pulls: readonly PartPull[] = [],
-  filed?: FiledCard,
+  pulls: readonly PartPull[],
+  naming: CardNaming,
   left?: 'draft' | 'ready',
 ): {
   readonly title: string;
@@ -133,16 +157,13 @@ export function textOf(
     rounds: state.rounds,
     untested: state.vetting.untested,
     closes: closesOf(state.input.item.url, state.project.repository),
-    alsoFixes: state.input.riders.map((rider) => ({
-      title: untrusted(rider.title),
-      url: rider.url,
-    })),
+    alsoFixes: alsoFixesOf(state, naming),
     largeDiffLines: ports.limits.largeDiffLines,
     notes: state.work.notes,
     proofSkipped: state.work.proofSkipped,
     cause: state.analysis?.cause ?? state.reason,
     vetting: state.vetting,
-    card: cardReference(state, filed),
+    card: cardReference(state, naming),
     parts: partsOf(state, pulls),
     evidence: state.evidence ?? [],
     publicAddress: ports.publicAddress,
@@ -642,8 +663,8 @@ export async function drafted(
   const { repository, defaultBranch } = state.project;
   const found = await forge.value.findPull(repository, state.branch, signal);
   if (!found.ok) return found;
-  const filed = await ports.filed(context);
-  if (!filed.ok) return filed;
+  const naming = await ports.naming(context);
+  if (!naming.ok) return naming;
   const opened =
     found.value === undefined
       ? await forge.value.openDraft(
@@ -656,7 +677,7 @@ export async function drafted(
               ports,
               state.project.ci === 'none' ? { kind: 'none' } : { kind: 'running' },
               [],
-              filed.value,
+              naming.value,
             ),
           },
           signal,

@@ -83,19 +83,46 @@ export function mirrorOf(
   };
 }
 
-/**
- * The card filed for a run's item on its feed's tracker, as the run's settings keep it once the tracker filed it.
- * @param settings The run's settings.
- * @returns The card's short key and link, or undefined before it is filed and for a run whose item is a card on its tracker.
- */
-export function filedCard(
-  settings: unknown,
-): { readonly key: string; readonly url: string } | undefined {
-  return RunNamed.safeParse(settings).data?.filed;
+/** How a run names cards to people: the card filed for its own item once the tracker filed it, and whether a machine wrote its items, such as a scanner finding or a log incident. */
+export interface CardNaming {
+  readonly filed: { readonly key: string; readonly url: string } | undefined;
+  readonly machine: boolean;
+}
+
+/** What a person is shown of a card: its short key and its link, each only when it may be shown; with neither, the card is named by its title. */
+export interface NamedCard {
+  readonly key: string | undefined;
+  readonly url: string | undefined;
 }
 
 /**
- * Names in a run's notice the card filed for its item, its key linked to the card, with a machine-written item's mount as the source, of the card and of a ready pull request's or a review done's headline, linked to the item through the card's finding; a run whose card is not filed yet has no card key, only the item's title with its source and finding, and a run of a card on its own tracker is left as it is.
+ * Reads how a run names cards from its settings: the card filed for its item, and whether a machine wrote the item, which the run's start records as the item's source.
+ * shortcut: settings that cannot be read count as a machine's item with no filed card, so a card is named without a link rather than by a raw item link; read each field on its own if a run ever needs its filed card from such settings.
+ * @param settings The run's settings.
+ * @returns How the run names cards.
+ */
+export function namingOf(settings: unknown): CardNaming {
+  const read = RunNamed.safeParse(settings);
+  if (!read.success) return { filed: undefined, machine: true };
+  return { filed: read.data.filed, machine: read.data.source !== undefined };
+}
+
+/**
+ * Names a card to a person by the one rule every message that names a run's card follows: the card filed for the run, when there is one; else the card itself, its key and link, when a person wrote it; else no key and no link, since a machine finding's own link, such as a log query, may cover a whole project and names no card. A card a run carries beside its own, such as another finding of its batch, has no filed card of its own.
+ * @param naming How the card's run names cards.
+ * @param item The card's own key, when it has one, and link.
+ * @returns The key and link to show, each when it may be shown.
+ */
+export function namedCard(
+  naming: CardNaming,
+  item: { readonly key?: string | undefined; readonly url: string | undefined },
+): NamedCard {
+  if (naming.filed !== undefined) return naming.filed;
+  return naming.machine ? { key: undefined, url: undefined } : { key: item.key, url: item.url };
+}
+
+/**
+ * Names in a run's notice its card as `namedCard` does, with a machine-written item's mount as the source, of the card and of a ready pull request's or a review done's headline, linked to the item through the card's finding: the filed card's key linked to it once it is filed, and before that no key and no link, only the item's title with its source and finding; a review done carries no finding, and a run of a card on its own tracker is left as it is.
  * @param settings The run's settings.
  * @param notice The notice.
  * @returns The notice, naming the filed card and the source when the run has them.
@@ -107,15 +134,11 @@ export function filedNotice(settings: unknown, notice: Notice): Notice {
   if (source === undefined && filed === undefined) return notice;
   const item = notice.card;
   const review = notice.kind === 'review_done';
-  const named =
-    filed !== undefined
-      ? { id: filed.key, url: filed.url }
-      : review
-        ? {}
-        : { id: undefined, url: undefined };
+  const named = namedCard(namingOf(settings), { key: item.id, url: item.url });
   const card: NoticeCard = {
     ...item,
-    ...named,
+    id: named.key,
+    url: named.url,
     ...(item.url === undefined || review ? {} : { finding: item.url }),
     source: source ?? item.source,
   };

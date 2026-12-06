@@ -1,7 +1,14 @@
 import { fence, untrusted } from '@edgar/core';
 import type { z } from 'zod';
 import { cutAtWord, filesText, ranOf } from './messages';
-import { closeProofLimit, factName, unplanned, waitLimit, waitSeconds } from '../verdicts/triage';
+import {
+  closeProofLimit,
+  factName,
+  otherName,
+  unplanned,
+  waitLimit,
+  waitSeconds,
+} from '../verdicts/triage';
 import { siblingsOf } from '../card/parts';
 import type { Finding, RoundFacts } from '../verdicts/review';
 import { advisoryText, failsOnBaseDifferentlyText, failsOnBaseText } from '../verdicts/verify';
@@ -93,7 +100,18 @@ function discussion(state: Pick<z.infer<typeof Seen>, 'input'>): string[] {
 }
 
 /**
- * Fences the project's other open cards Edgar has runs for, each with what its run fixes, the paths its plan changes and the pull request its run opened, so a duplicate of one is spotted, and says what this card fixes, when it names that.
+ * The key and link another card is shown with, in brackets after its title.
+ * @param key Its key, when it may be shown.
+ * @param url Its link, when it may be shown.
+ * @returns The bracketed key and link, or nothing when it has neither.
+ */
+function namedText(key: string | undefined, url: string | undefined): string {
+  const parts = [key, url].filter((part) => part !== undefined);
+  return parts.length === 0 ? '' : ` (${parts.join(', ')})`;
+}
+
+/**
+ * Fences the project's other open cards Edgar has runs for, each by its title with its key and link when it may show them, with what its run fixes, the paths its plan changes and the pull request its run opened, so a duplicate of one is spotted, and says what this card fixes, when it names that.
  * @param state Any state with the run input and the other cards.
  * @param ask What the step does with a card that duplicates one of them.
  * @returns The note and the fenced cards, or nothing when there are none.
@@ -102,8 +120,8 @@ function otherCards(state: Pick<z.infer<typeof Seen>, 'input' | 'others'>, ask: 
   if (state.others.length === 0) return [];
   const own = state.input.item.targets;
   const lines = state.others.map(
-    ({ title, url, pull, targets, paths }) =>
-      `- ${title} (${url})${targets === undefined ? '' : `; fixes: ${targets.join(', ')}`}${paths === undefined ? '' : `; plans to change: ${paths.join(', ')}`}${pull === undefined ? '' : `; Edgar's pull request: ${pull.title} (${pull.url})`}`,
+    ({ title, key, url, pull, targets, paths }) =>
+      `- ${title}${namedText(key, url)}${targets === undefined ? '' : `; fixes: ${targets.join(', ')}`}${paths === undefined ? '' : `; plans to change: ${paths.join(', ')}`}${pull === undefined ? '' : `; Edgar's pull request: ${pull.title} (${pull.url})`}`,
   );
   return [
     `Other open cards of this project that Edgar already has runs for (${state.others.length}), each with the packages its run fixes, as repository|ecosystem|package, and the paths its plan changes, when known, and the pull request Edgar opened for it, if any. ${ask}`,
@@ -428,7 +446,7 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     ...discussion(state),
     ...otherCards(
       state,
-      'When this card asks for the same change as one of them, its run already fixes every package this card fixes to a version that also ends the findings of this card, or the pull request Edgar opened for one of them already makes it, decide "nothing" and name that card and its link in the reason.',
+      'When this card asks for the same change as one of them, its run already fixes every package this card fixes to a version that also ends the findings of this card, or the pull request Edgar opened for one of them already makes it, decide "nothing" and name that card in the reason exactly as listed, with its key and link when it has them.',
     ),
     ...landedPulls(
       state,
@@ -447,7 +465,7 @@ function waitNote(state: z.infer<typeof Seen>): string[] {
   const waits = state.waits ?? 0;
   const open = unplanned(state.others);
   const decide =
-    'decide from what you read: "work" on only what those runs leave, "nothing" when one of them covers this card, naming it and its link, or "person".';
+    'decide from what you read: "work" on only what those runs leave, "nothing" when one of them covers this card, naming it as listed, or "person".';
   if (waits >= waitLimit)
     return [
       `Edgar already waited ${waits} times for other runs to plan, the most a run may: "wait" is no longer allowed, so ${decide}`,
@@ -459,7 +477,9 @@ function waitNote(state: z.infer<typeof Seen>): string[] {
           `Every run Edgar waited for has planned or ended: "wait" is no longer allowed, so ${decide}`,
         ];
   return [
-    `These other cards' runs have not planned yet (no planned paths and no pull request): ${open.map((other) => other.url).join(', ')}. When one of them may fix the same thing as this card (the same package or fix target, or the same files) and you cannot tell from what you read whether it covers this card, decide "wait" and add "run": that card's link, exactly as listed. Edgar then waits ${waitSeconds / 60} minutes, tells nobody, and triages again with that run's plan or pull request. Not being able to tell is never a reason to decide "work" and start a second change on the same package. Edgar waits at most ${waitLimit} times a run; ${waitLimit - waits} left.`,
+    "These other cards' runs have not planned yet (no planned paths and no pull request), each named as \"run\" names it:",
+    fence(untrusted(open.map(otherName).join('\n')), 'the cards whose runs have not planned'),
+    `When one of them may fix the same thing as this card (the same package or fix target, or the same files) and you cannot tell from what you read whether it covers this card, decide "wait" and add "run": that card's name, exactly as listed above. Edgar then waits ${waitSeconds / 60} minutes, tells nobody, and triages again with that run's plan or pull request. Not being able to tell is never a reason to decide "work" and start a second change on the same package. Edgar waits at most ${waitLimit} times a run; ${waitLimit - waits} left.`,
   ];
 }
 

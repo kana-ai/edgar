@@ -20,7 +20,7 @@ import {
   familyOf,
   commentOf,
   decideOf,
-  filedOf,
+  cardNamingOf,
   claimWriterOf,
   handOverOf,
   notifyOf,
@@ -101,18 +101,24 @@ async function stepOf(
     .execute();
 }
 
-describe('the filed port', () => {
-  test("reads the card filed for the run's finding from its settings, and none before it is filed", async () => {
+describe('the naming port', () => {
+  test("reads the card filed for the run's finding and whether a machine wrote it from its settings, and no card before it is filed", async () => {
     const run = await runOf('filed');
-    const read = filedOf(fresh.database);
-    expect(await read({ runId: run, step: 'draft' })).toEqual({ ok: true, value: undefined });
+    const read = cardNamingOf(fresh.database);
+    expect(await read({ runId: run, step: 'draft' })).toEqual({
+      ok: true,
+      value: { filed: undefined, machine: false },
+    });
     const filed = { key: 'ABC-7', url: 'https://tracker.example.com/ABC-7' };
     await fresh.database
       .updateTable('runs')
-      .set({ settings: jsonb({ tracker: 'linear', filed }) })
+      .set({ settings: jsonb({ tracker: 'linear', source: 'scanner', filed }) })
       .where('id', '=', run)
       .execute();
-    expect(await read({ runId: run, step: 'draft' })).toEqual({ ok: true, value: filed });
+    expect(await read({ runId: run, step: 'draft' })).toEqual({
+      ok: true,
+      value: { filed, machine: true },
+    });
   });
 });
 
@@ -1729,11 +1735,13 @@ describe('the others port', () => {
       readonly minutes?: number;
       readonly workflow?: string;
       readonly input?: JsonValue;
+      readonly settings?: JsonValue;
     } = {},
   ): Promise<RunId> {
     const run = await seedRun(fresh.database, project, {
       ticket,
       title: `Card ${ticket}`,
+      settings: columns.settings ?? {},
       status: columns.status ?? 'running',
       ...(columns.status === undefined || columns.status === 'running'
         ? {}
@@ -1771,6 +1779,29 @@ describe('the others port', () => {
         { title: 'Card c-old', url: 'https://tracker.example.com/c-old' },
       ]),
     );
+  });
+
+  test("names a machine finding by the card filed for its run, and by its title alone before that, never by the finding's own link", async () => {
+    const project = await seedProject(fresh.database, 'others-filed');
+    const asking = await carded(project, 'n-own');
+    const query = 'https://logs.example.com/query?project=web&q=severity%3DERROR';
+    const filed = { key: 'ABC-123', url: 'https://tracker.example.com/issue/ABC-123' };
+    const machine = { item: { url: query, key: 'LOG-9' } };
+    await carded(project, 'n-filed', { minutes: 1, input: machine, settings: { source: 'logs', filed } });
+    await carded(project, 'n-unfiled', { minutes: 2, input: machine, settings: { source: 'logs' } });
+    const card = { url: 'https://tracker.example.com/issue/ENG-412', key: 'ENG-412' };
+    await carded(project, 'n-person', { minutes: 3, input: { item: card } });
+    const listed = await transaction(fresh.database, async (open) =>
+      ok(await othersOf()({ runId: asking, step: 'seen', transaction: open })),
+    );
+    expect(listed).toEqual(
+      ok([
+        { title: 'Card n-filed', ...filed },
+        { title: 'Card n-unfiled' },
+        { title: 'Card n-person', ...card },
+      ]),
+    );
+    expect(JSON.stringify(listed)).not.toContain(query);
   });
 
   test("lists the pull request a card's newest run opened, by its plan's title and link", async () => {
@@ -2155,6 +2186,33 @@ describe('the claims port', () => {
     if (!listed.ok) throw new Error(listed.error.code);
     return listed.value;
   }
+
+  test("names a claimed machine finding's card by the card filed for its run, never by the finding's own link", async () => {
+    const project = await seedProject(fresh.database, 'claims-named');
+    const asking = await changing(project, 'cn-own');
+    const filed = { key: 'ABC-123', url: 'https://tracker.example.com/issue/ABC-123' };
+    const query = 'https://logs.example.com/query?project=web&q=severity%3DERROR';
+    const claimed = await changing(project, 'cn-filed', {
+      minutes: 2,
+      settings: { source: 'logs', filed },
+    });
+    const unfiled = await changing(project, 'cn-unfiled', { minutes: 1, settings: { source: 'logs' } });
+    await fresh.database
+      .updateTable('runs')
+      .set({ input: jsonb({ item: { url: query } }) })
+      .where('id', 'in', [claimed, unfiled])
+      .execute();
+    await transaction(fresh.database, async (open) => {
+      await claimIn(open, claimed);
+      await claimIn(open, unfiled);
+      return ok(undefined);
+    });
+    const listed = await claimsSeen(asking);
+    expect(listed.map(({ title, key, url }) => ({ title, key, url }))).toEqual([
+      { title: 'Card cn-filed', ...filed },
+      { title: 'Card cn-unfiled', key: undefined, url: undefined },
+    ]);
+  });
 
   test("lists the open card runs of the project that claimed their branch, or pushed one, with their latest round's lines and pull request", async () => {
     const project = await seedProject(fresh.database, 'claims');

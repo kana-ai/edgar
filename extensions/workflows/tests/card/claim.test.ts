@@ -268,6 +268,17 @@ describe('the claim before the branch', () => {
     expect(moves(state).at(-1)).toBe('done');
   });
 
+  test('names the covering run by the card filed for it, never by its finding\'s own link', async () => {
+    const state = world();
+    const filed = { key: 'ABC-123', url: 'https://tracker.example.com/issue/ABC-123' };
+    state.claims = [{ ...claimant(minimatch), ...filed }];
+    await drive(flow(state, minimatch), state, team);
+    const ended = state.owed.find((write) => write.slot === `comment:ended:${run}`);
+    expect(ended?.desired).toContain(
+      'the run for "Bump minimatch to 3.1.2" (ABC-123, https://tracker.example.com/issue/ABC-123) already changes',
+    );
+  });
+
   test('waits for another claimed run that inserts other lines at the same spot, then pushes once it is gone', async () => {
     const state = world();
     state.claims = [claimant(appended(tarLine))];

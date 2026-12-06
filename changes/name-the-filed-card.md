@@ -1,0 +1,3 @@
+### Fixed
+
+- When EDGAR names another run's card to a person, it names the card it filed on the tracker for that run, by its key and link, instead of the raw link of the item the run came from. A card a person wrote is still named by its own key and link. A machine-written finding with no filed card yet, such as a log incident whose link is a query over a whole project, is named by its title alone. This covers the other open cards triage and the planner read, and so the reasons they write and the text of a ready pull request; the open run a covered run names; the findings of a batch under "Also fixes"; the card a private repository's pull request names; a review done notice; and the ticket links in the web console's runs list.
