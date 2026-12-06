@@ -901,3 +901,85 @@ describe('watchPulls reading comments', () => {
     expect(await revisions(project)).toEqual([]);
   });
 });
+
+describe('watchPulls on runs that ended with a draft nobody was told of', () => {
+  /**
+   * Seeds a run that ended, its watch kept at its end still asking to hear its pull request marked ready.
+   * @param number Its pull request's number.
+   * @param minutesAgo How long ago it ended.
+   * @returns The run id.
+   */
+  async function endedOn(number: number, minutesAgo: number): Promise<string> {
+    const fence = await runningRun(database());
+    await database()
+      .updateTable('runs')
+      .set({
+        status: 'failed',
+        finished_at: new Date(Date.now() - minutesAgo * 60_000),
+        failure: jsonb({ code: 'error_ci_stopped' }),
+      })
+      .where('id', '=', fence.runId)
+      .execute();
+    const watch = { mount: 'github', repository: 'octo/example', number, announce: true };
+    await seedStep(database(), {
+      run_id: fence.runId,
+      name: 'ended',
+      kind: 'local',
+      input: JSON.stringify({ halt: { code: 'error_ci_stopped' }, watch }),
+    });
+    return fence.runId;
+  }
+
+  test('reads each at most once per interval, least recently checked first, stops for good on a merged, closed or unreadable one, and announces each ready one once', async () => {
+    const reads = new Map<number, number>();
+    const said = (number: number): PullRequest['state'] | 'gone' | 'ready' => {
+      if (number <= 107) return 'merged';
+      if (number <= 114) return 'closed';
+      return number <= 120 ? 'gone' : 'ready';
+    };
+    const never = async () => err(unavailable);
+    const forge: Forge = {
+      head: never,
+      branch: never,
+      commit: never,
+      findPull: never,
+      openDraft: never,
+      checks: never,
+      rerun: never,
+      ready: never,
+      pull: async (_repository, number) => {
+        reads.set(number, (reads.get(number) ?? 0) + 1);
+        const state = said(number);
+        if (state === 'gone') return err({ ...unavailable, kind: 'not_found', retry: 'permanent' });
+        const url = `https://github.com/octo/example/pull/${number}`;
+        const open = state === 'ready';
+        return ok({
+          number,
+          url,
+          head: 'h',
+          headSha: 'a'.repeat(40),
+          draft: false,
+          state: open ? 'open' : state,
+        });
+      },
+    };
+    const numbers = Array.from({ length: 25 }, (_, index) => 101 + index);
+    const runs = new Map<string, number>();
+    for (const number of numbers) runs.set(await endedOn(number, 200 - number), number);
+    const announced: number[] = [];
+    const options = {
+      forges: new Map([['github', forge]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 5,
+      checkSeconds: 3600,
+      late: async (_open: unknown, run: RunId) => {
+        const number = runs.get(run);
+        if (number !== undefined) announced.push(number);
+      },
+    };
+    for (const _pass of [1, 2, 3, 4, 5, 6]) await watchPulls(database(), options);
+    expect(announced.toSorted((a, b) => a - b)).toEqual([121, 122, 123, 124, 125]);
+    expect(numbers.map((number) => reads.get(number) ?? 0)).toEqual(numbers.map(() => 1));
+  });
+});

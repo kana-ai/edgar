@@ -1,5 +1,6 @@
 import { gatesFor } from '@edgar/agents';
 import {
+  announceEnded,
   Announcement,
   cardWorkflow,
   ChangedLines,
@@ -53,6 +54,7 @@ import {
   replaying,
   sendSignal,
   trackerCard,
+  type LateAnnounce,
   type LocalContext,
   type StepContext,
 } from '@edgar/engine';
@@ -796,6 +798,26 @@ export function toldReadyOf(): CardPorts['toldReady'] {
       .limit(1)
       .executeTakeFirst();
     return row !== undefined;
+  };
+}
+
+/**
+ * Builds what the pull watch calls once a person marks ready the draft of a card run that ended with nobody told of it: the run's newest stored state announces it, in the watch's transaction, as `announceEnded` says.
+ * @returns The announcement.
+ */
+export function lateAnnounceOf(): LateAnnounce {
+  const ports = { owe: oweOf(), notify: notifyOf(), now: () => new Date() };
+  return async (open, run, pull) => {
+    const row = await open
+      .selectFrom('steps')
+      .select('input')
+      .where('run_id', '=', run)
+      .where(sql<boolean>`input ? 'unannounced'`)
+      .orderBy('iteration', 'desc')
+      .orderBy('seq', 'desc')
+      .limit(1)
+      .executeTakeFirst();
+    await announceEnded(ports, { runId: run, step: 'ended', transaction: open }, row?.input, pull);
   };
 }
 
