@@ -47,6 +47,7 @@ const source: LogSource = {
 interface Seen {
   readonly filed: { readonly tracker: string; readonly finding: WindowFinding }[];
   readonly asked: string[];
+  readonly counted: string[];
 }
 
 /**
@@ -54,6 +55,8 @@ interface Seen {
  * @param state The world, for stored inputs.
  * @param open The incidents the tracker has open.
  * @param filing What the tracker answers to each finding.
+ * @param build Which window workflow to build.
+ * @param logs The source the window reads, and how many cards it filed today.
  * @returns The workflow and what the fakes saw.
  */
 function flow(
@@ -61,14 +64,19 @@ function flow(
   open: readonly OpenIncident[] = [],
   filing: Result<undefined, CallFailure> = ok(undefined),
   build = windowInvestigate,
+  logs: { readonly source: LogSource; readonly filed: number } = { source, filed: 0 },
 ): { workflow: Workflow; seen: Seen } {
-  const seen: Seen = { filed: [], asked: [] };
+  const seen: Seen = { filed: [], asked: [], counted: [] };
   const ports: WindowPorts = {
     stored: async (_context, step) => ok(state.stored.get(step)),
-    logs: new Map([['docker', source]]),
+    logs: new Map([['docker', logs.source]]),
     incidents: async (_context, tracker): Promise<Result<readonly OpenIncident[], never>> => {
       seen.asked.push(tracker);
       return ok(open);
+    },
+    filedToday: async (_context, window): Promise<Result<number, never>> => {
+      seen.counted.push(`${window.source} on ${window.until.slice(0, 10)}`);
+      return ok(logs.filed);
     },
     file: async (_context, tracker, finding) => {
       seen.filed.push({ tracker, finding });
@@ -211,5 +219,38 @@ describe('windowFile', () => {
     expect(seen.filed.map((entry) => [entry.finding.status, entry.finding.incident])).toEqual([
       ['seen_again', 'card-7'],
     ]);
+  });
+});
+
+describe('windowFile on a source with a daily cap', () => {
+  const capped: LogSource = {
+    read: async () =>
+      ok({
+        entries: [line, { ...line, service: 'worker' }],
+        cursor: null,
+        gaps: [],
+        bytes: 100,
+        complete: true,
+      }),
+    filing: { dailyCap: 10 },
+  };
+
+  test('files the new fault the day has room for, and gathers the next onto the collector', async () => {
+    const state = world();
+    const logs = { source: capped, filed: 9 };
+    const { workflow, seen } = flow(state, [], ok(undefined), windowFile, logs);
+    await drive(workflow, state, input);
+    expect(seen.counted).toEqual(['docker on 2026-11-28']);
+    expect(seen.filed.map((entry) => [entry.finding.status, entry.finding.title])).toEqual([
+      ['new', 'api: timeout talking to db after 30s'],
+      ['new', 'docker is unhealthy: more faults than the daily cap on 2026-11-28'],
+    ]);
+  });
+
+  test('never counts the day of a source that sets no cap', async () => {
+    const state = world();
+    const { workflow, seen } = flow(state, [], ok(undefined), windowFile);
+    await drive(workflow, state, input);
+    expect(seen.counted).toEqual([]);
   });
 });

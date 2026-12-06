@@ -7,7 +7,12 @@ import {
   type Result,
   type RunId,
 } from '@edgar/core';
-import type { Database, DatabaseTransaction } from '@edgar/database';
+import {
+  transaction,
+  type Database,
+  type DatabaseFailure,
+  type DatabaseTransaction,
+} from '@edgar/database';
 import { sql } from 'kysely';
 import { enqueueHealth } from '../delivery/notify';
 import { errors } from '../error';
@@ -42,6 +47,12 @@ const serverName = 'the server';
 
 /** How many past pauses the state lists. */
 const latelyCount = 10;
+
+/** How many worker process crashes inside the crash window pause new work. */
+const crashLimit = 4;
+
+/** The crash window, in minutes. */
+const crashMinutes = 30;
 
 /**
  * Pauses new work: from now on no run that never started is claimed, until someone resumes; people hear of it by a paused health notice.
@@ -345,4 +356,27 @@ export async function pauseState(database: Database): Promise<PauseState> {
     running: counts.running,
     lately: rows,
   };
+}
+
+/**
+ * Pauses new work once worker processes crashed as often as the crash limit within the crash window since the last resume. A crash is a worker that marked the run it held crashed as its process ended on a bug, counted once per worker, so a run that failed is never one. The pause is the server's, and its one paused health notice tells the admins.
+ * @param database The worker's database.
+ * @returns 1 as `checked` when it paused new work, else 0, or the database failure.
+ */
+export async function breakOnCrashes(
+  database: Database,
+): Promise<Result<{ readonly checked: number }, DatabaseFailure>> {
+  return transaction(database, async (open) => {
+    const counted = await sql<{ readonly crashes: number }>`
+      SELECT count(DISTINCT e.data->>'worker')::int AS crashes FROM step_events e
+      WHERE e.type = 'run_crashed' AND e.at > now() - make_interval(mins => ${crashMinutes})
+        AND e.at > COALESCE((SELECT max(resumed_at) FROM pauses), '-infinity'::timestamptz)`.execute(
+      open,
+    );
+    const crashes = counted.rows[0]?.crashes ?? 0;
+    if (crashes < crashLimit) return ok({ checked: 0 });
+    const reason = `${crashes} worker processes crashed within ${crashMinutes} minutes`;
+    const paused = await pauseWork(open, null, reason);
+    return ok({ checked: paused.ok ? 1 : 0 });
+  });
 }

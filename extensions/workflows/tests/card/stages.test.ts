@@ -19,6 +19,7 @@ function workflows(): readonly Workflow[] {
     stored: async () => ok(undefined),
     logs: new Map(),
     incidents: async () => ok([]),
+    filedToday: async () => ok(0),
     file: async () => ok(undefined),
   };
   const built = [

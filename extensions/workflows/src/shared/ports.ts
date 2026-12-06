@@ -14,7 +14,7 @@ import type {
   SilenceReason,
 } from '@edgar/core';
 import type { LocalContext, QueuedNotice, StepContext } from '@edgar/engine';
-import type { OpenIncident, WindowFinding } from '../investigate/evidence';
+import type { OpenIncident, WindowFinding, WindowInput } from '../investigate/evidence';
 import type { Fingerprint } from '../verdicts/review';
 import type { ChangedLines, OtherCard, ProjectFacts, PullPushed, RunInput } from './state';
 import type { CheckExit, ProjectCheck, RunCheck } from '../verdicts/verify';
@@ -264,6 +264,12 @@ export interface WindowPorts {
     tracker: string,
     signal: AbortSignal,
   ) => Promise<Result<readonly OpenIncident[], CallFailure>>;
+  /** Counts the new cards the runs of a window's source filed on its tracker on the window's day, the day's collector left out, which is what a daily cap spends. */
+  readonly filedToday: (
+    context: StepContext,
+    input: WindowInput,
+    signal: AbortSignal,
+  ) => Promise<Result<number, CallFailure>>;
   /** Queues one finding for a tracker in the step's own transaction: a new card for a new finding, a note on its incident's card for one seen again; a tracker that cannot take it says why. */
   readonly file: (
     context: LocalContext,
