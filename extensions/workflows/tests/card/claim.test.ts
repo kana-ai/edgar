@@ -3,7 +3,7 @@ import type { Workflow } from '@edgar/engine';
 import { bounded, likeness } from '../../src/card/claim';
 import { cardToPr } from '../../src/card/workflow';
 import type { ClaimedChange } from '../../src/shared/ports';
-import { changedFilesLimit, changedRangesLimit, Vetted } from '../../src/shared/state';
+import { changedFilesLimit, changedRangesLimit, Reviewable, Vetted } from '../../src/shared/state';
 import { drive, moves, ports, run, world, type World } from '../shared/world';
 
 const team = {
@@ -80,6 +80,19 @@ function flow(state: World, hunks: ClaimedChange['hunks']): Workflow {
   const built = cardToPr(ports(state));
   if (!built.ok) throw new Error(built.error.code);
   return built.value;
+}
+
+/**
+ * Puts other runs' claims in place once the run's first review starts, after the check before review, so only the check before the claim meets them.
+ * @param state The world.
+ * @param claims The other runs' claims.
+ */
+function claimedDuringReview(state: World, claims: ClaimedChange[]): void {
+  state.effects['review'] = [
+    (now) => {
+      now.claims = claims;
+    },
+  ];
 }
 
 /**
@@ -253,12 +266,13 @@ describe('the claim before the branch', () => {
     expect(branched.rounds.at(-1)?.hunks).toEqual(minimatch);
   });
 
-  test('ends a change of the same lines another run claimed first as covered, pushing nothing and naming that run on the card', async () => {
+  test('ends a change of the same lines another run claimed first as covered before any review, pushing nothing and naming that run on the card', async () => {
     const state = world();
     state.claims = [claimant(minimatch)];
     const driven = await drive(flow(state, minimatch), state, team);
     expect(driven.cancelled?.code).toBe('error_change_covered');
-    expect(driven.reached.slice(-2)).toEqual(['claim', 'ended']);
+    expect(driven.reached.slice(-3)).toEqual(['early-landed', 'early-overlap', 'ended']);
+    expect(state.log).not.toContain('agent:review');
     expect(state.log).not.toContain('forge:branch');
     expect(state.drafts).toEqual([]);
     const ended = state.owed.find((write) => write.slot === `comment:ended:${run}`);
@@ -268,9 +282,67 @@ describe('the claim before the branch', () => {
     expect(moves(state).at(-1)).toBe('done');
   });
 
+  test('ends a change of the same lines another run claimed during the review loop as covered at the claim, with the same words', async () => {
+    const state = world();
+    claimedDuringReview(state, [claimant(minimatch)]);
+    const driven = await drive(flow(state, minimatch), state, team);
+    expect(driven.cancelled?.code).toBe('error_change_covered');
+    expect(driven.reached.slice(-2)).toEqual(['claim', 'ended']);
+    const ended = state.owed.find((write) => write.slot === `comment:ended:${run}`);
+    expect(ended?.desired).toContain(otherPull);
+    expect(state.drafts).toEqual([]);
+  });
+
+  test('waits before any review for another claimed run that changes the same lines differently, then reviews once it is gone', async () => {
+    const state = world();
+    state.claims = [claimant(otherMinimatch)];
+    state.effects['early-wait'] = [
+      (now) => {
+        now.claims = [];
+      },
+    ];
+    const driven = await drive(flow(state, minimatch), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    const waited = driven.reached.indexOf('early-wait');
+    expect(driven.reached.slice(waited - 2, waited + 5)).toEqual([
+      'early-landed',
+      'early-overlap',
+      'early-wait',
+      'early-again',
+      'early-landed',
+      'early-overlap',
+      'stage-review',
+    ]);
+    expect(driven.reached).not.toContain('overlap-wait');
+    expect(state.notified.map((entry) => entry.key)).toEqual(['pulls_ready']);
+    expect(state.drafts).toHaveLength(1);
+  });
+
+  test('goes on to review after waiting 3 days before it, and claims nothing there', async () => {
+    const state = world();
+    state.claims = [claimant(otherMinimatch)];
+    state.effects['early-wait'] = [
+      (now) => {
+        now.now = new Date(now.now.getTime() + 3 * 24 * 3600 * 1000);
+      },
+    ];
+    state.effects['review'] = [
+      (now) => {
+        now.claims = [];
+      },
+    ];
+    const driven = await drive(flow(state, minimatch), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'early-wait')).toHaveLength(1);
+    const reviewing = Reviewable.parse(state.stored.get('stage-review'));
+    expect(reviewing.waiting).toBeUndefined();
+    expect(reviewing.hunks).toBeUndefined();
+    expect(state.drafts).toHaveLength(1);
+  });
+
   test('waits for another claimed run that inserts other lines at the same spot, then pushes once it is gone', async () => {
     const state = world();
-    state.claims = [claimant(appended(tarLine))];
+    claimedDuringReview(state, [claimant(appended(tarLine))]);
     state.effects['overlap-wait'] = [
       (now) => {
         now.claims = [];
@@ -284,7 +356,9 @@ describe('the claim before the branch', () => {
 
   test('never ends a yarn resolution as covered by an open run that upgrades eight other packages in the neighbouring lines', async () => {
     const state = world();
-    state.claims = [{ title: 'Upgrade eight packages', pull: otherPull, hunks: eightUpgrades }];
+    claimedDuringReview(state, [
+      { title: 'Upgrade eight packages', pull: otherPull, hunks: eightUpgrades },
+    ]);
     state.effects['overlap-wait'] = [
       (now) => {
         now.claims = [];
@@ -325,7 +399,7 @@ describe('the claim before the branch', () => {
 
   test('waits silently for another open run that changes the same lines differently, and goes on once it is gone', async () => {
     const state = world();
-    state.claims = [claimant(otherMinimatch)];
+    claimedDuringReview(state, [claimant(otherMinimatch)]);
     state.effects['overlap-wait'] = [
       (now) => {
         now.claims = [];
@@ -350,7 +424,7 @@ describe('the claim before the branch', () => {
 
   test('goes on after waiting 3 days for a run that still changes the same lines differently, naming its pull request', async () => {
     const state = world();
-    state.claims = [claimant(otherMinimatch)];
+    claimedDuringReview(state, [claimant(otherMinimatch)]);
     state.effects['overlap-wait'] = [
       (now) => {
         now.now = new Date(now.now.getTime() + 3 * 24 * 3600 * 1000);

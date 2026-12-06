@@ -675,3 +675,99 @@ describe('triage waits for an earlier run of the project to plan', () => {
     expect(state.asked).toEqual([]);
   });
 });
+
+describe('a decline because an open pull request already makes the change', () => {
+  const covering = 'https://example.com/octo/example/pull/4';
+  const other = {
+    title: 'Move minimatch past 3.0.5',
+    url: 'https://example.com/octo/example/issues/9',
+    targets: ['octo/example|npm|minimatch'],
+    pull: { title: 'Upgrade minimatch to 3.1.2', url: covering },
+  };
+  const advisory = { findings: ['acme-advisory-1'] };
+  const finding = {
+    ...team,
+    item: { ...team.item, ...advisory, targets: ['octo/example|npm|minimatch'] },
+  };
+  const placed = { ...team, item: { ...team.item, ...advisory, places: ['src/button.ts'] } };
+  const upgrade =
+    '@@ -40,3 +40,3 @@\n   "express": "^4.18.2",\n-  "minimatch": "^3.0.4",\n+  "minimatch": "^3.1.2",';
+  const reason = `The run for the other minimatch card already makes this change in ${covering}.`;
+
+  /**
+   * Builds a world whose triage declines the card because the open pull request 4 makes the change.
+   * @param repository The repository triage names the pull request in.
+   * @returns The world.
+   */
+  function declinedFor(repository = 'octo/example'): World {
+    const state = world();
+    state.others = [other];
+    state.replies.triage = JSON.stringify({
+      decision: 'nothing',
+      reason,
+      facts: [],
+      pull: { repository, number: 4 },
+    });
+    state.pullRead = ok({ ...asked, number: 4, url: covering });
+    state.patches.set(4, [{ path: 'package.json', patch: upgrade }]);
+    return state;
+  }
+
+  test.each([
+    ['a package the card fixes, in a line it changes', finding],
+    ['a file the card names', placed],
+  ])(
+    'ends the run as covered with no plan when that pull request is open and touches %s',
+    async (_what, input) => {
+      const state = declinedFor();
+      state.patches.set(4, [
+        { path: 'package.json', patch: upgrade },
+        { path: 'src/button.ts', patch: '@@ -1,1 +1,1 @@\n-run();\n+run(1);' },
+      ]);
+      const driven = await drive(flow(state), state, input);
+      expect(driven.cancelled?.code).toBe('error_change_covered');
+      expect(driven.reached.slice(-3)).toEqual(['confirmed', 'triaged', 'ended']);
+      expect(state.log).not.toContain('agent:plan');
+      expect(comments(state).join('\n')).toContain(`the open pull request ${covering}`);
+      expect(moves(state)).toEqual(['done']);
+    },
+  );
+
+  test.each([
+    [
+      'closed',
+      (state: World) => {
+        state.pullRead = ok({ ...asked, number: 4, url: covering, state: 'closed' });
+      },
+    ],
+    [
+      'in another repository',
+      (state: World) => {
+        state.replies.triage = JSON.stringify({
+          decision: 'nothing',
+          reason,
+          facts: [],
+          pull: { repository: 'octo/other', number: 4 },
+        });
+      },
+    ],
+    [
+      'touching nothing the card names',
+      (state: World) => {
+        state.patches.set(4, [{ path: 'README.md', patch: '@@ -1,1 +1,1 @@\n-Helo\n+Hello' }]);
+      },
+    ],
+  ])('works the card as before when that pull request is %s', async (_what, change) => {
+    const state = declinedFor();
+    change(state);
+    const driven = await drive(flow(state), state, finding);
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached).toContain('plan');
+  });
+
+  test('tells triage to give the open pull request that makes the change', async () => {
+    const state = declinedFor();
+    await drive(flow(state), state, finding);
+    expect(state.prompts[0]).toContain('give that open pull request as "pull"');
+  });
+});

@@ -510,10 +510,31 @@ export const diffLimit = 60_000;
 /** A diff for the reviewer, cut at a line within the limit. */
 const ReviewDiff = z.strictObject({ text: z.string().max(diffLimit), cut: z.boolean() });
 
-/** After the checks, with the change's diff against the base for the reviewer, cut at a line within the limit, and, for a round after a fix when the project turns `full_first_review` on, the diff against the commit the last round saved, which a state from before it lacks. */
+/** Another change that touches lines the run changes, differently: its title and its pull request's link once it has one. */
+export const NearChange = z.strictObject({
+  title: z.string().max(1000),
+  url: z.string().max(2000).exactOptional(),
+});
+
+/** The most other changes a waiting run names. */
+export const nearLimit = 5;
+
+/** What a check for another change that already makes the run's change keeps on the state, before the first review round and again before the claim: `landed` is a pull request merged since the run's base, or closed without merging lately, that provably makes the same change, `touched` one closed without merging that changed some of the same lines differently, `moved` one the run waited for that merged with another change, and `waiting` is when the run began to wait for other open runs that change some of the same lines differently and which they are, kept past the wait before the claim only when it ran out, so the pull request names them. */
+const covers = {
+  landed: LandedPull.exactOptional(),
+  touched: LandedPull.exactOptional(),
+  moved: LandedPull.exactOptional(),
+  waiting: z
+    .strictObject({ since: z.iso.datetime(), near: z.array(NearChange).max(nearLimit) })
+    .exactOptional(),
+};
+
+/** After the checks, with the change's diff against the base for the reviewer, cut at a line within the limit, and, for a round after a fix when the project turns `full_first_review` on, the diff against the commit the last round saved, which a state from before it lacks; before the first review round, `hunks` holds the lines the change replaces, as a round records them, and the check before review keeps what it found, both dropped once the run goes on to review. */
 export const Reviewable = Verified.extend({
   diff: ReviewDiff,
   delta: ReviewDiff.exactOptional(),
+  hunks: z.array(ChangedLines).max(changedFilesLimit).exactOptional(),
+  ...covers,
 });
 
 /** The most findings a reviewer lists in one round. */
@@ -588,24 +609,10 @@ export const Vetting = z.strictObject({
   unjudged: z.literal(true).exactOptional(),
 });
 
-/** Another change that touches lines the run changes, differently: its title and its pull request's link once it has one. */
-export const NearChange = z.strictObject({
-  title: z.string().max(1000),
-  url: z.string().max(2000).exactOptional(),
-});
-
-/** The most other changes a waiting run names. */
-export const nearLimit = 5;
-
-/** After the verifier read the change; `landed` is a pull request merged since the run's base, or closed without merging lately, that provably makes the same change, `touched` one closed without merging that changed some of the same lines differently, each found before the claim; `waiting` is when the run began to wait for other open runs that change some of the same lines differently and which they are, kept past the wait only when it ran out, so the pull request names them; and `claimed` is set once the run claimed its branch, so no other run's change of the same lines pushes after it. */
+/** After the verifier read the change, with what the check before the claim found, and `claimed`, set once the run claimed its branch, so no other run's change of the same lines pushes after it. */
 export const Vetted = Reviewed.extend({
   vetting: Vetting,
-  landed: LandedPull.exactOptional(),
-  touched: LandedPull.exactOptional(),
-  moved: LandedPull.exactOptional(),
-  waiting: z
-    .strictObject({ since: z.iso.datetime(), near: z.array(NearChange).max(nearLimit) })
-    .exactOptional(),
+  ...covers,
   claimed: z.literal(true).exactOptional(),
 });
 

@@ -41,7 +41,7 @@ export const FixAnswer = z.union([
 ]);
 
 /**
- * Decides after verify: an empty change goes back to the planner, and ends declined once the run planned again as often as it may; a check whose program is missing tells the card and ends the run, and checks that fail on the base commit too fail the run as temporary, since no code change can fix either; a verified change goes to review's stage settings, also when no check ran at all, neither the project's nor a CI's, since its pull request then stays a draft that says so; a refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows, which sends the plan back to the planner with the refusal, and ends the run declined with the refusal on the card once the run planned again as often as it may; nobody is asked.
+ * Decides after verify: an empty change goes back to the planner, and ends declined once the run planned again as often as it may; a check whose program is missing tells the card and ends the run, and checks that fail on the base commit too fail the run as temporary, since no code change can fix either; a verified change no review round recorded yet goes first to the check for another change that already makes it, and any verified change then to review's stage settings, also when no check ran at all, neither the project's nor a CI's, since its pull request then stays a draft that says so; a refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows, which sends the plan back to the planner with the refusal, and ends the run declined with the refusal on the card once the run planned again as often as it may; nobody is asked.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The verified or refused state.
@@ -54,7 +54,7 @@ export async function checked(
 ): Promise<
   Result<
     Jump<
-      'stage-review' | 'implement' | 'plan' | 'ended',
+      'early-landed' | 'stage-review' | 'implement' | 'plan' | 'ended',
       | z.infer<typeof Reviewable>
       | z.infer<typeof Slotted>
       | z.infer<typeof Triaged>
@@ -63,7 +63,8 @@ export async function checked(
     CallFailure
   >
 > {
-  if (!('refusal' in state)) return ok(new Jump('stage-review', state));
+  if (!('refusal' in state))
+    return ok(new Jump(state.rounds.length === 0 ? 'early-landed' : 'stage-review', state));
   const { refusal, outputs, verify: _verify, ...slotted } = state;
   if (refusal.code === 'error_change_empty') return ok(await emptied(ports, context, slotted));
   const unfixed = await unfixable(ports, context, slotted, refusal);

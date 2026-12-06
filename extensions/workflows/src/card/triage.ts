@@ -13,6 +13,7 @@ import { errors } from '../error';
 import {
   declinedNotice,
   declinedText,
+  openCoveredText,
   pullLink,
   reviewAskedText,
   sentence,
@@ -23,6 +24,7 @@ import { closable, closedInPart, closeOffered, closed } from './close';
 import { handedOver } from './move';
 import { closeChecked, closeFields, disproof, isFinding, unconfirmedCommits } from './proof';
 import { forgeOf } from './push';
+import { openCovered } from './landed';
 import {
   Asking,
   reaskReplyLimit,
@@ -46,13 +48,14 @@ import {
   type TriageVerdict,
 } from '../verdicts/triage';
 
-/** A triage reply, with each commit a decline cites that Edgar could not confirm on the project's default branch, a reply stored before the check read as none, for a review, the link of the pull request Edgar asked to review with its address, which a reply stored before it lacks, or why it could not ask, for a move, why its proof did not hold, absent when it held, could not be checked or was never checked, and, for a proposed close, whether every proof line held and every commit it cites is on the default branch and its lines quote every finding's own places, absent when not or for a reply stored before the check, the findings it quotes when it quotes only some, and why not. */
+/** A triage reply, with each commit a decline cites that Edgar could not confirm on the project's default branch, a reply stored before the check read as none, for a "nothing" that names an open pull request, its link once Edgar checked that it is open in the project's repository and touches what the card names, absent otherwise, for a review, the link of the pull request Edgar asked to review with its address, which a reply stored before it lacks, or why it could not ask, for a move, why its proof did not hold, absent when it held, could not be checked or was never checked, and, for a proposed close, whether every proof line held and every commit it cites is on the default branch and its lines quote every finding's own places, absent when not or for a reply stored before the check, the findings it quotes when it quotes only some, and why not. */
 export const Confirmed = Reply.extend({
   unconfirmed: z.array(z.string().min(1).max(300)).max(20).default([]),
   disproved: z.string().min(1).max(300).optional(),
   proven: z.boolean().optional(),
   quoted: z.array(upstreamId).max(20).optional(),
   unproven: z.string().min(1).max(300).optional(),
+  covering: z.string().min(1).max(600).optional(),
   review: z
     .union([
       z.strictObject({
@@ -140,6 +143,31 @@ async function checkedMove(
 }
 
 /**
+ * Checks the open pull request a "nothing" names as already making the card's change, as `openCovered` says.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param text Triage's reply.
+ * @param pull The pull request the decision names.
+ * @param signal Stops the forge calls.
+ * @returns The reply with the pull request's link when the check holds, undefined when it does not, or a temporary failure.
+ */
+async function coveredByPull(
+  ports: CardPorts,
+  context: StepContext,
+  text: string,
+  pull: NonNullable<TriageVerdict['pull']>,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Confirmed> | undefined, CallFailure>> {
+  const stored = await carried(ports, context, 'triage', Seen);
+  if (!stored.ok) return stored;
+  const found = await openCovered(ports, context, stored.value, pull, signal);
+  if (!found.ok) return found;
+  return ok(
+    found.value === undefined ? undefined : { text, unconfirmed: [], covering: found.value },
+  );
+}
+
+/**
  * Says how many facts a decline cited that could not be read.
  * @param count How many.
  * @returns The clause.
@@ -151,7 +179,7 @@ function unreadableFacts(count: number): string {
 }
 
 /**
- * Asks for the review a "review" decision names, checks the file a "move" names as its proof, and checks a "nothing" decline or a proposed close before the run acts on it. Each commit either cites must be confirmed; any other fact a decline cites cannot be checked here, so it is listed, as is a fact that could not be read. A close is proven only when every line of its proof holds on the default branch and every commit it cites is confirmed, since its proof lines, not its other facts, show the code. Every other decision passes as it is. A temporary forge failure is returned, so the step is tried again.
+ * Asks for the review a "review" decision names, checks the file a "move" names as its proof, and checks a "nothing" decline or a proposed close before the run acts on it. A "nothing" that names an open pull request is taken once that pull request is open in the project's repository and touches what the card names, and is otherwise checked as any other. Each commit either cites must be confirmed; any other fact a decline cites cannot be checked here, so it is listed, as is a fact that could not be read. A close is proven only when every line of its proof holds on the default branch and every commit it cites is confirmed, since its proof lines, not its other facts, show the code. Every other decision passes as it is. A temporary forge failure is returned, so the step is tried again.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply Triage's reply.
@@ -169,6 +197,11 @@ export async function confirmed(
   if (verdict.decision === 'review' && verdict.pull !== undefined)
     return requested(ports, context, reply.text, verdict.pull, signal);
   if (verdict.decision === 'move') return checkedMove(ports, context, reply.text, verdict, signal);
+  if (verdict.decision === 'nothing' && verdict.pull !== undefined) {
+    const covered = await coveredByPull(ports, context, reply.text, verdict.pull, signal);
+    if (!covered.ok) return covered;
+    if (covered.value !== undefined) return ok(covered.value);
+  }
   const closing = verdict.decision === 'person' && verdict.close !== undefined;
   if (verdict.decision !== 'nothing' && !closing) return ok({ text: reply.text, unconfirmed: [] });
   const commits = verdict.facts.flatMap((fact) => (fact.kind === 'commit' ? [fact] : []));
@@ -236,6 +269,27 @@ async function declined(
     await ports.notify(context, declinedNotice(seen.input, reason, ask), 'declined');
   const end = decision === 'nothing' ? 'done' : 'person';
   return halted(ports, context, seen, declinedText('triage', reason), found, undefined, end);
+}
+
+/**
+ * Ends the run as covered when the open pull request a "nothing" named was checked to make the change: the card hears which pull request and triage's reason, moves to done, and no plan is made.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the comment joins.
+ * @param seen The seen state.
+ * @param pull The open pull request's link.
+ * @param reason Triage's reason.
+ * @returns The jump that ends the run.
+ */
+async function openEnded(
+  ports: CardPorts,
+  context: LocalContext,
+  seen: z.infer<typeof Seen>,
+  pull: string,
+  reason: string,
+): Promise<Jump<'ended', z.infer<typeof Halt>>> {
+  const title = seen.others.find((other) => other.pull?.url === pull)?.pull?.title ?? pull;
+  const found = problem(errors, 'error_change_covered', { title, pull });
+  return halted(ports, context, seen, openCoveredText(pull, reason), found);
 }
 
 /**
@@ -516,7 +570,7 @@ function retriage(
 }
 
 /**
- * Reads what triage's answer becomes once Edgar checked it: the card is worked, with triage's reason and why, when a finding's "nothing" cites no fact, a wait may not be taken, a "nothing" cites a commit Edgar could not confirm, a move's proof still did not hold after triage was asked again, or a decline that says the code is elsewhere was given again; otherwise the decision stands.
+ * Reads what triage's answer becomes once Edgar checked it: a "nothing" whose open pull request Edgar checked stands; otherwise the card is worked, with triage's reason and why, when a finding's "nothing" cites no fact, a wait may not be taken, a "nothing" cites a commit Edgar could not confirm, a move's proof still did not hold after triage was asked again, or a decline that says the code is elsewhere was given again; otherwise the decision stands.
  * @param verdict Triage's decision.
  * @param reply Triage's reply, with what Edgar could not confirm.
  * @param seen The state.
@@ -528,6 +582,8 @@ function ruling(
   seen: z.infer<typeof Seen>,
 ): Ruling {
   const { decision, reason, facts } = verdict;
+  if (decision === 'nothing' && reply.covering !== undefined)
+    return { acted: decision, why: reason };
   const notes = [
     decision === 'nothing' && isFinding(seen) && facts.length === 0 ? unprovenNote : undefined,
     decision === 'wait' && !waitable(seen, verdict.run) ? unwaitedNote : undefined,
@@ -585,7 +641,11 @@ export async function triaged(
     case 'person':
       return ok(await personHandled(ports, context, seen, verdict, reply.proven === true));
     case 'nothing':
-      return ok(await declined(ports, context, seen, acted, reason));
+      return ok(
+        reply.covering === undefined
+          ? await declined(ports, context, seen, acted, reason)
+          : await openEnded(ports, context, seen, reply.covering, reason),
+      );
     case 'review':
       return ok(await handedToReview(ports, context, seen, reason, reply.review));
     case 'move':

@@ -229,7 +229,7 @@ function folderAndName(path: string): readonly [string, string] {
  * @param path The proof line's path.
  * @returns True when the line is there.
  */
-function inPlace(place: string, path: string): boolean {
+export function inPlace(place: string, path: string): boolean {
   const named = rootPath(place);
   if (path === named) return true;
   const [folder, name] = folderAndName(named);

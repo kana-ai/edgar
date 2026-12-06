@@ -17,10 +17,12 @@ import {
   landedLimit,
   type ChangedLines,
   type LandedPull,
+  type Reviewable,
   type Seen,
   type Vetted,
 } from '../shared/state';
-import { changeHash, likeness, type Likeness } from './claim';
+import { bounded, changeHash, likeness, type Checked, type Likeness } from './claim';
+import { inPlace } from './proof';
 
 /** How far back a pull request closed without merging still counts, in days. */
 const closedDays = 30;
@@ -150,9 +152,9 @@ function unread<T>(ports: CardPorts, context: StepContext, state: T, failure: Pr
   return state;
 }
 
-/** What one check reads against: the vetted state, the run's changed lines, the links of the pull requests its card's own runs opened, and the signal of its background reads. */
+/** What one check reads against: the checked state, the run's changed lines, the links of the pull requests its card's own runs opened, and the signal of its background reads. */
 interface Search {
-  readonly state: z.infer<typeof Vetted>;
+  readonly state: Checked;
   readonly own: readonly ChangedLines[];
   readonly family: ReadonlySet<string>;
   readonly signal: AbortSignal;
@@ -321,34 +323,34 @@ async function matched(
 
 /**
  * The earliest close a check lists: 30 days ago, or the time the run's base was read when that is earlier.
- * @param state The vetted state.
+ * @param state The checked state.
  * @param now The time now.
  * @returns The time.
  */
-function sinceOf(state: z.infer<typeof Vetted>, now: number): Date {
+function sinceOf(state: Checked, now: number): Date {
   const window = now - closedDays * day;
   const read = state.slot.at === undefined ? window : Date.parse(state.slot.at);
   return new Date(Math.min(window, read));
 }
 
 /**
- * Before the claim, reads afresh the pull requests into the project's default branch merged since the run's base and those closed without merging in the last 30 days, and keeps for the claim what `matched` finds; after a wait for other runs it may take the list the forge kept from the last minute and reads at most 3 pages. Every forge read is background work, so a low quota refuses it first; a forge that cannot list them, a rate limit or any failure to read is noted on the run's log and leaves the run as it would be without the check, never covered and never failed. A run that claimed its branch and a run with no changed lines are not checked, and a replay ends at vetting, before this step.
+ * Reads afresh the pull requests into the project's default branch merged since the run's base and those closed without merging in the last 30 days, and keeps on the state what `matched` finds for the step after it; after a wait for other runs it may take the list the forge kept from the last minute and reads at most 3 pages. Every forge read is background work, so a low quota refuses it first; a forge that cannot list them, a rate limit or any failure to read is noted on the run's log and leaves the run as it would be without the check, never covered and never failed. A run with no changed lines is not checked.
  * @param ports The ports.
  * @param context The step's context.
- * @param state The vetted state.
+ * @param state The checked state.
+ * @param own The run's changed lines.
  * @param signal Stops the calls.
- * @returns The state, with what the claim acts on.
+ * @returns The state, with what the step after it acts on.
  */
-export async function landedChecked(
+async function landedRead<S extends Checked>(
   ports: CardPorts,
   context: StepContext,
-  state: z.infer<typeof Vetted>,
+  state: S,
+  own: readonly ChangedLines[],
   signal: AbortSignal,
-): Promise<Result<z.infer<typeof Vetted>, CallFailure>> {
-  const own = state.rounds.at(-1)?.hunks ?? [];
+): Promise<Result<S, CallFailure>> {
   const forge = ports.forges.get(state.project.mount);
-  if (state.claimed === true || own.length === 0 || forge?.closedPulls === undefined)
-    return ok(state);
+  if (own.length === 0 || forge?.closedPulls === undefined) return ok(state);
   const family = await ports.family(context);
   if (!family.ok) return family;
   const { repository, defaultBranch } = state.project;
@@ -364,6 +366,46 @@ export async function landedChecked(
 }
 
 /**
+ * Before the claim, reads the pull requests merged or closed lately against the lines the last review round recorded, as `landedRead` says, and keeps for the claim what it finds. A run that claimed its branch is not checked, and a replay ends at vetting, before this step.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The vetted state.
+ * @param signal Stops the calls.
+ * @returns The state, with what the claim acts on.
+ */
+export async function landedChecked(
+  ports: CardPorts,
+  context: StepContext,
+  state: z.infer<typeof Vetted>,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Vetted>, CallFailure>> {
+  if (state.claimed === true) return ok(state);
+  return landedRead(ports, context, state, state.rounds.at(-1)?.hunks ?? [], signal);
+}
+
+/**
+ * Before the first review round, reads the lines the change replaces from the checkout, as a round records them, keeps them on the state, and reads the pull requests merged or closed lately against them, as `landedRead` says, for `early-overlap` to act on. A replay reads nothing, so it never meets the fix it replays.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The reviewable state.
+ * @param signal Stops the calls.
+ * @returns The state, with the lines and what `early-overlap` acts on, or the failure to read the checkout.
+ */
+export async function earlyLanded(
+  ports: CardPorts,
+  context: StepContext,
+  state: z.infer<typeof Reviewable>,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Reviewable>, CallFailure>> {
+  const replay = await ports.replay(context);
+  if (!replay.ok || replay.value) return replay.ok ? ok(state) : replay;
+  const tree = await ports.tree(state.slot, signal);
+  if (!tree.ok) return tree;
+  const hunks = bounded(tree.value.hunks);
+  return landedRead(ports, context, { ...state, hunks }, hunks, signal);
+}
+
+/**
  * The package names the card's scanner findings fix, from their fix targets written as repository|ecosystem|package, lowercased.
  * @param state The seen state.
  * @returns The names, none for a card with no targets.
@@ -376,15 +418,24 @@ function packagesOf(state: z.infer<typeof Seen>): string[] {
 }
 
 /**
+ * Tells whether a text names a package, as a whole word.
+ * @param text The text.
+ * @param name The package name, lowercased.
+ * @returns True when it names it.
+ */
+function named(text: string, name: string): boolean {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[^a-z0-9_-])${escaped}(?:$|[^a-z0-9_-])`, 'i').test(text);
+}
+
+/**
  * Tells whether a pull request names a package, as a whole word of its title or of one of its paths.
  * @param pull The pull request.
  * @param name The package name, lowercased.
  * @returns True when it names it.
  */
 function names(pull: ClosedPull, name: string): boolean {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const word = new RegExp(`(?:^|[^a-z0-9_-])${escaped}(?:$|[^a-z0-9_-])`, 'i');
-  return word.test(pull.title) || pull.paths.some((path) => word.test(path));
+  return named(pull.title, name) || pull.paths.some((path) => named(path, name));
 }
 
 /**
@@ -424,4 +475,56 @@ export async function recentRead(
   const related =
     wanted.length === 0 ? fresh : fresh.filter((pull) => wanted.some((name) => names(pull, name)));
   return ok({ ...state, recent: related.slice(0, landedLimit).map(landedOf) });
+}
+
+/**
+ * Tells whether a pull request's files touch what the card names: a file a finding names, or a manifest beside it, as `inPlace` says, or a package the card fixes, named in a file's path or in a line its patch adds or removes.
+ * @param state The seen state.
+ * @param files The pull request's files with their patches.
+ * @returns True when they touch it; never for a card that names no file and no package.
+ */
+function touchesCard(state: z.infer<typeof Seen>, files: readonly FilePatch[]): boolean {
+  const { item, riders } = state.input;
+  const places = [item, ...riders].flatMap((card) => card.places ?? []);
+  const packages = packagesOf(state);
+  return files.some((file) => {
+    const changed = (file.patch ?? '')
+      .split('\n')
+      .filter((line) => line.startsWith('+') || line.startsWith('-'))
+      .join('\n');
+    return (
+      places.some((place) => inPlace(place, file.path)) ||
+      packages.some((name) => named(file.path, name) || named(changed, name))
+    );
+  });
+}
+
+/**
+ * Checks from the forge's facts that a pull request triage names as already making the card's change does: it is in the project's own repository, open, and its files touch a file or a package the card names, as `touchesCard` says. A replay, a forge that serves no patches, a pull request that cannot be read, and any check that does not hold leave the card to be worked; a temporary forge failure is returned, so the step is tried again.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The seen state.
+ * @param pull The pull request triage named.
+ * @param signal Stops the forge calls.
+ * @returns The pull request's link when the check holds, undefined otherwise, or a temporary failure.
+ */
+export async function openCovered(
+  ports: CardPorts,
+  context: StepContext,
+  state: z.infer<typeof Seen>,
+  pull: { readonly repository: string; readonly number: number },
+  signal: AbortSignal,
+): Promise<Result<string | undefined, CallFailure>> {
+  const { repository, mount } = state.project;
+  const forge = ports.forges.get(mount);
+  if (forge?.patches === undefined || pull.repository.toLowerCase() !== repository.toLowerCase())
+    return ok(undefined);
+  const replay = await ports.replay(context);
+  if (!replay.ok || replay.value) return replay.ok ? ok(undefined) : replay;
+  const read = await forge.pull(repository, pull.number, signal);
+  if (!read.ok) return read.error.retry === 'temporary' ? read : ok(undefined);
+  if (read.value.state !== 'open') return ok(undefined);
+  const files = await forge.patches(repository, pull.number, signal);
+  if (!files.ok) return files.error.retry === 'temporary' ? files : ok(undefined);
+  return ok(touchesCard(state, files.value) ? read.value.url : undefined);
 }

@@ -135,6 +135,8 @@ function comments(state: World): readonly (readonly [string, string])[] {
 const loopOnly = new Set([
   'overlap-wait',
   'overlap-again',
+  'early-wait',
+  'early-again',
   'approve-implement',
   'approved-implement',
   'approve-review',
@@ -1663,6 +1665,7 @@ describe('who may push', () => {
     await drive(workflow, state, team);
     const remote = workflow.steps.filter((step) => step.kind === 'remote');
     expect(remote.map((step) => (step.kind === 'remote' ? step.delivery : undefined))).toEqual([
+      'idempotent',
       'idempotent',
       'idempotent',
       'idempotent',
