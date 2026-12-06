@@ -1,5 +1,6 @@
 import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
+import { planReply } from '../../src/card/parts';
 import { cardToPr } from '../../src/card/workflow';
 import { base, drive, ports, run, world, type World } from '../shared/world';
 
@@ -164,5 +165,15 @@ describe('a change across repositories', () => {
     expect(state.started).toEqual([]);
     expect(state.drafts[0]?.body).toContain('- `octo/api`: not opened yet');
     expect(state.edits[0]?.body).toContain('- `octo/api`: https://example.com/octo/api/pull/3');
+  });
+});
+
+describe("the planner's wait", () => {
+  test('a wait reads with an ISO time to wait until, and never without one', () => {
+    const reply = planReply(world().project);
+    const wait = { wait: 'The fixed release is not a day old yet.', until: '2026-01-03T04:00:00Z' };
+    expect(reply.safeParse(wait).success).toBe(true);
+    expect(reply.safeParse({ wait: wait.wait }).success).toBe(false);
+    expect(reply.safeParse({ ...wait, until: 'tomorrow' }).success).toBe(false);
   });
 });

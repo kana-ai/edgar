@@ -63,6 +63,23 @@ export const PlanMove = z.strictObject({
   }),
 });
 
+/** The furthest ahead a planner's wait may reach, in days; a later time ends the run declined. */
+export const planWaitDays = 3;
+
+/** The most times one run waits for a time its planner named; a planner that asks to wait again after that ends the run declined. */
+export const planWaitLimit = 3;
+
+/** How long one timed wait for the planner's time lasts, in seconds; the run waits again while the time is still ahead. */
+export const planWaitSeconds = 3600;
+
+/** What a planner answers instead of a plan when only time blocks the change, such as a release that must be a day old, a cooldown, or a stated date or hour: why, and the ISO time, with its offset, from which it can plan. */
+export const PlanWait = z.strictObject({
+  wait: prose(1000),
+  until: z.iso.datetime({ offset: true }),
+});
+/** What a planner answers when only time blocks the change. */
+export type PlanWait = z.infer<typeof PlanWait>;
+
 /** What carrying out an option needs beyond Edgar's own work: `nothing`, a value a person types (`input`), or an authority only a person holds. */
 export const OptionNeeds = z.enum(['nothing', ...PersonNeeds.options]);
 
