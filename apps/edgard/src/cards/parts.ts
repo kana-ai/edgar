@@ -33,6 +33,7 @@ const PartEnded = z.strictObject({
   project: z.string().min(1),
   ending: z.enum(['declined', 'covered']),
   reason: z.string().max(reasonLimit),
+  followed: z.literal(true).exactOptional(),
 });
 
 /** The message a failed run's stored failure holds. */
@@ -158,6 +159,7 @@ export function endPartOf(): CardPorts['endPart'] {
       project: own.slug,
       ending: ended.ending,
       reason: ended.reason.slice(0, reasonLimit),
+      ...(ended.followed === true ? { followed: true } : {}),
     };
     for (const member of await membersOf(open, root)) {
       if (member === self) continue;
@@ -178,20 +180,27 @@ export function endPartOf(): CardPorts['endPart'] {
 }
 
 /**
- * Builds the port that takes the endings the other members of this run's change told it, or told the first attempt it retries, and no step took yet, each with the run that ended, oldest first, in the step's own transaction, marking each taken so it is heard once; an ending that cannot be read is taken and skipped.
+ * Builds the port that takes the endings the other members of this run's change told it, or told the first attempt it retries, and no step took yet, each with the run that ended, and answers only those kept since this run started, so a retry never acts on what its earlier attempts caused or were already told, oldest first, in the step's own transaction, marking each taken so it is heard once; an ending that cannot be read is taken and skipped.
  * @returns The port.
  */
 export function hearPartsOf(): CardPorts['hearParts'] {
   return async (context) => {
-    const rows = await context.transaction
+    const open = context.transaction;
+    const started = await open
+      .selectFrom('runs')
+      .select('created_at')
+      .where('id', '=', context.runId)
+      .executeTakeFirstOrThrow();
+    const rows = await open
       .updateTable('signals')
       .set({ status: 'taken' })
-      .where('run_id', '=', await firstOf(context.transaction, context.runId))
+      .where('run_id', '=', await firstOf(open, context.runId))
       .where('name', '=', partEndedSignal)
       .where('status', '=', 'kept')
       .returning(['payload', 'created_at', 'id', 'dedupe_key'])
       .execute();
     return rows
+      .filter((row) => row.created_at >= started.created_at)
       .toSorted(
         (left, right) =>
           left.created_at.getTime() - right.created_at.getTime() || left.id.localeCompare(right.id),

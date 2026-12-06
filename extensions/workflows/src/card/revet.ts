@@ -11,7 +11,7 @@ import { partHeld, VetReply } from './vetting';
 type DraftedState = z.infer<typeof Drafted>;
 
 /**
- * Sends a change the verifier held to its second look once the repository's CI passed on the head, or, for a push a revision or a review handed over to a repository with no CI, once Edgar's own checks passed on it, so a hold carried by a hand-over has a way out there too; at most once per head; a hold for what review left open is never judged again, since only a later revision's review can clear it, neither is a hold for checks only a person can run, since only a person who ran them can lift it, and neither is a hold for another part of the change that was declined or covered, which no reply lifts; any other change, a head nothing passed or a head already judged again goes straight on to ready, with no session.
+ * Sends a change the verifier held to its second look once the repository's CI passed on the head, or, for a push a revision or a review handed over to a repository with no CI, once Edgar's own checks passed on it, so a hold carried by a hand-over has a way out there too; at most once per head; a hold for what review left open is never judged again, since only a later revision's review can clear it, neither is a hold for checks only a person can run, since only a person who ran them can lift it, and neither is a hold for another part of the change that was declined, which no reply lifts; any other change, a head nothing passed or a head already judged again goes straight on to ready, with no session.
  * @param state The drafted state after CI decided.
  * @returns The state for the verifier, or the jump to ready.
  */
@@ -35,7 +35,7 @@ function revetDue(
 }
 
 /**
- * The gate of the verifier's second look: an ending a part of the change told the run since it last listened is taken here, once, with how every part stands now, and a part declined or covered holds the change as partHeld says; the second look is then due as `revetDue` says, by the same guards as any other hold, so a change held by its parts goes to ready, which keeps it a draft with its question, with no session.
+ * The gate of the verifier's second look: an ending a part of the change told the run since it last listened is taken here, once, with how every part stands now, and a part declined holds the change as partHeld says; the second look is then due as `revetDue` says, by the same guards as any other hold, so a change held by its parts goes to ready, which keeps it a draft with its question, with no session.
  * @param ports The ports.
  * @param context The step's context, whose transaction takes the endings.
  * @param state The drafted state after CI decided.
@@ -146,7 +146,7 @@ function bounded(checks: readonly Report[]): z.infer<typeof CiEvidence>['checks'
 }
 
 /**
- * Reads the verifier's second look: its verdict, risk, reason, question and list replace the first, so the body and ready read them, except that a change another part of whose change was declined or covered stays held, as partHeld says, and the account of what changed stays unless it gave a new one; what CI reported, which only this look reads, is not carried further. A reply that does not match goes back to it once; a second keeps the first hold, and the run goes on.
+ * Reads the verifier's second look: its verdict, risk, reason, question and list replace the first, so the body and ready read them, except that a change another part of whose change was declined stays held, as partHeld says, and the account of what changed stays unless it gave a new one; what CI reported, which only this look reads, is not carried further. A reply that does not match goes back to it once; a second keeps the first hold, and the run goes on.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply The verifier's reply.

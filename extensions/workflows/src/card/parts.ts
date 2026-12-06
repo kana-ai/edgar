@@ -144,11 +144,12 @@ export function partStatus(part: PartPull, scrubbed: (text: string) => string = 
   return 'not opened yet';
 }
 
-/** The halts a part tells the run that planned its change of, by how it ended: a decline, a person's decision that nothing needs to change, and a change another run or pull request already makes. */
-const partEndings: ReadonlyMap<string, PartEnded['ending']> = new Map([
-  ['error_flow_declined', 'declined'],
-  ['error_flow_decided', 'declined'],
-  ['error_change_covered', 'covered'],
+/** The halts a member tells the other members of its change of, by how it ended: a decline, a decline that only followed another member's, a person's decision that nothing needs to change, and a change another run or pull request already makes. */
+const partEndings: ReadonlyMap<string, Pick<PartEnded, 'ending' | 'followed'>> = new Map([
+  ['error_flow_declined', { ending: 'declined' }],
+  ['error_flow_followed', { ending: 'declined', followed: true }],
+  ['error_flow_decided', { ending: 'declined' }],
+  ['error_change_covered', { ending: 'covered' }],
 ]);
 
 /**
@@ -165,11 +166,11 @@ export async function partEnded(
 ): Promise<void> {
   const ending = partEndings.get(halt.code);
   if (ending === undefined) return;
-  await ports.endPart(context, { ending, reason: cutAtWord(halt.message, partReasonLimit) });
+  await ports.endPart(context, { ...ending, reason: cutAtWord(halt.message, partReasonLimit) });
 }
 
 /**
- * Says what the planner reads when parts ended declined or covered: each part's ending and reason, and the rule to judge the change again.
+ * Says what the planner reads when parts ended declined: each part's ending and reason, and the rule to judge the change again.
  * @param heard The parts' endings.
  * @returns The text.
  */
@@ -179,12 +180,12 @@ function rejudgeText(heard: readonly HeardPart[]): string {
       (part) =>
         `Another part of this change, in ${part.project}, ended ${part.ending}: ${part.reason}`,
     ),
-    'A part that was declined or covered often means the premise this change shares with it is wrong, already fixed, or no longer needed. Judge the change again: plan only what this repository still needs, or decline this change with that reason.',
+    'A part that was declined often means the premise this change shares with it is wrong, already fixed, or no longer needed. Judge the change again: plan only what this repository still needs, or decline this change with that reason.',
   ].join('\n');
 }
 
 /**
- * Sends the plan back to the planner with the parts' endings and reasons, so it judges again whether the change is still needed.
+ * Sends the plan back to the planner with the declines of other members that were premises of their own, so it judges again whether the change is still needed; a cover speaks only for its member's own slice, and a decline that followed another was judged with that one.
  * @param state A state past the checkout.
  * @param heard The parts' endings.
  * @returns The jump to the planner, or undefined once the run planned again as often as it may, and always for a part's run, which never plans.
@@ -217,16 +218,26 @@ export async function withOutcomes<State extends z.infer<typeof Reviewed>>(
 }
 
 /**
- * Takes the endings the other members of the run's change told it, for a step before the verifier; a run in one repository reads nothing.
+ * Tells a decline that is a premise of its own from a cover, which speaks only for its member's slice, and from a decline that only followed another.
+ * @param heard An ending another member told the run.
+ * @returns True for a premise of its own.
+ */
+export function isPremise(heard: HeardPart): boolean {
+  return heard.ending === 'declined' && heard.followed !== true;
+}
+
+/**
+ * Takes the endings the other members of the run's change told it, for a step before the verifier, and keeps the declines that are premises of their own; a run in one repository reads nothing.
  * @param ports The ports.
  * @param context The step's context.
  * @param state A planned state.
- * @returns The endings taken, oldest first.
+ * @returns The premises taken, oldest first.
  */
-export async function heardOf(
+export async function premisesOf(
   ports: CardPorts,
   context: LocalContext,
   state: z.infer<typeof Planned>,
 ): Promise<readonly HeardPart[]> {
-  return siblingsOf(state).length === 0 ? [] : ports.hearParts(context);
+  if (siblingsOf(state).length === 0) return [];
+  return (await ports.hearParts(context)).filter(isPremise);
 }

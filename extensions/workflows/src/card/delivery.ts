@@ -396,7 +396,7 @@ export function catchUpSteps(ports: CardPorts): readonly Step<unknown, unknown>[
 }
 
 /**
- * The verifier's second look at a change it held, once the repository's CI passed on the head, or at any change once a part of it ended declined or covered: the gate that skips it without a session for any other change or a head already judged, the checkout put exactly at that head with what CI reported on it read once per head, the verifier with the vet stage's agent and timeout, and the reading of its answer, which goes on to ready.
+ * The verifier's second look at a change it held, once the repository's CI passed on the head, or at any change once a part of it ended declined: the gate that skips it without a session for any other change or a head already judged, the checkout put exactly at that head with what CI reported on it read once per head, the verifier with the vet stage's agent and timeout, and the reading of its answer, which goes on to ready.
  * @param ports The ports.
  * @returns The steps.
  */

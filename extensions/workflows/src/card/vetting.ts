@@ -74,7 +74,7 @@ export async function vetted(
 }
 
 /**
- * Decides what a vetted change needs before the branch, the one gate every way to the branch passes, with the verifier on or off: a change whose review upheld checks only a person can run is held, as personHeld says, and so is one another part of whose change was declined or covered, as partHeld says; a replay ends here with the change, its findings and the verdict in its state, and nothing reaches the forge; otherwise it goes on to the evidence when it touches no protected path and the project asks no approval, also when the verifier held it, since its pull request then stays a draft for the person who merges it; otherwise it owes one plain question with the answer Edgar recommends and parks on a person.
+ * Decides what a vetted change needs before the branch, the one gate every way to the branch passes, with the verifier on or off: a change whose review upheld checks only a person can run is held, as personHeld says, and so is one another part of whose change was declined, as partHeld says; a replay ends here with the change, its findings and the verdict in its state, and nothing reaches the forge; otherwise it goes on to the evidence when it touches no protected path and the project asks no approval, also when the verifier held it, since its pull request then stays a draft for the person who merges it; otherwise it owes one plain question with the answer Edgar recommends and parks on a person.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param next The vetted state.
@@ -264,7 +264,7 @@ function personHeld(
 
 /** Why a change is held when nothing else holds it but another part of its change. */
 const partReason =
-  'Another part of this change across repositories ended without a pull request, which often means the premise this change shares with it is wrong, already fixed, or no longer needed.';
+  'Another part of this change across repositories was declined, which often means the premise this change shares with it is wrong, already fixed, or no longer needed.';
 
 /**
  * Asks whether the pull request is still needed, naming each part that ended without one, after the question a hold from elsewhere already asks, within the length a verdict's question keeps.
@@ -280,17 +280,17 @@ function partQuestion(endings: readonly string[], asked: string | undefined): st
 }
 
 /**
- * Holds a verdict on a change another part of whose change across repositories was declined or covered: Edgar, never the verifier, lists each such part with its reason, keeps the pull request a draft until a person marks it ready, at a risk of at least medium, and recommends stop; its question names the parts after the question a hold from elsewhere asks; a change with no such part keeps its verdict, and a verdict that already lists the same parts stays as it is, so applying it twice gives the same verdict.
+ * Holds a verdict on a change another part of whose change across repositories was declined: Edgar, never the verifier, lists each such part with its reason, keeps the pull request a draft until a person marks it ready, at a risk of at least medium, and recommends stop; its question names the parts after the question a hold from elsewhere asks; a change with no such part keeps its verdict, and a verdict that already lists the same parts stays as it is, so applying it twice gives the same verdict.
  * @param vetting The verdict.
  * @param state How the other parts of the change stand, as the verifier last read them.
- * @returns The verdict, held when any part was declined or covered.
+ * @returns The verdict, held when any part was declined.
  */
 export function partHeld(
   vetting: z.infer<typeof Vetting>,
   state: Pick<z.infer<typeof Reviewed>, 'partOutcomes'>,
 ): z.infer<typeof Vetting> {
   const partEndings = (state.partOutcomes ?? []).flatMap((part) =>
-    part.ending === null || part.ending.ending === 'failed'
+    part.ending === null || part.ending.ending !== 'declined'
       ? []
       : [cutAtWord(`${part.repository}: ${part.ending.ending}: ${part.ending.reason}`, 600)],
   );

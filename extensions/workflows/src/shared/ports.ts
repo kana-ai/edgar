@@ -118,6 +118,8 @@ export type PartPull = z.infer<typeof PartOutcome>;
 export interface PartEnded {
   readonly ending: 'declined' | 'covered';
   readonly reason: string;
+  /** Set when the run declined only because it heard another member's decline, which the others then never judge again as a premise of its own. */
+  readonly followed?: true;
 }
 
 /** Another member's ending as a member of a change across repositories hears it: the run that ended, by which each ending is told once, and its project. */

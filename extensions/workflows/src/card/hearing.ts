@@ -12,7 +12,7 @@ import { errors } from '../error';
 import { cutAtWord, declinedText } from '../shared/messages';
 import type { CardPorts, HeardPart } from '../shared/ports';
 import { Drafted, Findings, type Halt, Reviewable, Reviewed, Slotted } from '../shared/state';
-import { heardOf, rejudged, withOutcomes } from './parts';
+import { premisesOf, rejudged, withOutcomes } from './parts';
 import { halted } from './tracker';
 import { partHeld } from './vetting';
 
@@ -110,7 +110,7 @@ function hearingOf(
 }
 
 /**
- * Hears what the run's parts told it before an agent step: before the verifier, a part declined or covered sends the plan back to the planner, or, with no replan left or in a part's run, which never plans, ends the work loop, as each case says; the verifier takes every ending and reads how each part stands, so a part declined or covered holds the change and is judged once; after the pull request opens, the change is held by the parts, and the repair, the catch-up and the second look go on.
+ * Hears what the run's parts told it before an agent step: before the verifier, a part declined sends the plan back to the planner, or, with no replan left or in a part's run, which never plans, ends the work loop, as each case says; the verifier takes every ending and reads how each part stands, so a part declined holds the change and is judged once; after the pull request opens, the change is held by the parts, and the repair, the catch-up and the second look go on.
  * @param ports The ports.
  * @param context The hearing's context, whose transaction takes the endings.
  * @param agent The agent step it comes before.
@@ -168,13 +168,13 @@ async function heardBefore<S extends z.infer<typeof Slotted>>(
   state: S,
   spent: (heard: readonly HeardPart[]) => Promise<unknown>,
 ): Promise<Hearing> {
-  const heard = await heardOf(ports, context, state);
+  const heard = await premisesOf(ports, context, state);
   if (heard.length === 0) return ok(state);
   return ok(rejudged(state, heard) ?? (await spent(heard)));
 }
 
 /**
- * Ends a run with nothing built yet once it planned again as often as it may: declined with the parts' endings, on the card.
+ * Ends a run with nothing built yet once it planned again as often as it may, or a part's run: declined as having followed the other members' declines, with their reasons, on the card, so the others never judge it as a premise of its own.
  * @param ports The ports.
  * @param context The hearing's context, whose transaction the comment joins.
  * @param state The state before the implementer.
@@ -191,7 +191,7 @@ async function declinedFor(
     (part) => `the part in ${part.project} ended ${part.ending}: ${part.reason}`,
   );
   const reason = cutAtWord(said.join('; '), 1000);
-  const found = problem(errors, 'error_flow_declined', { reason });
+  const found = problem(errors, 'error_flow_followed', { reason });
   return halted(ports, context, state, declinedText('plan', reason), found);
 }
 
@@ -228,7 +228,7 @@ function droppedRound(state: z.infer<typeof Findings>, heard: readonly HeardPart
 }
 
 /**
- * Hears what the run's parts told it after its pull request opened: the change is held for any part declined or covered, as partHeld says, which decides only draft or ready and the question a person reads; the CI repair, the catch-up and the second look go on as before, so the run still reaches its merge wait.
+ * Hears what the run's parts told it after its pull request opened: the change is held for any part declined, as partHeld says, which decides only draft or ready and the question a person reads; the CI repair, the catch-up and the second look go on as before, so the run still reaches its merge wait.
  * @param ports The ports.
  * @param context The hearing's context, whose transaction takes the endings.
  * @param state The drafted state.

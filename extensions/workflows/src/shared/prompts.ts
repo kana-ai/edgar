@@ -1169,7 +1169,7 @@ function collectedLines(state: z.infer<typeof Reviewed>): string[] {
 }
 
 /**
- * Lists how each other part of a change across repositories stands, fenced, since a part's reason is an agent's words, and that Edgar itself holds the change while one was declined or covered.
+ * Lists how each other part of a change across repositories stands, fenced, since a part's reason is an agent's words, and that Edgar itself holds the change while one was declined.
  * @param state The reviewed state.
  * @returns The lines, or nothing for a change in one repository or a state from before outcomes were kept.
  */
@@ -1180,7 +1180,7 @@ function partOutcomeLines(state: z.infer<typeof Reviewed>): string[] {
   return [
     'This change is one part of a change across repositories. How each other part stands:',
     fence(untrusted(lines.join('\n')), 'the other parts'),
-    'Edgar holds this change as a draft while any other part was declined or covered, whatever you answer, and asks a person whether it is still needed, so judge the change on its own.',
+    'Edgar holds this change as a draft while any other part was declined, whatever you answer, and asks a person whether it is still needed, so judge the change on its own.',
   ];
 }
 

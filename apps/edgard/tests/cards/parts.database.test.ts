@@ -119,14 +119,14 @@ const declined = {
  * @param run The run that ended.
  * @returns Once told.
  */
-async function end(run: RunId, reason: string = declined.reason) {
+async function end(run: RunId, reason: string = declined.reason, followed?: true) {
+  const ended = {
+    ending: 'declined',
+    reason,
+    ...(followed === undefined ? {} : { followed }),
+  } as const;
   return transaction(fresh.database, async (open) =>
-    ok(
-      await endPartOf()(
-        { runId: run, step: 'ended', transaction: open },
-        { ending: 'declined', reason },
-      ),
-    ),
+    ok(await endPartOf()({ runId: run, step: 'ended', transaction: open }, ended)),
   );
 }
 
@@ -381,11 +381,11 @@ describe('a change across repositories', () => {
     );
   });
 
-  test('a retry of the run that planned the change hears what its parts told the first attempt, and lists them in its own step transaction', async () => {
+  test('a retry of the run that planned the change judges nothing told before it started, yet lists it in its own step transaction', async () => {
     const { run, part } = await planWithPart();
     await end(part);
     const again = await retry(run, web);
-    expect(await hear(again)).toEqual(ok([{ run: part, project: 'api', ...declined }]));
+    expect(await hear(again)).toEqual(ok([]));
     expect(await hear(run)).toEqual(ok([]));
     const listed = await transaction(fresh.database, async (open) =>
       ok(await partsNowOf(workspace)({ runId: again, step: 'vet', transaction: open })),
@@ -423,6 +423,40 @@ describe('a change across repositories', () => {
           ending: { ending: 'declined', reason: 'Nothing to change.' },
         },
       ]),
+    );
+  });
+
+  test('a retry of a part hears only what was told after it started, never the endings its own first decline caused', async () => {
+    const { run, part } = await planWithPart();
+    await start(run, 'docs');
+    const docs = runId.parse(
+      (
+        await fresh.database
+          .selectFrom('runs')
+          .select('id')
+          .where('trigger_key', '=', `part:${run}:docs`)
+          .executeTakeFirstOrThrow()
+      ).id,
+    );
+    await end(part);
+    await end(docs, 'Followed the api decline.', true);
+    expect(await hear(run)).toEqual(
+      ok([
+        { run: part, project: 'api', ...declined },
+        {
+          run: docs,
+          project: 'docs',
+          ending: 'declined',
+          reason: 'Followed the api decline.',
+          followed: true,
+        },
+      ]),
+    );
+    const again = await retry(part, api);
+    expect(await hear(again)).toEqual(ok([]));
+    await end(run, 'Nothing to change.');
+    expect(await hear(again)).toEqual(
+      ok([{ run, project: 'web', ending: 'declined', reason: 'Nothing to change.' }]),
     );
   });
 });

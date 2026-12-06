@@ -330,7 +330,7 @@ describe('a part that ends without a pull request', () => {
     expect(state.stored.get('ready')).toMatchObject({ vetting: { verdict: 'hold' } });
   });
 
-  test('with no replan left and nothing built yet, an ending heard before the implementer declines the run with the part reason', async () => {
+  test('with no replan left and nothing built yet, an ending heard before the implementer ends the run as having followed that decline, with its reason', async () => {
     const state = spentWorld();
     state.effects.plan = [
       () => undefined,
@@ -340,7 +340,7 @@ describe('a part that ends without a pull request', () => {
       },
     ];
     const driven = await drive(flow(state), state, team);
-    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(driven.cancelled?.code).toBe('error_flow_followed');
     expect(driven.cancelled?.message).toContain('an earlier commit already fixed the fault');
     expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(2);
   });
@@ -589,11 +589,79 @@ const webPart = {
 } as const;
 
 describe('every member of a change across repositories hears the others', () => {
-  test("a part hears a sibling's decline before its implementer and, since a part never plans, ends declined with the reason", async () => {
+  test("a sibling's cover speaks only for its own slice: a part carries on to a ready pull request that lists it", async () => {
+    const state = world();
+    state.heardParts = [
+      { ...heard, ending: 'covered', reason: 'Another pull request already makes it.' },
+    ];
+    state.partPulls = [
+      {
+        repository: 'octo/api',
+        url: null,
+        ending: { ending: 'covered', reason: 'Another pull request already makes it.' },
+      },
+    ];
+    const driven = await drive(flow(state), state, webPart);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.log).toContain('agent:implement');
+    expect(state.log).toContain('forge:ready');
+    expect(state.edits.at(-1)?.body).toContain(
+      '- `octo/api`: covered: Another pull request already makes it.',
+    );
+  });
+
+  test("a part's cover never sends the run that planned the change back to its planner, nor holds it", async () => {
+    const state = twoProjects();
+    state.replies.plan = planWith(state, [{ project: 'api' }]);
+    state.heardParts = [
+      { ...heard, ending: 'covered', reason: 'Another pull request already makes it.' },
+    ];
+    state.partPulls = [
+      {
+        repository: 'octo/api',
+        url: null,
+        ending: { ending: 'covered', reason: 'Another pull request already makes it.' },
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.prompts.filter((prompt) => prompt.startsWith('Triage chose'))).toHaveLength(1);
+    expect(state.log).toContain('forge:ready');
+  });
+
+  test('a part that follows a decline says so, so it tells the others it followed rather than a new premise', async () => {
     const state = world();
     state.heardParts = [heard];
     const driven = await drive(flow(state), state, webPart);
-    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(driven.cancelled?.code).toBe('error_flow_followed');
+    expect(state.endedParts.map(({ ending, followed }) => ({ ending, followed }))).toEqual([
+      { ending: 'declined', followed: true },
+    ]);
+    expect(state.endedParts[0]?.reason).toContain('an earlier commit already fixed the fault');
+  });
+
+  test('the run that planned the change judges again once for a decline, and never for a part that followed it', async () => {
+    const state = twoProjects();
+    state.replies.plan = planWith(state, [{ project: 'api' }]);
+    state.heardParts = [heard];
+    state.effects.plan = [
+      () => undefined,
+      (next) => {
+        next.heardParts = [{ ...heard, run: 'part-run-2', project: 'docs', followed: true }];
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.prompts.filter((prompt) => prompt.startsWith('Triage chose'))).toHaveLength(2);
+    expect(state.log).toContain('agent:implement');
+  });
+
+  test("a part hears a sibling's decline before its implementer and, since a part never plans, ends as having followed that decline, with its reason", async () => {
+    const state = world();
+    state.heardParts = [heard];
+    const driven = await drive(flow(state), state, webPart);
+    expect(driven.cancelled?.code).toBe('error_flow_followed');
     expect(driven.cancelled?.message).toContain('an earlier commit already fixed the fault');
     expect(state.log).not.toContain('agent:implement');
     expect(state.log).not.toContain('agent:plan');

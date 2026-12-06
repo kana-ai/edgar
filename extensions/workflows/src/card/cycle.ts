@@ -44,7 +44,7 @@ import { verified } from './checks';
 import { current, teamOnly } from './guards';
 import { announced, comment, halted, moved } from './tracker';
 import { carried } from '../shared/reply';
-import { siblingsOf, withOutcomes } from './parts';
+import { isPremise, siblingsOf, withOutcomes } from './parts';
 import { partHeld } from './vetting';
 import {
   Drafted,
@@ -974,7 +974,7 @@ export async function merged(
 }
 
 /**
- * Judges a resting pull request again once another member of its change told the run that it ended: the endings are taken, how every member stands is read, and a member declined or covered holds the change, as partHeld says, before ready writes the body again and marks the pull request as Edgar decides, under the rule a person's mark keeps on the head Edgar last decided on; the card hears each ending once, with what Edgar does with the pull request; a word with no ending left to hear goes back to the wait.
+ * Judges a resting pull request again once another member of its change told the run that it ended: the endings are taken, how every member stands is read, and a member declined holds the change, as partHeld says, before ready writes the body again and marks the pull request as Edgar decides, under the rule a person's mark keeps on the head Edgar last decided on; the card hears each decline that is a premise of its own once, with what Edgar does with the pull request; a word with no such decline left to hear goes back to the wait.
  * @param ports The ports.
  * @param context The step's context, whose transaction takes the endings and joins the comments.
  * @param state The state the wait rests on.
@@ -989,10 +989,11 @@ async function partEndedOn(
 ): Promise<Jump<'ready', DraftedState> | Jump<'merge', z.infer<typeof PullWatch>>> {
   const { heard, state: read } = await withOutcomes(ports, context, state);
   const next = { ...read, vetting: partHeld(read.vetting, read) };
-  if (heard.length === 0 || next.vetting.partEndings === undefined)
+  const premises = heard.filter(isPremise);
+  if (premises.length === 0 || next.vetting.partEndings === undefined)
     return new Jump('merge', watchOf(state));
   const done = partMarkText(ports, next, word);
-  for (const ended of heard) {
+  for (const ended of premises) {
     const event: `part_ended_${string}` = `part_ended_${ended.run}`;
     await comment(ports, context, next, event, partEndedText(ended, done));
   }
@@ -1067,6 +1068,7 @@ export async function behind(
 /** The halts that end a run cancelled, not failed: a card Edgar would not work, a card a person decided needs no change, an outside author's card it only answered, and a change another open run already makes. */
 const declinedCodes: ReadonlySet<string> = new Set([
   'error_flow_declined',
+  'error_flow_followed',
   'error_flow_decided',
   'error_flow_read_only',
   'error_change_covered',
