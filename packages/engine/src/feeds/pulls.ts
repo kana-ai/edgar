@@ -34,14 +34,14 @@ import { writerUnderWay } from './revisions';
 
 const repositoryPattern = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9_.-]{1,100}$/;
 
-/** The input of a step that waits on `pull.closed`: which forge mount, repository and pull request to watch, and with `announce`, that nobody was told of the pull request yet, so the wait also ends once a person marks it ready for review. */
+/** The input of a step that waits on `pull.closed`: which forge mount, repository and pull request to watch, and with `announce`, whether nobody was told of the pull request yet, so the wait also ends once a person marks it ready for review; a watch kept before it said so listens too, so its run decides once. */
 export const PullWatch = z.strictObject({
   mount: z.string().min(1).max(63),
   repository: z.custom<RepositoryName>(
     (value) => typeof value === 'string' && repositoryPattern.test(value),
   ),
   number: z.int().min(1),
-  announce: z.literal(true).exactOptional(),
+  announce: z.boolean().exactOptional(),
 });
 
 /** What one watch pass did: pull requests read, runs signalled on a merge, a close or a conflict, and the runs whose read or send failed, with why. */
@@ -121,14 +121,14 @@ export function waitingRuns(database: Database, signal: string, bounds: ClaimBou
 }
 
 /**
- * What the forge's word on a watched pull request tells its run: merged or closed ends the wait; an open one that conflicts with its base wakes it to catch up, once per head; an open one nobody was told of yet that a person marked ready for review wakes it to announce it, once; any other open one, as one whose mergeable state is unknown while the forge works it out, waits for the next pass.
+ * What the forge's word on a watched pull request tells its run: merged or closed ends the wait; an open one that conflicts with its base wakes it to catch up, once per head; an open one ready for review wakes it once, unless its watch says it was announced, so its run announces it if nobody was told; any other open one, as one whose mergeable state is unknown while the forge works it out, waits for the next pass.
  * @param pull The pull request as the forge reports it.
- * @param announce Whether nobody was told of the pull request yet, as its watch says.
+ * @param announce Whether nobody was told of the pull request yet, as its watch says; a watch that does not say listens.
  * @returns The signal's dedupe key and payload, or undefined while the run keeps waiting.
  */
 export function wordOf(
   pull: PullRequest,
-  announce = false,
+  announce?: boolean,
 ): { readonly dedupeKey: string; readonly payload: JsonValue } | undefined {
   const { number, state, url } = pull;
   if (state === 'open' && pull.mergeable === 'conflicting')
@@ -137,7 +137,7 @@ export function wordOf(
       payload: { number, state: 'conflicting', url, head: pull.headSha },
     };
   if (state === 'open')
-    return announce && !pull.draft
+    return announce !== false && !pull.draft
       ? {
           dedupeKey: `${number}:ready`,
           payload: { number, state: 'ready', url, head: pull.headSha },
@@ -301,7 +301,7 @@ async function watchOne(
   if (forge === undefined) return faultOf('forge_unmounted');
   const pull = await forge.pull(watch.data.repository, watch.data.number, options.signal);
   if (!pull.ok) return faultOf('pull', pull.error);
-  const word = wordOf(pull.value, watch.data.announce === true);
+  const word = wordOf(pull.value, watch.data.announce);
   if (word === undefined)
     return (
       (await toldClosed(database, row, watch.data)) ??

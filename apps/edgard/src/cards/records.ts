@@ -263,7 +263,7 @@ export function parentOf(database: Database): RevisePorts['parent'] {
 }
 
 /**
- * Tells whether nobody was told of a card run's pull request yet: its newest merge wait still asks to hear a person mark it ready, or a state stored after that keeps it unannounced; a run from before this was kept was announced when its pull request opened.
+ * Tells whether nobody was told of a card run's pull request yet: its newest merge wait still asks to hear a person mark it ready, or a state stored after that says it is unannounced; a run from before this was kept was announced when its pull request opened.
  * @param database The worker's database.
  * @param context The step's context.
  * @param run The card run.
@@ -277,7 +277,11 @@ async function unannouncedOf(
   const row = await reading(database, context, (open) =>
     open
       .selectFrom('steps')
-      .select(['name', sql<JsonValue>`input -> 'announce'`.as('announce')])
+      .select([
+        'name',
+        sql<JsonValue>`input -> 'announce'`.as('announce'),
+        sql<JsonValue>`input -> 'unannounced'`.as('unannounced'),
+      ])
       .where('run_id', '=', run)
       .where((where) =>
         where.or([where('name', '=', 'merge'), sql<boolean>`input -> 'unannounced' is not null`]),
@@ -289,7 +293,8 @@ async function unannouncedOf(
   );
   if (!row.ok) return row;
   if (row.value === undefined) return ok(false);
-  return ok(row.value.name !== 'merge' || row.value.announce === true);
+  const { name, announce, unannounced } = row.value;
+  return ok((name === 'merge' ? announce : unannounced) === true);
 }
 
 /**
@@ -773,6 +778,23 @@ export function notifyOf(): CardPorts['notify'] {
     if (notice.kind === 'question')
       return enqueueQuestion(context.transaction, { ...queued, notice });
     await report(context.transaction, { ...queued, notice });
+  };
+}
+
+/**
+ * Builds the port that tells whether a ready notice of a run's pull request was queued, in the step's own transaction, by the dedupe key `notifyOf` gave it.
+ * @returns The port.
+ */
+export function toldReadyOf(): CardPorts['toldReady'] {
+  return async (context) => {
+    const row = await context.transaction
+      .selectFrom('outbox')
+      .select('id')
+      .where('run_id', '=', context.runId)
+      .where('dedupe_key', '=', `${context.runId}:pulls_ready`)
+      .limit(1)
+      .executeTakeFirst();
+    return row !== undefined;
   };
 }
 

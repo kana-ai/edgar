@@ -641,7 +641,7 @@ function watchOf(state: DraftedState): z.infer<typeof PullWatch> {
     mount: state.project.mount,
     repository: state.project.repository,
     number: state.pull.number,
-    ...(state.unannounced === true ? { announce: true } : {}),
+    announce: state.unannounced === true,
   };
 }
 
@@ -651,7 +651,7 @@ function watchOf(state: DraftedState): z.infer<typeof PullWatch> {
  * @param context The step's context, whose transaction the writes join.
  * @param state The drafted state.
  * @param now What the pull request is now.
- * @returns The state, rid of `unannounced` once announced.
+ * @returns The state, marked announced once it was.
  */
 async function announce(
   ports: CardPorts,
@@ -664,8 +664,26 @@ async function announce(
   if (announcement === undefined) return state;
   await announced(ports, context, state, announcement);
   if (!first) return state;
-  const { unannounced: _unannounced, ...told } = state;
-  return told;
+  return { ...state, unannounced: false };
+}
+
+/**
+ * Settles whether anyone was told of the pull request of a state stored before Edgar kept it: told when a ready notice of the run was queued, or when Edgar last left the pull request ready, and otherwise nobody was, so a later ready announces it once; a state that says is kept.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The drafted state.
+ * @param last What Edgar last left the pull request, when it decided before this step.
+ * @returns The state, saying whether it is unannounced.
+ */
+async function adopted(
+  ports: CardPorts,
+  context: LocalContext,
+  state: DraftedState,
+  last: Marked | undefined,
+): Promise<DraftedState> {
+  if (state.unannounced !== undefined) return state;
+  const told = last === 'ready' || (await ports.toldReady(context));
+  return { ...state, unannounced: !told };
 }
 
 /**
@@ -766,7 +784,8 @@ export async function watched(
       `overrode-${state.handed ?? 0}`,
       overrodeText(link, state.overrode),
     );
-  const told = await announce(ports, context, state, state.marked ?? decisionOf(state));
+  const kept = await adopted(ports, context, state, undefined);
+  const told = await announce(ports, context, kept, kept.marked ?? decisionOf(kept));
   return ok(watchOf(told));
 }
 
@@ -781,7 +800,7 @@ function heldHow(state: DraftedState): 'opened' | 'kept' | 'ready' {
 }
 
 /**
- * Reads the state the merge wait rests on: the watch step's, rid of `unannounced` once the pull request was announced since, as the wait's watch tells when it no longer asks to hear a person mark it ready, so no later decision announces it again.
+ * Reads the state the merge wait rests on: the watch step's, marked announced once the pull request was announced since, as the wait's watch tells when it no longer asks to hear a person mark it ready, so no later decision announces it again; a watch kept before it said so settles it as `adopted` does.
  * @param ports The ports.
  * @param context The step's context.
  * @returns The state, or the failure.
@@ -794,9 +813,12 @@ async function resting(
   if (!state.ok) return state;
   const watch = await carried(ports, context, 'merge', PullWatch);
   if (!watch.ok) return watch;
-  if (watch.value.announce === true) return state;
-  const { unannounced: _unannounced, ...announced } = state.value;
-  return ok(announced);
+  const { announce: listens } = watch.value;
+  if (listens === false) return ok({ ...state.value, unannounced: false });
+  if (listens === true) return state;
+  return ok(
+    await adopted(ports, context, state.value, state.value.marked ?? decisionOf(state.value)),
+  );
 }
 
 /**

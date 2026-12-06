@@ -14,9 +14,9 @@ const open: PullRequest = {
 describe('wordOf', () => {
   test('waits on an open pull request that merges, whose mergeable state is unknown, or whose forge does not say: null is never a conflict', () => {
     expect([
-      wordOf({ ...open, mergeable: 'mergeable' }),
-      wordOf({ ...open, mergeable: 'unknown' }),
-      wordOf(open),
+      wordOf({ ...open, mergeable: 'mergeable' }, false),
+      wordOf({ ...open, mergeable: 'unknown' }, false),
+      wordOf(open, false),
     ]).toEqual([undefined, undefined, undefined]);
   });
 
@@ -35,6 +35,11 @@ describe('wordOf', () => {
       dedupeKey: '7:ready',
       payload: { number: 7, state: 'ready', url: open.url, head: 'a'.repeat(40) },
     });
+  });
+
+  test('wakes the merge wait once when a watch from before this was kept sees a ready pull request, so its run decides', () => {
+    expect(wordOf(open, undefined)?.dedupeKey).toBe('7:ready');
+    expect(wordOf({ ...open, draft: true }, undefined)).toBeUndefined();
   });
 
   test('keeps waiting on a draft nobody was told of, and on a ready pull request already announced', () => {

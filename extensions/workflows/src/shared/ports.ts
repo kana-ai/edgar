@@ -140,6 +140,8 @@ export interface CardPorts {
     notice: Exclude<QueuedNotice, { readonly kind: 'pulls_ready' }> | Announcement,
     key: string,
   ) => Promise<void>;
+  /** Tells whether a ready notice of the run's pull request was queued, in the step's own transaction. */
+  readonly toldReady: (context: LocalContext) => Promise<boolean>;
   /** Tells the person who asked for the run, in the step's own transaction, that it stopped before its work was done and why, in place of the plain ending; a run nobody asked for tells nobody. */
   readonly unfinished: (context: LocalContext, reason: string) => Promise<void>;
   /** The forges by mount id. */

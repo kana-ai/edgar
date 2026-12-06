@@ -839,7 +839,7 @@ function replyOf(vetting: z.infer<typeof Vetting>): z.infer<typeof VetReply> {
 }
 
 /** What card.revise reads of whether anybody was told of the revised run's pull request yet; a run from before this was kept was told when it opened. */
-const ToldParent = z.object({ unannounced: z.literal(true).exactOptional() });
+const ToldParent = z.object({ unannounced: z.boolean().exactOptional() });
 
 /**
  * Where the card goes back to after the revision's question: review once the revised run's pull request was announced, as `Announcement.resting` says, and working while it is a draft nobody was told of.

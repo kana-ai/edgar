@@ -31,6 +31,7 @@ import {
   reviewedOf,
   reviewLevelOf,
   storedOf,
+  toldReadyOf,
   unfinishedOf,
 } from '../../src/cards/records';
 import { z } from 'zod';
@@ -480,6 +481,45 @@ describe("the notify port's reply to one person's own request", () => {
     expect(rows).toEqual([
       { subscriber: `person:${member.id}:chat`, dedupe_key: `${run}:review_done:c1` },
     ]);
+  });
+});
+
+describe('the told-ready port', () => {
+  test("tells a ready notice of the run was queued, by the run's own key only", async () => {
+    const run = await runOf('announcing');
+    const other = await runOf('announcing');
+    const told = async (): Promise<boolean> =>
+      transaction(fresh.database, async (open) =>
+        ok(await toldReadyOf()({ runId: run, step: 'merged', transaction: open })),
+      ).then((result) => result.ok && result.value);
+    expect(await told()).toBe(false);
+    const queued = [
+      { run: other, key: `${other}:pulls_ready` },
+      { run, key: `${run}:review_done:c1` },
+    ];
+    for (const { run: of, key } of queued)
+      await fresh.database
+        .insertInto('outbox')
+        .values({
+          subscriber: 'notifier',
+          run_id: of,
+          dedupe_key: key,
+          payload: '{}',
+          max_attempts: 3,
+        })
+        .execute();
+    expect(await told()).toBe(false);
+    await fresh.database
+      .insertInto('outbox')
+      .values({
+        subscriber: 'notifier',
+        run_id: run,
+        dedupe_key: `${run}:pulls_ready`,
+        payload: '{}',
+        max_attempts: 3,
+      })
+      .execute();
+    expect(await told()).toBe(true);
   });
 });
 

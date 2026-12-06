@@ -682,7 +682,7 @@ export const Drafted = Committed.extend({
   markedAt: commitId.exactOptional(),
   overrode: z.enum(['draft', 'ready']).exactOptional(),
   reports: CiEvidence.exactOptional(),
-  unannounced: z.literal(true).exactOptional(),
+  unannounced: z.boolean().exactOptional(),
 });
 
 /** A person's instruction for the next round, given beside an option or alone. */

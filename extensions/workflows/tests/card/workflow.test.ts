@@ -399,6 +399,7 @@ describe('cardToPr', () => {
       mount: 'github',
       repository: 'octo/example',
       number: 7,
+      announce: false,
     });
   });
 
@@ -6262,7 +6263,7 @@ describe('a pull request is announced only once it is ready for review', () => {
       'merged',
       'ended',
     ]);
-    expect(watches.map((watch) => PullWatch.parse(watch).announce)).toEqual([true, undefined]);
+    expect(watches.map((watch) => PullWatch.parse(watch).announce)).toEqual([true, false]);
     expect(comments(state).map(([slot]) => slot)).toEqual([
       `comment:draft:${run}`,
       `comment:opened:${run}`,
@@ -6321,5 +6322,119 @@ describe('a pull request is announced only once it is ready for review', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(announcements(state)).toEqual(['opened', 'pulls_ready', 'review', 'review']);
+  });
+});
+
+describe('a run adopted from before Edgar kept whether it announced its pull request', () => {
+  const pushedHead = 'e'.repeat(40);
+  const held = {
+    untested: [],
+    risk: 'high',
+    riskReason: 'Every database connection now requires TLS, and no check could test that',
+    verdict: 'hold',
+    question: 'Does every database the service reaches accept TLS',
+    recommendation: 'stop',
+  };
+  const shipped = {
+    untested: [],
+    risk: 'low',
+    riskReason: 'CI ran the whole test suite on the head and it passed',
+    verdict: 'ship',
+  };
+
+  /**
+   * Makes the run waiting for the merge look as a release before this one stored it: no word on its state or its watch of whether it announced.
+   * @param next The world at the merge wait.
+   */
+  function adopted(next: World): void {
+    const { unannounced: _unannounced, ...old } = z
+      .object({ unannounced: z.unknown() })
+      .partial()
+      .loose()
+      .parse(next.stored.get('watch'));
+    next.stored.set('watch', old);
+    const { announce: _announce, ...watch } = PullWatch.parse(next.stored.get('merge'));
+    next.stored.set('merge', watch);
+  }
+
+  /**
+   * Lists what told people of the pull request: the opened comment, the ready notices and the moves to review.
+   * @param state The world.
+   * @returns Each announcement, in order of kind.
+   */
+  function announcements(state: World): readonly string[] {
+    return [
+      ...comments(state)
+        .filter(([slot]) => slot === `comment:opened:${run}`)
+        .map(() => 'opened'),
+      ...state.notified.filter((entry) => entry.key === 'pulls_ready').map(() => 'pulls_ready'),
+      ...moves(state).filter((stage) => stage.startsWith('review')),
+    ];
+  }
+
+  test('a held draft nothing announced is announced once when a person marks it ready', async () => {
+    const state = world();
+    state.replies.vet = JSON.stringify(held);
+    state.pulls = [{ number: 7, state: 'ready', url: pullUrl, head: made }];
+    state.effects.merge = [adopted];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(announcements(state)).toEqual(['opened', 'pulls_ready', 'review']);
+  });
+
+  test("a held draft nothing announced is announced once when Edgar's own decision on a push readies it", async () => {
+    const state = world();
+    state.replies.vet = JSON.stringify(held);
+    state.pulls = [
+      {
+        repository: 'octo/example',
+        number: 7,
+        state: 'pushed',
+        url: pullUrl,
+        head: pushedHead,
+        vetting: shipped,
+      },
+    ];
+    state.effects.merge = [
+      (next) => {
+        adopted(next);
+        next.heads.set(`edgar/${run}`, pushedHead);
+        next.replies.revet = JSON.stringify(shipped);
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain('forge:ready');
+    expect(announcements(state)).toEqual(['opened', 'pulls_ready', 'review']);
+  });
+
+  test.each([
+    ['a ready notice went out for it', false],
+    ['Edgar last left it ready, though no ready notice is found', true],
+  ])('a pull request announced before is never announced again: %s', async (_name, lost) => {
+    const state = world();
+    state.pulls = [
+      {
+        repository: 'octo/example',
+        number: 7,
+        state: 'pushed',
+        url: pullUrl,
+        head: pushedHead,
+        vetting: shipped,
+      },
+    ];
+    state.effects.merge = [
+      (next) => {
+        adopted(next);
+        next.heads.set(`edgar/${run}`, pushedHead);
+        if (lost) next.notified.splice(0);
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const again = lost
+      ? ['opened', 'review', 'review']
+      : ['opened', 'pulls_ready', 'review', 'review'];
+    expect(announcements(state)).toEqual(again);
   });
 });
