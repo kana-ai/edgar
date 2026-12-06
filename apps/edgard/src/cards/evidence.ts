@@ -17,7 +17,17 @@ import { join } from 'node:path';
 import { errors } from '../error';
 
 /** The folder in a run's folder that holds one folder of evidence files per provider's mount. */
-const evidenceFolder = 'evidence';
+export const evidenceFolder = 'evidence';
+
+/**
+ * Tells the place in a run's folder of one provider's files.
+ * @param mount The provider's mount.
+ * @param take The head they were taken again at, undefined for the first time.
+ * @returns The place.
+ */
+export function evidencePlace(mount: string, take: string | undefined): string {
+  return take === undefined ? `${evidenceFolder}/${mount}` : `${evidenceFolder}/${mount}/${take}`;
+}
 
 /** The image kinds a forge may show, by the extension of their public name: the media type they are served as, and the bytes each such file holds at an offset. */
 export const imageKinds = {
@@ -121,21 +131,19 @@ function imagesOf(files: Parameters<CardPorts['keep']>[2]): PublicImage[] {
 }
 
 /**
- * Builds the port that keeps a provider's evidence files in the run's folder, under `evidence/<mount>/`, and gives each image among them a public name; each call replaces what an earlier try wrote there, and a name that would leave that folder is refused.
+ * Builds the port that keeps a provider's evidence files in the run's folder, under `evidence/<mount>/`, or `evidence/<mount>/<head>/` when they are taken again, and gives each image among them a public name; each call replaces what an earlier try wrote there, and a name that would leave that folder is refused.
  * @param runsRoot The runs folder.
  * @param record Records the public names.
  * @returns The port.
  */
 export function keepOf(runsRoot: string, record: RecordImages): CardPorts['keep'] {
-  return async (context, mount, files) => {
-    const folder = join(runsRoot, context.runId, evidenceFolder, mount);
+  return async (context, mount, files, take) => {
+    const place = evidencePlace(mount, take);
+    const folder = join(runsRoot, context.runId, place);
     const unwritable = (reason: string) =>
       err(problem(errors, 'error_evidence_unwritable', { mount, run: context.runId, reason }));
     const outside = files.find((entry) => !inside(folder, entry.name));
-    if (
-      !inside(join(runsRoot, context.runId), join(evidenceFolder, mount)) ||
-      outside !== undefined
-    )
+    if (!inside(join(runsRoot, context.runId), place) || outside !== undefined)
       return unwritable('a file name leaves its folder');
     const written = await fromPromise(async () => {
       await rm(folder, { recursive: true, force: true });
@@ -145,7 +153,7 @@ export function keepOf(runsRoot: string, record: RecordImages): CardPorts['keep'
     }, describeThrown);
     if (!written.ok) return unwritable(written.error);
     const images = imagesOf(files);
-    const recorded = await record(context.runId, `${evidenceFolder}/${mount}`, images);
+    const recorded = await record(context.runId, place, images);
     if (!recorded.ok) return recorded;
     return ok(Object.fromEntries(images.map((image) => [image.file, image.name])));
   };

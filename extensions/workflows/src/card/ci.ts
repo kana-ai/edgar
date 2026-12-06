@@ -2,6 +2,7 @@ import { ok, problem, type CallFailure, type Result } from '@edgar/core';
 import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
+import { stale } from './collect';
 import { settled } from './cycle';
 import { ciFailingQuestion, ciStoppedAskedText, pullLink, sentence } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
@@ -24,12 +25,12 @@ export async function recycled(
   state: z.infer<typeof Drafted>,
 ): Promise<
   Result<
-    z.infer<typeof Drafted> | Jump<'ci-3' | 'revet-gate' | 'ci-park', z.infer<typeof Drafted>>,
+    z.infer<typeof Drafted> | Jump<'ci-3' | 'retake' | 'ci-park', z.infer<typeof Drafted>>,
     CallFailure
   >
 > {
   const { failing } = state.ci;
-  if (failing === null) return ok(new Jump(settled(state.ci) ? 'revet-gate' : 'ci-3', state));
+  if (failing === null) return ok(new Jump(settled(state.ci) ? 'retake' : 'ci-3', state));
   if (state.repairs < ports.limits.maxRepairs) return ok(state);
   const asked = ciFailingQuestion(failing.check, state.repairs);
   const options = optionsOf(RetryOption.options);
@@ -88,7 +89,7 @@ export async function repaired(
 }
 
 /**
- * Follows a person's answer to a parked CI repair: one more round goes back to the fixer with the person's instruction kept; stop tells the card the pull request stays a draft and ends the run, unless a revision handed over the push CI failed on: then the pull request is marked a draft with CI stopped, and the run goes back to the merge wait, so a later comment can still revise it.
+ * Follows a person's answer to a parked CI repair: one more round goes back to the fixer with the person's instruction kept; stop tells the card the pull request stays a draft and ends the run, after the evidence is taken again of a head the repairs pushed and written into the body, unless a revision handed over the push CI failed on: then the evidence is taken again of that push, the pull request is marked a draft with CI stopped, and the run goes back to the merge wait, so a later comment can still revise it.
  * @param ports The ports.
  * @param context The step's context.
  * @param answer The person's answer.
@@ -100,7 +101,7 @@ export async function unparked(
   answer: z.infer<typeof RetryAnswer>,
 ): Promise<
   Result<
-    Jump<'ci-fix' | 'ready' | 'ended', z.infer<typeof Drafted> | z.infer<typeof Halt>>,
+    Jump<'ci-fix' | 'retake' | 'ended', z.infer<typeof Drafted> | z.infer<typeof Halt>>,
     CallFailure
   >
 > {
@@ -110,17 +111,33 @@ export async function unparked(
     await moved(ports, context, state.value, 'working', 'edgar');
     return ok(new Jump('ci-fix', heard(state.value, answer.text)));
   }
-  if (state.value.handed !== undefined) {
-    const { ci } = state.value;
-    const stopped: NonNullable<typeof ci.stopped> = {
-      reason: 'real_failures',
-      checks: [ci.failing?.check ?? 'CI'],
-    };
-    return ok(new Jump('ready', { ...state.value, ci: { ...ci, failing: null, stopped } }));
-  }
+  const { ci } = state.value;
+  const stopped: NonNullable<typeof ci.stopped> = {
+    reason: 'real_failures',
+    checks: [ci.failing?.check ?? 'CI'],
+  };
+  const drafted = { ...state.value, ci: { ...ci, failing: null, stopped } };
+  if (state.value.handed !== undefined) return ok(new Jump('retake', drafted));
+  if (ports.evidence.size > 0 && stale(state.value))
+    return ok(new Jump('retake', { ...drafted, stopping: true }));
+  return ok(await ciHalted(ports, context, state.value));
+}
+
+/**
+ * Ends the run on a stopped CI repair: the card hears that the pull request stays a draft.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The drafted state.
+ * @returns The jump to the end.
+ */
+export async function ciHalted(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Drafted>,
+): Promise<Jump<'ended', z.infer<typeof Halt>>> {
   const found = problem(errors, 'error_flow_stopped', {
     question: 'the question about failing CI',
   });
-  const link = pullLink(state.value.project.repository, state.value.pull);
-  return ok(await halted(ports, context, state.value, ciStoppedAskedText(link), found));
+  const link = pullLink(state.project.repository, state.pull);
+  return halted(ports, context, state, ciStoppedAskedText(link), found);
 }

@@ -54,4 +54,9 @@ export interface EvidenceRequest {
 export interface EvidenceProvider {
   /** Collects the evidence for one change; a failure leaves a note in the body and never stops the pull request. */
   readonly collect: (request: EvidenceRequest) => Promise<Result<RunEvidence, ProviderError>>;
+  /** Tells whether a change to these paths of a checkout can change what the provider shows, so a later push that touches none of them keeps the evidence taken before; a provider without it is asked again after every such push. */
+  readonly draws?: (change: {
+    readonly checkout: string;
+    readonly paths: readonly string[];
+  }) => Promise<boolean>;
 }

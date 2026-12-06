@@ -3,6 +3,7 @@ import {
   describeThrown,
   err,
   fromPromise,
+  fromThrowing,
   notSentError,
   ok,
   problem,
@@ -15,16 +16,25 @@ import {
   type SandboxAnswer,
   type SandboxProgram,
 } from '@edgar/core';
-import { readdir } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { errors } from '../error';
 import type { Built, Lines, Plan, Source } from '../program/shapes';
-import { drawn, within } from '../program/site';
+import {
+  drawsWith,
+  foldersOf,
+  inside,
+  isFields,
+  marks,
+  needing,
+  weightOf,
+  within,
+} from '../program/site';
 import { addressOf } from '../program/walk';
 import { programSources } from '../source/files';
 import { builtOf, foundOf, lookOf } from './answer';
 import { compared, type Looked } from './compare';
-import { unseen } from './failure';
+import { unseen, untaken } from './failure';
 import { shown } from './section';
 import { Settings } from './settings';
 
@@ -172,9 +182,18 @@ async function lookedAt(
  * @returns The evidence.
  */
 function unready(copy: SandboxProgram['copy'], source: Source | Gone): RunEvidence {
-  if (source.kind !== 'server') return nothing;
-  const { folder, program } = source;
-  return unseen(folder, copy, { step: 'server', program, late: false });
+  switch (source.kind) {
+    case 'gone':
+      return nothing;
+    case 'server':
+      return unseen(source.folder, copy, { step: 'server', program: source.program, late: false });
+    case 'files':
+    case 'stories':
+      return unseen(source.root, copy, { step: 'served', program: '', late: false });
+    default:
+      source satisfies never;
+      throw new Error('unreachable');
+  }
 }
 
 /**
@@ -241,35 +260,146 @@ function changedIn(work: Work, root: string): string[] {
   });
 }
 
-/**
- * Tells whether a changed file can draw a page: a script only where the files of a page are beside it, which are read by their names alone.
- * @param checkout The run's checkout.
- * @param path The file.
- * @returns True when it can.
- */
-async function draws(checkout: string, path: string): Promise<boolean> {
-  const does = drawn(path);
-  if (does !== 'script') return does !== 'none';
-  const names = await fromPromise(() => readdir(join(checkout, dirname(path))), describeThrown);
-  return names.ok && names.value.some((name) => drawn(name) === 'page');
+/** The changed files a collection looks at, and those of them that say why when no picture shows them. */
+interface Drawing {
+  readonly files: readonly string[];
+  readonly telling: readonly string[];
+}
+
+/** What one look at the changed files read of the checkout so far: the names in each folder, and whether each package's settings name a package pages are drawn with. */
+interface Look {
+  readonly names: Map<string, readonly string[]>;
+  readonly settings: Map<string, boolean>;
 }
 
 /**
- * Keeps the changed files that can draw a page, as many as a plan may name.
- * @param request The change.
+ * Reads the names in a folder of the checkout, each folder once.
+ * @param checkout The run's checkout.
+ * @param folder The folder, `.` for the top.
+ * @param look What the look read so far.
+ * @returns The names, none when it cannot be read.
+ */
+async function namesIn(checkout: string, folder: string, look: Look): Promise<readonly string[]> {
+  const known = look.names.get(folder);
+  if (known !== undefined) return known;
+  const names = await fromPromise(() => readdir(join(checkout, folder)), describeThrown);
+  const found = names.ok ? names.value : [];
+  look.names.set(folder, found);
+  return found;
+}
+
+/**
+ * Says where a script or a picture of the checkout is: below a folder that holds the files of a page, the settings of a framework, or a `package.json` that names one, the top of the repository too, in a package of the workspace that a folder of pages may use, or neither.
+ * @param checkout The run's checkout.
+ * @param path The file.
+ * @param look What the look read so far.
+ * @returns Where it is.
+ */
+async function placed(
+  checkout: string,
+  path: string,
+  look: Look,
+): Promise<'pages' | 'package' | 'neither'> {
+  let packaged = false;
+  for (const folder of foldersOf(path).reverse()) {
+    const names = await namesIn(checkout, folder, look);
+    const settings = names.includes('package.json');
+    if (names.some((name) => marks(name))) return 'pages';
+    if (settings && (await drawsPages(checkout, inside(folder, 'package.json'), look)))
+      return 'pages';
+    packaged ||= folder !== '.' && settings;
+  }
+  return packaged ? 'package' : 'neither';
+}
+
+/**
+ * Tells whether the settings of a package name a package that pages are drawn with, such as a framework or its build tool, reading each once in a look.
+ * @param checkout The run's checkout.
+ * @param path The settings.
+ * @param look What the look read so far.
+ * @returns True when they do.
+ */
+async function drawsPages(checkout: string, path: string, look: Look): Promise<boolean> {
+  const known = look.settings.get(path);
+  if (known !== undefined) return known;
+  const draws = await namesDrawing(checkout, path);
+  look.settings.set(path, draws);
+  return draws;
+}
+
+/**
+ * Reads the settings of a package and tells whether they name a package that pages are drawn with.
+ * @param checkout The run's checkout.
+ * @param path The settings.
+ * @returns True when they do; settings that cannot be read do not.
+ */
+async function namesDrawing(checkout: string, path: string): Promise<boolean> {
+  const text = await fromPromise(() => readFile(join(checkout, path), 'utf8'), describeThrown);
+  const read = text.ok ? fromThrowing((): unknown => JSON.parse(text.value), describeThrown) : text;
+  if (!read.ok || !isFields(read.value)) return false;
+  const fields = read.value;
+  return needing.some((list) => {
+    const named = fields[list];
+    return isFields(named) && Object.keys(named).some((name) => drawsWith(name));
+  });
+}
+
+/**
+ * Weighs one changed file: whether a collection looks at it, and whether it says why when no picture shows it.
+ * @param checkout The run's checkout.
+ * @param path The file.
+ * @param look What the look read so far.
+ * @returns Whether it is looked at and whether it tells.
+ */
+async function weighed(
+  checkout: string,
+  path: string,
+  look: Look,
+): Promise<{ readonly looked: boolean; readonly tells: boolean }> {
+  const weight = weightOf(path);
+  switch (weight) {
+    case 'page':
+    case 'setting':
+      return { looked: true, tells: true };
+    case 'package': {
+      const draws = await drawsPages(checkout, path, look);
+      return { looked: draws, tells: draws };
+    }
+    case 'compiler':
+      return { looked: true, tells: false };
+    case 'loose': {
+      const where = await placed(checkout, path, look);
+      return { looked: where !== 'neither', tells: where === 'pages' };
+    }
+    case 'none':
+      return { looked: false, tells: false };
+    default:
+      weight satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
+/**
+ * Keeps the changed files that can draw a page, as many as a plan may name, and those of them that say why when no picture shows them: a page, the settings of a framework, design tokens, or a script below a folder of pages. A script of a package of the workspace is looked at quietly, and a script or a picture of a program with no page is not looked at.
+ * @param checkout The run's checkout.
+ * @param changedPaths The changed files.
  * @returns The files.
  */
-async function drawing({ checkout, changedPaths }: EvidenceRequest): Promise<string[]> {
-  const kept: string[] = [];
+async function drawing(checkout: string, changedPaths: readonly string[]): Promise<Drawing> {
+  const files: string[] = [];
+  const telling: string[] = [];
+  const look: Look = { names: new Map(), settings: new Map() };
   let characters = 0;
   for (const path of changedPaths) {
-    if (kept.length === planned.files) break;
-    if (!(await draws(checkout, path))) continue;
+    if (files.length === planned.files) break;
+    const { looked, tells } = await weighed(checkout, path, look);
+    if (!looked) continue;
     characters += path.length;
     if (characters > planned.characters) break;
-    kept.push(path);
+    files.push(path);
+    if (tells) telling.push(path);
   }
-  return kept;
+  return { files, telling };
 }
 
 /**
@@ -288,14 +418,15 @@ function linesFor(
 }
 
 /**
- * Takes the pictures of the pages a change reaches, before and after. A change with no file that can draw a page runs nothing, and neither does a project that turned them off.
+ * Takes the pictures of the pages or stories that show the changed files that can draw a page, before and after.
  * @param work The collection.
- * @returns The evidence, or why it could not be taken.
+ * @param changed The changed files that can draw a page.
+ * @returns The evidence, empty when nothing shows them, or why it could not be taken.
  */
-async function collected(work: Work): Promise<Result<RunEvidence, ProviderError>> {
-  if (!work.settings.enabled) return ok(nothing);
-  const changed = await drawing(work.request);
-  if (changed.length === 0) return ok(nothing);
+async function taken(
+  work: Work,
+  changed: readonly string[],
+): Promise<Result<RunEvidence, ProviderError>> {
   const lines = linesFor(work.settings, changed);
   if (lines !== undefined)
     return builtThrough(work, { folder: work.settings.folder, stories: [], lines });
@@ -331,6 +462,20 @@ async function collected(work: Work): Promise<Result<RunEvidence, ProviderError>
 }
 
 /**
+ * Takes the pictures of the pages a change reaches, before and after. A change with no file that can draw a page runs nothing and says nothing; one that can draw a page always shows pictures or says why there are none, such as a project that turned them off.
+ * @param work The collection.
+ * @returns The evidence, or why it could not be taken.
+ */
+async function collected(work: Work): Promise<Result<RunEvidence, ProviderError>> {
+  const { files, telling } = await drawing(work.request.checkout, work.request.changedPaths);
+  if (files.length === 0) return ok(nothing);
+  if (!work.settings.enabled) return ok(untaken(telling, true));
+  const evidence = await taken(work, files);
+  if (!evidence.ok || evidence.value.section !== '') return evidence;
+  return ok(untaken(telling, false));
+}
+
+/**
  * Builds the provider that shows the pages a change reaches, before and after.
  * @param programs The programs the sandbox runs.
  * @param log Where it says what went wrong.
@@ -347,5 +492,6 @@ export function screenshots(programs: Programs, log: Log): EvidenceProvider {
       const call = { operation: 'settings', target: request.repository };
       return err(notSentError('screenshots', found, call, undefined));
     },
+    draws: async ({ checkout, paths }) => (await drawing(checkout, paths)).files.length > 0,
   };
 }

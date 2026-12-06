@@ -19,7 +19,7 @@ export type CiState =
       readonly checks: readonly string[];
     };
 
-/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the sentence that says what Edgar's checks ran, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, why no test fails on the base commit, or null, triage's reason as the cause, the verifier's risk with the checks only a person can run, which a verdict from before them lacks, the card the title and the first line name, when the repository is private, the other parts of a change across repositories, what the evidence providers gave, and the address their kept images are linked under, or null, whether the project turns review off, the decisions before the plan, why the pull request stays a draft and what to check when the verifier held it, or null, and the other pull requests a reviewer reads beside it: the one closed without merging that made the same change, when a person asked for it again after it closed, one closed without merging that changed some of the same lines differently, one the run waited for that merged first, and the open ones that change some of the same lines differently, which the run waited for until the wait ran out. */
+/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the sentence that says what Edgar's checks ran, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, why no test fails on the base commit, or null, triage's reason as the cause, the verifier's risk with the checks only a person can run, which a verdict from before them lacks, the card the title and the first line name, when the repository is private, the other parts of a change across repositories, what the evidence providers gave, and the address their kept images are linked under, or null, the pull request's head with the newest head the pictures are known to show, absent before the pull request opened, whether the project turns review off, the decisions before the plan, why the pull request stays a draft and what to check when the verifier held it, or null, and the other pull requests a reviewer reads beside it: the one closed without merging that made the same change, when a person asked for it again after it closed, one closed without merging that changed some of the same lines differently, one the run waited for that merged first, and the open ones that change some of the same lines differently, which the run waited for until the wait ran out. */
 export interface BodyInput {
   readonly plan: Plan;
   readonly cardTitle: UntrustedText;
@@ -45,6 +45,7 @@ export interface BodyInput {
   readonly parts: readonly PartPull[];
   readonly evidence: readonly EvidenceEntry[];
   readonly publicAddress: string | null;
+  readonly pictured?: Pictured;
   readonly reviewOff: boolean;
   readonly decisions: readonly {
     readonly question: string;
@@ -459,13 +460,39 @@ function linked(
     .replace(fileReference, (_whole, file: string) => addressOf(file) ?? keptWithRun);
 }
 
+/** The pull request's head, the newest head the pictures are known to show, absent when none was checked, and the head the first pictures were taken at, absent for a state stored before it was kept. */
+export interface Pictured {
+  readonly head: string;
+  readonly shown: string | undefined;
+  readonly first: string | undefined;
+}
+
 /**
- * What the providers gave, which the body shows at the top: one line with its code for each that gave none, and the sections of the others, each with what must never reach a pull request dropped, mentions put in code spans and each file reference linked, its lines, links and images kept.
+ * Names the commit a section was taken at, and, when the head moved since, whether the later pushes changed nothing it shows or may have.
+ * @param take The commit.
+ * @param pictured The head and the newest head known to show it, when known.
+ * @returns The line.
+ */
+function takenLine(take: string, pictured: Pictured | undefined): string {
+  const taken = `Taken at ${code(take.slice(0, 7))}`;
+  if (pictured === undefined || pictured.head === take) return `${taken}.`;
+  return pictured.shown === pictured.head
+    ? `${taken}; the later pushes changed nothing these pictures show.`
+    : `${taken}, before the latest push.`;
+}
+
+/**
+ * What the providers gave, which the body shows at the top: one line with its code for each that gave none, and the sections of the others, each with what must never reach a pull request dropped, mentions put in code spans and each file reference linked, its lines, links and images kept, and the commit it was taken at, with whether the head still shows it.
  * @param evidence What the providers gave.
  * @param publicAddress The address kept images are linked under, or null.
+ * @param pictured The pull request's head and the newest head the pictures are known to show, when known.
  * @returns The lines, each section and note followed by a blank line, or none when no provider gave one.
  */
-function evidenceLines(evidence: BodyInput['evidence'], publicAddress: string | null): string[] {
+export function evidenceLines(
+  evidence: BodyInput['evidence'],
+  publicAddress: string | null,
+  pictured?: Pictured,
+): string[] {
   return evidence.flatMap((entry) => {
     if ('failure' in entry)
       return [
@@ -477,7 +504,10 @@ function evidenceLines(evidence: BodyInput['evidence'], publicAddress: string | 
       (mention) => `\`${mention}\``,
     );
     const section = linked(quiet, entry.images ?? {}, publicAddress).trim();
-    return section === '' ? [] : [section, ''];
+    if (section === '') return [];
+    const take = entry.take ?? pictured?.first;
+    const taken = take === undefined ? [] : [takenLine(take, pictured), ''];
+    return [section, '', ...taken];
   });
 }
 
@@ -656,7 +686,7 @@ export function pullText(input: BodyInput): { readonly title: string; readonly b
     ...(input.closes === null ? [] : [`Closes #${input.closes}.`, '']),
     ...relatedLines(input),
     ...partLines(input.parts),
-    ...evidenceLines(input.evidence, input.publicAddress),
+    ...evidenceLines(input.evidence, input.publicAddress, input.pictured),
     ...reviewFold(input),
     ...countedFold('Verified', verifiedItems(input)),
     ...countedFold('Not verified', gapItems(input)),

@@ -782,18 +782,48 @@ export function decideOf(): CardPorts['decide'] {
  * @returns The sender's project and release, and the run, absent for a pull request no such run holds.
  */
 async function openerOf(context: LocalContext, url: string) {
-  const sender = await context.transaction
+  return openerIn(context.transaction, context.runId, url);
+}
+
+/**
+ * Finds the run that opened a pull request within a transaction: the newest unfinished card run in the sender's project holding it, the sender aside.
+ * @param open The transaction.
+ * @param sender The asking run.
+ * @param url The pull request's link.
+ * @returns The sender's project and release, and the run, absent for a pull request no such run holds.
+ */
+async function openerIn(open: DatabaseTransaction, sender: string, url: string) {
+  const from = await open
     .selectFrom('runs')
     .select(['project_id', 'release'])
-    .where('id', '=', context.runId)
+    .where('id', '=', sender)
     .executeTakeFirstOrThrow();
-  const found = await pullRuns(context.transaction, sender.project_id, url)
+  const found = await pullRuns(open, from.project_id, url)
     .select('runs.id')
     .where('runs.workflow', '=', cardWorkflow)
-    .where('runs.id', '!=', context.runId)
+    .where('runs.id', '!=', sender)
     .limit(1)
     .executeTakeFirst();
-  return { sender, target: found === undefined ? undefined : runId.parse(found.id) };
+  return { sender: from, target: found === undefined ? undefined : runId.parse(found.id) };
+}
+
+/**
+ * Builds the port that tells whether an unfinished card run holds a pull request and will take its pictures, read in the step's own transaction when it has one: a parked run, whose outcome is unknown, does not.
+ * @param database The worker's database.
+ * @returns The port.
+ */
+export function pullHeldOf(database: Database): CardPorts['pullHeld'] {
+  return (context, url) =>
+    reading(database, context, async (open) => {
+      const { target } = await openerIn(open, context.runId, url);
+      if (target === undefined) return false;
+      const run = await open
+        .selectFrom('runs')
+        .select('status')
+        .where('id', '=', target)
+        .executeTakeFirst();
+      return run !== undefined && run.status !== 'parked';
+    });
 }
 
 /**

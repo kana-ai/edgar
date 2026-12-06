@@ -2,7 +2,14 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildersOf, listed, packagesOf, sourcesOf, tellersOf } from '../../src/program/files.ts';
+import {
+  buildersOf,
+  listed,
+  packagesOf,
+  sourcesOf,
+  tellersOf,
+  usersOf,
+} from '../../src/program/files.ts';
 
 let top = '';
 
@@ -64,6 +71,21 @@ describe('buildersOf', () => {
       scripts: ['build-storybook'],
       needs: ['vue'],
     });
+  });
+});
+
+describe('usersOf', () => {
+  test('names, for each named package, the built folders that need it', () => {
+    const packages = [
+      { folder: 'apps/web', name: 'web', scripts: ['build'], needs: ['@x/format', 'react'] },
+      { folder: 'apps/api', name: 'api', scripts: ['build'], needs: ['@x/format'] },
+      { folder: 'packages/format', name: '@x/format', scripts: [], needs: [] },
+      { folder: 'packages/alone', name: '@x/alone', scripts: [], needs: [] },
+      { folder: 'tools', name: undefined, scripts: [], needs: [] },
+    ];
+    expect([...usersOf(packages, ['apps/web', 'apps/api'])]).toEqual([
+      ['packages/format', ['apps/web', 'apps/api']],
+    ]);
   });
 });
 

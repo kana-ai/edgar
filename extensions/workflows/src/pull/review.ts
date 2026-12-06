@@ -6,6 +6,7 @@ import {
   problem,
   type CallFailure,
   type ReviewNote,
+  type ReviewLevel,
   type ReviewRequest,
   type Result,
 } from '@edgar/core';
@@ -13,7 +14,10 @@ import type { StepContext } from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '../error';
 import { bounded } from '../card/checks';
+import { evidenceLines } from '../card/body';
 import { forgeOf } from '../card/push';
+import { collectSeconds } from '../card/catalog';
+import { collected, unread } from '../card/collect';
 import { carried } from '../shared/reply';
 import { code, plain } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
@@ -167,8 +171,9 @@ function failingLine(state: z.infer<typeof Reviewed>): string[] {
   ];
 }
 
-/** What a review says besides its findings: the mark after each finding once a fix ran, the sentences after the list, whether a question about the open findings follows it, and the commit it read, when that is no longer the head it is posted on. */
+/** What a review says besides its findings: the address its kept images are linked under, the mark after each finding once a fix ran, the sentences after the list, whether a question about the open findings follows it, and the commit it read, when that is no longer the head it is posted on. */
 interface Said {
+  readonly publicAddress?: string | null;
   readonly marks?: ReadonlyMap<string, string>;
   readonly lines: readonly string[];
   readonly asking: boolean;
@@ -196,6 +201,9 @@ function reviewBody(
   findings: readonly Entry[],
   said: Said,
 ): string {
+  const pictures = evidenceLines(state.evidence ?? [], said.publicAddress ?? null).filter(
+    (line) => line !== '',
+  );
   const unread = state.rounds.at(-1)?.unreviewed ?? null;
   if (unread !== null)
     return [`I could not review ${head.slice(0, 7)}: ${plain(unread)}`, ...failingLine(state)].join(
@@ -217,6 +225,7 @@ function reviewBody(
     ...(listed.length === 0 ? [] : [listed.join('\n')]),
     ...said.lines,
     ...failingLine(state),
+    ...pictures,
     ...ending,
   ].join('\n\n');
 }
@@ -345,7 +354,10 @@ async function sent(
     const open = findings.open.has(finding.id);
     return { finding, open, note: open && onLines(finding, read.value.hunks, read.value.moved) };
   });
-  const request = requestOf(state, pull.head, entries, said);
+  const request = requestOf(state, pull.head, entries, {
+    ...said,
+    publicAddress: ports.publicAddress,
+  });
   const operation = operationId(`${context.runId}:review`, 0);
   const review = await forge.value.review(
     { ...request, repository, pull: pull.number, operationId: operation },
@@ -370,7 +382,80 @@ async function sent(
 }
 
 /**
- * Plans the review once per run: the last round's upheld findings, those only a person can check last, numbered F1, F2 and on, which are posted open and never fixed or asked about, the rest split by the level the pull request's author picked, read now, and the rails into those it fixes at once and those it asks about. With a finding to fix, nothing is posted yet: the fix runs first, and the review is posted after it with what it fixed. With none, the review is posted now, every finding open; a review with no finding only comments. It never approves. A forge that cannot post a review stops the run before any fix.
+ * Numbers the last round's upheld findings, those only a person can check last, and splits the others by the level the pull request's author picked, read now, and the rails into those it fixes at once and those it asks about.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The reviewed state.
+ * @returns Every finding with its id, and the plan, or the failure.
+ */
+async function planned(
+  ports: CardPorts,
+  context: StepContext,
+  state: z.infer<typeof Reviewed>,
+): Promise<
+  Result<
+    { readonly all: z.infer<typeof Finding>[]; readonly plan: ReturnType<typeof planOf> },
+    CallFailure
+  >
+> {
+  const last = state.rounds.at(-1);
+  const upheld = [...(last?.upheld ?? []), ...(last?.personChecks ?? [])];
+  const all = upheld.map((finding, index) => ({ ...finding, id: `F${index + 1}` }));
+  const level = await levelOf(ports, context, state);
+  if (!level.ok) return level;
+  const rails = { root: state.slot.path, protected: state.project.protected };
+  const fixable = all.filter((finding) => finding.personCheck !== true);
+  return ok({ all, plan: planOf(fixable, level.value, rails) });
+}
+
+/**
+ * Takes the evidence, such as screenshots, of the pull request for a review posted at once, which shows it, at the head the run checked out. A review that fixes first takes it once, after its push; a pull request a run of a card holds takes none, since that run shows its own.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The reviewed state.
+ * @param signal Stops the providers.
+ * @returns The state with each provider's entry, or the state as it was, or the failure.
+ */
+export async function reviewCollected(
+  ports: CardPorts,
+  context: StepContext,
+  state: z.infer<typeof Reviewed>,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Reviewed>, CallFailure>> {
+  if (ports.evidence.size === 0 || state.evidence !== undefined) return ok(state);
+  const opened = await carried(ports, context, 'checked-out', Opened);
+  if (!opened.ok) return opened;
+  const { pull } = opened.value;
+  const held = await ports.pullHeld(context, pull.url);
+  if (!held.ok) return ok({ ...state, evidence: unread(ports, context, held.error) });
+  if (held.value) return ok(state);
+  const level = await levelOf(ports, context, state);
+  if (!level.ok) return level;
+  const read = { ...state, reviewLevel: level.value };
+  const made = await planned(ports, context, read);
+  if (!made.ok) return made;
+  if (made.value.plan.fix.length > 0) return ok(read);
+  return collected(ports, context, read, signal, collectSeconds, pull.head);
+}
+
+/**
+ * Reads the review level of the pull request's author once: the one the state kept, else the member's own now.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The reviewed state.
+ * @returns The level, or the failure.
+ */
+async function levelOf(
+  ports: CardPorts,
+  context: StepContext,
+  state: z.infer<typeof Reviewed>,
+): Promise<Result<ReviewLevel, CallFailure>> {
+  if (state.reviewLevel !== undefined) return ok(state.reviewLevel);
+  return ports.reviewLevel(context, state.input.item.authorId);
+}
+
+/**
+ * Plans the review once per run: the last round's upheld findings, those only a person can check last, numbered F1, F2 and on, which are posted open and never fixed or asked about, the rest split by the level the pull request's author picked, read once, and the rails into those it fixes at once and those it asks about. With a finding to fix, nothing is posted yet: the fix runs first, and the review is posted after it with what it fixed. With none, the review is posted now, every finding open; a review with no finding only comments. It never approves. A forge that cannot post a review stops the run before any fix.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The reviewed state.
@@ -393,22 +478,14 @@ export async function posted(
     return err(
       stop(problem(errors, 'error_forge_review_unsupported', { mount, number: pull.number })),
     );
-  const last = state.rounds.at(-1);
-  const upheld = [...(last?.upheld ?? []), ...(last?.personChecks ?? [])];
-  const all = upheld.map((finding, index) => ({ ...finding, id: `F${index + 1}` }));
-  const level = await ports.reviewLevel(context, state.input.item.authorId);
-  if (!level.ok) return level;
-  const rails = { root: state.slot.path, protected: state.project.protected };
-  const plan = planOf(
-    all.filter((finding) => finding.personCheck !== true),
-    level.value,
-    rails,
-  );
-  const planned = { exchanges: 0, turns: [], revised: [], asks: [...plan.ask] };
+  const made = await planned(ports, context, state);
+  if (!made.ok) return made;
+  const { all, plan } = made.value;
+  const opening = { exchanges: 0, turns: [], revised: [], asks: [...plan.ask] };
   if (plan.fix.length > 0) {
     const tree = await ports.tree(state.slot, signal);
     if (!tree.ok) return tree;
-    const review = { ...planned, findings: all, chosen: [...plan.fix] };
+    const review = { ...opening, findings: all, chosen: [...plan.fix] };
     return ok({ ...state, pull, diff: bounded(tree.value.text), review });
   }
   const open = new Set(all.map((finding) => finding.id));
@@ -416,7 +493,7 @@ export async function posted(
   const review = await sent(ports, context, { ...state, pull }, { all, open }, said, signal);
   if (!review.ok) return review;
   const { diff, ...discussion } = review.value;
-  return ok({ ...state, pull, diff, review: { ...planned, ...discussion } });
+  return ok({ ...state, pull, diff, review: { ...opening, ...discussion } });
 }
 
 /**

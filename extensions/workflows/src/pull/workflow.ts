@@ -20,12 +20,12 @@ import {
   RunInput,
 } from '../shared/state';
 import { roundSteps, verifyStep } from '../card/workflow';
-import { cardAgents } from '../card/catalog';
+import { cardAgents, evidenceSeconds } from '../card/catalog';
 import { agentStep, checksSeconds, idempotent } from '../shared/define';
 import { applyPrompt, discussPrompt, pullReviewPrompt } from '../shared/prompts';
 import { Reply } from '../shared/reply';
 import { chosen, discussed, noted, offered } from './answers';
-import { posted } from './review';
+import { posted, reviewCollected } from './review';
 import { Opened, Posted, Unreviewable } from './state';
 import {
   applied,
@@ -39,6 +39,7 @@ import {
   pushedFixes,
   replied,
   restarted,
+  reviewRetaken,
   started,
   threaded,
   writable,
@@ -87,11 +88,44 @@ function openSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 4,
       kind: 'local',
       show: true,
-      jumps: ['ended', 'fix', 'writer', 'threaded'],
+      jumps: ['ended', 'fix', 'writer', 'threaded', 'retake'],
       input: z.union([Reviewable, Refused]),
       output: z.union([Reviewable, Halt, Posted]),
       run: (context, state) => passed(ports, context, state),
     }),
+  ];
+}
+
+/**
+ * The evidence, such as screenshots, of the pull request after its review when the review is posted at once, which the review shows, or of the fixes it pushed, which the review or its summary shows; a pull request a run of a card holds gets none, since that run shows its own.
+ * @param ports The ports.
+ * @param when After the review, or after the push.
+ * @returns The step.
+ */
+function pictureSteps(
+  ports: CardPorts,
+  when: 'collect' | 'retake',
+): readonly Step<unknown, unknown>[] {
+  if (when === 'collect')
+    return [
+      idempotent(
+        'collect',
+        5,
+        { input: Reviewed, output: Reviewed },
+        (state) => state.slot.path,
+        (context, state, signal) => reviewCollected(ports, context, state, signal),
+        evidenceSeconds,
+      ),
+    ];
+  return [
+    idempotent(
+      'retake',
+      6,
+      { input: Posted, output: Posted },
+      (state) => state.review.pushed ?? state.pull.head,
+      (context, state, signal) => reviewRetaken(ports, context, state, signal),
+      evidenceSeconds,
+    ),
   ];
 }
 
@@ -121,7 +155,7 @@ function postSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 5,
       kind: 'local',
       show: true,
-      jumps: ['replied', 'catch-up', 'fix', 'ended', 'threaded'],
+      jumps: ['replied', 'catch-up', 'fix', 'ended', 'threaded', 'retake'],
       input: Posted,
       output: z.union([Posted, Halt]),
       run: (context, state) => offered(ports, context, state),
@@ -179,7 +213,7 @@ function talkSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       name: 'caught-up',
       stage: 5,
       kind: 'local',
-      jumps: ['verify', 'threaded', 'ended'],
+      jumps: ['verify', 'threaded', 'retake', 'ended'],
       input: checkout,
       output: z.union([Proved, Posted, Halt]),
       run: (context, state) => restarted(ports, context, state),
@@ -190,7 +224,7 @@ function talkSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 5,
       kind: 'local',
       show: true,
-      jumps: ['verify', 'fix', 'ended', 'threaded'],
+      jumps: ['verify', 'fix', 'ended', 'threaded', 'retake'],
       input: Reply,
       output: z.union([Proved, Posted, Halt]),
       run: (context, reply) => applied(ports, context, reply),
@@ -213,7 +247,7 @@ function writerSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 6,
       kind: 'local',
       show: true,
-      jumps: ['push', 'writer-wait', 'threaded', 'ended'],
+      jumps: ['push', 'writer-wait', 'threaded', 'retake', 'ended'],
       input: Posted,
       output: z.union([Posted, Halt]),
       run: (context, state) => writable(ports, context, state),
@@ -232,7 +266,7 @@ function writerSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       name: 'writer-again',
       stage: 6,
       kind: 'local',
-      jumps: ['push', 'writer-wait', 'threaded', 'ended'],
+      jumps: ['push', 'writer-wait', 'threaded', 'retake', 'ended'],
       input: z.unknown(),
       output: z.union([Posted, Halt]),
       run: (context) => writableAgain(ports, context),
@@ -269,6 +303,7 @@ function replySteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       output: Posted,
       run: (context, state) => handedFixes(ports, context, state),
     }),
+    ...pictureSteps(ports, 'retake'),
     idempotent(
       'threaded',
       6,
@@ -281,7 +316,7 @@ function replySteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 6,
       kind: 'local',
       show: true,
-      jumps: ['ended', 'noted', 'catch-up', 'threaded'],
+      jumps: ['ended', 'noted', 'catch-up', 'threaded', 'retake'],
       input: Posted,
       output: z.union([Posted, Halt]),
       run: (context, state) => replied(ports, context, state),
@@ -310,6 +345,7 @@ export function pullReview(ports: CardPorts): Result<Workflow, Problem> {
     steps: [
       ...openSteps(ports),
       ...roundSteps(ports, pullReviewPrompt),
+      ...pictureSteps(ports, 'collect'),
       ...postSteps(ports),
       ...talkSteps(ports),
       ...replySteps(ports),

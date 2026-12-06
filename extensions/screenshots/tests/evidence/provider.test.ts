@@ -8,7 +8,8 @@ import {
   SandboxProgram,
   type Sandbox,
 } from '@edgar/core';
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
+import * as files from 'node:fs/promises';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -156,6 +157,21 @@ describe('screenshots', () => {
     await rm(checkout, { recursive: true });
   });
 
+  test('runs for a changed script below a folder with the files of a page or the settings of a framework', async () => {
+    const checkout = await mkdtemp(join(tmpdir(), 'screenshots-checkout-'));
+    await mkdir(join(checkout, 'web/src/lib'), { recursive: true });
+    await mkdir(join(checkout, 'site/lib'), { recursive: true });
+    await mkdir(join(checkout, 'server'));
+    await writeFile(join(checkout, 'web/src/main.tsx'), 'x');
+    await writeFile(join(checkout, 'site/next.config.mjs'), 'x');
+    await writeFile(join(checkout, 'server/main.ts'), 'x');
+    const none = [left({ 'found.json': { kind: 'none' } })];
+    const changed = ['web/src/lib/format.ts', 'site/lib/a.ts', 'server/main.ts'];
+    const found = await ask(none, changed, checkout);
+    expect(planIn(found.ran[0])).toEqual({ task: 'find', changed: changed.slice(0, 2) });
+    await rm(checkout, { recursive: true });
+  });
+
   test('finds the pages, then looks at the base, the change and the base again, with no network', async () => {
     const base = look({ '/': png, '/a.html': png });
     const { given, ran } = await ask([
@@ -211,9 +227,96 @@ describe('screenshots', () => {
     expect(given.ok ? given.value.section : '').toContain('looks the same as before');
   });
 
-  test('says nothing when there are no pages', async () => {
-    const none = await ask([left({ 'found.json': { kind: 'none' } })]);
-    expect(none.given).toEqual(ok({ section: '', files: [] }));
+  test('says why there is no picture when no page or story shows a change that can draw one', async () => {
+    const none = await ask([left({ 'found.json': { kind: 'none' } })], ['web/a.css', 'web/b.css']);
+    const section = none.given.ok ? none.given.value.section : '';
+    expect(section).toStartWith('### Screenshots\n\nThere is no picture of this change:');
+    expect(section).toContain('`web/a.css`');
+    expect(section).toContain('no page or story that shows them was found');
+    const found = left({
+      'found.json': { kind: 'stories', folder: 'app', stories: ['app/z.stories.tsx'] },
+    });
+    const untold = made({ kind: 'stories', root: 'app/book', stories: [] });
+    const told = await ask([found, untold, untold], ['app/z.tsx']);
+    expect(told.given.ok ? told.given.value.section : '').toContain('`app/z.tsx`');
+  });
+
+  test('runs nothing and says nothing for a script or a picture of a program with no page, whatever the project sets', async () => {
+    const checkout = await mkdtemp(join(tmpdir(), 'screenshots-checkout-'));
+    await mkdir(join(checkout, 'server'));
+    await writeFile(join(checkout, 'package.json'), '{"dependencies":{"express":"5.0.0"}}');
+    const backend = ['server/index.js', 'docs/logo.png', 'package.json'];
+    for (const settings of [{}, { enabled: false }]) {
+      const { given, ran } = await ask([], backend, checkout, settings);
+      expect([given, ran]).toEqual([ok({ section: '', files: [] }), []]);
+    }
+    const compiler = await ask(
+      [left({ 'found.json': { kind: 'none' } })],
+      ['tsconfig.json'],
+      checkout,
+    );
+    expect([compiler.given, compiler.ran.length]).toEqual([ok({ section: '', files: [] }), 1]);
+    await rm(checkout, { recursive: true });
+  });
+
+  test('says why there is no picture of design tokens, or of the settings of a package that draws with a framework', async () => {
+    const checkout = await mkdtemp(join(tmpdir(), 'screenshots-checkout-'));
+    await writeFile(join(checkout, 'package.json'), '{"devDependencies":{"next":"16.0.0"}}');
+    const none = [left({ 'found.json': { kind: 'none' } })];
+    for (const path of ['packages/tokens/src/color.json', 'package.json']) {
+      const { given } = await ask(none, [path], checkout);
+      expect(given.ok ? given.value.section : '').toContain(`such as \`${path}\``);
+    }
+    await rm(checkout, { recursive: true });
+  });
+
+  test('tells whether a push to some paths can change its pictures, by the same files it looks at', async () => {
+    const checkout = await mkdtemp(join(tmpdir(), 'screenshots-checkout-'));
+    await mkdir(join(checkout, 'src/components'), { recursive: true });
+    await writeFile(join(checkout, 'src/components/Button.vue'), '<template />');
+    const { draws } = screenshots(options, { warn: () => undefined });
+    if (draws === undefined) throw new Error('the provider cannot tell');
+    const drawing = (paths: readonly string[]) => draws({ checkout, paths });
+    expect(await drawing(['src/components/price.ts'])).toBe(true);
+    expect(await drawing(['server/api.ts', 'README.md'])).toBe(false);
+    await rm(checkout, { recursive: true });
+  });
+
+  test('counts a script of an app whose package names a framework as drawing a page, at the top of the repository too', async () => {
+    const checkout = await mkdtemp(join(tmpdir(), 'screenshots-checkout-'));
+    await mkdir(join(checkout, 'src/components'), { recursive: true });
+    await writeFile(join(checkout, 'package.json'), '{"dependencies":{"react":"19.0.0"}}');
+    const path = 'src/components/Button.js';
+    const { given, ran } = await ask([left({ 'found.json': { kind: 'none' } })], [path], checkout);
+    expect(planIn(ran[0])).toEqual({ task: 'find', changed: [path] });
+    expect(given.ok ? given.value.section : '').toContain(`such as \`${path}\``);
+    await rm(checkout, { recursive: true });
+  });
+
+  test('reads the settings of each folder once in a look, however many scripts below it changed', async () => {
+    const checkout = await mkdtemp(join(tmpdir(), 'screenshots-checkout-'));
+    await mkdir(join(checkout, 'src/components'), { recursive: true });
+    await writeFile(join(checkout, 'package.json'), '{"dependencies":{"express":"5.0.0"}}');
+    const reads = spyOn(files, 'readFile');
+    const paths = ['src/components/a.js', 'src/components/b.js', 'src/c.js'];
+    await ask([left({ 'found.json': { kind: 'none' } })], paths, checkout);
+    const settings = reads.mock.calls.filter(
+      ([path]) => typeof path === 'string' && path.endsWith('package.json'),
+    );
+    reads.mockRestore();
+    expect(settings).toHaveLength(1);
+    await rm(checkout, { recursive: true });
+  });
+
+  test('looks quietly at a script of a package of the workspace, which a folder of pages may use', async () => {
+    const checkout = await mkdtemp(join(tmpdir(), 'screenshots-checkout-'));
+    await mkdir(join(checkout, 'packages/format/src'), { recursive: true });
+    await writeFile(join(checkout, 'packages/format/package.json'), '{"name":"@x/format"}');
+    const none = [left({ 'found.json': { kind: 'none' } })];
+    const { given, ran } = await ask(none, ['packages/format/src/price.ts'], checkout);
+    expect(planIn(ran[0])).toEqual({ task: 'find', changed: ['packages/format/src/price.ts'] });
+    expect(given).toEqual(ok({ section: '', files: [] }));
+    await rm(checkout, { recursive: true });
   });
 
   test('builds both copies over the registries, then looks at what each made with no network', async () => {
@@ -364,6 +467,14 @@ describe('screenshots', () => {
     expect(given.ok ? given.value.section : '').toContain('with this change, its server ended');
   });
 
+  test('says why when the pages of a site could not be served', async () => {
+    const dead = look({}, { served: false });
+    const { given } = await ask([left({ 'found.json': site }), dead]);
+    const section = given.ok ? given.value.section : '';
+    expect(section).toContain('There is no picture of `web`: on the base commit');
+    expect(section).not.toContain('no page or story');
+  });
+
   test('shows the pages whose own file changed first', async () => {
     const root = { kind: 'site', root: 'web', entries: ['index.html', 'z.html'] };
     const before = look({ '/': png, '/z.html': png });
@@ -483,10 +594,14 @@ describe('screenshots', () => {
 });
 
 describe('the settings of a project', () => {
-  test('turn the pictures off', async () => {
+  test('turn the pictures off, which a change that can draw a page is told', async () => {
     const { given, ran } = await ask([], ['web/a.html'], '/nowhere', { enabled: false });
-    expect(given).toEqual(ok({ section: '', files: [] }));
+    expect(given.ok ? given.value.section : '').toBe(
+      '### Screenshots\n\nThere is no picture of this change: the project turns pictures off, and it touches files that can draw a page, such as `web/a.html`.',
+    );
     expect(ran).toEqual([]);
+    const quiet = await ask([], ['src/a.go'], '/nowhere', { enabled: false });
+    expect(quiet.given).toEqual(ok({ section: '', files: [] }));
   });
 
   test('build and serve a folder with their own lines, without looking for its pages', async () => {
