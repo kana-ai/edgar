@@ -284,6 +284,7 @@ describe('cardToPr', () => {
       'owe:status',
       `owe:comment:merged:${run}`,
       'owe:status',
+      'owe:status',
     ]);
     expect(state.commits[0]?.expectedHead).toBe(base);
     expect(state.commits[0]?.branch).toBe(`edgar/${run}`);
@@ -1490,11 +1491,17 @@ describe('push', () => {
 });
 
 describe('card status', () => {
-  test('moves a team card to working, review when the pull request is ready, and done on the merge when nothing watches its release, all on its source', async () => {
+  test('moves a team card to working, review when the pull request is ready, and testing then done on the merge when nothing watches its release, all on its source', async () => {
     const state = world();
     await drive(flow(state), state, team);
-    expect(moves(state)).toEqual(['working:edgar', 'review', 'done']);
-    expect(state.toSource.filter((slot) => slot === 'status')).toHaveLength(3);
+    expect(moves(state)).toEqual(['working:edgar', 'review', 'testing', 'done']);
+    expect(state.toSource.filter((slot) => slot === 'status')).toHaveLength(4);
+  });
+
+  test('owes testing and then done on the merge when nothing watches its release, so a feeder that leaves done out ends in testing', async () => {
+    const state = world();
+    await drive(flow(state), state, team);
+    expect(moves(state).slice(-2)).toEqual(['testing', 'done']);
   });
 
   test('moves the card to waiting, handed to the person who asked, while they are asked, and back to working and to Edgar when the run goes on', async () => {
@@ -1507,6 +1514,7 @@ describe('card status', () => {
       'waiting:requester',
       'working:edgar',
       'review',
+      'testing',
       'done',
     ]);
   });
@@ -1551,7 +1559,7 @@ describe('card status', () => {
       recommendation: 'stop',
     });
     await drive(flow(state), state, team);
-    expect(moves(state)).toEqual(['working:edgar', 'done']);
+    expect(moves(state)).toEqual(['working:edgar', 'testing', 'done']);
   });
 
   test('moves the card to waiting, handed to the person who asked, when triage says a person must act', async () => {
@@ -4633,7 +4641,7 @@ describe('no question after implementation', () => {
       [`comment:merged:${run}`, `Merged in ${pullLink}.`],
     ]);
     expect(state.notified).toEqual([]);
-    expect(moves(state)).toEqual(['working:edgar', 'done']);
+    expect(moves(state)).toEqual(['working:edgar', 'testing', 'done']);
   });
 
   test('a review loop that never gets clean plans again twice, then ends declined with the blocker on the card, asking nobody', async () => {
@@ -5201,7 +5209,7 @@ describe('the verifier judges a held change again once CI passed', () => {
     expect(body).not.toContain('No check ran on this change');
     expect(body).not.toContain('I chose to open this as a draft');
     expect(body).toContain('No CI check builds the image');
-    expect(moves(state)).toEqual(['working:edgar', 'review', 'done']);
+    expect(moves(state)).toEqual(['working:edgar', 'review', 'testing', 'done']);
   });
 
   test("the second judgement's prompt carries the earlier verdict, CI's checks on the head and the card", async () => {
@@ -6661,7 +6669,7 @@ describe('a pull request is announced only once it is ready for review', () => {
       `comment:merged:${run}`,
     ]);
     expect(state.notified).toMatchObject([{ key: 'pulls_ready', notice: { draft: false } }]);
-    expect(moves(state)).toEqual(['working:edgar', 'review', 'done']);
+    expect(moves(state)).toEqual(['working:edgar', 'review', 'testing', 'done']);
   });
 
   test("the verifier's second look that ships a held change announces it only after it is marked ready", async () => {
