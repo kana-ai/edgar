@@ -66,7 +66,7 @@ export function holds(thread: string): boolean {
 }
 
 /**
- * Finds where a notice goes: the thread an update names, checked strictly, else the person it is for, else the mount's channel for its kind.
+ * Finds where a notice goes: the thread an update, an ask or a review done names, checked strictly, else the person it is for, else the mount's channel for its kind.
  * @param notice The notice.
  * @param channels The mount's channels.
  * @param operation The Slack method that needs it, for the failure.
@@ -79,8 +79,9 @@ export function placeOf(
   operation: string,
   person?: string,
 ): Result<Place, ProviderError> {
-  const thread =
-    notice.kind === 'question_update' || notice.kind === 'ask' ? notice.thread : undefined;
+  const threaded =
+    notice.kind === 'question_update' || notice.kind === 'ask' || notice.kind === 'review_done';
+  const thread = threaded ? notice.thread : undefined;
   if (thread !== undefined) {
     const place = partsOf(thread);
     if (place !== undefined) return ok(place);

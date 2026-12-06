@@ -162,6 +162,50 @@ describe('post', () => {
     });
   });
 
+  describe('a review done', () => {
+    const announced = 'C0123456789:1795794471.929239';
+    const done: Extract<Notice, { readonly kind: 'review_done' }> = {
+      kind: 'review_done',
+      card: undefined,
+      summary: 'Performed the requested review and fixes.',
+      behalf: undefined,
+      pulls: [],
+      risk: undefined,
+    };
+
+    test("replies under its pull request's announcement, and returns that thread", async () => {
+      const posted = answer(200, { ok: true, channel: 'C0123456789', ts: '1795809999.000001' });
+      const { result, sent } = await post({ ...done, thread: announced }, [posted]);
+      expect(result).toEqual({ ok: true, value: { thread: announced } });
+      expect(sent[0]?.body).toMatchObject({
+        channel: 'C0123456789',
+        text: 'Performed the requested review and fixes.',
+        thread_ts: '1795794471.929239',
+      });
+    });
+
+    test('with no announcement, a notice stored before threads, posts on its own in the requests channel', async () => {
+      const { result, sent } = await post(done, [await fixture('posted')]);
+      expect(result).toEqual({ ok: true, value: { thread: 'C0123456789:1795794471.929239' } });
+      expect(sent[0]?.body).toMatchObject({ channel: 'C0123456789' });
+      expect(sent[0]?.body).not.toHaveProperty('thread_ts');
+    });
+
+    test('refuses a thread that is not a Slack thread, posting nothing', async () => {
+      const { result, sent } = await post({ ...done, thread: 'channel-1' }, []);
+      expect(result).toMatchObject({
+        ok: false,
+        error: { code: 'error_slack_thread_invalid', progress: 'not_sent' },
+      });
+      expect(sent).toHaveLength(0);
+    });
+
+    test('with no requests channel and no announcement, is refused as a ready pull request is', async () => {
+      const { result } = await post(done, [], { questions: 'C0QUESTION1' });
+      expect(result).toMatchObject({ ok: false, error: { code: 'error_slack_channel_unset' } });
+    });
+  });
+
   test.each([
     ['answered', 'Answered by Ada. Picking it back up.'],
     ['taken', 'This has been taken by Ada.'],

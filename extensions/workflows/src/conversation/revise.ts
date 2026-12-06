@@ -988,7 +988,7 @@ function heldBack(
 }
 
 /**
- * Owes the reply in the comment's thread, once per comment id, and once the change is pushed announces the review done to the requests channel; each point not done, by the reviser's refusal, a finding review still upholds, or a review loop that stopped short of clean, is named as not done in both, and what the verifier held is named too; edits held back hand their problem to the last step.
+ * Owes the reply in the comment's thread, once per comment id, and once the change is pushed announces the review done, with the plan's kind of change and the verifier's risk, or the plan's when the verifier did not run; each point not done, by the reviser's refusal, a finding review still upholds, or a review loop that stopped short of clean, is named as not done in both, and what the verifier held is named too; edits held back hand their problem to the last step.
  * @param ports The ports.
  * @param context The step's context, whose transaction the reply joins.
  * @param state The revised state.
@@ -1008,7 +1008,9 @@ async function replied(
   await replyTo(ports, context, state.input, revisedText(said, outcome));
   if (outcome.kind === 'pushed') {
     const summary = reviewDoneSummary(notDoneOf(state), outcome.held);
-    const notice = reviewDone(state.card, noticePull(state), summary);
+    const { risk, riskReason } = state.vetting ?? state.plan;
+    const judged = { type: state.plan.type, risk, riskReason };
+    const notice = reviewDone(state.card, noticePull(state), summary, judged);
     await ports.notify(context, notice, `review_done:${state.input.commentId}`);
   }
   if (outcome.kind === 'failed' || outcome.kind === 'refused')
