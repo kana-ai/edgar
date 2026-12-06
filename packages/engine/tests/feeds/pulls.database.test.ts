@@ -907,14 +907,19 @@ describe('watchPulls on runs that ended with a draft nobody was told of', () => 
    * Seeds a run that ended, its watch kept at its end still asking to hear its pull request marked ready.
    * @param number Its pull request's number.
    * @param minutesAgo How long ago it ended.
+   * @param status How it ended.
    * @returns The run id.
    */
-  async function endedOn(number: number, minutesAgo: number): Promise<string> {
+  async function endedOn(
+    number: number,
+    minutesAgo: number,
+    status: 'failed' | 'cancelled' = 'failed',
+  ): Promise<RunId> {
     const fence = await runningRun(database());
     await database()
       .updateTable('runs')
       .set({
-        status: 'failed',
+        status,
         finished_at: new Date(Date.now() - minutesAgo * 60_000),
         failure: jsonb({ code: 'error_ci_stopped' }),
       })
@@ -981,5 +986,94 @@ describe('watchPulls on runs that ended with a draft nobody was told of', () => 
     for (const _pass of [1, 2, 3, 4, 5, 6]) await watchPulls(database(), options);
     expect(announced.toSorted((a, b) => a - b)).toEqual([121, 122, 123, 124, 125]);
     expect(numbers.map((number) => reads.get(number) ?? 0)).toEqual(numbers.map(() => 1));
+  });
+
+  /**
+   * A forge whose only working read is `pull`, saying each pull request is as the map has it now.
+   * @param states What each pull request is, by number.
+   * @returns The forge.
+   */
+  function forgeSaying(states: Map<number, 'ready' | 'merged'>): Forge {
+    const never = async () => err(unavailable);
+    return {
+      head: never,
+      branch: never,
+      commit: never,
+      findPull: never,
+      openDraft: never,
+      checks: never,
+      rerun: never,
+      ready: never,
+      pull: async (_repository, number) => {
+        const said = states.get(number) ?? 'ready';
+        const url = `https://github.com/octo/example/pull/${number}`;
+        const state = said === 'ready' ? 'open' : 'merged';
+        return ok({ number, url, head: 'h', headSha: 'a'.repeat(40), draft: false, state });
+      },
+    };
+  }
+
+  test('never announces a run a person cancelled, whatever its pull request becomes', async () => {
+    const cancelled = await endedOn(301, 1, 'cancelled');
+    const announced: string[] = [];
+    await watchPulls(database(), {
+      forges: new Map([['github', forgeSaying(new Map())]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      checkSeconds: 0,
+      late: async (_open: unknown, run: RunId) => {
+        announced.push(run);
+      },
+    });
+    expect(announced).not.toContain(cancelled);
+  });
+
+  test("the end of an ended run's watch leaves the merge watch's own check alone, so a run back at its merge wait hears its merge", async () => {
+    await forgetPullWaits();
+    const states = new Map<number, 'ready' | 'merged'>([[302, 'ready']]);
+    const run = await endedOn(302, 1);
+    const announced: string[] = [];
+    const options = {
+      forges: new Map([['github', forgeSaying(states)]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      checkSeconds: 0,
+      late: async (_open: unknown, late: RunId) => {
+        announced.push(late);
+      },
+    };
+    await watchPulls(database(), options);
+    expect(announced).toEqual([run]);
+    const back = await transaction(database(), async (open) => {
+      await sql`SET LOCAL session_replication_role = replica`.execute(open);
+      await open
+        .updateTable('runs')
+        .set({
+          status: 'waiting',
+          waiting_on: 'signal',
+          wait_signal: pullSignal,
+          wake_at: sql<Date>`now() + interval '14 days'`,
+          finished_at: null,
+          failure: null,
+        })
+        .where('id', '=', run)
+        .execute();
+      return ok(undefined);
+    });
+    expect(back.ok).toBe(true);
+    await seedStep(database(), {
+      run_id: run,
+      name: 'merge',
+      kind: 'wait',
+      status: 'waiting',
+      seq: 1,
+      iteration: 1,
+      input: JSON.stringify({ mount: 'github', repository: 'octo/example', number: 302, announce: false }),
+    });
+    states.set(302, 'merged');
+    await watchPulls(database(), options);
+    expect(await stateOf(run)).toMatchObject({ payloads: [{ number: 302, state: 'merged' }] });
   });
 });

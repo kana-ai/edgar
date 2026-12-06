@@ -419,11 +419,14 @@ interface LateTally {
   readonly failures: readonly WatchFailure[];
 }
 
+/** The prefix of the key an ended run's check is kept under in `watch_sweeps`, apart from the merge watch's own rows. */
+const lateKey = 'end:';
+
 /** When an ended run is checked next: one interval on, at a rate limit's reset, or never again. */
 type Next = 'interval' | 'never' | Date;
 
 /**
- * Claims the runs that ended in the last `lateWatchDays` days whose newest watch, a waiting step's or the one its end kept, still asks to hear its pull request marked ready, as `claimChecks` claims waiting runs: leased under SKIP LOCKED, so one worker checks each per interval, and least recently checked first, so none starves; a run whose watch stopped for good is never due.
+ * Claims the runs that failed in the last `lateWatchDays` days, as when CI stopped or the merge wait timed out, never a run a person cancelled, whose newest watch, a waiting step's or the one its end kept, still asks to hear its pull request marked ready, as `claimChecks` claims waiting runs: leased under SKIP LOCKED, so one worker checks each per interval, and least recently checked first, so none starves; a run whose watch stopped for good is never due. Each run's check is kept under its own `end:` key in `watch_sweeps`, never in the merge watch's `watch_checks`, so the end of this watch never touches what the merge watch reads.
  * @param open The claim's transaction.
  * @param bounds The most runs to claim, the interval and one check's budget.
  * @returns Each claimed run with its watch.
@@ -436,13 +439,13 @@ async function claimLate(
   const claimed = await sql<{ readonly run_id: string; readonly watch: unknown }>`
     WITH due AS (
       SELECT r.id, l.watch FROM runs r
-      LEFT JOIN watch_checks w ON w.run_id = r.id
+      LEFT JOIN watch_sweeps w ON w.name = ${lateKey} || r.id::text
       CROSS JOIN LATERAL (
         SELECT coalesce(s.input -> 'watch', s.input) AS watch FROM steps s
         WHERE s.run_id = r.id AND coalesce(s.input -> 'watch', s.input) ? 'announce'
         ORDER BY s.iteration DESC, s.seq DESC LIMIT 1
       ) l
-      WHERE r.status IN ('succeeded', 'failed', 'cancelled')
+      WHERE r.status = 'failed'
         AND r.finished_at > now() - make_interval(days => ${lateWatchDays})
         AND l.watch -> 'announce' = 'true'::jsonb
         AND (w.due_at IS NULL OR w.due_at <= now())
@@ -450,12 +453,12 @@ async function claimLate(
       LIMIT ${bounds.limit}
       FOR NO KEY UPDATE OF r SKIP LOCKED
     ), leased AS (
-      INSERT INTO watch_checks (run_id, due_at)
-      SELECT id, now() + make_interval(secs => ${lease}) FROM due
-      ON CONFLICT (run_id) DO UPDATE SET due_at = EXCLUDED.due_at WHERE watch_checks.due_at <= now()
-      RETURNING run_id
+      INSERT INTO watch_sweeps (name, due_at)
+      SELECT ${lateKey} || id::text, now() + make_interval(secs => ${lease}) FROM due
+      ON CONFLICT (name) DO UPDATE SET due_at = EXCLUDED.due_at WHERE watch_sweeps.due_at <= now()
+      RETURNING name
     )
-    SELECT due.id AS run_id, due.watch FROM due JOIN leased ON leased.run_id = due.id`.execute(
+    SELECT due.id AS run_id, due.watch FROM due JOIN leased ON leased.name = ${lateKey} || due.id::text`.execute(
     open,
   );
   return claimed.rows;
@@ -556,7 +559,11 @@ function dueAgain(
         ? sql<Date>`now() + make_interval(secs => ${bounds.seconds})`
         : sql<Date>`${next}::timestamptz`;
   return transaction(database, async (open) => {
-    await open.updateTable('watch_checks').set({ due_at: at }).where('run_id', '=', run).execute();
+    await open
+      .updateTable('watch_sweeps')
+      .set({ due_at: at })
+      .where('name', '=', `${lateKey}${run}`)
+      .execute();
     return ok(undefined);
   });
 }

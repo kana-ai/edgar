@@ -235,7 +235,7 @@ export interface WatchChecksTable {
   readonly failures: number | null;
 }
 
-/** The `watch_sweeps` table: when a watch-wide sweep, such as the kept comments', runs next. */
+/** The `watch_sweeps` table: when a watch-wide sweep, such as the kept comments', runs next, and when an ended run's late watch checks it next, under `end:` and its id. */
 export interface WatchSweepsTable {
   readonly name: string;
   readonly due_at: Date;
