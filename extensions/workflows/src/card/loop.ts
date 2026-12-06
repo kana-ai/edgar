@@ -13,7 +13,13 @@ import {
   stoppedText,
 } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
-import { nextRound, parkReason, reviewLimits, reviewsFixOnly } from '../verdicts/review';
+import {
+  nextRound,
+  parkReason,
+  personFindings,
+  reviewLimits,
+  reviewsFixOnly,
+} from '../verdicts/review';
 import {
   Reviewed,
   Slotted,
@@ -42,7 +48,7 @@ export const FixAnswer = z.union([
 ]);
 
 /**
- * Decides after verify: an ending a part of the change told the run sends the plan back to the planner first, as `rejudged` says; an empty change goes back to the planner, and ends declined once the run planned again as often as it may; a check whose program is missing tells the card and ends the run, and checks that fail on the base commit too fail the run as temporary, since no code change can fix either; a verified change goes to review's stage settings, also when no check ran at all, neither the project's nor a CI's, since its pull request then stays a draft that says so; a refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows, which sends the plan back to the planner with the refusal, and ends the run declined with the refusal on the card once the run planned again as often as it may; nobody is asked.
+ * Decides after verify: an ending a part of the change told the run sends the plan back to the planner first, as `rejudged` says; an empty change goes back to the planner, and ends declined once the run planned again as often as it may; a check whose program is missing tells the card and ends the run, and checks that fail on the base commit too fail the run as temporary, since no code change can fix either; a verified change no review round recorded yet goes first to the check for another change that already makes it, and any verified change then to review's stage settings, also when no check ran at all, neither the project's nor a CI's, since its pull request then stays a draft that says so; a refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows, which sends the plan back to the planner with the refusal, and ends the run declined with the refusal on the card once the run planned again as often as it may; nobody is asked.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The verified or refused state.
@@ -55,7 +61,7 @@ export async function checked(
 ): Promise<
   Result<
     Jump<
-      'stage-review' | 'implement' | 'plan' | 'ended',
+      'early-landed' | 'stage-review' | 'implement' | 'plan' | 'ended',
       | z.infer<typeof Reviewable>
       | z.infer<typeof Slotted>
       | z.infer<typeof Triaged>
@@ -66,7 +72,8 @@ export async function checked(
 > {
   const heard = await rejudged(ports, context, state);
   if (heard !== undefined) return ok(heard);
-  if (!('refusal' in state)) return ok(new Jump('stage-review', state));
+  if (!('refusal' in state))
+    return ok(new Jump(state.rounds.length === 0 ? 'early-landed' : 'stage-review', state));
   const { refusal, outputs, verify: _verify, ...slotted } = state;
   if (refusal.code === 'error_change_empty') return ok(await emptied(ports, context, slotted));
   const unfixed = await unfixable(ports, context, slotted, refusal);
@@ -106,10 +113,7 @@ async function refusedOut(
   const again = replanOf(state, learned.join('\n\n'));
   if (again !== undefined) return new Jump('plan', again);
   const text = refusedText(refusal.message, outputs, repeated ? undefined : state.failures.length);
-  const found = problem(errors, 'error_flow_declined', {
-    step: 'implement',
-    reason: refusal.message,
-  });
+  const found = problem(errors, 'error_flow_declined', { reason: refusal.message });
   return halted(ports, context, state, text, found);
 }
 
@@ -136,7 +140,7 @@ async function emptied(
   const reason = state.work.notes ?? errors.error_change_empty.description;
   const again = replanOf(state, reason);
   if (again !== undefined) return new Jump('plan', again);
-  const found = problem(errors, 'error_flow_declined', { step: 'implement', reason });
+  const found = problem(errors, 'error_flow_declined', { reason });
   return halted(ports, context, state, declinedText('plan', reason), found, undefined, 'done');
 }
 
@@ -197,7 +201,7 @@ function widened(state: z.infer<typeof Reviewed>): z.infer<typeof Reviewed> {
 }
 
 /**
- * Says what the review loop learned for the planner that plans again: why it stopped, every finding the last round upheld, which the new plan must cover, and the files the work in the checkout already changes.
+ * Says what the review loop learned for the planner that plans again: why it stopped, every finding the last round upheld, which the new plan must cover, the checks only a person can run, which it must not build work around, and the files the work in the checkout already changes.
  * @param state The reviewed state.
  * @param reason Why the loop stopped.
  * @returns What the planner reads as the reason the last plan went wrong.
@@ -217,11 +221,20 @@ function learnedFrom(state: z.infer<typeof Reviewed>, reason: string): string {
       : [
           `The work so far changes ${last.changedPaths.join(', ') || 'no file'} (${last.diffLines} changed lines), and it stays in the checkout for the next implementer.`,
         ];
-  return [sentence(reason), ...findings, ...work].join('\n\n');
+  const checks = personFindings(state).map(
+    (finding) => `- ${finding.summary.replace(/[.!?]+$/, '')} (${finding.path})`,
+  );
+  const person =
+    checks.length === 0
+      ? []
+      : [
+          `These checks only a person can run stay for a person; build no work around them:\n${checks.join('\n')}`,
+        ];
+  return [sentence(reason), ...findings, ...person, ...work].join('\n\n');
 }
 
 /**
- * Follows a review loop that stopped short of clean: the plan goes back to the planner with what the loop learned, in the same checkout, so implement, verify and review run again on top of the work already done; once the run planned again as often as it may, the run ends declined with the reason on the card, asking nobody.
+ * Follows a review loop that stopped short of clean: the plan goes back to the planner with what the loop learned, in the same checkout, so implement, verify and review run again on top of the work already done; once the run planned again as often as it may, the run ends declined, asking nobody, with the reason, each finding still upheld, the files of the edits not pushed and what a person can do next on the card.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param state The reviewed state.
@@ -236,8 +249,10 @@ async function stuck(
 ): Promise<Jump<'plan', z.infer<typeof Triaged>> | Jump<'ended', z.infer<typeof Halt>>> {
   const again = replanOf(state, learnedFrom(state, reason));
   if (again !== undefined) return new Jump('plan', again);
-  const found = problem(errors, 'error_flow_declined', { step: 'review', reason });
-  return halted(ports, context, state, blockedText(reason), found);
+  const found = problem(errors, 'error_flow_declined', { reason });
+  const last = state.rounds.at(-1);
+  const left = { upheld: last?.upheld ?? [], files: last?.changedPaths ?? [] };
+  return halted(ports, context, state, blockedText(reason, left), found);
 }
 
 /** What a workflow that reviews a change does after a review round or a fixer's reply, decided once for card.to-pr and card.revise: fix, check the change again, go on clean to the verifier, or stop short of clean with why. */
@@ -443,7 +458,7 @@ export async function answered(
   if (!state.ok) return state;
   if (answer?.answer === 'stop') {
     const found = problem(errors, 'error_flow_stopped', {
-      step: 'the question after the review',
+      question: 'the question after the review',
     });
     return ok(await halted(ports, context, state.value, stoppedText, found));
   }
@@ -490,7 +505,7 @@ export async function unblocked(
     return ok(new Jump('implement', heard(state.value, answer.text)));
   }
   const found = problem(errors, 'error_flow_stopped', {
-    step: 'the question after the same problem came back',
+    question: 'the question after the same problem came back',
   });
   return ok(await halted(ports, context, state.value, stoppedText, found));
 }

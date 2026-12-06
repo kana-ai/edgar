@@ -32,7 +32,7 @@ export async function carried<T>(
   if (!raw.ok) return raw;
   const parsed = schema.safeParse(raw.value);
   if (parsed.success) return ok(parsed.data);
-  return err(stop(problem(errors, 'error_flow_state_invalid', { step })));
+  return err(stop(problem(errors, 'error_flow_state_invalid')));
 }
 
 /** A reply that matched its step's schema: its value, and the state rid of the step's earlier problems. */
@@ -138,7 +138,7 @@ export function reread<N extends string, S extends { readonly reask?: Reask | un
   if (last?.step === step) {
     const where = whereOf(issues[0]);
     const reason = json.ok ? (issues[0]?.message ?? 'no value') : json.error;
-    return err(stop(problem(errors, 'error_flow_answer_invalid', { step, where, reason })));
+    return err(stop(problem(errors, 'error_flow_answer_invalid', { where, reason })));
   }
   const problems = json.ok
     ? issues.slice(0, 20).map((issue) => `${whereOf(issue)}: ${reasonOf(issue)}`.slice(0, 300))

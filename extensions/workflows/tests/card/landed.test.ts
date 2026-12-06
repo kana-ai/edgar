@@ -191,15 +191,32 @@ describe('a change another change holds', () => {
 });
 
 describe('the check against pull requests merged or closed lately', () => {
-  test('ends a change a pull request merged since the base already makes as covered, pushing nothing and naming it', async () => {
+  test('ends a change a pull request merged since the base already makes as covered before any review, pushing nothing and naming it', async () => {
     const state = world();
     state.closedPulls = ok([closedPull(31, 'merged')]);
     state.patches.set(31, [{ path: 'package.json', patch: upgrade }]);
     const driven = await drive(flow(state), state, team);
     expect(driven.cancelled?.code).toBe('error_change_covered');
-    expect(driven.reached.slice(-3)).toEqual(['landed', 'claim', 'ended']);
+    expect(driven.reached.slice(-4)).toEqual(['checked', 'early-landed', 'early-overlap', 'ended']);
+    expect(state.log).not.toContain('agent:review');
     expect(state.log).not.toContain('forge:branch');
     expect(state.drafts).toEqual([]);
+    expect(endedComment(state)).toContain(
+      'already merged in https://example.com/octo/example/pull/31',
+    );
+  });
+
+  test('still ends a change at the claim when a pull request that makes it merges during the review loop', async () => {
+    const state = world();
+    state.effects['review'] = [
+      (now) => {
+        now.closedPulls = ok([closedPull(31, 'merged')]);
+        now.patches.set(31, [{ path: 'package.json', patch: upgrade }]);
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_change_covered');
+    expect(driven.reached.slice(-3)).toEqual(['landed', 'claim', 'ended']);
     expect(endedComment(state)).toContain(
       'already merged in https://example.com/octo/example/pull/31',
     );
@@ -272,7 +289,7 @@ describe('the check against pull requests merged or closed lately', () => {
   test('reads the forge as background work, so a low quota refuses it before any step', async () => {
     const state = world();
     await drive(flow(state), state, team);
-    expect(state.closedReads.map((read) => read.background)).toEqual([true, true]);
+    expect(state.closedReads.map((read) => read.background)).toEqual([true, true, true]);
   });
 });
 
@@ -437,14 +454,18 @@ describe('a pull request merged or closed lately covers only the very same chang
 
 describe('a run that waited for an open run changing the same lines differently', () => {
   /**
-   * A world whose run waits for an open run changing the same line to 3.1.1, which then merges with the given patch.
+   * A world whose run, during its review, meets an open run changing the same line to 3.1.1, waits for it before the claim, and sees it merge with the given patch.
    * @param patch The merged pull request's patch.
    * @returns The world.
    */
   function waitingOn(patch: string): World {
     const state = world();
     const near = patchLines({ path: 'package.json', patch: otherVersion });
-    state.claims = [{ title: 'Bump minimatch to 3.1.1', pull: mergedNear, hunks: [near] }];
+    state.effects['review'] = [
+      (now) => {
+        now.claims = [{ title: 'Bump minimatch to 3.1.1', pull: mergedNear, hunks: [near] }];
+      },
+    ];
     state.effects['overlap-wait'] = [
       (now) => {
         now.claims = [];
@@ -491,12 +512,9 @@ describe('a run that waited for an open run changing the same lines differently'
     const state = waitingOn(otherVersion);
     const second = 'https://example.com/octo/example/pull/40';
     const near = patchLines({ path: 'package.json', patch: otherVersion });
-    state.effects['implement'] = [
-      () => undefined,
-      (now) => {
-        now.claims = [{ title: 'Bump minimatch to 3.1.0', pull: second, hunks: [near] }];
-      },
-    ];
+    state.effects['review']?.push((now) => {
+      now.claims = [{ title: 'Bump minimatch to 3.1.0', pull: second, hunks: [near] }];
+    });
     state.effects['overlap-wait']?.push((now) => {
       now.claims = [];
       now.closedPulls = ok([
@@ -509,6 +527,30 @@ describe('a run that waited for an open run changing the same lines differently'
     expect(driven.cancelled).toBeUndefined();
     expect(driven.reached.filter((step) => step === 'overlap-wait')).toHaveLength(2);
     expect(driven.reached.filter((step) => step === 'slot')).toHaveLength(2);
+  });
+
+  test('once a pull request it waited for before review merged another change, makes again on a fresh checkout only what is left', async () => {
+    const state = world();
+    const near = patchLines({ path: 'package.json', patch: otherVersion });
+    state.claims = [{ title: 'Bump minimatch to 3.1.1', pull: mergedNear, hunks: [near] }];
+    state.effects['early-wait'] = [
+      (now) => {
+        now.claims = [];
+        now.closedPulls = ok([closedPull(39, 'merged', 'Bump minimatch to 3.1.1')]);
+        now.patches.set(39, [{ path: 'package.json', patch: otherVersion }]);
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    const again = driven.reached.indexOf('early-again');
+    expect(driven.reached.slice(again, again + 4)).toEqual([
+      'early-again',
+      'early-landed',
+      'early-overlap',
+      'slot',
+    ]);
+    expect(driven.reached.filter((step) => step === 'review')).toHaveLength(1);
+    expect(state.drafts[0]?.body).toContain(mergedNear);
   });
 
   test('a run pinned to a base commit never starts again from a fresh checkout, and goes on', async () => {

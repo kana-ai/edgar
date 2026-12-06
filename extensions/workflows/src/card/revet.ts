@@ -11,7 +11,7 @@ import { VetReply } from './vetting';
 type DraftedState = z.infer<typeof Drafted>;
 
 /**
- * Sends a change the verifier held to its second look once the repository's CI passed on the head, or, for a push a revision or a review handed over to a repository with no CI, once Edgar's own checks passed on it, so a hold carried by a hand-over has a way out there too; at most once per head; a hold for what review left open is never judged again, since only a later revision's review can clear it; any other change, a head nothing passed or a head already judged again goes straight on to ready, with no session.
+ * Sends a change the verifier held to its second look once the repository's CI passed on the head, or, for a push a revision or a review handed over to a repository with no CI, once Edgar's own checks passed on it, so a hold carried by a hand-over has a way out there too; at most once per head; a hold for what review left open is never judged again, since only a later revision's review can clear it, and neither is a hold for checks only a person can run, since only a person who ran them can lift it; any other change, a head nothing passed or a head already judged again goes straight on to ready, with no session.
  * @param state The drafted state after CI decided.
  * @returns The state for the verifier, or the jump to ready.
  */
@@ -23,7 +23,7 @@ function revetDue(
     ready?.basis === 'forge'
       ? ready.checks !== undefined
       : ready?.basis === 'edgar_verify' && state.handed !== undefined;
-  const open = state.vetting.leftOpen ?? [];
+  const open = [...(state.vetting.leftOpen ?? []), ...(state.vetting.personChecks ?? [])];
   const due =
     state.vetting.verdict === 'hold' &&
     open.length === 0 &&

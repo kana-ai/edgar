@@ -74,7 +74,7 @@ export function numberIn(
 ): Result<number, CallFailure> {
   const [, named, number] = pullId.exec(upstreamId) ?? [];
   if (named === undefined || number === undefined)
-    return err(stop(problem(errors, 'error_flow_state_invalid', { step: 'slot' })));
+    return err(stop(problem(errors, 'error_flow_state_invalid')));
   if (named.toLowerCase() !== repository.toLowerCase())
     return err(
       stop(problem(errors, 'error_pull_repository_mismatch', { target: upstreamId, repository })),
@@ -716,7 +716,7 @@ export async function applied(
     return ok(new Jump('threaded', { ...state, review: { ...state.review, stopped } }));
   }
   if ('refusal' in said) {
-    const found = problem(errors, 'error_flow_declined', { step: 'fix', reason: said.refusal });
+    const found = problem(errors, 'error_flow_declined', { reason: said.refusal });
     const why = `I did not apply them: ${plain(said.refusal)} I pushed nothing.`;
     const text = [why, ...unreadText(state)].join(' ');
     return ok(await halted(ports, context, state, text, found, 'source'));

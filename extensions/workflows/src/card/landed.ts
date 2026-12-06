@@ -17,10 +17,11 @@ import {
   landedLimit,
   type ChangedLines,
   type LandedPull,
+  type Reviewable,
   type Seen,
   type Vetted,
 } from '../shared/state';
-import { changeHash, likeness, type Likeness } from './claim';
+import { bounded, changeHash, likeness, type Checked, type Likeness } from './claim';
 
 /** How far back a pull request closed without merging still counts, in days. */
 const closedDays = 30;
@@ -150,9 +151,9 @@ function unread<T>(ports: CardPorts, context: StepContext, state: T, failure: Pr
   return state;
 }
 
-/** What one check reads against: the vetted state, the run's changed lines, the links of the pull requests its card's own runs opened, and the signal of its background reads. */
+/** What one check reads against: the checked state, the run's changed lines, the links of the pull requests its card's own runs opened, and the signal of its background reads. */
 interface Search {
-  readonly state: z.infer<typeof Vetted>;
+  readonly state: Checked;
   readonly own: readonly ChangedLines[];
   readonly family: ReadonlySet<string>;
   readonly signal: AbortSignal;
@@ -321,18 +322,50 @@ async function matched(
 
 /**
  * The earliest close a check lists: 30 days ago, or the time the run's base was read when that is earlier.
- * @param state The vetted state.
+ * @param state The checked state.
  * @param now The time now.
  * @returns The time.
  */
-function sinceOf(state: z.infer<typeof Vetted>, now: number): Date {
+function sinceOf(state: Checked, now: number): Date {
   const window = now - closedDays * day;
   const read = state.slot.at === undefined ? window : Date.parse(state.slot.at);
   return new Date(Math.min(window, read));
 }
 
 /**
- * Before the claim, reads afresh the pull requests into the project's default branch merged since the run's base and those closed without merging in the last 30 days, and keeps for the claim what `matched` finds; after a wait for other runs it may take the list the forge kept from the last minute and reads at most 3 pages. Every forge read is background work, so a low quota refuses it first; a forge that cannot list them, a rate limit or any failure to read is noted on the run's log and leaves the run as it would be without the check, never covered and never failed. A run that claimed its branch and a run with no changed lines are not checked, and a replay ends at vetting, before this step.
+ * Reads afresh the pull requests into the project's default branch merged since the run's base and those closed without merging in the last 30 days, and keeps on the state what `matched` finds for the step after it; after a wait for other runs that still names one it may take the list the forge kept from the last minute and reads at most 3 pages. Every forge read is background work, so a low quota refuses it first; a forge that cannot list them, a rate limit or any failure to read is noted on the run's log and leaves the run as it would be without the check, never covered and never failed. A run with no changed lines is not checked.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The checked state.
+ * @param own The run's changed lines.
+ * @param signal Stops the calls.
+ * @returns The state, with what the step after it acts on.
+ */
+async function landedRead<S extends Checked>(
+  ports: CardPorts,
+  context: StepContext,
+  state: S,
+  own: readonly ChangedLines[],
+  signal: AbortSignal,
+): Promise<Result<S, CallFailure>> {
+  const forge = ports.forges.get(state.project.mount);
+  if (own.length === 0 || forge?.closedPulls === undefined) return ok(state);
+  const family = await ports.family(context);
+  if (!family.ok) return family;
+  const { repository, defaultBranch } = state.project;
+  const since = sinceOf(state, ports.now().getTime());
+  const background = inBackground(signal);
+  const again = (state.waiting?.near.length ?? 0) > 0;
+  const request = { repository, base: defaultBranch, since, fresh: !again, pages: again ? 3 : 10 };
+  const listed = await forge.closedPulls(request, background);
+  if (!listed.ok) return ok(unread(ports, context, state, listed.error));
+  const search = { state, own, family: new Set(family.value), signal: background };
+  const found = await matched(ports, context, forge, search, listed.value);
+  return ok(found.ok ? { ...state, ...found.value } : unread(ports, context, state, found.error));
+}
+
+/**
+ * Before the claim, reads the pull requests merged or closed lately against the lines the last review round recorded, as `landedRead` says, and keeps for the claim what it finds. A run that claimed its branch is not checked, and a replay ends at vetting, before this step.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The vetted state.
@@ -345,22 +378,30 @@ export async function landedChecked(
   state: z.infer<typeof Vetted>,
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Vetted>, CallFailure>> {
-  const own = state.rounds.at(-1)?.hunks ?? [];
-  const forge = ports.forges.get(state.project.mount);
-  if (state.claimed === true || own.length === 0 || forge?.closedPulls === undefined)
-    return ok(state);
-  const family = await ports.family(context);
-  if (!family.ok) return family;
-  const { repository, defaultBranch } = state.project;
-  const since = sinceOf(state, ports.now().getTime());
-  const background = inBackground(signal);
-  const again = state.waiting !== undefined;
-  const request = { repository, base: defaultBranch, since, fresh: !again, pages: again ? 3 : 10 };
-  const listed = await forge.closedPulls(request, background);
-  if (!listed.ok) return ok(unread(ports, context, state, listed.error));
-  const search = { state, own, family: new Set(family.value), signal: background };
-  const found = await matched(ports, context, forge, search, listed.value);
-  return ok(found.ok ? { ...state, ...found.value } : unread(ports, context, state, found.error));
+  if (state.claimed === true) return ok(state);
+  return landedRead(ports, context, state, state.rounds.at(-1)?.hunks ?? [], signal);
+}
+
+/**
+ * Before the first review round, reads the lines the change replaces from the checkout, as a round records them, keeps them on the state, and reads the pull requests merged or closed lately against them, as `landedRead` says, for `early-overlap` to act on. A replay reads nothing, so it never meets the fix it replays.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The reviewable state.
+ * @param signal Stops the calls.
+ * @returns The state, with the lines and what `early-overlap` acts on, or the failure to read the checkout.
+ */
+export async function earlyLanded(
+  ports: CardPorts,
+  context: StepContext,
+  state: z.infer<typeof Reviewable>,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Reviewable>, CallFailure>> {
+  const replay = await ports.replay(context);
+  if (!replay.ok || replay.value) return replay.ok ? ok(state) : replay;
+  const tree = await ports.tree(state.slot, signal);
+  if (!tree.ok) return tree;
+  const hunks = bounded(tree.value.hunks);
+  return landedRead(ports, context, { ...state, hunks }, hunks, signal);
 }
 
 /**

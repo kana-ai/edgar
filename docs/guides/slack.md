@@ -21,7 +21,7 @@ It listens with Socket Mode, so EDGAR needs no public URL. The channel runs only
 
 ### What a run's thread hears
 
-- When EDGAR ends a run because it failed, ran out of time, waited too long or was parked, Slack hears nothing: its card comment names the step it stopped at and why, and links its run's page, such as "Open run ENG-412 · Triage".
+- When EDGAR ends a run because it failed, ran out of time, waited too long or was parked, Slack hears nothing: its card comment says why it stopped, and links its run's page by the card's key, such as "Open run ENG-412".
 - When a run's card is closed while its question waits, the question's thread says "No longer needed. Now cancelled." once. Any other cancel, from the run's page or by EDGAR itself, and a quiet stop, are told nowhere.
 - When a member answers a question, from Slack, the web app or a comment on the card, the run's latest thread says "Answered by <name>: <the answer>. Picking it back up." once, when the run takes the answer. An answer given in Slack that EDGAR cannot take gets a reply in its thread saying why, such as a Slack address that is no member's, and that the question is still open. It names the person, never their address. An answer from someone who is not a member names nobody.
 - When the run then asks another question, it goes into the same thread as one message, "Requires a human again (@person): <question>", with that question's buttons. It tags whoever answered there last, found as every person a notice names is, or names them when Slack knows them by neither a linked account nor their address. A reminder in the thread tags the account each person has linked at the time it is posted. The card is not posted again, also when nobody answered there yet.

@@ -14,8 +14,8 @@ import {
 } from '@edgar/engine';
 import { z } from 'zod';
 import { cardAgents, cardAnswers, deployWaitSeconds, mergeWaitSeconds } from './catalog';
-import { claimed, overlapCheckSeconds, overlapRechecked } from './claim';
-import { landedChecked } from './landed';
+import { claimed, earlyClaimed, overlapCheckSeconds, overlapRechecked } from './claim';
+import { earlyLanded, landedChecked } from './landed';
 import { partEnded } from './parts';
 import {
   behind,
@@ -60,6 +60,7 @@ import {
   PullConflict,
   PullPushed,
   PullReadied,
+  Reviewable,
   Vetted,
 } from '../shared/state';
 import { Reply } from '../shared/reply';
@@ -141,7 +142,52 @@ function claimSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       jumps: ['landed'],
       input: z.unknown(),
       output: Vetted,
-      run: (context) => overlapRechecked(ports, context),
+      run: (context) => overlapRechecked(ports, context, 'overlap-wait', Vetted, 'landed'),
+    }),
+  ];
+}
+
+/**
+ * The same check as before the claim, run once the change passed its first verify and before its first review round, so a change another already makes ends before any review is paid: the read of the change's lines and of the pull requests merged or closed lately, the check against them and the other open runs, which claims nothing, and the same silent wait, checked again every 30 minutes, for an open run that changes some of the same lines differently.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+export function earlySteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    idempotent(
+      'early-landed',
+      4,
+      { input: Reviewable, output: Reviewable },
+      (state) => state.project.repository,
+      (context, state, signal) => earlyLanded(ports, context, state, signal),
+    ),
+    defineLocalStep({
+      name: 'early-overlap',
+      stage: 4,
+      kind: 'local',
+      jumps: ['ended', 'early-wait', 'stage-review', 'slot'],
+      input: Reviewable,
+      output: z.union([Reviewable, Planned, Halt]),
+      run: (context, state) => earlyClaimed(ports, context, state),
+    }),
+    defineWaitStep({
+      name: 'early-wait',
+      stage: 4,
+      kind: 'wait',
+      on: 'time',
+      timeoutSeconds: overlapCheckSeconds,
+      outlivesDeadline: true,
+      input: Reviewable,
+      output: z.unknown(),
+    }),
+    defineLocalStep({
+      name: 'early-again',
+      stage: 4,
+      kind: 'local',
+      jumps: ['early-landed'],
+      input: z.unknown(),
+      output: Reviewable,
+      run: (context) => overlapRechecked(ports, context, 'early-wait', Reviewable, 'early-landed'),
     }),
   ];
 }

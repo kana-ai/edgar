@@ -304,7 +304,25 @@ const Decision = z.strictObject({
   by: z.literal('edgar').exactOptional(),
 });
 
-/** After triage decided to work; `replan` is set once the plan went back to the planner, at most `maxReplans` times a run; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage; `decisions` are what was decided when the planner asked, oldest first, absent before the first; `typedValueRefused` is set once a question was sent back for offering an option that needs a person to type a value; `askLimitReached` once a question was sent back because people had already answered as many as a run may ask; `moveRefused` says why Edgar could not move the card where the planner said, once it sent the planner back for it; `declineRefused` why Edgar did not take the planner's decline of a scanner finding, once it sent the planner back for it. */
+/** The lines a finding is about, 1-based on the new side of the change, first to last. */
+const FindingLines = z
+  .strictObject({ start: z.int().min(1), end: z.int().min(1) })
+  .refine((lines) => lines.end >= lines.start, { message: 'end is before start' });
+
+/** One review finding: its id, the file and what is wrong; a reviewer that places it also gives the lines, how much it matters, why, and the exact text that replaces those lines, an empty one deleting them, and a bouncer that upholds it says how it reproduced it. `personCheck` marks a finding whose only demand is a proof the session cannot give, such as a live run against a real database server, so a person runs that check and it never blocks the change. A finding stored before these existed has none of them. */
+export const Finding = z.strictObject({
+  id: z.string().min(1).max(100),
+  path: z.string().min(1).max(500),
+  line: FindingLines.exactOptional(),
+  severity: z.enum(['blocker', 'major', 'suggestion']).exactOptional(),
+  summary: prose(1000),
+  why: prose(1000).exactOptional(),
+  suggestion: z.string().max(20_000).exactOptional(),
+  evidence: prose(2000).exactOptional(),
+  personCheck: z.literal(true).exactOptional(),
+});
+
+/** After triage decided to work; `replan` is set once the plan went back to the planner, at most `maxReplans` times a run; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage; `decisions` are what was decided when the planner asked, oldest first, absent before the first; `typedValueRefused` is set once a question was sent back for offering an option that needs a person to type a value; `askLimitReached` once a question was sent back because people had already answered as many as a run may ask; `moveRefused` says why Edgar could not move the card where the planner said, once it sent the planner back for it; `declineRefused` why Edgar did not take the planner's decline of a scanner finding, once it sent the planner back for it; `personChecks` are the checks only a person can run that a review upheld before the plan went back, so a new plan's review loop still holds the change for them, absent before any. */
 export const Triaged = Seen.extend({
   reason: z.string(),
   replan: Replan.nullable(),
@@ -315,6 +333,7 @@ export const Triaged = Seen.extend({
   askLimitReached: z.literal(true).exactOptional(),
   moveRefused: z.string().exactOptional(),
   declineRefused: z.string().exactOptional(),
+  personChecks: z.array(Finding).max(50).exactOptional(),
 });
 
 /** After triage asked a person first: its reason or question, and, when it asks to close the scanner finding the card is, the note and why; a question stored before it could has none. */
@@ -341,23 +360,6 @@ export const Deciding = Triaged.extend({
 export const Planned = Triaged.extend({
   plan: Plan,
   frozen: z.strictObject({ input: json, configuration: json, digest: z.string() }),
-});
-
-/** The lines a finding is about, 1-based on the new side of the change, first to last. */
-const FindingLines = z
-  .strictObject({ start: z.int().min(1), end: z.int().min(1) })
-  .refine((lines) => lines.end >= lines.start, { message: 'end is before start' });
-
-/** One review finding: its id, the file and what is wrong; a reviewer that places it also gives the lines, how much it matters, why, and the exact text that replaces those lines, an empty one deleting them, and a bouncer that upholds it says how it reproduced it. A finding stored before these existed has none of them. */
-export const Finding = z.strictObject({
-  id: z.string().min(1).max(100),
-  path: z.string().min(1).max(500),
-  line: FindingLines.exactOptional(),
-  severity: z.enum(['blocker', 'major', 'suggestion']).exactOptional(),
-  summary: prose(1000),
-  why: prose(1000).exactOptional(),
-  suggestion: z.string().max(20_000).exactOptional(),
-  evidence: prose(2000).exactOptional(),
 });
 
 /** The bouncer's risk of the change as it will ship once the upheld findings are fixed, with its reason. */
@@ -394,7 +396,7 @@ export type ChangedLines = z.infer<typeof ChangedLines>;
 /** One line of a review fix's commit message: the finding fixed, by its id, and what the fix does, in one line. */
 export const FixLine = z.strictObject({ id: z.string().min(1).max(100), message: prose(72) });
 
-/** The recorded facts of one review round: the whole diff against the base after it, the lines it replaces in each file, the tree's fingerprint, the findings upheld and dropped, why the reviewer could not read the change, if it could not, the bouncer's risk, what the fixer said it changed for the round and the line it gave each finding it fixed, which a round stored before them lacks. */
+/** The recorded facts of one review round: the whole diff against the base after it, the lines it replaces in each file, the tree's fingerprint, the findings upheld and dropped, why the reviewer could not read the change, if it could not, the bouncer's risk, what the fixer said it changed for the round and the line it gave each finding it fixed, and the upheld findings only a person can check, which never count as upheld, so they never reach the fixer nor hold the loop open; a round stored before them lacks them. */
 export const RoundFacts = z.strictObject({
   round: z.int().min(1),
   changedPaths: z.array(z.string()),
@@ -411,6 +413,7 @@ export const RoundFacts = z.strictObject({
   changed: prose(roundChangedLimit).exactOptional(),
   fixes: z.array(FixLine).exactOptional(),
   hunks: z.array(ChangedLines).max(changedFilesLimit).exactOptional(),
+  personChecks: z.array(Finding).exactOptional(),
 });
 
 /** A refusal the implementer can act on: the problem's code, its sentence, and for work left undone how many parts were listed, which refusals stored before it was kept lack. */
@@ -447,7 +450,22 @@ export const PullContext = z.strictObject({
 /** What a review of a person's pull request reads besides its diff. */
 export type PullContext = z.infer<typeof PullContext>;
 
-/** After the run's checkout was made at its base commit, with the loops' history: the implementer's refusals and the review rounds, and what its last reply said for the commit and the pull request; `context` is what pr.review read of the pull request, which card.to-pr has none of; `basePassed` names the checks that passed on the base commit, which verify does not run there again in the run; `extraRound` is set once a review that could not read the change got its one more round, so the next such review plans the change again; `stopped` is why a revision's review loop stopped short of clean, so its checks run once more on the tree it pushes and it goes straight to the verifier, which a card run never has; `recheck` is what an earlier revision's review left open, which the bouncer of a revision's first review round upholds or drops beside the reviewer's findings. */
+/** Another change that touches lines the run changes, differently: its title and its pull request's link once it has one. */
+export const NearChange = z.strictObject({
+  title: z.string().max(1000),
+  url: z.string().max(2000).exactOptional(),
+});
+
+/** The most other changes a waiting run names. */
+export const nearLimit = 5;
+
+/** When a run began to wait for other open runs that change some of the same lines differently, and which they are. */
+const Waiting = z.strictObject({
+  since: z.iso.datetime(),
+  near: z.array(NearChange).max(nearLimit),
+});
+
+/** After the run's checkout was made at its base commit, with the loops' history: the implementer's refusals and the review rounds, and what its last reply said for the commit and the pull request; `context` is what pr.review read of the pull request, which card.to-pr has none of; `basePassed` names the checks that passed on the base commit, which verify does not run there again in the run; `extraRound` is set once a review that could not read the change got its one more round, so the next such review plans the change again; `stopped` is why a revision's review loop stopped short of clean, so its checks run once more on the tree it pushes and it goes straight to the verifier, which a card run never has; `recheck` is what an earlier revision's review left open, which the bouncer of a revision's first review round upholds or drops beside the reviewer's findings; `waiting` is when the run began to wait for other open runs that change some of the same lines differently and which they are, kept through the review loop once the check before review waited, so the waits before review and before the claim share one 3-day limit, and kept past the wait before the claim only when it ran out, so the pull request names them. */
 export const Slotted = Planned.extend({
   slot: slotFacts,
   failures: z.array(Failure),
@@ -460,6 +478,7 @@ export const Slotted = Planned.extend({
   basePassed: z.array(z.string().min(1)).max(50).exactOptional(),
   stopped: z.string().min(1).max(2000).exactOptional(),
   recheck: z.array(Finding).max(50).exactOptional(),
+  waiting: Waiting.exactOptional(),
 });
 
 /** After the implementer named the test it added, or none. */
@@ -510,10 +529,19 @@ export const diffLimit = 60_000;
 /** A diff for the reviewer, cut at a line within the limit. */
 const ReviewDiff = z.strictObject({ text: z.string().max(diffLimit), cut: z.boolean() });
 
-/** After the checks, with the change's diff against the base for the reviewer, cut at a line within the limit, and, for a round after a fix when the project turns `full_first_review` on, the diff against the commit the last round saved, which a state from before it lacks. */
+/** What a check for another change that already makes the run's change keeps on the state, before the first review round and again before the claim: `landed` is a pull request merged since the run's base, or closed without merging lately, that provably makes the same change, `touched` one closed without merging that changed some of the same lines differently, and `moved` one the run waited for that merged with another change. */
+const covers = {
+  landed: LandedPull.exactOptional(),
+  touched: LandedPull.exactOptional(),
+  moved: LandedPull.exactOptional(),
+};
+
+/** After the checks, with the change's diff against the base for the reviewer, cut at a line within the limit, and, for a round after a fix when the project turns `full_first_review` on, the diff against the commit the last round saved, which a state from before it lacks; before the first review round, `hunks` holds the lines the change replaces, as a round records them, and the check before review keeps what it found, both dropped once the run goes on to review. */
 export const Reviewable = Verified.extend({
   diff: ReviewDiff,
   delta: ReviewDiff.exactOptional(),
+  hunks: z.array(ChangedLines).max(changedFilesLimit).exactOptional(),
+  ...covers,
 });
 
 /** The most findings a reviewer lists in one round. */
@@ -539,12 +567,13 @@ export const Findings = Verified.extend({
   diffStat: DiffStat.exactOptional(),
 });
 
-/** After the bouncer upheld the findings it reproduced and dropped the rest, with a reason each, and rated the risk of the change as it will ship; `unreviewed` is why the reviewer could not read the change, which no bouncer sees, drops or rates, and a round stored before the risk has none. */
+/** After the bouncer upheld the findings it reproduced and dropped the rest, with a reason each, and rated the risk of the change as it will ship; `unreviewed` is why the reviewer could not read the change, which no bouncer sees, drops or rates, a round stored before the risk has none, and `personChecks` are the upheld findings only a person can check, kept apart from `upheld`, which a state stored before them lacks. */
 export const Bounced = Findings.extend({
   upheld: z.array(Finding),
   dropped: z.array(z.strictObject({ finding: Finding, reason: z.string().min(1) })),
   unreviewed: z.string().nullable(),
   risk: BouncerRisk.exactOptional(),
+  personChecks: z.array(Finding).max(upheldLimit).exactOptional(),
 });
 
 /** What one evidence provider gave the run, by its mount: the markdown section for the pull request body with the names of its files kept in the run's folder and the public name of each image among them, or the code of the failure that leaves only a note; an entry from before public names has none. */
@@ -592,7 +621,7 @@ const Untested = z.strictObject({ what: prose(300), why: prose(1000) });
 /** One thing a review left open: what and why, as the hold lists it, with the path of the finding it came from, which an entry stored before paths were kept lacks. */
 const LeftOpen = Untested.extend({ path: z.string().min(1).max(500).exactOptional() });
 
-/** What the verifier answers: what no check proved, the risk with its reason, whether the change may go to a ready pull request or must stay a draft, what the diff does in its words, and for a hold what a person reviewing the draft must check, as a question, with the answer it recommends; a reply from before those last fields has none. `unjudged` is never the verifier's either: Edgar sets it on the hold a push nobody judged carries, kept while that hold holds, so a person's mark-ready never lifts it; `leftOpen` is never the verifier's: Edgar sets it on a change pushed with what its review still upholds, which holds the change until a later revision's review clears it, whatever a second look says; an empty list is a revision's review that left nothing open, and none is a verdict that did not review the change; each entry keeps the path of the finding it came from, so a later revision's review finds it again. */
+/** What the verifier answers: what no check proved, the risk with its reason, whether the change may go to a ready pull request or must stay a draft, what the diff does in its words, and for a hold what a person reviewing the draft must check, as a question, with the answer it recommends; a reply from before those last fields has none. `unjudged` is never the verifier's either: Edgar sets it on the hold a push nobody judged carries, kept while that hold holds, so a person's mark-ready never lifts it; `leftOpen` is never the verifier's: Edgar sets it on a change pushed with what its review still upholds, which holds the change until a later revision's review clears it, whatever a second look says; an empty list is a revision's review that left nothing open, and none is a verdict that did not review the change; each entry keeps the path of the finding it came from, so a later revision's review finds it again. `personChecks` is never the verifier's either: Edgar sets it on a change whose review upheld checks only a person can run, each with the path it is about, which holds the change as a draft until a person marks it ready; a verdict from before it, or with none, has none. */
 export const Vetting = z.strictObject({
   untested: z.array(Untested).max(50),
   risk: z.enum(['low', 'medium', 'high']),
@@ -603,26 +632,13 @@ export const Vetting = z.strictObject({
   recommendation: HoldOption.optional(),
   leftOpen: z.array(LeftOpen).max(50).exactOptional(),
   unjudged: z.literal(true).exactOptional(),
+  personChecks: z.array(prose(600)).max(50).exactOptional(),
 });
 
-/** Another change that touches lines the run changes, differently: its title and its pull request's link once it has one. */
-export const NearChange = z.strictObject({
-  title: z.string().max(1000),
-  url: z.string().max(2000).exactOptional(),
-});
-
-/** The most other changes a waiting run names. */
-export const nearLimit = 5;
-
-/** After the verifier read the change; `landed` is a pull request merged since the run's base, or closed without merging lately, that provably makes the same change, `touched` one closed without merging that changed some of the same lines differently, each found before the claim; `waiting` is when the run began to wait for other open runs that change some of the same lines differently and which they are, kept past the wait only when it ran out, so the pull request names them; and `claimed` is set once the run claimed its branch, so no other run's change of the same lines pushes after it. */
+/** After the verifier read the change, with what the check before the claim found, and `claimed`, set once the run claimed its branch, so no other run's change of the same lines pushes after it. */
 export const Vetted = Reviewed.extend({
   vetting: Vetting,
-  landed: LandedPull.exactOptional(),
-  touched: LandedPull.exactOptional(),
-  moved: LandedPull.exactOptional(),
-  waiting: z
-    .strictObject({ since: z.iso.datetime(), near: z.array(NearChange).max(nearLimit) })
-    .exactOptional(),
+  ...covers,
   claimed: z.literal(true).exactOptional(),
 });
 

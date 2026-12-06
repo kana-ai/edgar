@@ -13,15 +13,27 @@ import {
 } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { touchedProtected } from './push';
-import { HoldOption, Reviewed, Vetted, Vetting, type Halt, type HoldAnswer } from '../shared/state';
+import {
+  type Finding,
+  HoldOption,
+  Reviewed,
+  Vetted,
+  Vetting,
+  type Halt,
+  type HoldAnswer,
+} from '../shared/state';
+import { personFindings } from '../verdicts/review';
 import { halted, moved } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
 import { advised, ask, heard, optionsOf } from './questions';
 
+/** The fields of a verdict only Edgar sets, never the verifier's reply. */
+const edgarOnly = { leftOpen: true, unjudged: true, personChecks: true } as const;
+
 /** What the verifier must answer: a hold also names what a person reviewing the draft must check, as a question, and the answer it recommends, so a hold without them goes back to the verifier. */
 export const VetReply = z.discriminatedUnion('verdict', [
-  Vetting.omit({ leftOpen: true, unjudged: true }).extend({ verdict: z.literal('ship') }),
-  Vetting.omit({ leftOpen: true, unjudged: true }).extend({
+  Vetting.omit(edgarOnly).extend({ verdict: z.literal('ship') }),
+  Vetting.omit(edgarOnly).extend({
     verdict: z.literal('hold'),
     question: Vetting.shape.question.unwrap(),
     recommendation: HoldOption,
@@ -57,7 +69,7 @@ export async function vetted(
 }
 
 /**
- * Decides what a vetted change needs before the branch, the one gate every way to the branch passes, with the verifier on or off: a replay ends here with the change, its findings and the verdict in its state, and nothing reaches the forge; otherwise it goes on to the evidence when it touches no protected path and the project asks no approval, also when the verifier held it, since its pull request then stays a draft for the person who merges it; otherwise it owes one plain question with the answer Edgar recommends and parks on a person.
+ * Decides what a vetted change needs before the branch, the one gate every way to the branch passes, with the verifier on or off: a change whose review upheld checks only a person can run is held, as personHeld says; a replay ends here with the change, its findings and the verdict in its state, and nothing reaches the forge; otherwise it goes on to the evidence when it touches no protected path and the project asks no approval, also when the verifier held it, since its pull request then stays a draft for the person who merges it; otherwise it owes one plain question with the answer Edgar recommends and parks on a person.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param next The vetted state.
@@ -70,13 +82,14 @@ export async function cleared(
 ): Promise<
   Result<z.infer<typeof Vetted> | Jump<'evidence' | 'ended', z.infer<typeof Vetted>>, CallFailure>
 > {
+  const vetting = personHeld(next.vetting, next);
+  const held = { ...next, vetting };
   const replay = await ports.replay(context);
   if (!replay.ok) return replay;
-  if (replay.value) return ok(new Jump('ended', next));
-  const { vetting } = next;
+  if (replay.value) return ok(new Jump('ended', held));
   const touched = touchedProtected(next);
   const approval = next.project.approvals.length > 0;
-  if (touched.length === 0 && !approval) return ok(new Jump('evidence', next));
+  if (touched.length === 0 && !approval) return ok(new Jump('evidence', held));
   const reason =
     touched.length === 0
       ? vetting.riskReason
@@ -84,14 +97,14 @@ export async function cleared(
   const shown = (asking: Asking): Asking => withEvidence(asking, next.evidence);
   const advice =
     vetting.verdict === 'hold'
-      ? advised(shown(holdQuestion(reason, vetting.question)), vetting.recommendation)
+      ? advised(shown(holdQuestion(reason, vetting.question)), vetting.recommendation ?? 'ship')
       : advised(
           shown(touched.length === 0 ? approvalQuestion(ranOf(next).text) : holdQuestion(reason)),
           'ship',
         );
   const options = optionsOf(HoldOption.options);
   return ok(
-    await ask(ports, context, next, {
+    await ask(ports, context, held, {
       waitStep: 'hold',
       options,
       ...advice,
@@ -128,7 +141,7 @@ export async function released(
     return ok(heard(state.value, answer?.text));
   }
   const found = problem(errors, 'error_flow_stopped', {
-    step: 'the question about the unproven change',
+    question: 'the question about the unproven change',
   });
   return ok(await halted(ports, context, state.value, stoppedText, found));
 }
@@ -151,7 +164,7 @@ const leftRisks: Record<z.infer<typeof Vetting>['risk'], z.infer<typeof Vetting>
 };
 
 /**
- * Holds a verdict on a change pushed with findings the review still upholds, or with a review loop that stopped short of clean: each finding, with its path, or the stop, is left open, listed as untested and kept apart, so the pull request stays a draft that names them whatever a second look says, at a risk of at least medium; a review that left nothing open says so with an empty list, so a hold it once left can lift.
+ * Holds a verdict on a change pushed with findings the review still upholds, or with a review loop that stopped short of clean: each finding, with its path, or the stop, is left open, listed as untested and kept apart, so the pull request stays a draft that names them whatever a second look says, at a risk of at least medium; a review that left nothing open says so with an empty list, so a hold it once left can lift; checks only a person can run hold it too, as personHeld says.
  * @param vetting The verifier's verdict, or the one with the vet stage off.
  * @param state The reviewed state, whose last round holds the findings.
  * @param stopped Why the review loop stopped short of clean, if it did.
@@ -174,16 +187,72 @@ export function heldOpen(
       ? []
       : [{ what: cutAtWord(stopped, 300), why: 'My review stopped short of clean.' }];
   const leftOpen = [...placed, ...stop];
-  if (leftOpen.length === 0) return { ...vetting, leftOpen };
+  if (leftOpen.length === 0) return personHeld({ ...vetting, leftOpen }, state);
+  return personHeld(
+    {
+      ...vetting,
+      untested: [...found, ...vetting.untested].slice(0, 50),
+      risk: leftRisks[vetting.risk],
+      riskReason: stopped ?? 'My review still upholds findings in this change.',
+      verdict: 'hold',
+      question:
+        vetting.question ?? 'Should a person check what my review left open before the merge?',
+      recommendation: vetting.recommendation ?? 'stop',
+      leftOpen,
+    },
+    state,
+  );
+}
+
+/** Why a change is held when nothing else holds it but checks only a person can run. */
+const personReason =
+  'My review found checks that my session cannot run, since it has no network, no containers and no real services, so a person must run them before the merge.';
+
+/**
+ * Names a check only a person can run as a verdict lists it: what it asks, with the path it is about.
+ * @param finding The check.
+ * @returns Its line.
+ */
+function personLine(finding: z.infer<typeof Finding>): string {
+  const summary = finding.summary.replace(/\s+/g, ' ').replace(/[.!?]+$/, '');
+  return cutAtWord(`${summary} (${finding.path})`, 600);
+}
+
+/**
+ * Asks a person to run the checks the session cannot, naming each, after the question a hold from elsewhere already asks, within the length a verdict's question keeps.
+ * @param checks The checks.
+ * @param asked The question a hold from elsewhere asks, if any.
+ * @returns The question.
+ */
+function personQuestion(checks: readonly string[], asked: string | undefined): string {
+  const own = asked === undefined ? '' : `${cutAtWord(asked.trim(), 140).replace(/[.!?]*$/, '?')} `;
+  const opening = `${own}Can a person run ${checks.length === 1 ? 'this check' : `these ${checks.length} checks`} before the merge, which my session cannot run: `;
+  return `${opening}${cutAtWord(checks.join('; '), 299 - opening.length)}?`;
+}
+
+/**
+ * Holds a verdict on a change whose review upheld checks only a person can run, also before a plan went back: the pull request stays a draft that lists each of them, its question asks the hold's own question first and then names them, a hold from elsewhere keeps its reason, the risk is at least medium, and a check rated a blocker, or not rated, recommends stop; a change with none keeps its verdict, and so does a verdict that already lists them, so applying it twice gives the same verdict.
+ * @param vetting The verdict.
+ * @param state The review rounds and the checks carried across a plan sent back.
+ * @returns The verdict, held when any person check is upheld.
+ */
+function personHeld(
+  vetting: z.infer<typeof Vetting>,
+  state: Pick<z.infer<typeof Reviewed>, 'rounds' | 'personChecks'>,
+): z.infer<typeof Vetting> {
+  const found = personFindings(state);
+  if (found.length === 0 || vetting.personChecks !== undefined) return vetting;
+  const personChecks = found.map(personLine);
+  const minor: readonly (string | undefined)[] = ['major', 'suggestion'];
+  const blocker = found.some((finding) => !minor.includes(finding.severity));
+  const held = vetting.verdict === 'hold';
   return {
     ...vetting,
-    untested: [...found, ...vetting.untested].slice(0, 50),
     risk: leftRisks[vetting.risk],
-    riskReason: stopped ?? 'My review still upholds findings in this change.',
+    riskReason: held ? vetting.riskReason : personReason,
     verdict: 'hold',
-    question:
-      vetting.question ?? 'Should a person check what my review left open before the merge?',
-    recommendation: vetting.recommendation ?? 'stop',
-    leftOpen,
+    question: personQuestion(personChecks, held ? vetting.question : undefined),
+    recommendation: blocker ? 'stop' : (vetting.recommendation ?? 'ship'),
+    personChecks,
   };
 }

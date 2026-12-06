@@ -34,6 +34,7 @@ import {
   reviewDone,
   reviewDoneSummary,
   revisedText,
+  reviewStopText,
   type HeldFor,
   type PullStanding,
   type RevisedOutcome,
@@ -182,7 +183,7 @@ const RevisedCheck = z.strictObject({
   advisory: z.literal(true).exactOptional(),
 });
 
-/** After the reviser answered without a question; the checks, the gates and the push fill in as they run, with the verifier's verdict on the revision, the findings review still upholds, why the review loop stopped short of clean, what refused the edits other than a failing check, and the reviser's last question when it still had one past the answers Edgar gives, which a state from before the gates lacks. */
+/** After the reviser answered without a question; the checks, the gates and the push fill in as they run, with the verifier's verdict on the revision, the findings review still upholds, why the review loop stopped short of clean, what refused the edits other than a failing check, the files of edits the gates held back, and the reviser's last question when it still had one past the answers Edgar gives, which a state from before the gates, or from before the files were kept, lacks. */
 const Revised = Ready.extend({
   said: ReviserReply.omit({ question: true }),
   verify: z
@@ -196,6 +197,7 @@ const Revised = Ready.extend({
   open: z.array(Finding).exactOptional(),
   stopped: z.string().min(1).max(2000).exactOptional(),
   refusal: z.strictObject({ code: z.string(), message: z.string() }).exactOptional(),
+  unpushed: z.array(z.string().min(1)).max(100).exactOptional(),
   ran: VerifyFacts.exactOptional(),
   asked: prose(240).exactOptional(),
 });
@@ -270,8 +272,7 @@ async function taken(
   const raw = await ports.parent(context, input.runId);
   if (!raw.ok) return raw;
   const parent = Parent.safeParse(raw.value);
-  if (!parent.success)
-    return err(stop(problem(errors, 'error_flow_state_invalid', { step: 'parent' })));
+  if (!parent.success) return err(stop(problem(errors, 'error_flow_state_invalid')));
   const project = await ports.project(context);
   if (!project.ok) return project;
   const { plan, branch, pull, instructions = [] } = parent.data;
@@ -553,8 +554,7 @@ async function gated(
   const raw = await ports.parent(context, state.input.runId);
   if (!raw.ok) return raw;
   const parent = GateParent.safeParse(raw.value);
-  if (!parent.success)
-    return err(stop(problem(errors, 'error_flow_state_invalid', { step: 'parent' })));
+  if (!parent.success) return err(stop(problem(errors, 'error_flow_state_invalid')));
   const {
     extraRound: _extraRound,
     basePassed: _basePassed,
@@ -693,7 +693,7 @@ function blockOf(
 }
 
 /**
- * The revised state for edits the gates hold back before any push, as a review that still blocks them, a protected path or a person's stop: what verify ran, the findings review upholds, why the loop stopped, and the refusal the reply names.
+ * The revised state for edits the gates hold back before any push, as a review that still blocks them, a protected path or a person's stop: what verify ran, the findings review upholds, why the loop stopped, the refusal the reply names, and the files the edits change, which the ending names as not pushed.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The reviewed state.
@@ -715,6 +715,7 @@ async function heldRevision(
       open: state.rounds.at(-1)?.upheld ?? [],
       ...(state.stopped === undefined ? {} : { stopped: state.stopped }),
       refusal: { code: refusal.code, message: refusal.message },
+      unpushed: (state.rounds.at(-1)?.changedPaths ?? []).slice(0, 100),
     }),
   );
 }
@@ -995,7 +996,7 @@ function asksOf(left: NonNullable<z.infer<typeof ReviserReply>['left']>): z.infe
 }
 
 /**
- * Why a pushed revision is held, by where the hold came from: the findings its review left open, which the hold also lists as untested, whether the review only stopped short of clean, and what the verifier listed besides.
+ * Why a pushed revision is held, by where the hold came from: the findings its review left open, which the hold also lists as untested, whether the review only stopped short of clean, what the verifier listed besides, and the checks only a person can run.
  * @param vetting The verdict the push went with.
  * @returns Both lists, empty when the push is not held.
  */
@@ -1005,7 +1006,9 @@ function heldFor(vetting: z.infer<typeof Vetting> | undefined): HeldFor {
   const open = (vetting.leftOpen ?? []).map((entry) => entry.what);
   const upheld = open.filter((what) => listed.includes(what));
   const untested = listed.filter((what) => !upheld.includes(what));
-  return { upheld, untested, stopped: open.length > upheld.length };
+  const checks = vetting.personChecks ?? [];
+  const person = checks.length === 0 ? {} : { personChecks: checks };
+  return { upheld, untested, stopped: open.length > upheld.length, ...person };
 }
 
 /**
@@ -1041,7 +1044,7 @@ function outcomeOf(state: z.infer<typeof Revised>): RevisedOutcome {
 }
 
 /**
- * The problem a revision whose edits were held back ends with: the refusal itself when it is not a failing check, such as a protected path or a broken check environment, else the failing checks.
+ * The problem a revision whose edits were held back ends with: for a review that still blocks the edits or could not read them, why, each finding still upheld on its own line and the files of the edits not pushed, which the card's ending says before the fix, what a person can do next; the refusal itself when it is not a failing check, such as a protected path or a broken check environment; else the failing checks.
  * @param state The revised state.
  * @param outcome What happened to the edits, held back.
  * @returns The problem.
@@ -1052,11 +1055,16 @@ function heldBack(
 ): Problem {
   const code = state.refusal?.code ?? '';
   switch (code) {
+    case 'error_review_blocked':
+    case 'error_review_unread': {
+      const { kind, description, fix } = errors[code];
+      const upheld = code === 'error_review_blocked' ? (state.open ?? []) : [];
+      const stop = reviewStopText({ upheld, files: state.unpushed ?? [] });
+      return { code, kind, message: `${description}\n\n${stop}`, fix };
+    }
     case 'error_checks_environment':
     case 'error_check_command_missing':
     case 'error_protected_path':
-    case 'error_review_blocked':
-    case 'error_review_unread':
     case 'error_revision_stopped': {
       const { kind, fix } = errors[code];
       return { code, kind, message: outcome.kind === 'refused' ? outcome.reason : '', fix };
