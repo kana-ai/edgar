@@ -110,7 +110,14 @@ export {
   type OutboxSent,
 } from './delivery/outbox';
 export { owe, type OwedInput } from './delivery/owe';
-export { linkHostsOf, publicForge, publicTracker } from './delivery/public';
+export {
+  linkHostsOf,
+  publicFeeder,
+  publicForge,
+  publicTracker,
+  scrubberOf,
+  type Scrubber,
+} from './delivery/public';
 export {
   owedLane,
   resendOwed,

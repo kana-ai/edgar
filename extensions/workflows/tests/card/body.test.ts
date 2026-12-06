@@ -447,7 +447,7 @@ describe('pullText', () => {
     expect(body).toContain('- `deploy` fails on the base commit too.');
   });
 
-  test('internal text is dropped without a trace, and a card key and link are left for the forge to drop', () => {
+  test('internal text is dropped without a trace, and a card key and link are left to the forge, which drops them for a public or unknown repository and keeps them for a private one', () => {
     const title = untrusted(
       'ABC-123 run 0f8fad5b-d9cb-469f-a165-70867728950e at /srv/edgar/runs <!-- edgar:op=1 --> see https://tracker.example.com/issue/ABC-123',
     );

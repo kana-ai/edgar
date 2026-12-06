@@ -11,6 +11,7 @@ import {
   maximumBytes,
   parsedRest,
   rest,
+  repositoryOf,
 } from '../../src/client/rest';
 import { fixedCredential } from '../../src/client/token';
 import { answer, fixture, replay } from '../fixtures/replay';
@@ -394,5 +395,14 @@ describe('issueAddress', () => {
       ok: false,
       error: { code: 'error_github_target_invalid', progress: 'not_sent' },
     });
+  });
+});
+
+describe('repositoryOf', () => {
+  test('reads the repository of an issue, a pull request and an alert from its upstream id, and none from another id', () => {
+    expect(repositoryOf('octo/example#12')).toBe('octo/example');
+    expect(repositoryOf('octo/example/dependabot/3')).toBe('octo/example');
+    expect(repositoryOf('card-12')).toBeUndefined();
+    expect(repositoryOf('octo/example#0')).toBeUndefined();
   });
 });

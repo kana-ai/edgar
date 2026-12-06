@@ -6,6 +6,7 @@ import {
   feedPosition,
   ok,
   runId,
+  upstreamId,
   type Feeder,
   type Forge,
   type MountContext,
@@ -642,7 +643,13 @@ const publicCode = defineExtension({
   options: z.strictObject({}).default({}),
   environment: z.object({}),
   links: ['code.example.com'],
-  feeder: () => feeder,
+  feeder: () => ({
+    ...feeder,
+    silence: async (closing) => {
+      posted.push(closing.note);
+      return ok(undefined);
+    },
+  }),
   tracker: postingTracker,
   forge: () => ({
     ...forge,
@@ -657,7 +664,7 @@ describe('what a forge mount posts', () => {
   const mounted = [privateBoard({}, { id: 'board' }), publicCode({}, { id: 'code' })];
   const projects = [projectWith([{ mount: 'code', workflow: 'card.to-pr', tracker: 'board' }])];
 
-  test("drops another mount's keys and links from a pull request and from a comment on its own issue", async () => {
+  test("drops another mount's keys and links from a pull request, a comment on its own issue and a closed finding's note, in a repository the forge cannot tell is private", async () => {
     const sources = sourcesOf(mounted, context, projects);
     if (!sources.ok) throw new Error('the sources did not build');
     posted.length = 0;
@@ -671,7 +678,10 @@ describe('what a forge mount posts', () => {
     await sources.value.forges.get('code')?.openDraft(draft, signal);
     const comment = { ...owed('code', 'comment:question'), desired: named };
     await sources.value.owed.write(comment, signal);
-    expect(posted).toEqual([kept, kept, kept]);
+    const closing = { upstreamId: upstreamId.parse('acme/app#3'), note: named } as const;
+    const alert = { ...closing, reason: 'accepted', decidedAt: '2026-12-06T00:00:00Z' } as const;
+    await sources.value.feeders.get('code')?.feeder.silence?.(alert, signal);
+    expect(posted).toEqual([kept, kept, kept, kept]);
   });
 
   test('keeps the keys and links of a comment posted on the private tracker the card lives on', async () => {
