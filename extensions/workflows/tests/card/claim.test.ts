@@ -335,9 +335,32 @@ describe('the claim before the branch', () => {
     expect(driven.cancelled).toBeUndefined();
     expect(driven.reached.filter((step) => step === 'early-wait')).toHaveLength(1);
     const reviewing = Reviewable.parse(state.stored.get('stage-review'));
-    expect(reviewing.waiting).toBeUndefined();
+    expect(reviewing.waiting).toEqual({ since: '2026-01-02T03:04:05.000Z', near: [] });
     expect(reviewing.hunks).toBeUndefined();
     expect(state.drafts).toHaveLength(1);
+  });
+
+  test('shares one 3-day limit between the wait before review and the wait before the claim', async () => {
+    const day = 24 * 3600 * 1000;
+    const state = world();
+    state.claims = [claimant(otherMinimatch)];
+    state.effects['early-wait'] = [
+      (now) => {
+        now.now = new Date(now.now.getTime() + 2 * day);
+        now.claims = [];
+      },
+    ];
+    claimedDuringReview(state, [claimant(otherMinimatch)]);
+    state.effects['overlap-wait'] = [
+      (now) => {
+        now.now = new Date(now.now.getTime() + day);
+      },
+    ];
+    const driven = await drive(flow(state, minimatch), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'early-wait')).toHaveLength(1);
+    expect(driven.reached.filter((step) => step === 'overlap-wait')).toHaveLength(1);
+    expect(state.drafts[0]?.body).toContain(otherPull);
   });
 
   test('waits for another claimed run that inserts other lines at the same spot, then pushes once it is gone', async () => {

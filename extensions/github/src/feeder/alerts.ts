@@ -111,14 +111,19 @@ const priorities: ReadonlyMap<string, Priority> = new Map([
 ]);
 
 /**
- * Names what one change fixes for an alert: its repository and its package's ecosystem and name.
+ * Names what one change fixes for an alert: its repository and its package's ecosystem and name, with the first patched version as its fix version when GitHub gives one.
  * @param repo The repository.
- * @param dependency The alert's package.
- * @returns The item's fix targets, none when the ecosystem or the name is blank.
+ * @param alert The alert.
+ * @returns The item's fix targets and fix versions, none when the ecosystem or the name is blank.
  */
-function targetOf(repo: string, dependency: Alert['dependency']): Pick<FeedItem, 'targets'> {
-  const target = fixTarget(repo, dependency.package.ecosystem, dependency.package.name);
-  return target === undefined ? {} : { targets: [target] };
+function targetOf(repo: string, alert: Alert): Pick<FeedItem, 'targets' | 'fixVersions'> {
+  const { ecosystem, name } = alert.dependency.package;
+  const target = fixTarget(repo, ecosystem, name);
+  if (target === undefined) return {};
+  const fixed = alert.security_vulnerability.first_patched_version?.identifier.trim() ?? '';
+  return fixed === ''
+    ? { targets: [target] }
+    : { targets: [target], fixVersions: { [target]: fixed } };
 }
 
 /**
@@ -159,7 +164,7 @@ function alertItem(repo: string, alert: Alert): FeedItem {
     labels: ['dependabot', severity, ...placeLabels([repo], { places: {} })],
     batch: 'dependencies',
     findings: [`${repo}|${advisory.ghsa_id}|${alert.dependency.manifest_path}`],
-    ...targetOf(repo, alert.dependency),
+    ...targetOf(repo, alert),
     fixable: vulnerable.first_patched_version !== null,
     places: [alert.dependency.manifest_path],
     url,

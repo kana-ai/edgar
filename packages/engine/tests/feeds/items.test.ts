@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { untrusted, upstreamId, type FeedItem } from '@edgar/core';
-import { cleanedOf } from '../../src/feeds/items';
+import { cleanedOf, itemInput } from '../../src/feeds/items';
 
 /**
  * Builds an item a feeder read, with the given title.
@@ -52,5 +52,26 @@ describe('cleanedOf titles', () => {
       expect(item.title).toBe(title);
       expect(item.body).toBe('The body.');
     }
+  });
+});
+
+describe('cleanedOf and itemInput fix versions', () => {
+  test("keeps a fix version only for one of the item's fix targets, and the run carries it", () => {
+    const item = cleanedOf({
+      ...itemTitled('Upgrade minimatch'),
+      targets: ['acme/web|npm|minimatch'],
+      fixVersions: { 'acme/web|npm|minimatch': ' 3.1.2 ', 'acme/web|npm|tar': '6.2.1' },
+    });
+    expect(item.fixVersions).toEqual({ 'acme/web|npm|minimatch': '3.1.2' });
+    expect(itemInput(item).fixVersions).toEqual({ 'acme/web|npm|minimatch': '3.1.2' });
+  });
+
+  test('keeps none for an item with no fix target, and the run carries none', () => {
+    const item = cleanedOf({
+      ...itemTitled('Upgrade minimatch'),
+      fixVersions: { 'acme/web|npm|minimatch': '3.1.2' },
+    });
+    expect(item.fixVersions).toBeUndefined();
+    expect('fixVersions' in itemInput(item)).toBe(false);
   });
 });

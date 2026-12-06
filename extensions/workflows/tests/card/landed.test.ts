@@ -529,6 +529,30 @@ describe('a run that waited for an open run changing the same lines differently'
     expect(driven.reached.filter((step) => step === 'slot')).toHaveLength(2);
   });
 
+  test('once a pull request it waited for before review merged another change, makes again on a fresh checkout only what is left', async () => {
+    const state = world();
+    const near = patchLines({ path: 'package.json', patch: otherVersion });
+    state.claims = [{ title: 'Bump minimatch to 3.1.1', pull: mergedNear, hunks: [near] }];
+    state.effects['early-wait'] = [
+      (now) => {
+        now.claims = [];
+        now.closedPulls = ok([closedPull(39, 'merged', 'Bump minimatch to 3.1.1')]);
+        now.patches.set(39, [{ path: 'package.json', patch: otherVersion }]);
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    const again = driven.reached.indexOf('early-again');
+    expect(driven.reached.slice(again, again + 4)).toEqual([
+      'early-again',
+      'early-landed',
+      'early-overlap',
+      'slot',
+    ]);
+    expect(driven.reached.filter((step) => step === 'review')).toHaveLength(1);
+    expect(state.drafts[0]?.body).toContain(mergedNear);
+  });
+
   test('a run pinned to a base commit never starts again from a fresh checkout, and goes on', async () => {
     const state = waitingOn(otherVersion);
     const driven = await drive(flow(state), state, { ...team, base });

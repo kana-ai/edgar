@@ -270,7 +270,7 @@ export async function claimed(
 }
 
 /**
- * Before the first review round, checks the change as the claim does, with the lines `early-landed` read from the checkout, and claims nothing: a covered run ends, or goes back to a fresh checkout, exactly as at the claim, so no review is paid for a change another already makes; an open run that changes some of the same lines differently makes the run wait silently, checked again every 30 minutes for up to 3 days; any other run, a replay, and a run whose wait ran out go on to review with nothing of the check left on its state, so the check before the claim reads afresh.
+ * Before the first review round, checks the change as the claim does, with the lines `early-landed` read from the checkout, and claims nothing: a covered run ends, or goes back to a fresh checkout, exactly as at the claim, so no review is paid for a change another already makes; an open run that changes some of the same lines differently makes the run wait silently, checked again every 30 minutes for up to 3 days; any other run, a replay, and a run whose wait ran out go on to review with nothing of the check left on its state but when it began to wait, with no run named, so the check before the claim reads afresh, as after no wait, and the two waits share one 3-day limit.
  * @param ports The ports.
  * @param context The step's context, whose transaction holds the claim lock while it reads the claims.
  * @param state The reviewable state, with the lines `early-landed` read.
@@ -288,7 +288,13 @@ export async function earlyClaimed(
   const wait = waitOf(ports, waiting, found);
   if (wait !== undefined && stillWaits(ports, wait))
     return ok(new Jump('early-wait', { ...rest, waiting: wait }));
-  return ok(new Jump('stage-review', rest));
+  const since = (wait ?? waiting)?.since;
+  return ok(
+    new Jump(
+      'stage-review',
+      since === undefined ? rest : { ...rest, waiting: { since, near: [] } },
+    ),
+  );
 }
 
 /** The planned state's fields alone: parsing a later stage's state with it drops what the later stages added. */

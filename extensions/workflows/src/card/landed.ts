@@ -17,12 +17,13 @@ import {
   landedLimit,
   type ChangedLines,
   type LandedPull,
+  type RunInput,
   type Reviewable,
   type Seen,
   type Vetted,
 } from '../shared/state';
 import { bounded, changeHash, likeness, type Checked, type Likeness } from './claim';
-import { inPlace } from './proof';
+import { rootPath } from './proof';
 
 /** How far back a pull request closed without merging still counts, in days. */
 const closedDays = 30;
@@ -334,7 +335,7 @@ function sinceOf(state: Checked, now: number): Date {
 }
 
 /**
- * Reads afresh the pull requests into the project's default branch merged since the run's base and those closed without merging in the last 30 days, and keeps on the state what `matched` finds for the step after it; after a wait for other runs it may take the list the forge kept from the last minute and reads at most 3 pages. Every forge read is background work, so a low quota refuses it first; a forge that cannot list them, a rate limit or any failure to read is noted on the run's log and leaves the run as it would be without the check, never covered and never failed. A run with no changed lines is not checked.
+ * Reads afresh the pull requests into the project's default branch merged since the run's base and those closed without merging in the last 30 days, and keeps on the state what `matched` finds for the step after it; after a wait for other runs that still names one it may take the list the forge kept from the last minute and reads at most 3 pages. Every forge read is background work, so a low quota refuses it first; a forge that cannot list them, a rate limit or any failure to read is noted on the run's log and leaves the run as it would be without the check, never covered and never failed. A run with no changed lines is not checked.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The checked state.
@@ -356,7 +357,7 @@ async function landedRead<S extends Checked>(
   const { repository, defaultBranch } = state.project;
   const since = sinceOf(state, ports.now().getTime());
   const background = inBackground(signal);
-  const again = state.waiting !== undefined;
+  const again = (state.waiting?.near.length ?? 0) > 0;
   const request = { repository, base: defaultBranch, since, fresh: !again, pages: again ? 3 : 10 };
   const listed = await forge.closedPulls(request, background);
   if (!listed.ok) return ok(unread(ports, context, state, listed.error));
@@ -413,8 +414,16 @@ export async function earlyLanded(
 function packagesOf(state: z.infer<typeof Seen>): string[] {
   const { item, riders } = state.input;
   const targets = [item, ...riders].flatMap((card) => card.targets ?? []);
-  const names = targets.map((target) => target.split('|').at(-1)?.trim().toLowerCase() ?? '');
-  return [...new Set(names)].filter((name) => name !== '');
+  return [...new Set(targets.map(packageOf))].filter((name) => name !== '');
+}
+
+/**
+ * The package a fix target names, written as repository|ecosystem|package, lowercased.
+ * @param target The fix target.
+ * @returns The package name, empty for a target that names none.
+ */
+function packageOf(target: string): string {
+  return target.split('|').at(-1)?.trim().toLowerCase() ?? '';
 }
 
 /**
@@ -424,8 +433,17 @@ function packagesOf(state: z.infer<typeof Seen>): string[] {
  * @returns True when it names it.
  */
 function named(text: string, name: string): boolean {
+  return wordOf(name).test(text);
+}
+
+/**
+ * Builds the pattern that finds a package name as a whole word, with the character before and after it.
+ * @param name The package name, lowercased.
+ * @returns The pattern.
+ */
+function wordOf(name: string): RegExp {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?:^|[^a-z0-9_-])${escaped}(?:$|[^a-z0-9_-])`, 'i').test(text);
+  return new RegExp(`(?:^|[^a-z0-9_-])${escaped}(?:$|[^a-z0-9_-])`, 'i');
 }
 
 /**
@@ -477,36 +495,92 @@ export async function recentRead(
   return ok({ ...state, recent: related.slice(0, landedLimit).map(landedOf) });
 }
 
+/** A version's major, minor and patch numbers, then 1 for a release and 0 for a prerelease, which comes before the release of the same numbers. */
+type Version = readonly [number, number, number, number];
+
 /**
- * Tells whether a pull request's files touch what the card names: a file a finding names, or a manifest beside it, as `inPlace` says, or a package the card fixes, named in a file's path or in a line its patch adds or removes.
- * @param state The seen state.
- * @param files The pull request's files with their patches.
- * @returns True when they touch it; never for a card that names no file and no package.
+ * Reads the first version a text names, such as 3.1.2 in `"^3.1.2",`; a missing minor or patch number reads as 0.
+ * @param text The text.
+ * @returns The version, or undefined when the text names none.
  */
-function touchesCard(state: z.infer<typeof Seen>, files: readonly FilePatch[]): boolean {
-  const { item, riders } = state.input;
-  const places = [item, ...riders].flatMap((card) => card.places ?? []);
-  const packages = packagesOf(state);
-  return files.some((file) => {
-    const changed = (file.patch ?? '')
-      .split('\n')
-      .filter((line) => line.startsWith('+') || line.startsWith('-'))
-      .join('\n');
-    return (
-      places.some((place) => inPlace(place, file.path)) ||
-      packages.some((name) => named(file.path, name) || named(changed, name))
-    );
+function versionOf(text: string): Version | undefined {
+  const found = /(\d+)(?:\.(\d+))?(?:\.(\d+))?(-[0-9a-z.]+)?/i.exec(text);
+  if (found === null) return undefined;
+  const [, major, minor, patch, pre] = found;
+  return [Number(major), Number(minor ?? 0), Number(patch ?? 0), pre === undefined ? 1 : 0];
+}
+
+/**
+ * Tells whether a version is at or above another.
+ * @param version The version.
+ * @param floor The lowest version that holds.
+ * @returns True when it is at or above it.
+ */
+function atLeast(version: Version, floor: Version): boolean {
+  const index = version.findIndex((part, at) => part !== floor[at]);
+  return index === -1 || (version[index] ?? 0) > (floor[index] ?? 0);
+}
+
+/**
+ * Tells whether the lines a file's patch adds set a package to a version at or above a floor: an added line names the package as a whole word and, after it, such a version, or names no version and the added line right after it gives one as `version`, as a lockfile entry does; removed and unchanged lines never count, and a file the forge sent no patch for sets nothing.
+ * @param file The file and its patch.
+ * @param name The package name, lowercased.
+ * @param floor The version that ends the finding.
+ * @returns True when an added line sets it.
+ */
+function setsAtLeast(file: FilePatch, name: string, floor: Version): boolean {
+  const lines = (file.patch ?? '').split('\n');
+  return lines.some((line, at) => {
+    const match = line.startsWith('+') ? wordOf(name).exec(line.slice(1)) : null;
+    if (match === null) return false;
+    const next = lines[at + 1] ?? '';
+    const given =
+      versionOf(line.slice(1 + match.index + match[0].length)) ??
+      (/^\+\s*"?version"?\s*[:=]?\s/.test(next) ? versionOf(next) : undefined);
+    return given !== undefined && atLeast(given, floor);
   });
 }
 
 /**
- * Checks from the forge's facts that a pull request triage names as already making the card's change does: it is in the project's own repository, open, and its files touch a file or a package the card names, as `touchesCard` says. A replay, a forge that serves no patches, a pull request that cannot be read, and any check that does not hold leave the card to be worked; a temporary forge failure is returned, so the step is tried again.
+ * Says why a pull request's files do not provably make every fix the card and the findings it carries need, or nothing when they do: each card needs fix targets, a fix version for each and the manifests it names, and the lines added to each of those manifests must set each target's package to its fix version or later, as `setsAtLeast` says.
+ * @param input The run input.
+ * @param files The pull request's files with their patches.
+ * @returns The first reason, or undefined when every fix is made.
+ */
+function unfixed(input: RunInput, files: readonly FilePatch[]): string | undefined {
+  const reasons = [input.item, ...input.riders].flatMap((card) => {
+    const targets = card.targets ?? [];
+    const manifests = (card.places ?? []).map(rootPath);
+    if (targets.length === 0 || manifests.length === 0)
+      return ['the card names no fix target or no manifest'];
+    return targets.flatMap((target) => {
+      const fix = card.fixVersions?.[target];
+      const floor = versionOf(fix ?? '');
+      if (fix === undefined || floor === undefined)
+        return [`no fix version is known for ${target}`];
+      const name = packageOf(target);
+      const missed = manifests.find(
+        (path) => !files.some((file) => file.path === path && setsAtLeast(file, name, floor)),
+      );
+      return missed === undefined
+        ? []
+        : [`it does not set ${name} to ${fix} or later in ${missed}`];
+    });
+  });
+  return reasons[0];
+}
+
+/** What the check of an open pull request triage named found: its link when it makes the card's fix, or why not. */
+export type OpenCheck = { readonly covering: string } | { readonly uncovered: string };
+
+/**
+ * Checks from the forge's facts that a pull request triage names as already making the card's fix does: it is in the project's own repository, open, and the lines it adds set every package the card fixes to its fix version or later in every manifest the card names, as `unfixed` says. So only a scanner card with fix targets and fix versions can be covered here; a code card never is. A replay, a forge that serves no patches, a pull request that cannot be read, and any check that does not hold leave the card as it was, with why; a temporary forge failure is returned, so the step is tried again.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The seen state.
  * @param pull The pull request triage named.
  * @param signal Stops the forge calls.
- * @returns The pull request's link when the check holds, undefined otherwise, or a temporary failure.
+ * @returns The pull request's link when the check holds, why not otherwise, or a temporary failure.
  */
 export async function openCovered(
   ports: CardPorts,
@@ -514,17 +588,22 @@ export async function openCovered(
   state: z.infer<typeof Seen>,
   pull: { readonly repository: string; readonly number: number },
   signal: AbortSignal,
-): Promise<Result<string | undefined, CallFailure>> {
+): Promise<Result<OpenCheck, CallFailure>> {
   const { repository, mount } = state.project;
+  const not = (why: string) => ok({ uncovered: why });
+  if (pull.repository.toLowerCase() !== repository.toLowerCase())
+    return not('it is in another repository');
   const forge = ports.forges.get(mount);
-  if (forge?.patches === undefined || pull.repository.toLowerCase() !== repository.toLowerCase())
-    return ok(undefined);
+  if (forge?.patches === undefined) return not("this project's forge serves no patches");
   const replay = await ports.replay(context);
-  if (!replay.ok || replay.value) return replay.ok ? ok(undefined) : replay;
+  if (!replay.ok) return replay;
+  if (replay.value) return not('a replay never ends this way');
   const read = await forge.pull(repository, pull.number, signal);
-  if (!read.ok) return read.error.retry === 'temporary' ? read : ok(undefined);
-  if (read.value.state !== 'open') return ok(undefined);
+  if (!read.ok) return read.error.retry === 'temporary' ? read : not('it could not be read');
+  if (read.value.state !== 'open') return not('it is not open');
   const files = await forge.patches(repository, pull.number, signal);
-  if (!files.ok) return files.error.retry === 'temporary' ? files : ok(undefined);
-  return ok(touchesCard(state, files.value) ? read.value.url : undefined);
+  if (!files.ok)
+    return files.error.retry === 'temporary' ? files : not('its files could not be read');
+  const why = unfixed(state.input, files.value);
+  return why === undefined ? ok({ covering: read.value.url }) : not(why);
 }

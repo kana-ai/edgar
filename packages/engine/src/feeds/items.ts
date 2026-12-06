@@ -149,6 +149,21 @@ function requestedOf(item: StoredItem) {
 }
 
 /**
+ * Cleans the fix versions a feeder gave an item: each kept only for one of the item's cleaned fix targets and when it fits the bound, none when no version is left.
+ * @param raw The item as the feeder read it.
+ * @param targets The item's cleaned fix targets.
+ * @returns The fix versions, none when none is left.
+ */
+function fixVersionsOf(raw: FeedItem, targets: readonly string[]): Pick<StoredItem, 'fixVersions'> {
+  const kept = Object.entries(raw.fixVersions ?? {})
+    .map(([target, version]) => [clean(target), clean(version).trim()] as const)
+    .filter(
+      ([target, version]) => targets.includes(target) && version !== '' && version.length <= 100,
+    );
+  return kept.length === 0 ? {} : { fixVersions: Object.fromEntries(kept) };
+}
+
+/**
  * The person the item belongs to, as a run carries it: their name cleaned and bounded, and nobody when no name is left.
  * @param item The item.
  * @returns The run's owner, or nothing.
@@ -163,7 +178,7 @@ function ownerOf(item: StoredItem) {
 export type RunItem = ReturnType<typeof itemInput>;
 
 /**
- * The item as a run carries it, its text plain stored text, with its short key, whose request it is, whom it belongs to, its findings and fix targets, whether a fix exists and the paths the finding names, comments, links and the request that asked for the run when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
+ * The item as a run carries it, its text plain stored text, with its short key, whose request it is, whom it belongs to, its findings and fix targets, the version that ends the finding for each fix target that has one, whether a fix exists and the paths the finding names, comments, links and the request that asked for the run when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
  * @param item The item, its text clipped.
  * @returns The run's copy of the item.
  */
@@ -187,6 +202,7 @@ export function itemInput(item: StoredItem) {
     ...(item.targets === undefined || item.targets.length === 0
       ? {}
       : { targets: [...item.targets] }),
+    ...(item.fixVersions === undefined ? {} : { fixVersions: { ...item.fixVersions } }),
     ...(item.fixable === undefined ? {} : { fixable: item.fixable }),
     ...(item.places === undefined || item.places.length === 0 ? {} : { places: [...item.places] }),
     ...(item.comments.length === 0 ? {} : { comments: [...item.comments] }),
@@ -201,7 +217,8 @@ export function itemInput(item: StoredItem) {
  * @returns The item, its text cleaned and clipped.
  */
 export function cleanedOf(raw: FeedItem): StoredItem {
-  const { request, ...rest } = raw;
+  const { request, fixVersions: _fixVersions, ...rest } = raw;
+  const targets = targetsOf(raw);
   const text = cleanedText(raw.title, raw.body);
   return {
     ...rest,
@@ -209,7 +226,8 @@ export function cleanedOf(raw: FeedItem): StoredItem {
     body: text.body,
     labels: raw.labels.map(clean),
     findings: findingsOf(raw),
-    targets: targetsOf(raw),
+    targets,
+    ...fixVersionsOf(raw, targets),
     places: placesOf(raw),
     ...requestOf(request),
     ...contextOf(raw),

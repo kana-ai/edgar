@@ -48,7 +48,7 @@ import {
   type TriageVerdict,
 } from '../verdicts/triage';
 
-/** A triage reply, with each commit a decline cites that Edgar could not confirm on the project's default branch, a reply stored before the check read as none, for a "nothing" that names an open pull request, its link once Edgar checked that it is open in the project's repository and touches what the card names, absent otherwise, for a review, the link of the pull request Edgar asked to review with its address, which a reply stored before it lacks, or why it could not ask, for a move, why its proof did not hold, absent when it held, could not be checked or was never checked, and, for a proposed close, whether every proof line held and every commit it cites is on the default branch and its lines quote every finding's own places, absent when not or for a reply stored before the check, the findings it quotes when it quotes only some, and why not. */
+/** A triage reply, with each commit a decline cites that Edgar could not confirm on the project's default branch, a reply stored before the check read as none, for a "nothing" that names an open pull request, its link once Edgar checked that it is open in the project's repository and makes the card's fix, absent otherwise, for a review, the link of the pull request Edgar asked to review with its address, which a reply stored before it lacks, or why it could not ask, for a move, why its proof did not hold, absent when it held, could not be checked or was never checked, and, for a proposed close, whether every proof line held and every commit it cites is on the default branch and its lines quote every finding's own places, absent when not or for a reply stored before the check, the findings it quotes when it quotes only some, and why not. */
 export const Confirmed = Reply.extend({
   unconfirmed: z.array(z.string().min(1).max(300)).max(20).default([]),
   disproved: z.string().min(1).max(300).optional(),
@@ -143,7 +143,7 @@ async function checkedMove(
 }
 
 /**
- * Checks the open pull request a "nothing" names as already making the card's change, as `openCovered` says.
+ * Checks the open pull request a "nothing" names as already making the card's fix, as `openCovered` says; why it does not is noted on the run's log.
  * @param ports The ports.
  * @param context The step's context.
  * @param text Triage's reply.
@@ -162,9 +162,14 @@ async function coveredByPull(
   if (!stored.ok) return stored;
   const found = await openCovered(ports, context, stored.value, pull, signal);
   if (!found.ok) return found;
-  return ok(
-    found.value === undefined ? undefined : { text, unconfirmed: [], covering: found.value },
+  if ('covering' in found.value)
+    return ok({ text, unconfirmed: [], covering: found.value.covering });
+  const named = `${pull.repository}#${pull.number}`;
+  ports.unchecked(
+    context,
+    problem(errors, 'error_pull_uncovered', { pull: named, why: found.value.uncovered }),
   );
+  return ok(undefined);
 }
 
 /**
@@ -179,7 +184,7 @@ function unreadableFacts(count: number): string {
 }
 
 /**
- * Asks for the review a "review" decision names, checks the file a "move" names as its proof, and checks a "nothing" decline or a proposed close before the run acts on it. A "nothing" that names an open pull request is taken once that pull request is open in the project's repository and touches what the card names, and is otherwise checked as any other. Each commit either cites must be confirmed; any other fact a decline cites cannot be checked here, so it is listed, as is a fact that could not be read. A close is proven only when every line of its proof holds on the default branch and every commit it cites is confirmed, since its proof lines, not its other facts, show the code. Every other decision passes as it is. A temporary forge failure is returned, so the step is tried again.
+ * Asks for the review a "review" decision names, checks the file a "move" names as its proof, and checks a "nothing" decline or a proposed close before the run acts on it. A "nothing" that names an open pull request is taken once that pull request is open in the project's repository and its added lines set every package the card fixes to its fix version or later in every manifest the card names, and is otherwise noted and checked as any other. Each commit either cites must be confirmed; any other fact a decline cites cannot be checked here, so it is listed, as is a fact that could not be read. A close is proven only when every line of its proof holds on the default branch and every commit it cites is confirmed, since its proof lines, not its other facts, show the code. Every other decision passes as it is. A temporary forge failure is returned, so the step is tried again.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply Triage's reply.
@@ -272,7 +277,7 @@ async function declined(
 }
 
 /**
- * Ends the run as covered when the open pull request a "nothing" named was checked to make the change: the card hears which pull request and triage's reason, moves to done, and no plan is made.
+ * Ends the run as covered when the open pull request a "nothing" named was checked to make the card's fix: the card hears which pull request and triage's reason and stays where it is, since that pull request is not merged yet, and no plan is made.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param seen The seen state.
@@ -289,7 +294,7 @@ async function openEnded(
 ): Promise<Jump<'ended', z.infer<typeof Halt>>> {
   const title = seen.others.find((other) => other.pull?.url === pull)?.pull?.title ?? pull;
   const found = problem(errors, 'error_change_covered', { title, pull });
-  return halted(ports, context, seen, openCoveredText(pull, reason), found);
+  return halted(ports, context, seen, openCoveredText(pull, reason), found, undefined, 'stays');
 }
 
 /**

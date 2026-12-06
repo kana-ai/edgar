@@ -1787,6 +1787,7 @@ describe('review loop', () => {
     state.effects.fix = [fixTo('tree-2', clean)];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'early-landed')).toHaveLength(1);
     expect(fromReview(driven.reached).slice(0, 22)).toEqual([
       'review',
       'reviewed',

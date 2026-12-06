@@ -45,7 +45,7 @@ const reasonLimit = 280;
  * @param path The path as written.
  * @returns The path from the repository's root.
  */
-function rootPath(path: string): string {
+export function rootPath(path: string): string {
   return path
     .trim()
     .replace(/\/{2,}/g, '/')
@@ -229,7 +229,7 @@ function folderAndName(path: string): readonly [string, string] {
  * @param path The proof line's path.
  * @returns True when the line is there.
  */
-export function inPlace(place: string, path: string): boolean {
+function inPlace(place: string, path: string): boolean {
   const named = rootPath(place);
   if (path === named) return true;
   const [folder, name] = folderAndName(named);
