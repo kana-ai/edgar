@@ -332,6 +332,12 @@ export interface OwedWrites {
   version: Generated<number>;
 }
 
+export interface OwnComments {
+  comment: string;
+  tracker: string;
+  written_at: Generated<Timestamp>;
+}
+
 export interface PauseAllowances {
   created_at: Generated<Timestamp>;
   pause_id: string;
@@ -595,6 +601,7 @@ export interface DB {
   memory_scopes: MemoryScopes;
   outbox: Outbox;
   owed_writes: OwedWrites;
+  own_comments: OwnComments;
   pause_allowances: PauseAllowances;
   pauses: Pauses;
   prices: Prices;

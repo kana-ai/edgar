@@ -70,6 +70,7 @@ import * as pauseAllowances from '../../migrations/0068_pause_allowances';
 import * as incidentDays from '../../migrations/0069_incident_days';
 import * as deliverySkipped from '../../migrations/0070_delivery_skipped';
 import * as feedItemAssignees from '../../migrations/0071_feed_item_assignees';
+import * as ownComments from '../../migrations/0072_own_comments';
 
 /** Every migration by name, imported statically so a bundled release carries them. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -144,4 +145,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0069_incident_days': incidentDays,
   '0070_delivery_skipped': deliverySkipped,
   '0071_feed_item_assignees': feedItemAssignees,
+  '0072_own_comments': ownComments,
 };

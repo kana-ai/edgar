@@ -186,7 +186,7 @@ describe('sourcesOf', () => {
       error: { code: 'error_owed_team_tracker', kind: 'denied', retry: 'permanent' },
     };
     expect(await sources.value.owed.write(owed('cards', 'comment:question'), signal)).toEqual(
-      ok(undefined),
+      ok({ comment: 'comment-1' }),
     );
     expect(await sources.value.owed.find(owed('cards', 'reaction:seen'), signal)).toEqual(
       ok('absent'),
@@ -278,7 +278,7 @@ describe('sourcesOf', () => {
     if (!sources.ok) throw new Error('the sources did not build');
     calls.length = 0;
     expect(await sources.value.owed.write(owed('cards', 'comment:reply-1'), signal)).toEqual(
-      ok(undefined),
+      ok({ comment: 'comment-1' }),
     );
     expect(calls).toEqual(['write cards']);
   });

@@ -178,7 +178,68 @@ function recorder(
   return { system, calls };
 }
 
+/**
+ * Reads the tracker each kept comment id was written on.
+ * @param ids The comment ids.
+ * @returns The kept ids and their trackers, by id.
+ */
+async function keptComments(
+  ids: readonly string[],
+): Promise<readonly { readonly comment: string; readonly tracker: string }[]> {
+  return database()
+    .selectFrom('own_comments')
+    .select(['comment', 'tracker'])
+    .where('comment', 'in', ids)
+    .orderBy('comment')
+    .execute();
+}
+
 describe('owed writes', () => {
+  test('keeps the id a tracker gave a comment once its write lands, and none for a failed send or a write that is no comment', async () => {
+    const landed = `c-${crypto.randomUUID()}`;
+    const failed = `c-${crypto.randomUUID()}`;
+    const target = `issue-${crypto.randomUUID()}`;
+    const refused: CallFailure = { kind: 'rejected', retry: 'permanent', progress: 'not_sent' };
+    const system: OwedTarget = {
+      find: async () => ok('absent'),
+      write: async (write) => {
+        if (write.slot === 'comment:landed') return ok({ comment: landed });
+        if (write.slot === 'comment:refused') return { ok: false, error: refused };
+        return ok(undefined);
+      },
+    };
+    await oweSlot(target, 'Done.', 'comment:landed');
+    await oweSlot(`${target}-b`, 'No.', 'comment:refused');
+    await oweSlot(`${target}-c`, 'Done', 'status');
+    await drainNow(target, system);
+    await drainNow(`${target}-b`, system);
+    expect(await keptComments([landed, failed])).toEqual([{ comment: landed, tracker: 'tracker' }]);
+    expect((await slotOf(`${target}-b`)).status).toBe('failed');
+  });
+
+  test('keeps the id a read-back found for a comment that may have landed, and sends nothing again', async () => {
+    const found = `c-${crypto.randomUUID()}`;
+    const target = `issue-${crypto.randomUUID()}`;
+    const writes: string[] = [];
+    const system: OwedTarget = {
+      find: async () => ok({ comment: found }),
+      write: async (write) => {
+        writes.push(write.target);
+        return ok(undefined);
+      },
+    };
+    await oweSlot(target, 'Done.', 'comment:summary');
+    await database()
+      .updateTable('owed_writes')
+      .set({ possibly_sent: true })
+      .where('target', '=', target)
+      .execute();
+    await drainNow(target, system);
+    expect(await keptComments([found])).toEqual([{ comment: found, tracker: 'tracker' }]);
+    expect(writes.filter((each) => each === target)).toEqual([]);
+    expect((await slotOf(target)).status).toBe('settled');
+  });
+
   test("owes nothing for a replay, so its card never hears of it, while the card's real run still owes", async () => {
     const target = `ENG-${crypto.randomUUID()}`;
     const project = await seedProject(database());

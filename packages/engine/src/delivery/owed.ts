@@ -5,6 +5,7 @@ import {
   runId,
   type CallFailure,
   type FiledCard,
+  type FoundComment,
   type Problem,
   type Result,
   type RunId,
@@ -44,10 +45,16 @@ export interface OwedWrite {
   readonly lease: DeliveryLease;
 }
 
-/** The outside system an owed write lands in: `find` says whether this version already landed, `write` sends it once and answers with the card a `file` write filed. */
+/** What a write that landed answered: the card a `file` write filed, the id the tracker gave a comment, or nothing. */
+export type Landed = FiledCard | FoundComment | undefined;
+
+/** The outside system an owed write lands in: `find` says whether this version already landed, with a comment's id when it knows it, `write` sends it once and answers with what landed. */
 export interface OwedTarget {
-  find(write: OwedWrite, signal: AbortSignal): Promise<Result<'present' | 'absent', CallFailure>>;
-  write(write: OwedWrite, signal: AbortSignal): Promise<Result<FiledCard | undefined, CallFailure>>;
+  find(
+    write: OwedWrite,
+    signal: AbortSignal,
+  ): Promise<Result<'present' | 'absent' | FoundComment, CallFailure>>;
+  write(write: OwedWrite, signal: AbortSignal): Promise<Result<Landed, CallFailure>>;
 }
 
 /** The row status each settlement leaves when no newer version was owed during the send. */
@@ -155,27 +162,47 @@ async function claim(
 
 /**
  * Sends one owed write; one that may have landed before is looked up first, and sent again only when absent.
+ * shortcut: a comment read back by a tracker that finds it only by its marker, as GitHub does, comes back with no id, so it is known as Edgar's own by its marker alone; answer with the id there too if such a tracker ever drops its marker.
  * @param target The outside system.
  * @param write The claimed write.
  * @param signal Stops the send.
- * @returns Nothing once this version is in place, or the failure.
+ * @returns What landed once this version is in place, a comment with its id when it is known, or the failure.
  */
 async function send(
   target: OwedTarget,
   write: OwedWrite,
   signal: AbortSignal,
-): Promise<Result<void, CallFailure>> {
+): Promise<Result<Landed, CallFailure>> {
   if (write.possiblySent) {
     const found = await target.find(write, signal);
     if (!found.ok) return found;
-    if (found.value === 'present') return ok(undefined);
+    if (found.value !== 'absent') return ok(found.value === 'present' ? undefined : found.value);
   }
-  const written = await target.write(write, signal);
-  return written.ok ? ok(undefined) : written;
+  return target.write(write, signal);
 }
 
 /**
- * Settles a sent write under its lease; a version owed during the send stays owed and goes out next, and a temporary failure on the last attempt is recorded as exhausted.
+ * Keeps the id of a comment Edgar wrote, so every feed, on any mount and with any key, skips it as Edgar's own.
+ * @param open The settle's transaction.
+ * @param write The sent write.
+ * @param landed What the send answered.
+ * @returns Once kept, or at once when no comment id came back.
+ */
+async function keepComment(
+  open: DatabaseTransaction,
+  write: OwedWrite,
+  landed: Landed,
+): Promise<void> {
+  if (landed === undefined || !('comment' in landed)) return;
+  await open
+    .insertInto('own_comments')
+    .values({ comment: landed.comment, tracker: write.extension })
+    .onConflict((conflict) => conflict.column('comment').doNothing())
+    .execute();
+}
+
+/**
+ * Settles a sent write under its lease, keeping the id of a comment it wrote; a version owed during the send stays owed and goes out next, and a temporary failure on the last attempt is recorded as exhausted.
  * @param open The settle's transaction.
  * @param write The claimed write; its attempts include this one.
  * @param outcome What the send returned.
@@ -184,8 +211,9 @@ async function send(
 async function settle(
   open: DatabaseTransaction,
   write: OwedWrite,
-  outcome: Result<void, CallFailure>,
+  outcome: Result<Landed, CallFailure>,
 ): Promise<Result<Settlement, Problem>> {
+  if (outcome.ok) await keepComment(open, write, outcome.value);
   const settlement = settlementOf(outcome, write.attempts, deliveryRetryPolicy.attempts);
   const spent = settlement === 'dead' && !outcome.ok && outcome.error.retry === 'temporary';
   const failure = outcome.ok
@@ -267,7 +295,7 @@ export function owedLane(
   target: OwedTarget,
   release: string,
   redact: Redact,
-): DrainLane<OwedWrite> {
+): DrainLane<OwedWrite, Landed> {
   return {
     name: 'owed_writes',
     release,

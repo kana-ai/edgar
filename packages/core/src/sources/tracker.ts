@@ -140,6 +140,11 @@ export interface ListedCard {
   readonly body: string;
 }
 
+/** A comment a read-back found, by the id the tracker gave it. */
+export interface FoundComment {
+  readonly comment: string;
+}
+
 /** A card filed: its short key, such as ENG-412, and its link. */
 export interface FiledCard {
   readonly key: string;
@@ -167,11 +172,11 @@ export interface Tracker {
     write: OwedWrite,
     signal: AbortSignal,
   ) => Promise<Result<{ readonly remoteId: string; readonly skipped?: string }, ProviderError>>;
-  /** Counts only markers on comments written by Edgar's own account, so nobody else can plant one ahead of a write. */
+  /** Counts only comments written by Edgar's own account, by their marker or by the id the write created them under, so nobody else can plant one ahead of a write; a comment found by its id is answered with that id, so a feed knows it as Edgar's own. */
   readonly find: (
     write: OwedWrite,
     signal: AbortSignal,
-  ) => Promise<Result<'present' | 'absent', ProviderError>>;
+  ) => Promise<Result<'present' | 'absent' | FoundComment, ProviderError>>;
   /** Files a card once per request key, with its labels, assigned to Edgar's own account unless the request says not to; a tracker that files no cards leaves it out. */
   readonly file?: (
     card: CardRequest,

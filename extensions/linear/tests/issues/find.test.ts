@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { marker, operationId, Secret } from '@edgar/core';
 import { recordId, skewMilliseconds } from '../../src/issues/find';
 import { linearTracker } from '../../src/issues/write';
-import { answer, captured, fixture, owed, replay } from '../fixtures/replay';
+import { answer, fixture, owed, replay } from '../fixtures/replay';
 
 const signal = new AbortController().signal;
 
@@ -61,7 +61,7 @@ describe('linearTracker.find', () => {
     });
   });
 
-  test('says a comment is present when one has the derived record id', async () => {
+  test('says a comment is present when one has the derived record id, and answers with that id', async () => {
     const found = answer(200, {
       data: {
         issue: { comments: { nodes: [{ id: recordId(operation), body: 'Done.', user: null }] } },
@@ -70,7 +70,7 @@ describe('linearTracker.find', () => {
     const { tracker } = trackerWith([found]);
     expect(await tracker.find(owed(`comment:${operation}`, 'x'), signal)).toEqual({
       ok: true,
-      value: 'present',
+      value: { comment: recordId(operation) },
     });
   });
 

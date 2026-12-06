@@ -5,6 +5,7 @@ import {
   ok,
   problem,
   type Fetcher,
+  type FoundComment,
   type OwedWrite,
   type ProviderError,
   type Result,
@@ -214,17 +215,17 @@ async function readWith<T>(
 }
 
 /**
- * Reads back a comment: present when a comment since the write was queued has its record id, the id the write created it under; Linear lists a thread's replies among the issue's comments, so a reply is read back the same way.
+ * Reads back a comment: present when a comment since the write was queued has its record id, the id the write created it under, which it answers with; Linear lists a thread's replies among the issue's comments, so a reply is read back the same way.
  * @param context The key and the fetcher.
  * @param write The owed write.
  * @param signal Cancels the call.
- * @returns Present or absent, or the failure.
+ * @returns The comment, by its id, when present, else absent, or the failure.
  */
 async function findComment(
   context: LinearTrackerContext,
   write: OwedWrite,
   signal: AbortSignal,
-): Promise<Result<'present' | 'absent', ProviderError>> {
+): Promise<Result<FoundComment | 'absent', ProviderError>> {
   const id = recordId(write.operationId);
   const since = new Date(write.queuedAt.getTime() - skewMilliseconds).toISOString();
   const variables = { id: write.target, since, comment: id };
@@ -236,7 +237,7 @@ async function findComment(
   );
   if (!found.ok) return found;
   const nodes = found.value.issue.comments.nodes;
-  return ok(nodes.some((node) => node.id === id) ? 'present' : 'absent');
+  return ok(nodes.some((node) => node.id === id) ? { comment: id } : 'absent');
 }
 
 /**
@@ -335,13 +336,13 @@ async function findAssignee(
  * @param context The key and the fetcher.
  * @param write The owed write.
  * @param signal Cancels the call.
- * @returns Present when Linear already holds the write, absent when it does not, or the failure.
+ * @returns Present when Linear already holds the write, with a comment's id, absent when it does not, or the failure.
  */
 export function readBack(
   context: LinearTrackerContext,
   write: OwedWrite,
   signal: AbortSignal,
-): Promise<Result<'present' | 'absent', ProviderError>> {
+): Promise<Result<'present' | 'absent' | FoundComment, ProviderError>> {
   if (write.slot === 'assignee') return findAssignee(context, write, signal);
   return write.slot.startsWith('comment:')
     ? findComment(context, write, signal)

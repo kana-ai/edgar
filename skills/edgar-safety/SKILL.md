@@ -72,7 +72,7 @@ Other guarantees to keep:
 
 - Every write is fenced by the run's lease: an epoch and a token hash (`packages/engine/src/store/leases.ts`). A holder that lost its lease writes nothing and gets `error_lease_lost`.
 - Owed writes to one target land in order: only the oldest unsettled write of a target is claimed.
-- A tracker's `find` counts only markers on comments written by EDGAR's own account, so nobody can plant one ahead of a write. The marker is `marker(operationId)`, and `operationId(row, version)` comes from the row and version, never from model input (`packages/core/src/sources/tracker.ts`).
+- A tracker's `find` counts only comments written by EDGAR's own account, by their marker or by the record id derived from the write (Linear), so nobody can plant one ahead of a write; a comment found by id is answered with that id. Every comment id a tracker gives back lands in `own_comments`, and feeds skip those comments on any mount. The marker is `marker(operationId)`, and `operationId(row, version)` comes from the row and version, never from model input (`packages/core/src/sources/tracker.ts`).
 - A forge opens drafts only, calls `findPull` before `openDraft` so a retry opens no second pull request, treats an existing branch at the same commit as success, and refuses a commit when the branch moved. EDGAR never merges (`packages/core/src/sources/forge.ts`).
 - A provider wrapper marks a write that got no answer as `permanent`, and a temporary row stays temporary for a write only when the vendor refused it (`classified` and `unanswered` in `extensions/github/src/client/mapping.ts`).
 
