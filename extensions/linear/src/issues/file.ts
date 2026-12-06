@@ -259,7 +259,7 @@ export async function listIncidents(
 }
 
 /**
- * Reads the key prefixes of the mount's cards: the team keys its `teams` option names, with no call, or else every team's key, read from Linear once it is asked.
+ * Reads the key prefixes of the cards of the mount's whole Linear workspace: every team's key, read from Linear when asked, whatever teams the mount reads, joined with the team keys its `teams` option names; a failed read is a failure, never a shorter list, so the caller can fail closed.
  * shortcut: one page of 250 teams; read further pages if a workspace ever has more.
  * @param context The key, the fetcher and the mount's options.
  * @param signal Cancels the call.
@@ -269,9 +269,9 @@ export async function teamKeys(
   context: LinearTrackerContext,
   signal: AbortSignal,
 ): Promise<Result<readonly string[], ProviderError>> {
-  const teams = context.options?.teams;
-  if (teams !== undefined) return ok(teams);
   const read = { query: teamKeysQuery, variables: { first: teamLimit }, operation: 'teams.keys' };
   const answer = await sendFiling(context, { ...read, read: true, schema: TeamKeys }, signal);
-  return answer.ok ? ok(answer.value.teams.nodes.map((node) => node.key)) : answer;
+  if (!answer.ok) return answer;
+  const keys = answer.value.teams.nodes.map((node) => node.key);
+  return ok([...new Set([...(context.options?.teams ?? []), ...keys])]);
 }

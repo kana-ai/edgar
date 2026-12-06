@@ -23,6 +23,9 @@ const prefixShape = /^[A-Z][A-Z0-9]{0,9}$/;
 /** A markdown link with its label and address, or a bare link: what the scrubber decides on beside keys. */
 const links = `\\[([^\\]\\n]*)\\]\\((https?://[^\\s)]+)\\)|(https?://[^\\s<>"'\`)\\]]+)`;
 
+/** How long a tracker's list of key prefixes holds before it is read again, so a team made later is known within the hour: 1 hour. */
+const keysLife = 60 * 60 * 1000;
+
 /** How long a failed lookup of a repository's visibility waits before its one retry, when the forge says retrying can help. */
 const retryPause = 200;
 
@@ -162,50 +165,75 @@ async function visibilityOf(
 /**
  * Tells whether the forge says a repository is private, asking it again once its last answer is older than `visibilityLife`; a repository not known, a forge that cannot tell and an answer that failed all count as public, so the scrub fails closed, and a failure is never kept, so the next write asks again.
  * @param forge The forge.
- * @param known The answers so far, by repository.
+ * @param kept The answers so far and the clock.
  * @param repository The repository, when known.
  * @param signal Stops the call.
  * @returns True only when the forge says the repository is private.
  */
 async function privateRepository(
   forge: Forge,
-  known: Map<string, Visibility>,
+  kept: Kept,
   repository: RepositoryName | undefined,
   signal: AbortSignal,
 ): Promise<boolean> {
   if (repository === undefined || forge.repositoryPrivate === undefined) return false;
-  const kept = known.get(repository);
-  if (kept !== undefined && Date.now() - kept.at < visibilityLife) return kept.private;
+  const known = kept.visibility.get(repository);
+  if (known !== undefined && kept.now() - known.at < visibilityLife) return known.private;
   const asked = await visibilityOf(forge.repositoryPrivate, repository, signal);
   if (asked === undefined) return false;
-  known.set(repository, { private: asked, at: Date.now() });
+  kept.visibility.set(repository, { private: asked, at: kept.now() });
   return asked;
 }
 
 /** How a workspace's other trackers tell the key prefixes of their cards, each asked once its answer is needed. */
 export type KeySource = NonNullable<Tracker['keyPrefixes']>;
 
+/** A tracker's last good list of key prefixes, and when it was read. */
+interface Prefixes {
+  readonly prefixes: readonly string[];
+  readonly at: number;
+}
+
+/** What one forge mount's scrubber keeps between writes: the forge's word on each repository, each tracker's last good prefixes, and the clock both are aged by. */
+interface Kept {
+  readonly visibility: Map<string, Visibility>;
+  readonly prefixes: Map<KeySource, Prefixes>;
+  readonly now: () => number;
+}
+
 /**
- * Reads the keys a write to a public or unknown repository drops: those of the prefixes every other tracker declares, each tracker's answer kept once it gave one; when one cannot answer, any text of a key's shape for this one write, and the next write asks again.
+ * Reads one tracker's key prefixes: its last good list while younger than `keysLife`, else a fresh read; a failed read keeps the last good list, never a shorter one, and is never kept, so the next write reads again.
+ * @param source The tracker's lookup.
+ * @param kept The lists so far and the clock.
+ * @param signal Stops the lookup.
+ * @returns The prefixes, or undefined when no read ever succeeded.
+ */
+async function prefixesOf(
+  source: KeySource,
+  kept: Kept,
+  signal: AbortSignal,
+): Promise<readonly string[] | undefined> {
+  const known = kept.prefixes.get(source);
+  if (known !== undefined && kept.now() - known.at < keysLife) return known.prefixes;
+  const asked = await source(signal);
+  if (!asked.ok) return known?.prefixes;
+  kept.prefixes.set(source, { prefixes: asked.value, at: kept.now() });
+  return asked.value;
+}
+
+/**
+ * Reads the keys a write to a public or unknown repository drops: those of the prefixes every other tracker declares; when a tracker never answered, any text of a key's shape for this one write, and the next write asks again.
  * @param sources The other trackers' prefix lookups.
- * @param kept The answers so far, by lookup.
+ * @param kept The lists so far and the clock.
  * @param signal Stops the lookups.
  * @returns The pattern of the keys to drop, or undefined when none is declared.
  */
 async function keysOf(
   sources: readonly KeySource[],
-  kept: Map<KeySource, readonly string[]>,
+  kept: Kept,
   signal: AbortSignal,
 ): Promise<RegExp | undefined> {
-  const read = await Promise.all(
-    sources.map(async (source) => {
-      const known = kept.get(source);
-      if (known !== undefined) return known;
-      const asked = await source(signal);
-      if (asked.ok) kept.set(source, asked.value);
-      return asked.ok ? asked.value : undefined;
-    }),
-  );
+  const read = await Promise.all(sources.map((source) => prefixesOf(source, kept, signal)));
   if (read.some((prefixes) => prefixes === undefined)) return anyKey;
   return keyPattern(read.flatMap((prefixes) => prefixes ?? []));
 }
@@ -224,19 +252,20 @@ function whole(text: string): string {
  * @param forge The forge, which tells a repository's visibility and an item's repository.
  * @param hosts The link hosts of the forge's mount.
  * @param sources How the workspace's other trackers tell their key prefixes.
+ * @param now The clock the kept answers are aged by.
  * @returns The scrubber.
  */
 export function scrubberOf(
   forge: Forge,
   hosts: LinkHosts,
   sources: readonly KeySource[],
+  now: () => number = Date.now,
 ): Scrubber {
-  const known = new Map<string, Visibility>();
-  const prefixes = new Map<KeySource, readonly string[]>();
+  const kept: Kept = { visibility: new Map(), prefixes: new Map(), now };
   return {
     to: async (repository, signal) => {
-      if (await privateRepository(forge, known, repository, signal)) return whole;
-      const key = await keysOf(sources, prefixes, signal);
+      if (await privateRepository(forge, kept, repository, signal)) return whole;
+      const key = await keysOf(sources, kept, signal);
       return (text) => publicText(text, hosts, key);
     },
     repositoryOf: (item) => forge.repositoryOf?.(item),

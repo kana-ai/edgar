@@ -404,6 +404,61 @@ describe('the key prefixes of the other trackers', () => {
   });
 });
 
+describe('the age of the prefixes read from a tracker', () => {
+  const draft = { repository: repositories.open, head: 'b', base: 'main', body: '' } as const;
+  const hour = 60 * 60 * 1000;
+  const title = 'ABC-1 NEW-2 AES-256';
+
+  /**
+   * Opens a draft at each time given through a scrubber whose tracker answers in turn, and counts its reads.
+   * @param answers The tracker's answers, in order.
+   * @param times The clock at each write.
+   * @returns How often the tracker was read.
+   */
+  async function writes(
+    answers: readonly ('first' | 'grown' | 'failed')[],
+    times: readonly number[],
+  ): Promise<number> {
+    sent.length = 0;
+    const calls = { count: 0 };
+    const lazy: KeySource = async () => {
+      const answer = answers[calls.count] ?? 'failed';
+      calls.count += 1;
+      if (answer === 'failed') return err(unanswered);
+      return ok(answer === 'first' ? ['ABC'] : ['ABC', 'NEW']);
+    };
+    const clock = { now: 0 };
+    const forge = publicForge(
+      recorded,
+      scrubberOf(recorded, hosts, [lazy], () => clock.now),
+    );
+    for (const time of times) {
+      clock.now = time;
+      await forge.openDraft({ ...draft, title }, signal);
+    }
+    return calls.count;
+  }
+
+  test("reads again after an hour, so a newly added team's key is dropped", async () => {
+    expect(await writes(['first', 'grown'], [0, hour - 1, hour])).toBe(2);
+    expect(sent).toEqual([
+      expect.objectContaining({ title: ' NEW-2 AES-256' }),
+      expect.objectContaining({ title: ' NEW-2 AES-256' }),
+      expect.objectContaining({ title: '  AES-256' }),
+    ]);
+  });
+
+  test('keeps the last good list through a failed refresh, with no fallback to any key shape', async () => {
+    await writes(['grown', 'failed'], [0, hour]);
+    expect(sent.at(-1)).toEqual(expect.objectContaining({ title: '  AES-256' }));
+  });
+
+  test('reads again on the next write after a failed refresh', async () => {
+    expect(await writes(['first', 'failed', 'grown'], [0, hour, hour])).toBe(3);
+    expect(sent.at(-1)).toEqual(expect.objectContaining({ title: '  AES-256' }));
+  });
+});
+
 describe('publicTracker', () => {
   const tracker: Tracker = {
     write: async (write) => {
