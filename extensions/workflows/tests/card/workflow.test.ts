@@ -1531,6 +1531,36 @@ describe('card status', () => {
     expect(moves(state)).toEqual(['working', 'waiting:requester', 'waiting:requester-or-nobody']);
   });
 
+  test.each([
+    ['done', 'needs no code change', JSON.stringify({ decline: 'The setting already does what the card asks' })],
+    [
+      'waiting:requester',
+      'leaves only options a person must carry out',
+      JSON.stringify({
+        ask: 'The fix needs a paid plan. I recommend buying the plan.',
+        options: [
+          { id: 'buy', label: 'Buy the paid plan', needs: 'money' },
+          { id: 'keep', label: 'Keep the free plan and accept the risk', needs: 'risk' },
+        ],
+        recommended: 'buy',
+      }),
+    ],
+  ])("moves the card to %s when the planner's decline %s, by its kind, never by its stage", async (end, _case, reply) => {
+    const state = world();
+    state.replies.plan = reply;
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(moves(state)).toEqual(['working', end]);
+  });
+
+  test('moves the card to waiting, handed to the person who asked, when the implementer declines after its refusals ran out, since a person must act', async () => {
+    const state = world();
+    state.verifyExit = { exitCode: 1, timedOut: false };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(moves(state).at(-1)).toBe('waiting:requester');
+  });
+
   test("never moves an outside author's card", async () => {
     const state = world();
     await drive(flow(state), state, { ...team, trust: 'outside' });

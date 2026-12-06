@@ -28,7 +28,7 @@ import {
   type RunInput,
 } from '../shared/state';
 import { seenWrite } from '../verdicts/triage';
-import { cardsOf, commentSlot, halted, moved } from './tracker';
+import { cardsOf, commentSlot, halted, moved, type CardEnd } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
 
 /**
@@ -65,11 +65,12 @@ export async function seen(
 }
 
 /**
- * Ends the run on a planner's decline: cancelled as declined, or, when a person decided before this plan, as their decision, which the run page never reads as declined.
+ * Ends the run on a planner's decline: cancelled as declined, its card moved by the decline's kind, or, when a person decided before this plan, as their decision, which the run page never reads as declined.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param state The triaged state.
  * @param reason The planner's reason.
+ * @param end Where the decline leaves the card: done when the card needs no code change, or with a person when one must act.
  * @returns The jump that ends the run.
  */
 async function declined(
@@ -77,10 +78,11 @@ async function declined(
   context: LocalContext,
   state: z.infer<typeof Triaged>,
   reason: string,
+  end: CardEnd,
 ): Promise<Jump<'ended', z.infer<typeof Halt>>> {
   if (!(state.decisions ?? []).some((decision) => decision.by === undefined)) {
     const found = problem(errors, 'error_flow_declined', { step: 'plan', reason });
-    return halted(ports, context, state, declinedText('plan', reason), found);
+    return halted(ports, context, state, declinedText('plan', reason), found, undefined, end);
   }
   const found = problem(errors, 'error_flow_decided', { reason });
   return halted(ports, context, state, settledText(reason), found);
@@ -128,7 +130,7 @@ async function relocated(
   if (over.value instanceof Jump) return ok(over.value);
   if (state.moveRefused === undefined)
     return ok(new Jump('plan', { ...state, moveRefused: over.value }));
-  return ok(await declined(ports, context, state, `${sentence(reason)} ${over.value}`));
+  return ok(await declined(ports, context, state, `${sentence(reason)} ${over.value}`, 'person'));
 }
 
 /**
@@ -154,7 +156,9 @@ async function movedOrDeclined(
     return unproved(ports, context, state, why);
   }
   if (plan.elsewhere !== true || state.movable.length === 0)
-    return ok(await declined(ports, context, state, plan.decline));
+    return ok(
+      await declined(ports, context, state, plan.decline, plan.elsewhere === true ? 'person' : 'done'),
+    );
   const why = `${sentence(plan.decline)} A card goes to another project only by a move with a proof.`;
   return unproved(ports, context, state, why);
 }
@@ -174,7 +178,7 @@ async function unproved(
   why: string,
 ): Promise<Result<Relocated, CallFailure>> {
   if (state.moveRefused === undefined) return ok(new Jump('plan', { ...state, moveRefused: why }));
-  return ok(await declined(ports, context, state, why));
+  return ok(await declined(ports, context, state, why, 'person'));
 }
 
 /** The most times one run takes an option of its planner's questions itself before the planner must plan without asking. */
@@ -222,7 +226,7 @@ async function considered(
   }
   if (state.askLimitReached === undefined)
     return ok(new Jump('plan', { ...state, askLimitReached: true as const }));
-  return ok(await declined(ports, context, state, handOff(asked)));
+  return ok(await declined(ports, context, state, handOff(asked), 'person'));
 }
 
 /**

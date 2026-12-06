@@ -91,15 +91,11 @@ export async function moved(
 /** How a run's end leaves its card: done when nothing is left to do, waiting on the person who asked when a person must act, and waiting on that person, or on nobody, when the run stopped. */
 export type CardEnd = 'done' | 'person' | 'stopped';
 
-/** The halts that leave nothing to do: a card a person decided needs no change, an outside author's card answered, and a change another open run already makes. */
-const doneCodes: ReadonlySet<string> = new Set([
-  'error_flow_decided',
-  'error_flow_read_only',
-  'error_change_covered',
-]);
+/** The halts that leave nothing to do: a card a person decided needs no change, and a change another open run already makes; an outside author's card is never moved. */
+const doneCodes: ReadonlySet<string> = new Set(['error_flow_decided', 'error_change_covered']);
 
 /**
- * Tells how a halt leaves the run's card: done for a halt that leaves nothing to do, a person for a decline, and stopped for any other.
+ * Tells how a halt leaves the run's card when its step names no kind: done for a halt that leaves nothing to do, a person for a decline, and stopped for any other; a step that knows its decline's kind passes it instead.
  * @param code The halt's problem code.
  * @returns The card's end.
  */
