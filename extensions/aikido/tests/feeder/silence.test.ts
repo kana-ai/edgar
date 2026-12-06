@@ -170,4 +170,13 @@ describe('ignoreFinding', () => {
     expect(aikidoFeeder(context).silence).toBeUndefined();
     expect(aikidoFeeder({ ...context, upstream: true }).silence).toBeFunction();
   });
+
+  test("takes Edgar's own close only for a finding it proved wrong or unused, never a risk to accept", () => {
+    const { context } = sessionOf([]);
+    expect(aikidoFeeder(context).closesOnProof).toBeUndefined();
+    expect(aikidoFeeder({ ...context, upstream: true }).closesOnProof).toEqual([
+      'inaccurate',
+      'unused',
+    ]);
+  });
 });

@@ -1,4 +1,4 @@
-import type { CallFailure, Feeder, Notifier, Result, RunId } from '@edgar/core';
+import type { CallFailure, Feeder, Notifier, Result, RunId, SilenceReason } from '@edgar/core';
 import type { Database } from '@edgar/database';
 import {
   builtInDelivery,
@@ -88,6 +88,21 @@ export function silencingOf(sources: Sources): ReadonlyMap<string, Feeder> {
     [...sources.feeders]
       .filter(([, mounted]) => mounted.feeder.silence !== undefined)
       .map(([mount, mounted]) => [mount, mounted.feeder]),
+  );
+}
+
+/**
+ * Lists, for each mount whose feeder closes findings, the reasons its scanner takes a close Edgar decides itself on proof; a mount that lists none is left out.
+ * @param sources The worker's sources.
+ * @returns The reasons by mount.
+ */
+export function provenReasonsOf(sources: Sources): ReadonlyMap<string, ReadonlySet<SilenceReason>> {
+  return new Map(
+    [...silencingOf(sources)].flatMap(([mount, feeder]) =>
+      feeder.closesOnProof === undefined || feeder.closesOnProof.length === 0
+        ? []
+        : [[mount, new Set(feeder.closesOnProof)] as const],
+    ),
   );
 }
 

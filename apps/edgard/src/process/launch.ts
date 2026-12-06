@@ -30,7 +30,7 @@ import { reminderPlanOf } from './reminders';
 import { reportRestart } from './watchdog';
 import { filingTrackers, unfiledWindows, windowPorts } from './windows';
 import type { DaemonEngine, EngineContext } from './context';
-import { silencingOf } from './delivery';
+import { provenReasonsOf, silencingOf } from './delivery';
 import { run } from './loops';
 import type { RunOptions } from './options';
 import { loadMounts, prepare, type Prepared } from './mounts';
@@ -104,6 +104,7 @@ function workflowsOf(
     forges: sources.forges,
     evidence: new Map([...sources.evidence, ...prepared.stacks.evidence]),
     silences: new Set(silencingOf(sources).keys()),
+    provenReasons: provenReasonsOf(sources),
     git: {
       ...gitOptions(sources.forges),
       warn: warningsOf(context.logger),
