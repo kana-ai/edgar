@@ -5,7 +5,7 @@ import { planReply } from '../../src/card/parts';
 import { cardToPr } from '../../src/card/workflow';
 import type { CardPorts } from '../../src/shared/ports';
 import { Deciding, Triaged } from '../../src/shared/state';
-import { drive, ports, run, world, type World } from '../shared/world';
+import { drive, moves, ports, run, world, type World } from '../shared/world';
 
 const team = {
   trust: 'team',
@@ -265,6 +265,7 @@ describe('a run that still waits at the planner question it asked before Edgar s
     expect(driven.failure).toBeUndefined();
     expect(driven.reached.slice(-2)).toEqual(['planned', 'ended']);
     expect(driven.cancelled?.code).toBe('error_flow_decided');
+    expect(moves(state).at(-1)).toBe('done');
     expect(
       state.owed
         .filter((write) => write.slot === `comment:ended:${run}`)
@@ -385,6 +386,7 @@ describe('work that belongs to another project of the workspace is moved there, 
     const state = movableWorld(JSON.stringify({ move: { project: 'acme-cli', reason, proof } }));
     const driven = await drive(flow(state), state, team);
     expectMoved(state, driven, reason);
+    expect(moves(state)).toEqual(['working:edgar']);
     expect(driven.reached.slice(-2)).toEqual(['planned', 'ended']);
     const plan = state.prompts.find((prompt) => prompt.includes('Plan the change.')) ?? '';
     expect(plan).toContain('{"move": {"project": its name, "reason": string}}');

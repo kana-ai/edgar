@@ -44,6 +44,7 @@ export const feedItemRow = z.strictObject({
   received_at: timestamp,
   state: z.enum(feedItemStates).nullable(),
   assigned_to_edgar: z.boolean().nullable(),
+  assignee_email: z.string().nullable(),
   fingerprint: z.string().nullable(),
   seen_count: integer.nullable(),
   first_seen_at: timestamp.nullable(),

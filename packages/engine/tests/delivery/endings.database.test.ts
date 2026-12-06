@@ -3,11 +3,13 @@ import { ok, type RunId } from '@edgar/core';
 import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
+import { z } from 'zod';
 import { tellEnded } from '../../src/delivery/endings';
 import { cancelRun } from '../../src/store/cancel';
 import { append } from '../../src/store/guard';
 import type { Fence } from '../../src/store/leases';
 import { owe } from '../../src/delivery/owe';
+import { oweCardMove } from '../../src/feeds/moves';
 import {
   endedNotice,
   release,
@@ -485,6 +487,128 @@ async function commentOf(run: RunId): Promise<unknown> {
     .executeTakeFirstOrThrow();
   return row.desired;
 }
+
+describe('tellEnded on a team card whose feed moves its cards', () => {
+  /**
+   * Puts a running run on a card of a feed that names its states, as a team or an outside author's run, asked for by a member when one is named.
+   * @param trust The run's trust.
+   * @param asker Whether a member asked for the run.
+   * @param took The move the run owed its card before it ended, as a card's run moves it to working when it starts, or false for none.
+   * @returns The run.
+   */
+  async function onBoard(
+    trust: 'team' | 'outside',
+    asker: boolean,
+    took: string | false = 'working',
+  ): Promise<RunId> {
+    const fence = await runningRun(database());
+    const run = await database()
+      .selectFrom('runs')
+      .select('project_id')
+      .where('id', '=', fence.runId)
+      .executeTakeFirstOrThrow();
+    const statuses = { working: 'In Progress', waiting: 'Waiting', done: 'Done' };
+    const card = `card-${crypto.randomUUID()}`;
+    await database()
+      .insertInto('feeds')
+      .values({
+        project_id: run.project_id,
+        extension: 'cards',
+        name: 'cards',
+        settings: jsonb({ workflow: 'card.to-pr', tracker: 'none', statuses }),
+        poll_seconds: 60,
+      })
+      .execute();
+    await database()
+      .updateTable('runs')
+      .set({
+        ticket: card,
+        settings: jsonb({ mode: 'feeder_team', feed: 'cards', tracker: 'none' }),
+        input: jsonb({ trust, item: { upstreamId: card } }),
+      })
+      .where('id', '=', fence.runId)
+      .execute();
+    if (asker) await askedBy(fence.runId);
+    if (took !== false)
+      await transaction(database(), async (open) => {
+        await oweCardMove(open, fence.runId, card, took);
+        return ok(undefined);
+      });
+    return fence.runId;
+  }
+
+  /**
+   * Reads the state and assignee a run owes its card.
+   * @param run The run.
+   * @returns The state and who the card goes to, if anyone, or undefined when it owes no move.
+   */
+  async function movedOf(run: RunId) {
+    const row = await database()
+      .selectFrom('owed_writes')
+      .select('desired')
+      .where('run_id', '=', run)
+      .where('slot', '=', 'status')
+      .executeTakeFirst();
+    if (row === undefined) return undefined;
+    const move = z.object({ state: z.string(), assignee: z.string().optional() });
+    const { state, assignee } = move.parse(JSON.parse(z.string().parse(row.desired)));
+    return { state, assignee: assignee?.startsWith('person:') === true ? 'person' : assignee };
+  }
+
+  test.each([
+    'deadline',
+    'budget',
+    'crashed',
+    'failed',
+    'unanswered',
+    'unknown',
+    'changed',
+  ] as const)(
+    'moves the card of a run the engine ended (%s) to waiting, with the member who asked for it, as a stopped run does',
+    async (ending) => {
+      const run = await onBoard('team', true);
+      await transaction(database(), async (open) => {
+        await tellEnded(open, run, ending);
+        return ok(undefined);
+      });
+      expect(await movedOf(run)).toEqual({ state: 'Waiting', assignee: 'person' });
+    },
+  );
+
+  test("hands the card of a run nobody asked for to nobody, and never moves an outside author's card", async () => {
+    const run = await onBoard('team', false);
+    const outside = await onBoard('outside', true);
+    for (const each of [run, outside])
+      await transaction(database(), async (open) => {
+        await tellEnded(open, each, 'deadline');
+        return ok(undefined);
+      });
+    expect(await movedOf(run)).toEqual({ state: 'Waiting', assignee: 'none' });
+    expect(await movedOf(outside)).toEqual({ state: 'In Progress', assignee: undefined });
+  });
+
+  test('leaves alone a card a step already handed on, as to a person for a question, though nobody can take it', async () => {
+    const run = await onBoard(
+      'team',
+      false,
+      JSON.stringify({ stage: 'waiting', assignee: 'requester' }),
+    );
+    await transaction(database(), async (open) => {
+      await tellEnded(open, run, 'unanswered');
+      return ok(undefined);
+    });
+    expect(await movedOf(run)).toEqual({ state: 'Waiting', assignee: undefined });
+  });
+
+  test('leaves alone the card of a run that never moved it, as a pull request review that failed', async () => {
+    const run = await onBoard('team', true, false);
+    await transaction(database(), async (open) => {
+      await tellEnded(open, run, 'failed');
+      return ok(undefined);
+    });
+    expect(await movedOf(run)).toBeUndefined();
+  });
+});
 
 describe('tellCancelled', () => {
   test('tells the question thread once that a run is no longer needed when its card was closed where it came from, and whoever asked nothing', async () => {

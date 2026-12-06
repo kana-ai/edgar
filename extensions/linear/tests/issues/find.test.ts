@@ -122,6 +122,29 @@ describe('linearTracker.find', () => {
   });
 
   test.each([
+    [{ id: 'u-ana', email: 'Ana@acme.dev' }, 'present'],
+    [{ id: 'me-1', email: 'edgar@acme.dev' }, 'absent'],
+  ] as const)(
+    'reads back the assignee a status hands the card to, held by %j: %s',
+    async (assignee, expected) => {
+      const { tracker, sent } = trackerWith([
+        answer(200, { data: { issue: { state: { name: 'Waiting' } } } }),
+        answer(200, { data: { viewer: { id: 'me-1' }, issue: { assignee } } }),
+      ]);
+      const desired = JSON.stringify({
+        state: 'Waiting',
+        ahead: [],
+        assignee: 'person:ana@acme.dev',
+      });
+      expect(await tracker.find(owed('status', desired), signal)).toEqual({
+        ok: true,
+        value: expected,
+      });
+      expect(sent).toHaveLength(2);
+    },
+  );
+
+  test.each([
     ['["bug","edgar"]', 'present'],
     ['["edgar"]', 'absent'],
   ] as const)('compares the labels with %s: %s', async (desired, expected) => {
@@ -159,14 +182,21 @@ describe('linearTracker.find', () => {
 });
 
 describe('linearTracker.find of the assignee', () => {
+  const me = { id: 'me-1', email: 'edgar@acme.dev' };
+  const ana = { id: 'u-ana', email: 'Ana@acme.dev' };
+
   test.each([
-    [{ id: 'me-1' }, 'present'],
-    [{ id: 'someone' }, 'absent'],
-    [null, 'absent'],
-  ] as const)('reads back assignee %j: %s', async (assignee, expected) => {
+    ['self', me, 'present'],
+    ['self', ana, 'absent'],
+    ['self', null, 'absent'],
+    ['person:ana@acme.dev', ana, 'present'],
+    ['person:ana@acme.dev', me, 'absent'],
+    ['none', null, 'present'],
+    ['none', ana, 'absent'],
+  ] as const)('reads back %s against assignee %j: %s', async (desired, assignee, expected) => {
     const found = answer(200, { data: { viewer: { id: 'me-1' }, issue: { assignee } } });
     const { tracker, sent } = trackerWith([found]);
-    expect(await tracker.find(owed('assignee', 'self'), signal)).toEqual({
+    expect(await tracker.find(owed('assignee', desired), signal)).toEqual({
       ok: true,
       value: expected,
     });

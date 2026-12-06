@@ -4,7 +4,7 @@ import { bounded, overlapping } from '../../src/card/claim';
 import { cardToPr } from '../../src/card/workflow';
 import type { ClaimedChange } from '../../src/shared/ports';
 import { changedFilesLimit, changedRangesLimit, Vetted } from '../../src/shared/state';
-import { drive, ports, run, world, type World } from '../shared/world';
+import { drive, moves, ports, run, world, type World } from '../shared/world';
 
 const team = {
   trust: 'team',
@@ -163,6 +163,7 @@ describe('the claim before the branch', () => {
     expect(ended?.desired).toContain(otherPull);
     expect(ended?.desired).toContain('Bump minimatch to 3.1.2');
     expect(state.notified).toEqual([]);
+    expect(moves(state).at(-1)).toBe('done');
   });
 
   test('pushes a change that inserts other lines at the same spot another claimed run inserts at', async () => {

@@ -10,6 +10,7 @@ import { checksSeconds } from '../../src/shared/define';
 import {
   drive,
   made,
+  moves,
   ports,
   run,
   threadPorts,
@@ -100,15 +101,6 @@ function summaryOf(state: World): string {
  */
 function replyOf(state: World): string {
   return state.replied.get('reply:c-1')?.text ?? '';
-}
-
-/**
- * The stages a revision owed the card's status, in order.
- * @param state The world.
- * @returns Each stage.
- */
-function statusesOf(state: World): string[] {
-  return state.owed.filter((write) => write.slot === 'status').map((write) => write.desired);
 }
 
 /**
@@ -809,7 +801,7 @@ describe("a revision passes the first change's gates, then hands its push to the
     const driven = await drive(flow(state), state, state.stored.get('hold'), 'hold');
     expect(driven.failure).toBeUndefined();
     expect(state.log.filter((entry) => entry === 'forge:commit')).toHaveLength(1);
-    expect(statusesOf(state)).toEqual(['waiting', 'review']);
+    expect(moves(state)).toEqual(['waiting:requester', 'review:edgar']);
   });
 
   test('a person who stops the revision at that question gets the reply in the thread, with nothing pushed, and the revision ends cancelled, not failed', async () => {
@@ -824,7 +816,7 @@ describe("a revision passes the first change's gates, then hands its push to the
     );
     expect(driven.failure).toBeUndefined();
     expect(driven.cancelled?.code).toBe('error_revision_stopped');
-    expect(statusesOf(state)).toEqual(['waiting', 'review']);
+    expect(moves(state)).toEqual(['waiting:requester', 'review:edgar']);
   });
 
   test('a fix that touches a protected path is refused in the thread before the verifier, never at the push', async () => {

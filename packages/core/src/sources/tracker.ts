@@ -5,7 +5,7 @@ import { fromThrowing } from '../result/capture';
 import type { Result } from '../result/value';
 import { upstreamId, type UpstreamId } from './feeder';
 
-/** What an owed write sets upstream: a comment, the status, the labels, one group of Edgar's own labels that leaves every other label alone, the "seen" reaction, or the assignee, which only ever becomes Edgar's own account. */
+/** What an owed write sets upstream: a comment, the status, which may also hand the card over in the same write, as its `assignee` says, the labels, one group of Edgar's own labels that leaves every other label alone, the "seen" reaction, or the assignee, Edgar's own account; both name who the card goes to as `assigneeOf` reads it. */
 export type Slot =
   | `comment:${string}`
   | 'status'
@@ -57,6 +57,54 @@ export function groupChange(
     (name) => !on.has(name) && (off.has(name) || (prefix !== undefined && name.startsWith(prefix))),
   );
   return { add: group.on.filter((name) => !worn.includes(name)), remove };
+}
+
+/** Who an `assignee` write, or a `status` write that hands the card over, gives a card to: Edgar's own account, nobody, a workspace member by the email they signed in with, which a tracker that links accounts by email finds them by, or Edgar's own account only while the card is still with the member an EDGAR run handed it to (`back`), so a person who reassigned it since keeps it. */
+export type AssigneeWrite =
+  | { readonly kind: 'self' }
+  | { readonly kind: 'nobody' }
+  | { readonly kind: 'person'; readonly email: string }
+  | { readonly kind: 'back'; readonly email: string };
+
+const personPrefix = 'person:';
+
+const backPrefix = 'back:';
+
+/**
+ * Names a workspace member as the desired value of an `assignee` write.
+ * @param email The email the member signed in with.
+ * @returns The desired value.
+ */
+export function personAssignee(email: string): string {
+  return `${personPrefix}${email}`;
+}
+
+/**
+ * Names a hand back to Edgar's own account that holds only while the card is still with the member an EDGAR run handed it to.
+ * @param email The email of the member the card was handed to.
+ * @returns The desired value.
+ */
+export function handBackAssignee(email: string): string {
+  return `${backPrefix}${email}`;
+}
+
+/**
+ * Reads who an `assignee` write gives a card to: `self`, `none`, `person:` and a member's email, or `back:` and the email of the member Edgar takes the card back from.
+ * @param desired The owed write's desired value.
+ * @returns The assignee, or undefined when the value is none of them.
+ */
+export function assigneeOf(desired: string): AssigneeWrite | undefined {
+  if (desired === 'self') return { kind: 'self' };
+  if (desired === 'none') return { kind: 'nobody' };
+  const kind = desired.startsWith(personPrefix)
+    ? 'person'
+    : desired.startsWith(backPrefix)
+      ? 'back'
+      : undefined;
+  if (kind === undefined) return undefined;
+  const prefix = kind === 'person' ? personPrefix : backPrefix;
+  const email = z.email().max(320).safeParse(desired.slice(prefix.length));
+  return email.success ? { kind, email: email.data } : undefined;
 }
 
 /** One owed write to deliver: its operation id, the card, the slot, the desired value frozen when it was queued, and for a comment slot that replies, the upstream comment it answers. */
@@ -114,10 +162,11 @@ export interface CardPage {
 
 /** Writes back to a tracker once, and reads back a write whose answer was lost. */
 export interface Tracker {
+  /** Answers `skipped` with the reason when the write landed but left part of it undone on purpose, such as an assignee the tracker has no account for, so the run's own journal can say why. */
   readonly write: (
     write: OwedWrite,
     signal: AbortSignal,
-  ) => Promise<Result<{ readonly remoteId: string }, ProviderError>>;
+  ) => Promise<Result<{ readonly remoteId: string; readonly skipped?: string }, ProviderError>>;
   /** Counts only markers on comments written by Edgar's own account, so nobody else can plant one ahead of a write. */
   readonly find: (
     write: OwedWrite,

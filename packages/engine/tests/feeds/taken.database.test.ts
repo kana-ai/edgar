@@ -18,6 +18,7 @@ import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { pollFeed } from '../../src/feeds/poll';
+import { watchedCards } from '../../src/feeds/taken';
 import type { PollOptions } from '../../src/feeds/types';
 import { syncFeeds } from '../../src/feeds/sync';
 import { placeRun, release, seedProject, sendBack, testWorkflow } from '../seed';
@@ -93,6 +94,15 @@ function feeder(
       },
     },
   };
+}
+
+/**
+ * An owed move that hands a card to a person while its run waits on them.
+ * @param assignee The person, as an assignee write names them.
+ * @returns The status write's desired value.
+ */
+function handOver(assignee: string): string {
+  return JSON.stringify({ state: 'Waiting', ahead: [], behind: [], stage: 'waiting', assignee });
 }
 
 /**
@@ -254,6 +264,109 @@ describe('pollFeed on cards a person took', () => {
       ['c-1', 'c-2', 'c-3'],
       ['c-2', 'c-3'],
     ]);
+  });
+
+  test('leaves the run waiting on a card Edgar handed to the member it waits on, and cancels it once another person takes the card', async () => {
+    const lead2 = { name: 'Lead', email: 'Lead@Example.com' };
+    const answers = new Map<UpstreamId, Assignee>([
+      [upstreamId.parse('h-1'), { kind: 'person', person: lead2 }],
+      [upstreamId.parse('h-2'), { kind: 'person', person: lead2 }],
+    ]);
+    const source = feeder(['h-1', 'h-2'], [ok(answers)]);
+    const project = await waitingOnPeople(source.feeder);
+    const [first, second] = await runsOf(project);
+    for (const [run, desired] of [
+      [first, 'person:lead@example.com'],
+      [second, 'person:ana@example.com'],
+    ] as const)
+      await database()
+        .insertInto('owed_writes')
+        .values({
+          extension: 'cards',
+          target: run?.ticket ?? '',
+          slot: 'status',
+          desired: jsonb(handOver(desired)),
+          run_id: run?.id ?? null,
+        })
+        .execute();
+    await pollFeed(database(), options(source.feeder));
+    expect((await runsOf(project)).map((run) => [run.ticket, run.status])).toEqual([
+      ['h-1', 'waiting'],
+      ['h-2', 'cancelled'],
+    ]);
+  });
+
+  test('cancels the run once a person takes a card an earlier run handed to them, since this run handed it to nobody', async () => {
+    const lead3 = { name: 'Lead', email: 'lead@example.com' };
+    const answers = new Map<UpstreamId, Assignee>([
+      [upstreamId.parse('h-3'), { kind: 'person', person: lead3 }],
+    ]);
+    const source = feeder(['h-3', 'h-4'], [ok(answers)]);
+    const project = await waitingOnPeople(source.feeder);
+    const [waiting, earlier] = await runsOf(project);
+    await database()
+      .insertInto('owed_writes')
+      .values({
+        extension: 'cards',
+        target: waiting?.ticket ?? '',
+        slot: 'status',
+        desired: jsonb(handOver('person:lead@example.com')),
+        run_id: earlier?.id ?? null,
+      })
+      .execute();
+    await pollFeed(database(), options(source.feeder));
+    expect((await runsOf(project)).map((run) => [run.ticket, run.status])).toEqual([
+      ['h-3', 'cancelled'],
+      ['h-4', 'waiting'],
+    ]);
+  });
+
+  test("gives the feeder the cards of the mount's unended runs on each poll, so a card handed to a person is still read, and never an ended run's card", async () => {
+    const source = feeder(['v-1', 'v-2'], [ok(new Map())]);
+    const watched: (readonly string[])[] = [];
+    const recording: Feeder = {
+      ...source.feeder,
+      poll: async (position, signal, cards = []) => {
+        watched.push([...cards]);
+        return source.feeder.poll(position, signal, cards);
+      },
+    };
+    const project = await waitingOnPeople(recording);
+    const [ended] = await runsOf(project);
+    await database()
+      .updateTable('runs')
+      .set({ status: 'cancelled', waiting_on: null, finished_at: new Date() })
+      .where('id', '=', ended?.id ?? '')
+      .execute();
+    await pollFeed(database(), options(recording));
+    expect(watched.map((cards) => [...cards].sort())).toEqual([[], ['v-2']]);
+  });
+
+  test('gives the feeder the cards of the newest runs first when more runs are unended than one poll reads by id, the same set however the runs change meanwhile', async () => {
+    const project = await waitingOnPeople(feeder(['n-1'], [ok(new Map())]).feeder);
+    const [first] = await runsOf(project);
+    const copy = (key: string, ticket: string, at: string) => sql`
+      INSERT INTO runs (project_id, workflow, workflow_fingerprint, release, trigger_key, title, ticket, status, waiting_on, wait_signal, budget_micro_usd, deadline_at, deadline_seconds, settings, input, started_at, created_at)
+      SELECT project_id, workflow, workflow_fingerprint, release, ${key} || n, title, ${ticket} || n, status, waiting_on, wait_signal, budget_micro_usd, deadline_at, deadline_seconds, settings, input, started_at, now() - ${at}::interval - n * interval '1 second'
+      FROM runs, generate_series(1, 200) AS n WHERE runs.id = ${first?.id ?? ''}`;
+    await copy('cards:o-', 'o-', '2 days').execute(database());
+    await database()
+      .updateTable('runs')
+      .set({ created_at: sql<Date>`now() - interval '3 days'` })
+      .where('id', '=', first?.id ?? '')
+      .execute();
+    await copy('cards:x-', 'x-', '1 hour').execute(database());
+    const before = await watchedCards(database(), 'cards');
+    await database()
+      .updateTable('runs')
+      .set({ updated_at: sql<Date>`now() + interval '1 minute'` })
+      .where('project_id', '=', project)
+      .where('ticket', 'like', 'o-%')
+      .execute();
+    const after = await watchedCards(database(), 'cards');
+    if (!before.ok || !after.ok) throw new Error('the watched cards could not be read');
+    expect(before.value.map(String).every((card) => card.startsWith('x-'))).toBe(true);
+    expect([...after.value].sort()).toEqual([...before.value].sort());
   });
 
   test('tells the thread once that a person took the card of a run that was sent back', async () => {

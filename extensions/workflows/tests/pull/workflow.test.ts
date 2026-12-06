@@ -1214,6 +1214,7 @@ describe('pullReview', () => {
     expect(driven.cancelled?.code).toBe('error_flow_declined');
     expect(state.log.filter((entry) => entry === 'agent:discuss')).toHaveLength(10);
     expect(state.commits).toEqual([]);
+    expect(state.owed.at(-1)?.slot).toStartWith('comment:ended:');
   });
 
   test('a branch that moved since the review is caught up with before the fix the author chose: the same findings are fixed on the new head, checked there before and after, and pushed onto it with one review and one summary', async () => {
@@ -1483,6 +1484,7 @@ describe('pullReview', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure?.code).toBe('error_verify_failed');
     expect(state.commits).toEqual([]);
+    expect(state.owed.at(-1)?.slot).toStartWith('comment:ended:');
     expect(state.owed.at(-1)?.desired).toBe(
       `I made the changes, but these checks did not pass after them: unit. I pushed nothing. ${unread(newer)}`,
     );

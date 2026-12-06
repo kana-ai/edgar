@@ -172,6 +172,30 @@ describe('trackerTarget', () => {
     ]);
   });
 
+  test("tells the run's own journal why a write was skipped, and settles the write; a write of no run tells nobody", async () => {
+    const skips: [string, string | null, string][] = [];
+    const skipping = trackerTarget(
+      new Map([
+        [
+          'cards',
+          {
+            ...tracker,
+            write: async () =>
+              ok({ remoteId: 'card-1', skipped: 'no active user has the address' }),
+          },
+        ],
+      ]),
+      async (write, reason) => {
+        skips.push([write.slot, write.runId, reason]);
+        return ok(undefined);
+      },
+    );
+    const move = owed({ slot: 'status', desired: '{}' });
+    expect(await skipping.write(move, signal)).toEqual(ok(undefined));
+    expect(await skipping.write({ ...move, runId: null }, signal)).toEqual(ok(undefined));
+    expect(skips).toEqual([['status', move.runId, 'no active user has the address']]);
+  });
+
   test('routes nothing to a tracker under the "none" mount', async () => {
     const routed = trackerTarget(new Map([['none', tracker]]));
     expect(await routed.write(owed({ extension: 'none' }), signal)).toMatchObject({

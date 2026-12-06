@@ -194,6 +194,9 @@ export {
 export type { Embedder, Embedding } from './sources/embedder';
 export type { EnvironmentLease, EnvironmentRequest, SlotEnvironment } from './sources/environment';
 export {
+  assigneeOf,
+  handBackAssignee,
+  personAssignee,
   groupChange,
   incidentMarker,
   LabelGroup,
@@ -210,6 +213,7 @@ export {
   type CardPage,
   type CardQuery,
   type ListedCard,
+  type AssigneeWrite,
   type OwedWrite,
   type Slot,
   type Tracker,

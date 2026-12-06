@@ -8,15 +8,18 @@ import {
   type CallFailure,
   type FiledCard,
   type OwedWrite as TrackerWrite,
+  type Problem,
   type Result,
   type Slot,
   type Tracker,
 } from '@edgar/core';
-import { jsonb, transaction, type Database } from '@edgar/database';
+import { jsonb, transaction, type Database, type DatabaseFailure } from '@edgar/database';
 import { sql } from 'kysely';
+import { noAnswer } from '../delivery/drain';
 import type { OwedTarget, OwedWrite } from '../delivery/owed';
 import { errors } from '../error';
 import { unroutableWrite } from '../workflows/builtin';
+import { noteSkip } from './moves';
 import type { FeedSettings } from './sync';
 
 /** The tracker a feed names when it writes back nowhere; it is never a mount. */
@@ -120,9 +123,10 @@ export function trackerMounts(settings: readonly FeedSettings[]): ReadonlySet<st
 /**
  * Adapts trackers to the owed-write target, so write-back goes through the one drain: each card is the row's target, a possibly sent row is read back before any resend, and a resend keeps its operation id. A `file` row files a new card, which its key finds again, so its read-back is always absent and a resend files nothing twice.
  * @param built The trackers by mount id; a team tracker's caller passes it only the writes Edgar may make there; a "none" mount is left out.
+ * @param noted Tells a write's run why the write left part of it undone; without it a skip is told nowhere.
  * @returns The owed-write target.
  */
-export function trackerTarget(built: ReadonlyMap<string, Tracker>): OwedTarget {
+export function trackerTarget(built: ReadonlyMap<string, Tracker>, noted?: SkipNote): OwedTarget {
   const trackers = new Map([...built].filter(([mount]) => mount !== noTracker));
   return {
     find: async (write, signal) => {
@@ -139,8 +143,32 @@ export function trackerTarget(built: ReadonlyMap<string, Tracker>): OwedTarget {
       const operation = trackerWrite(write);
       if (operation === undefined) return err(unwritable(write));
       const written = await tracker.write(operation, signal);
-      return written.ok ? ok(undefined) : err(written.error);
+      if (!written.ok) return err(written.error);
+      const reason = written.value.skipped;
+      if (reason === undefined || noted === undefined || write.runId === null) return ok(undefined);
+      const told = await noted(write, reason);
+      return told.ok ? ok(undefined) : err(noAnswer);
     },
+  };
+}
+
+/** Tells the run an owed write belongs to why the write left part of it undone, such as an assignee the tracker has no account for; a write that landed is never sent again for it. */
+export type SkipNote = (
+  write: OwedWrite,
+  reason: string,
+) => Promise<Result<void, Problem | DatabaseFailure>>;
+
+/**
+ * Builds the skip note the owed-write lane gives its trackers: each skip lands on its run's journal in its own transaction.
+ * @param database The typed database.
+ * @returns The skip note.
+ */
+export function journalSkips(database: Database): SkipNote {
+  return async (write, reason) => {
+    const run = write.runId;
+    if (run === null) return ok(undefined);
+    const skip = { mount: write.extension, target: write.target, slot: write.slot, reason };
+    return transaction(database, (open) => noteSkip(open, run, skip));
   };
 }
 

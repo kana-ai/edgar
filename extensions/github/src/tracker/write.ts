@@ -256,7 +256,7 @@ async function setLabels(
 }
 
 /**
- * Delivers one owed write once; a create is never retried here.
+ * Delivers one owed write once; a create is never retried here. An assignee is left as it is, since GitHub links a member by their account id, which the write does not carry, and the write succeeds without a change.
  * @param context The token and the fetcher.
  * @param write The owed write.
  * @param signal Cancels the call.
@@ -268,6 +268,7 @@ async function deliver(
   signal: AbortSignal,
 ): Promise<Written> {
   if (write.slot.startsWith('labels:')) return setGroup(context, write, signal);
+  if (write.slot === 'assignee') return ok({ remoteId: write.target });
   const address = issueAddress(write.target, `write.${write.slot}`);
   if (!address.ok) return address;
   if (write.slot === 'status') return setStatus(context, write, address.value, signal);

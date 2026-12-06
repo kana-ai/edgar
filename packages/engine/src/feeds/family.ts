@@ -197,7 +197,7 @@ type Version = Pick<FeedItem, 'upstreamId' | 'assignedToEdgar' | 'request' | 'au
 
 /**
  * Decides what a new open version of a card means once the card has a run: when its newest run, retries counted, finished, and the version names a request other than the one that run works on, or names none and its title or text differs from the card that run works on, or since that run started a version of it was closed, or was not assigned to Edgar while this one is, or a machine-written card's same text is due for its one recheck (`stale`), the next run of the card starts; otherwise the newest run takes the version, so Edgar's own comments and labels after a run start nothing.
- * shortcut: a feed that reads only the cards assigned to Edgar never sees one handed to a person, so handing it back starts nothing unless it was also edited or reopened; carry the hand-over time on the item if that is ever needed.
+ * A version that shows the card with the person who asked for that run, received while the run worked on it, is the run's own hand-over, not the card leaving: a feed that reads only the cards assigned to Edgar still reads one its live run handed to a person, and that hand-over and its hand-back never start the next run, while another person's take, whether it ended the run or not, does.
  * @param open The page's transaction.
  * @param feed The feed that stored the version, the card's mount and the project that runs it.
  * @param item The version, its text cleaned as a run's input keeps it.
@@ -218,7 +218,7 @@ export async function againOf(
   const worked = firstOf(runs, newest);
   if (item.request !== undefined) return worked.request === item.request ? stays : again;
   const edited = worked.title !== item.title || worked.body !== item.body;
-  if (edited || (await leftSince(open, feed.storedBy, item, newest.created_at))) return again;
+  if (edited || (await leftSince(open, feed.storedBy, item, newest))) return again;
   if (!machineWritten(item)) return stays;
   return stale(newest.finished_at, workedText(runs, item), new Date()) ? again : stays;
 }
@@ -264,29 +264,32 @@ export async function waits(
 }
 
 /**
- * Whether a card left Edgar since a time: a version of it stored since then was closed, or was not assigned to Edgar while the new one is.
+ * Whether a card left Edgar since its newest run started: a version of it stored since then was closed, or was not assigned to Edgar while the new one is, unless that version was the run's own hand-over, assigned to the member who asked for the run and received before the run ended; versions that name no assignee are never taken for a hand-over.
  * @param open The page's transaction.
  * @param stored The feed that stores the card's versions.
  * @param item The new version.
- * @param since When the card's newest run started.
+ * @param run The card's newest run: its id and when it started.
  * @returns Whether it left.
  */
 export async function leftSince(
   open: DatabaseTransaction,
   stored: string,
   item: Version,
-  since: Date,
+  run: { readonly id: string; readonly created_at: Date },
 ): Promise<boolean> {
+  const handed = sql<boolean>`EXISTS (SELECT 1 FROM runs JOIN members ON members.id = runs.requested_by WHERE runs.id = ${run.id} AND lower(members.email) = feed_items.assignee_email AND feed_items.received_at <= coalesce(runs.finished_at, 'infinity'))`;
   const left = await open
     .selectFrom('feed_items')
     .select('id')
     .where('feed_id', '=', stored)
     .where('upstream_id', '=', item.upstreamId)
-    .where('received_at', '>', since)
+    .where('received_at', '>', run.created_at)
     .where((where) =>
       where.or([
         where('state', 'in', ['closed', 'merged']),
-        ...(item.assignedToEdgar === true ? [where('assigned_to_edgar', '=', false)] : []),
+        ...(item.assignedToEdgar === true
+          ? [where.and([where('assigned_to_edgar', '=', false), where.not(handed)])]
+          : []),
       ]),
     )
     .limit(1)

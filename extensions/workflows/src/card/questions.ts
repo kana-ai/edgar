@@ -159,7 +159,7 @@ export function heard<S extends z.infer<typeof Slotted>>(state: S, text: string 
 }
 
 /**
- * Settles one of card.to-pr's question points, by Edgar's decision or, for a person who chose to be asked, by asking them, and counts it in the state; only a question asked moves the card to waiting.
+ * Settles one of card.to-pr's question points, by Edgar's decision or, for a person who chose to be asked, by asking them, and counts it in the state; only a question asked moves the card to waiting, handed to the person who asked for the run.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param state The state the run parks with.
@@ -175,6 +175,6 @@ export async function ask<S extends z.infer<typeof Slotted>>(
   const asked = [...state.asked, question.waitStep];
   const count = asked.filter((step) => step === question.waitStep).length;
   await raise(ports, context, state.input.item, { ...question, count });
-  if ('consented' in question) await moved(ports, context, state, 'waiting');
+  if ('consented' in question) await moved(ports, context, state, 'waiting', 'requester');
   return { ...state, asked };
 }
