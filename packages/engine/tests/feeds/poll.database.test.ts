@@ -2294,47 +2294,56 @@ describe('pollFeed on an incident seen again after its quiet window', () => {
     expect(await owedTo(`${kind}-1`)).toEqual([['tracker', true, fixed]]);
   });
 
-  test.each(['error_flow_declined', 'error_flow_followed'])('asks the card of an incident declined with %s once whether the decline still holds, and starts no run', async (code) => {
-    const project = await oneFeed();
-    const kind = crypto.randomUUID().replaceAll('-', '').slice(0, 16);
-    const declined = await seedRun(database(), project, `cards:${kind}-1`);
-    await placeRun(database(), declined, 'running');
-    await database()
-      .updateTable('runs')
-      .set({
-        status: 'cancelled',
-        finished_at: sql<Date>`now()`,
-        failure: jsonb({ code, message: 'Edgar declined the card.' }),
-        ticket: `${kind}-1`,
-        settings: jsonb({ mode: 'feeder_team', feed: 'cards', tracker: 'tracker' }),
-        input: jsonb({ trust: 'team', item: { upstreamId: `${kind}-1`, fingerprint: kind } }),
-      })
-      .where('id', '=', declined)
-      .execute();
-    const { checks, asked } = fixChecks(shippedEverywhere);
-    const source = feeder([
-      ok(
-        page([card(`${kind}-2`, { fingerprint: kind, seenAt: '2026-06-01T00:00:00.000Z' })], 'p-1'),
-      ),
-      ok(
-        page([card(`${kind}-3`, { fingerprint: kind, seenAt: '2026-06-02T00:00:00.000Z' })], 'p-2'),
-      ),
-    ]);
-    const first = await pollFeed(database(), { ...options(source.feeder), fixes: checks });
-    await due(project);
-    await pollFeed(database(), { ...options(source.feeder), fixes: checks });
-    expect(first).toMatchObject(ok({ stored: 1, started: 0 }));
-    expect(await keysOf(project)).toEqual([`cards:${kind}-1`]);
-    expect(asked).toEqual([]);
-    const owed = await database()
-      .selectFrom('owed_writes')
-      .select(['extension', 'slot', 'run_id'])
-      .where('target', '=', `${kind}-1`)
-      .execute();
-    expect(owed).toEqual([
-      { extension: 'tracker', slot: 'comment:declined-again', run_id: declined },
-    ]);
-  });
+  test.each(['error_flow_declined', 'error_flow_followed'])(
+    'asks the card of an incident declined with %s once whether the decline still holds, and starts no run',
+    async (code) => {
+      const project = await oneFeed();
+      const kind = crypto.randomUUID().replaceAll('-', '').slice(0, 16);
+      const declined = await seedRun(database(), project, `cards:${kind}-1`);
+      await placeRun(database(), declined, 'running');
+      await database()
+        .updateTable('runs')
+        .set({
+          status: 'cancelled',
+          finished_at: sql<Date>`now()`,
+          failure: jsonb({ code, message: 'Edgar declined the card.' }),
+          ticket: `${kind}-1`,
+          settings: jsonb({ mode: 'feeder_team', feed: 'cards', tracker: 'tracker' }),
+          input: jsonb({ trust: 'team', item: { upstreamId: `${kind}-1`, fingerprint: kind } }),
+        })
+        .where('id', '=', declined)
+        .execute();
+      const { checks, asked } = fixChecks(shippedEverywhere);
+      const source = feeder([
+        ok(
+          page(
+            [card(`${kind}-2`, { fingerprint: kind, seenAt: '2026-06-01T00:00:00.000Z' })],
+            'p-1',
+          ),
+        ),
+        ok(
+          page(
+            [card(`${kind}-3`, { fingerprint: kind, seenAt: '2026-06-02T00:00:00.000Z' })],
+            'p-2',
+          ),
+        ),
+      ]);
+      const first = await pollFeed(database(), { ...options(source.feeder), fixes: checks });
+      await due(project);
+      await pollFeed(database(), { ...options(source.feeder), fixes: checks });
+      expect(first).toMatchObject(ok({ stored: 1, started: 0 }));
+      expect(await keysOf(project)).toEqual([`cards:${kind}-1`]);
+      expect(asked).toEqual([]);
+      const owed = await database()
+        .selectFrom('owed_writes')
+        .select(['extension', 'slot', 'run_id'])
+        .where('target', '=', `${kind}-1`)
+        .execute();
+      expect(owed).toEqual([
+        { extension: 'tracker', slot: 'comment:declined-again', run_id: declined },
+      ]);
+    },
+  );
 
   test('starts a plain run for a new incident id without a fingerprint, as before', async () => {
     const project = await oneFeed();
