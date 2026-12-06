@@ -77,6 +77,7 @@ const card = z.strictObject({
   url: z.string().optional().transform(same),
   title: z.string(),
   source: z.string().optional().transform(same),
+  finding: z.string().exactOptional(),
 });
 const person = z.strictObject({ name: z.string(), email: z.string().optional().transform(same) });
 const pull = z.strictObject({

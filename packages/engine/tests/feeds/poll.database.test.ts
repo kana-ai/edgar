@@ -2325,6 +2325,47 @@ async function askedBy(project: ProjectId): Promise<string> {
 
 const day = (n: number) => `2099-01-0${n}T00:00:00.000Z`;
 
+const jsonTitle = '{"code":7,"message":"Disk is almost full"}';
+
+/**
+ * Puts back the text a run and its stored versions kept before EDGAR made JSON titles readable: the raw title, and the body without it.
+ * @param project The project.
+ * @param raw The raw title.
+ * @param body The raw body.
+ * @returns Once rewritten.
+ */
+async function storeRaw(project: ProjectId, raw: string, body: string): Promise<void> {
+  await sql`UPDATE runs SET input = jsonb_set(jsonb_set(input, '{item,title}', to_jsonb(${raw}::text)), '{item,body}', to_jsonb(${body}::text)) WHERE project_id = ${project}`.execute(
+    database(),
+  );
+  await sql`UPDATE feed_items SET title = ${raw}, body = ${body} WHERE feed_id IN (SELECT id FROM feeds WHERE project_id = ${project})`.execute(
+    database(),
+  );
+}
+
+describe('pollFeed on a card whose title EDGAR made readable since its run', () => {
+  test('starts nothing for a version whose run stored the raw JSON title, and starts the next run once a person edits the title', async () => {
+    const project = await oneFeed();
+    const titled = (version: string, title: string) =>
+      card('c-1', { version, title: untrusted(title) });
+    await pollOnce(project, [titled(day(1), jsonTitle)]);
+    await finish(project, 'failed');
+    await storeRaw(project, jsonTitle, 'Please fix it.');
+    expect(await pollOnce(project, [{ ...titled(day(2), jsonTitle), labels: ['done'] }])).toBe(0);
+    expect(await pollOnce(project, [titled(day(3), '{"message":"Another problem"}')])).toBe(1);
+  });
+
+  test('starts no batch for a carried finding whose stored version kept the raw JSON title', async () => {
+    const project = await oneFeed({ batch: { max: 2, wait_minutes: 15 } });
+    const finding = (version: string) =>
+      card('d-1', { version, batch: 'dependencies', title: untrusted(jsonTitle) });
+    await pollOnce(project, [finding(day(1))]);
+    await finish(project, 'succeeded');
+    await storeRaw(project, jsonTitle, 'Please fix it.');
+    expect(await pollOnce(project, [finding(day(2))])).toBe(0);
+  });
+});
+
 describe('pollFeed on a card whose run finished', () => {
   test('starts the next run of a card reopened after its run ended, numbered after the first', async () => {
     const project = await oneFeed();
