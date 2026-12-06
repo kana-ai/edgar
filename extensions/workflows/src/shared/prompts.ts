@@ -324,12 +324,12 @@ function history(rounds: readonly RoundFacts[]): string[] {
 }
 
 /**
- * Tells triage why Edgar did not take its last answer about a scanner finding, once a run.
+ * Tells triage why Edgar did not take its last answer about a scanner finding, once a run, unless a later send-back says what to change now.
  * @param state The seen state.
  * @returns The note, or nothing when triage was not sent back for it.
  */
-function retriageNote({ retriage }: z.infer<typeof Seen>): string[] {
-  if (retriage === undefined) return [];
+function retriageNote({ retriage, reask }: z.infer<typeof Seen>): string[] {
+  if (retriage === undefined || reask !== undefined) return [];
   return [
     'Edgar did not take your last answer about this finding. These are the reasons:',
     fence(untrusted(retriage.problems.map((entry) => `- ${entry}`).join('\n')), 'the reasons'),
@@ -441,7 +441,7 @@ function closeShape(tolerable: boolean): string {
 }
 
 /** What triage and the planner are told about which closes Edgar takes and how it checks them. */
-const closeLimits = `Each proof line is from this project's own repository and quotes the code you checked, such as the only callers or the import that shows the named package is never loaded. Edgar reads each file on the default branch, and closes the finding in its scanner itself with your note, along with every other finding this card carries, only when every line is there; when one is not, or the file cannot be read, nothing is closed. Leave "close" out when any part of the finding is true, when someone would have to accept a risk, and when only the text of the finding says it is wrong.`;
+const closeLimits = `Each proof line is from this project's own repository and quotes the code you checked, such as the only callers or the import that shows the named package is never loaded. Edgar reads each file on the default branch; when every line is there, it closes in the scanner, with your note, each finding of this card whose named files your lines all quote, and the others are worked. A finding that names no file is never closed this way. When a line is not there, or a file cannot be read, nothing is closed. Leave "close" out when any part of the finding is true, when someone would have to accept a risk, and when only the text of the finding says it is wrong.`;
 
 /** What triage and the planner are told about fixing a scanner finding whose package is hard to reach, and one whose fix is merged but not yet in what the scanner reads. */
 const fixOrder =

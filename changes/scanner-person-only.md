@@ -1,3 +1,0 @@
-### Changed
-
-- Triage is no longer sent back when its "person" answer names an act only a person can do: a credential or an admin or console setting, money, a change to production, or an act that cannot be undone. A request to accept or record a risk on a scanner finding goes back once and is then worked, even when no fixed version exists. On scanner findings, the default prompts no longer offer recording a justification or accepting the risk, and they tell triage and the planner how to fix a package copy bundled inside a tool or image, and to wait for the build that carries a fix already merged. See [Workflows](docs/concepts/workflows.md).

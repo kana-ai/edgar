@@ -269,7 +269,7 @@ async function linesHeld(
 }
 
 /**
- * Checks the proof of a close, by triage or the planner: it names from 1 to `closeProofLimit` lines, each in the run's own repository, and the file of each holds its line on the default branch, read through the forge; a finding is closed only when a line is in a place it names itself, so a batch closes only the findings its lines quote; no close is proven when a finding has a fixed version, and a risk to tolerate is not when one has no word on a fix. Unlike a move, a check that cannot be made fails the close: no proof, a forge that cannot read files, or a file it refuses, since closing a finding on a reading nothing proved could hide a real one; a forge failure that may pass is returned, so the step is tried again instead.
+ * Checks the proof of a close, by triage or the planner: it names from 1 to `closeProofLimit` lines, each in the run's own repository, and the file of each holds its line on the default branch, read through the forge; a finding is closed only when its lines quote every place it names, since its scanner ignores all of them at once, so a batch closes only the findings its lines quote in full; no close is proven when a finding has a fixed version, and a risk to tolerate is not when one has no word on a fix. Unlike a move, a check that cannot be made fails the close: no proof, a forge that cannot read files, or a file it refuses, since closing a finding on a reading nothing proved could hide a real one; a forge failure that may pass is returned, so the step is tried again instead.
  * @param ports The ports, for the forge.
  * @param state The run's project and input.
  * @param close The close proposed.
@@ -295,7 +295,8 @@ export async function closeChecked(
   if (held.value !== undefined) return ok({ why: held.value });
   const paths = close.proof.map((line) => rootPath(line.path));
   const quoted = [state.input.item, ...state.input.riders].flatMap((item) =>
-    (item.places ?? []).some((place) => paths.some((path) => inPlace(place, path)))
+    (item.places ?? []).length > 0 &&
+    (item.places ?? []).every((place) => paths.some((path) => inPlace(place, path)))
       ? [item.upstreamId]
       : [],
   );
@@ -304,7 +305,7 @@ export async function closeChecked(
   return ok({
     why: (places.length === 0
       ? 'The finding names no file Edgar can check a close against, so Edgar does not close it.'
-      : `No proof line is in a place the finding names: quote code in ${places.slice(0, 5).join(', ')}.`
+      : `The proof lines do not quote every place a finding names: quote code in each of ${places.slice(0, 5).join(', ')}.`
     ).slice(0, reasonLimit),
   });
 }
@@ -334,7 +335,7 @@ function coversAll(input: RunInput, quoted: readonly string[]): boolean {
 }
 
 /**
- * Checks the proof of a move the planner answered before the reply is read, as triage's moves are checked, and the proof of a close a decline proposes, as triage's closes are checked; any other reply passes as it is.
+ * Checks the proof of a move the planner answered before the reply is read, as triage's moves are checked, and the proof of a close a decline proposes, as triage's closes are checked, a close whose cited commit is not on the default branch refused as triage's is; any other reply passes as it is.
  * shortcut: the projects the card can go to are those the plan's state was stored with, so a state stored before they were read checks none; read them again here when that matters.
  * @param ports The ports.
  * @param context The step's context.
@@ -367,6 +368,10 @@ export async function checkedPlan(
   if (!failed.ok) return failed;
   const confirmed = commits.length > 0 && failed.value.length === 0 ? { confirmed: true } : {};
   if (close === undefined) return ok({ ...reply, ...confirmed });
+  if (failed.value.length > 0) {
+    const why = `A commit it cites could not be confirmed: ${failed.value.join('; ')}`;
+    return ok({ ...reply, unproven: why.slice(0, 300) });
+  }
   const checked = await closeChecked(ports, stored.value, close, signal);
   if (!checked.ok) return checked;
   return ok({ ...reply, ...confirmed, ...closeFields(stored.value.input, checked.value) });

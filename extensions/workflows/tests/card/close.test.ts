@@ -107,20 +107,6 @@ function expectWorked(state: World, driven: Driven) {
   expect(state.notified.some((entry) => entry.key === 'declined')).toBe(false);
 }
 
-/**
- * Expects the run to have closed nothing and handed the card to a person, as triage's "person" does without a close.
- * @param state The world.
- * @param driven The driven run.
- * @param driven.cancelled Why the run ended.
- */
-function expectDeclined(state: World, driven: { readonly cancelled?: { readonly code: string } }) {
-  expect(driven.cancelled?.code).toBe('error_flow_declined');
-  expect(state.silenced).toEqual([]);
-  expect(state.decided).toEqual([]);
-  expect(state.notified.map((entry) => entry.key)).toEqual(['declined']);
-  expect(moves(state).at(-1)).toBe('waiting:requester');
-}
-
 describe("triage's close", () => {
   test('closes the finding on proof lines alone, with no commit cited, ends the run done and asks nobody', async () => {
     const state = proposing();
@@ -199,15 +185,19 @@ describe("triage's close", () => {
     expectWorked(state, await drive(flow(state), state, finding));
   });
 
-  test('reads six proof lines as no close at all, so triage hears what "person" is for once, and a second such reply goes to a person', async () => {
+  test('reads six proof lines as no close at all, so triage hears what "person" is for once, and a second such reply is worked', async () => {
     const state = proposing({ ...close, proof: Array.from({ length: 6 }, () => line) });
-    expectDeclined(state, await drive(flow(state), state, finding));
+    const driven = await drive(flow(state), state, finding);
     expect(state.prompts[1]).toContain('only for an act Edgar cannot do');
+    expect(driven.reached).toContain('plan');
+    expect(state.silenced).toEqual([]);
   });
 
-  test('never closes a risk someone must accept, even with proof lines that hold', async () => {
+  test('never closes a risk someone must accept, even with proof lines that hold, and works the card', async () => {
     const state = proposing({ ...close, reason: 'accepted' });
-    expectDeclined(state, await drive(flow(state), state, finding));
+    const driven = await drive(flow(state), state, finding);
+    expect(state.silenced).toEqual([]);
+    expect(driven.reached).toContain('plan');
   });
 
   test('closes a batch of one finding and three more at once, telling and moving every card to done', async () => {
@@ -297,6 +287,44 @@ describe("the planner's close", () => {
     expect(unfixed.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
   });
 
+  test('a decline citing a commit on the default branch ends already fixed even when a fix exists, never with a person', async () => {
+    const sha = 'e'.repeat(40);
+    const fixed = world();
+    fixed.onMain.add(sha);
+    const fact = { kind: 'commit', repository: 'octo/example', sha };
+    fixed.replies.plan = JSON.stringify({ decline: 'The upgrade already landed.', facts: [fact] });
+    const input = { ...finding, item: { ...finding.item, fixable: true } };
+    await drive(flow(fixed), fixed, input);
+    expect(fixed.log.filter((entry) => entry === 'agent:plan')).toHaveLength(1);
+    expect(moves(fixed).at(-1)).toBe('done');
+    expect(fixed.notified).toEqual([]);
+  });
+
+  test('a decline whose close cites a commit not on the default branch closes nothing, as triage refuses it', async () => {
+    const state = world();
+    state.closable = true;
+    const fact = { kind: 'commit', repository: 'octo/example', sha: 'f'.repeat(40) };
+    state.replies.plan = JSON.stringify({ decline: 'Already fixed.', close, facts: [fact] });
+    await drive(flow(state), state, finding);
+    expect(state.silenced).toEqual([]);
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
+  });
+
+  test('a decline that says the code is elsewhere gets the move ask, never the unproven-decline text, when no project can take the card', async () => {
+    const state = world();
+    state.closable = true;
+    state.replies.plan = JSON.stringify({
+      decline: 'The code is in another repository.',
+      elsewhere: true,
+    });
+    await drive(flow(state), state, finding);
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
+    expect(state.prompts.at(-1)).toContain(
+      'A card goes to another project only by a move with a proof',
+    );
+    expect(state.prompts.at(-1)).not.toContain('A scanner finding is declined only with');
+  });
+
   test("a decline of a card that is no finding, or an outside author's finding, ends done as before", async () => {
     for (const input of [
       { ...finding, item: { ...finding.item, findings: [] } },
@@ -363,7 +391,7 @@ describe('the places a finding names', () => {
     const state = proposing();
     const input = { ...finding, item: { ...finding.item, places: ['web/package.json'] } };
     expectWorked(state, await drive(flow(state), state, input));
-    expect(state.prompts[1]).toContain('quote code in web/package.json');
+    expect(state.prompts[1]).toContain('quote code in each of web/package.json');
   });
 
   test('closes a code finding only on a quote in the file it flags, never in a file beside it', async () => {
@@ -387,6 +415,13 @@ describe('the places a finding names', () => {
     const refused = proposing({ ...close, proof: [code] });
     refused.fileRead = ok('import lodash from "lodash";\n"lodash": "4.17.21"\n');
     expectWorked(refused, await drive(flow(refused), refused, lockfile));
+  });
+
+  test('closes a finding only when its lines quote every place it names, since its scanner ignores them all at once', async () => {
+    const state = proposing();
+    const places = ['src/build/image.go', 'web/package.json'];
+    const input = { ...finding, item: { ...finding.item, places } };
+    expectWorked(state, await drive(flow(state), state, input));
   });
 
   test('closes nothing for a finding that names no place, as one stored before places were kept', async () => {
@@ -717,7 +752,81 @@ describe('a "person" on a scanner finding', () => {
     first.movable = ['api'];
     await drive(flow(first), first, finding);
     expect(triages(first)).toBe(3);
-    expect(first.prompts[2]).toContain('Edgar did not take your last answer about this finding');
+    expect(first.prompts[2]).toContain('only for an act Edgar cannot do');
+  });
+
+  test('a second "person" with no close is worked, never handed to a person', async () => {
+    const state = replying(prose, prose);
+    const driven = await drive(flow(state), state, finding);
+    expect(triages(state)).toBe(2);
+    expect(driven.reached).toContain('plan');
+    expect(state.notified.some((entry) => entry.key === 'declined')).toBe(false);
+  });
+
+  test('a Vanta-like finding with a fix and no repository named, whose scanner cannot close, is worked at once, never a person', async () => {
+    const state = replying({
+      ...prose,
+      reason: 'The scanner names no repository for this finding.',
+      ask: 'Tell me which repository holds it.',
+    });
+    state.closable = false;
+    const { places: _places, ...item } = { ...finding.item, fixable: true };
+    const driven = await drive(flow(state), state, { ...finding, item });
+    expect(triages(state)).toBe(1);
+    expect(driven.reached).toContain('plan');
+    expect(state.notified.some((entry) => entry.key === 'declined')).toBe(false);
+  });
+
+  test('a close of some findings for a reason the scanner does not take goes back once, then is worked, never to a person', async () => {
+    const tolerable = { note, reason: 'tolerable', proof: [line] };
+    const state = replying({ ...bareClose, close: tolerable });
+    const item = { ...finding.item, fixable: false };
+    const rider = {
+      ...findingItem('octo/example#13'),
+      places: ['web/package.json'],
+      fixable: false,
+    };
+    const driven = await drive(flow(state), state, { ...finding, item, riders: [rider] });
+    expect(triages(state)).toBe(2);
+    expect(state.prompts[1]).toContain('does not take a close for that reason');
+    expect(state.silenced).toEqual([]);
+    expect(driven.reached).toContain('plan');
+    expect(state.notified.some((entry) => entry.key === 'declined')).toBe(false);
+  });
+
+  test('sends each kind back at most once a run: elsewhere, person, elsewhere is worked, and an unreadable reply is not asked again', async () => {
+    const elsewhere = { decision: 'nothing', reason, facts: [], elsewhere: true };
+    const state = replying(elsewhere, prose, elsewhere);
+    state.movable = ['api'];
+    const driven = await drive(flow(state), state, finding);
+    expect(triages(state)).toBe(3);
+    expect(driven.reached).toContain('plan');
+    const asks = state.prompts.filter((prompt) =>
+      prompt.includes('a decline because the code is in another project is not allowed'),
+    );
+    expect(asks).toHaveLength(1);
+    const garbled = world();
+    garbled.closable = true;
+    garbled.effects['triage'] = ['not json', JSON.stringify(prose), 'still not json'].map(
+      (text) => (current: World) => {
+        current.replies.triage = text;
+      },
+    );
+    await drive(flow(garbled), garbled, finding);
+    expect(triages(garbled)).toBe(3);
+  });
+
+  test('a whole loop ends within its limits: triage sent back once, worked, the planner declines, plans again, and the run ends with the blocker', async () => {
+    const state = replying(prose, { decision: 'work', reason, facts: [] });
+    state.replies.plan = JSON.stringify({ decline: 'The build image cannot be changed here.' });
+    const driven = await drive(flow(state), state, finding);
+    expect(triages(state)).toBe(2);
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(moves(state).at(-1)).toBe('waiting:requester');
+    expect(state.owed.map((write) => write.desired).join('\n')).toContain(
+      'What stopped me: The build image cannot be changed here',
+    );
   });
 
   test('never applies to an outside author\'s card, a "nothing" or a move', async () => {

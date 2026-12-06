@@ -181,7 +181,7 @@ const unprovenDecline =
   'A scanner finding is declined only with a close whose proof held or a commit on the default branch that already fixed it. Plan the change, cite that commit, or name the exact thing that blocks the fix.';
 
 /**
- * Tells why a decline of a team's scanner finding is not taken: a finding has a fixed version, or nothing proves the finding needs no change, neither a close whose proof held nor a commit on the default branch; a decline whose close covered some findings leaves the others to plan for.
+ * Tells why a decline of a team's scanner finding is not taken: a commit on the default branch it cites settles it as already fixed, whatever else holds; otherwise a finding has a fixed version, or nothing proves the finding needs no change, neither a close whose proof held nor a commit on the default branch; a decline whose close covered some findings leaves the others to plan for.
  * @param state The triaged state.
  * @param reply The planner's reply, with what its close and commits proved.
  * @param part What the planner is told of the findings a close covered in part, if any.
@@ -194,9 +194,9 @@ function declineBlocked(
 ): string | undefined {
   if (state.input.trust !== 'team' || !isFinding(state)) return undefined;
   const items = [state.input.item, ...state.input.riders];
+  if (reply.confirmed === true) return undefined;
   if (items.some((item) => item.fixable === true)) return fixedDecline;
-  if (part !== undefined) return part;
-  return reply.confirmed === true ? undefined : unprovenDecline;
+  return part ?? unprovenDecline;
 }
 
 /**

@@ -259,6 +259,23 @@ describe('aikidoFeeder', () => {
     ]);
   });
 
+  test('names no places on an item whose group holds an issue with no file, since a close could never quote it', async () => {
+    const { result } = await poll(
+      [
+        [
+          issue({ id: 1005, group_id: 26, affected_file: 'api/package-lock.json' }),
+          issue({ id: 1006, group_id: 26, affected_file: null }),
+        ],
+      ],
+      JSON.stringify({ open: [26] }),
+      { placement: { places: {}, defaultProject: 'api' } },
+    );
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.items.map((item) => [String(item.upstreamId), item.places])).toEqual([
+      ['26', undefined],
+    ]);
+  });
+
   test('says a fix exists when Aikido gives a patched version for an issue, and nothing otherwise', async () => {
     const { result } = await poll(
       [

@@ -1055,21 +1055,31 @@ describe('cardToPr', () => {
       expect(state.notified.at(-1)?.notice.kind).toBe('declined');
     });
 
+    test('offers no close, and ends with what a person must do, asking nobody, when its mount cannot close findings', async () => {
+      const state = proposing(close);
+      state.closable = false;
+      const driven = await drive(flow(state), state, finding);
+      expect(driven.waiting).toBeUndefined();
+      expect(driven.cancelled?.code).toBe('error_flow_declined');
+      expect(state.asked).toEqual([]);
+      expect(state.silenced).toEqual([]);
+      expect(state.log.filter((entry) => entry === 'agent:triage')).toHaveLength(1);
+    });
+
     test.each([
-      ['its mount cannot close findings', finding, close, false, 1],
-      ['triage would have someone accept a risk', finding, { note, reason: 'accepted' }, true, 2],
-      ['triage proposes no note', finding, { reason: 'unused' }, true, 2],
+      ['triage would have someone accept a risk', { note, reason: 'accepted' }],
+      ['triage proposes no note', { reason: 'unused' }],
     ])(
-      'offers no close, and ends with what a person must do, asking nobody, when %s',
-      async (_case, input, proposed, closable, triages) => {
+      'offers no close, sends triage back once and then works the card, asking nobody, when %s',
+      async (_case, proposed) => {
         const state = proposing(proposed);
-        state.closable = closable;
-        const driven = await drive(flow(state), state, input);
+        state.closable = true;
+        const driven = await drive(flow(state), state, finding);
         expect(driven.waiting).toBeUndefined();
-        expect(driven.cancelled?.code).toBe('error_flow_declined');
+        expect(driven.reached).toContain('plan');
         expect(state.asked).toEqual([]);
         expect(state.silenced).toEqual([]);
-        expect(state.log.filter((entry) => entry === 'agent:triage')).toHaveLength(triages);
+        expect(state.log.filter((entry) => entry === 'agent:triage')).toHaveLength(2);
       },
     );
 

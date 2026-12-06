@@ -1,3 +1,0 @@
-### Added
-
-- EDGAR can dismiss a Dependabot alert as `tolerable_risk` itself when the alert has no patched version and lines of the project's code it quotes show the vulnerable code is never reached. EDGAR never closes a finding whose scanner says a fixed version exists, for any reason: the run upgrades to the fixed release instead. Each scanner extension lists the reasons it takes a close EDGAR decides itself: GitHub takes a wrong, unused or tolerable alert, Aikido a wrong or unused issue, and Vanta none, so only a person deactivates a Vanta resource. A person's own close works as before everywhere. See [GitHub](docs/guides/github.md).

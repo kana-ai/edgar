@@ -28,6 +28,7 @@ import {
   reaskReplyLimit,
   Seen,
   type AskAnswer,
+  type Reask,
   type Halt,
   type Handed,
   type Moved,
@@ -352,7 +353,7 @@ interface PersonCheck {
 }
 
 /**
- * Says why a proposed close cannot be taken though the finding's scanner can close findings: its proof or a commit did not hold, or the scanner does not take a close for that reason.
+ * Says why a proposed close cannot be taken though the finding's scanner can close findings: the scanner does not take a close for that reason, or its proof or a commit did not hold.
  * @param ports The ports.
  * @param context The step's context.
  * @param seen The state.
@@ -367,13 +368,13 @@ async function closeRefused(
   reply: z.infer<typeof Confirmed>,
   close: NonNullable<TriageVerdict['close']>,
 ): Promise<string | undefined> {
-  if (reply.proven !== true) return reply.unproven ?? 'Its proof was not checked.';
-  if (await closable(ports, context, seen.input, close.reason)) return undefined;
-  return "This finding's scanner does not take a close for that reason.";
+  if (!(await closable(ports, context, seen.input, close.reason)))
+    return "This finding's scanner does not take a close for that reason.";
+  return reply.proven === true ? undefined : (reply.unproven ?? 'Its proof was not checked.');
 }
 
 /**
- * Checks a "person" on a team's scanner finding, since Edgar asks a person only for an act nothing else can do: a close that cannot be taken, a "person" with no close on a finding its scanner can close, and a "person" to accept or record a risk each go back to triage once a run; a second time, the close and the risk are worked, and a "person" with no close is handed on as before. A "person" for an act only a person can do, such as access, money, production or an act that cannot be undone, is handed on at once, and a card whose scanner cannot close findings and asks no risk is left as it is.
+ * Checks a "person" on a team's scanner finding, since Edgar asks a person only for an act nothing else can do: a close of only some findings is taken when the scanner takes its reason; a close that cannot be taken, a "person" with no close on a finding its scanner can close, and a "person" to accept or record a risk each go back to triage once a run; a second time, and at once for a finding with a fix, the card is worked. A "person" for an act only a person can do, such as access, money, production or an act that cannot be undone, is handed on at once, and a card with no fix whose scanner cannot close findings and asks no risk is left as it is.
  * @param ports The ports.
  * @param context The step's context.
  * @param seen The state, with how many times triage was sent back.
@@ -394,20 +395,20 @@ async function personChecked(
   const { close } = verdict;
   const canClose = await ports.closable(context, 'inaccurate');
   const holds = verdict.needs === 'risk';
-  if (close !== undefined && canClose && reply.quoted !== undefined && reply.quoted.length > 0)
-    return { part: reply.quoted };
+  const takes =
+    close !== undefined && canClose && (await closable(ports, context, seen.input, close.reason));
+  if (takes && reply.quoted !== undefined && reply.quoted.length > 0) return { part: reply.quoted };
   const refused =
     close !== undefined && canClose
       ? await closeRefused(ports, context, seen, reply, close)
       : undefined;
-  if (seen.retriaged === undefined) {
-    const back = [
-      ...(refused === undefined ? [] : [`close: ${refused}`]),
-      ...(close === undefined && canClose ? personRules : []),
-      ...(holds ? [holdRule] : []),
-    ];
-    return back.length === 0 ? undefined : { back };
-  }
+  const back = [
+    ...(refused === undefined ? [] : [`close: ${refused}`]),
+    ...(close === undefined && canClose ? personRules : []),
+    ...(holds ? [holdRule] : []),
+  ];
+  if (seen.retriaged === undefined && back.length > 0) return { back };
+  if (close !== undefined && canClose && refused === undefined) return undefined;
   if (refused !== undefined)
     return {
       work: `Triage proposed closing this finding, but Edgar could not take it: ${refused} So the card is worked.`,
@@ -416,8 +417,13 @@ async function personChecked(
     return {
       work: 'Triage asked a person to accept or record a risk on a finding Edgar can fix. A recorded hold never ends the work, so the card is worked.',
     };
-  return undefined;
+  const fixable = [seen.input.item, ...seen.input.riders].some((item) => item.fixable === true);
+  return seen.retriaged === undefined && !fixable ? undefined : { work: personWork };
 }
+
+/** Why a "person" on a scanner finding is worked when the finding has a fix or triage was already sent back once. */
+const personWork =
+  'Triage handed this finding to a person, but it names no act only a person can do, such as access, money, production or an act that cannot be undone. The finding has a fix or triage was already asked once, so the card is worked.';
 
 /** Where triage's answer leads: the plan, the end of the run, triage again, or the wait for an earlier run. */
 type TriagedJump = Jump<
@@ -488,22 +494,25 @@ interface Ruling {
 }
 
 /**
- * Sends triage back with what to change, counted so it happens once a run.
+ * Sends triage back with what to change, counted so it happens once a run; when triage's own send-back, for a reply it could not read or a decline because the code is elsewhere, was already spent, what to change goes in it, so that one stays spent too.
  * @param reply Triage's reply.
  * @param seen The state.
  * @param problems What triage must change.
+ * @param reask Triage's own send-back, when it was spent.
  * @returns The jump back to triage.
  */
 function retriage(
   reply: z.infer<typeof Confirmed>,
   seen: z.infer<typeof Seen>,
   problems: readonly string[],
+  reask: Reask | undefined,
 ): Jump<'triage', z.infer<typeof Seen>> {
   const retold = {
     problems: problems.map((problem) => problem.slice(0, 300)),
     reply: reply.text.slice(0, reaskReplyLimit),
   };
-  return new Jump('triage', { ...seen, retriaged: 1, retriage: retold });
+  if (reask === undefined) return new Jump('triage', { ...seen, retriaged: 1, retriage: retold });
+  return new Jump('triage', { ...seen, retriaged: 1, reask: { ...reask, ...retold } });
 }
 
 /**
@@ -559,7 +568,7 @@ export async function triaged(
   const { reask: _reask, retriage: _retriage, ...seen } = stored.value;
   const { reason, facts } = verdict;
   const check = await personChecked(ports, context, seen, reply, verdict);
-  if (check?.back !== undefined) return ok(retriage(reply, seen, check.back));
+  if (check?.back !== undefined) return ok(retriage(reply, seen, check.back, stored.value.reask));
   const part =
     check?.part === undefined || verdict.close === undefined
       ? undefined

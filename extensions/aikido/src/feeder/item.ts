@@ -230,17 +230,13 @@ export function placedOf(issue: Issue, places: Placement['places']): Placed {
 }
 
 /**
- * Names the files a group's issues are in as the places an item names, so Edgar's own close must quote code there.
+ * Names the files a group's issues are in as the places an item names, so Edgar's own close must quote code in each of them, since ignoring the item ignores every issue it lists.
  * @param issues The item's issues.
- * @returns The places, none when no issue names a file.
+ * @returns The places, none when some issue names no file, so a close could not cover it.
  */
 function placesOfFiles(issues: readonly Issue[]): Pick<FeedItem, 'places'> {
-  const files = [
-    ...new Set(
-      issues.map((issue) => issue.affected_file?.trim() ?? '').filter((file) => file !== ''),
-    ),
-  ];
-  return files.length === 0 ? {} : { places: files };
+  const files = issues.map((issue) => issue.affected_file?.trim() ?? '');
+  return files.length === 0 || files.includes('') ? {} : { places: [...new Set(files)] };
 }
 
 /**
