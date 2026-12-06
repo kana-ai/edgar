@@ -546,12 +546,17 @@ describe('the deeper body', () => {
 });
 
 describe('a change across repositories', () => {
-  test('links each other part by its pull request, or says it is not opened yet, right after the gist', () => {
+  test('links each other part by its pull request, says how one that ended without one ended, or says it is not opened yet, right after the gist', () => {
     const { body } = pullText({
       ...input,
       parts: [
-        { repository: 'octo/api', url: 'https://example.com/octo/api/pull/3' },
-        { repository: 'octo/web', url: null },
+        { repository: 'octo/api', url: 'https://example.com/octo/api/pull/3', ending: null },
+        { repository: 'octo/web', url: null, ending: null },
+        {
+          repository: 'octo/billing',
+          url: null,
+          ending: { ending: 'covered', reason: 'Another pull request makes the same change.' },
+        },
       ],
     });
     expect(body).toContain(
@@ -559,6 +564,7 @@ describe('a change across repositories', () => {
         '**One change across repositories.** This pull request is one part of a change. Review and merge it together with the other parts:',
         '- `octo/api`: https://example.com/octo/api/pull/3',
         '- `octo/web`: not opened yet',
+        '- `octo/billing`: covered: Another pull request makes the same change.',
       ].join('\n'),
     );
     expect(body.indexOf('**One change across repositories.**')).toBeLessThan(

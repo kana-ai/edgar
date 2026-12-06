@@ -4,6 +4,7 @@ import type { z } from 'zod';
 import type { CardPorts } from '../shared/ports';
 import { carried, type Reply, reread } from '../shared/reply';
 import { type CiEvidence, Drafted, type Vetting } from '../shared/state';
+import { withOutcomes } from './parts';
 import { forgeOf } from './push';
 import { VetReply } from './vetting';
 
@@ -14,7 +15,7 @@ type DraftedState = z.infer<typeof Drafted>;
  * @param state The drafted state after CI decided.
  * @returns The state for the verifier, or the jump to ready.
  */
-export function revetDue(
+function revetDue(
   state: DraftedState,
 ): Result<DraftedState | Jump<'ready', DraftedState>, CallFailure> {
   const { ready, stopped } = state.ci;
@@ -30,6 +31,23 @@ export function revetDue(
     passed &&
     state.revetted !== state.head;
   return ok(due ? state : new Jump('ready', state));
+}
+
+/**
+ * The gate of the verifier's second look: an ending a part of the change told the run since it last listened sends the change to the verifier with how every part stands now, whatever its verdict and head, so a part that disproved the premise holds the open pull request as a draft with a question; with none, as `revetDue` says.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction takes the endings.
+ * @param state The drafted state after CI decided.
+ * @returns The state for the verifier, the jump to ready, or the failure to read the parts.
+ */
+export async function revetGate(
+  ports: CardPorts,
+  context: LocalContext,
+  state: DraftedState,
+): Promise<Result<DraftedState | Jump<'ready', DraftedState>, CallFailure>> {
+  const heard = await ports.hearParts(context);
+  if (heard.length === 0) return revetDue(state);
+  return withOutcomes(ports, context, state);
 }
 
 /**

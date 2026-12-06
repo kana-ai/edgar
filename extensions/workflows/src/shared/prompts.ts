@@ -2,7 +2,7 @@ import { fence, untrusted } from '@edgar/core';
 import type { z } from 'zod';
 import { cutAtWord, filesText, ranOf } from './messages';
 import { closeProofLimit, factName, unplanned, waitLimit, waitSeconds } from '../verdicts/triage';
-import { siblingsOf } from '../card/parts';
+import { partStatus, siblingsOf } from '../card/parts';
 import type { Finding, RoundFacts } from '../verdicts/review';
 import { advisoryText, failsOnBaseDifferentlyText, failsOnBaseText } from '../verdicts/verify';
 import type { Posted } from '../pull/state';
@@ -1152,7 +1152,23 @@ function collectedLines(state: z.infer<typeof Reviewed>): string[] {
 }
 
 /**
- * The verify prompt, with the card, the plan, the diff stat, the sentence that says what Edgar's checks ran, each check with its command and verdict, the implementer's test with its base result, the bouncer's risk, the evidence collected, and, with no CI, the rule to hold code no check reaches.
+ * Lists how each other part of a change across repositories stands, fenced, since a part's reason is an agent's words, with the rule to hold when one disproved the premise this change shares with it.
+ * @param state The reviewed state.
+ * @returns The lines, or nothing for a change in one repository or a state from before outcomes were kept.
+ */
+function partOutcomeLines(state: z.infer<typeof Reviewed>): string[] {
+  const outcomes = state.partOutcomes ?? [];
+  if (outcomes.length === 0) return [];
+  const lines = outcomes.map((part) => `- ${part.repository}: ${partStatus(part)}`);
+  return [
+    'This change is one part of a change across repositories. How each other part stands:',
+    fence(untrusted(lines.join('\n')), 'the other parts'),
+    'If a part was declined or covered because the premise this change shares with it is wrong, already fixed, or no longer needed, choose "hold", write "question" asking whether this pull request is still needed and why, and "recommendation": "stop".',
+  ];
+}
+
+/**
+ * The verify prompt, with the card, the plan, the diff stat, the sentence that says what Edgar's checks ran, each check with its command and verdict, the implementer's test with its base result, the bouncer's risk, the evidence collected, how the other parts of a change across repositories stand, and, with no CI, the rule to hold code no check reaches.
  * @param state The reviewed state.
  * @returns The prompt.
  */
@@ -1173,6 +1189,7 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
     ...bouncerRisk(state),
     ...leftOpen(state),
     ...collectedLines(state),
+    ...partOutcomeLines(state),
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
     ...ownDecisions(state),
@@ -1318,16 +1335,28 @@ function ciParts(state: z.infer<typeof Drafted>): string[] {
 }
 
 /**
- * The prompt that asks the verifier to judge a held change again once the repository's CI passed on the pull request's head, or, in a repository with no CI, once Edgar's own checks passed on a push handed over, in a checkout at exactly that head, with what Edgar's own checks ran and the commands they ran, its earlier verdict, and CI's checks with what each reported when there is CI, all fenced, so a claim the checks disproved leaves the pull request.
+ * Says why the verifier judges the change again: a change it shipped comes back only because another part of the change ended without a pull request; a held one, because CI passed on the head, or, with no CI, Edgar's own checks passed on a push.
+ * @param state The drafted state.
+ * @param forge Whether the repository's CI decided.
+ * @returns The opening.
+ */
+function revetOpening(state: z.infer<typeof Drafted>, forge: boolean): string {
+  if (state.vetting.verdict === 'ship')
+    return `You judged this change before its pull request opened. Since then another part of this change ended without a pull request, as listed below. Your checkout is at the pull request's head commit ${state.head}. Read the change in the checkout, then judge it again. Do not edit anything.`;
+  return forge
+    ? `You held this change before its pull request opened. Since then the repository's CI ran on the pull request's head commit ${state.head} and passed. Your checkout is at exactly that commit. Read the change in the checkout, what each CI check runs in the repository and what it reported, then judge the change again. Do not edit anything.`
+    : `This change was held, and this repository has no CI. Since then a push reached the pull request's head commit ${state.head}, and ${ownChecks(state)}. Your checkout is at exactly that commit. Read the change in the checkout and what each of those checks runs, then judge the change again. Do not edit anything.`;
+}
+
+/**
+ * The prompt that asks the verifier to judge a held change again once the repository's CI passed on the pull request's head, or, in a repository with no CI, once Edgar's own checks passed on a push handed over, or any change once another part of it ended without a pull request, in a checkout at exactly that head, with what Edgar's own checks ran and the commands they ran, its earlier verdict, and CI's checks with what each reported when there is CI, all fenced, so a claim the checks disproved leaves the pull request.
  * @param state The drafted state the verifier held, whose CI passed.
  * @returns The prompt.
  */
 export function revetPrompt(state: z.infer<typeof Drafted>): string {
   const forge = state.ci.ready?.basis !== 'edgar_verify';
   return [
-    forge
-      ? `You held this change before its pull request opened. Since then the repository's CI ran on the pull request's head commit ${state.head} and passed. Your checkout is at exactly that commit. Read the change in the checkout, what each CI check runs in the repository and what it reported, then judge the change again. Do not edit anything.`
-      : `This change was held, and this repository has no CI. Since then a push reached the pull request's head commit ${state.head}, and ${ownChecks(state)}. Your checkout is at exactly that commit. Read the change in the checkout and what each of those checks runs, then judge the change again. Do not edit anything.`,
+    revetOpening(state, forge),
     planned(state),
     `${state.handed === undefined ? 'Before the pull request opened' : 'On the head a revision pushed'}: ${ranOf(state).text}`,
     "The commands Edgar's own checks ran, with their results:",
@@ -1335,6 +1364,7 @@ export function revetPrompt(state: z.infer<typeof Drafted>): string {
     'Your earlier verdict:',
     fence(untrusted(earlierVerdict(state)), 'your earlier verdict'),
     ...(forge ? ciParts(state) : []),
+    ...partOutcomeLines(state),
     ...instructed(state.instructions),
     'Remove every claim CI disproved, such as "no check ran" or "the tests did not run" when a CI check ran them, and lower the risk it no longer holds. Keep "hold" only for a risk no CI check covers, such as an image no check builds or real data no test reads, and then write "question" and "recommendation" again. Otherwise choose "ship"; what is still untested goes into the pull request.',
     evidenceRule,

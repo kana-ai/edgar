@@ -12,7 +12,7 @@ import {
   resumeWork,
   type LocalContext,
 } from '@edgar/engine';
-import { partsOf, startPartOf } from '../../src/cards/parts';
+import { endPartOf, hearPartsOf, partsOf, startPartOf } from '../../src/cards/parts';
 import { seedProject, seedRun, seedStep } from '../handlers/seed';
 
 const fresh = await freshDatabase();
@@ -88,6 +88,50 @@ async function start(run: RunId, project: string) {
     const context: LocalContext = { runId: run, step: 'planned', transaction: open };
     return ok(await startPartOf()(context, { project, input: partInput(run) }));
   });
+}
+
+/**
+ * Starts the api part of a new run's change, and reads both runs.
+ * @returns The planning run and its part's run.
+ */
+async function planWithPart(): Promise<{ readonly run: RunId; readonly part: RunId }> {
+  const run = runId.parse(await seedRun(fresh.database, web));
+  await start(run, 'api');
+  const row = await fresh.database
+    .selectFrom('runs')
+    .select('id')
+    .where('trigger_key', '=', `part:${run}:api`)
+    .executeTakeFirstOrThrow();
+  return { run, part: runId.parse(row.id) };
+}
+
+/** How the api part ended, once its planner found the shared premise wrong. */
+const declined = {
+  ending: 'declined',
+  reason:
+    'Edgar declined the card at plan: the premise is wrong, an earlier commit already fixed the fault',
+} as const;
+
+/**
+ * Tells the run that planned the change how a run ended, in the run's last step.
+ * @param run The run that ended.
+ * @returns Once told.
+ */
+async function end(run: RunId) {
+  return transaction(fresh.database, async (open) =>
+    ok(await endPartOf()({ runId: run, step: 'ended', transaction: open }, declined)),
+  );
+}
+
+/**
+ * Hears the endings a run's parts told it, in one of its steps.
+ * @param run The run.
+ * @returns What it heard.
+ */
+async function hear(run: RunId) {
+  return transaction(fresh.database, async (open) =>
+    ok(await hearPartsOf()({ runId: run, step: 'checked', transaction: open })),
+  );
 }
 
 /**
@@ -198,10 +242,53 @@ describe('a change across repositories', () => {
     await drafted(part.id, 'https://example.com/octo/api/pull/3');
     await drafted(run, 'https://example.com/octo/web/pull/7');
     expect(await read({ runId: run, step: 'ready' })).toEqual(
-      ok([{ repository: 'octo/api', url: 'https://example.com/octo/api/pull/3' }]),
+      ok([{ repository: 'octo/api', url: 'https://example.com/octo/api/pull/3', ending: null }]),
     );
     expect(await read({ runId: runId.parse(part.id), step: 'ready' })).toEqual(
-      ok([{ repository: 'octo/web', url: 'https://example.com/octo/web/pull/7' }]),
+      ok([{ repository: 'octo/web', url: 'https://example.com/octo/web/pull/7', ending: null }]),
+    );
+  });
+
+  test('a part that ends declined tells the run that planned the change once, which hears it once, and a run that is no part tells nobody', async () => {
+    const { run, part } = await planWithPart();
+    await end(part);
+    await end(part);
+    await end(run);
+    const kept = await fresh.database
+      .selectFrom('signals')
+      .select(['run_id', 'name', 'dedupe_key', 'status'])
+      .where('name', '=', 'part.ended')
+      .where('run_id', 'in', [run, part])
+      .execute();
+    expect(kept).toEqual([{ run_id: run, name: 'part.ended', dedupe_key: part, status: 'kept' }]);
+    expect(await hear(run)).toEqual(ok([{ project: 'api', ...declined }]));
+    expect(await hear(run)).toEqual(ok([]));
+  });
+
+  test('lists how each other run ended without a pull request: declined as its signal says, or failed with its message', async () => {
+    const { run, part } = await planWithPart();
+    const read = partsOf(fresh.database, workspace);
+    await end(part);
+    expect(await read({ runId: run, step: 'vet' })).toEqual(
+      ok([{ repository: 'octo/api', url: null, ending: declined }]),
+    );
+    await fresh.database
+      .updateTable('runs')
+      .set({
+        status: 'failed',
+        finished_at: new Date('2026-01-01T10:00:00Z'),
+        failure: jsonb({ kind: 'internal', message: 'The checks broke.' }),
+      })
+      .where('id', '=', run)
+      .execute();
+    expect(await read({ runId: part, step: 'vet' })).toEqual(
+      ok([
+        {
+          repository: 'octo/web',
+          url: null,
+          ending: { ending: 'failed', reason: 'The checks broke.' },
+        },
+      ]),
     );
   });
 });

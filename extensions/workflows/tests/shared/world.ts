@@ -54,6 +54,8 @@ import type {
   CloseDecision,
   CardPorts,
   FiledCard,
+  HeardPart,
+  PartEnded,
   PartPull,
   PullPace,
   RunLimits,
@@ -242,6 +244,10 @@ export interface World {
   movable: readonly string[];
   moveTaken: boolean;
   partPulls: PartPull[];
+  /** The endings of this run's parts kept for it and not heard yet, which the next hearing takes. */
+  heardParts: HeardPart[];
+  /** Each ending this run told the run that planned its change. */
+  readonly endedParts: PartEnded[];
   filed: FiledCard | undefined;
   readonly evidence: Map<string, EvidenceProvider>;
   keep: Result<Readonly<Record<string, string>>, Problem>;
@@ -427,6 +433,8 @@ export function world(): World {
     movable: [],
     moveTaken: false,
     partPulls: [],
+    heardParts: [],
+    endedParts: [],
     filed: undefined,
     evidence: new Map(),
     keep: ok({}),
@@ -706,6 +714,10 @@ export function ports(state: World): CardPorts {
     },
     filed: async () => ok(state.filed),
     parts: async () => ok(state.partPulls),
+    endPart: async (_context, ended) => {
+      state.endedParts.push(ended);
+    },
+    hearParts: async () => state.heardParts.splice(0),
     pace: async () => {
       state.log.push('pace');
       const pace = state.paces.length > 1 ? state.paces.shift() : state.paces[0];

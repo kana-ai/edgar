@@ -1,8 +1,10 @@
 import type { UntrustedText } from '@edgar/core';
 import type { ReadyAction } from '../verdicts/ci';
 import { code, cutAtWord, plain, scrub, sentence, stripped } from '../shared/messages';
+import { partStatus } from './parts';
 import type { Plan } from './plan';
 import type { Finding, RoundFacts } from '../verdicts/review';
+import type { PartPull } from '../shared/ports';
 import type { EvidenceEntry } from '../shared/state';
 import { advisoryText, failsOnBaseText, type VerifyOutcome } from '../verdicts/verify';
 
@@ -36,7 +38,7 @@ export interface BodyInput {
   readonly cause: string;
   readonly vetting: { readonly risk: Plan['risk']; readonly riskReason: string };
   readonly card: CardReference | undefined;
-  readonly parts: readonly { readonly repository: string; readonly url: string | null }[];
+  readonly parts: readonly PartPull[];
   readonly evidence: readonly EvidenceEntry[];
   readonly publicAddress: string | null;
   readonly reviewOff: boolean;
@@ -545,7 +547,7 @@ function relatedLines(
 }
 
 /**
- * The section that links the other parts of a change across repositories, each by the pull request it opened, or as not opened yet.
+ * The section that links the other parts of a change across repositories, each by the pull request it opened, how it ended without one, or as not opened yet.
  * @param parts The other parts.
  * @returns The lines, or none for a change in one repository.
  */
@@ -553,10 +555,7 @@ function partLines(parts: BodyInput['parts']): string[] {
   if (parts.length === 0) return [];
   return section('One change across repositories', [
     'This pull request is one part of a change. Review and merge it together with the other parts:',
-    ...parts.map(
-      (part) =>
-        `- ${code(part.repository)}: ${part.url === null ? 'not opened yet' : scrub(part.url)}`,
-    ),
+    ...parts.map((part) => `- ${code(part.repository)}: ${partStatus(part, scrub)}`),
   ]);
 }
 

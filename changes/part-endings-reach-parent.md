@@ -1,0 +1,3 @@
+### Fixed
+
+- A change across repositories now stops building on a premise one of its parts proved wrong. When a part's run ends declined or covered, it tells the run that planned the change why. That run hears it before its next agent step, and its planner judges the change again: it plans only what is still needed, or declines with the part's reason. The verifier and the pull request body list how every other part stands, declined, covered or failed with why, and the verifier holds the pull request as a draft with a question when a part disproved the shared premise, also after the pull request opened. Before, the planning run kept working and paid for a change the part had already found unneeded.

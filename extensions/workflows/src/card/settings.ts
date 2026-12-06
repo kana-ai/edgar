@@ -3,6 +3,7 @@ import { Jump, type LocalContext } from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '../error';
 import { ask, heard, optionsOf } from './questions';
+import { withOutcomes } from './parts';
 import { afterTriage } from './triage';
 import { cleared, unvetted } from './vetting';
 import { approveQuestion, stoppedText, triageOffReason } from '../shared/messages';
@@ -218,11 +219,11 @@ export async function bounceGate(
 }
 
 /**
- * Starts the verifier, or, when the project turns it off, clears the change as the plan rated it with nothing marked unproven, so protected paths and approvals still ask a person before the branch.
+ * Starts the verifier with how each other part of a change across repositories stands, or, when the project turns it off, clears the change as the plan rated it with nothing marked unproven, so protected paths and approvals still ask a person before the branch.
  * @param ports The ports.
  * @param context The step's context, whose transaction a question joins.
  * @param state The reviewed state.
- * @returns The jump to vet, the state the approval waits with, the jump to the evidence, the jump to the hold, the jump to the end for a replay, or the failure.
+ * @returns The jump to vet, the state the approval waits with, the jump to the evidence, the jump to the hold, the jump to the end for a replay, or the failure, also to read the parts.
  */
 export async function vetGate(
   ports: CardPorts,
@@ -236,9 +237,11 @@ export async function vetGate(
     CallFailure
   >
 > {
-  const gated = await gate(ports, context, 'vet', state);
+  const read = await withOutcomes(ports, context, state);
+  if (!read.ok) return read;
+  const gated = await gate(ports, context, 'vet', read.value);
   if (gated !== undefined) return ok(gated);
-  const { reask: _reask, ...reviewed } = state;
+  const { reask: _reask, ...reviewed } = read.value;
   const next = await cleared(ports, context, { ...reviewed, vetting: unvetted(reviewed) });
   if (!next.ok) return next;
   return ok(next.value instanceof Jump ? next.value : new Jump('hold', next.value));

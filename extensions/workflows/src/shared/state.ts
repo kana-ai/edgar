@@ -560,10 +560,27 @@ export const EvidenceEntry = z.union([
 /** What one evidence provider gave the run. */
 export type EvidenceEntry = z.infer<typeof EvidenceEntry>;
 
-/** After a review round was recorded, with what the evidence providers gave once it was collected; a state from before that, or a workspace that mounts no provider, has none. */
+/** The most characters of why another part of a change ended that a run keeps. */
+export const partReasonLimit = 2000;
+
+/** How another part of a change across repositories ended without a pull request to merge: declined, covered by another change, or failed, with why. */
+const PartEnding = z.strictObject({
+  ending: z.enum(['declined', 'covered', 'failed']),
+  reason: z.string().max(partReasonLimit),
+});
+
+/** Another part of a change across repositories as the verifier reads it: its repository, the pull request it opened, and how it ended without one. */
+export const PartOutcome = z.strictObject({
+  repository: PullWatch.shape.repository,
+  url: z.string().min(1).nullable(),
+  ending: PartEnding.nullable(),
+});
+
+/** After a review round was recorded, with what the evidence providers gave once it was collected, and how the other parts of a change across repositories stood when the verifier was started; a state from before either, a workspace that mounts no provider, or a change in one repository, has none. */
 export const Reviewed = Verified.extend({
   rounds: z.array(RoundFacts).min(1),
   evidence: z.array(EvidenceEntry).max(32).exactOptional(),
+  partOutcomes: z.array(PartOutcome).max(3).exactOptional(),
 });
 
 /** The options of a change that waits for a person before the branch, for a protected path or an approval: open the pull request, or stop. */

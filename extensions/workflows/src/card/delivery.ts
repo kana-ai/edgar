@@ -16,6 +16,7 @@ import { z } from 'zod';
 import { cardAgents, cardAnswers, deployWaitSeconds, mergeWaitSeconds } from './catalog';
 import { claimed, overlapCheckSeconds, overlapRechecked } from './claim';
 import { landedChecked } from './landed';
+import { partEnded } from './parts';
 import {
   behind,
   cycled,
@@ -33,7 +34,7 @@ import { again, conflicted, resolved, unstuck } from './catchup';
 import { recycled, repaired, unparked } from './ci';
 import type { CardPorts } from '../shared/ports';
 import { catchUpPrompt, repairPrompt, revetPrompt } from '../shared/prompts';
-import { revetDue, revetRead, revetted } from './revet';
+import { revetGate, revetRead, revetted } from './revet';
 import {
   branched,
   branchFound,
@@ -348,7 +349,7 @@ export function catchUpSteps(ports: CardPorts): readonly Step<unknown, unknown>[
 }
 
 /**
- * The verifier's second look at a change it held, once the repository's CI passed on the head: the gate that skips it without a session for any other change or a head already judged, the checkout put exactly at that head with what CI reported on it read once per head, the verifier with the vet stage's agent and timeout, and the reading of its answer, which goes on to ready.
+ * The verifier's second look at a change it held, once the repository's CI passed on the head, or at any change once a part of it ended declined or covered: the gate that skips it without a session for any other change or a head already judged, the checkout put exactly at that head with what CI reported on it read once per head, the verifier with the vet stage's agent and timeout, and the reading of its answer, which goes on to ready.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -361,7 +362,7 @@ function revetSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       jumps: ['ready'],
       input: Drafted,
       output: Drafted,
-      run: async (_context, state) => revetDue(state),
+      run: (context, state) => revetGate(ports, context, state),
     }),
     idempotent(
       'revet-read',
@@ -454,7 +455,7 @@ export function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] 
 }
 
 /**
- * The forge's word on the card, and the last step, which ends every run: succeeded on a merge or for a replay the verifier read, or stopped with the problem an earlier step handed on after its comment.
+ * The forge's word on the card, and the last step, which ends every run: succeeded on a merge or for a replay the verifier read, or stopped with the problem an earlier step handed on after its comment; a part of a change across repositories that ends declined or covered tells the run that planned the change why.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -497,7 +498,10 @@ export function endSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       show: true,
       input: z.union([Halt, PullClosed, Handed, Moved, Vetted]),
       output: z.union([PullClosed, Handed, Moved, Vetted]),
-      run: async (_context, outcome) => ended(outcome),
+      run: async (context, outcome) => {
+        if ('halt' in outcome) await partEnded(ports, context, outcome.halt);
+        return ended(outcome);
+      },
     }),
   ];
 }

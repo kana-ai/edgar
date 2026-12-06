@@ -1,7 +1,13 @@
 import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
+import type { z } from 'zod';
 import { cardToPr } from '../../src/card/workflow';
+import type { HeardPart, PartEnded } from '../../src/shared/ports';
+import type { Halt as HaltState } from '../../src/shared/state';
 import { base, drive, ports, run, world, type World } from '../shared/world';
+
+/** A halt a run ends with. */
+type Halt = z.infer<typeof HaltState>;
 
 const team = {
   trust: 'team',
@@ -137,7 +143,9 @@ describe('a change across repositories', () => {
 
   test('a part run goes from seen straight to its checkout with the plan it was given, and links the other part when the body is written at ready', async () => {
     const state = world();
-    state.partPulls = [{ repository: 'octo/api', url: 'https://example.com/octo/api/pull/3' }];
+    state.partPulls = [
+      { repository: 'octo/api', url: 'https://example.com/octo/api/pull/3', ending: null },
+    ];
     const part = {
       ...team,
       part: {
@@ -164,5 +172,144 @@ describe('a change across repositories', () => {
     expect(state.started).toEqual([]);
     expect(state.drafts[0]?.body).toContain('- `octo/api`: not opened yet');
     expect(state.edits[0]?.body).toContain('- `octo/api`: https://example.com/octo/api/pull/3');
+  });
+});
+
+/** The decline a part's planner ended with, once it found the shared premise wrong. */
+const declined: Halt = {
+  halt: {
+    code: 'error_flow_declined',
+    kind: 'rejected',
+    message:
+      'Edgar declined the card at plan: the premise is wrong, an earlier commit already fixed the fault',
+    fix: 'Nothing to do; a card that needs work starts a new run when it changes.',
+  },
+};
+
+/** What the run that planned the change hears of its api part's decline. */
+const heard: HeardPart = { project: 'api', ending: 'declined', reason: declined.halt.message };
+
+describe('a part that ends without a pull request', () => {
+  test.each<[PartEnded['ending'], Halt]>([
+    ['declined', declined],
+    [
+      'covered',
+      {
+        halt: {
+          code: 'error_change_covered',
+          kind: 'conflict',
+          message: '"Submit once" already makes the same change to the same lines.',
+          fix: 'Nothing to do; read that pull request.',
+        },
+      },
+    ],
+  ])('tells the run that planned the change it ended %s, and why', async (ending, halt) => {
+    const state = world();
+    const driven = await drive(flow(state), state, halt, 'ended');
+    expect(driven.cancelled?.code).toBe(halt.halt.code);
+    expect(state.endedParts).toEqual([{ ending, reason: halt.halt.message }]);
+  });
+
+  test('a run that failed tells nothing, so only a decline or a cover makes the planning run judge again', async () => {
+    const state = world();
+    const failed: Halt = {
+      halt: {
+        code: 'error_checks_missing',
+        kind: 'invalid',
+        message: 'No check.',
+        fix: 'Add one.',
+      },
+    };
+    await drive(flow(state), state, failed, 'ended');
+    expect(state.endedParts).toEqual([]);
+  });
+
+  test("the run that planned the change hears a part's decline before its next agent step, and its planner judges the change again once", async () => {
+    const state = twoProjects();
+    state.replies.plan = planWith(state, [{ project: 'api' }]);
+    state.heardParts = [heard];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const plans = state.prompts.filter((prompt) => prompt.startsWith('Triage chose'));
+    expect(plans).toHaveLength(2);
+    expect(plans[1]).toContain('Another part of this change, in api, ended declined');
+    expect(plans[1]).toContain('an earlier commit already fixed the fault');
+    expect(plans[1]).toContain('the premise this change shares with it is wrong, already fixed');
+    const agents = state.log.filter((entry) => entry.startsWith('agent:'));
+    expect(agents.slice(0, 5)).toEqual([
+      'agent:triage',
+      'agent:plan',
+      'agent:implement',
+      'agent:plan',
+      'agent:implement',
+    ]);
+  });
+
+  test("the planner may decline the run that planned the change with the part's reason, and nothing more is paid for", async () => {
+    const state = twoProjects();
+    state.replies.plan = planWith(state, [{ project: 'api' }]);
+    state.heardParts = [heard];
+    state.effects.plan = [
+      () => undefined,
+      (next) => {
+        next.replies.plan = JSON.stringify({
+          decline: 'The api part found that an earlier commit already fixed the fault.',
+        });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.log).not.toContain('agent:review');
+  });
+
+  test('the verifier and the pull request body see how every other part ended, and the verifier is told to hold when a part disproved the premise', async () => {
+    const state = twoProjects();
+    state.replies.plan = planWith(state, [{ project: 'api' }]);
+    state.partPulls = [
+      { repository: 'octo/api', url: null, ending: { ending: 'declined', reason: heard.reason } },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const vet = state.prompts.find((prompt) =>
+      prompt.startsWith('Read the change in the checkout'),
+    );
+    expect(vet).toContain(`- octo/api: declined: ${heard.reason}`);
+    expect(vet).toContain('choose "hold"');
+    expect(state.edits[0]?.body).toContain(`- \`octo/api\`: declined: ${heard.reason}`);
+  });
+
+  test('a pull request already open is judged again by the verifier when a part declines after it opened, held as a draft with its question, once', async () => {
+    const state = twoProjects();
+    state.replies.plan = planWith(state, [{ project: 'api' }]);
+    state.effects.vet = [
+      (next) => {
+        next.heardParts = [heard];
+        next.partPulls = [
+          {
+            repository: 'octo/api',
+            url: null,
+            ending: { ending: 'declined', reason: heard.reason },
+          },
+        ];
+      },
+    ];
+    state.replies.revet = JSON.stringify({
+      untested: [],
+      risk: 'medium',
+      riskReason: 'The api part found the fault already fixed',
+      verdict: 'hold',
+      question: 'The api part found the fault already fixed: is this pull request still needed?',
+      recommendation: 'stop',
+    });
+    const workflow = flow(state);
+    const driven = await drive(workflow, state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:revet')).toHaveLength(1);
+    expect(state.prompts.at(-1)).toContain(`- octo/api: declined: ${heard.reason}`);
+    expect(state.log).not.toContain('forge:ready');
+    expect(state.edits.at(-1)?.body).toContain('is this pull request still needed?');
+    state.log.length = 0;
+    await drive(workflow, state, state.stored.get('ready'), 'revet-gate');
+    expect(state.log).not.toContain('agent:revet');
   });
 });
