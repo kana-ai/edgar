@@ -7,7 +7,7 @@ import {
   type ErrorKind,
   type Problem,
 } from '@edgar/core';
-import { PullWatch } from '@edgar/engine';
+import { cardStage, PullWatch } from '@edgar/engine';
 import { z } from 'zod';
 import { FactRef } from '@edgar/agents';
 import { OptionNeeds, Plan, type Json } from '../card/plan';
@@ -665,7 +665,15 @@ const CatchUp = z
   })
   .default(noCatchUp);
 
-/** After the draft pull request was opened, whether the forge said its repository is private, false for a state stored before it did, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, its catch-ups with the base, the head the verifier judged again with CI's result, absent before it did, how many pushes revisions handed over, absent before the first, whether the last push handed over came with no check of Edgar's run on it, whether Edgar last left the pull request a draft or ready and the head it decided on, absent before it first decided, so a person's later choice holds on that head and every new head gets a fresh decision, and the choice a person had made that the last decision overrode, which the card hears, what CI reported on the head the verifier's second look read, absent before it read any, and whether nobody was told of the pull request yet, set when it opens as a draft and dropped once it is announced ready for review, absent for a state stored before this was kept, whose pull request was announced when it opened. */
+/** What a person asked in a comment that Edgar's workflow does itself, for the run that opened the pull request to act on once its gates pass: mark it ready or back to a draft, ask for a review, run the checks again, move the card. */
+export const Asks = z.strictObject({
+  mark: z.enum(['draft', 'ready']).exactOptional(),
+  review: z.literal(true).exactOptional(),
+  checks: z.literal(true).exactOptional(),
+  stage: cardStage.exclude(['review']).exactOptional(),
+});
+
+/** After the draft pull request was opened, whether the forge said its repository is private, false for a state stored before it did, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, its catch-ups with the base, the head the verifier judged again with CI's result, absent before it did, how many pushes revisions handed over, absent before the first, whether the last push handed over came with no check of Edgar's run on it, whether Edgar last left the pull request a draft or ready and the head it decided on, absent before it first decided, so a person's later choice holds on that head and every new head gets a fresh decision, and the choice a person had made that the last decision overrode, which the card hears, what CI reported on the head the verifier's second look read, absent before it read any, whether nobody was told of the pull request yet, true when it opens as a draft and false once it is announced ready for review, absent for a state stored before this was kept, which is settled once from what was sent and decided, and what the comment of the last push handed over asked Edgar to do itself. */
 export const Drafted = Committed.extend({
   pull: z.strictObject({
     number: z.int().min(1),
@@ -683,6 +691,7 @@ export const Drafted = Committed.extend({
   overrode: z.enum(['draft', 'ready']).exactOptional(),
   reports: CiEvidence.exactOptional(),
   unannounced: z.boolean().exactOptional(),
+  asks: Asks.exactOptional(),
 });
 
 /** A person's instruction for the next round, given beside an option or alone. */
@@ -802,7 +811,7 @@ export const PullConflict = z.strictObject({
   head: commitId,
 });
 
-/** What the merge wait ends with when a revision pushed to the pull request and handed the push over: its repository, number, link, the head it pushed, its verifier's verdict on what it changed, and what Edgar's own checks ran on the pushed tree, absent when none ran on it, as for a review's fixes. */
+/** What the merge wait ends with when a revision pushed to the pull request and handed the push over: its repository, number, link, the head it pushed, or the head it read when it pushed nothing and only asks, its verifier's verdict on what it changed, what Edgar's own checks ran on the pushed tree, absent when none ran on it, as for a review's fixes, and what the comment asked Edgar to do itself. */
 export const PullPushed = z.strictObject({
   repository: z.string().min(1),
   number: z.int(),
@@ -811,6 +820,7 @@ export const PullPushed = z.strictObject({
   head: commitId,
   vetting: Vetting,
   verify: VerifyFacts.exactOptional(),
+  asks: Asks.exactOptional(),
 });
 export type PullPushed = z.infer<typeof PullPushed>;
 

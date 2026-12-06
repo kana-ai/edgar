@@ -668,7 +668,35 @@ export interface RevisedSaid {
   readonly answered: readonly { readonly answer: string }[];
   readonly refused: readonly { readonly reason: string; readonly point?: string }[];
   readonly noticed: readonly { readonly what: string; readonly where: string }[];
-  readonly left?: readonly { readonly point: string }[];
+  readonly left?: readonly LeftPoint[];
+}
+
+/** A point the reviser left to Edgar, as what it asks Edgar to do: mark ready or back to a draft, ask for a review, run the checks again, or move the card to a stage. */
+export type LeftPoint =
+  | { readonly action: 'ready' | 'draft' | 'review' | 'checks' }
+  | { readonly action: 'card'; readonly stage: string };
+
+/**
+ * What Edgar does for a point left to it, and when, as the reply says it.
+ * @param point The point.
+ * @returns The line.
+ */
+function leftLine(point: LeftPoint): string {
+  switch (point.action) {
+    case 'ready':
+      return 'Mark it ready for review, unless a check fails or my review still upholds a finding';
+    case 'draft':
+      return 'Turn it back into a draft';
+    case 'review':
+      return 'Ask for a review once it is ready for review';
+    case 'checks':
+      return 'Run its checks again';
+    case 'card':
+      return `Move the card to ${point.stage}`;
+    default:
+      point satisfies never;
+      throw new Error('unreachable');
+  }
 }
 
 /** What happened to the reviser's edits: pushed to the pull request, with what the verifier held for a person to check and how the pull request stands after the push; nothing to push; held back by failing checks, with those that fail on the base commit too apart; or held back for another reason, such as a protected path or a broken check environment. */
@@ -778,17 +806,26 @@ function withoutStop(line: string): string {
 }
 
 /**
- * The points a revise reply lists as not done: each the reviser refused, named by its point when it gave one, then, when nothing was pushed, each change it made, since none of them reached the pull request.
+ * The points a revise reply lists as not done: each the reviser refused, named by its point when it gave one, then, when nothing was pushed, each change it made, since none of them reached the pull request, and, when the edits were held back or a question is open, each point left to Edgar, since nothing was handed on.
  * @param said The reviser's lists.
- * @param pushed Whether the edits were pushed.
+ * @param outcome What happened to the edits.
  * @returns One line each.
  */
-function notDoneLines(said: RevisedSaid, pushed: boolean): string[] {
+function notDoneLines(said: RevisedSaid, outcome: RevisedOutcome): string[] {
+  const pushed = outcome.kind === 'pushed';
   const refused = said.refused.map((entry) =>
     entry.point === undefined ? entry.reason : `${withoutStop(entry.point)}: ${entry.reason}`,
   );
   if (pushed) return refused;
-  return [...said.done.map((entry) => `${withoutStop(entry.change)}, not pushed`), ...refused];
+  const left =
+    outcome.kind === 'unchanged'
+      ? []
+      : (said.left ?? []).map((entry) => `${withoutStop(leftLine(entry))}, since nothing went on`);
+  return [
+    ...said.done.map((entry) => `${withoutStop(entry.change)}, not pushed`),
+    ...refused,
+    ...left,
+  ];
 }
 
 /**
@@ -808,10 +845,12 @@ export function revisedText(said: RevisedSaid, outcome: RevisedOutcome): string 
       'Answers:',
       said.answered.map((entry) => entry.answer),
     ),
-    ...list('Not done:', notDoneLines(said, pushed)),
+    ...list('Not done:', notDoneLines(said, outcome)),
     ...list(
-      'Left to me once the checks pass:',
-      (said.left ?? []).map((entry) => entry.point),
+      'When I decide again on the pull request, once its checks pass, I will:',
+      outcome.kind === 'pushed' || outcome.kind === 'unchanged'
+        ? (said.left ?? []).map(leftLine)
+        : [],
     ),
     ...list(
       'I noticed these and left them alone:',

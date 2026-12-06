@@ -6438,3 +6438,106 @@ describe('a run adopted from before Edgar kept whether it announced its pull req
     expect(announcements(state)).toEqual(again);
   });
 });
+
+describe('what a comment asked Edgar to do itself, the run does once its gates pass', () => {
+  const held = {
+    untested: [{ what: 'TLS on every database', why: 'No check reaches a database' }],
+    risk: 'high',
+    riskReason: 'Every database connection now requires TLS, and no check could test that',
+    verdict: 'hold',
+    question: 'Does every database the service reaches accept TLS',
+    recommendation: 'stop',
+  };
+  const untouched = {
+    untested: [],
+    risk: 'low',
+    riskReason: 'No code changed with this comment.',
+    verdict: 'ship',
+  };
+
+  /**
+   * Drives a run whose merge wait hears a comment's asks with no push, at the head Edgar already decided on.
+   * @param vet The verifier's verdict, also on its second look.
+   * @param asks What the comment asked.
+   * @param vetting The verdict the hand-over went with.
+   * @returns The world.
+   */
+  async function asked(vet: unknown, asks: unknown, vetting: unknown = untouched): Promise<World> {
+    const state = world();
+    state.replies.vet = JSON.stringify(vet);
+    state.pulls = [
+      {
+        repository: 'octo/example',
+        number: 7,
+        state: 'pushed',
+        url: pullUrl,
+        head: made,
+        vetting,
+        asks,
+      },
+    ];
+    state.effects.merge = [
+      (next) => {
+        next.replies.revet = JSON.stringify(vet);
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    return state;
+  }
+
+  test("a person's ask to mark ready never lifts a finding the review still upholds", async () => {
+    const leftOpen = [{ what: 'TLS on every database', why: 'Upheld', path: 'src/db.ts' }];
+    const state = await asked(held, { mark: 'ready' }, { ...held, leftOpen });
+    expect(state.log).not.toContain('forge:ready');
+    expect(state.notified.filter((entry) => entry.key === 'pulls_ready')).toEqual([]);
+  });
+
+  test("a person's ask to mark ready never lifts CI that stopped", async () => {
+    const state = world();
+    state.replies.vet = JSON.stringify(held);
+    state.pulls = [
+      {
+        repository: 'octo/example',
+        number: 7,
+        state: 'pushed',
+        url: pullUrl,
+        head: made,
+        vetting: untouched,
+        asks: { mark: 'ready' },
+      },
+    ];
+    state.effects.merge = [
+      (next) => {
+        next.checks = [[{ id: '1', name: 'build', verdict: 'failed' }]];
+        next.shaChecks.set(base, [{ id: '1', name: 'build', verdict: 'passed' }]);
+        next.replies.fix = JSON.stringify({ refusal: 'The build needs a change in another file' });
+      },
+    ];
+    await drive(flow(state), state, team);
+    expect(state.log).toContain('forge:rerun:1');
+    expect(state.log).not.toContain('forge:ready');
+  });
+
+  test('an ask to turn a ready pull request back into a draft does so', async () => {
+    const state = await asked(
+      { untested: [], risk: 'low', riskReason: 'CI passed', verdict: 'ship' },
+      { mark: 'draft' },
+    );
+    expect(state.log.filter((entry) => entry === 'forge:toDraft')).toEqual(['forge:toDraft']);
+  });
+
+  test('an ask for a review asks the forge once the pull request is ready, and an ask to move the card moves it', async () => {
+    const state = await asked(held, { mark: 'ready', review: true, stage: 'waiting' });
+    expect(state.log.indexOf('forge:requestReview')).toBeGreaterThan(
+      state.log.indexOf('forge:ready'),
+    );
+    expect(state.log.filter((entry) => entry === 'forge:requestReview')).toHaveLength(1);
+    expect(moves(state)).toContain('waiting');
+  });
+
+  test('an ask for a review of a pull request that stays a draft asks nobody', async () => {
+    const state = await asked(held, { review: true });
+    expect(state.log).not.toContain('forge:requestReview');
+  });
+});

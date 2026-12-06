@@ -42,6 +42,7 @@ import { Plan } from '../card/plan';
 import { card, fixPrompt, instructed, vetPrompt, voice } from '../shared/prompts';
 import { emptyChange, forgeOf, pushed, pushFound, touchedProtected } from '../card/push';
 import {
+  Asks,
   checkVerdict,
   commitId,
   Finding,
@@ -153,7 +154,21 @@ const ReviserReply = z.strictObject({
     .max(50),
   noticed: z.array(z.strictObject({ what: prose(300), where: prose(300) })).max(50),
   left: z
-    .array(z.strictObject({ comment: commentRef, point: prose(300) }))
+    .array(
+      z.discriminatedUnion('action', [
+        z.strictObject({
+          comment: commentRef,
+          point: prose(300),
+          action: z.enum(['ready', 'draft', 'review', 'checks']),
+        }),
+        z.strictObject({
+          comment: commentRef,
+          point: prose(300),
+          action: z.literal('card'),
+          stage: Asks.shape.stage.unwrap(),
+        }),
+      ]),
+    )
     .max(20)
     .exactOptional(),
   question: prose(240).nullable(),
@@ -350,9 +365,9 @@ export function revisePrompt(state: z.infer<typeof Ready>): string {
       ? []
       : ['Your earlier questions and the answers:', fence(untrusted(asked), 'the answers')]),
     voice,
-    'Reply with one JSON object: {"done": [{"comment": string, "change": string}], "answered": [{"comment": string, "answer": string}], "refused": [{"comment": string, "point": string, "reason": string}], "noticed": [{"what": string, "where": string}], "left": [{"comment": string, "point": string}], "question": null | string}. "comment" is the comment id below. Ask a question only when two readings of the comment would ship different code.',
+    'Reply with one JSON object: {"done": [{"comment": string, "change": string}], "answered": [{"comment": string, "answer": string}], "refused": [{"comment": string, "point": string, "reason": string}], "noticed": [{"what": string, "where": string}], "left": [{"comment": string, "point": string, "action": "ready" | "draft" | "review" | "checks" | "card", "stage"?: "working" | "waiting" | "testing" | "done"}], "question": null | string}. "comment" is the comment id below. Ask a question only when two readings of the comment would ship different code.',
     'Put every point the comment asks for in exactly one list: done, answered, refused or left. For each point you did not do, "point" names it in a few words and "reason" says why.',
-    'Edgar itself marks the pull request ready for review or back to a draft, asks for review, moves the card and runs the checks again, once its checks on your edits pass. Never refuse a point that asks for one of these: put it in "left", with "point" naming it in a few words.',
+    'Edgar itself marks the pull request ready for review or back to a draft, asks for review, moves the card and runs the checks again, once its checks on your edits pass. Never refuse a point that asks for one of these: put it in "left", with "point" naming it in a few words, "action" saying which, and for a card move, "stage" saying where to.',
     `The comment's id: ${state.input.commentId}`,
     fencedComment(state.input),
     card({ input: state.card }),
@@ -916,7 +931,7 @@ async function judgedRevision(
 }
 
 /**
- * Hands a push to the run that opened the pull request, found by the pull request, with the verifier's verdict and what verify ran on the pushed tree, so that run waits for CI on the pushed head and decides afresh from what ran on it; a push from before the gates hands over no checks and a verdict held for a person; nothing pushed hands nothing over.
+ * Hands a push to the run that opened the pull request, found by the pull request, with the verifier's verdict, what verify ran on the pushed tree and what the comment asked Edgar to do itself, so that run waits for CI on the pushed head and decides afresh from what ran on it and what was asked; a push from before the gates hands over no checks and a verdict held for a person; a comment that asks Edgar to run the checks again hands none, so they run again; nothing pushed hands over only what was asked, at the head the revision read, with a verdict that adds no hold; nothing pushed and nothing asked, or a reviser that still asks, hands nothing over.
  * @param ports The ports.
  * @param context The step's context, whose transaction the hand-over joins.
  * @param outcome The replied state, or the halt.
@@ -927,20 +942,56 @@ async function handed(
   context: LocalContext,
   outcome: z.infer<typeof Revised> | z.infer<typeof Halt>,
 ): Promise<Result<z.infer<typeof Revised> | z.infer<typeof Halt>, CallFailure>> {
-  if ('halt' in outcome || outcome.head === null) return ok(outcome);
+  if ('halt' in outcome) return ok(outcome);
+  const asks = asksOf(outcome.said.left ?? []);
+  const asking = Object.keys(asks).length > 0;
+  if (outcome.head === null && (!asking || outcome.asked !== undefined)) return ok(outcome);
   const { number, url } = outcome.pull;
-  const vetting = outcome.vetting ?? unjudged;
+  const vetting = outcome.head === null ? untouched : (outcome.vetting ?? unjudged);
   const { ran } = outcome;
   await ports.handOver(context, {
     repository: outcome.project.repository,
     number,
     state: 'pushed',
     url,
-    head: outcome.head,
+    head: outcome.head ?? outcome.slot.base,
     vetting,
-    ...(ran === undefined ? {} : { verify: ran }),
+    ...(ran === undefined || asks.checks === true ? {} : { verify: ran }),
+    ...(asking ? { asks } : {}),
   });
   return ok(outcome);
+}
+
+/** The verdict a hand-over that pushed nothing goes with: it adds no hold and no risk, so the run keeps its own. */
+const untouched: z.infer<typeof Vetting> = {
+  untested: [],
+  risk: 'low',
+  riskReason: 'No code changed with this comment.',
+  verdict: 'ship',
+};
+
+/**
+ * What the points the reviser left to Edgar ask the run that opened the pull request to do; of a ready and a draft, the later one wins.
+ * @param left The points left to Edgar.
+ * @returns What they ask.
+ */
+function asksOf(left: NonNullable<z.infer<typeof ReviserReply>['left']>): z.infer<typeof Asks> {
+  return left.reduce<z.infer<typeof Asks>>((asks, point) => {
+    switch (point.action) {
+      case 'ready':
+      case 'draft':
+        return { ...asks, mark: point.action };
+      case 'review':
+        return { ...asks, review: true };
+      case 'checks':
+        return { ...asks, checks: true };
+      case 'card':
+        return { ...asks, stage: point.stage };
+      default:
+        point satisfies never;
+        throw new Error('unreachable');
+    }
+  }, {});
 }
 
 /**

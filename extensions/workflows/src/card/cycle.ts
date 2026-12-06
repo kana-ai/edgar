@@ -531,7 +531,11 @@ type Marked = NonNullable<DraftedState['marked']>;
  * @returns The decision.
  */
 function decisionOf(state: DraftedState): Marked {
-  return state.ci.stopped !== null || state.vetting.verdict === 'hold' ? 'draft' : 'ready';
+  const { asks, vetting } = state;
+  if (state.ci.stopped !== null || asks?.mark === 'draft') return 'draft';
+  if (vetting.verdict !== 'hold') return 'ready';
+  const proofOnly = (vetting.leftOpen ?? []).length === 0 && state.unchecked !== true;
+  return asks?.mark === 'ready' && proofOnly ? 'ready' : 'draft';
 }
 
 /**
@@ -570,6 +574,8 @@ export async function readied(
   const marked = await markedAs(forge.value, repository, state.pull.number, marks, signal);
   if (!marked.ok) return marked;
   const overrode = marks.changed && marked.value !== marks.now ? { overrode: marks.now } : {};
+  const asked = await reviewAsked(forge.value, context, judged, marked.value, signal);
+  if (!asked.ok) return asked;
   return ok({ ...judged, marked: marked.value, markedAt: pull.value.headSha, ...overrode });
 }
 
@@ -591,6 +597,30 @@ interface Marks {
 }
 
 /**
+ * Asks the forge for a review of a pull request a person asked a review of in a comment, once Edgar marked it ready, once for each push handed over; a forge that cannot be asked, or refuses, is left as it is, since the pull request is ready either way.
+ * @param forge The forge.
+ * @param context The step's context.
+ * @param state The drafted state.
+ * @param marked What Edgar left the pull request as.
+ * @param signal Stops the call.
+ * @returns Nothing, or a temporary failure.
+ */
+async function reviewAsked(
+  forge: Forge,
+  context: StepContext,
+  state: DraftedState,
+  marked: Marked,
+  signal: AbortSignal,
+): Promise<Result<void, CallFailure>> {
+  const request = forge.requestReview;
+  if (state.asks?.review !== true || marked !== 'ready' || request === undefined)
+    return ok(undefined);
+  const operation = operationId(`${context.runId}:review-request:${state.handed ?? 0}`, 0);
+  const asked = await request(state.project.repository, state.pull.number, operation, signal);
+  return !asked.ok && asked.error.retry === 'temporary' ? asked : ok(undefined);
+}
+
+/**
  * Reads the pull request's marks against Edgar's decision: a person's change holds only while the branch's head is still the head Edgar last decided on.
  * @param state The drafted state, with Edgar's last decision and its head.
  * @param pull The pull request as the forge has it.
@@ -600,7 +630,8 @@ function marksOf(state: DraftedState, pull: PullRequest): Marks {
   const decided = decisionOf(state);
   const now: Marked = pull.draft ? 'draft' : 'ready';
   const changed = state.marked !== undefined && now !== state.marked;
-  const held = changed && pull.headSha === state.markedAt && now !== decided;
+  const held =
+    changed && pull.headSha === state.markedAt && now !== decided && state.asks?.mark === undefined;
   return { decided, now, changed, left: held ? decided : undefined };
 }
 
@@ -786,6 +817,7 @@ export async function watched(
     );
   const kept = await adopted(ports, context, state, undefined);
   const told = await announce(ports, context, kept, kept.marked ?? decisionOf(kept));
+  if (told.asks?.stage !== undefined) await moved(ports, context, told, told.asks.stage);
   return ok(watchOf(told));
 }
 
@@ -1005,7 +1037,7 @@ function takes(state: DraftedState, pushed: z.infer<typeof PullPushed>): boolean
   if (pushed.number !== state.pull.number || pushed.repository !== state.project.repository)
     return false;
   const decided = pushed.head === state.head && state.markedAt === state.head;
-  return !decided || pushed.vetting.verdict === 'hold';
+  return !decided || pushed.vetting.verdict === 'hold' || pushed.asks !== undefined;
 }
 
 /**
@@ -1020,9 +1052,16 @@ function handedOver(
   state: DraftedState,
   pushed: z.infer<typeof PullPushed>,
 ): DraftedState {
-  const { revetted: _revetted, unchecked: _unchecked, overrode: _overrode, ...kept } = state;
+  const {
+    revetted: _revetted,
+    unchecked: _unchecked,
+    overrode: _overrode,
+    asks: _asks,
+    ...kept
+  } = state;
   return {
     ...kept,
+    ...(pushed.asks === undefined ? {} : { asks: pushed.asks }),
     head: pushed.head,
     ci: fresh(ports, state.ci),
     vetting: joined(state.vetting, pushed.vetting),
