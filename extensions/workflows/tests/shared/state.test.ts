@@ -308,4 +308,23 @@ describe('Reviewed', () => {
     const long = RoundFacts.parse({ ...round, changed: 'word '.repeat(500) }).changed ?? '';
     expect(long).toBe('word '.repeat(400).trim());
   });
+
+  test('reads the paths the fix before a round changed, from 1 to 500 characters each and at most 100 of them', () => {
+    const round = {
+      round: 2,
+      changedPaths: ['src/button.ts'],
+      diffLines: 2,
+      fingerprint: { kind: 'failed' },
+      upheld: [],
+      dropped: [],
+      reReviewed: true,
+    };
+    const fixedPaths = ['src/button.ts', 'a'.repeat(500)];
+    expect(RoundFacts.parse({ ...round, fixedPaths }).fixedPaths).toEqual(fixedPaths);
+    expect(RoundFacts.parse({ ...round, fixedPaths: [] }).fixedPaths).toEqual([]);
+    expect(RoundFacts.parse(round)).not.toHaveProperty('fixedPaths');
+    const many = Array.from({ length: 101 }, (_, index) => `src/f${index}.ts`);
+    for (const wrong of [[''], ['a'.repeat(501)], many, undefined])
+      expect(RoundFacts.safeParse({ ...round, fixedPaths: wrong }).success).toBe(false);
+  });
 });

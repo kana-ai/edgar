@@ -3,7 +3,7 @@ import type { StepContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
 import type { CardPorts } from '../shared/ports';
-import { Proved, Refused, Reviewable, diffLimit } from '../shared/state';
+import { FixedPaths, Proved, Refused, Reviewable, diffLimit } from '../shared/state';
 import {
   againstBase,
   brokenEnvironment,
@@ -136,23 +136,28 @@ export async function verified(
 }
 
 /**
- * Reads what the fixer changed since the commit the last review round saved, when the next round reviews only the fix, so the reviewer reviews only that; any other round, or a saved commit that cannot be read, reads nothing, and that round reviews the whole change.
+ * Reads what the fixer changed since the commit the last review round saved, once, after any round: the paths it changed, for the bouncer to know which recorded reproductions still stand, and, when the next round reviews only the fix, its diff, so the reviewer reviews only that. A first round, a run with no saved commit, or a saved commit that cannot be read reads nothing, and a fix that changed more paths than a round keeps, or one too long to keep, keeps none.
  * @param ports The ports.
  * @param state The proved state.
  * @param signal Stops the read of the tree.
- * @returns The diff since the last round, or nothing.
+ * @returns The diff since the last round when the next round reviews only the fix, and the paths, or nothing.
  */
 async function sinceLastRound(
   ports: CardPorts,
   state: z.infer<typeof Proved>,
   signal: AbortSignal,
-): Promise<{ readonly delta?: z.infer<typeof Reviewable>['diff'] }> {
+): Promise<Pick<z.infer<typeof Reviewable>, 'delta' | 'fixedPaths'>> {
   const { path, saved } = state.slot;
+  if (saved === undefined || state.rounds.length === 0) return {};
+  const tree = await ports.tree({ path, base: saved }, signal);
+  if (!tree.ok) return {};
+  const { changed, text } = tree.value;
+  const paths = FixedPaths.safeParse(changed);
+  const fixedPaths = paths.success ? { fixedPaths: paths.data } : {};
   const passes = ports.limits.reviewPasses;
   const fullFirst = state.project.knobs.fullFirstReview;
-  if (saved === undefined || !reviewsFixOnly(state.rounds, passes, fullFirst, saved)) return {};
-  const tree = await ports.tree({ path, base: saved }, signal);
-  return tree.ok ? { delta: bounded(tree.value.text) } : {};
+  if (!reviewsFixOnly(state.rounds, passes, fullFirst, saved)) return fixedPaths;
+  return { delta: bounded(text), ...fixedPaths };
 }
 
 /** The mark of a check that fails on the base commit another way, so the environment the checks run in is broken. */
@@ -187,8 +192,8 @@ async function judged(
   if (verdict === 'passed' || verdict === 'no_checks') {
     const tree = await ports.tree(state.slot, signal);
     if (!tree.ok) return tree;
-    const delta = await sinceLastRound(ports, state, signal);
-    return ok({ ...state, verify: { verdict, checks }, diff: bounded(tree.value.text), ...delta });
+    const since = await sinceLastRound(ports, state, signal);
+    return ok({ ...state, verify: { verdict, checks }, diff: bounded(tree.value.text), ...since });
   }
   const named = checks
     .filter(

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { passMessage } from '../../src/card/history';
 import { FixAnswer } from '../../src/card/loop';
 import { cardToPr } from '../../src/card/workflow';
-import { RoundFacts, slotFacts } from '../../src/shared/state';
+import { Reviewable, Reviewed, RoundFacts, slotFacts } from '../../src/shared/state';
 import { base, drive, ports, savedHead, world, type World } from '../shared/world';
 
 const team = {
@@ -291,5 +291,91 @@ describe('what every bouncer reads of the change', () => {
     expect(bounces[0]).toContain('Files changed: 1. Lines added: 0. Lines removed: 0.');
     expect(bounces[1]).toContain('Files changed: 2. Lines added: 1. Lines removed: 1.');
     expect(bounces[1]).toContain('- src/button.ts\n- src/form.ts\n');
+  });
+});
+
+describe('the paths the last fix changed', () => {
+  /**
+   * The rounds a driven run recorded, as the verifier's gate read them.
+   * @param state The world after the run.
+   * @returns The rounds.
+   */
+  function roundsOf(state: World): z.infer<typeof Reviewed>['rounds'] {
+    return Reviewed.parse(state.stored.get('stage-vet')).rounds;
+  }
+
+  test('the verify after a fix reads them against the saved commit and the round keeps them, never the first round nor the verifier', async () => {
+    const state = world();
+    twoRounds(state);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const [first, second] = roundsOf(state);
+    expect(first).not.toHaveProperty('fixedPaths');
+    expect(second?.fixedPaths).toEqual(['src/button.ts', 'tests/button.test.ts']);
+    expect(Reviewable.parse(state.stored.get('review')).fixedPaths).toEqual(second?.fixedPaths);
+    expect(state.stored.get('stage-vet')).not.toHaveProperty('fixedPaths');
+  });
+
+  test('none when nothing was saved', async () => {
+    const state = world();
+    state.protectsCheckoutHistory = false;
+    twoRounds(state);
+    expect((await drive(flow(state), state, team)).failure).toBeUndefined();
+    expect(roundsOf(state).map((round) => round.fixedPaths)).toEqual([undefined, undefined]);
+  });
+
+  test.each([
+    [
+      'the read fails',
+      (state: World) => {
+        state.treeFailures.push(savedHead(1));
+      },
+    ],
+    [
+      'the fix changed more than 100 paths',
+      (state: World) => {
+        const changed = Array.from({ length: 101 }, (_, index) => `src/f${index}.ts`);
+        state.trees.set(savedHead(1), { ...state.tree, changed });
+      },
+    ],
+  ])('none when %s', async (_case, arrange) => {
+    const state = world();
+    twoRounds(state);
+    arrange(state);
+    expect((await drive(flow(state), state, team)).failure).toBeUndefined();
+    expect(roundsOf(state).map((round) => round.fixedPaths)).toEqual([undefined, undefined]);
+  });
+
+  test('a finding re-run from its recorded command keeps the new output as its evidence', async () => {
+    const state = world();
+    const form = { path: 'src/form.ts', summary: 'The form loses its state.' };
+    const answers = [
+      [[{ id: 'f1', ...form }], [{ id: 'f1', evidence: 'Ran the form test: old output.' }]],
+      [
+        [
+          { id: 'f7', ...form, summary: 'the form loses its state' },
+          { id: 'f8', path: 'src/button.ts', summary: 'Extra.' },
+        ],
+        [
+          { id: 'f7', evidence: 'Ran the form test: new output.' },
+          { id: 'f8', evidence: 'Seen.' },
+        ],
+      ],
+      [[], []],
+    ] as const;
+    state.effects.review = answers.map(([findings, upheld]) => (next) => {
+      next.replies.review = JSON.stringify({ findings });
+      next.replies.bounce = JSON.stringify({ upheld, dropped: [], ...rated });
+    });
+    state.effects.fix = [2, 3].map((tree) => (next) => {
+      next.tree = { ...next.tree, fingerprint: { kind: 'computed', value: `tree-${tree}` } };
+    });
+    expect((await drive(flow(state), state, team)).failure).toBeUndefined();
+    const bounces = state.prompts.filter((prompt) => prompt.includes('{"upheld": ['));
+    expect(bounces[1]).toContain('- f7 (last round f1): Ran the form test: old output.');
+    expect(roundsOf(state)[1]?.upheld[0]?.evidence).toBe('Ran the form test: new output.');
+    const fixes = state.prompts.filter((prompt) => prompt.startsWith('Fix each upheld'));
+    expect(fixes[1]).toContain('Ran the form test: new output.');
+    expect(fixes[1]).not.toContain('old output');
   });
 });

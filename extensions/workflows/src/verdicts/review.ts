@@ -203,6 +203,52 @@ function foundIn(facts: RoundFacts | undefined): string {
 }
 
 /**
+ * Names a finding by its exact path and its summary in a normal form, NFKC, lower case, each run of whitespace one space, trimmed and with no trailing full stop, question or exclamation mark, nor a space between them, so the same finding worded with other case or spacing in a later round is known again; numbers stay, so a finding about another count is another finding.
+ * @param finding The finding.
+ * @returns The key.
+ */
+export function findingKey(finding: Pick<Finding, 'path' | 'summary'>): string {
+  const summary = finding.summary
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[\s.!?]+$/, '');
+  return `${finding.path}\n${summary}`;
+}
+
+/** A finding the bouncer may re-run from the command recorded last round: its id now, the id it had then, and the evidence recorded then. */
+type Rerun = { readonly id: string; readonly earlier: string; readonly evidence: string };
+
+/**
+ * Lists the findings the bouncer may re-run from what the last round recorded: each one the last round upheld, not as a check only a person can run, with the same key and with evidence, in a file the last fix did not change and with evidence that names none of them; with the fix's paths unknown, none.
+ * @param findings The findings of this round.
+ * @param rounds The rounds before this one.
+ * @param fixedPaths The paths the last fix changed, if known.
+ * @returns The findings to re-run, in the order of this round's findings.
+ */
+export function rerunnable(
+  findings: readonly Finding[],
+  rounds: readonly RoundFacts[],
+  fixedPaths: readonly string[] | undefined,
+): Rerun[] {
+  if (fixedPaths === undefined) return [];
+  const fixed = new Set(fixedPaths);
+  const recorded = new Map(
+    (rounds.at(-1)?.upheld ?? []).flatMap((finding): [string, Omit<Rerun, 'id'>][] => {
+      const { evidence, personCheck } = finding;
+      if (evidence === undefined || personCheck === true || fixed.has(finding.path)) return [];
+      if (fixedPaths.some((path) => evidence.includes(path))) return [];
+      return [[findingKey(finding), { earlier: finding.id, evidence }]];
+    }),
+  );
+  return findings.flatMap((finding) => {
+    const found = finding.personCheck === true ? undefined : recorded.get(findingKey(finding));
+    return found === undefined ? [] : [{ id: finding.id, ...found }];
+  });
+}
+
+/**
  * Finds a review that upheld the same findings as the round before, so a fix that changed nothing the reviewer cares about stops.
  * @param history The rounds so far.
  * @returns The repeated stop, or undefined.

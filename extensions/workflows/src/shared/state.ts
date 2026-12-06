@@ -402,7 +402,10 @@ export type ChangedLines = z.infer<typeof ChangedLines>;
 /** One line of a review fix's commit message: the finding fixed, by its id, and what the fix does, in one line. */
 export const FixLine = z.strictObject({ id: z.string().min(1).max(100), message: prose(72) });
 
-/** The recorded facts of one review round: the whole diff against the base after it, the lines it replaces in each file, the tree's fingerprint, the findings upheld and dropped, why the reviewer could not read the change, if it could not, the bouncer's risk, what the fixer said it changed for the round and the line it gave each finding it fixed, and the upheld findings only a person can check, which never count as upheld, so they never reach the fixer nor hold the loop open; a round stored before them lacks them. */
+/** The paths of the files the last review fix changed, against the commit the round before saved, at most 100; a fix that changed more, or a path longer than 500 characters, keeps none. */
+export const FixedPaths = z.array(z.string().min(1).max(500)).max(100);
+
+/** The recorded facts of one review round: the whole diff against the base after it, the lines it replaces in each file, the tree's fingerprint, the findings upheld and dropped, why the reviewer could not read the change, if it could not, the bouncer's risk, what the fixer said it changed for the round and the line it gave each finding it fixed, and the upheld findings only a person can check, which never count as upheld, so they never reach the fixer nor hold the loop open, and the paths the fix before the round changed, which a first round, a round with no saved commit or whose fix could not be read or changed too many files, and a round stored before them lack. */
 export const RoundFacts = z.strictObject({
   round: z.int().min(1),
   changedPaths: z.array(z.string()),
@@ -420,6 +423,7 @@ export const RoundFacts = z.strictObject({
   fixes: z.array(FixLine).exactOptional(),
   hunks: z.array(ChangedLines).max(changedFilesLimit).exactOptional(),
   personChecks: z.array(Finding).exactOptional(),
+  fixedPaths: FixedPaths.exactOptional(),
 });
 
 /** A refusal the implementer can act on: the problem's code, its sentence, and for work left undone how many parts were listed, which refusals stored before it was kept lack. */
@@ -542,10 +546,11 @@ const covers = {
   moved: LandedPull.exactOptional(),
 };
 
-/** After the checks, with the change's diff against the base for the reviewer, cut at a line within the limit, and, for a round after a fix when the project turns `full_first_review` on, the diff against the commit the last round saved, which a state from before it lacks; before the first review round, `hunks` holds the lines the change replaces, as a round records them, and the check before review keeps what it found, both dropped once the run goes on to review. */
+/** After the checks, with the change's diff against the base for the reviewer, cut at a line within the limit, and, for a round after a fix when the project turns `full_first_review` on, the diff against the commit the last round saved, which a state from before it lacks, and `fixedPaths`, the paths the last fix changed against that commit, which the round keeps; before the first review round, `hunks` holds the lines the change replaces, as a round records them, and the check before review keeps what it found, both dropped once the run goes on to review. */
 export const Reviewable = Verified.extend({
   diff: ReviewDiff,
   delta: ReviewDiff.exactOptional(),
+  fixedPaths: FixedPaths.exactOptional(),
   hunks: z.array(ChangedLines).max(changedFilesLimit).exactOptional(),
   ...covers,
 });
@@ -568,10 +573,11 @@ export const DiffStat = z.strictObject({
   paths: z.array(z.string().min(1)).max(statPathLimit).exactOptional(),
 });
 
-/** After the reviewer listed its findings, with the size of the change's whole diff against the base, which a state stored before the size was kept lacks. */
+/** After the reviewer listed its findings, with the size of the change's whole diff against the base, which a state stored before the size was kept lacks, and the paths the last fix changed, as verify read them, for the bouncer and then the round. */
 export const Findings = Verified.extend({
   findings: z.array(Finding).max(reviewerFindingLimit),
   diffStat: DiffStat.exactOptional(),
+  fixedPaths: FixedPaths.exactOptional(),
 });
 
 /** After the bouncer upheld the findings it reproduced and dropped the rest, with a reason each, and rated the risk of the change as it will ship; `unreviewed` is why the reviewer could not read the change, which no bouncer sees, drops or rates, a round stored before the risk has none, and `personChecks` are the upheld findings only a person can check, kept apart from `upheld`, which a state stored before them lacks. */
