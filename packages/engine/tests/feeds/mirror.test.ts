@@ -1,7 +1,18 @@
 import { describe, expect, test } from 'bun:test';
-import type { Notice } from '@edgar/core';
+import { upstreamId, type Notice } from '@edgar/core';
 import { z } from 'zod';
-import { filedNotice, mirrorOf, namedCard, namingOf, trackerCard } from '../../src/feeds/mirror';
+import type { CardName } from '../../src/delivery/public';
+import {
+  cardNamed,
+  filedNotice,
+  mirrorOf,
+  namedCard,
+  namedKey,
+  namingOf,
+  trackerCard,
+  trackerNaming,
+  type Mirror,
+} from '../../src/feeds/mirror';
 
 describe('trackerCard', () => {
   test("writes back to the card filed for a run, else to the run's own item, and nowhere without a tracker", () => {
@@ -15,7 +26,22 @@ describe('trackerCard', () => {
     expect(trackerCard({ tracker: 'none', card: 'card-1' }, 'finding-1')).toBeUndefined();
     expect(trackerCard({}, 'finding-1')).toBeUndefined();
   });
+
+  test('writes nowhere for a run whose card waits to be named or filed, since its own item is no card on the tracker, and to its card once it has one', () => {
+    expect(trackerCard({ tracker: 'linear', held: true }, 'acme/web#12')).toBeUndefined();
+    const named = { tracker: 'linear', held: true, card: 'card-1' };
+    expect(trackerCard(named, 'acme/web#12')).toEqual({ extension: 'linear', target: 'card-1' });
+  });
 });
+
+/**
+ * Reads the card a plan files or names, none for a run that files none or waits.
+ * @param mirror The plan.
+ * @returns The card, or undefined.
+ */
+function planned(mirror: Mirror | 'held' | undefined): Mirror | undefined {
+  return typeof mirror === 'object' ? mirror : undefined;
+}
 
 describe('mirrorOf', () => {
   const report = {
@@ -26,7 +52,7 @@ describe('mirrorOf', () => {
   const reports = { mount: 'reports', kind: 'app', tracker: 'board', trackerKind: 'cards' };
 
   test("files a card on a tracker of another kind for any item, a person's report as much as a finding", () => {
-    const filed = mirrorOf(reports, report, 'project-1:reports:7');
+    const filed = planned(mirrorOf(reports, report, 'project-1:reports:7'));
     expect(filed?.tracker).toBe('board');
     const desired = z
       .object({ key: z.string(), title: z.string(), body: z.string() })
@@ -44,19 +70,23 @@ describe('mirrorOf', () => {
       trackerKind: 'cards',
     };
     expect(mirrorOf(second, report, 'k')).toBeUndefined();
-    expect(mirrorOf(second, { ...report, machine: true }, 'k')?.tracker).toBe('private-cards');
+    expect(planned(mirrorOf(second, { ...report, machine: true }, 'k'))?.tracker).toBe(
+      'private-cards',
+    );
   });
 
   test("files only a machine's item when the tracker's kind is not known", () => {
     const unknown = { ...reports, trackerKind: undefined };
     expect(mirrorOf(unknown, report, 'k')).toBeUndefined();
-    expect(mirrorOf(unknown, { ...report, machine: true }, 'k')?.tracker).toBe('board');
+    expect(planned(mirrorOf(unknown, { ...report, machine: true }, 'k'))?.tracker).toBe('board');
   });
 
   test("puts the feeder's label on the card when it sets one, and none otherwise", () => {
-    const labelled = mirrorOf({ ...reports, label: 'app-report' }, report, 'project-1:reports:7');
+    const labelled = planned(
+      mirrorOf({ ...reports, label: 'app-report' }, report, 'project-1:reports:7'),
+    );
     expect(JSON.parse(labelled?.desired ?? '{}')).toMatchObject({ labels: ['app-report'] });
-    const plain = mirrorOf(reports, report, 'project-1:reports:7');
+    const plain = planned(mirrorOf(reports, report, 'project-1:reports:7'));
     expect(JSON.parse(plain?.desired ?? '{}')).not.toHaveProperty('labels');
   });
 
@@ -64,6 +94,81 @@ describe('mirrorOf', () => {
     const machine = { ...report, machine: true };
     expect(mirrorOf({ ...reports, tracker: 'none' }, machine, 'k')).toBeUndefined();
     expect(mirrorOf({ ...reports, tracker: 'reports' }, machine, 'k')).toBeUndefined();
+  });
+
+  test('uses by its id the card an item names on the tracker, with nothing to file, and only where it would file one', () => {
+    const card = { id: upstreamId.parse('card-12'), key: 'ACME-12', url: 'https://board/ACME-12' };
+    const named = { ...report, named: card };
+    expect(mirrorOf(reports, named, 'k')).toEqual({ tracker: 'board', id: card.id, named: card });
+    expect(mirrorOf({ ...reports, tracker: 'reports' }, named, 'k')).toBeUndefined();
+  });
+
+  test('holds a run whose card could not be told only where it would file one, never where it writes back to its own item or nowhere', () => {
+    const held = { ...report, named: 'held' } as const;
+    expect(mirrorOf(reports, held, 'k')).toBe('held');
+    expect(mirrorOf({ ...reports, tracker: 'reports' }, held, 'k')).toBeUndefined();
+    expect(mirrorOf({ ...reports, tracker: 'none' }, held, 'k')).toBeUndefined();
+  });
+});
+
+describe('namedKey', () => {
+  const keys = /\b(?:ACME|OPS)-\d+\b/;
+
+  test('finds the first key of the tracker in the title, then the branch in any case, then the text', () => {
+    const item = { title: 'Fix the footer', body: 'Part of OPS-3.' };
+    expect(namedKey({ ...item, title: 'Fix the footer (ACME-12)' }, keys)).toBe('ACME-12');
+    expect(namedKey({ ...item, branch: 'jo/acme-34-footer' }, keys)).toBe('ACME-34');
+    expect(namedKey(item, keys)).toBe('OPS-3');
+  });
+
+  test('finds a key in the text only when the text names exactly one card, however often', () => {
+    const item = { title: 'Fix the footer', body: '' };
+    expect(namedKey({ ...item, body: 'Part of OPS-3, like ACME-12.' }, keys)).toBeUndefined();
+    expect(namedKey({ ...item, body: 'OPS-3, and again OPS-3.' }, keys)).toBe('OPS-3');
+    const titled = { title: 'ACME-12', body: 'Like OPS-3 and ACME-4.' };
+    expect(namedKey(titled, keys)).toBe('ACME-12');
+  });
+
+  test('finds none for a key of another prefix, a prefix inside a word, or a tracker that declares none', () => {
+    const item = { title: 'Fix OTHER-9 and XACME-1', branch: 'main', body: 'AES-256' };
+    expect(namedKey(item, keys)).toBeUndefined();
+    expect(namedKey({ ...item, title: 'ACME-12' }, undefined)).toBeUndefined();
+  });
+});
+
+describe('cardNamed', () => {
+  const keys = /\bACME-\d+\b/;
+  const cards = new Map<string, CardName>([
+    ['ACME-12', { kind: 'found', id: upstreamId.parse('card-12'), key: 'ACME-12', url: 'u' }],
+    ['ACME-34', { kind: 'missing' }],
+    ['ACME-56', { kind: 'unread' }],
+  ]);
+  const named = (title: string) => ({ title, body: '' });
+
+  test("names the card the tracker found by its id, none for a key it has no card of or no key, and holds the item while the key's card was not read", () => {
+    expect(cardNamed(named('ACME-12'), { keys, cards })).toEqual({
+      id: upstreamId.parse('card-12'),
+      key: 'ACME-12',
+      url: 'u',
+    });
+    expect(cardNamed(named('ACME-34'), { keys, cards })).toBeUndefined();
+    expect(cardNamed(named('Fix the footer'), { keys, cards })).toBeUndefined();
+    expect(cardNamed(named('ACME-56'), { keys, cards })).toBe('held');
+    expect(cardNamed(named('ACME-78'), { keys, cards })).toBe('held');
+  });
+
+  test('holds every item of a tracker the tick reads names for but did not read, and names none when the tick reads none', () => {
+    const names = new Map([['board', { keys, cards }]]);
+    expect(cardNamed(named('ACME-12'), trackerNaming(names, 'other'))).toBe('held');
+    expect(cardNamed(named('Fix it'), trackerNaming(names, 'other'))).toBe('held');
+    expect(cardNamed(named('ACME-34'), trackerNaming(names, 'board'))).toBeUndefined();
+    expect(cardNamed(named('ACME-12'), trackerNaming(undefined, 'board'))).toBeUndefined();
+  });
+
+  test("holds every item while the tracker's keys were not read, and names none when it names no card by key", () => {
+    expect(cardNamed(named('Fix the footer'), { keys: 'unread', cards })).toBe('held');
+    expect(cardNamed(named('ACME-12'), { keys: undefined, cards })).toBeUndefined();
+    expect(cardNamed(named('ACME-12'), undefined)).toBeUndefined();
   });
 });
 

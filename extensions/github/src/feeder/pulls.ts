@@ -264,7 +264,7 @@ function keptMentions(
 }
 
 /**
- * Maps a pull request to a feed item, one per pull request, with its text untrusted, its link built on github.com, and the request that hands it over: its head commit while its label or a review request hands it over, and the newest comment that mentions EDGAR, so a new push or a new mention asks for a new review; a merged or closed pull request closes its item.
+ * Maps a pull request to a feed item, one per pull request, with its text untrusted, its link built on github.com, and the request that hands it over: its head commit while its label or a review request hands it over, and the newest comment that mentions EDGAR, so a new push or a new mention asks for a new review, and its branch, where a card it names may be; a merged or closed pull request closes its item.
  * shortcut: the version is the pull request's updated time, which GitHub moves with each push, comment, label and review request.
  * @param call The list call the pull request came from.
  * @param pull The pull request.
@@ -296,6 +296,7 @@ function pullItem(
     url: `https://github.com/${repository}/pull/${pull.number}`,
     state: pull.merged_at === null ? pull.state : 'merged',
     request: request.join(' '),
+    branch: pull.head.ref,
   });
 }
 

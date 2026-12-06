@@ -1,8 +1,19 @@
-import { cardIdOf, type Notice, type NoticeCard, type UpstreamId } from '@edgar/core';
+import {
+  cardIdOf,
+  type FoundCard,
+  type Notice,
+  type NoticeCard,
+  type UpstreamId,
+} from '@edgar/core';
 import { z } from 'zod';
+import type { CardName } from '../delivery/public';
 
-/** A run's settings as far as its tracker card goes: the tracker mount, and the card Edgar filed there for an item that is no card on it, if it did. */
-const RunCard = z.object({ tracker: z.string().min(1), card: z.string().min(1).optional() });
+/** A run's settings as far as its tracker card goes: the tracker mount, the card Edgar filed there for an item that is no card on it, if it did, and whether its card waits for a later tick to tell whether its item names one. */
+const RunCard = z.object({
+  tracker: z.string().min(1),
+  card: z.string().min(1).optional(),
+  held: z.literal(true).optional(),
+});
 
 /** The card filed for a run's item, as the run's settings keep it. */
 const Filed = z.object({ key: z.string().min(1), url: z.string().min(1) });
@@ -16,15 +27,23 @@ const noTracker = 'none';
 /** The longest title a filed card takes. */
 const titleLength = 200;
 
-/** The card a run files for an item that is no card on its feed's tracker: the tracker mount, the id the card is filed under, and the card as the owed `file` write stores it. */
-export interface Mirror {
-  readonly tracker: string;
-  readonly id: UpstreamId;
-  readonly desired: string;
-}
+/** The card a run writes to for an item that is no card on its feed's tracker: the tracker mount, the id the card is filed under, and the card as the owed `file` write stores it, or, for a card the item names that the tracker already holds, that card, by its id, with nothing to file. */
+export type Mirror =
+  | {
+      readonly tracker: string;
+      readonly id: UpstreamId;
+      readonly desired: string;
+      readonly named?: undefined;
+    }
+  | {
+      readonly tracker: string;
+      readonly id: UpstreamId;
+      readonly desired?: undefined;
+      readonly named: FoundCard;
+    };
 
 /**
- * Finds the card a run writes back to on its tracker: the card filed for it, else its own item; none when the run writes back nowhere.
+ * Finds the card a run writes back to on its tracker: the card filed for it, else its own item; none when the run writes back nowhere, or while its card waits to be named or filed, since its own item is no card there.
  * @param settings The run's settings.
  * @param ticket The run's own item, if it has one.
  * @returns The tracker mount and the card, or undefined.
@@ -35,6 +54,7 @@ export function trackerCard(
 ): { readonly extension: string; readonly target: string } | undefined {
   const read = RunCard.safeParse(settings);
   if (!read.success || read.data.tracker === noTracker) return undefined;
+  if (read.data.card === undefined && read.data.held === true) return undefined;
   const target = read.data.card ?? ticket;
   return target === null ? undefined : { extension: read.data.tracker, target };
 }
@@ -61,18 +81,26 @@ function filesCard(feed: FilingFeed, machine: boolean): boolean {
 }
 
 /**
- * Plans the card a run files on its feed's tracker when its item is no card there, as filesCard decides: a scanner finding, a log incident, an issue or a report from an application, as earlier versions filed each finding; the card carries the item's title and link, never its body, and wears the feeder's label; its filing records it, which keeps it from waking a run of its own, so its text carries no hidden marker.
+ * Plans the card a run files on its feed's tracker when its item is no card there, as filesCard decides: a scanner finding, a log incident, an issue, a report from an application or a pull request handed over for review, as earlier versions filed each finding; the card carries the item's title and link, never its body, and wears the feeder's label; its filing records it, which keeps it from waking a run of its own, so its text carries no hidden marker. An item that names a card the tracker holds, such as a pull request whose title names ENG-412, uses that card, and nothing is filed.
  * @param feed The feed.
- * @param item The item's title, link and whether a machine wrote it.
- * @param key The card's key: the run's project and trigger key.
- * @returns The card, or undefined when the run writes back to its own item or nowhere.
+ * @param item The item's title, link, whether a machine wrote it, and the card it names on the tracker, if any, or `held` while that could not be read.
+ * @param key The card's key: the run's project and the trigger key of the item's card.
+ * @returns The card, `held` when the run files one only once a later tick tells whether its item names one, or undefined when the run writes back to its own item or nowhere.
  */
 export function mirrorOf(
   feed: FilingFeed,
-  item: { readonly title: string; readonly url: string; readonly machine: boolean },
+  item: {
+    readonly title: string;
+    readonly url: string;
+    readonly machine: boolean;
+    readonly named?: FoundCard | 'held' | undefined;
+  },
   key: string,
-): Mirror | undefined {
+): Mirror | 'held' | undefined {
   if (!filesCard(feed, item.machine)) return undefined;
+  if (item.named === 'held') return 'held';
+  if (item.named !== undefined)
+    return { tracker: feed.tracker, id: item.named.id, named: item.named };
   const title = item.title.trim().slice(0, titleLength) || `An item from ${feed.mount}`;
   const body = `EDGAR is working on this item from ${feed.mount}: ${item.url}`;
   const labels = feed.label === undefined ? {} : { labels: [feed.label] };
@@ -81,6 +109,95 @@ export function mirrorOf(
     id: cardIdOf(key),
     desired: JSON.stringify({ key, title, body, ...labels }),
   };
+}
+
+/**
+ * Finds the card an item names on its feed's tracker by key, such as ENG-412: the first key of the tracker's own prefixes in its title, then in its branch, read in capitals since a branch is often written in small letters, then in its text only when the text names exactly one, since a description often mentions other cards.
+ * @param item The item's title, branch, if it has one, and text.
+ * @param keys The pattern of the tracker's card keys, or undefined when it declares none.
+ * @returns The key, or undefined when the item names none.
+ */
+export function namedKey(
+  item: { readonly title: string; readonly branch?: string | undefined; readonly body: string },
+  keys: RegExp | undefined,
+): string | undefined {
+  if (keys === undefined) return undefined;
+  const texts = [item.title, item.branch?.toUpperCase() ?? ''];
+  const first = texts.map((text) => keys.exec(text)?.[0]).find((found) => found !== undefined);
+  if (first !== undefined) return first;
+  const named = new Set(item.body.match(new RegExp(keys.source, 'g')));
+  return named.size === 1 ? [...named][0] : undefined;
+}
+
+/** What a tick knows of the cards that items answering requests name on a feed's tracker, read before any transaction: the pattern of the tracker's card keys, `unread` when they could not be read, undefined when the tracker names no card by key; and each key named as the tracker answered it. */
+export interface Naming {
+  readonly keys: RegExp | 'unread' | undefined;
+  readonly cards: ReadonlyMap<string, CardName>;
+}
+
+/** What a tick read of the cards items name, by tracker mount. */
+export type Names = ReadonlyMap<string, Naming>;
+
+/** The naming of a tracker the tick did not read: every item that answers requests waits. */
+const unread: Naming = { keys: 'unread', cards: new Map() };
+
+/**
+ * Finds what a tick read of the cards items name on a tracker.
+ * @param names What the tick read, undefined when it reads no names.
+ * @param tracker The tracker mount.
+ * @returns The tracker's naming, `unread` when the tick reads names but not this tracker's, or undefined when the tick reads none.
+ */
+export function trackerNaming(names: Names | undefined, tracker: string): Naming | undefined {
+  return names === undefined ? undefined : (names.get(tracker) ?? unread);
+}
+
+/** How one tick names the cards of a feed's tracker: the tracker mount, its key pattern as `Naming` holds it, and the card a key names, each asked of the tracker on its own. */
+export interface CardReader {
+  readonly tracker: string;
+  readonly keys: Naming['keys'];
+  readonly card: (key: string) => Promise<CardName>;
+}
+
+/** An item's text a card is named in. */
+type NamingText = Parameters<typeof namedKey>[0];
+
+/**
+ * Reads, outside any transaction, the card each item names on the reader's tracker, each key asked once.
+ * @param items The items that answer requests, their text cleaned as they are stored.
+ * @param reader The tick's reader.
+ * @returns What the items name.
+ */
+export async function readNaming(
+  items: readonly NamingText[],
+  reader: CardReader,
+): Promise<Naming> {
+  const cards = new Map<string, CardName>();
+  const { keys } = reader;
+  if (!(keys instanceof RegExp)) return { keys, cards };
+  for (const item of items) {
+    const key = namedKey(item, keys);
+    if (key !== undefined && !cards.has(key)) cards.set(key, await reader.card(key));
+  }
+  return { keys, cards };
+}
+
+/**
+ * Tells which card an item that answers requests names: none, so its run files its own, when it names no key or the tracker has no such card; the card; or `held` when the keys or the card could not be read, so its run starts with no card and a later tick names or files it, never filing one the item may name.
+ * @param item The item's text.
+ * @param naming What the tick read, undefined when the feed's tracker names no card by key.
+ * @returns The card, `held`, or undefined.
+ */
+export function cardNamed(
+  item: NamingText,
+  naming: Naming | undefined,
+): FoundCard | 'held' | undefined {
+  if (naming?.keys === undefined) return undefined;
+  if (naming.keys === 'unread') return 'held';
+  const key = namedKey(item, naming.keys);
+  if (key === undefined) return undefined;
+  const card = naming.cards.get(key);
+  if (card === undefined || card.kind === 'unread') return 'held';
+  return card.kind === 'found' ? { id: card.id, key: card.key, url: card.url } : undefined;
 }
 
 /** Each field of a run's settings that naming reads, read on its own, so one that cannot be read leaves the others. */

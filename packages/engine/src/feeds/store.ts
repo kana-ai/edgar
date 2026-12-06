@@ -21,6 +21,7 @@ import { cancelClosed } from './cancel';
 import { stampedFailure } from './claim';
 import { waits } from './family';
 import { cleanedOf, closes, filedOf, insertItem, misfitOf, skippedFacts, wakes } from './items';
+import type { Names } from './mirror';
 import { runFor } from './start';
 import type {
   PageRoutes,
@@ -32,10 +33,11 @@ import type {
   UntoldNote,
 } from './types';
 
-/** What a page's items are decided with before its transaction: the sightings of fixed cards, and what the forges said about each item's commit. */
+/** What a page's items are decided with before its transaction: the sightings of fixed cards, what the forges said about each item's commit, and the cards its items name, by tracker. */
 export interface Decided {
   readonly sightings: ReadonlyMap<string, Sighting>;
   readonly holders: ReadonlyMap<string, CommitVerdict>;
+  readonly names: Names | undefined;
 }
 
 /**
@@ -175,7 +177,7 @@ async function targetOf(
  * @param feed The polled feed.
  * @param raw The item as the feeder read it.
  * @param options The tick's options.
- * @param page Each project's feed on the mount, where an item that routed nowhere or by a label conflict is noted, and the page's sightings of fixed cards.
+ * @param page Each project's feed on the mount, where an item that routed nowhere or by a label conflict is noted, the page's sightings of fixed cards, and the cards its items name, by tracker.
  * @returns skipped, stored (no run, routed nowhere, a sighting the fixed card is told of, or an existing run took the new version), or started.
  */
 async function storeItem(
@@ -212,7 +214,7 @@ async function storeItem(
     return 'stored';
   }
   const owned = trustOf(raw, rulesOf(target.feed, options));
-  const feeds = { polled: feed, runs: target.feed, recurrence: sighting };
+  const feeds = { polled: feed, runs: target.feed, recurrence: sighting, names: page.names };
   return runFor(open, feeds, item, owned, options, inserted.id);
 }
 

@@ -25,7 +25,17 @@ import {
   reviewerFindingLimit,
   upheldLimit,
 } from '../../src/shared/state';
-import { base, drive, made, ports, run, unexpected, world, type World } from '../shared/world';
+import {
+  base,
+  drive,
+  made,
+  moves,
+  ports,
+  run,
+  unexpected,
+  world,
+  type World,
+} from '../shared/world';
 
 /** The head of the pull request under review. */
 const head = 'c'.repeat(40);
@@ -672,6 +682,22 @@ describe('pullReview', () => {
     );
   });
 
+  test('moves its card as before when it takes pictures: to review after the fixes it pushed and pictured, to waiting on whoever asked when it stops before pushing', async () => {
+    const pushing = world();
+    pictured(pushing);
+    reviewing(pushing, [onHunk]);
+    pushing.effects.fix = [fixTo('tree-2')];
+    expect((await drive(fixing(pushing), pushing, team)).failure).toBeUndefined();
+    expect(moves(pushing)).toEqual(['working', 'review']);
+    const stopping = world();
+    pictured(stopping);
+    reviewing(stopping, [onHunk]);
+    stopping.replies.fix = JSON.stringify({ refusal: 'The edit was refused.' });
+    await drive(fixing(stopping), stopping, team);
+    expect(stopping.reviews[0]?.body).toContain(`![desktop](${picture(1)})`);
+    expect(moves(stopping)).toEqual(['working', 'waiting:requester']);
+  });
+
   test('a review that fixes first and pushes nothing takes no pictures it cannot prove show the head it read: a diff cut to its limit, or a checkout it cannot read, says why', async () => {
     const cut = world();
     const asked = pictured(cut);
@@ -992,6 +1018,34 @@ describe('pullReview', () => {
       },
     });
     expect(state.notified.at(-1)?.notice).not.toHaveProperty('change');
+  });
+
+  test('moves its card to working when it starts and to review once the review is done, handing it over to no one', async () => {
+    const state = world();
+    reviewing(state, [onHunk, offHunk]);
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(fixing(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(moves(state)).toEqual(['working', 'review']);
+    expect(moves(state)).not.toContain('done');
+  });
+
+  test('moves its card to waiting on the author while it asks, back to working on their answer, and to review at the end', async () => {
+    const state = world();
+    state.replies.bounce = upheld;
+    state.answers.push(byAuthor('apply_all'));
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(moves(state)).toEqual(['working', 'waiting:requester', 'working', 'review']);
+  });
+
+  test('moves the card of a pull request it cannot review to waiting on whoever asked, and never to working', async () => {
+    const state = world();
+    state.conflicts = ['src/button.ts'];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure?.code).toBe('error_pull_unreviewable');
+    expect(moves(state)).toEqual(['waiting:requester-or-nobody']);
   });
 
   test('pushes the fixes as a merge commit with the base when the head does not hold it yet', async () => {

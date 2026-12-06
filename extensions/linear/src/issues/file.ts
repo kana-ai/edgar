@@ -8,6 +8,7 @@ import {
   type CardQuery,
   type CardRequest,
   type FiledCard,
+  type FoundCard,
   type ProviderError,
   type Result,
 } from '@edgar/core';
@@ -15,6 +16,7 @@ import { z } from 'zod';
 import { graphql } from '../client/graphql';
 import { badAnswer, notSent } from '../client/mapping';
 import { errors } from '../error';
+import { cardFilterOf } from './card';
 import type { LinearTrackerContext } from './find';
 
 const filingQuery = `query Filing($id: ID!, $team: String!, $names: [String!]!, $assignee: String!) {
@@ -35,6 +37,10 @@ const createMutation = `mutation File($input: IssueCreateInput!) {
   issueCreate(input: $input) { success issue { identifier url } }
 }`;
 
+const foundQuery = `query Found($filter: IssueFilter!) {
+  issues(first: 1, filter: $filter) { nodes { id identifier url } }
+}`;
+
 const incidentsQuery = `query Incidents($filter: IssueFilter!, $first: Int!, $after: String) {
   issues(first: $first, after: $after, filter: $filter) {
     nodes { id url title description }
@@ -43,6 +49,12 @@ const incidentsQuery = `query Incidents($filter: IssueFilter!, $first: Int!, $af
 }`;
 
 const Card = z.object({ identifier: z.string().min(1).max(40), url: z.url().max(2000) });
+
+const Found = z.object({
+  issues: z.object({
+    nodes: z.array(Card.extend({ id: z.string().min(1).max(100) })).max(1),
+  }),
+});
 
 const Named = z.object({
   nodes: z.array(z.object({ id: z.string().max(100), name: z.string().max(200) })).max(100),
@@ -274,4 +286,29 @@ export async function teamKeys(
   if (!answer.ok) return answer;
   const keys = answer.value.teams.nodes.map((node) => node.key);
   return ok([...new Set([...(context.options?.teams ?? []), ...keys])]);
+}
+
+/**
+ * Finds a card by its short key, such as ENG-412, by its team's key and its number, as a person names it.
+ * @param context The key and the fetcher.
+ * @param key The card's short key.
+ * @param signal Cancels the call.
+ * @returns The card's id, key and link, undefined when Linear has no such card, or the classified failure.
+ */
+export async function findCard(
+  context: LinearTrackerContext,
+  key: string,
+  signal: AbortSignal,
+): Promise<Result<FoundCard | undefined, ProviderError>> {
+  const filter = cardFilterOf(key);
+  if (filter === undefined) return ok(undefined);
+  const read = { query: foundQuery, variables: { filter }, operation: 'issues.get', target: key };
+  const answer = await sendFiling(context, { ...read, read: true, schema: Found }, signal);
+  if (!answer.ok) return answer;
+  const found = answer.value.issues.nodes[0];
+  return ok(
+    found === undefined
+      ? undefined
+      : { id: upstreamId.parse(found.id), key: found.identifier, url: found.url },
+  );
 }

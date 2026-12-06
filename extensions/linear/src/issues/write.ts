@@ -12,7 +12,7 @@ import {
 import { z } from 'zod';
 import { badAnswer, notSent } from '../client/mapping';
 import { errors } from '../error';
-import { fileCard, listIncidents, teamKeys } from './file';
+import { fileCard, findCard, listIncidents, teamKeys } from './file';
 import { findGroup, setGroup } from './group';
 import {
   ask,
@@ -485,7 +485,7 @@ function deliver(
 }
 
 /**
- * Builds the Linear tracker: comments, created under an id Edgar chooses, status, labels, groups of Edgar's own labels, the "seen" reaction and the assignee, Edgar, a member a run waits on or nobody, each read back on a lost answer, cards filed once per key, the open cards of a label listed, and its cards' key prefixes.
+ * Builds the Linear tracker: comments, created under an id Edgar chooses, status, labels, groups of Edgar's own labels, the "seen" reaction and the assignee, Edgar, a member a run waits on or nobody, each read back on a lost answer, cards filed once per key, the open cards of a label listed, its cards' key prefixes, and a card found by its short key.
  * @param context The API key and the host's fetcher.
  * @returns The tracker.
  */
@@ -500,5 +500,6 @@ export function linearTracker(context: LinearTrackerContext): Tracker {
         : readBack(context, write, signal),
     incidents: (query, signal) => listIncidents(context, query, signal),
     keyPrefixes: (signal) => teamKeys(context, signal),
+    cardOf: (key, signal) => findCard(context, key, signal),
   };
 }

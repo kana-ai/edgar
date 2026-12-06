@@ -28,7 +28,8 @@ import {
   type PushTarget,
 } from '../card/push';
 import { bounded, verified } from '../card/checks';
-import { comment, halted } from '../card/tracker';
+import { Announcement } from '../card/announce';
+import { comment, halted, moved } from '../card/tracker';
 import { FixAnswer } from '../card/loop';
 import { unjudged } from '../card/revet';
 import { evidenceLines } from '../card/body';
@@ -457,9 +458,9 @@ async function opened(
 }
 
 /**
- * Starts the checks on a checked-out pull request; one that cannot be reviewed tells the pull request why and ends the run.
+ * Starts the checks on a checked-out pull request and moves its card to working, handing it to no one, since the card may be the author's own; one that cannot be reviewed tells the pull request why and ends the run.
  * @param ports The ports.
- * @param context The step's context, whose transaction the comment joins.
+ * @param context The step's context, whose transaction the comment and the move join.
  * @param state The checkout, or why there is none.
  * @returns The state for the checks, or the jump that ends the run.
  */
@@ -470,6 +471,7 @@ export async function started(
 ): Promise<Result<z.infer<typeof Proved> | Jump<'ended', z.infer<typeof Halt>>, CallFailure>> {
   if ('pull' in state) {
     const { pull: _pull, ...proved } = state;
+    await moved(ports, context, proved, 'working');
     return ok(proved);
   }
   const found = problem(errors, 'error_pull_unreviewable', {
@@ -1155,7 +1157,7 @@ function performedOf(state: Posted): readonly string[] {
 }
 
 /**
- * After a fix round that left findings to ask about, goes back to read the author's answers written since before the fix, so the review stays open; otherwise owes the summary of the review on the pull request, escaped, with how to go on once it ended, and queues the review_done notice with it, or, for a review that stopped, tells only whoever asked for it why. A review with no finding, and a review posted after its fix that asked nothing since, said all on the pull request already. A push the branch's move refused goes back to catch up with the new head; one that moved more often than the run catches up is given up.
+ * After a fix round that left findings to ask about, goes back to read the author's answers written since before the fix, so the review stays open; otherwise owes the summary of the review on the pull request, escaped, with how to go on once it ended, queues the review_done notice with it and moves the card to review, as the pull request now waits on its people, or, for a review that stopped, tells only whoever asked for it why and moves the card to waiting on them. A review with no finding, and a review posted after its fix that asked nothing since, said all on the pull request already. A push the branch's move refused goes back to catch up with the new head; one that moved more often than the run catches up is given up.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment and the notice join.
  * @param state The posted state.
@@ -1183,6 +1185,9 @@ export async function replied(
   const pictures = state.retook === undefined ? [] : retakenLines(ports, state);
   const ended = [[...lines, doneText].join(' '), ...pictures].join('\n\n');
   const summed = review.asks !== undefined && !state.asked.includes('apply');
+  const done = Announcement.reviewed(review);
+  if (done === undefined) await moved(ports, context, state, 'waiting', 'requester');
+  else await moved(ports, context, state, done);
   if (lines.length > 0 && !summed)
     await comment(ports, context, state, 'reviewed', ended, 'source');
   const { number, url } = state.pull;

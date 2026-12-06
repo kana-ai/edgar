@@ -5,6 +5,7 @@ import { read, type Database, type DatabaseFailure } from '@edgar/database';
 import type { Check } from '@edgar/doctor';
 import {
   breakOnCrashes,
+  cardNamesOf,
   commitChecksOf,
   pollFeed,
   runSchedules,
@@ -304,7 +305,9 @@ export async function run(
   const held = new Map<string, boolean>();
   const fixes = { releases: sources.releases, forges: sources.forges, held };
   const commits = commitChecksOf(sources.forges);
-  const polled = { ...feeds, access: { grants: access.grants, bots: [] }, routes, fixes, commits };
+  const cardNames = cardNamesOf(sources.trackers);
+  const grants = { grants: access.grants, bots: [] };
+  const polled = { ...feeds, access: grants, routes, fixes, commits, cardNames };
   const feeding = feedLoops(database, polled, access, logger);
   const watch = watchOf(sources, polled, release, signal);
   const watching = watchLoop('pull', () => watchPulls(database, watch), signal, logger);

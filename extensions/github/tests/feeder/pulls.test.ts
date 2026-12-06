@@ -91,7 +91,7 @@ function requests(page: Awaited<ReturnType<typeof review>>['page']) {
 const labelled = { labels: [{ name: 'edgar-review' }] };
 
 describe('reviewFeeder', () => {
-  test('offers a labelled pull request from the repository itself, its head commit as its request, after reading who pushed it', async () => {
+  test('offers a labelled pull request from the repository itself, its head commit as its request and its branch, after reading who pushed it', async () => {
     const pull = await openPull(labelled);
     const { page, paths, sent } = await review([
       answer(200, [pull]),
@@ -109,6 +109,7 @@ describe('reviewFeeder', () => {
         url: `https://github.com/${repository}/pull/1347`,
         state: 'open',
         request: head,
+        branch: 'greeting',
       },
     ]);
     expect(paths).toEqual([

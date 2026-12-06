@@ -4,6 +4,7 @@ import {
   ok,
   type CallFailure,
   type Feeder,
+  type FeedItem,
   type FeedPosition,
   type PollPage,
   type Result,
@@ -16,12 +17,15 @@ import { endTakenRuns, watchedCards } from './taken';
 import { fileOpenRuns } from './start';
 import { sightingsOf, type Sighting } from './recurrence';
 import { claimFeed, failed, leaseSeconds } from './claim';
-import { misfitOf, wakes } from './items';
+import { cleanedOf, misfitOf, wakes } from './items';
+import type { Names } from './mirror';
+import { mountTrackers, namesOf, readersOf, type Readers } from './naming';
 import { heldBack, holdersOf, ownedOf, type CommitVerdict } from './commits';
 import { commitPage } from './store';
 import {
   type ClaimedFeed,
   claimedFeed,
+  type MountedFeeder,
   type PolledFeed,
   type PollOptions,
   type PollTally,
@@ -110,20 +114,56 @@ function heldOf(extension: string, options: PollOptions): NonNullable<PollTally[
 }
 
 /**
+ * Reads, before a page's transaction, the cards its items that answer requests and wake a run name on each tracker the mount's feeds name, from their text as it is stored.
+ * @param feed The claimed feed.
+ * @param items The page's items.
+ * @param naming The tick's readers, if it reads names, and the trackers the mount's feeds name.
+ * @returns What the items name, by tracker, undefined when the tick reads no names.
+ */
+function pageNames(
+  feed: ClaimedFeed,
+  items: readonly FeedItem[],
+  naming: PageNaming,
+): Promise<Names | undefined> {
+  const waking = items.filter((item) => misfitOf(item) === undefined && wakes(feed, item));
+  const requests = waking.map(cleanedOf).filter((item) => item.request !== undefined);
+  return namesOf(requests, naming.readers, naming.trackers);
+}
+
+/** The tick's readers of the cards items name, if it reads names, and the trackers the polled mount's feeds name. */
+interface PageNaming {
+  readonly readers: Readers | undefined;
+  readonly trackers: readonly string[];
+}
+
+/**
+ * Finds the feeder a claimed feed reads.
+ * @param feed The claimed feed.
+ * @param options The tick's feeders.
+ * @returns The feeder and its kind; a feed claimed for a feeder this release does not serve is a broken invariant.
+ */
+function mountedOf(feed: ClaimedFeed, options: PollOptions): MountedFeeder {
+  const mounted = options.feeders.get(feed.extension);
+  if (mounted === undefined)
+    throw new Error(`feed ${feed.name} was claimed for a feeder this release does not serve`);
+  return mounted;
+}
+
+/**
  * Reads pages from the claimed feed and commits each, until it is caught up, its cursor repeats, another poller wins, a call fails, or the page bound is reached.
  * @param database The typed database.
  * @param feed The claimed feed.
  * @param options The tick's options.
+ * @param naming The tick's readers of the cards items name, and the trackers the mount's feeds name.
  * @returns The tally, or the database failure.
  */
 async function pages(
   database: Database,
   feed: ClaimedFeed,
   options: PollOptions,
+  naming: PageNaming,
 ): Promise<Result<PollTally, DatabaseFailure>> {
-  const mounted = options.feeders.get(feed.extension);
-  if (mounted === undefined)
-    throw new Error(`feed ${feed.name} was claimed for a feeder this release does not serve`);
+  const mounted = mountedOf(feed, options);
   const tally = { feed: feed.name, pages: 0, stored: 0, started: 0 };
   const notes: RouteNote[] = [];
   const untold: UntoldNote[] = [];
@@ -147,7 +187,8 @@ async function pages(
     if (!holders.ok) return failed(database, current, holders.error, summary());
     if (heldBack(current.extension, page.value, holders.value, options.commits))
       return ok({ ...summary(), outcome: 'more', held: heldOf(current.extension, options) });
-    const decided = { sightings: sightings.value, holders: holders.value };
+    const names = await pageNames(current, page.value.items, naming);
+    const decided = { sightings: sightings.value, holders: holders.value, names };
     const more = !page.value.complete && page.value.next !== current.position;
     const last = tally.pages + 1 >= options.maxPages;
     const due = !more ? current.poll_seconds : last ? 0 : leaseSeconds(options);
@@ -169,7 +210,7 @@ async function pages(
 }
 
 /**
- * Runs one poll tick: claims the feed due longest and reads it page by page, each page committed with its items, runs and cursor in one transaction, then files a card for each of its open runs that has none when the feed files cards, and ends the waiting runs of the cards a person took; a failure of that last check is named in the tally and fails nothing.
+ * Runs one poll tick: claims the feed due longest, and reads it page by page, with the cards each page's items name on the trackers of the mount's feeds, each page committed with its items, runs and cursor in one transaction, then files a card for each of its open runs that has none when the feed files cards, and ends the waiting runs of the cards a person took; a failure of that last check is named in the tally and fails nothing.
  * @param database The typed database.
  * @param options The feeders, workflows, trust rules, run defaults and bounds.
  * @returns What the tick did, undefined when no feed was due, or the database failure.
@@ -185,9 +226,14 @@ export async function pollFeed(
   const parsed = parseRow(claimedFeed, 'feeds', row.feed_id, row);
   if (!parsed.ok)
     return failed(database, row, parsed.error, { feed: row.name, pages: 0, stored: 0, started: 0 });
-  const polled = await pages(database, parsed.value, options);
+  const readers = readersOf(options);
+  const trackers =
+    readers === undefined ? ok([]) : await mountTrackers(database, parsed.value.extension);
+  if (!trackers.ok) return trackers;
+  const naming = { readers, trackers: trackers.value };
+  const polled = await pages(database, parsed.value, options, naming);
   if (!polled.ok) return polled;
-  const late = await fileOpenRuns(database, parsed.value, options.kinds);
+  const late = await fileOpenRuns(database, parsed.value, options.kinds, readers);
   if (!late.ok) return late;
   const feeder = options.feeders.get(row.extension)?.feeder;
   const taken = await endTakenRuns(database, parsed.value, feeder, options);
