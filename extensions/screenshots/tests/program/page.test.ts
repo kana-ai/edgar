@@ -19,6 +19,16 @@ function document(status: number): readonly [string, Fields] {
 }
 
 /**
+ * Says that the page asked for something, which is not answered.
+ * @param requestId The request.
+ * @param type What it asked for.
+ * @returns The event.
+ */
+function asked(requestId: string, type: string): readonly [string, Fields] {
+  return ['Network.requestWillBeSent', { requestId, type, request: { url: `${address}/x` } }];
+}
+
+/**
  * Builds a page that answers what the test gives and, when opened, sends the given events and says it loaded.
  * @param given What the page's script reads, its events, and the answers of methods over the plain ones.
  * @returns The page and the calls it got.
@@ -114,7 +124,7 @@ describe('glanced', () => {
   });
 
   test('names the files the page asked for and did not get, each once', async () => {
-    const asked = (requestId: string, url: string): readonly [string, Fields] => [
+    const from = (requestId: string, url: string): readonly [string, Fields] => [
       'Network.requestWillBeSent',
       { requestId, request: { url } },
     ];
@@ -129,13 +139,13 @@ describe('glanced', () => {
           response: { status: 404, url: `${address}/a.css?v=2` },
         },
       ],
-      asked('2', 'https://cdn.example.com/x.js?token=1'),
+      from('2', 'https://cdn.example.com/x.js?token=1'),
       ['Network.loadingFailed', { requestId: '2', type: 'Script' }],
-      asked('3', 'https://cdn.example.com/x.js'),
+      from('3', 'https://cdn.example.com/x.js'),
       ['Network.loadingFailed', { requestId: '3', type: 'Script' }],
-      asked('4', `${address}/left.png`),
+      from('4', `${address}/left.png`),
       ['Network.loadingFailed', { requestId: '4', type: 'Image', canceled: true }],
-      asked('5', `${address}/data`),
+      from('5', `${address}/data`),
       ['Network.loadingFailed', { requestId: '5', type: 'Other' }],
     ];
     const seen = await glanced(pageOf({ events }).page, address, '/', waits);
@@ -155,6 +165,59 @@ describe('glanced', () => {
     });
     await glanced(page, address, '/', waits);
     expect(calls).toContainEqual(['Page.handleJavaScriptDialog', { accept: false }]);
+  });
+
+  test('does not wait for a stream that stays open', async () => {
+    const events = [document(200), asked('s', 'EventSource'), asked('b', 'Ping')];
+    const started = performance.now();
+    const long = { quiet: 1, settle: 4000, page: 9000 };
+    const seen = await glanced(pageOf({ events }).page, address, '/', long);
+    expect(seen.picture).toBeDefined();
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
+  test('waits once, not twice, for an answer that does not come, and shows the page as it is', async () => {
+    const events = [document(200), asked('x', 'Fetch')];
+    const started = performance.now();
+    const seen = await glanced(pageOf({ events }).page, address, '/', {
+      quiet: 1,
+      settle: 1000,
+      page: 9000,
+    });
+    const took = performance.now() - started;
+    expect(seen.picture).toBeDefined();
+    expect(took).toBeGreaterThan(990);
+    expect(took).toBeLessThan(1700);
+  });
+
+  test.each([
+    ['a page that was quiet', [], 400],
+    ['a page whose time to settle was over', [asked('x', 'Fetch')], 60],
+  ])('waits for what %s asks for once it is at rest', async (_page, events, takes) => {
+    const { page } = pageOf({ events: [document(200), ...events] });
+    const listeners: Listener[] = [];
+    const order: string[] = [];
+    const late: Page = {
+      ...page,
+      listen: (listener) => {
+        listeners.push(listener);
+        page.listen(listener);
+      },
+      call: async (method, parameters) => {
+        const answer = await page.call(method, parameters);
+        order.push(method);
+        if (method !== 'Runtime.evaluate' || order.includes('image')) return answer;
+        for (const listener of listeners) listener(...asked('i', 'Image'));
+        setTimeout(() => {
+          order.push('image');
+          for (const listener of listeners) listener('Network.loadingFinished', { requestId: 'i' });
+        }, takes);
+        return answer;
+      },
+    };
+    await glanced(late, address, '/', { quiet: 1, settle: 1000, page: 9000 });
+    expect(order.indexOf('image')).toBeGreaterThan(-1);
+    expect(order.indexOf('image')).toBeLessThan(order.indexOf('Page.captureScreenshot'));
   });
 
   test('gives up on a page that takes too long', async () => {

@@ -79,6 +79,24 @@ describe('keepOf', () => {
     expect(again.ok ? again.value['desktop.png'] : undefined).not.toBe(names['desktop.png']);
   });
 
+  test('keeps the files taken again at a head beside the first ones, which stay', async () => {
+    const runsRoot = join(root, 'again');
+    const { record, seen } = recorder();
+    const taken = 'c'.repeat(40);
+    await keepOf(runsRoot, record)(context, 'screens', [shot]);
+    await keepOf(runsRoot, record)(context, 'screens', [{ ...shot, name: 'stale.png' }], taken);
+    const again = await keepOf(runsRoot, record)(context, 'screens', [shot], taken);
+    expect(again.ok).toBe(true);
+    const folder = join(runsRoot, run, 'evidence', 'screens');
+    expect((await readdir(folder)).toSorted()).toEqual([taken, 'desktop.png']);
+    expect(await readdir(join(folder, taken))).toEqual(['desktop.png']);
+    expect(seen.map((entry) => entry.folder)).toEqual([
+      'evidence/screens',
+      `evidence/screens/${taken}`,
+      `evidence/screens/${taken}`,
+    ]);
+  });
+
   test('records no image for a provider with none, so an earlier try leaves no public name', async () => {
     const { record, seen } = recorder();
     const kept = await keepOf(join(root, 'plain'), record)(context, 'notes', []);

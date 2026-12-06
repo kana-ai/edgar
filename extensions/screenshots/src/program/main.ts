@@ -2,7 +2,7 @@ import { readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { started } from './browser.ts';
 import { built } from './build.ts';
-import { isFields } from './files.ts';
+import { isFields } from './site.ts';
 import { sought } from './find.ts';
 import { commanded, launched } from './launch.ts';
 import { glanced, missedPage } from './page.ts';

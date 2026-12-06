@@ -245,6 +245,23 @@ export const errors = {
     description: 'The evidence provider #{mount} did not answer in its time.',
     fix: 'Make the provider faster, or unmount #{mount}.',
   },
+  error_body_unwritten: {
+    kind: 'unavailable',
+    description:
+      'The description of the pull request could not be written with the new evidence when CI stopped (#{reason}).',
+    fix: 'Nothing to do; the pull request keeps its last description, and the run ends as it would have.',
+  },
+  error_evidence_unshown: {
+    kind: 'unavailable',
+    description:
+      'The checkout of the pull request held a fix that was not pushed, so #{mount} was not asked to show the pull request.',
+    fix: 'Nothing to do; the review says the evidence is missing, and the next push takes it.',
+  },
+  error_evidence_unread: {
+    kind: 'unavailable',
+    description: 'The change #{mount} was asked to show again could not be read (#{reason}).',
+    fix: 'Nothing to do; the pull request says the evidence is missing, and the next push takes it again.',
+  },
   error_stage_required: {
     kind: 'invalid',
     description: 'Project #{project} turns off the #{stage} stage, which every run needs.',

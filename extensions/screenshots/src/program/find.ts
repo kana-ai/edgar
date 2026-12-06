@@ -1,4 +1,12 @@
-import { buildersOf, fileLimit, listed, packagesOf, sourcesOf, tellersOf } from './files.ts';
+import {
+  buildersOf,
+  fileLimit,
+  listed,
+  packagesOf,
+  sourcesOf,
+  tellersOf,
+  usersOf,
+} from './files.ts';
 import { graphOf, reached } from './graph.ts';
 import type { Found } from './shapes.ts';
 import { siteOf } from './site.ts';
@@ -23,5 +31,6 @@ export async function sought(top: string, changed: readonly string[]): Promise<F
     const told = storiesOf(files, reached(graph, changed), changed, tellers);
     if (told !== undefined) return { kind: 'stories', ...told };
   }
-  return siteOf(files, changed, buildersOf(packages));
+  const builders = buildersOf(packages);
+  return siteOf(files, changed, builders, usersOf(packages, builders));
 }

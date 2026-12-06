@@ -15,6 +15,9 @@ const named = { lost: 5, links: 200 };
 /** The kinds of file a page is drawn with. */
 const drawing = new Set(['Stylesheet', 'Script', 'Image', 'Font']);
 
+/** What a page asks for and draws nothing with: a stream that stays open, and a beacon. */
+const endless = new Set(['EventSource', 'Ping']);
+
 /** A template's marks no server filled. */
 const unfilled = /\{\{[^{}]*\}\}|\{%[^%]*%\}|<%[^%]*%>/;
 
@@ -91,7 +94,7 @@ function hear(page: Page, address: string): Heard {
       void page.call('Page.handleJavaScriptDialog', { accept: false });
     else if (method === 'Network.requestWillBeSent') {
       asked.set(requestId, String(inner(fields, 'request')['url']));
-      heard.going.add(requestId);
+      if (!endless.has(String(type))) heard.going.add(requestId);
     } else if (method === 'Network.responseReceived') {
       const { status, url } = inner(fields, 'response');
       if (type === 'Document') heard.documents.set(fields['frameId'], Number(status));
@@ -212,10 +215,11 @@ async function opened(page: Page, url: string, waits: Waits, heard: Heard): Prom
     ['Page.navigate', { url }],
   ]);
   if (!gone.ok) return gone;
-  await quiet(heard, waits);
+  const until = Date.now() + waits.settle;
+  await quiet(heard, waits, until);
   const rested = await run(page, rest);
   if (!rested.ok) return rested;
-  await quiet(heard, waits);
+  await quiet(heard, waits, Math.max(until, Date.now() + waits.settle / 5));
   return gone;
 }
 
@@ -223,9 +227,9 @@ async function opened(page: Page, url: string, waits: Waits, heard: Heard): Prom
  * Waits until a page loaded and asked for nothing for a while, or its time to settle is over.
  * @param heard What the page does.
  * @param waits How long to wait.
+ * @param until When its time is over.
  */
-async function quiet(heard: Heard, waits: Waits): Promise<void> {
-  const until = Date.now() + waits.settle;
+async function quiet(heard: Heard, waits: Waits, until: number): Promise<void> {
   const busy = (): boolean =>
     !heard.loaded || heard.going.size > 0 || Date.now() - heard.since < waits.quiet;
   while (Date.now() < until && busy()) await sleep(Math.min(50, waits.quiet));

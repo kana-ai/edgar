@@ -5,12 +5,13 @@ import {
   untrusted,
   upstreamId,
   type FeedComment,
+  type EvidenceRequest,
   type Forge,
   type Problem,
   type PullRequest,
   type ReviewLevel,
 } from '@edgar/core';
-import type { Workflow } from '@edgar/engine';
+import { adoptable, type RecordedStep, type Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { authorOnlyText, doneText, movedText, unlinkedText } from '../../src/pull/answers';
 import { Posted } from '../../src/pull/state';
@@ -18,7 +19,12 @@ import { performedText } from '../../src/shared/messages';
 import { unjudged } from '../../src/card/revet';
 import { pullReview } from '../../src/pull/workflow';
 import type { TreeFacts } from '../../src/shared/ports';
-import { bouncerFindingLimit, reviewerFindingLimit, upheldLimit } from '../../src/shared/state';
+import {
+  bouncerFindingLimit,
+  diffLimit,
+  reviewerFindingLimit,
+  upheldLimit,
+} from '../../src/shared/state';
 import {
   base,
   drive,
@@ -570,6 +576,198 @@ describe('pullReview', () => {
       notice: { summary: `I applied F1 and F2 in ${made.slice(0, 7)}. ${performedText}` },
     });
     expect(state.unfinished).toEqual([]);
+  });
+
+  /**
+   * Mounts a provider that shows one image, named anew each time it is asked.
+   * @param state The world.
+   * @returns The requests it heard.
+   */
+  function pictured(state: World): EvidenceRequest[] {
+    const asked: EvidenceRequest[] = [];
+    const shot = { name: 'desktop-light.png', contents: new Uint8Array([137, 80, 78, 71]) };
+    state.publicAddress = 'https://edgar.example.com';
+    state.evidence.set('screens', {
+      collect: async (request) => {
+        asked.push(request);
+        state.keep = ok({ 'desktop-light.png': `${String(asked.length).repeat(32)}.png` });
+        return ok({ section: '![desktop](evidence:desktop-light.png)', files: [shot] });
+      },
+    });
+    return asked;
+  }
+
+  const picture = (time: number): string =>
+    `https://edgar.example.com/pub/${String(time).repeat(32)}.png`;
+
+  test("a review that fixes first takes the pictures once, of the fixes it pushes to a person's branch, which the one review shows", async () => {
+    const state = world();
+    const asked = pictured(state);
+    reviewing(state, [onHunk]);
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(fixing(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(asked).toHaveLength(1);
+    expect(state.kept.at(-1)).toEqual({
+      mount: 'screens',
+      names: ['desktop-light.png'],
+      take: made,
+    });
+    const [review] = state.reviews;
+    expect(review?.body).toContain(`![desktop](${picture(1)})`);
+    expect(review?.body).toContain(`Taken at \`${made.slice(0, 7)}\`.`);
+  });
+
+  test('takes no pictures of a pull request a run of a card holds, whether the review posts at once or after its push, since that run shows its own', async () => {
+    const pushing = world();
+    const asked = pictured(pushing);
+    reviewing(pushing, [onHunk]);
+    pushing.effects.fix = [fixTo('tree-2')];
+    pushing.writers = ['claimed'];
+    pushing.held = true;
+    const pushed = await drive(fixing(pushing), pushing, team);
+    expect(pushed.failure).toBeUndefined();
+    expect(pushing.handed).toHaveLength(1);
+    const posting = world();
+    const heard = pictured(posting);
+    posting.held = true;
+    reviewing(posting, [onHunk]);
+    await drive(flow(posting), posting, team);
+    expect([asked, heard]).toEqual([[], []]);
+    expect(pushing.reviews[0]?.body).not.toContain('![desktop]');
+    expect(posting.reviews[0]?.body).not.toContain('![desktop]');
+  });
+
+  test.each(['posted', 'threaded'])(
+    'a run recorded up to %s before pictures were taken goes on under the steps that take them',
+    (next) => {
+      const workflow = flow(world());
+      const pictures = new Set(['collect', 'retake']);
+      const before = workflow.steps.filter((step) => !pictures.has(step.name));
+      const upTo = before.findIndex((step) => step.name === next);
+      const steps = before.slice(0, upTo + 1).map((step): RecordedStep => ({
+        name: step.name,
+        stage: step.stage,
+        kind: step.kind,
+        status: step.name === next ? 'pending' : 'succeeded',
+        jumpTo: null,
+      }));
+      expect(steps.map((step) => step.name)).toContain('round');
+      expect(adoptable(workflow, { steps, waitingOn: null, waitSignal: null })).toBe(true);
+    },
+  );
+
+  test('a review that fixes first and pushes nothing shows the pictures of the head it read, or says why when its checkout holds the unpushed fix', async () => {
+    const refused = world();
+    const asked = pictured(refused);
+    reviewing(refused, [onHunk]);
+    refused.replies.fix = JSON.stringify({ refusal: 'The edit was refused.' });
+    await drive(fixing(refused), refused, team);
+    expect(asked).toHaveLength(1);
+    expect(refused.reviews[0]?.body).toContain(`![desktop](${picture(1)})`);
+    expect(refused.reviews[0]?.body).toContain(`Taken at \`${head.slice(0, 7)}\`.`);
+    const broken = world();
+    const heard = pictured(broken);
+    reviewing(broken, [onHunk]);
+    broken.effects.fix = [
+      (next) => {
+        brokenFix(next);
+        next.tree = { ...next.tree, text: `${next.tree.text}+  edited();\n` };
+      },
+    ];
+    await drive(fixing(broken), broken, team);
+    expect(heard).toEqual([]);
+    expect(broken.reviews[0]?.body).toContain(
+      'The evidence from `screens` could not be collected: `error_evidence_unshown`.',
+    );
+  });
+
+  test('moves its card as before when it takes pictures: to review after the fixes it pushed and pictured, to waiting on whoever asked when it stops before pushing', async () => {
+    const pushing = world();
+    pictured(pushing);
+    reviewing(pushing, [onHunk]);
+    pushing.effects.fix = [fixTo('tree-2')];
+    expect((await drive(fixing(pushing), pushing, team)).failure).toBeUndefined();
+    expect(moves(pushing)).toEqual(['working', 'review']);
+    const stopping = world();
+    pictured(stopping);
+    reviewing(stopping, [onHunk]);
+    stopping.replies.fix = JSON.stringify({ refusal: 'The edit was refused.' });
+    await drive(fixing(stopping), stopping, team);
+    expect(stopping.reviews[0]?.body).toContain(`![desktop](${picture(1)})`);
+    expect(moves(stopping)).toEqual(['working', 'waiting:requester']);
+  });
+
+  test('a review that fixes first and pushes nothing takes no pictures it cannot prove show the head it read: a diff cut to its limit, or a checkout it cannot read, says why', async () => {
+    const cut = world();
+    const asked = pictured(cut);
+    reviewing(cut, [onHunk]);
+    cut.tree = { ...cut.tree, text: `${cut.tree.text}${'+  line();\n'.repeat(diffLimit / 10)}` };
+    cut.replies.fix = JSON.stringify({ refusal: 'The edit was refused.' });
+    await drive(fixing(cut), cut, team);
+    expect(asked).toEqual([]);
+    expect(cut.reviews[0]?.body).toContain(
+      'The evidence from `screens` could not be collected: `error_evidence_unshown`.',
+    );
+    const unreadable = world();
+    const heard = pictured(unreadable);
+    reviewing(unreadable, [onHunk]);
+    unreadable.replies.fix = JSON.stringify({ refusal: 'The edit was refused.' });
+    unreadable.effects.fix = [
+      (next) => {
+        next.treeFailures.push(base);
+      },
+    ];
+    await drive(fixing(unreadable), unreadable, team);
+    expect(heard).toEqual([]);
+    expect(unreadable.reviews[0]?.body).toContain(
+      'The evidence from `screens` could not be collected: `error_evidence_unread`.',
+    );
+  });
+
+  test('a review whose check of the run holding the pull request fails posts without pictures and says why', async () => {
+    const state = world();
+    const asked = pictured(state);
+    state.held = 'unread';
+    reviewing(state, [onHunk]);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(asked).toEqual([]);
+    expect(state.reviews[0]?.body).toContain(
+      'The evidence from `screens` could not be collected: `error_evidence_unread`.',
+    );
+  });
+
+  test("reads the level of the pull request's author once, for the pictures and the plan", async () => {
+    const state = world();
+    pictured(state);
+    let reads = 0;
+    const read = state.levels.get.bind(state.levels);
+    state.levels.get = (account) => {
+      reads += 1;
+      return read(account);
+    };
+    reviewing(state, [onHunk]);
+    await drive(flow(state), state, team);
+    expect(reads).toBe(1);
+  });
+
+  test('a review posted before the fix shows the first pictures, and its summary the pictures of the push', async () => {
+    const state = world();
+    const asked = pictured(state);
+    state.replies.bounce = upheld;
+    state.answers.push(byAuthor('apply_all'));
+    state.effects.fix = [fixTo('tree-2')];
+    state.onMain.add(base);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(asked).toHaveLength(2);
+    expect(state.reviews[0]?.body).toContain(`![desktop](${picture(1)})`);
+    expect(state.reviews[0]?.body).toContain(`Taken at \`${head.slice(0, 7)}\`.`);
+    expect(state.owed.at(-1)?.desired).toStartWith(
+      `I applied F1 in ${made.slice(0, 7)}. ${doneText}\n\n`,
+    );
+    expect(state.owed.at(-1)?.desired).toContain(`![desktop](${picture(2)})`);
   });
 
   test('a finding only a person can check is posted open beside the others and never sent to the fixer', async () => {
@@ -1321,6 +1519,7 @@ describe('pullReview', () => {
       'writer',
       'push',
       'handed',
+      'retake',
       'threaded',
       'replied',
       'ended',
@@ -1458,7 +1657,7 @@ describe('pullReview', () => {
     expectStopped(state, movedText);
   });
 
-  test('a finding the newer commits already fixed is applied with nothing to change: no commit is pushed, also when the tree the fixer left is not the one the review read', async () => {
+  test('a finding the newer commits already fixed is applied with nothing to change: no commit is pushed, also when the tree the fixer left is not the one the review read, and a review that fixed first and pushed nothing shows the pictures of the newest head', async () => {
     const chosen = world();
     reviewing(chosen, [onHunk]);
     chosen.answers.push(byAuthor('apply_all'));
@@ -1469,11 +1668,13 @@ describe('pullReview', () => {
       `I found nothing to change for F1. ${unread(newer)} ${doneText}`,
     );
     const first = world();
+    pictured(first);
     reviewing(first, [{ ...onHunk, severity: 'blocker' }]);
     first.effects.bounce = [authorPush(newer)];
     await drive(fixing(first), first, team);
     expect(first.commits).toEqual([]);
     expect(first.reviews).toHaveLength(1);
+    expect(first.reviews[0]?.body).toContain(`Taken at \`${newer.slice(0, 7)}\`.`);
     expect(first.reviews[0]?.body).toContain('Nothing left to change on the newer commits.');
     expect(first.reviews[0]?.verdict).toBe('comment');
   });
@@ -2617,6 +2818,7 @@ describe('pullReview', () => {
     expect(names.filter((name) => ['decided', 'park', 'answered'].includes(name))).toEqual([]);
     expect(names.slice(names.indexOf('round'))).toEqual([
       'round',
+      'collect',
       'posted',
       'noted',
       'offered',
@@ -2633,6 +2835,7 @@ describe('pullReview', () => {
       'writer-again',
       'push',
       'handed',
+      'retake',
       'threaded',
       'replied',
       'ended',

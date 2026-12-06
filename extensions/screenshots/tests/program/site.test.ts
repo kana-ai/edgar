@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test';
+import type { Found } from '../../src/program/shapes.ts';
 import { drawn, siteOf } from '../../src/program/site.ts';
+
+/**
+ * Names a folder that builds its pages, as the find program finds it.
+ * @param folder The folder.
+ * @returns What was found.
+ */
+const builds = (folder: string): Found => ({ kind: 'build', folder });
 
 describe('siteOf', () => {
   test('serves the topmost folder with an index page over a changed file', () => {
@@ -56,16 +64,39 @@ describe('siteOf', () => {
     });
   });
 
-  test('counts a script of a built folder only beside the files of a page, and a picture where there are any', () => {
+  test('counts a script, a picture or a build setting of a built folder wherever the folder has the files of a page', () => {
     const files = ['app/package.json', 'app/src/a.tsx', 'app/src/a.ts', 'app/server/b.ts'];
-    const built = { kind: 'build', folder: 'app' } as const;
+    const built = builds('app');
     expect(siteOf(files, ['app/src/a.ts'], ['app'])).toEqual(built);
     expect(siteOf(files, ['app/src/gone.js'], ['app'])).toEqual(built);
-    expect(siteOf(files, ['app/server/b.ts'], ['app'])).toEqual({ kind: 'none' });
-    expect(siteOf(files, ['app/c.ts'], ['app'])).toEqual({ kind: 'none' });
+    expect(siteOf(files, ['app/server/b.ts'], ['app'])).toEqual(built);
+    expect(siteOf(files, ['app/c.ts'], ['app'])).toEqual(built);
+    expect(siteOf(files, ['app/vite.config.ts'], ['app'])).toEqual(built);
+    expect(siteOf(files, ['app/package.json'], ['app'])).toEqual(built);
+    expect(siteOf(files, ['app/.storybook/preview.ts'], ['app'])).toEqual(built);
+    expect(siteOf(['api/package.json', 'api/a.ts'], ['api/a.ts'], ['api'])).toEqual({
+      kind: 'none',
+    });
     expect(siteOf(files, ['app/public/logo.svg'], ['app'])).toEqual(built);
     expect(siteOf(['app/package.json'], ['app/logo.svg'], ['app'])).toEqual({ kind: 'none' });
     expect(siteOf(['index.html', 'a.ts'], ['a.ts'], [])).toEqual({ kind: 'none' });
+  });
+
+  test('counts a file of a package that a folder of pages uses as drawing that folder', () => {
+    const files = ['apps/web/package.json', 'apps/web/src/a.tsx', 'packages/format/package.json'];
+    const users = new Map([
+      ['packages/format', ['apps/web']],
+      ['packages/tokens', ['apps/web']],
+    ]);
+    const built = builds('apps/web');
+    const builders = ['apps/web', 'packages/format'];
+    expect(siteOf(files, ['packages/format/src/price.ts'], builders, users)).toEqual(built);
+    expect(siteOf(files, ['packages/tokens/color.json'], builders, users)).toEqual(built);
+    expect(siteOf(files, ['packages/api/src/a.ts'], builders, users)).toEqual({ kind: 'none' });
+    const unpaged = new Map([['packages/format', ['apps/api']]]);
+    expect(siteOf(files, ['packages/format/src/price.ts'], builders, unpaged)).toEqual({
+      kind: 'none',
+    });
   });
 
   test('takes a plain page beside a built folder as it is', () => {
@@ -102,5 +133,28 @@ describe('drawn', () => {
       expect(drawn(path)).toBe('part');
     for (const path of ['a.go', 'a.md', 'html', 'a.css.md', '.env'])
       expect(drawn(path)).toBe('none');
+  });
+
+  test('takes the templates a server fills and every style sheet as the files of a page', () => {
+    const templates = ['a.hbs', 'a.handlebars', 'a.ejs', 'a.pug', 'a.njk', 'a.liquid', 'a.erb'];
+    const more = ['a.haml', 'a.twig', 'a.mustache', 'a.jinja', 'a.j2', 'a.gohtml', 'a.tmpl'];
+    const others = ['a.cshtml', 'a.razor', 'a.heex', 'a.jsp', 'views/a.blade.php', 'a.mdx'];
+    const styles = ['a.styl', 'a.pcss', 'a.sass', 'a.less'];
+    for (const path of [...templates, ...more, ...others, ...styles])
+      expect(drawn(path)).toBe('page');
+    expect(drawn('a.php')).toBe('none');
+    for (const path of ['views/home.php', 'resources/views/a/b.php', 'templates/x.php'])
+      expect(drawn(path)).toBe('page');
+  });
+
+  test('takes the settings of a build, a framework and a design as what a page may be made of', () => {
+    const frameworks = ['vite.config.ts', 'web/next.config.mjs', 'astro.config.mjs'];
+    const builds = ['svelte.config.js', 'angular.json', 'webpack.config.cjs', 'nuxt.config.ts'];
+    const styles = ['tailwind.config.ts', 'postcss.config.cjs', '.storybook/main.ts'];
+    const designs = ['package.json', 'tsconfig.app.json', 'tokens.json', 'src/tokens/color.json'];
+    for (const path of [...frameworks, ...builds, ...styles, ...designs])
+      expect(drawn(path)).toBe('part');
+    for (const path of ['vitest.config.ts', 'data.json', 'a.config.go'])
+      expect(drawn(path)).not.toBe('part');
   });
 });

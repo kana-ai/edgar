@@ -75,6 +75,10 @@ export const run = runId.parse('01900000-0000-7000-8000-000000000001');
 export const base = 'a'.repeat(40);
 export const made = 'b'.repeat(40);
 
+/** A diff of the world's tree with a section for each of its changed paths, as git writes one. */
+export const wholeDiff =
+  'diff --git a/src/button.ts b/src/button.ts\n+  if (busy) return;\ndiff --git a/tests/button.test.ts b/tests/button.test.ts\n+  test();\n';
+
 /**
  * The local commit the fake slot makes at a save.
  * @param count How many saves the run made, this one included.
@@ -131,6 +135,8 @@ export interface World {
   replies: Record<string, string>;
   unasked: string[];
   writers: WriterClaim[];
+  held: boolean | 'unread';
+  editFailure: ProviderError | undefined;
   closed: {
     readonly number: number;
     readonly state: 'merged' | 'closed';
@@ -256,7 +262,11 @@ export interface World {
   readonly evidence: Map<string, EvidenceProvider>;
   keep: Result<Readonly<Record<string, string>>, Problem>;
   publicAddress: string | null;
-  readonly kept: { readonly mount: string; readonly names: readonly string[] }[];
+  readonly kept: {
+    readonly mount: string;
+    readonly names: readonly string[];
+    readonly take?: string;
+  }[];
   now: Date;
   readonly admins: Set<string>;
   readonly levels: Map<string, ReviewLevel>;
@@ -295,6 +305,8 @@ export function world(): World {
     },
     unasked: [],
     writers: [],
+    held: false,
+    editFailure: undefined,
     replies: {
       triage: JSON.stringify({ decision: 'work', reason: 'The button submits twice.', facts: [] }),
       plan: JSON.stringify({
@@ -592,6 +604,7 @@ function forge(state: World): Forge {
     },
     editBody: async (request) => {
       state.edits.push(request);
+      if (state.editFailure !== undefined) return err(state.editFailure);
       return logged(state, 'forge:editBody', undefined);
     },
     contains: async (_repository, ancestor, commit) =>
@@ -795,9 +808,10 @@ export function ports(state: World): CardPorts {
       run: () => Promise.reject(new Error('unused')),
       [Symbol.asyncDispose]: async () => undefined,
     }),
-    keep: async (_context, mount, files) => {
+    keep: async (_context, mount, files, take) => {
       state.log.push(`keep:${mount}`);
-      state.kept.push({ mount, names: files.map((entry) => entry.name) });
+      const names = files.map((entry) => entry.name);
+      state.kept.push({ mount, names, ...(take === undefined ? {} : { take }) });
       return state.keep;
     },
     missed: (_context, mount, failure) => {
@@ -817,6 +831,7 @@ export function ports(state: World): CardPorts {
       state.log.push('claimWriter');
       return state.writers.shift() ?? 'free';
     },
+    pullHeld: async () => (state.held === 'unread' ? err(unexpected) : ok(state.held)),
     releaseWriter: async () => {
       state.log.push('releaseWriter');
     },

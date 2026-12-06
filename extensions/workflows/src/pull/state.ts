@@ -87,11 +87,12 @@ const Discussion = z.strictObject({
   waits: z.int().min(1).max(writerWaitLimit).exactOptional(),
 });
 
-/** After the review was posted on the pull request: the reviewed state with the pull request, the change's diff the discussion reads, and the review. */
+/** After the review was posted on the pull request: the reviewed state with the pull request, the change's diff the discussion reads, the review, and the commit its evidence was taken again at after its push, until the pull request shows that evidence. */
 export const Posted = Reviewed.extend({
   pull: ReviewedPull,
   diff: Reviewable.shape.diff,
   review: Discussion,
+  retook: commitId.exactOptional(),
 });
 /** After the review was posted on the pull request. */
 export type Posted = z.infer<typeof Posted>;

@@ -29,6 +29,21 @@ describe('saidOf', () => {
     ]);
   });
 
+  test('names the folder of what was taken again, and none for a provider whose evidence is missing', () => {
+    const take = 'c'.repeat(40);
+    const said = saidOf([
+      { mount: 'screens', section: '![Home](evidence:a.png)', take },
+      { mount: 'plain', section: 'Seen.' },
+      { mount: 'late', failure: 'error_evidence_late' },
+    ]);
+    expect([...said.labels]).toEqual([[`evidence/screens/${take}/a.png`, 'Home']]);
+    expect([...said.folders]).toEqual([
+      ['screens', `evidence/screens/${take}`],
+      ['plain', 'evidence/plain'],
+      ['late', undefined],
+    ]);
+  });
+
   test('says which provider gave none, and leaves an image without words to its file name', () => {
     const said = saidOf([
       { mount: 'late', failure: 'error_evidence_late' },
