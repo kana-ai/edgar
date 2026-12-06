@@ -112,7 +112,7 @@ const Answer = z.object({
 const call: Call = { operation: 'issues.list', target: undefined, read: true };
 
 /**
- * Widens an issue filter to the cards EDGAR runs still work on or wait on, by id, so their assignee or labels never hide them; with none it is the filter as it was.
+ * Widens an issue filter to the cards EDGAR runs still work on or wait on, by id, so their assignee or labels never hide them; with none it is the filter as it was. A branch of several conditions is spelled as an explicit `and`: Linear matched more than the conditions together when they sat side by side in an `or` branch, such as cards of the team assigned to another person.
  * @param filter The mount's issue filter.
  * @param watched The cards' ids.
  * @returns The filter.
@@ -121,7 +121,10 @@ function orWatched(
   filter: Record<string, unknown>,
   watched: readonly string[],
 ): Record<string, unknown> {
-  return watched.length === 0 ? filter : { or: [filter, { id: { in: watched } }] };
+  if (watched.length === 0) return filter;
+  const conditions = Object.entries(filter).map(([field, condition]) => ({ [field]: condition }));
+  const mount = conditions.length > 1 ? { and: conditions } : filter;
+  return { or: [mount, { id: { in: watched } }] };
 }
 
 /**

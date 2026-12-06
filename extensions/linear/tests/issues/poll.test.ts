@@ -941,6 +941,33 @@ describe('linearFeeder on the cards EDGAR runs still work on or wait on', () => 
     });
   });
 
+  test('spells a mount filter of several conditions as an explicit and beside those cards, for issues and for comments', async () => {
+    const fake = replay([
+      answer(200, {
+        data: {
+          viewer: edgarViewer,
+          issues: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+          comments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+        },
+      }),
+    ]);
+    const feeder = linearFeeder({
+      options: { teams: ['ENG'], label: 'edgar', assigned: 'me' },
+      environment: { LINEAR_API_KEY: new Secret('lin_api_key') },
+      fetch: fake.fetch,
+    });
+    await feeder.poll(null, signal, [upstreamId.parse('issue-7')]);
+    const team = { team: { key: { in: ['ENG'] } } };
+    const label = { labels: { some: { name: { eq: 'edgar' } } } };
+    const watched = { id: { in: ['issue-7'] } };
+    expect(fake.sent[0]?.body).toMatchObject({
+      variables: {
+        filter: { or: [{ and: [team, label, { assignee: { isMe: { eq: true } } }] }, watched] },
+        comments: { issue: { or: [{ and: [team, label] }, watched] } },
+      },
+    });
+  });
+
   test("hears an approval answered on a card handed to a person, on a mount that takes only its user's cards", async () => {
     const { result } = await pollWith([node('c-1', 'approve', 'ana-1')], true, edgarViewer, [
       'issue-7',
