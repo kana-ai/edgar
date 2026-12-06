@@ -219,6 +219,42 @@ export async function followCard(
 }
 
 /**
+ * Lets the run a card starts in another project for one part of a change across repositories start while the open pause allows that card: the card keeps its allowance in its own project and gains the same one, with when it was allowed, in the part's project. A card the pause holds, or no pause, changes nothing, and a part's project that has the card allowed already keeps its one allowance.
+ * @param open The part's transaction.
+ * @param card The card's project and the card.
+ * @param card.project The project of the run that planned the change.
+ * @param card.ticket The card.
+ * @param to The part's project.
+ * @param run The part's run.
+ * @returns Nothing.
+ */
+export async function shareCard(
+  open: DatabaseTransaction,
+  card: CardFamily,
+  to: string,
+  run: RunId,
+): Promise<void> {
+  const pause = await openPause(open);
+  if (pause === undefined) return;
+  const shared = await sql<{ shared: number }>`
+    WITH placed AS (
+      INSERT INTO pause_allowances (pause_id, project_id, ticket, created_at)
+      SELECT pause_id, ${to}::uuid, ticket, created_at FROM pause_allowances
+      WHERE pause_id = ${pause}::uuid AND project_id = ${card.project}::uuid AND ticket = ${card.ticket}
+      ON CONFLICT DO NOTHING
+      RETURNING 1
+    )
+    SELECT count(*)::int AS shared FROM placed`.execute(open);
+  if ((shared.rows[0]?.shared ?? 0) === 0) return;
+  await recordAudit(open, {
+    actor: null,
+    action: 'work.allowed',
+    target: 'workspace',
+    detail: { run, ticket: card.ticket, changed: true },
+  });
+}
+
+/**
  * Takes back every card family the open pause lets start, so the pause holds every card again; the audit row says whether any was allowed.
  * @param open The action's transaction.
  * @param member Who takes them back, or null for the server's own command line.

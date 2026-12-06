@@ -154,6 +154,7 @@ export {
   pauseState,
   pauseWork,
   resumeWork,
+  shareCard,
   type AllowedCard,
   type PauseRecord,
   type PauseState,
