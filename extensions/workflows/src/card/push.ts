@@ -151,6 +151,7 @@ export function textOf(
     left: left === undefined ? null : leftText(left),
     ...(state.landed?.state === 'closed' ? { reopens: state.landed.url } : {}),
     ...(state.touched === undefined ? {} : { touched: state.touched.url }),
+    ...(state.rebased === undefined ? {} : { rebased: state.rebased.url }),
     near: (state.waiting?.near ?? []).flatMap((change) =>
       change.url === undefined ? [] : [{ title: untrusted(change.title), url: change.url }],
     ),

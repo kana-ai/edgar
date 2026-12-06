@@ -24,10 +24,11 @@ const fileLimit = 100;
 /** The most pull requests whose patches, and the most commit pairs whose ancestry, one forge keeps. */
 const keptLimit = 500;
 
-/** One kept list: when it was read, back to which time, and the pull requests. */
+/** One kept list: when it was read, back to which time, how many pages it could read, and the pull requests. */
 interface KeptList {
   readonly at: number;
   readonly since: number;
+  readonly pages: number;
   readonly pulls: readonly ClosedPull[];
 }
 
@@ -39,6 +40,7 @@ export interface ClosedCache {
 }
 
 const closedQuery = `query ($owner: String!, $name: String!, $base: String!, $first: Int!, $files: Int!, $after: String) {
+  viewer { login }
   repository(owner: $owner, name: $name) {
     pullRequests(states: [MERGED, CLOSED], baseRefName: $base, first: $first, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
@@ -77,6 +79,7 @@ const ClosedNode = z.object({
 
 /** The data of one page of the GraphQL list. */
 const ClosedPage = z.object({
+  viewer: z.object({ login: z.string().max(100) }),
   repository: z.object({
     pullRequests: z.object({
       pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().max(200).nullable() }),
@@ -95,13 +98,15 @@ interface PageRead {
 const PullFile = z.object({ filename: z.string().max(1000), patch: z.string().optional() });
 
 /**
- * Maps one GraphQL node to the port's closed pull request: merged or closed, who merged or closed it when GitHub names them, and the commit a merge made.
+ * Maps one GraphQL node to the port's closed pull request: merged or closed, who merged or closed it when GitHub names them, whether that is the token's own account, and the commit a merge made.
  * @param node The node.
  * @param closedAt When it closed.
+ * @param viewer The login of the token's own account.
  * @returns The closed pull request.
  */
-function toClosed(node: z.output<typeof ClosedNode>, closedAt: string): ClosedPull {
+function toClosed(node: z.output<typeof ClosedNode>, closedAt: string, viewer: string): ClosedPull {
   const closer = node.merged ? node.mergedBy : node.timelineItems.nodes[0]?.actor;
+  const self = closer !== undefined && closer !== null && closer.login === viewer;
   return {
     number: node.number,
     url: node.url,
@@ -109,13 +114,14 @@ function toClosed(node: z.output<typeof ClosedNode>, closedAt: string): ClosedPu
     state: node.merged ? 'merged' : 'closed',
     closedAt: new Date(closedAt),
     ...(closer === undefined || closer === null ? {} : { closedBy: closer.login }),
+    ...(self ? { closedBySelf: true } : {}),
     ...(node.merged && node.mergeCommit !== null ? { mergeCommit: node.mergeCommit.oid } : {}),
     paths: (node.files?.nodes ?? []).map((file) => file.path),
   };
 }
 
 /**
- * Lists the repository's pull requests into one branch merged or closed since a time, newest update first: a list kept from the last minute that reaches back as far answers a reader that takes one; any other read goes page by page until a page's last update is older than that time, at most 10 pages of 50, and is kept. A failed read is never kept.
+ * Lists the repository's pull requests into one branch merged or closed since a time, newest update first: a list kept from the last minute that reaches back as far and read as many pages answers a reader that takes one; any other read goes page by page until a page's last update is older than that time, at most the pages asked for and never past 10 of 50, and is kept. A failed read is never kept.
  * shortcut: past 10 pages, and past 100 files of one pull request, the rest is not read; a match there is missed, so the run goes on as it would without the check.
  * @param context The token and the fetcher.
  * @param cache The forge's kept lists.
@@ -142,10 +148,12 @@ export async function closedPulls(
     !request.fresh &&
     kept !== undefined &&
     kept.since <= since &&
+    kept.pages >= request.pages &&
     Date.now() - kept.at < listSeconds * 1000;
   const pulls = usable ? ok(kept.pulls) : await readClosed(context, request, signal);
   if (!pulls.ok) return pulls;
-  if (!usable) cache.lists.set(key, { at: Date.now(), since, pulls: pulls.value });
+  if (!usable)
+    cache.lists.set(key, { at: Date.now(), since, pages: request.pages, pulls: pulls.value });
   return ok(pulls.value.filter((pull) => pull.closedAt.getTime() >= since));
 }
 
@@ -174,8 +182,9 @@ async function readPage(
   );
   if (!read.ok) return read;
   const { nodes, pageInfo } = read.value.repository.pullRequests;
+  const viewer = read.value.viewer.login;
   const pulls = nodes.flatMap((node) =>
-    node.closedAt === null ? [] : [toClosed(node, node.closedAt)],
+    node.closedAt === null ? [] : [toClosed(node, node.closedAt, viewer)],
   );
   const last = nodes.at(-1);
   const older = last === undefined || Date.parse(last.updatedAt) < request.since.getTime();
@@ -183,7 +192,7 @@ async function readPage(
 }
 
 /**
- * Reads the closed pull requests into one branch page by page, newest update first, until a page ends before the earliest close wanted, the list ends, or 10 pages were read; a pull request closed after that time was updated after it too, so none is missed before the limit.
+ * Reads the closed pull requests into one branch page by page, newest update first, until a page ends before the earliest close wanted, the list ends, or the pages asked for, at most 10, were read; a pull request closed after that time was updated after it too, so none is missed before the limit.
  * @param context The token and the fetcher.
  * @param request The repository, the branch and the earliest close.
  * @param signal Cancels the calls.
@@ -196,7 +205,7 @@ async function readClosed(
 ): Promise<Result<readonly ClosedPull[], ProviderError>> {
   const pulls: ClosedPull[] = [];
   let after: string | null = null;
-  for (let page = 0; page < pageLimit; page += 1) {
+  for (let page = 0; page < Math.min(request.pages, pageLimit); page += 1) {
     const read: Result<PageRead, ProviderError> = await readPage(context, request, after, signal);
     if (!read.ok) return read;
     pulls.push(...read.value.pulls);

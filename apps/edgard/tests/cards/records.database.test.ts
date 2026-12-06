@@ -11,7 +11,7 @@ import {
 } from '@edgar/core';
 import { jsonb, transaction, type DatabaseTransaction, type JsonValue } from '@edgar/database';
 import type { LocalContext } from '@edgar/engine';
-import { cardWorkflow, overlapping } from '@edgar/extension-workflows';
+import { cardWorkflow, likeness } from '@edgar/extension-workflows';
 import { freshDatabase, race, type Racer } from '@edgar/database/harness';
 import {
   adminOf,
@@ -2259,7 +2259,7 @@ describe('the claims port', () => {
     await transaction(fresh.database, async (open) => ok(await claimIn(open, later)));
     const seen = await claimsSeen(earlier);
     expect(seen.map((claim) => claim.title)).toEqual(['Card o-later']);
-    expect(seen.some((claim) => overlapping(minimatch, claim.hunks))).toBe(true);
+    expect(seen.some((claim) => likeness(minimatch, claim.hunks) === 'same')).toBe(true);
   });
 
   test('of two runs at the claim at once with the same lines, exactly one claims its branch', async () => {
@@ -2270,7 +2270,7 @@ describe('the claims port', () => {
       async (open, meet) => {
         await meet();
         const listed = await claimsOf(quiet)({ runId: run, step: 'claim', transaction: open });
-        const covered = listed.some((claim) => overlapping(minimatch, claim.hunks));
+        const covered = listed.some((claim) => likeness(minimatch, claim.hunks) === 'same');
         if (!covered) await claimIn(open, run);
         return ok(covered);
       };

@@ -336,10 +336,11 @@ export const Deciding = Triaged.extend({
   }),
 });
 
-/** After the plan was saved and the input and configuration frozen. */
+/** After the plan was saved and the input and configuration frozen; a run sent back to a fresh checkout because a pull request it waited for merged keeps that pull request, so it makes only what is left there, once. */
 export const Planned = Triaged.extend({
   plan: Plan,
   frozen: z.strictObject({ input: json, configuration: json, digest: z.string() }),
+  rebased: LandedPull.exactOptional(),
 });
 
 /** The lines a finding is about, 1-based on the new side of the change, first to last. */
@@ -601,6 +602,7 @@ export const Vetted = Reviewed.extend({
   vetting: Vetting,
   landed: LandedPull.exactOptional(),
   touched: LandedPull.exactOptional(),
+  moved: LandedPull.exactOptional(),
   waiting: z
     .strictObject({ since: z.iso.datetime(), near: z.array(NearChange).max(nearLimit) })
     .exactOptional(),

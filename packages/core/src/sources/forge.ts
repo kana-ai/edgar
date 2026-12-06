@@ -42,7 +42,7 @@ export interface PullRequest {
   readonly private?: boolean;
 }
 
-/** A pull request that left the open state: merged, or closed without merging; `closedBy` names the account that merged or closed it and `mergeCommit` the commit a merge put on the base branch, each absent when the forge does not say; `paths` are the files it changes, as many as the forge lists. */
+/** A pull request that left the open state: merged, or closed without merging; `closedBy` names the account that merged or closed it, `closedBySelf` says the forge's own account closed it, and `mergeCommit` the commit a merge put on the base branch, each absent when the forge does not say; `paths` are the files it changes, as many as the forge lists. */
 export interface ClosedPull {
   readonly number: number;
   readonly url: string;
@@ -50,16 +50,18 @@ export interface ClosedPull {
   readonly state: 'merged' | 'closed';
   readonly closedAt: Date;
   readonly closedBy?: string;
+  readonly closedBySelf?: boolean;
   readonly mergeCommit?: string;
   readonly paths: readonly string[];
 }
 
-/** What a list of closed pull requests asks for: the repository, the branch they went into, the earliest close kept, and whether a list the forge kept from a moment ago may answer, false when the reader must see every close up to now. */
+/** What a list of closed pull requests asks for: the repository, the branch they went into, the earliest close kept, whether a list the forge kept from a moment ago may answer, false when the reader must see every close up to now, and the most pages the forge reads. */
 export interface ClosedPullsRequest {
   readonly repository: RepositoryName;
   readonly base: string;
   readonly since: Date;
   readonly fresh: boolean;
+  readonly pages: number;
 }
 
 /** One file a pull request changes: its path and its hunks in unified diff form against the pull request's base, absent when the forge sends none, such as for a binary or very large file. */

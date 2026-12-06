@@ -1,6 +1,6 @@
 import { ok, problem, type CallFailure, type Result } from '@edgar/core';
 import { Jump, type LocalContext } from '@edgar/engine';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { errors } from '../error';
 import { coveredText, landedText } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
@@ -8,7 +8,9 @@ import {
   changedFilesLimit,
   changedRangesLimit,
   nearLimit,
+  Planned,
   Vetted,
+  type LandedPull,
   type ChangedLines,
   type Halt,
   type NearChange,
@@ -33,43 +35,31 @@ export function bounded(hunks: readonly ChangedLines[]): ChangedLines[] {
 }
 
 /**
- * Whether two changed ranges of one file touch the same base lines: two replaced ranges that share a line, an insertion after a line that a replaced range holds, or two insertions of the same lines after the same line; two insertions of different lines at one spot, such as two new entries at the end of a list, do not overlap.
+ * Whether two changed ranges of one file touch: they share a base line, one ends where the other starts, or both insert at one spot, as of the same base; two different entries added at the end of one list touch.
  * @param left One range.
  * @param right The other range.
- * @returns True when they overlap.
+ * @returns True when they touch.
  */
-function crosses(left: LineRange, right: LineRange): boolean {
-  if (left.count === 0 && right.count === 0)
-    return left.start === right.start && left.added === right.added;
-  if (left.count === 0) return right.start <= left.start && left.start < right.start + right.count;
-  if (right.count === 0) return crosses(right, left);
-  return left.start < right.start + right.count && right.start < left.start + left.count;
+function touches(left: LineRange, right: LineRange): boolean {
+  return left.start <= right.start + right.count && right.start <= left.start + left.count;
 }
 
 /**
- * Whether two changes touch the same base lines of a file they both change; a file kept whole overlaps any change to it.
- * shortcut: the line numbers of both changes are read as of the same base, also when one run's base is a later commit; a commit between them that moves lines can hide or fake an overlap.
- * @param own The changed lines of one change.
- * @param other The changed lines of the other.
- * @returns True when they overlap.
+ * Whether two ranges are the same change wherever it sits: the same count of base lines replaced by the same added lines, by their hash, at any line, since a commit above them moves both; a range that only removes lines must also start at the same line, since what it removes is not hashed.
+ * @param range One range.
+ * @param their The other range.
+ * @returns True when they are the same change.
  */
-export function overlapping(own: readonly ChangedLines[], other: readonly ChangedLines[]): boolean {
-  return own.some((file) =>
-    other.some(
-      (theirs) =>
-        theirs.path === file.path &&
-        (file.ranges.length === 0 ||
-          theirs.ranges.length === 0 ||
-          file.ranges.some((range) => theirs.ranges.some((their) => crosses(range, their)))),
-    ),
-  );
+function equal(range: LineRange, their: LineRange): boolean {
+  const placed = range.added !== '' || their.start === range.start;
+  return placed && their.count === range.count && their.added === range.added;
 }
 
 /** How another change stands against the run's: the same change on every range the run changes, some of the same lines changed differently, a shared file whose changed lines cannot be read, or apart. */
 export type Likeness = 'same' | 'different' | 'unknown' | 'apart';
 
 /**
- * Tells how another change stands against the run's: the same only when every range the run changes is in the other change with the same base lines and the same added lines, by their hash; a file either side keeps whole, added or deleted whole or past the range limit, is unknown, never the same; lines that overlap otherwise are different.
+ * Tells how another change stands against the run's: the same only when every range of every file the run changes is in the other change, as `equal` says; a shared file either side keeps whole, added or deleted whole or past the range limit, is unknown, never the same; ranges of a shared file that touch, as `touches` says, are different; any other change is apart.
  * @param own The run's changed lines.
  * @param other The other change's changed lines.
  * @returns How they stand.
@@ -80,16 +70,14 @@ export function likeness(own: readonly ChangedLines[], other: readonly ChangedLi
   if (shared.length === 0) return 'apart';
   if (shared.some((file) => file.ranges.length === 0 || theirsOf(file.path)?.ranges.length === 0))
     return 'unknown';
-  if (!overlapping(own, other)) return 'apart';
   const same = own.every((file) =>
-    file.ranges.every((range) =>
-      theirsOf(file.path)?.ranges.some(
-        (their) =>
-          their.start === range.start && their.count === range.count && their.added === range.added,
-      ),
-    ),
+    file.ranges.every((range) => theirsOf(file.path)?.ranges.some((their) => equal(range, their))),
   );
-  return same ? 'same' : 'different';
+  if (same) return 'same';
+  const near = shared.some((file) =>
+    file.ranges.some((range) => theirsOf(file.path)?.ranges.some((their) => touches(range, their))),
+  );
+  return near ? 'different' : 'apart';
 }
 
 /** How long a run waits between checks of the open runs that change some of its lines differently, in seconds. */
@@ -100,12 +88,28 @@ const overlapWaitSeconds = 3 * 24 * 3600;
 
 /** Where the claim sends the run: the branch, the wait for other open runs, or its end as covered. */
 type ClaimNext =
+  | Jump<'slot', z.infer<typeof Planned>>
   | Jump<'branch', z.infer<typeof Vetted>>
   | Jump<'overlap-wait', z.infer<typeof Vetted>>
   | Jump<'ended', z.infer<typeof Halt>>;
 
 /**
- * Ends the run as covered when the check before the claim found a pull request that provably makes the same change: always for a merged one, and for one closed without merging unless a team member asked again on the card after it was closed.
+ * Whether a team member asked on the card for a change closed without merging again: in an instruction written after it was closed that names it, by its link or its number.
+ * @param input The run's input.
+ * @param pull The closed pull request.
+ * @returns True when they asked.
+ */
+function askedAgain(input: z.infer<typeof Vetted>['input'], pull: LandedPull): boolean {
+  const { instruction, instructedAt } = input;
+  if (instruction === undefined || instructedAt === undefined) return false;
+  if (Date.parse(instructedAt) <= Date.parse(pull.closedAt)) return false;
+  const number = pull.url.split('/').at(-1) ?? '';
+  const named = new RegExp(`(?:^|[^\\w/])#${number}(?!\\d)`).test(instruction);
+  return instruction.includes(pull.url) || (/^\d+$/.test(number) && named);
+}
+
+/**
+ * Ends the run as covered when the check before the claim found a pull request that provably makes the same change: always for a merged one, and for one closed without merging unless a team member asked for it again, as `askedAgain` says.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The vetted state.
@@ -118,9 +122,7 @@ async function landedEnd(
 ): Promise<Jump<'ended', z.infer<typeof Halt>> | undefined> {
   const { landed } = state;
   if (landed === undefined) return undefined;
-  const asked = state.input.instructedAt;
-  const askedAfter = asked !== undefined && Date.parse(asked) > Date.parse(landed.closedAt);
-  if (landed.state === 'closed' && askedAfter) return undefined;
+  if (landed.state === 'closed' && askedAgain(state.input, landed)) return undefined;
   const found = problem(errors, 'error_change_covered', { title: landed.title, pull: landed.url });
   return halted(ports, context, state, landedText(landed), found);
 }
@@ -138,20 +140,20 @@ function onward(
   near: readonly z.infer<typeof NearChange>[],
 ): ClaimNext {
   const { waiting, ...rest } = state;
-  if (near.length === 0) return new Jump('branch', { ...rest, claimed: true });
+  if (near.length === 0) return new Jump('branch', { ...rest, claimed: true as const });
   const since = waiting?.since ?? ports.now().toISOString();
   const kept = { ...rest, waiting: { since, near: [...near] } };
   if (ports.now().getTime() - Date.parse(since) < overlapWaitSeconds * 1000)
     return new Jump('overlap-wait', kept);
-  return new Jump('branch', { ...kept, claimed: true });
+  return new Jump('branch', { ...kept, claimed: true as const });
 }
 
 /**
- * Claims the run's branch before anything is pushed, under the project's claim lock and in the step's own transaction. A pull request the check before found to make the same change ends the run declined as covered, as `landedEnd` says. Another open run that claimed or pushed the very same change on every range this run changes ends it the same way: its card and the person who started it hear which run and pull request make that change, its thread, when it posted one, hears that it was cancelled, and no other channel is told. An open run that changes some of the same lines differently never covers it: the run waits silently and checks again every 30 minutes, for up to 3 days, then goes on and names it on its pull request. A shared file whose lines cannot be read covers nothing and is noted on the run's log. Any other change records the claim, so the run that claims first pushes and a run that claimed already is never stopped here.
+ * Claims the run's branch before anything is pushed, under the project's claim lock and in the step's own transaction. A pull request the check before found to make the same change ends the run declined as covered, as `landedEnd` says. Another open run that claimed or pushed the very same change on every range this run changes ends it the same way: its card and the person who started it hear which run and pull request make that change, its thread, when it posted one, hears that it was cancelled, and no other channel is told. When a pull request it waited for merged without making the same change, the run goes back to a fresh checkout of the new base, once, and makes there only what is left. An open run that changes some of the same lines differently never covers it: the run waits silently and checks again every 30 minutes, for up to 3 days, then goes on and names it on its pull request. A shared file whose lines cannot be read covers nothing and is noted on the run's log. Any other change records the claim, so the run that claims first pushes and a run that claimed already is never stopped here.
  * @param ports The ports.
  * @param context The step's context, whose transaction holds the lock and stores the claim.
  * @param state The vetted state.
- * @returns The jump to the branch with the claim, to the wait, or to the end as covered.
+ * @returns The jump to the branch with the claim, to the wait, to a fresh checkout, or to the end as covered.
  */
 export async function claimed(
   ports: CardPorts,
@@ -161,6 +163,27 @@ export async function claimed(
   if (state.claimed === true) return ok(new Jump('branch', state));
   const end = await landedEnd(ports, context, state);
   if (end !== undefined) return ok(end);
+  const { moved, ...rest } = state;
+  if (moved !== undefined && state.rebased === undefined && state.input.base === null)
+    return ok(new Jump('slot', { ...plannedFields.parse(rest), replan: null, rebased: moved }));
+  return ok(await compared(ports, context, rest));
+}
+
+/** The planned state's fields alone: parsing a later stage's state with it drops what the later stages added. */
+const plannedFields = z.object(Planned.shape);
+
+/**
+ * Compares the run's change with the other open runs, as `claimed` says.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The vetted state.
+ * @returns Where the run goes.
+ */
+async function compared(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Vetted>,
+): Promise<ClaimNext> {
   const own = state.rounds.at(-1)?.hunks ?? [];
   const claims = (await ports.claims(context)).map((claim) => ({
     claim,
@@ -171,7 +194,7 @@ export async function claimed(
     const pull = covering.pull ?? 'no pull request yet';
     const found = problem(errors, 'error_change_covered', { title: covering.title, pull });
     const text = coveredText(covering.title, covering.pull);
-    return ok(await halted(ports, context, state, text, found));
+    return halted(ports, context, state, text, found);
   }
   for (const { claim } of claims.filter((entry) => entry.likeness === 'unknown'))
     ports.unchecked(context, problem(errors, 'error_change_unknown', { title: claim.title }));
@@ -182,7 +205,7 @@ export async function claimed(
       title: claim.title,
       ...(claim.pull === undefined ? {} : { url: claim.pull }),
     }));
-  return ok(onward(ports, state, near));
+  return onward(ports, state, near);
 }
 
 /**

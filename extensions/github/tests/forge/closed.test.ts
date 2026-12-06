@@ -39,15 +39,23 @@ function contextWith(answers: readonly (Response | Error)[]) {
  * Asks for the closed pull requests into main since a time.
  * @param since The earliest close.
  * @param fresh Whether a kept list may not answer.
+ * @param pages The most pages to read.
  * @returns The request.
  */
-function into(since: string, fresh = false) {
-  return { repository: 'octo/example', base: 'main', since: new Date(since), fresh } as const;
+function into(since: string, fresh = false, pages = 10) {
+  return {
+    repository: 'octo/example',
+    base: 'main',
+    since: new Date(since),
+    fresh,
+    pages,
+  } as const;
 }
 
 /** The GraphQL answer listing one merged and one closed pull request, as GitHub sends it. */
 const listed = {
   data: {
+    viewer: { login: 'acme-reviewer' },
     repository: {
       pullRequests: {
         pageInfo: { hasNextPage: false, endCursor: null },
@@ -83,7 +91,7 @@ const listed = {
 };
 
 describe('closedPulls', () => {
-  test('lists merged and closed pull requests since a time, with who closed each and the merge commit', async () => {
+  test("lists merged and closed pull requests since a time, with who closed each, whether the token's own account did, and the merge commit", async () => {
     const { context, cache, sent } = contextWith([answer(200, listed)]);
     expect(await closedPulls(context, cache, into('2025-10-01T00:00:00Z'), signal)).toEqual({
       ok: true,
@@ -105,6 +113,7 @@ describe('closedPulls', () => {
           state: 'closed',
           closedAt: new Date('2025-11-01T12:00:00Z'),
           closedBy: 'acme-reviewer',
+          closedBySelf: true,
           paths: ['package.json'],
         },
       ],
@@ -133,6 +142,7 @@ describe('closedPulls', () => {
   test('reads the next page until a page reaches back past the earliest close, then stops', async () => {
     const page = (cursor: string | null, updatedAt: string, number: number) => ({
       data: {
+        viewer: { login: 'acme-bot' },
         repository: {
           pullRequests: {
             pageInfo: { hasNextPage: true, endCursor: cursor },
@@ -158,6 +168,36 @@ describe('closedPulls', () => {
     expect(read.ok && read.value.map((pull) => pull.number)).toEqual([50, 49]);
     expect(sent).toHaveLength(3);
     expect(sent[1]?.body).toMatchObject({ variables: { after: 'c1' } });
+  });
+
+  test('reads no more pages than asked, and a kept list of fewer pages never answers a reader that asks for more', async () => {
+    const page = (cursor: string, number: number) => ({
+      data: {
+        viewer: { login: 'acme-bot' },
+        repository: {
+          pullRequests: {
+            pageInfo: { hasNextPage: true, endCursor: cursor },
+            nodes: [
+              {
+                ...listed.data.repository.pullRequests.nodes[1],
+                number,
+                closedAt: '2026-01-01T00:00:00Z',
+                updatedAt: '2026-01-01T00:00:00Z',
+              },
+            ],
+          },
+        },
+      },
+    });
+    const answers = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => answer(200, page(`c${n}`, n)));
+    const { context, cache, sent } = contextWith(answers);
+    const since = '2025-12-01T00:00:00Z';
+    expect((await closedPulls(context, cache, into(since, false, 3), signal)).ok).toBe(true);
+    expect(sent).toHaveLength(3);
+    expect((await closedPulls(context, cache, into(since, false, 3), signal)).ok).toBe(true);
+    expect(sent).toHaveLength(3);
+    await closedPulls(context, cache, into(since, false, 5), signal);
+    expect(sent).toHaveLength(8);
   });
 
   test('refuses a bad repository name without a request', async () => {

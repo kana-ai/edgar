@@ -443,7 +443,7 @@ export function coveredText(title: string, pull: string | undefined): string {
 }
 
 /**
- * The comment a card gets when a pull request merged since the run's base, or closed without merging lately, already makes the same change, so this run pushes nothing: merged names it, closed names it and who closed it, and says how to ask for the change again.
+ * The comment a card gets when a pull request merged since the run's base, or closed without merging lately, already makes the same change, so this run pushes nothing: merged names it, closed names it and who closed it, and says that a reply naming it asks for the change again.
  * @param pull The pull request.
  * @returns The comment.
  */
@@ -452,7 +452,7 @@ export function landedText(pull: LandedPull): string {
   if (pull.state === 'merged')
     return `I stopped before pushing anything: this change is already merged in ${pull.url} ("${title}"), so a new pull request would only repeat it. If anything is left to do, ask again on this card and say what.`;
   const by = pull.closedBy === undefined ? '' : ` by \`${pull.closedBy}\``;
-  return `I stopped before pushing anything: the same change was closed without merging${by} in ${pull.url} ("${title}"). If it is still needed, ask again on this card and say why, and I will open it again.`;
+  return `I stopped before pushing anything: the same change was closed without merging${by} in ${pull.url} ("${title}"). If it is still needed, reply on this card naming that pull request, by its link or its number, and say why, and I will open it again.`;
 }
 
 /**

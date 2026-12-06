@@ -25,7 +25,7 @@ const team = {
 /** The same card, which a team member asked Edgar to work on again with an instruction. */
 const askedAgain = {
   ...team,
-  instruction: 'Upgrade minimatch again; the earlier pull request was closed by mistake.',
+  instruction: 'Upgrade minimatch again; #33 was closed by mistake.',
   instructedAt: '2026-01-02T04:00:00Z',
 };
 
@@ -49,6 +49,9 @@ const otherUpgrade = upgrade
 
 /** The same upgrade to another version: the same line, other content. */
 const otherVersion = upgrade.replace('+    "minimatch": "^3.1.2",', '+    "minimatch": "^3.1.1",');
+
+/** The pull request of an open run that changes the same line to another version, then merges. */
+const mergedNear = 'https://example.com/octo/example/pull/39';
 
 /** The merge commit of the merged pull request. */
 const mergeCommit = 'c'.repeat(40);
@@ -288,9 +291,9 @@ describe('a pull request merged or closed lately covers only the very same chang
     expect(state.drafts).toHaveLength(1);
   });
 
-  test("a pull request its own card's runs closed never covers the run, and one they merged still does", async () => {
+  test("a pull request its own card's runs opened that the forge's own account closed never covers the run; one a person closed, or one they merged, still does", async () => {
     const closed = world();
-    closed.closedPulls = ok([closedPull(37, 'closed')]);
+    closed.closedPulls = ok([{ ...closedPull(37, 'closed'), closedBySelf: true }]);
     closed.patches.set(37, [{ path: 'package.json', patch: upgrade }]);
     closed.family = ['https://example.com/octo/example/pull/37'];
     expect((await drive(flow(closed), closed, team)).cancelled).toBeUndefined();
@@ -299,16 +302,48 @@ describe('a pull request merged or closed lately covers only the very same chang
     merged.patches.set(38, [{ path: 'package.json', patch: upgrade }]);
     merged.family = ['https://example.com/octo/example/pull/38'];
     expect((await drive(flow(merged), merged, team)).cancelled?.code).toBe('error_change_covered');
+    const rejected = world();
+    rejected.closedPulls = ok([closedPull(37, 'closed')]);
+    rejected.patches.set(37, [{ path: 'package.json', patch: upgrade }]);
+    rejected.family = ['https://example.com/octo/example/pull/37'];
+    const ended = await drive(flow(rejected), rejected, team);
+    expect(ended.cancelled?.code).toBe('error_change_covered');
+  });
+
+  test('a pull request merged before the run read its base never covers the run, even when the forge cannot place it', async () => {
+    const state = world();
+    const early = { ...closedPull(31, 'merged'), closedAt: new Date('2026-01-01T00:00:00Z') };
+    state.closedPulls = ok([early]);
+    state.patches.set(31, [{ path: 'package.json', patch: upgrade }]);
+    expect((await drive(flow(state), state, team)).cancelled).toBeUndefined();
+    expect(state.drafts).toHaveLength(1);
   });
 
   test.each([
     ['written before the close', { ...askedAgain, instructedAt: '2026-01-01T00:00:00Z' }],
     ['with no time', { ...team, instruction: askedAgain.instruction }],
-  ])('an instruction %s does not reopen a closed change', async (_when, input) => {
+    ['that names no pull request', { ...askedAgain, instruction: 'Please upgrade minimatch.' }],
+    ['that names another pull request', { ...askedAgain, instruction: 'Redo it as in #330.' }],
+  ])(
+    'an instruction %s does not reopen a closed change, and the card says how to',
+    async (_when, input) => {
+      const state = world();
+      state.closedPulls = ok([closedPull(33, 'closed')]);
+      state.patches.set(33, [{ path: 'package.json', patch: upgrade }]);
+      expect((await drive(flow(state), state, input)).cancelled?.code).toBe('error_change_covered');
+      expect(endedComment(state)).toContain('reply on this card naming that pull request');
+    },
+  );
+
+  test('an instruction written after the close that links the closed pull request reopens it', async () => {
     const state = world();
     state.closedPulls = ok([closedPull(33, 'closed')]);
     state.patches.set(33, [{ path: 'package.json', patch: upgrade }]);
-    expect((await drive(flow(state), state, input)).cancelled?.code).toBe('error_change_covered');
+    const input = {
+      ...askedAgain,
+      instruction: 'Redo https://example.com/octo/example/pull/33 please.',
+    };
+    expect((await drive(flow(state), state, input)).cancelled).toBeUndefined();
   });
 
   test('a merged match ends the run even when a person asked again, and wins over a closed one listed first', async () => {
@@ -352,19 +387,15 @@ describe('a pull request merged or closed lately covers only the very same chang
 });
 
 describe('a run that waited for an open run changing the same lines differently', () => {
-  test.each([
-    ['the very same change, ends covered', upgrade, 'error_change_covered'],
-    ['another change, goes on', otherVersion, undefined],
-  ] as const)('once that pull request merged with %s', async (_what, patch, code) => {
+  /**
+   * A world whose run waits for an open run changing the same line to 3.1.1, which then merges with the given patch.
+   * @param patch The merged pull request's patch.
+   * @returns The world.
+   */
+  function waitingOn(patch: string): World {
     const state = world();
     const near = patchLines({ path: 'package.json', patch: otherVersion });
-    state.claims = [
-      {
-        title: 'Bump minimatch to 3.1.1',
-        pull: 'https://example.com/octo/example/pull/39',
-        hunks: [near],
-      },
-    ];
+    state.claims = [{ title: 'Bump minimatch to 3.1.1', pull: mergedNear, hunks: [near] }];
     state.effects['overlap-wait'] = [
       (now) => {
         now.claims = [];
@@ -372,9 +403,48 @@ describe('a run that waited for an open run changing the same lines differently'
         now.patches.set(39, [{ path: 'package.json', patch }]);
       },
     ];
+    return state;
+  }
+
+  test('once that pull request merged the very same change, ends covered', async () => {
+    const state = waitingOn(upgrade);
     const driven = await drive(flow(state), state, team);
     expect(driven.reached).toContain('overlap-again');
-    expect(driven.cancelled?.code).toBe(code);
+    expect(driven.cancelled?.code).toBe('error_change_covered');
+    expect(state.drafts).toEqual([]);
+  });
+
+  test('once that pull request merged another change, makes again on a fresh checkout only what is left, naming it', async () => {
+    const state = waitingOn(otherVersion);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'slot')).toHaveLength(2);
+    expect(driven.reached.filter((step) => step === 'implement')).toHaveLength(2);
+    expect(state.drafts).toHaveLength(1);
+    expect(state.drafts[0]?.body).toContain(mergedNear);
+  });
+
+  test('once that pull request merged another change that leaves nothing to do, ends covered as already merged there', async () => {
+    const state = waitingOn(otherVersion);
+    state.effects['implement'] = [
+      () => undefined,
+      (now) => {
+        now.tree = { ...now.tree, changed: [], hunks: [] };
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_change_covered');
+    expect(endedComment(state)).toContain(`already merged in ${mergedNear}`);
+    expect(state.drafts).toEqual([]);
+  });
+
+  test('a check after the wait may take the list the forge kept and reads at most 3 pages', async () => {
+    const state = waitingOn(otherVersion);
+    await drive(flow(state), state, team);
+    const again = state.closedReads
+      .map((read) => read.request)
+      .find((request) => request.pages === 3);
+    expect(again).toMatchObject({ fresh: false, pages: 3 });
   });
 });
 

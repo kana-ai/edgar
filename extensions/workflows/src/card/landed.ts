@@ -246,7 +246,7 @@ async function closedMatch(
 }
 
 /**
- * Picks the pull requests a check compares: those that share a file with the change, merged after the run's base was read when it knows when, and closed without merging in the last 30 days by anyone but its card's own runs, at most 10 of each, newest first, the window applied first.
+ * Picks the pull requests a check compares: those that share a file with the change, merged after the run's base was read when it knows when, and closed without merging in the last 30 days, but for one its card's own runs opened that the forge's own account closed, at most 10 of each, newest first, the window applied first.
  * @param search What the check reads against.
  * @param pulls The pull requests the forge listed.
  * @param now The time now.
@@ -269,13 +269,13 @@ function candidates(
     (pull) =>
       pull.state === 'closed' &&
       pull.closedAt.getTime() >= now - closedDays * day &&
-      !search.family.has(pull.url),
+      !(search.family.has(pull.url) && pull.closedBySelf === true),
   );
   return { merged: merged.slice(0, candidateLimit), closed: closed.slice(0, candidateLimit) };
 }
 
 /**
- * Compares the run's change with the pull requests the forge listed: a merged one that provably makes it wins, then a closed one that does, else a closed one that changed some of the same lines differently.
+ * Compares the run's change with the pull requests the forge listed: a merged one that provably makes it wins, then a closed one that does, else a closed one that changed some of the same lines differently; a merged one the run waited for, which makes another change, is kept as `moved`.
  * @param ports The ports.
  * @param context The step's context.
  * @param forge The project's forge.
@@ -289,12 +289,17 @@ async function matched(
   forge: Forge,
   search: Search,
   pulls: readonly ClosedPull[],
-): Promise<Result<{ landed?: LandedPull; touched?: LandedPull }, ProviderError>> {
+): Promise<
+  Result<{ landed?: LandedPull; touched?: LandedPull; moved?: LandedPull }, ProviderError>
+> {
   const { merged, closed } = candidates(search, pulls, ports.now().getTime());
   const first = await mergedMatch(ports, context, forge, search, merged);
   if (!first.ok) return first;
   if (first.value !== undefined) return ok({ landed: landedOf(first.value) });
-  return closedMatch(ports, context, forge, search, closed);
+  const awaited = new Set((search.state.waiting?.near ?? []).map((change) => change.url));
+  const moved = merged.find((pull) => awaited.has(pull.url));
+  const rest = await closedMatch(ports, context, forge, search, closed);
+  return rest.ok && moved !== undefined ? ok({ ...rest.value, moved: landedOf(moved) }) : rest;
 }
 
 /**
@@ -310,7 +315,7 @@ function sinceOf(state: z.infer<typeof Vetted>, now: number): Date {
 }
 
 /**
- * Before the claim, reads afresh the pull requests into the project's default branch merged since the run's base and those closed without merging in the last 30 days, by anyone but the runs of its own card, and keeps for the claim the one that provably makes the same change, or a closed one that changed some of the same lines differently, which its pull request then names. Every forge read is background work, so a low quota refuses it first; a forge that cannot list them, a rate limit or any failure to read is noted on the run's log and leaves the run as it would be without the check, never covered and never failed. A run that claimed its branch and a run with no changed lines are not checked, and a replay ends at vetting, before this step.
+ * Before the claim, reads afresh the pull requests into the project's default branch merged since the run's base and those closed without merging in the last 30 days, and keeps for the claim what `matched` finds; after a wait for other runs it may take the list the forge kept from the last minute and reads at most 3 pages. Every forge read is background work, so a low quota refuses it first; a forge that cannot list them, a rate limit or any failure to read is noted on the run's log and leaves the run as it would be without the check, never covered and never failed. A run that claimed its branch and a run with no changed lines are not checked, and a replay ends at vetting, before this step.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The vetted state.
@@ -332,7 +337,8 @@ export async function landedChecked(
   const { repository, defaultBranch } = state.project;
   const since = sinceOf(state, ports.now().getTime());
   const background = inBackground(signal);
-  const request = { repository, base: defaultBranch, since, fresh: true };
+  const again = state.waiting !== undefined;
+  const request = { repository, base: defaultBranch, since, fresh: !again, pages: again ? 3 : 10 };
   const listed = await forge.closedPulls(request, background);
   if (!listed.ok) return ok(unread(ports, context, state, listed.error));
   const search = { state, own, family: new Set(family.value), signal: background };
@@ -390,6 +396,7 @@ export async function recentRead(
     base: defaultBranch,
     since: new Date(now - closedDays * day),
     fresh: false,
+    pages: 10,
   };
   const listed = await forge.closedPulls(request, inBackground(signal));
   if (!listed.ok) return ok(unread(ports, context, state, listed.error));
