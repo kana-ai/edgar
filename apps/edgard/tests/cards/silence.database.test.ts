@@ -203,7 +203,7 @@ describe("closing a run's own item", () => {
     expect(answers).toEqual({ ok: true, value: [true, true, true] });
     expect(rows).toEqual([
       {
-        dedupe_key: `silence:${alert}`,
+        dedupe_key: `silence:${alert}:acme/api/dependabot/7`,
         payload: {
           mount: 'github-alerts',
           upstreamId: 'acme/api/dependabot/7',
@@ -214,6 +214,43 @@ describe("closing a run's own item", () => {
         },
       },
     ]);
+  });
+
+  test('owes one close for its own item and one for each other finding its batch carries, each once, keyed by the run and the item', async () => {
+    const { alert } = await seeded('batched');
+    const riders = ['acme/api/dependabot/8', 'acme/api/dependabot/9', 'acme/api/dependabot/10'];
+    await fresh.database
+      .updateTable('runs')
+      .set({
+        input: jsonb({
+          item: { findings: ['scan/7'] },
+          riders: riders.map((id, index) => ({ upstreamId: id, findings: [`scan/${index + 8}`] })),
+        }),
+        created_at: new Date('2026-11-18T08:00:00Z'),
+      })
+      .where('id', '=', alert)
+      .execute();
+    const { answers, rows } = await closedTwice(new Set(['github-alerts']), alert);
+    expect(answers).toEqual({ ok: true, value: [true, true, true] });
+    const owed = rows
+      .map((row) => ({ key: row.dedupe_key, payload: row.payload }))
+      .toSorted((left, right) => left.key.localeCompare(right.key));
+    const items = ['acme/api/dependabot/7', ...riders].toSorted((left, right) =>
+      `silence:${alert}:${left}`.localeCompare(`silence:${alert}:${right}`),
+    );
+    expect(owed).toEqual(
+      items.map((id) => ({
+        key: `silence:${alert}:${id}`,
+        payload: {
+          mount: 'github-alerts',
+          upstreamId: id,
+          note: words.note,
+          reason: 'inaccurate',
+          decidedAt: '2026-11-18T08:00:00.000Z',
+          findings: [`scan/${id.split('/').at(-1) ?? ''}`],
+        },
+      })),
+    );
   });
 
   test('is neither offered nor owed when its mount cannot close findings, or the run came from no feed', async () => {

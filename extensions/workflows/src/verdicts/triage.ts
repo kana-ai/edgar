@@ -11,25 +11,31 @@ const CitedFact = z.union([FactRef, z.unknown().transform(() => undefined)]);
 /** The pull request a "review" decision names: its repository and number. */
 const ReviewedPull = PullWatch.pick({ repository: true, number: true });
 
-/** The close of a scanner finding triage proposes to a person: the note the scanner keeps, and why; never that a person accepts the risk, which is theirs to say. */
-export const ProposedClose = z.strictObject({
-  note: prose(160),
-  reason: silenceReason.exclude(['accepted']),
-});
-
-/** What a move names as its proof: a file in a repository of the project it moves to, and one line of that file that shows the code, which Edgar checks on the default branch before the move. */
+/** What a move or a close names as its proof: a file in a repository, of the project a move goes to or of the run's own project for a close, and one line of that file that shows the code, which Edgar checks on the default branch first. */
 export const MoveProof = z.strictObject({
   repository: PullWatch.shape.repository,
   path: z.string().trim().min(1).max(500),
   quote: z.string().trim().min(1).max(300),
 });
-/** What a move names as its proof. */
+/** What a move or a close names as its proof. */
 export type MoveProof = z.infer<typeof MoveProof>;
+
+/** The most proof lines one close names. */
+export const closeProofLimit = 5;
+
+/** The close of a scanner finding triage or the planner proposes: the note the scanner keeps, why, and from 1 to 5 lines of the run's own repository that show the code checked; never that a person accepts the risk, which is theirs to say. A close stored before proofs were asked for has none, and a close with none is never taken. */
+export const ProposedClose = z.strictObject({
+  note: prose(160),
+  reason: silenceReason.exclude(['accepted']),
+  proof: z.array(MoveProof).max(closeProofLimit).default([]),
+});
+/** A close triage or the planner proposes. */
+export type ProposedClose = z.infer<typeof ProposedClose>;
 
 /** A flag the model sets, or undefined for any other value, so it never sinks the decision. */
 const Flag = z.union([z.boolean(), z.unknown().transform(() => undefined)]);
 
-/** What triage decides about a card assigned to Edgar: "work" goes on to a plan, "nothing" ends the run with the reason on the card, "person" ends it and tells a person where questions go, "review" asks for a review of the pull request it names and ends the run, "move" hands a finding to the project it names, and "wait" waits for the earlier run it names in `run`, by its card's link, to plan, then triages again; "person" may say in `ask`, in one sentence, what the person must do, and in `close` how to close the finding the card is in its scanner, a close that cannot be read being left out, so it never sinks the decision; "move" may name in `proof` the file that shows the code is in the project it moves to, a proof that cannot be read being left out too; and "elsewhere" says a decline rests on the code being in another project; it never asks first, since an assigned card means go. Its reason is cut at a word past 1000 characters, since no step branches on it, and an answer that leaves its facts out cites none. */
+/** What triage decides about a card assigned to Edgar: "work" goes on to a plan, "nothing" ends the run with the reason on the card, "person" ends it and tells a person where questions go, "review" asks for a review of the pull request it names and ends the run, "move" hands a finding to the project it names, and "wait" waits for the earlier run it names in `run`, by its card's link, to plan, then triages again; "person" may say in `ask`, in one sentence, what the person must do, and in `close` how to close the finding the card is in its scanner, with the lines of code that prove it, a close that cannot be read being left out, so it never sinks the decision; "move" may name in `proof` the file that shows the code is in the project it moves to, a proof that cannot be read being left out too; and "elsewhere" says a decline rests on the code being in another project; it never asks first, since an assigned card means go. Its reason is cut at a word past 1000 characters, since no step branches on it, and an answer that leaves its facts out cites none. */
 export const TriageAnswer = z
   .strictObject({
     decision: z.enum(['work', 'nothing', 'person', 'review', 'move', 'wait']),

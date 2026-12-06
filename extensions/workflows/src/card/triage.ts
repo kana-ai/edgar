@@ -1,6 +1,7 @@
 import { ok, operationId, problem, type CallFailure, type Result } from '@edgar/core';
 import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import { z } from 'zod';
+import type { FactRef } from '@edgar/agents';
 import { errors } from '../error';
 import {
   declinedNotice,
@@ -13,7 +14,7 @@ import {
 import type { CardPorts } from '../shared/ports';
 import { closeOffered, closed } from './close';
 import { handedOver } from './move';
-import { disproof } from './proof';
+import { closeHeld, disproof } from './proof';
 import { forgeOf } from './push';
 import {
   Asking,
@@ -36,10 +37,11 @@ import {
   type TriageVerdict,
 } from '../verdicts/triage';
 
-/** A triage reply, with each commit a decline cites that Edgar could not confirm on the project's default branch, a reply stored before the check read as none, for a review, the link of the pull request Edgar asked to review with its address, which a reply stored before it lacks, or why it could not ask, and, for a move, why its proof did not hold, absent when it held, could not be checked or was never checked. */
+/** A triage reply, with each commit a decline cites that Edgar could not confirm on the project's default branch, a reply stored before the check read as none, for a review, the link of the pull request Edgar asked to review with its address, which a reply stored before it lacks, or why it could not ask, for a move, why its proof did not hold, absent when it held, could not be checked or was never checked, and, for a proposed close, whether every proof line held and every commit it cites is on the default branch, absent when not or for a reply stored before the check. */
 export const Confirmed = Reply.extend({
   unconfirmed: z.array(z.string().min(1).max(300)).max(20).default([]),
   disproved: z.string().min(1).max(300).optional(),
+  proven: z.boolean().optional(),
   review: z
     .union([
       z.strictObject({
@@ -163,12 +165,54 @@ async function tipOf(
 }
 
 /**
- * Asks for the review a "review" decision names, checks the file a "move" names as its proof, and checks the facts a "nothing" decline or a proposed close rests on before the run acts on it: each commit it cites must be in the project's repository and on its default branch, read through the forge, or for a replay on the base it was pinned to, and any other fact it cites cannot be checked here, so it is listed, as is a fact that could not be read. A decline that cites no fact, and every other decision, passes as it is. A temporary forge failure is returned, so the step is tried again; anything else that cannot be confirmed is listed.
+ * Lists each commit a decline or a close cites that Edgar could not confirm: it must be in the project's repository and on its default branch, read through the forge, or for a replay on the base it was pinned to. A temporary forge failure is returned, so the step is tried again.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param seen The run's state at triage.
+ * @param commits The commits cited.
+ * @param signal Stops the forge calls.
+ * @returns Why each commit that could not be confirmed was not, or a temporary failure.
+ */
+async function unconfirmedCommits(
+  ports: CardPorts,
+  context: StepContext,
+  seen: z.infer<typeof Seen>,
+  commits: readonly Extract<FactRef, { kind: 'commit' }>[],
+  signal: AbortSignal,
+): Promise<Result<readonly string[], CallFailure>> {
+  if (commits.length === 0) return ok([]);
+  const { project } = seen;
+  const forge = forgeOf(ports, project.mount);
+  if (!forge.ok) return forge;
+  const tip = await tipOf(ports, context, seen, signal);
+  if (!tip.ok) return tip;
+  const failed: string[] = [];
+  for (const fact of commits) {
+    const short = fact.sha.slice(0, 12);
+    const compare = forge.value.contains;
+    if (fact.repository.toLowerCase() !== project.repository.toLowerCase()) {
+      failed.push(`${short} is in ${fact.repository}, not in ${project.repository}`);
+      continue;
+    }
+    if (tip.value === undefined || compare === undefined) {
+      failed.push(`${short} could not be compared with ${project.defaultBranch}`);
+      continue;
+    }
+    const held = await compare(project.repository, fact.sha, tip.value, signal);
+    if (!held.ok && held.error.retry === 'temporary') return held;
+    if (!held.ok) failed.push(`${short} could not be found in ${project.repository}`);
+    else if (!held.value) failed.push(`${short} is not on ${project.defaultBranch}`);
+  }
+  return ok(failed);
+}
+
+/**
+ * Asks for the review a "review" decision names, checks the file a "move" names as its proof, and checks a "nothing" decline or a proposed close before the run acts on it. Each commit either cites must be confirmed; any other fact a decline cites cannot be checked here, so it is listed, as is a fact that could not be read. A close is proven only when every line of its proof holds on the default branch and every commit it cites is confirmed, since its proof lines, not its other facts, show the code. Every other decision passes as it is. A temporary forge failure is returned, so the step is tried again.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply Triage's reply.
  * @param signal Stops the forge calls.
- * @returns The reply with the commits that could not be confirmed or the review's outcome, or a temporary failure.
+ * @returns The reply with what could not be confirmed, whether a close is proven, or the review's outcome, or a temporary failure.
  */
 export async function confirmed(
   ports: CardPorts,
@@ -184,35 +228,19 @@ export async function confirmed(
   const closing = verdict.decision === 'person' && verdict.close !== undefined;
   if (verdict.decision !== 'nothing' && !closing) return ok({ text: reply.text, unconfirmed: [] });
   const commits = verdict.facts.flatMap((fact) => (fact.kind === 'commit' ? [fact] : []));
-  const unconfirmed = verdict.facts.flatMap((fact) =>
+  const unchecked = verdict.facts.flatMap((fact) =>
     fact.kind === 'commit' ? [] : [`${factName(fact)} cannot be checked at triage`],
   );
-  if (verdict.unreadable > 0) unconfirmed.push(unreadableFacts(verdict.unreadable));
-  if (commits.length === 0) return ok({ text: reply.text, unconfirmed });
+  if (verdict.unreadable > 0) unchecked.push(unreadableFacts(verdict.unreadable));
+  if (commits.length === 0 && !closing) return ok({ text: reply.text, unconfirmed: unchecked });
   const stored = await carried(ports, context, 'triage', Seen);
   if (!stored.ok) return stored;
-  const { project } = stored.value;
-  const forge = forgeOf(ports, project.mount);
-  if (!forge.ok) return forge;
-  const tip = await tipOf(ports, context, stored.value, signal);
-  if (!tip.ok) return tip;
-  for (const fact of commits) {
-    const short = fact.sha.slice(0, 12);
-    const compare = forge.value.contains;
-    if (fact.repository.toLowerCase() !== project.repository.toLowerCase()) {
-      unconfirmed.push(`${short} is in ${fact.repository}, not in ${project.repository}`);
-      continue;
-    }
-    if (tip.value === undefined || compare === undefined) {
-      unconfirmed.push(`${short} could not be compared with ${project.defaultBranch}`);
-      continue;
-    }
-    const held = await compare(project.repository, fact.sha, tip.value, signal);
-    if (!held.ok && held.error.retry === 'temporary') return held;
-    if (!held.ok) unconfirmed.push(`${short} could not be found in ${project.repository}`);
-    else if (!held.value) unconfirmed.push(`${short} is not on ${project.defaultBranch}`);
-  }
-  return ok({ text: reply.text, unconfirmed });
+  const failed = await unconfirmedCommits(ports, context, stored.value, commits, signal);
+  if (!failed.ok) return failed;
+  const unconfirmed = [...unchecked, ...failed.value];
+  if (!closing || failed.value.length > 0) return ok({ text: reply.text, unconfirmed });
+  const proven = await closeHeld(ports, stored.value.project, verdict.close, signal);
+  return ok({ text: reply.text, unconfirmed, ...(proven ? { proven } : {}) });
 }
 
 /**
@@ -271,12 +299,12 @@ async function declined(
 }
 
 /**
- * Follows triage's "person": a proposed close is taken when the mount can close it and every fact triage cited checked out, since closing a finding on a reading nothing proved could hide a real one; any other card ends with what a person must do, since only a person can do it and asking whether to work on it adds nothing.
+ * Follows triage's "person": a proposed close is taken when the mount can close it and its proof held, since closing a finding on a reading nothing proved could hide a real one; any other card ends with what a person must do, since only a person can do it and asking whether to work on it adds nothing.
  * @param ports The ports.
  * @param context The step's context, whose transaction the decision or comment joins.
  * @param seen The seen state.
  * @param verdict Triage's reason, the act it names and the close it proposes.
- * @param proven Whether triage cited facts and every one checked out.
+ * @param proven Whether every line of the close's proof held and every commit it cites is on the default branch.
  * @returns The question the wait holds, or the jump that ends the run.
  */
 async function personHandled(
@@ -448,7 +476,7 @@ function ruling(
 }
 
 /**
- * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run, unless a commit it cites could not be confirmed on the default branch, or the card is a scanner finding and the decline cites no fact, when the card is worked instead; "person" asks a person on a team card, whether to close the finding in its scanner when triage proposed that and its mount can, else whether to work on it after all or stop, and on an outside author's card tells the card why and ends the run; "review" tells the card the review it asked for is on the pull request and ends the run done, or goes to a person when Edgar could not ask for it; "move" hands a finding to the project it names, or works it here when it cannot go there, and goes back to triage once first when its proof did not hold, and is worked here when it still does not; a "nothing" or "person" with "elsewhere": true goes back once for a move with a proof or work, and is worked when triage gives it again; "wait" waits on time for the earlier run it names and triages again, telling nobody, and is worked with its reason when that run planned, ended or is not listed, or the run waited `waitLimit` times. No person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "person", so it waits on a person and is never declined.
+ * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run, unless a commit it cites could not be confirmed on the default branch, or the card is a scanner finding and the decline cites no fact, when the card is worked instead; "person" closes the finding in its scanner on a team card when triage proposed it with a proof that held and its mount can, the main card and each other finding its batch carries, and otherwise tells the card what a person must do and ends the run; "review" tells the card the review it asked for is on the pull request and ends the run done, or goes to a person when Edgar could not ask for it; "move" hands a finding to the project it names, or works it here when it cannot go there, and goes back to triage once first when its proof did not hold, and is worked here when it still does not; a "nothing" or "person" with "elsewhere": true goes back once for a move with a proof or work, and is worked when triage gives it again; "wait" waits on time for the earlier run it names and triages again, telling nobody, and is worked with its reason when that run planned, ended or is not listed, or the run waited `waitLimit` times. No person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "person", so it waits on a person and is never declined.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or question joins.
  * @param reply Triage's reply.
@@ -475,10 +503,8 @@ export async function triaged(
       return ok(
         await worked(ports, context, { ...seen, reason: why, replan: null, facts: [...facts] }),
       );
-    case 'person': {
-      const proven = facts.length > 0 && reply.unconfirmed.length === 0;
-      return ok(await personHandled(ports, context, seen, verdict, proven));
-    }
+    case 'person':
+      return ok(await personHandled(ports, context, seen, verdict, reply.proven === true));
     case 'nothing':
       return ok(await declined(ports, context, seen, acted, reason));
     case 'review':

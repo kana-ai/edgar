@@ -4,7 +4,7 @@ import type { z } from 'zod';
 import { errors } from '../error';
 import { closeQuestion, cutAtWord, silencedText } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
-import { AskOption, type Asking, type Halt, type Seen } from '../shared/state';
+import { AskOption, type Asking, type Halt, type RunInput, type Seen } from '../shared/state';
 import type { ProposedClose } from '../verdicts/triage';
 import { optionsOf, raise } from './questions';
 import { halted } from './tracker';
@@ -13,7 +13,22 @@ import { halted } from './tracker';
 const longestNote = 2000;
 
 /**
- * Decides to close the finding a card is in its scanner, when triage proposed it with facts that checked out: only for a team run of that one finding, from a mount that can close findings; the wait takes the decision at once and the card hears why.
+ * Tells whether a run may close its findings itself: it is a team's run, and the item it came from is from a mount that can close findings. A close's proof is checked before, in the step that reads the reply.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param input The run input.
+ * @returns Whether it may.
+ */
+async function closable(
+  ports: CardPorts,
+  context: LocalContext,
+  input: RunInput,
+): Promise<boolean> {
+  return input.trust === 'team' && (await ports.closable(context));
+}
+
+/**
+ * Decides to close the finding a card is in its scanner, and each other finding its batch carries, when triage proposed it with a proof that held: only for a team run, from a mount that can close findings; the wait takes the decision at once and the card hears why.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param seen The seen state.
@@ -26,12 +41,10 @@ export async function closeOffered(
   context: LocalContext,
   seen: z.infer<typeof Seen>,
   reason: string,
-  close: z.infer<typeof ProposedClose> | undefined,
+  close: ProposedClose | undefined,
 ): Promise<z.infer<typeof Asking> | undefined> {
-  const { trust, item, riders } = seen.input;
-  if (close === undefined || trust !== 'team' || riders.length > 0) return undefined;
-  if (!(await ports.closable(context))) return undefined;
-  await raise(ports, context, item, {
+  if (close === undefined || !(await closable(ports, context, seen.input))) return undefined;
+  await raise(ports, context, seen.input.item, {
     waitStep: 'ask',
     ...closeQuestion(reason, close.note),
     options: optionsOf(AskOption.options),
@@ -45,7 +58,7 @@ export async function closeOffered(
 }
 
 /**
- * Owes closing the finding in its scanner as decided, with a person's own words as the note when a person answered with some, and ends the run as decided.
+ * Owes closing the finding in its scanner, and each other finding its batch carries, as decided, with a person's own words as the note when a person answered with some, and ends the run as decided.
  * @param ports The ports.
  * @param context The step's context, whose transaction the close joins.
  * @param seen The seen state.
@@ -57,11 +70,32 @@ export async function closed(
   ports: CardPorts,
   context: LocalContext,
   seen: z.infer<typeof Seen>,
-  close: z.infer<typeof ProposedClose>,
+  close: ProposedClose,
   words: string | undefined,
 ): Promise<Jump<'ended', z.infer<typeof Halt>> | undefined> {
   const note = words === undefined ? close.note : cutAtWord(words, longestNote);
   if (!(await ports.close(context, { note, reason: close.reason }))) return undefined;
   const found = problem(errors, 'error_flow_decided', { reason: note });
   return halted(ports, context, seen, silencedText(note), found);
+}
+
+/**
+ * Closes the finding a card is in its scanner at once, and each other finding its batch carries, when the planner's decline proposed it with a proof that held, through the same gate as triage's close: only for a team run, from a mount that can close findings.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the close joins.
+ * @param seen The run's state.
+ * @param close The close the planner proposed, if any.
+ * @param proven Whether its proof held.
+ * @returns The jump that ends the run, or undefined when no close is taken.
+ */
+export async function closedAtOnce(
+  ports: CardPorts,
+  context: LocalContext,
+  seen: z.infer<typeof Seen>,
+  close: ProposedClose | undefined,
+  proven: boolean,
+): Promise<Jump<'ended', z.infer<typeof Halt>> | undefined> {
+  if (!proven || close === undefined || !(await closable(ports, context, seen.input)))
+    return undefined;
+  return closed(ports, context, seen, close, undefined);
 }

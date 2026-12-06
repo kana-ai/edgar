@@ -15,6 +15,18 @@ const RunFindings = z.object({
   item: z.object({ findings: z.array(z.string().min(1).max(500)).max(100) }),
 });
 
+/** The part of a run's input that names the other findings its batch carries, with the stable keys each holds. */
+const RunRiders = z.object({
+  riders: z
+    .array(
+      z.object({
+        upstreamId,
+        findings: z.array(z.string().min(1).max(500)).max(100).optional(),
+      }),
+    )
+    .max(19),
+});
+
 /** Where a finding came from: the mount, its upstream id, and the stable keys of the findings it holds, from the run it started. */
 interface Source {
   readonly mount: string;
@@ -30,6 +42,20 @@ interface Source {
 function findingsOf(input: unknown): readonly string[] {
   const parsed = RunFindings.safeParse(input);
   return parsed.success ? parsed.data.item.findings : [];
+}
+
+/**
+ * Reads the other findings a run's batch carries, each with the stable keys it holds.
+ * @param input The run's input.
+ * @returns The findings, none for a run of one finding or one stored before batches.
+ */
+function ridersOf(input: unknown): readonly Omit<Source, 'mount'>[] {
+  const parsed = RunRiders.safeParse(input);
+  if (!parsed.success) return [];
+  return parsed.data.riders.map((rider) => ({
+    upstreamId: rider.upstreamId,
+    findings: rider.findings ?? [],
+  }));
 }
 
 /**
@@ -83,9 +109,10 @@ async function sourceOf(
   return runSource(context, about);
 }
 
-/** The item a run came from, and when the run started, which is when its item was read. */
+/** The item a run came from, when the run started, which is when its item was read, and the other findings its batch carries. */
 interface RunSource extends Source {
   readonly readAt: Date;
+  readonly riders: readonly Omit<Source, 'mount'>[];
 }
 
 /**
@@ -124,6 +151,7 @@ async function runSource(context: LocalContext, id: string): Promise<RunSource |
     upstreamId: ticket.data,
     findings: findingsOf(run.input),
     readAt: run.created_at,
+    riders: ridersOf(run.input),
   };
 }
 
@@ -166,7 +194,7 @@ export function silenceOf(mounts: ReadonlySet<string>): AnswerPorts['silence'] {
 }
 
 /**
- * Builds the ports that offer and owe closing, in its scanner, the item a run came from, once per run and as it was when the run started, so what the scanner found since stays open.
+ * Builds the ports that offer and owe closing, in its scanner, the item a run came from and each other finding its batch carries, on the run's own mount, one close per item keyed by the run and the item, so a step run again owes each once, and each as it was when the run started, so what the scanner found since stays open.
  * @param mounts The mounts whose feeder can close findings: those that set upstream = true.
  * @returns The ports.
  */
@@ -180,7 +208,11 @@ export function closingOf(mounts: ReadonlySet<string>): Pick<CardPorts, 'closabl
     close: async (context, decision) => {
       const source = await closableSource(context);
       if (source === undefined) return false;
-      await owed(context, `silence:${context.runId}`, source, { ...decision, at: source.readAt });
+      const decided = { ...decision, at: source.readAt };
+      for (const item of [source, ...source.riders]) {
+        const key = `silence:${context.runId}:${item.upstreamId}`;
+        await owed(context, key, { ...item, mount: source.mount }, decided);
+      }
       return true;
     },
   };

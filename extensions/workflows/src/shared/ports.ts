@@ -70,7 +70,7 @@ export interface DecidedAnswer {
   readonly count: number;
 }
 
-/** A person's decision to close a finding in its scanner: the note it keeps, and why. */
+/** A decision to close a finding in its scanner, by a person or by Edgar on a proof that held: the note it keeps, and why. */
 export interface CloseDecision {
   readonly note: string;
   readonly reason: SilenceReason;
@@ -131,7 +131,7 @@ export interface CardPorts {
   readonly replay: (context: StepContext) => Promise<Result<boolean, CallFailure>>;
   /** Tells whether the item the run came from is from a mount that can close findings in its scanner. */
   readonly closable: (context: LocalContext) => Promise<boolean>;
-  /** Owes closing the item the run came from in its scanner, with a person's decision, in the step's own transaction and once per run, as the item was when the run started, so a scanner leaves open what it found since, which nobody judged; false when its mount cannot close findings, so nothing was owed. */
+  /** Owes closing in its scanner the item the run came from and each other finding its batch carries, with the decision, in the step's own transaction and once per run and item, each as it was when the run started, so a scanner leaves open what it found since, which nobody judged; false when its mount cannot close findings, so nothing was owed. */
   readonly close: (context: LocalContext, decision: CloseDecision) => Promise<boolean>;
   /** Queues a notice for people, such as a Slack post, in the step's own transaction; a repeat of the same key in the run is kept once. */
   readonly notify: (context: LocalContext, notice: QueuedNotice, key: string) => Promise<void>;

@@ -11,12 +11,15 @@ import { z } from 'zod';
 import type { CardPorts } from '../shared/ports';
 import { carried, Reply, replyJson } from '../shared/reply';
 import { Triaged, type ProjectFacts } from '../shared/state';
-import type { MoveProof } from '../verdicts/triage';
-import { PlanMove } from './plan';
+import type { MoveProof, ProposedClose } from '../verdicts/triage';
+import { PlanDecline, PlanMove } from './plan';
 import { forgeOf } from './push';
 
-/** A planner's reply, with why the proof of the move it answered did not hold, absent when it held, could not be checked, was no move, or was stored before the check. */
-export const PlanChecked = Reply.extend({ disproved: z.string().min(1).max(300).optional() });
+/** A planner's reply, with why the proof of the move it answered did not hold, absent when it held, could not be checked, was no move, or was stored before the check, and, for a decline that proposes a close, whether the close's proof held, absent when it did not or the reply was stored before the check. */
+export const PlanChecked = Reply.extend({
+  disproved: z.string().min(1).max(300).optional(),
+  proven: z.boolean().optional(),
+});
 
 /** What a move's proof is checked against: the run's project, whose forge reads the file, and the projects the card can go to. */
 export interface ProofFacts {
@@ -76,31 +79,38 @@ function repositoriesOf(facts: ProofFacts, target: string): readonly RepositoryN
   return entry === undefined ? [] : (entry.repositories ?? [entry.repository]);
 }
 
+/** What reading a proof's file found: the quoted line, an outage that left it unknown, or why it does not show the code. */
+type QuoteRead = 'held' | 'out' | { readonly why: string };
+
 /**
- * Reads the proof's file through the forge and says why it does not show the code: missing, a folder, too large, refused, or without the quoted line.
+ * Reads the proof's file through the forge and says whether it holds the quoted line: held, out when the forge is down, or why not: missing, a folder, too large, refused, or without the line.
  * @param reader The forge's file reader.
  * @param repository The repository, as the workspace names it.
  * @param proof The proof.
  * @param signal Stops the forge call.
- * @returns Why the proof did not hold, or undefined when it held or the forge is out.
+ * @returns What the read found.
  */
-async function quoteMissing(
+async function quoteRead(
   reader: NonNullable<Forge['fileText']>,
   repository: RepositoryName,
   proof: MoveProof,
   signal: AbortSignal,
-): Promise<string | undefined> {
+): Promise<QuoteRead> {
   const path = rootPath(proof.path);
-  if (path === '') return 'The proof names no file.';
+  if (path === '') return { why: 'The proof names no file.' };
   if (proof.quote.replace(/\s/g, '').length < quoteMinimum)
-    return `The quote is too short to prove anything: quote one whole, distinctive line of at least ${quoteMinimum} characters besides spaces.`;
+    return {
+      why: `The quote is too short to prove anything: quote one whole, distinctive line of at least ${quoteMinimum} characters besides spaces.`,
+    };
   const read = await reader(repository, path, signal);
   if (!read.ok)
-    return outage(read.error) ? undefined : `Edgar could not read ${path} in ${repository}.`;
+    return outage(read.error) ? 'out' : { why: `Edgar could not read ${path} in ${repository}.` };
   if (read.value === undefined)
-    return `${path} is not a file of at most 1 MiB on the default branch of ${repository}.`;
-  if (spaced(read.value).includes(spaced(proof.quote))) return undefined;
-  return `${path} in ${repository} does not hold the quoted line.`;
+    return {
+      why: `${path} is not a file of at most 1 MiB on the default branch of ${repository}.`,
+    };
+  if (spaced(read.value).includes(spaced(proof.quote))) return 'held';
+  return { why: `${path} in ${repository} does not hold the quoted line.` };
 }
 
 /**
@@ -135,17 +145,43 @@ export async function disproof(
   const forge = forgeOf(ports, facts.project.mount);
   const reader = forge.ok ? forge.value.fileText : undefined;
   if (reader === undefined) return undefined;
-  return (await quoteMissing(reader, repository, proof, signal))?.slice(0, reasonLimit);
+  const read = await quoteRead(reader, repository, proof, signal);
+  return typeof read === 'string' ? undefined : read.why.slice(0, reasonLimit);
 }
 
 /**
- * Checks the proof of a move the planner answered before the reply is read, as triage's moves are checked; any other reply passes as it is.
+ * Checks the proof of a close, by triage or the planner: it names from 1 to `closeProofLimit` lines, each in the run's own repository, and the file of each holds its line on the default branch, read through the forge. Unlike a move, a check that cannot be made fails the close: no proof, a forge that cannot read files, one that is out, or a file it refuses, since closing a finding on a reading nothing proved could hide a real one.
+ * @param ports The ports, for the forge.
+ * @param project The run's project.
+ * @param close The close proposed, if any.
+ * @param signal Stops the forge calls.
+ * @returns Whether every line held.
+ */
+export async function closeHeld(
+  ports: Pick<CardPorts, 'forges'>,
+  project: ProjectFacts,
+  close: ProposedClose | undefined,
+  signal: AbortSignal,
+): Promise<boolean> {
+  if (close === undefined || close.proof.length === 0) return false;
+  const forge = forgeOf(ports, project.mount);
+  const reader = forge.ok ? forge.value.fileText : undefined;
+  if (reader === undefined) return false;
+  for (const line of close.proof) {
+    if (line.repository.toLowerCase() !== project.repository.toLowerCase()) return false;
+    if ((await quoteRead(reader, project.repository, line, signal)) !== 'held') return false;
+  }
+  return true;
+}
+
+/**
+ * Checks the proof of a move the planner answered before the reply is read, as triage's moves are checked, and the proof of a close a decline proposes, as triage's closes are checked; any other reply passes as it is.
  * shortcut: the projects the card can go to are those the plan's state was stored with, so a state stored before they were read checks none; read them again here when that matters.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply The planner's reply.
- * @param signal Stops the forge call.
- * @returns The reply with why its move's proof did not hold, or the failure to read the stored state.
+ * @param signal Stops the forge calls.
+ * @returns The reply with why its move's proof did not hold or whether its close's proof held, or the failure to read the stored state.
  */
 export async function checkedPlan(
   ports: CardPorts,
@@ -154,10 +190,15 @@ export async function checkedPlan(
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof PlanChecked>, CallFailure>> {
   const json = replyJson(reply.text);
-  const moving = PlanMove.safeParse(json.ok ? json.value : undefined);
-  if (!moving.success) return ok(reply);
+  const value = json.ok ? json.value : undefined;
+  const moving = PlanMove.safeParse(value);
+  const declining = PlanDecline.safeParse(value);
+  const close = declining.success ? declining.data.close : undefined;
+  if (!moving.success && close === undefined) return ok(reply);
   const stored = await carried(ports, context, 'plan', Triaged);
   if (!stored.ok) return stored;
+  if (!moving.success)
+    return ok({ ...reply, proven: await closeHeld(ports, stored.value.project, close, signal) });
   const { project, proof } = moving.data.move;
   const why = await disproof(ports, stored.value, project, proof, signal);
   return ok(why === undefined ? reply : { ...reply, disproved: why });

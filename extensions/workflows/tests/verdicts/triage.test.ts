@@ -1,6 +1,13 @@
 import { operationId, upstreamId } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
-import { parseTriage, seenWrite, waitable, waitLimit } from '../../src/verdicts/triage';
+import { Confirmed } from '../../src/card/triage';
+import {
+  parseTriage,
+  ProposedClose,
+  seenWrite,
+  waitable,
+  waitLimit,
+} from '../../src/verdicts/triage';
 
 const commit = { kind: 'commit', repository: 'octo/example', sha: 'a'.repeat(40) } as const;
 
@@ -171,5 +178,44 @@ describe('waitable', () => {
       { title: 'Bump tar', url: 'https://tracker.example/card/7', paths: ['yarn.lock'] },
     ];
     expect(waitable({ others: planned }, 'https://tracker.example/card/7')).toBe(false);
+  });
+});
+
+describe('a proposed close', () => {
+  const note = 'Every caller passes a constant';
+  const line = { repository: 'octo/example', path: 'src/query.ts', quote: 'return run(QUERY)' };
+
+  test('stored before proofs were asked for still parses, with no proof lines, so it is never taken', () => {
+    expect(ProposedClose.parse({ note, reason: 'unused' })).toEqual({
+      note,
+      reason: 'unused',
+      proof: [],
+    });
+  });
+
+  test('a reply stored before closes were checked still parses, and proves no close', () => {
+    expect(Confirmed.parse({ text: '{}' }).proven).toBeUndefined();
+  });
+
+  test.each([
+    ['a risk someone must accept', { note, reason: 'accepted', proof: [line] }],
+    [
+      'six proof lines',
+      { note, reason: 'inaccurate', proof: Array.from({ length: 6 }, () => line) },
+    ],
+  ])('is left out of the answer for %s, and the decision stands', (_case, close) => {
+    const verdict = parseTriage({ decision: 'person', reason: 'Wrong.', facts: [], close });
+    expect(verdict.decision).toBe('person');
+    expect(verdict.close).toBeUndefined();
+  });
+
+  test('keeps from one to five proof lines', () => {
+    const proof = Array.from({ length: 5 }, () => line);
+    const verdict = parseTriage({
+      decision: 'person',
+      reason: 'Wrong.',
+      close: { note, reason: 'unused', proof },
+    });
+    expect(verdict.close?.proof).toHaveLength(5);
   });
 });

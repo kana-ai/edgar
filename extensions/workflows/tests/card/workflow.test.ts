@@ -924,7 +924,10 @@ describe('cardToPr', () => {
     const finding = { ...team, item: { ...team.item, findings: ['scanner/1'] } };
     const note = 'Every caller passes a constant, so no outside text reaches the query';
     const reason = 'I followed the four callers. Each one passes a constant.';
-    const close = { note, reason: 'inaccurate' };
+    const lines = [
+      { repository: 'octo/example', path: 'src/build/image.go', quote: 'return push(image)' },
+    ];
+    const close = { note, reason: 'inaccurate', proof: lines };
     const proof = 'c'.repeat(40);
 
     /**
@@ -955,7 +958,7 @@ describe('cardToPr', () => {
       return seen.stored.get('ask');
     }
 
-    test('closes it in the scanner with the note triage proposed when every fact it cited checked out, says why on the card, and asks nobody', async () => {
+    test('closes it in the scanner with the note triage proposed when its proof held and every commit it cited checked out, says why on the card, and asks nobody', async () => {
       const state = proposing();
       const driven = await drive(flow(state), state, finding);
       expect(driven.waiting).toBeUndefined();
@@ -976,9 +979,8 @@ describe('cardToPr', () => {
     });
 
     test.each([
-      ['triage cited no fact', []],
       [
-        'a fact it cited did not check out',
+        'a commit it cited did not check out',
         [{ kind: 'commit', repository: 'octo/example', sha: 'f'.repeat(40) }],
       ],
     ])(
@@ -1051,7 +1053,6 @@ describe('cardToPr', () => {
 
     test.each([
       ['its mount cannot close findings', finding, close, false],
-      ['the run carries another finding', { ...finding, riders: [finding.item] }, close, true],
       ['triage would have someone accept a risk', finding, { note, reason: 'accepted' }, true],
       ['triage proposes no note', finding, { reason: 'unused' }, true],
     ])(
@@ -1106,7 +1107,7 @@ describe('cardToPr', () => {
     test.each([
       ['a finding', finding, true],
       ['a card that is no finding', team, false],
-      ['a batch of findings', { ...finding, riders: [finding.item] }, false],
+      ['a batch of findings', { ...finding, riders: [finding.item] }, true],
       ["an outside author's card", { ...finding, trust: 'outside' }, false],
     ])('tells triage how to propose a close for %s: %#', async (_case, input, told) => {
       const state = proposing();
