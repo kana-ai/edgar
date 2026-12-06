@@ -114,6 +114,24 @@ interface CardFamily {
 }
 
 /**
+ * Lists the projects a card family reaches: its own project first, then every other project where one of its runs started a part of a change across repositories.
+ * @param open The action's transaction.
+ * @param family The card's project and the card.
+ * @returns The projects, the family's own first.
+ */
+async function reachOf(open: DatabaseTransaction, family: CardFamily): Promise<readonly string[]> {
+  const parts = await sql<{ project_id: string }>`
+    SELECT DISTINCT p.project_id FROM runs p
+    WHERE p.ticket = ${family.ticket} AND p.project_id <> ${family.project}::uuid
+      AND EXISTS (
+        SELECT 1 FROM runs r
+        WHERE r.project_id = ${family.project}::uuid AND r.ticket = ${family.ticket}
+          AND p.trigger_key LIKE 'part:' || r.id::text || ':%'
+      )`.execute(open);
+  return [family.project, ...parts.rows.map((row) => row.project_id)];
+}
+
+/**
  * Reads the card family of a run and the open pause.
  * @param open The action's transaction.
  * @param run A run of the card.
@@ -151,7 +169,7 @@ async function openPause(open: DatabaseTransaction): Promise<string | undefined>
 }
 
 /**
- * Adds the card of one run to the families the open pause lets start: every run of that card in its project, its first run, its retries and the runs it starts again, is claimed while every card not in the list stays paused. The families allowed before stay, each can run at the same time, and adding a family that is allowed already changes nothing; the audit row says whether it changed anything.
+ * Adds the card of one run to the families the open pause lets start: every run of that card in its project, its first run, its retries and the runs it starts again, and the runs of the parts it started in other projects, is claimed while every card not in the list stays paused. The families allowed before stay, each can run at the same time, and adding a family that is allowed already changes nothing; the audit row says whether it changed anything.
  * @param open The action's transaction.
  * @param member Who allows it, or null for the server's own command line.
  * @param run A run of the card.
@@ -165,9 +183,12 @@ export async function allowCard(
   const found = await familyUnderPause(open, run);
   if (!found.ok) return found;
   const { family, pause } = found.value;
+  const projects = await reachOf(open, family);
   const added = await open
     .insertInto('pause_allowances')
-    .values({ pause_id: pause, project_id: family.project, ticket: family.ticket })
+    .values(
+      projects.map((project) => ({ pause_id: pause, project_id: project, ticket: family.ticket })),
+    )
     .onConflict((conflict) => conflict.doNothing())
     .returning('pause_id')
     .execute();
@@ -250,7 +271,7 @@ export async function shareCard(
     actor: null,
     action: 'work.allowed',
     target: 'workspace',
-    detail: { run, ticket: card.ticket, changed: true },
+    detail: { run, ticket: card.ticket, changed: true, partOf: card.project },
   });
 }
 
@@ -281,7 +302,7 @@ async function disallowEveryCard(
 }
 
 /**
- * Takes back the card of one run from the families the open pause lets start, or every family when no run is named, so the pause holds those cards again.
+ * Takes back the card of one run from the families the open pause lets start, in its project and in every project where its runs started a part of a change, or every family when no run is named, so the pause holds those cards again.
  * @param open The action's transaction.
  * @param member Who takes it back, or null for the server's own command line.
  * @param run A run of the card to take back, or undefined for every family.
@@ -299,7 +320,7 @@ export async function disallowCard(
   const taken = await open
     .deleteFrom('pause_allowances')
     .where('pause_id', '=', pause)
-    .where('project_id', '=', family.project)
+    .where('project_id', 'in', await reachOf(open, family))
     .where('ticket', '=', family.ticket)
     .returning('ticket')
     .execute();
