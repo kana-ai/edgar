@@ -319,7 +319,7 @@ function reviewFacts(rounds: readonly RoundFacts[]): ReviewFacts {
 function reviewLines(facts: ReviewFacts, off: boolean): string[] {
   if (off) return ['Review is turned off for this project, so no reviewer read this change.'];
   const { fixed, open, dropped, unread, read } = facts;
-  const quiet = fixed.length === 0 && open.length === 0 && unread.length === 0;
+  const quiet = read > 0 && fixed.length === 0 && open.length === 0 && unread.length === 0;
   return [
     ...(read === 0
       ? []
@@ -328,6 +328,7 @@ function reviewLines(facts: ReviewFacts, off: boolean): string[] {
           '',
         ]),
     ...unread,
+    ...(read === 0 && unread.length === 0 ? ['No review round ran on this change.'] : []),
     ...(quiet && dropped.length === 0 ? ['The review found nothing to fix.'] : []),
     ...(quiet && dropped.length > 0 ? ['Nothing was fixed after review.'] : []),
     ...(fixed.length === 0 ? [] : ['Fixed after review:', ...listed(fixed)]),
@@ -530,7 +531,7 @@ function decisionLines(decisions: BodyInput['decisions']): string[] {
 }
 
 /**
- * The folded details: why, the cause, the decisions taken before the plan, the other cards it fixes, a notice when the change is large, the rest of what changed and the files, how it was checked, the review, the implementer's notes, the risk and the new tests a reviewer should read.
+ * The folded details: why, the cause, the decisions taken before the plan, the other cards it fixes, a notice when the change is large, the rest of what changed and the files, how it was checked, the implementer's notes, the risk and the new tests a reviewer should read.
  * @param input The body input.
  * @param rest The paragraphs of what changed after the first.
  * @returns The lines inside the fold.

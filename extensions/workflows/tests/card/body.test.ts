@@ -358,6 +358,19 @@ describe('pullText', () => {
     expect(body).not.toContain('**Code review.**');
   });
 
+  test('a change with no review round never says the review found nothing, and its summary agrees', () => {
+    const { body } = pullText({ ...input, rounds: [] });
+    expect(body).toContain(
+      '<summary>Code review - no review read this change</summary>\n\nNo review round ran on this change.\n\n</details>',
+    );
+    expect(body).not.toContain('found nothing');
+  });
+
+  test('a finding left open with nothing fixed is counted as still open', () => {
+    const { body } = pullText({ ...input, rounds: [round(1, { upheld: [doubleSubmit] })] });
+    expect(body).toContain('<summary>Code review - 1 round: 0 fixed, 1 still open</summary>');
+  });
+
   test('says plainly when the repository has no CI and readiness rests on Edgar checks', () => {
     const { body } = pullText({
       ...input,
