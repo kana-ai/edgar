@@ -49,7 +49,7 @@ export async function watchSpend(
   const notice = heldNotice(state.value, now());
   if (notice === undefined) return ok({ checked: 0 });
   const queued = await transaction(database, async (open) =>
-    ok(await enqueueHealth(open, { runId: null, state: 'unhealthy', ...notice })),
+    ok(await enqueueHealth(open, { runId: null, event: 'other', state: 'unhealthy', ...notice })),
   );
   return queued.ok ? ok({ checked: 0 }) : queued;
 }

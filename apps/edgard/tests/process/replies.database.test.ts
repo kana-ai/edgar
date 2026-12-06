@@ -23,7 +23,7 @@ afterAll(async () => {
 });
 
 describe('reportStop', () => {
-  test('queues one unhealthy notice per outage, naming the chat service and the code and never logging a failure', async () => {
+  test('queues no notice for an outage that heals on its own, and never logs a failure', async () => {
     const lines: string[] = [];
     const logger = createLogger((line) => {
       lines.push(line);
@@ -37,32 +37,13 @@ describe('reportStop', () => {
       .where('dedupe_key', 'like', 'health:replies:0.2.0:%')
       .orderBy('id')
       .execute();
-    expect(rows.map((row) => [row.subscriber, row.payload])).toEqual([
-      [
-        'notifier',
-        {
-          kind: 'health',
-          state: 'unhealthy',
-          summary:
-            'A worker of EDGAR 0.2.0 stopped hearing Slack (error_slack_auth), so answers and asks in Slack wait. It listens again on its own, waiting up to 10 minutes between tries.',
-        },
-      ],
-      [
-        'notifier',
-        {
-          kind: 'health',
-          state: 'unhealthy',
-          summary:
-            'A worker of EDGAR 0.2.0 stopped hearing Teamchat, so answers and asks in Teamchat wait. It listens again on its own, waiting up to 10 minutes between tries.',
-        },
-      ],
-    ]);
+    expect(rows).toEqual([]);
     expect(lines.join('\n')).not.toContain('health notice not queued');
   });
 });
 
 describe('reportHeard', () => {
-  test('queues a notice that the worker hears Slack again', async () => {
+  test('queues no notice that the worker hears Slack again', async () => {
     const { database } = current();
     await reportHeard(
       database,
@@ -74,13 +55,6 @@ describe('reportHeard', () => {
       .select('payload')
       .where('dedupe_key', 'like', 'health:replies:0.3.0:%')
       .execute();
-    expect(rows.map((row) => row.payload)).toEqual([
-      {
-        kind: 'health',
-        state: 'unhealthy',
-        summary:
-          'A worker of EDGAR 0.3.0 hears Slack again, so answers and asks in Slack go through.',
-      },
-    ]);
+    expect(rows).toEqual([]);
   });
 });

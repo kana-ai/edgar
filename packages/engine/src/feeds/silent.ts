@@ -49,6 +49,7 @@ export async function noticeSilentFeeds(
       await enqueueHealth(open, {
         runId: null,
         dedupeKey: `health:silent:${feed.id}:${feed.since.toISOString()}`,
+        event: 'feed_problem',
         state: 'unhealthy',
         summary: silentText(feed),
       });

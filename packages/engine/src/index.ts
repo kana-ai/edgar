@@ -82,8 +82,6 @@ export {
 export {
   deliverNotice,
   enqueueHealth,
-  enqueueNotice,
-  enqueueQuestion,
   extraNotifierSubscriber,
   notifierSubscriber,
   type AskedNotice,
@@ -96,7 +94,8 @@ export {
   personalSubscriber,
   personOf,
 } from './delivery/personal';
-export { enqueueRunNotice, tellRequester, tellRequesterEnded } from './delivery/requester';
+export { tellRequesterEnded } from './delivery/requester';
+export { enqueueQuestion, report } from './delivery/report';
 export {
   deliverSilence,
   enqueueSilence,

@@ -64,6 +64,7 @@ export async function pauseWork(
   await enqueueHealth(open, {
     runId: null,
     dedupeKey: `health:paused:${row.id}`,
+    event: 'other',
     state: 'paused',
     summary: `New work is paused: ${reason}. Runs under way carry on.`,
   });
@@ -97,6 +98,7 @@ export async function resumeWork(
   await enqueueHealth(open, {
     runId: null,
     dedupeKey: `health:resumed:${row.id}`,
+    event: 'other',
     state: 'paused',
     summary: 'New work is resumed.',
   });

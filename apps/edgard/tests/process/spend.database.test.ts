@@ -28,7 +28,7 @@ afterAll(async () => {
 });
 
 describe('watchSpend', () => {
-  test('queues one unhealthy notice for a reached cap, however many passes see it', async () => {
+  test('queues no notice for people for a reached cap, which the Usage page shows', async () => {
     const { database } = current();
     const first = await watchSpend(database, reached, now);
     const second = await watchSpend(database, reached, now);
@@ -38,17 +38,7 @@ describe('watchSpend', () => {
       .select(['dedupe_key', 'payload'])
       .where('dedupe_key', 'like', 'health:spend:%')
       .execute();
-    expect(rows).toEqual([
-      {
-        dedupe_key: 'health:spend:day:2026-11-30',
-        payload: {
-          kind: 'health',
-          state: 'unhealthy',
-          summary:
-            'The workspace reached its daily money cap, so EDGAR starts no new run until 00:00 UTC. Runs under way carry on. An Admin sees the spend on the Usage page.',
-        },
-      },
-    ]);
+    expect(rows).toEqual([]);
   });
 
   test('returns the failure of a database it cannot read', async () => {

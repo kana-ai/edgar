@@ -1103,7 +1103,7 @@ describe('pullReview', () => {
     expect(state.owed.at(-1)?.desired).toBe(`I applied F1 in ${made.slice(0, 7)}. ${doneText}`);
   });
 
-  test('a refused web answer starts the next question notice with why, in its text and its brief', async () => {
+  test('a refused web answer starts the next question notice with why in its text, and keeps its brief one question', async () => {
     const state = world();
     reviewing(state, [onHunk]);
     state.answers.push({ answer: 'apply_all' });
@@ -1113,7 +1113,7 @@ describe('pullReview', () => {
     const said = again?.kind === 'question' ? again : undefined;
     expect(said?.question).toStartWith(`${unlinkedText} I posted my review.`);
     const brief = said?.brief ?? '';
-    expect(brief).toStartWith("I can't tell this answer came from the author");
+    expect(brief).not.toMatch(/[.!?]\s+\S/);
     expect(brief.length).toBeLessThanOrEqual(240);
     expect(brief).toEndWith('which findings should I apply?');
   });

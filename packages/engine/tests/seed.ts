@@ -1,4 +1,3 @@
-import { expect } from 'bun:test';
 import {
   microUsd,
   ok,
@@ -308,7 +307,7 @@ export async function seedSpend(
 }
 
 /**
- * Puts a run on a card in a tracker, with a notice already posted to a thread, so its ending has a card and a thread to tell.
+ * Puts a run on a card in a tracker, with a question already posted to a thread, so its ending has a card and a thread to tell.
  * @param database The test database.
  * @param run The run.
  * @returns Once the run has a card and a thread.
@@ -325,7 +324,11 @@ export async function seedCardThread(database: Database, run: RunId): Promise<vo
       subscriber: 'notifier',
       run_id: run,
       dedupe_key: `${run}:question`,
-      payload: jsonb({}),
+      payload: jsonb({
+        kind: 'question',
+        card: { id: 'ENG-412', title: 'Fix the login' },
+        question: 'Ship it?',
+      }),
       max_attempts: 5,
       status: 'delivered',
       delivered_at: new Date(),
@@ -422,22 +425,16 @@ export async function answersTold(
     .execute();
 }
 
-/** Matches any text, for the sentence and link name an ending carries. */
-const someText: unknown = expect.any(String);
-
 /**
- * The update a run's thread is queued when the run ends, with any sentence, link name and brief; a cancel's update carries none of them.
+ * The update a run's question thread is queued when its card was closed where it came from.
  * @param run The run.
  * @param outcome How it ended.
  * @returns The queued notice, as stored.
  */
-export function endedNotice(run: RunId, outcome: 'failed' | 'timed_out' | 'cancelled'): unknown {
+export function endedNotice(run: RunId, outcome: 'cancelled'): unknown {
   return {
     kind: 'question_update',
     question: `${run}:question`,
-    update:
-      outcome === 'cancelled'
-        ? { kind: 'ended', outcome }
-        : { kind: 'ended', outcome, said: someText, link: someText, brief: someText },
+    update: { kind: 'ended', outcome },
   };
 }

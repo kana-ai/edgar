@@ -3,7 +3,7 @@ import { ok, type RunId } from '@edgar/core';
 import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
-import { endedText, tellCancelled, tellEnded } from '../../src/delivery/endings';
+import { tellEnded } from '../../src/delivery/endings';
 import { cancelRun } from '../../src/store/cancel';
 import { append } from '../../src/store/guard';
 import type { Fence } from '../../src/store/leases';
@@ -123,7 +123,7 @@ async function personalTexts(run: RunId): Promise<readonly unknown[]> {
 }
 
 describe('tellEnded', () => {
-  test('queues one budget health notice naming the card title, and a second pass queues nothing more', async () => {
+  test('tells a run that spent its budget on its card only, with no health notice and no thread update', async () => {
     const fence = await runningRun(database());
     await seedCardThread(database(), fence.runId);
     const end = () =>
@@ -133,21 +133,8 @@ describe('tellEnded', () => {
       });
     await end();
     await end();
-    expect(await healthOf(fence.runId)).toEqual([
-      {
-        dedupe_key: `${fence.runId}:health-budget`,
-        payload: {
-          kind: 'health',
-          state: 'budget',
-          summary:
-            'The run for "Test run" spent its whole budget and stopped. Retry it from its page to give it a fresh budget.',
-        },
-      },
-    ]);
-    expect(await toldOf(database(), fence.runId)).toEqual({
-      comments: [1],
-      notices: [endedNotice(fence.runId, 'failed')],
-    });
+    expect(await healthOf(fence.runId)).toEqual([]);
+    expect(await toldOf(database(), fence.runId)).toEqual({ comments: [1], notices: [] });
   });
 
   test('queues no health notice for an ending that is not the budget', async () => {
@@ -159,7 +146,7 @@ describe('tellEnded', () => {
     expect(await healthOf(fence.runId)).toEqual([]);
   });
 
-  test('owes one card comment and one thread update, and a second pass owes nothing more', async () => {
+  test('owes one card comment and no thread update, and a second pass owes nothing more', async () => {
     const fence = await runningRun(database());
     await seedCardThread(database(), fence.runId);
     const end = () =>
@@ -169,13 +156,10 @@ describe('tellEnded', () => {
       });
     await end();
     await end();
-    expect(await toldOf(database(), fence.runId)).toEqual({
-      comments: [1],
-      notices: [endedNotice(fence.runId, 'timed_out')],
-    });
+    expect(await toldOf(database(), fence.runId)).toEqual({ comments: [1], notices: [] });
   });
 
-  test('tells the card, the thread and whoever asked again after a person sent a parked run back, once each time', async () => {
+  test('tells the card again after a person sent a parked run back, once each time, and never the thread or whoever asked', async () => {
     const fence = await runningRun(database());
     await seedCardThread(database(), fence.runId);
     await askedBy(fence.runId);
@@ -194,12 +178,8 @@ describe('tellEnded', () => {
     await sendBack(database(), fence.runId);
     await end('failed');
     await end('failed');
-    const failed = endedNotice(fence.runId, 'failed');
-    expect(await toldOf(database(), fence.runId)).toEqual({
-      comments: [3],
-      notices: [failed, failed, failed],
-    });
-    expect(await personalTexts(fence.runId)).toHaveLength(6);
+    expect(await toldOf(database(), fence.runId)).toEqual({ comments: [3], notices: [] });
+    expect(await personalTexts(fence.runId)).toEqual([]);
   });
 
   test('tells nothing again after a new version adopted a parked run', async () => {
@@ -213,10 +193,7 @@ describe('tellEnded', () => {
     await end();
     await adopted(fence);
     await end();
-    expect(await toldOf(database(), fence.runId)).toEqual({
-      comments: [1],
-      notices: [endedNotice(fence.runId, 'failed')],
-    });
+    expect(await toldOf(database(), fence.runId)).toEqual({ comments: [1], notices: [] });
   });
 
   test('tells the card again when the comment of the park was delivered only after the run was sent back', async () => {
@@ -276,8 +253,7 @@ describe('tellEnded', () => {
     await end(parked.runId);
     await sendBack(database(), returned.runId);
     await end(parked.runId);
-    expect((await toldOf(database(), parked.runId)).comments).toEqual([1]);
-    expect((await toldOf(database(), parked.runId)).notices).toHaveLength(1);
+    expect(await toldOf(database(), parked.runId)).toEqual({ comments: [1], notices: [] });
   });
 
   test('keeps the comment a halting step owed after the run was sent back, though the park owed one before', async () => {
@@ -310,7 +286,7 @@ describe('tellEnded', () => {
     expect(comment).toEqual({ desired: 'Halted by the workflow.', version: 2 });
   });
 
-  test('keeps the comment a halting step already owed, and still tells the thread', async () => {
+  test('keeps the comment a halting step already owed, and tells no thread', async () => {
     const fence = await runningRun(database());
     await seedCardThread(database(), fence.runId);
     await transaction(database(), async (open) => {
@@ -330,10 +306,7 @@ describe('tellEnded', () => {
       .where('run_id', '=', fence.runId)
       .executeTakeFirstOrThrow();
     expect(comment.desired).toBe('Halted by the workflow.');
-    expect(await toldOf(database(), fence.runId)).toEqual({
-      comments: [1],
-      notices: [endedNotice(fence.runId, 'failed')],
-    });
+    expect(await toldOf(database(), fence.runId)).toEqual({ comments: [1], notices: [] });
   });
 
   test('tells no card a run without one, and posts in no channel for a run that never posted', async () => {
@@ -366,36 +339,6 @@ describe('tellEnded', () => {
     expect(await toldOf(database(), fence.runId)).toEqual({ comments: [1], notices: [] });
   });
 
-  test("names the card in its thread by the card's short key, never the tracker's own id, with the comment's sentence", async () => {
-    const fence = await runningRun(database());
-    await seedCardThread(database(), fence.runId);
-    await database()
-      .updateTable('runs')
-      .set({
-        ticket: '00000000-0000-4000-8000-000000000412',
-        input: jsonb({ item: { key: 'ENG-412' } }),
-      })
-      .where('id', '=', fence.runId)
-      .execute();
-    await transaction(database(), async (open) => {
-      await tellEnded(open, fence.runId, { stage: 'plan' });
-      return ok(undefined);
-    });
-    expect(await toldOf(database(), fence.runId)).toMatchObject({
-      notices: [
-        {
-          kind: 'question_update',
-          update: {
-            kind: 'ended',
-            said: endedText({ stage: 'plan' }),
-            link: 'Open run ENG-412',
-            brief: 'The plan step ran out of time. Its card says how to give it longer.',
-          },
-        },
-      ],
-    });
-  });
-
   test("names a retry from a later stage by the first run's card key, though its own input is that stage's state", async () => {
     const first = await runningRun(database());
     await database()
@@ -416,13 +359,12 @@ describe('tellEnded', () => {
       })
       .where('id', '=', retry.runId)
       .execute();
+    const page = (run: RunId) => `https://edgar.example.com/runs/${run}`;
     await transaction(database(), async (open) => {
-      await tellEnded(open, retry.runId, 'deadline');
+      await tellEnded(open, retry.runId, 'deadline', page);
       return ok(undefined);
     });
-    expect(await toldOf(database(), retry.runId)).toMatchObject({
-      notices: [{ kind: 'question_update', update: { kind: 'ended', link: 'Open run ENG-412' } }],
-    });
+    expect(await commentOf(retry.runId)).toEndWith(`[Open run ENG-412](${page(retry.runId)})`);
   });
 
   test('names the step a failed run stopped at, its cause, and its run page by the card and step, and never says to retry a failure that will not pass', async () => {
@@ -440,14 +382,10 @@ describe('tellEnded', () => {
     expect(await commentOf(fence.runId)).toBe(
       `${said}\n\n[Open run ENG-412 · Triage](${page(fence.runId)})`,
     );
-    expect(await toldOf(database(), fence.runId)).toMatchObject({
-      notices: [
-        { update: { kind: 'ended', outcome: 'failed', said, link: 'Open run ENG-412 · Triage' } },
-      ],
-    });
+    expect((await toldOf(database(), fence.runId)).notices).toEqual([]);
   });
 
-  test('tells the person who started a failed run the cause the card hears, not only that it stopped', async () => {
+  test('tells the person who started a failed run nothing, since its card holds the cause', async () => {
     const fence = await stoppedAt('triage', {
       message: 'The card could not be read',
       retry: 'permanent',
@@ -472,14 +410,7 @@ describe('tellEnded', () => {
       .where('run_id', '=', fence.runId)
       .where('dedupe_key', '=', `${fence.runId}:requester-ended`)
       .execute();
-    const payload = {
-      kind: 'ended',
-      outcome: 'stopped',
-      card: { id: 'ENG-412', title: 'Test run' },
-      text: 'I stopped at the Triage step. The card could not be read. A person needs to look at it before it is retried.',
-      link: 'Open run',
-    };
-    expect(told.map((row) => row.payload)).toEqual([payload, payload]);
+    expect(told).toEqual([]);
   });
 
   test('says to retry a failed run only when its failure may pass on its own', async () => {
@@ -556,65 +487,50 @@ async function commentOf(run: RunId): Promise<unknown> {
 }
 
 describe('tellCancelled', () => {
-  test('tells the thread and whoever asked that a parked run was cancelled after it was sent back', async () => {
-    const fence = await runningRun(database());
-    await seedCardThread(database(), fence.runId);
-    await askedBy(fence.runId);
-    await transaction(database(), async (open) => {
-      await tellEnded(open, fence.runId, 'crashed');
-      return ok(undefined);
-    });
-    await sendBack(database(), fence.runId);
-    await transaction(database(), async (open) => {
-      await tellCancelled(open, fence.runId);
-      return ok(undefined);
-    });
-    const told = await toldOf(database(), fence.runId);
-    expect(told.notices).toEqual([
-      endedNotice(fence.runId, 'failed'),
-      endedNotice(fence.runId, 'cancelled'),
-    ]);
-    expect(await personalTexts(fence.runId)).toMatchObject([
-      { outcome: 'stopped' },
-      { outcome: 'stopped' },
-      { outcome: 'cancelled' },
-      { outcome: 'cancelled' },
-    ]);
-  });
-
-  test('tells the card who cancelled a run from the web app and what they said, once, and the starter why', async () => {
+  test('tells the question thread once that a run is no longer needed when its card was closed where it came from, and whoever asked nothing', async () => {
     const run = await seedRun(database(), await seedProject(database()));
     await seedCardThread(database(), run);
+    await askedBy(run);
+    const cancel = () =>
+      transaction(database(), (open) =>
+        cancelRun(open, run, { kind: 'feeder', id: 'tracker' }, release, {
+          reason: 'The card was closed where it came from.',
+        }),
+      );
+    expect((await cancel()).ok).toBe(true);
+    expect((await cancel()).ok).toBe(true);
+    expect(await toldOf(database(), run)).toEqual({
+      comments: [],
+      notices: [endedNotice(run, 'cancelled')],
+    });
+    expect(await personalTexts(run)).toEqual([]);
+  });
+
+  test('tells nobody of a member who cancelled a run from the web app: no card, thread or starter', async () => {
+    const run = await seedRun(database(), await seedProject(database()));
+    await seedCardThread(database(), run);
+    await askedBy(run);
     const member = await database()
       .insertInto('members')
       .values({ identity: 'flo', email: 'flo@example.com', display_name: 'Flo' })
       .returning('id')
       .executeTakeFirstOrThrow();
-    const cancel = () =>
-      transaction(database(), (open) =>
-        cancelRun(open, run, { kind: 'member', id: member.id }, release, {
-          reason: 'duplicate of another card',
-        }),
-      );
-    expect((await cancel()).ok).toBe(true);
-    expect((await cancel()).ok).toBe(true);
-    expect(await commentOf(run)).toBe(
-      'I stopped: Flo cancelled this run. They said: "duplicate of another card"',
+    const cancelled = await transaction(database(), (open) =>
+      cancelRun(open, run, { kind: 'member', id: member.id }, release, {
+        reason: 'duplicate of another card',
+      }),
     );
-    expect((await toldOf(database(), run)).comments).toEqual([1]);
+    expect(cancelled.ok).toBe(true);
+    expect(await toldOf(database(), run)).toEqual({ comments: [], notices: [] });
+    expect(await personalTexts(run)).toEqual([]);
   });
 
   test('tells no card, thread or starter of a quiet cancel', async () => {
     const run = await seedRun(database(), await seedProject(database()));
     await seedCardThread(database(), run);
     await askedBy(run);
-    const member = await database()
-      .insertInto('members')
-      .values({ identity: 'hal', email: 'hal@example.com', display_name: 'Hal' })
-      .returning('id')
-      .executeTakeFirstOrThrow();
     const cancelled = await transaction(database(), (open) =>
-      cancelRun(open, run, { kind: 'member', id: member.id }, release, {
+      cancelRun(open, run, { kind: 'feeder', id: 'tracker' }, release, {
         reason: 'old run',
         quiet: true,
       }),

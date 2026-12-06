@@ -339,7 +339,15 @@ async function queueHealth(
 ): Promise<void> {
   const dedupeKey = `health:replies:${release}:${crypto.randomUUID()}`;
   const queued = await transaction(database, async (open) =>
-    ok(await enqueueHealth(open, { runId: null, dedupeKey, state: 'unhealthy', summary })),
+    ok(
+      await enqueueHealth(open, {
+        runId: null,
+        dedupeKey,
+        event: 'outage',
+        state: 'unhealthy',
+        summary,
+      }),
+    ),
   );
   if (!queued.ok) logger.log('warn', 'health notice not queued', { code: queued.error.code });
 }

@@ -85,7 +85,7 @@ export function stampedFailure(failure: FailureFacts) {
 const unhealthyFailures = 3;
 
 /**
- * Records a failed poll on the cursor without moving it: one more failure, the failure itself, and a due time backed off from the interval; the third failure in a row queues one notice that the feed is unhealthy, naming the failure's code only.
+ * Records a failed poll on the cursor without moving it: one more failure, the failure itself, and a due time backed off from the interval; the third failure in a row queues one notice that the feed is unhealthy, naming the failure's code only, which the admins hear unless that failure may pass on its own, a self-healing outage nobody is told of.
  * @param database The typed database.
  * @param feed The claimed feed.
  * @param failure What failed.
@@ -116,6 +116,7 @@ async function recordFailure(
       await enqueueHealth(open, {
         runId: null,
         dedupeKey: `health:unhealthy:${feed.feed_id}:${cursor.advanced_at.toISOString()}`,
+        event: failure.retry === 'temporary' ? 'outage' : 'feed_problem',
         state: 'unhealthy',
         summary: `The ${feed.extension} feed ${feed.name} of project ${feed.slug} failed ${unhealthyFailures} polls in a row. The last failure was ${failure.code ?? failure.kind}.`,
       });

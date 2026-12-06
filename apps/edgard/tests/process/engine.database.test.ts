@@ -351,7 +351,7 @@ describe('beat', () => {
 });
 
 describe('startDaemonEngine', () => {
-  test('migrates, syncs the projects and their feeds, starts healthy and stops, and tells people once per deploy that a worker started and stopped, again when the same release restarts later', async () => {
+  test('migrates, syncs the projects and their feeds, starts healthy and stops, and tells people nothing that a worker started, stopped or was restarted, which only the logs record', async () => {
     await seedProject('fed');
     const root = mkdtempSync(join(tmpdir(), 'edgar-workspace-'));
     const fed = ProjectFile.parse({
@@ -443,49 +443,7 @@ describe('startDaemonEngine', () => {
       .select('dedupe_key')
       .where('dedupe_key', 'like', 'health:watchdog:%')
       .execute();
-    expect(restarts).toEqual([{ dedupe_key: `health:watchdog:${killed}` }]);
-    expect(health).toEqual([
-      {
-        subscriber: 'notifier',
-        dedupe_key: `health:started:${release}:2099-01-02T10:00`,
-        run_id: null,
-        payload: {
-          kind: 'health',
-          state: 'started',
-          summary: `EDGAR ${release} started. This deployment runs 1 worker process.`,
-        },
-      },
-      {
-        subscriber: 'notifier',
-        dedupe_key: `health:stopped:${release}:2099-01-02T10:00`,
-        run_id: null,
-        payload: {
-          kind: 'health',
-          state: 'stopped',
-          summary: `A worker of EDGAR ${release} is stopping, as it does for a deploy or a restart.`,
-        },
-      },
-      {
-        subscriber: 'notifier',
-        dedupe_key: `health:started:${release}:2099-01-02T10:15`,
-        run_id: null,
-        payload: {
-          kind: 'health',
-          state: 'started',
-          summary: `EDGAR ${release} started. This deployment runs 1 worker process.`,
-        },
-      },
-      {
-        subscriber: 'notifier',
-        dedupe_key: `health:stopped:${release}:2099-01-02T10:15`,
-        run_id: null,
-        payload: {
-          kind: 'health',
-          state: 'stopped',
-          summary: `A worker of EDGAR ${release} is stopping, as it does for a deploy or a restart.`,
-        },
-      },
-    ]);
+    expect([health, restarts]).toEqual([[], []]);
   });
 });
 

@@ -82,7 +82,7 @@ export async function announce(
   const window = Math.floor(time / healthWindowMilliseconds) * healthWindowMilliseconds;
   const dedupeKey = `health:${state}:${release}:${new Date(window).toISOString().slice(0, 16)}`;
   const queued = await transaction(database, async (open) =>
-    ok(await enqueueHealth(open, { runId: null, dedupeKey, state, summary })),
+    ok(await enqueueHealth(open, { runId: null, dedupeKey, event: 'other', state, summary })),
   );
   if (!queued.ok)
     context.logger.log('warn', 'health notice not queued', { state, code: queued.error.code });

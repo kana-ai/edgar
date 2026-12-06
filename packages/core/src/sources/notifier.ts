@@ -113,6 +113,8 @@ export type Notice = { readonly context?: NoticeContext } & (
       readonly behalf: NoticePerson | undefined;
       readonly pulls: readonly NoticePull[];
       readonly risk: MergeRisk | undefined;
+      /** True when the pull request stays a draft, false when it is ready for review; a notice stored before this existed does not say. */
+      readonly draft?: boolean;
     }
   | {
       readonly kind: 'review_done';
@@ -127,6 +129,8 @@ export type Notice = { readonly context?: NoticeContext } & (
       readonly card: NoticeCard;
       readonly question: string;
       readonly brief?: string | undefined;
+      /** Set on a question only the person who asked for its run answers, such as a pull request's author at their own review level: it reaches them by direct message and never a channel. */
+      readonly personal?: true;
     }
   | {
       readonly kind: 'declined';

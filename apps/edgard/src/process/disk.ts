@@ -128,7 +128,15 @@ export async function reportLow(
   const summary = `A worker of EDGAR ${release}: ${lowText(low)}. Runs already going finish.`;
   const dedupeKey = `health:disk:${release}:${crypto.randomUUID()}`;
   const queued = await transaction(database, async (open) =>
-    ok(await enqueueHealth(open, { runId: null, dedupeKey, state: 'unhealthy', summary })),
+    ok(
+      await enqueueHealth(open, {
+        runId: null,
+        dedupeKey,
+        event: 'other',
+        state: 'unhealthy',
+        summary,
+      }),
+    ),
   );
   if (!queued.ok) logger.log('warn', 'health notice not queued', { code: queued.error.code });
 }

@@ -23,7 +23,7 @@ afterAll(async () => {
 });
 
 describe('reportLow', () => {
-  test('queues one unhealthy notice per low spell and logs the folder', async () => {
+  test('queues no notice for people on a low spell, and logs the folder each time', async () => {
     const lines: string[] = [];
     const logger = createLogger((line) => {
       lines.push(line);
@@ -37,17 +37,7 @@ describe('reportLow', () => {
       .select(['subscriber', 'payload'])
       .where('dedupe_key', 'like', 'health:disk:%')
       .execute();
-    expect(rows.map((row) => [row.subscriber, row.payload])).toEqual(
-      Array.from({ length: 2 }, () => [
-        'notifier',
-        {
-          kind: 'health',
-          state: 'unhealthy',
-          summary:
-            'A worker of EDGAR 0.2.0: /srv/slots has 1.0 GB free, below the floor of 2 GB, so this worker starts no new run until there is more. Runs already going finish.',
-        },
-      ]),
-    );
+    expect(rows).toEqual([]);
     expect(lines.filter((line) => line.includes('disk low'))).toHaveLength(2);
     expect(lines.join('\n')).not.toContain('health notice not queued');
   });

@@ -5,7 +5,7 @@ import { defineWaitStep, defineWorkflow, type Workflow } from '../../src/steps/d
 import { transaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { notifyWake, openWaker, wakeDue } from '../../src/scheduler/wake';
-import { endedNotice, release, runningRun, seedCardThread, seedStep, toldOf } from '../seed';
+import { release, runningRun, seedCardThread, seedStep, toldOf } from '../seed';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 
 const fresh: { current?: FreshDatabase } = {};
@@ -125,16 +125,13 @@ describe('wakeDue', () => {
     expect(steps.find((step) => step.id === person.stepId)?.status).toBe('failed');
   });
 
-  test('tells the card and the thread once that a person wait ran out of time, and a second pass tells nothing more', async () => {
+  test('tells the card once, and no thread, that a person wait ran out of time, and a second pass tells nothing more', async () => {
     const person = await dueWait('person');
     const run = runId.parse(person.runId);
     await seedCardThread(database(), run);
     await wakeDue(database(), release, 100);
     await wakeDue(database(), release, 100);
-    expect(await toldOf(database(), run)).toEqual({
-      comments: [1],
-      notices: [endedNotice(run, 'timed_out')],
-    });
+    expect(await toldOf(database(), run)).toEqual({ comments: [1], notices: [] });
   });
 });
 

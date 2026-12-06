@@ -4,7 +4,6 @@ import {
   ok,
   type CallFailure,
   type MemberId,
-  type Notice,
   type NoticeRecipient,
   type NotifyChannel,
   type NotifyChoices,
@@ -20,32 +19,6 @@ interface ChoiceRow {
   readonly event: string;
   readonly channel: string;
   readonly enabled: boolean;
-}
-
-/** Who a notice kind is for: `person`, a reply to one person's own request, which only the person who asked for its run hears, under what they chose for `event`; `workspace`, an announcement posted where the notifier posts, which the run's own person hears in chat instead when `asker` names the event they chose that under. */
-type NoticeRoute =
-  | { readonly to: 'person'; readonly event: NotifyEvent }
-  | { readonly to: 'workspace'; readonly asker?: NotifyEvent };
-
-/** Who each notice kind is for, so a new kind must choose: a review done answers whoever asked for the change, and pull requests ready for review are the workspace's. */
-const noticeRoutes = {
-  pulls_ready: { to: 'workspace' },
-  review_done: { to: 'person', event: 'finished' },
-  question: { to: 'workspace', asker: 'waiting' },
-  ask: { to: 'workspace', asker: 'waiting' },
-  declined: { to: 'workspace', asker: 'failed' },
-  ended: { to: 'workspace', asker: 'failed' },
-  question_update: { to: 'workspace' },
-  health: { to: 'workspace' },
-} satisfies Record<Notice['kind'], NoticeRoute>;
-
-/**
- * Reads who a notice kind is for.
- * @param kind The kind.
- * @returns Its route.
- */
-export function routeOf(kind: Notice['kind']): NoticeRoute {
-  return noticeRoutes[kind];
 }
 
 /**
@@ -156,17 +129,15 @@ export async function personalRoute(
  * Finds the person who started a run, when a notice of it goes to them in chat: the run has one, they chose to hear its event there and they linked their account; a run nobody asked for, such as one a scanner filed, has none.
  * @param database The typed database.
  * @param run The run the notice belongs to, if any.
- * @param kind The kind of the notice.
- * @returns Where they hear it, undefined when the notice goes where the notifier posts, or the database failure.
+ * @param event The event whose choices the notice follows.
+ * @returns Where they hear it, undefined for nobody, or the database failure.
  */
 export async function askerOf(
   database: Database,
   run: RunId | null,
-  kind: Notice['kind'],
+  event: NotifyEvent,
 ): Promise<Result<NoticeRecipient | undefined, CallFailure>> {
-  const route = routeOf(kind);
-  const event = route.to === 'workspace' ? route.asker : undefined;
-  if (event === undefined || run === null) return ok(undefined);
+  if (run === null) return ok(undefined);
   const found = await read(database, async (reader) => {
     const row = await reader
       .selectFrom('runs')

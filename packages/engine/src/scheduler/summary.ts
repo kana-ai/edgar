@@ -76,6 +76,7 @@ export async function summarizeDay(
     await enqueueHealth(open, {
       runId: null,
       dedupeKey,
+      event: 'other',
       state: 'daily',
       summary: summaryText(new Map(rows.map((row) => [row.status, row.count]))),
     });

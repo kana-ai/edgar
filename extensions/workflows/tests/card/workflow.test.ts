@@ -310,6 +310,7 @@ describe('cardToPr', () => {
           kind: 'pulls_ready',
           card: noticeCard,
           change: 'bug_fix',
+          draft: false,
           summary: 'Submit the form once per click',
           source: undefined,
           behalf: undefined,

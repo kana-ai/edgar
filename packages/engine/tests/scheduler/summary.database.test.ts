@@ -70,7 +70,7 @@ async function summaries() {
 }
 
 describe('summarizeDay', () => {
-  test('queues one summary of the last 24 hours per UTC day from 08:00, counting runs by status and leaving replays out', async () => {
+  test('queues no workspace summary for people, before 08:00 or after, since the reporting table sends it nowhere', async () => {
     await seedRuns([
       ['succeeded', '2099-01-01T07:00:00.000Z'],
       ['succeeded', '2099-01-02T01:00:00.000Z'],
@@ -88,18 +88,7 @@ describe('summarizeDay', () => {
     expect(await summaries()).toEqual([]);
     await summarizeDay(database(), new Date('2099-01-02T08:00:00.000Z'));
     await summarizeDay(database(), new Date('2099-01-02T20:00:00.000Z'));
-    expect(await summaries()).toEqual([
-      {
-        dedupe_key: 'health:daily:2099-01-02',
-        run_id: null,
-        payload: {
-          kind: 'health',
-          state: 'daily',
-          summary:
-            'In the last 24 hours, 6 runs started: 1 succeeded, 1 failed, 1 cancelled; 1 waiting on a person, 1 waiting on an event, 1 still running.',
-        },
-      },
-    ]);
+    expect(await summaries()).toEqual([]);
     const runs = await database().selectFrom('runs').select('status').execute();
     expect(runs).toHaveLength(8);
   });

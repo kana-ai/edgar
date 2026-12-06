@@ -4,7 +4,9 @@ import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import type { QueuedNotice } from '../../src/delivery/notify';
-import { enqueueRunNotice, tellRequester, tellRequesterEnded } from '../../src/delivery/requester';
+import { tellEnded } from '../../src/delivery/endings';
+import { report } from '../../src/delivery/report';
+import { tellRequesterEnded } from '../../src/delivery/requester';
 import { cancelRun } from '../../src/store/cancel';
 import { release, seedProject, seedRun, sendBack } from '../seed';
 
@@ -51,7 +53,7 @@ async function runOf(requester: MemberId | null): Promise<RunId> {
  */
 async function end(run: RunId, to: 'succeeded' | 'failed'): Promise<void> {
   await transaction(fresh.database, async (open) => {
-    await tellRequesterEnded(open, run, to);
+    await (to === 'failed' ? tellEnded(open, run, 'failed') : tellRequesterEnded(open, run, to));
     return ok(undefined);
   });
 }
@@ -104,13 +106,13 @@ async function endUnfinished(run: RunId): Promise<void> {
 }
 
 describe('notices for the person who started a run', () => {
-  test('a finished run tells them by chat, as the defaults say, naming its card', async () => {
+  test('a finished run tells them on one channel, by email when they linked no chat account, naming its card', async () => {
     const ada = await personNamed('ada');
     const run = await runOf(ada);
     await end(run, 'succeeded');
     expect(await personalRows(run)).toEqual([
       {
-        subscriber: `person:${ada}:chat`,
+        subscriber: `person:${ada}:email`,
         key: `${run}:requester-ended`,
         payload: {
           kind: 'ended',
@@ -144,14 +146,11 @@ describe('notices for the person who started a run', () => {
     ]);
   });
 
-  test('a failed run tells them by chat and by email', async () => {
+  test('a failed run tells them nothing, by chat or by email, since its card says why', async () => {
     const bo = await personNamed('bo');
     const run = await runOf(bo);
     await end(run, 'failed');
-    expect((await personalRows(run)).map((row) => row.subscriber)).toEqual([
-      `person:${bo}:chat`,
-      `person:${bo}:email`,
-    ]);
+    expect(await personalRows(run)).toEqual([]);
   });
 
   test('a run that left its work unfinished says why, in place of the plain ending after it', async () => {
@@ -160,7 +159,7 @@ describe('notices for the person who started a run', () => {
     await endUnfinished(run);
     expect(await personalRows(run)).toEqual([
       {
-        subscriber: `person:${fay}:chat`,
+        subscriber: `person:${fay}:email`,
         key: `${run}:requester-ended`,
         payload: {
           kind: 'ended',
@@ -203,58 +202,18 @@ describe('notices for the person who started a run', () => {
     expect(await personalRows(run)).toEqual([]);
   });
 
-  test('a change they made themselves tells them nothing, and a question waits on them once', async () => {
-    const cy = await personNamed('cy');
-    const run = await runOf(cy);
-    const notice = {
-      kind: 'question',
-      card: { id: 'ENG-1', url: undefined, title: 'Fix', source: undefined },
-      question: 'Which page?',
-    } as const;
-    await transaction(fresh.database, async (open) => {
-      await tellRequester(open, run, {
-        event: 'finished',
-        notice,
-        dedupeKey: 'mine',
-        by: cy,
-      });
-      const asked = { event: 'waiting', notice, dedupeKey: 'asked' } as const;
-      await tellRequester(open, run, asked);
-      await tellRequester(open, run, asked);
-      return ok(undefined);
-    });
-    expect((await personalRows(run)).map(({ subscriber, key }) => ({ subscriber, key }))).toEqual([
-      { subscriber: `person:${cy}:chat`, key: 'asked' },
-    ]);
-  });
-
-  test('a cancel by someone else tells them, and their own cancel tells them nothing', async () => {
+  test('a cancel tells them nothing, whoever cancelled it', async () => {
     const di = await personNamed('di');
     const ed = await personNamed('ed');
     const theirs = await runOf(di);
     const own = await runOf(di);
     await cancelAs(theirs, ed);
     await cancelAs(own, di);
-    expect((await personalRows(theirs)).map((row) => row.payload)).toEqual([
-      {
-        kind: 'ended',
-        outcome: 'cancelled',
-        card: { title: 'Fix the login page' },
-        text: 'ed cancelled it.',
-        link: 'Open run',
-      },
-      {
-        kind: 'ended',
-        outcome: 'cancelled',
-        card: { title: 'Fix the login page' },
-        text: 'ed cancelled it.',
-        link: 'Open run',
-      },
-    ]);
+    expect(await personalRows(theirs)).toEqual([]);
     expect(await personalRows(own)).toEqual([]);
   });
 
-  test('tells whoever asked how a run ended after it stopped once and was sent back, and the finished notice replaces no other', async () => {
+  test('tells whoever asked again that a run finished after it stopped once and was sent back, and not how it stopped', async () => {
     const run = await runOf(await personNamed(`sent-back-${crypto.randomUUID()}`));
     await end(run, 'failed');
     await sendBack(fresh.database, run);
@@ -266,7 +225,7 @@ describe('notices for the person who started a run', () => {
       .where('run_id', '=', run)
       .orderBy('id')
       .execute();
-    expect(told.map((row) => row.outcome)).toEqual(['stopped', 'stopped', 'finished']);
+    expect(told.map((row) => row.outcome)).toEqual(['finished']);
   });
 });
 
@@ -331,7 +290,7 @@ async function askerOf(asker: Asker): Promise<MemberId> {
 async function routed(run: RunId, notice: QueuedNotice) {
   const dedupeKey = `${run}:${notice.kind}:${crypto.randomUUID()}`;
   await transaction(fresh.database, async (open) => {
-    await enqueueRunNotice(open, { runId: run, dedupeKey, notice });
+    await report(open, { runId: run, dedupeKey, notice });
     return ok(undefined);
   });
   const rows = await fresh.database
@@ -366,7 +325,7 @@ describe("a reply to one person's own request", () => {
     expect(await routed(await runOf(left), reviewDone)).toEqual(['notifier']);
   });
 
-  test('leaves an announcement where the notifier posts, whoever asked for the run', async () => {
+  test('leaves an announcement where the notifier posts, and tells the person who asked in chat', async () => {
     const person = await askerOf({ linked: true });
     const ready: QueuedNotice = {
       ...reviewDone,
@@ -374,7 +333,10 @@ describe("a reply to one person's own request", () => {
       change: undefined,
       source: undefined,
     };
-    expect(await routed(await runOf(person), ready)).toEqual(['notifier']);
+    expect((await routed(await runOf(person), ready)).toSorted()).toEqual([
+      'notifier',
+      `person:${person}:chat`,
+    ]);
   });
 });
 
@@ -402,11 +364,11 @@ describe('a finish after a review done', () => {
     expect(await personalKinds(run)).toEqual(['review_done']);
   });
 
-  test('still tells the person a run failed after its review done', async () => {
+  test('tells the person nothing more when a run failed after its review done', async () => {
     const run = await runOf(await askerOf({ linked: true, chat: true }));
     await routed(run, reviewDone);
     await end(run, 'failed');
-    expect(new Set(await personalKinds(run))).toEqual(new Set(['review_done', 'ended']));
+    expect(await personalKinds(run)).toEqual(['review_done']);
   });
 
   test('still tells the person a run finished after it was sent back, when its review done came before', async () => {

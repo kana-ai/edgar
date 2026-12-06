@@ -59,7 +59,7 @@ async function journal(
 /**
  * Reads why a run was cancelled.
  * @param run The run.
- * @returns What its starter and its card are told.
+ * @returns Whether its card was closed, and whether quietly.
  */
 async function why(run: RunId): Promise<Cancelled> {
   const read = await transaction(fresh.database, async (open) => ok(await cancelledOf(open, run)));
@@ -76,7 +76,7 @@ async function aRun(): Promise<RunId> {
 }
 
 describe('cancelledOf', () => {
-  test('a step that declined the run gives its reason to the starter and the card', async () => {
+  test('a step that declined the run is no closed card, whoever is in its journal', async () => {
     const run = await aRun();
     await fresh.database
       .updateTable('runs')
@@ -85,15 +85,11 @@ describe('cancelledOf', () => {
       })
       .where('id', '=', run)
       .execute();
-    expect(await why(run)).toEqual({
-      by: undefined,
-      told: 'It was cancelled. The card asks for no change.',
-      card: 'I stopped. The card asks for no change.',
-      quiet: false,
-    });
+    await journal(run, { n: 900, type: 'run_cancelled', kind: 'feeder', id: 'tracker', data: {} });
+    expect(await why(run)).toEqual({ closed: false, quiet: false });
   });
 
-  test('a member is named, with the reason they gave, to the starter and the card', async () => {
+  test('a member who cancelled the run is no closed card', async () => {
     const ed = await personNamed('Ed');
     const run = await aRun();
     await journal(run, {
@@ -103,12 +99,7 @@ describe('cancelledOf', () => {
       id: ed,
       data: { reason: 'no longer needed' },
     });
-    expect(await why(run)).toEqual({
-      by: ed,
-      told: 'Ed cancelled it. They said: "no longer needed"',
-      card: 'I stopped: Ed cancelled this run. They said: "no longer needed"',
-      quiet: false,
-    });
+    expect(await why(run)).toEqual({ closed: false, quiet: false });
   });
 
   test('a member who stopped a running run is the canceller, not the worker that stopped it after', async () => {
@@ -122,15 +113,10 @@ describe('cancelledOf', () => {
       id: 'worker-1',
       data: { step: 'plan' },
     });
-    expect(await why(run)).toEqual({
-      by: cy,
-      told: 'Cy cancelled it.',
-      card: 'I stopped: Cy cancelled this run.',
-      quiet: false,
-    });
+    expect(await why(run)).toEqual({ closed: false, quiet: false });
   });
 
-  test('a feeder gives its own reason to the starter, and the card it closed hears nothing more', async () => {
+  test('a feeder that cancelled the run closed its card where it came from', async () => {
     const run = await aRun();
     await journal(run, {
       n: 900,
@@ -139,23 +125,7 @@ describe('cancelledOf', () => {
       id: 'tracker',
       data: { reason: 'The card was closed upstream.' },
     });
-    expect(await why(run)).toEqual({
-      by: undefined,
-      told: 'It was cancelled. The card was closed upstream.',
-      card: undefined,
-      quiet: false,
-    });
-  });
-
-  test('a cancel by the local principal names someone', async () => {
-    const run = await aRun();
-    await journal(run, { n: 900, type: 'run_cancelled', kind: 'member', id: 'local', data: {} });
-    expect(await why(run)).toEqual({
-      by: 'local',
-      told: 'Someone cancelled it.',
-      card: 'I stopped: Someone cancelled this run.',
-      quiet: false,
-    });
+    expect(await why(run)).toEqual({ closed: true, quiet: false });
   });
 
   test('a member who asked to stop a running run quietly is read as quiet, whoever stopped it after', async () => {
@@ -178,12 +148,7 @@ describe('cancelledOf', () => {
     expect((await why(run)).quiet).toBe(true);
   });
 
-  test('a run with no reason and no canceller says only that it was cancelled', async () => {
-    expect(await why(await aRun())).toEqual({
-      by: undefined,
-      told: 'It was cancelled.',
-      card: undefined,
-      quiet: false,
-    });
+  test('a run with no canceller is no closed card', async () => {
+    expect(await why(await aRun())).toEqual({ closed: false, quiet: false });
   });
 });

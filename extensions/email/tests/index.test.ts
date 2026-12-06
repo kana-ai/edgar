@@ -4,10 +4,10 @@ import { email } from '../src/index';
 describe('email extension', () => {
   const { options, environment, hosts } = email.definition;
 
-  test('needs one to twenty addresses, sends the three main kinds by default, and takes nothing else', () => {
+  test('needs one to twenty addresses, sends only health notices by default, and takes nothing else', () => {
     expect(options.safeParse({ to: ['team@example.com'] })).toMatchObject({
       success: true,
-      data: { to: ['team@example.com'], on: ['pulls_ready', 'question', 'declined'] },
+      data: { to: ['team@example.com'], on: ['health'] },
     });
     const older = ['pulls_ready', 'review_done', 'question', 'declined'];
     expect(options.safeParse({ to: ['team@example.com'], on: older })).toMatchObject({

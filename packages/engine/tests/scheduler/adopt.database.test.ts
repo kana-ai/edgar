@@ -16,7 +16,6 @@ import { claimRuns } from '../../src/store/claim';
 import { allowCard, pauseWork, resumeWork } from '../../src/store/pause';
 import { sendSignal } from '../../src/store/signals';
 import {
-  endedNotice,
   placeRun,
   release,
   seedCardThread,
@@ -455,16 +454,13 @@ describe('adoptRuns', () => {
     expect((await journal(waiting)).at(-1)?.type).toBe('run_failed');
   });
 
-  test('tells the card and the thread once when it fails a run whose steps changed, and a second pass tells nothing more', async () => {
+  test('tells the card once, and no thread, when it fails a run whose steps changed, and a second pass tells nothing more', async () => {
     const current = flow([prepare, pace]);
     const waiting = await waitingRun(current);
     await seedCardThread(database(), waiting);
     await adoptRuns(database(), { release, workflows: [current] });
     await adoptRuns(database(), { release, workflows: [current] });
-    expect(await toldOf(database(), waiting)).toEqual({
-      comments: [1],
-      notices: [endedNotice(waiting, 'failed')],
-    });
+    expect(await toldOf(database(), waiting)).toEqual({ comments: [1], notices: [] });
   });
 
   test('adopts only runs this release, an older one or a gone newer one set, and leaves runs a running newer or unknown release set alone', async () => {

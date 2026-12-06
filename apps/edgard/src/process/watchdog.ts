@@ -69,7 +69,15 @@ export async function reportRestart(
   const summary = `A worker of EDGAR ${release} was restarted because it stopped answering its watchdog.`;
   const dedupeKey = `health:watchdog:${killed}`;
   const queued = await transaction(database, async (open) =>
-    ok(await enqueueHealth(open, { runId: null, dedupeKey, state: 'unhealthy', summary })),
+    ok(
+      await enqueueHealth(open, {
+        runId: null,
+        dedupeKey,
+        event: 'own_fault',
+        state: 'unhealthy',
+        summary,
+      }),
+    ),
   );
   if (!queued.ok) logger.log('warn', 'health notice not queued', { code: queued.error.code });
 }
