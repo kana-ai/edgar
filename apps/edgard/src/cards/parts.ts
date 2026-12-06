@@ -2,7 +2,7 @@ import type { CardPorts, PartPull } from '@edgar/extension-workflows';
 import type { Project } from '@edgar/configuration';
 import { err, memberId, microUsd, ok, problem, projectId, runId } from '@edgar/core';
 import { transaction, type Database } from '@edgar/database';
-import { createRun, PullWatch } from '@edgar/engine';
+import { createRun, PullWatch, shareCard } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
 import { repositoryNameOf } from '../process/sessions';
@@ -18,7 +18,7 @@ const PartInput = z.object({ part: z.object({ of: runId }) });
 const partKey = (run: string, project: string) => `part:${run}:${project}`;
 
 /**
- * Builds the port that starts the run of one part of a change across repositories: a run of the same workflow, card, title, budget, deadline and settings as the run that planned it, in the part's project, once per part.
+ * Builds the port that starts the run of one part of a change across repositories: a run of the same workflow, card, title, budget, deadline and settings as the run that planned it, in the part's project, once per part; while a pause lets the card start, the part's run may start too.
  * @returns The port.
  */
 export function startPartOf(): CardPorts['startPart'] {
@@ -43,7 +43,7 @@ export function startPartOf(): CardPorts['startPart'] {
           }),
         ),
       );
-    await createRun(open, {
+    const started = await createRun(open, {
       projectId: projectId.parse(project.id),
       workflow: { name: parent.workflow, fingerprint: parent.workflow_fingerprint },
       release: parent.release,
@@ -57,6 +57,13 @@ export function startPartOf(): CardPorts['startPart'] {
       input: part.input,
       actor: { kind: 'engine', id: 'parts' },
     });
+    if (started.created && parent.ticket !== null)
+      await shareCard(
+        open,
+        { project: parent.project_id, ticket: parent.ticket },
+        project.id,
+        started.runId,
+      );
     return ok(undefined);
   };
 }

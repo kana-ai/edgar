@@ -4,6 +4,7 @@ import {
   type FeedItem,
   type Feeder,
   type MicroUsd,
+  type ProjectId,
   type RunId,
 } from '@edgar/core';
 import { z } from 'zod';
@@ -99,7 +100,8 @@ export const claimedFeed = z.strictObject({
 
 export type ClaimedFeed = z.output<typeof claimedFeed>;
 
-export type PolledFeed = ClaimedFeed & { readonly kind: string };
+/** A claimed feed with its mount's extension kind; `home`, when set, is the project that owns the feed while its run starts in `project_id`, a project the item's card was moved to that reads no feed of the mount. */
+export type PolledFeed = ClaimedFeed & { readonly kind: string; readonly home?: ProjectId };
 
 export type StoredItem = Omit<FeedItem, 'title' | 'body' | 'comments' | 'links'> & {
   readonly title: string;

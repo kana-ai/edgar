@@ -228,3 +228,32 @@ describe("closing a run's own item", () => {
     }
   });
 });
+
+describe('closing the item of a run moved to a project that reads no feed of its mount', () => {
+  test('owes it to the mount of the feed that still owns the run, in the project it came from', async () => {
+    const home = await seedProject(fresh.database, 'moved-home');
+    const away = await seedProject(fresh.database, 'moved-away');
+    await fresh.database
+      .insertInto('feeds')
+      .values({
+        project_id: home,
+        extension: 'acme-alerts',
+        name: 'alerts',
+        settings: jsonb({}),
+        poll_seconds: 60,
+      })
+      .execute();
+    const run = await seedRun(fresh.database, away, { ticket: 'acme/api/alert/9' });
+    const settings = { mode: 'feeder_team', feed: 'alerts', feed_project: home, tracker: 'none' };
+    await fresh.database
+      .updateTable('runs')
+      .set({ settings: jsonb(settings) })
+      .where('id', '=', run)
+      .execute();
+    const { answers, rows } = await closedTwice(new Set(['acme-alerts']), runIdSchema.parse(run));
+    expect(answers).toEqual({ ok: true, value: [true, true, true] });
+    expect(rows).toMatchObject([
+      { payload: { mount: 'acme-alerts', upstreamId: 'acme/api/alert/9' } },
+    ]);
+  });
+});

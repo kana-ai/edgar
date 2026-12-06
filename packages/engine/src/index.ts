@@ -154,6 +154,7 @@ export {
   pauseState,
   pauseWork,
   resumeWork,
+  shareCard,
   type AllowedCard,
   type PauseRecord,
   type PauseState,
@@ -200,7 +201,15 @@ export {
 export { builtInDelivery, builtInOwedTarget, builtInWorkflows } from './workflows/builtin';
 export { demoHoldLimitSeconds, demoSubscriber, demoWorkflow, startDemo } from './workflows/demo';
 export { defaultMentions, mentioned } from './feeds/comments';
-export { feedOf, noteSkip, oweCardMove, type Skip } from './feeds/moves';
+export {
+  feedHome,
+  feedNamed,
+  feedProject,
+  noteSkip,
+  oweCardMove,
+  runFeedOf,
+  type Skip,
+} from './feeds/moves';
 export { journalSkips, trackerMounts, trackerTarget, type SkipNote } from './feeds/lanes';
 export { failureLog } from './feeds/failures';
 export { pollFeed } from './feeds/poll';

@@ -134,7 +134,7 @@ async function relocated(
 }
 
 /**
- * Follows a planner that moves the card or declines it: a move whose proof held moves the card; a move whose proof did not hold, and a decline with "elsewhere": true, go back to the planner once; any other decline ends the run declined.
+ * Follows a planner that moves the card or declines it: a move whose proof held moves the card; a move whose proof did not hold, and a decline with "elsewhere": true, go back to the planner once, the decline even when no project can take the card, so the planner plans it here or declines it as needing no change anywhere; any other decline ends the run declined.
  * @param ports The ports.
  * @param context The step's context, whose transaction the move or decline joins.
  * @param state The triaged state, with the projects the card can go to.
@@ -155,16 +155,8 @@ async function movedOrDeclined(
     const why = `${sentence(reason)} Its proof did not hold: ${reply.disproved}`;
     return unproved(ports, context, state, why);
   }
-  if (plan.elsewhere !== true || state.movable.length === 0)
-    return ok(
-      await declined(
-        ports,
-        context,
-        state,
-        plan.decline,
-        plan.elsewhere === true ? 'person' : 'done',
-      ),
-    );
+  if (plan.elsewhere !== true)
+    return ok(await declined(ports, context, state, plan.decline, 'done'));
   const why = `${sentence(plan.decline)} A card goes to another project only by a move with a proof.`;
   return unproved(ports, context, state, why);
 }

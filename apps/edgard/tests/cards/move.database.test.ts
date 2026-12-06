@@ -52,12 +52,17 @@ async function projectWith(
 }
 
 /**
- * Seeds a project whose feed found a finding, with the finding's run and stored item.
+ * Seeds a project whose feed found a finding, with the finding's run and stored item, after archiving the projects earlier tests made, since every project of the workspace can take a finding.
  * @param kept The run's settings that differ from a machine finding's.
  * @param key The run's trigger key, the finding's own when left out.
  * @returns The mount and the run.
  */
 async function found(kept: Readonly<Record<string, string | null>> = {}, key?: string) {
+  await fresh.database
+    .updateTable('projects')
+    .set({ archived_at: sql<Date>`now()` })
+    .where('archived_at', 'is', null)
+    .execute();
   const mount = `mount-${crypto.randomUUID().slice(0, 8)}`;
   const from = await projectWith(mount);
   const run = await seedRun(fresh.database, from.id, {
@@ -134,21 +139,14 @@ async function places(run: RunId): Promise<readonly string[]> {
 }
 
 describe('movable', () => {
-  test('lists another project whose active team feed reads the same mount for the same workflow and tracker', async () => {
+  test('lists another project whose active team feed reads the same mount for the same workflow and tracker, and leaves out one whose feed of the mount refuses it', async () => {
     const { mount, run } = await found();
     const to = await projectWith(mount);
-    await projectWith(`${mount}-other`);
     await projectWith(mount, {});
     await projectWith(mount, { trust: 'unknown' });
     await projectWith(mount, { trust: 'team', workflow: 'other.flow' });
     await projectWith(mount, { trust: 'team', tracker: 'none' });
     await projectWith(mount, undefined, { status: 'paused' });
-    const unread = await projectWith(mount);
-    await fresh.database
-      .updateTable('feeds')
-      .set((row) => ({ archived_at: row.ref('created_at') }))
-      .where('id', '=', unread.feed)
-      .execute();
     const gone = await projectWith(mount);
     await fresh.database
       .updateTable('projects')
@@ -156,6 +154,18 @@ describe('movable', () => {
       .where('id', '=', gone.id)
       .execute();
     expect(await places(run)).toEqual([to.slug]);
+  });
+
+  test('lists a project that reads no feed of the mount, or only an archived one, since the code may live there', async () => {
+    const { mount, run } = await found();
+    const other = await projectWith(`${mount}-other`);
+    const unread = await projectWith(mount);
+    await fresh.database
+      .updateTable('feeds')
+      .set((row) => ({ archived_at: row.ref('created_at') }))
+      .where('id', '=', unread.feed)
+      .execute();
+    expect([...(await places(run))].sort()).toEqual([other.slug, unread.slug].sort());
   });
 
   test('leaves out a project that already ran the finding', async () => {
@@ -323,13 +333,65 @@ describe('move', () => {
   test('starts nothing in a project the finding cannot go to, or a second time', async () => {
     const { mount, run } = await found();
     const to = await projectWith(mount);
-    const elsewhere = await projectWith(`${mount}-other`);
+    const elsewhere = await projectWith(mount, { trust: 'unknown' });
     const move = async (project: string) =>
       inStep(run, async (context) => moveOf()(context, { project, input: inputOf(run) }));
     expect(await move(elsewhere.slug)).toEqual(ok(false));
     expect(await move('unknown')).toEqual(ok(false));
     expect(await move(to.slug)).toEqual(ok(true));
     expect(await move(to.slug)).toEqual(ok(false));
+  });
+});
+
+describe('a move to a project that reads no feed of the mount', () => {
+  test("starts the run there under the finding's own feed, named with the project that owns it, and hands it the finding", async () => {
+    const { mount, from, run } = await found();
+    const to = await projectWith(`${mount}-other`);
+    const started = await inStep(run, async (context) =>
+      moveOf()(context, { project: to.slug, input: inputOf(run) }),
+    );
+    expect(started).toEqual(ok(true));
+    const moved = await fresh.database
+      .selectFrom('runs')
+      .select(['id', 'trigger_key', 'settings'])
+      .where('project_id', '=', to.id)
+      .executeTakeFirstOrThrow();
+    expect(moved).toMatchObject({
+      trigger_key: `${mount}:finding-1`,
+      settings: { ...settings, feed: `findings-${from.slug}`, feed_project: from.id },
+    });
+    const item = await fresh.database
+      .selectFrom('feed_items')
+      .select('run_id')
+      .where('feed_id', '=', from.feed)
+      .executeTakeFirstOrThrow();
+    expect(item.run_id).toBe(moved.id);
+  });
+
+  test('moves on from there to a project with its own feed of the mount, which then owns the run', async () => {
+    const { mount, run } = await found();
+    const away = await projectWith(`${mount}-other`);
+    const first = await inStep(run, async (context) =>
+      moveOf()(context, { project: away.slug, input: inputOf(run) }),
+    );
+    const moved = await fresh.database
+      .selectFrom('runs')
+      .select('id')
+      .where('project_id', '=', away.id)
+      .executeTakeFirstOrThrow();
+    const to = await projectWith(mount);
+    const again = runId.parse(moved.id);
+    expect(await places(again)).toEqual([to.slug]);
+    const second = await inStep(again, async (context) =>
+      moveOf()(context, { project: to.slug, input: inputOf(again) }),
+    );
+    const last = await fresh.database
+      .selectFrom('runs')
+      .select('settings')
+      .where('project_id', '=', to.id)
+      .executeTakeFirstOrThrow();
+    expect([first, second]).toEqual([ok(true), ok(true)]);
+    expect(last.settings).toEqual({ ...settings, feed: `findings-${to.slug}` });
   });
 });
 

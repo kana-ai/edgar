@@ -24,6 +24,7 @@ import { z } from 'zod';
 import { deliveryRetryPolicy } from '../budget/budget';
 import { errors } from '../error';
 import { filedNotice } from '../feeds/mirror';
+import { feedHome } from '../feeds/moves';
 import { enqueue, type OutboxMessage, type OutboxSent } from './outbox';
 import { outward } from './owe';
 import { askerOf, chatPeopleOf } from './people';
@@ -239,7 +240,7 @@ export async function enqueueHealth(
  * @returns The family's name, as SQL.
  */
 function familyOf(run: RunId): RawBuilder<string> {
-  return sql<string>`COALESCE((SELECT 'card:' || feed.extension || ':' || own.ticket FROM runs own JOIN feeds feed ON feed.project_id = own.project_id AND feed.name = own.settings->>'feed' WHERE own.id = ${run} ORDER BY feed.archived_at DESC NULLS FIRST LIMIT 1), 'run:' || ${run}::text)`;
+  return sql<string>`COALESCE((SELECT 'card:' || feed.extension || ':' || own.ticket FROM runs own JOIN feeds feed ON feed.project_id = ${feedHome('own')} AND feed.name = own.settings->>'feed' WHERE own.id = ${run} ORDER BY feed.archived_at DESC NULLS FIRST LIMIT 1), 'run:' || ${run}::text)`;
 }
 
 /**
@@ -270,7 +271,7 @@ export async function postedQuestion(
     .select('dedupe_key')
     .where('subscriber', '=', notifierSubscriber)
     .where(
-      sql<boolean>`(run_id = ${run} OR run_id IN (SELECT card.id FROM runs card JOIN feeds feed ON feed.project_id = card.project_id AND feed.name = card.settings->>'feed' WHERE ${sql<string>`'card:' || feed.extension || ':' || card.ticket`} = ${familyOf(run)}))`,
+      sql<boolean>`(run_id = ${run} OR run_id IN (SELECT card.id FROM runs card JOIN feeds feed ON feed.project_id = ${feedHome('card')} AND feed.name = card.settings->>'feed' WHERE ${sql<string>`'card:' || feed.extension || ':' || card.ticket`} = ${familyOf(run)}))`,
     )
     .where(
       waiting

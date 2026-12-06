@@ -1,15 +1,24 @@
 import { moveLimit, type CardPorts } from '@edgar/extension-workflows';
 import { err, memberId, microUsd, ok, problem, projectId, runId } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
-import { createRun, feedSettings, followCard, replaying, type FeedSettings } from '@edgar/engine';
+import {
+  createRun,
+  feedNamed,
+  feedProject,
+  feedSettings,
+  followCard,
+  replaying,
+  type FeedSettings,
+} from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
 import { failure } from './records';
 
-/** What a team item's run keeps of the feed that started it, as a move reads it: a machine-written item's run names its source, and a person's card names its author. */
+/** What a team item's run keeps of the feed that started it, as a move reads it: a machine-written item's run names its source, a person's card names its author, and a run moved to a project that reads no feed of its mount names the project that owns its feed. */
 const TeamRun = z.looseObject({
   mode: z.literal('feeder_team'),
   feed: z.string().min(1),
+  feed_project: feedProject,
   tracker: z.string().min(1),
   source: z.string().min(1).nullish(),
 });
@@ -31,28 +40,31 @@ function trusts(read: FeedSettings, author: string | undefined): boolean {
   return read.team_authors?.some((start) => author.startsWith(start)) ?? true;
 }
 
-/** A feed of another project a finding can be moved to. */
+/** Another project a finding can be moved to, and the feed its run starts under there: that project's own feed of the mount, or, when it reads none, the run's own feed, which `home` then names the project of. */
 interface Place {
   readonly project: string;
   readonly projectId: string;
   readonly feed: string;
+  readonly home?: string;
 }
 
 /**
- * Reads the active feeds of a mount, in projects that are not archived and never ran an item's key, oldest first.
+ * Reads every project of the workspace that is not archived and never ran an item's key, each with its live feeds of the item's mount, none for a project that reads no feed of it, oldest project first.
  * @param open The transaction.
- * @param extension The mount the feeds read.
+ * @param extension The item's mount.
  * @param key The item's key.
- * @returns The feeds, with their project's slug and id.
+ * @returns One row per project and feed, with the project's slug and id, and the feed's name, status and settings, null when the project reads no feed of the mount.
  */
-async function activeFeeds(open: DatabaseTransaction, extension: string, key: string) {
+async function openProjects(open: DatabaseTransaction, extension: string, key: string) {
   return open
-    .selectFrom('feeds')
-    .innerJoin('projects', 'projects.id', 'feeds.project_id')
-    .select(['projects.slug', 'feeds.project_id', 'feeds.name', 'feeds.settings'])
-    .where('feeds.extension', '=', extension)
-    .where('feeds.archived_at', 'is', null)
-    .where('feeds.status', '=', 'active')
+    .selectFrom('projects')
+    .leftJoin('feeds', (join) =>
+      join
+        .onRef('feeds.project_id', '=', 'projects.id')
+        .on('feeds.extension', '=', extension)
+        .on('feeds.archived_at', 'is', null),
+    )
+    .select(['projects.slug', 'projects.id', 'feeds.name', 'feeds.status', 'feeds.settings'])
     .where('projects.archived_at', 'is', null)
     .where((where) =>
       where.not(
@@ -60,13 +72,43 @@ async function activeFeeds(open: DatabaseTransaction, extension: string, key: st
           where
             .selectFrom('runs')
             .select('runs.id')
-            .whereRef('runs.project_id', '=', 'feeds.project_id')
+            .whereRef('runs.project_id', '=', 'projects.id')
             .where('runs.trigger_key', '=', key),
         ),
       ),
     )
+    .orderBy('projects.created_at')
     .orderBy('feeds.created_at')
     .execute();
+}
+
+/** What a run that moves its item brings to each other project: its workflow and tracker, the author of a person's card, and its own feed with the project that owns it. */
+interface Mover {
+  readonly workflow: string;
+  readonly tracker: string;
+  readonly author: string | undefined;
+  readonly feed: string;
+  readonly home: string;
+}
+
+/**
+ * Picks the places among the open projects: a project that reads the item's mount takes it by its own active feed for the same workflow and tracker, when that feed takes it as the team's, and by no other; a project that reads no feed of the mount takes it under the run's own feed, whose trust already took it as the team's.
+ * @param rows The open projects, with their live feeds of the mount.
+ * @param mover What the moving run brings.
+ * @returns The places, oldest project first.
+ */
+function placesAmong(
+  rows: Awaited<ReturnType<typeof openProjects>>,
+  mover: Mover,
+): readonly Place[] {
+  return rows.flatMap((row): Place[] => {
+    const at = { project: row.slug, projectId: row.id };
+    if (row.name === null) return [{ ...at, feed: mover.feed, home: mover.home }];
+    const { data: read } = feedSettings.safeParse(row.settings);
+    const same = read?.workflow === mover.workflow && read.tracker === mover.tracker;
+    if (row.status !== 'active' || !same || !trusts(read, mover.author)) return [];
+    return [{ ...at, feed: row.name }];
+  });
 }
 
 /**
@@ -85,7 +127,7 @@ async function movesSpent(open: DatabaseTransaction, key: string): Promise<boole
 }
 
 /**
- * Reads a run and the other projects its team item can be moved to: those whose active feed reads the same mount into the same workflow and tracker, takes the item as the team's, and never ran it, while the item has moves left. A retry moves as the run the item started does, which it follows back through what it retries; a batch, and a run the item never started, have none.
+ * Reads a run and the other projects its team item can be moved to: every project of the workspace that is not archived and never ran it, by its own feed of the item's mount when it reads one or under the run's own feed when it reads none, as placesAmong picks them, while the item has moves left. A retry moves as the run the item started does, which it follows back through what it retries; a batch, and a run the item never started, have none.
  * @param open The transaction.
  * @param run The run.
  * @returns The run, its settings and the places, none when the finding cannot be moved.
@@ -99,10 +141,11 @@ async function placesOf(open: DatabaseTransaction, run: string) {
   const settings = TeamRun.safeParse(parent.settings);
   const none = { parent, origin: undefined, settings: undefined, key: '', places: [] };
   if (!settings.success || 'batch' in settings.data || parent.ticket === null) return none;
+  const home = settings.data.feed_project ?? parent.project_id;
   const own = await open
     .selectFrom('feeds')
     .select('extension')
-    .where('project_id', '=', parent.project_id)
+    .where('project_id', '=', home)
     .where('name', '=', settings.data.feed)
     .where('archived_at', 'is', null)
     .executeTakeFirst();
@@ -110,18 +153,21 @@ async function placesOf(open: DatabaseTransaction, run: string) {
   if (own === undefined) return none;
   const origin = await startedBy(open, parent, key);
   if (origin === undefined || (await movesSpent(open, key))) return none;
-  const rows = await activeFeeds(open, own.extension, key);
+  const rows = await openProjects(open, own.extension, key);
   const written = CardAuthor.safeParse(parent.settings);
   const author =
     (settings.data.source ?? undefined) === undefined && written.success
       ? written.data.intake.author.id
       : undefined;
-  const places = rows.flatMap((row): Place[] => {
-    const { data: read } = feedSettings.safeParse(row.settings);
-    const same = read?.workflow === parent.workflow && read.tracker === settings.data.tracker;
-    if (!same || !trusts(read, author)) return [];
-    return [{ project: row.slug, projectId: row.project_id, feed: row.name }];
-  });
+  const { workflow } = parent;
+  const mover = {
+    workflow,
+    tracker: settings.data.tracker,
+    author,
+    feed: settings.data.feed,
+    home,
+  };
+  const places = placesAmong(rows, mover);
   return { parent, origin, settings: settings.data, key, places };
 }
 
@@ -168,7 +214,7 @@ export function movableOf(): CardPorts['movable'] {
 }
 
 /**
- * Builds the port that moves a run's finding: a run of the same workflow, item, title, budget and deadline starts in the other project, under that project's own feed and the finding's own key, so replies, closes and later versions of the finding follow it there, and so does an open pause's allowance of the card. A replay is refused with error_replay_not_movable, since a move would start a real run.
+ * Builds the port that moves a run's finding: a run of the same workflow, item, title, budget and deadline starts in the other project, under that project's own feed, or under the run's own feed when that project reads none of the mount, with the project that owns it kept as `feed_project`, and the finding's own key, so replies, closes and later versions of the finding follow it there, and so does an open pause's allowance of the card. A replay is refused with error_replay_not_movable, since a move would start a real run.
  * @returns The port.
  */
 export function moveOf(): CardPorts['move'] {
@@ -183,6 +229,8 @@ export function moveOf(): CardPorts['move'] {
     const { parent, origin, settings, key, places } = await placesOf(open, context.runId);
     const place = places.find((each) => each.project === move.project);
     if (settings === undefined || origin === undefined || place === undefined) return ok(false);
+    const { feed_project: _left, ...kept } = settings;
+    const feed = feedNamed({ name: place.feed, project_id: place.projectId, home: place.home });
     const run = await createRun(open, {
       projectId: projectId.parse(place.projectId),
       workflow: { name: parent.workflow, fingerprint: parent.workflow_fingerprint },
@@ -193,7 +241,7 @@ export function moveOf(): CardPorts['move'] {
       requestedBy: parent.requested_by === null ? null : memberId.parse(parent.requested_by),
       budget: microUsd.parse(parent.budget_micro_usd),
       deadline: parent.deadline_at,
-      settings: { ...settings, feed: place.feed },
+      settings: { ...kept, ...feed },
       input: move.input,
       actor: { kind: 'engine', id: 'move' },
     });

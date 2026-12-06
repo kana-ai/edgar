@@ -104,7 +104,7 @@ async function quoteMissing(
 }
 
 /**
- * Checks the proof of a move, by triage or the planner: it must name a file in a repository of the project the card moves to, and a line that file holds on the default branch, read through the forge. A move to a project the card cannot go to is left to the move itself; a forge that cannot read files, or is out, lets the move go, so an outage never holds a card.
+ * Checks the proof of a move, by triage or the planner: it must name a file in a repository of the project the card moves to, and a line that file holds on the default branch, read through the forge, so a project that lists no repository never takes a card. A move to a project the card cannot go to is left to the move itself; a forge that cannot read files, or is out, lets the move go, so an outage never holds a card.
  * shortcut: the target's repository is read through the run project's forge mount, since the project facts carry no mount for it; add the mount to the neighbours when a workspace mixes forges.
  * @param ports The ports, for the forge.
  * @param facts The run's project and the projects the card can go to.
@@ -124,7 +124,8 @@ export async function disproof(
   if (proof === undefined)
     return `The move names no proof. Add "proof": {"repository", "path", "quote"}: a file in ${target}'s repository and one line of it that shows the code.`;
   const repositories = repositoriesOf(facts, target);
-  if (repositories.length === 0) return undefined;
+  if (repositories.length === 0)
+    return `${target} lists no repository with an owner and a name, so no proof can show the code is there.`;
   const named = proof.repository.toLowerCase();
   const repository = repositories.find((entry) => entry.toLowerCase() === named);
   if (repository === undefined)
