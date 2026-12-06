@@ -306,7 +306,8 @@ describe('a pull request merged or closed lately covers only the very same chang
       const driven = await drive(flow(state), state, team);
       expect(driven.cancelled).toBeUndefined();
       expect(state.drafts).toHaveLength(1);
-      const named = state.drafts[0]?.body.includes('https://example.com/octo/example/pull/34');
+      const pull = /https:\/\/example\.com\/octo\/example\/pull\/34(?!\d)/;
+      const named = pull.test(state.drafts[0]?.body ?? '');
       expect(named).toBe(closed === 'closed');
     },
   );
