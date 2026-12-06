@@ -17,29 +17,36 @@ function headline(card: NoticeCard | undefined, what: string): string {
 }
 
 /**
- * What a ready change is: its kind, its summary and where it came from in plain words, as `Bug-fix: summary (source)`, as earlier versions wrote it.
- * @param notice The pulls ready notice.
+ * What a change is: its kind, its summary and where it came from in plain words, as `Bug-fix: summary (source)`, as earlier versions wrote it; a ready pull request is summed up by its notice, a review done by the title of its first pull request, as its announcement was, or by its card's title when it lists none.
+ * @param notice The pulls ready or review done notice.
  * @returns The words, escaped.
  */
-function readyLine(notice: Extract<Announced, { readonly kind: 'pulls_ready' }>): string {
+function changeLine(notice: Announced): string {
   const kind = notice.change === undefined ? '' : changeWords[notice.change];
-  const said = escaped(notice.summary.trim());
+  const summary =
+    notice.kind === 'pulls_ready'
+      ? notice.summary
+      : (notice.pulls[0]?.title ?? notice.card?.title ?? '');
+  const said = escaped(summary.trim());
   const what = kind !== '' && said !== '' ? `${kind}: ${said}` : kind || said;
   const where = fromSource(notice.source ?? notice.card?.source, notice.card?.finding);
   return `${what}${where}`.trim();
 }
 
 /**
- * Writes an announcement: whose request, the card and the change, every pull request, marked a draft when it stays one, then the merge risk.
+ * Writes an announcement: whose request, the card and the change, every pull request, marked a draft when it stays one, then the merge risk; a review done ends with what the review did.
  * @param notice The pulls ready or review done notice.
  * @param mention The Slack user id of whoever asked, when Slack knows them.
  * @returns The message text.
  */
 export function announcement(notice: Announced, mention: string | undefined): string {
-  const what = notice.kind === 'pulls_ready' ? readyLine(notice) : escaped(notice.summary.trim());
   const draft = notice.kind === 'pulls_ready' && notice.draft === true;
-  const body = [headline(notice.card, what), pullBullets(notice.pulls, draft)].filter(
-    (part) => part !== '',
-  );
-  return behalf(notice.behalf, mention) + body.join('\n') + riskBlock(notice.risk);
+  const done = notice.kind === 'review_done' ? escaped(notice.summary.trim()) : '';
+  const parts = [
+    headline(notice.card, changeLine(notice)),
+    pullBullets(notice.pulls, draft),
+    riskBlock(notice.risk).trimStart(),
+    done,
+  ];
+  return behalf(notice.behalf, mention) + parts.filter((part) => part !== '').join('\n');
 }

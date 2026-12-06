@@ -527,14 +527,12 @@ describe('notifier mounts after the first', () => {
 
   test("get no copy of a reply to one person's own request, which the first notifier skips too, so it never reaches a channel or a list", async () => {
     const done: QueuedNotice = {
-      kind: 'review_done',
-      card: undefined,
-      summary: 'Applied the changes asked for in review.',
-      behalf: undefined,
-      pulls: [],
-      risk: undefined,
+      kind: 'ended',
+      outcome: 'finished',
+      card: { id: undefined, url: undefined, title: 'Fix the login', source: undefined },
+      text: 'It finished. Its page shows what it did.',
     };
-    const key = `review_done:${crypto.randomUUID()}`;
+    const key = `requester-ended:${crypto.randomUUID()}`;
     await queue([
       [key, done],
       ['question-1', question],

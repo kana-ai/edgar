@@ -343,11 +343,11 @@ describe('a notice of a run someone asked for', () => {
   });
 });
 
-describe("a reply to one person's own request", () => {
+describe('a review done', () => {
   const done: QueuedNotice = {
     kind: 'review_done',
     card,
-    summary: 'Applied the changes asked for in review.',
+    summary: 'Performed the requested review and fixes.',
     behalf: undefined,
     pulls: [],
     risk: undefined,
@@ -369,26 +369,26 @@ describe("a reply to one person's own request", () => {
     });
   }
 
-  test('reaches the person who asked in a direct message, and nothing is posted to the channel', async () => {
+  test('is posted in the channel and reaches the person who asked in a direct message', async () => {
     const { run } = await askedRun();
     const { notifier, posts, direct } = chat();
     await reviewed(run);
     await deliver(notifier);
-    expect(posts).toEqual([]);
+    expect(posts.map(({ notice, to }) => [notice.kind, to])).toEqual([['review_done', undefined]]);
     expect(direct.map(({ notice }) => notice.kind)).toEqual(['review_done']);
   });
 
-  test('is sent nowhere when nobody asked for the run, and its row says it was skipped', async () => {
+  test('is still posted in the channel when nobody asked for the run, and messages nobody', async () => {
     const run = await seedRun(database(), await seedProject(database()));
     const { notifier, posts, direct } = chat();
     await reviewed(run);
     await deliver(notifier);
-    expect([posts, direct]).toEqual([[], []]);
+    expect([posts.length, direct]).toEqual([1, []]);
     const rows = await database()
       .selectFrom('outbox')
       .select(['subscriber', 'status'])
       .where('run_id', '=', run)
       .execute();
-    expect(rows).toEqual([{ subscriber: 'notifier', status: 'skipped' }]);
+    expect(rows).toEqual([{ subscriber: 'notifier', status: 'delivered' }]);
   });
 });
