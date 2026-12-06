@@ -819,7 +819,7 @@ export async function watched(
     );
   }
   const { vetting } = state;
-  const event = state.handed === undefined ? 'draft' : `draft-${state.handed}`;
+  const event = state.handed === undefined ? 'draft' : (`draft-${state.handed}` as const);
   if (stopped !== null)
     await comment(ports, context, state, event, ciStoppedText(link, stopped, ranOf(state).text));
   else if (vetting.verdict === 'hold')
@@ -835,7 +835,7 @@ export async function watched(
       ports,
       context,
       state,
-      `overrode-${state.handed ?? 0}`,
+      `overrode-${state.handed ?? 0}` as const,
       overrodeText(link, state.overrode),
     );
   const kept = await adopted(ports, context, state, undefined);

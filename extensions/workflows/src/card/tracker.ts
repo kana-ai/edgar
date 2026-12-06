@@ -29,8 +29,8 @@ export function commentSlot(event: string, run: string): Slot {
   return `comment:${event}:${run}`;
 }
 
-/** An event any comment may name: every one but `opened`, which only an announcement posts. */
-type Unannounced<E extends string> = E extends 'opened' ? never : E;
+/** An event any comment may name: a literal or template one other than `opened`, which only an announcement posts, never a bare string that could hold it. */
+type Unannounced<E extends string> = string extends E ? never : E extends 'opened' ? never : E;
 
 /**
  * Owes one comment for an event on the card and on each other card its batch carries; the event names the slot and the write's operation, so a replay posts it once. The `opened` comment is posted only by `announced`.
