@@ -186,7 +186,7 @@ describe('sourcesOf', () => {
       error: { code: 'error_owed_team_tracker', kind: 'denied', retry: 'permanent' },
     };
     expect(await sources.value.owed.write(owed('cards', 'comment:question'), signal)).toEqual(
-      ok(undefined),
+      ok({ comment: 'comment-1', tracker: 'board' }),
     );
     expect(await sources.value.owed.find(owed('cards', 'reaction:seen'), signal)).toEqual(
       ok('absent'),
@@ -278,7 +278,7 @@ describe('sourcesOf', () => {
     if (!sources.ok) throw new Error('the sources did not build');
     calls.length = 0;
     expect(await sources.value.owed.write(owed('cards', 'comment:reply-1'), signal)).toEqual(
-      ok(undefined),
+      ok({ comment: 'comment-1', tracker: 'board' }),
     );
     expect(calls).toEqual(['write cards']);
   });
@@ -403,6 +403,26 @@ describe('owedTarget', () => {
     expect(await target.find(owed('elsewhere'), signal)).toMatchObject({ ok: false });
     expect(await target.find(owed('notes'), signal)).toEqual(ok('absent'));
     expect(calls).toEqual(['find notes']);
+  });
+
+  test("names the comment a tracker that chooses comment ids will create, scoped by its mount's extension, on a private tracker and on a feeder mount alike", () => {
+    const chooser = { ...trackerOf('notes'), commentId: () => 'chosen-1' };
+    const kinds = new Map([
+      ['notes', 'board'],
+      ['cards', 'board'],
+    ]);
+    const target = owedTarget(
+      new Map([['notes', chooser]]),
+      new Map([['cards', chooser]]),
+      new Set(),
+      undefined,
+      kinds,
+    );
+    const named = { comment: 'chosen-1', tracker: 'board' };
+    expect(target.own?.(owed('notes', 'comment:question'))).toEqual(named);
+    expect(target.own?.(owed('cards', 'comment:question'))).toEqual(named);
+    expect(target.own?.(owed('cards', 'status'))).toBeUndefined();
+    expect(target.own?.(owed('elsewhere', 'comment:question'))).toBeUndefined();
   });
 });
 

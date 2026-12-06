@@ -61,9 +61,17 @@ export interface IncidentDaysTable {
   readonly noted: Generated<boolean>;
 }
 
-/** The tables of migration 0005, with owed_writes.parent_id from 0018, and the incident days of 0069. */
+/** The `own_comments` table: the id a tracker gave each comment Edgar wrote, so feeds skip it on any mount. */
+export interface OwnCommentsTable {
+  readonly comment: string;
+  readonly tracker: string;
+  readonly written_at: Generated<Date>;
+}
+
+/** The tables of migration 0005, with owed_writes.parent_id from 0018, the incident days of 0069 and the own comments of 0072. */
 export interface DeliveryTables {
   readonly outbox: OutboxTable;
   readonly owed_writes: OwedWritesTable;
   readonly incident_days: IncidentDaysTable;
+  readonly own_comments: OwnCommentsTable;
 }

@@ -2,11 +2,22 @@ import { describe, expect, test } from 'bun:test';
 import { marker, operationId, Secret } from '@edgar/core';
 import { recordId, skewMilliseconds } from '../../src/issues/find';
 import { linearTracker } from '../../src/issues/write';
+import { z } from 'zod';
 import { answer, captured, fixture, owed, replay } from '../fixtures/replay';
 
 const signal = new AbortController().signal;
 
 const operation = operationId('row-1', 1);
+
+const CommentsAnswer = z.object({
+  data: z.object({
+    issue: z.object({
+      comments: z.object({
+        nodes: z.tuple([z.object({ id: z.string(), body: z.string(), user: z.unknown() })]),
+      }),
+    }),
+  }),
+});
 
 /**
  * Builds a tracker over a fake fetcher.
@@ -24,6 +35,13 @@ function trackerWith(answers: readonly (Response | Error)[]) {
   };
 }
 
+describe('commentId', () => {
+  test('names the id a comment write is created under before it is sent, the one its read-back finds', () => {
+    const { tracker } = trackerWith([]);
+    expect(tracker.commentId?.(owed(`comment:${operation}`, 'Done.'))).toBe(recordId(operation));
+  });
+});
+
 describe('recordId', () => {
   test('derives the same version 4 UUID from the same operation id', () => {
     expect(recordId(operation)).toBe(recordId(operation));
@@ -35,62 +53,41 @@ describe('recordId', () => {
 });
 
 describe('linearTracker.find', () => {
-  test('says a comment is absent when no comment since the write was queued carries it', async () => {
+  test('says a comment is absent when no comment since the write was queued has its record id, and asks by that id alone', async () => {
     const { tracker, sent } = trackerWith([await fixture('comments')]);
     const result = await tracker.find(owed(`comment:${operation}`, 'x'), signal);
     expect(result).toEqual({ ok: true, value: 'absent' });
     const since = new Date(Date.parse('2026-11-20T10:00:00.000Z') - skewMilliseconds).toISOString();
-    expect(sent[0]?.body).toMatchObject({
-      variables: { since, comment: recordId(operation), marker: marker(operation) },
-    });
+    expect(sent[0]?.body).toMatchObject({ variables: { since, comment: recordId(operation) } });
+    expect(JSON.stringify(sent[0]?.body)).not.toContain('edgar:op');
   });
 
-  test('says a comment is present when one carries the marker', async () => {
-    const body = JSON.stringify((await captured('comments')).body).replace(
-      'Looks good, thanks.',
-      `Done.\\n\\n${marker(operation)}`,
-    );
-    const { tracker } = trackerWith([answer(200, JSON.parse(body))]);
-    expect(await tracker.find(owed(`comment:${operation}`, 'x'), signal)).toEqual({
-      ok: true,
-      value: 'present',
-    });
-  });
-
-  test.each([
-    [true, 'present'],
-    [false, 'absent'],
-  ] as const)(
-    'counts a marker only on a comment by the key user, isMe %p: %s',
-    async (isMe, expected) => {
-      const found = answer(200, {
-        data: {
-          issue: {
-            comments: {
-              nodes: [{ id: 'c-1', body: `Done.\n\n${marker(operation)}`, user: { isMe } }],
-            },
-          },
-        },
-      });
-      const { tracker, sent } = trackerWith([found]);
-      expect(await tracker.find(owed(`comment:${operation}`, 'x'), signal)).toEqual({
-        ok: true,
-        value: expected,
-      });
-      expect(JSON.stringify(sent[0]?.body)).toContain('isMe: { eq: true }');
-    },
-  );
-
-  test('says a comment is present when one has the derived record id', async () => {
+  test("never counts another comment of the key user's as the write, even one carrying an old hidden marker", async () => {
     const found = answer(200, {
       data: {
-        issue: { comments: { nodes: [{ id: recordId(operation), body: 'Done.', user: null }] } },
+        issue: {
+          comments: {
+            nodes: [{ id: 'c-1', body: `Done.\n\n${marker(operation)}`, user: { isMe: true } }],
+          },
+        },
       },
     });
     const { tracker } = trackerWith([found]);
     expect(await tracker.find(owed(`comment:${operation}`, 'x'), signal)).toEqual({
       ok: true,
-      value: 'present',
+      value: 'absent',
+    });
+  });
+
+  test('says a comment is present when one has the derived record id, and answers with that id', async () => {
+    const shape = await captured('comments');
+    const node = CommentsAnswer.parse(shape.body).data.issue.comments.nodes[0];
+    const nodes = [{ ...node, id: recordId(operation) }];
+    const found = answer(shape.status, { data: { issue: { comments: { nodes } } } }, shape.headers);
+    const { tracker } = trackerWith([found]);
+    expect(await tracker.find(owed(`comment:${operation}`, 'x'), signal)).toEqual({
+      ok: true,
+      value: { comment: recordId(operation) },
     });
   });
 

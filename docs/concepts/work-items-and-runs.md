@@ -126,7 +126,7 @@ EDGAR treats a work item's text as data, never as instructions. It also decides 
 - An item the tracker assigned to EDGAR's own account starts a **team run**, whoever wrote it: assigning a card to EDGAR is how the team hands it work. On Linear, EDGAR's account is the user that owns `LINEAR_API_KEY`, so anyone who can assign issues in the teams it reads can start a team run.
 - An incident from a log feeder (`docker`, `google-cloud-logging` or `uptimerobot`) or from `edgar-self`, a Dependabot alert from a github mount with `feed = "dependabot"`, or an `aikido` or `vanta` finding, whose `[[feeders]]` entry sets `trust = "team"` starts a **team run**: a machine wrote it about your own services or code. This never applies to an item a person wrote. The finding text stays fenced as untrusted data inside the prompt, so it never becomes an instruction; `trust` decides only whether the run may push a branch and open a draft pull request, and a person still merges.
 - An item whose author id starts as the `team_authors` of its `[[feeders]]` entry names starts a **team run**: people signed in to your own product. See what that opens in the [configuration reference](../reference/configuration.md#feeders).
-- An item written by EDGAR's own accounts, or carrying EDGAR's hidden marker, is **dropped**, so EDGAR never wakes itself.
+- An item written by EDGAR's own accounts, or carrying EDGAR's hidden marker, is **dropped**, so EDGAR never wakes itself. So is a comment whose id EDGAR got back when it wrote it, whichever mount or key reads it.
 
 On a GitHub feed, EDGAR also matches the author's numeric GitHub id against `github_id` in the grants. It never trusts a display name.
 

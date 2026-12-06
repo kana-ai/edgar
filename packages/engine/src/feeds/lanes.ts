@@ -121,20 +121,39 @@ export function trackerMounts(settings: readonly FeedSettings[]): ReadonlySet<st
 }
 
 /**
- * Adapts trackers to the owed-write target, so write-back goes through the one drain: each card is the row's target, a possibly sent row is read back before any resend, and a resend keeps its operation id. A `file` row files a new card, which its key finds again, so its read-back is always absent and a resend files nothing twice.
+ * Adapts trackers to the owed-write target, so write-back goes through the one drain: each card is the row's target, a possibly sent row is read back before any resend, and a resend keeps its operation id. A `file` row files a new card, which its key finds again, so its read-back is always absent and a resend files nothing twice. A comment answers with the id the tracker gave it, scoped by its mount's extension, so feeds of every mount of that extension know it as Edgar's own; a tracker that lets Edgar choose a comment's id names it before the send.
  * @param built The trackers by mount id; a team tracker's caller passes it only the writes Edgar may make there; a "none" mount is left out.
  * @param noted Tells a write's run why the write left part of it undone; without it a skip is told nowhere.
+ * @param kinds The extension of each mount, which scopes a comment's id; a mount it does not name scopes by its own id.
  * @returns The owed-write target.
  */
-export function trackerTarget(built: ReadonlyMap<string, Tracker>, noted?: SkipNote): OwedTarget {
+export function trackerTarget(
+  built: ReadonlyMap<string, Tracker>,
+  noted?: SkipNote,
+  kinds: ReadonlyMap<string, string> = new Map(),
+): OwedTarget {
   const trackers = new Map([...built].filter(([mount]) => mount !== noTracker));
+  const own = (write: OwedWrite, comment: string) => ({
+    comment,
+    tracker: kinds.get(write.extension) ?? write.extension,
+  });
   return {
     find: async (write, signal) => {
       const tracker = trackers.get(write.extension);
       if (tracker === undefined) return err(unroutableWrite(write));
       if (write.slot === 'file') return ok('absent');
       const operation = trackerWrite(write);
-      return operation === undefined ? err(unwritable(write)) : tracker.find(operation, signal);
+      if (operation === undefined) return err(unwritable(write));
+      const found = await tracker.find(operation, signal);
+      if (!found.ok) return found;
+      return ok(typeof found.value === 'string' ? found.value : own(write, found.value.comment));
+    },
+    own: (write) => {
+      const chosen = trackers.get(write.extension)?.commentId;
+      const operation = trackerWrite(write);
+      if (chosen === undefined || operation === undefined || !write.slot.startsWith('comment:'))
+        return undefined;
+      return own(write, chosen(operation));
     },
     write: async (write, signal) => {
       const tracker = trackers.get(write.extension);
@@ -144,10 +163,13 @@ export function trackerTarget(built: ReadonlyMap<string, Tracker>, noted?: SkipN
       if (operation === undefined) return err(unwritable(write));
       const written = await tracker.write(operation, signal);
       if (!written.ok) return err(written.error);
+      const landed = write.slot.startsWith('comment:')
+        ? own(write, written.value.remoteId)
+        : undefined;
       const reason = written.value.skipped;
-      if (reason === undefined || noted === undefined || write.runId === null) return ok(undefined);
+      if (reason === undefined || noted === undefined || write.runId === null) return ok(landed);
       const told = await noted(write, reason);
-      return told.ok ? ok(undefined) : err(noAnswer);
+      return told.ok ? ok(landed) : err(noAnswer);
     },
   };
 }
@@ -181,10 +203,12 @@ export function journalSkips(database: Database): SkipNote {
 export function keptFiled(target: OwedTarget, database: Database): OwedTarget {
   return {
     find: async (write, signal) => target.find(write, signal),
+    ...(target.own === undefined ? {} : { own: target.own }),
     write: async (write, signal) => {
       const written = await target.write(write, signal);
       const run = write.runId;
-      if (!written.ok || written.value === undefined || run === null) return written;
+      if (!written.ok || written.value === undefined || !('key' in written.value) || run === null)
+        return written;
       const filed = { key: written.value.key, url: written.value.url };
       const kept = await transaction(database, async (open) => {
         await sql`UPDATE runs SET settings = settings || ${jsonb({ filed })} WHERE id = ${run} AND settings->>'card' = ${write.target}`.execute(

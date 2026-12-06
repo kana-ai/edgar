@@ -581,6 +581,32 @@ describe('a comment on a card moved to a project that reads no feed of its mount
 });
 
 describe('comments', () => {
+  test("skips a comment Edgar wrote by the id its write got back, written through another mount's key, while a person's reply that quotes it starts its revise run, though another extension holds Edgar's comment of the same id", async () => {
+    const project = await oneFeed();
+    await readyRun(project);
+    await database()
+      .insertInto('own_comments')
+      .values([
+        { comment: 'c-own-1', tracker: 'cards' },
+        { comment: 'c-quote-1', tracker: 'other-extension' },
+      ])
+      .execute();
+    const own = comment('c-own-1', { body: untrusted('Done. @edgar can rename the flag.') });
+    const quoted = comment('c-quote-1', {
+      body: untrusted('> Done. @edgar can rename the flag.\n\nPlease rename it.'),
+      createdAt: new Date(Date.now() + 120_000).toISOString(),
+    });
+    expect(await poll(project, [own, quoted])).toBe(1);
+    const { runs } = await startedFor(project);
+    expect(runs.map((run) => run.trigger_key)).toEqual(['revise:c-quote-1']);
+    const stored = await database()
+      .selectFrom('feed_items')
+      .select('upstream_id')
+      .where('upstream_id', 'in', ['comment:c-own-1', 'comment:c-quote-1'])
+      .execute();
+    expect(stored.map((row) => row.upstream_id)).toEqual(['comment:c-quote-1']);
+  });
+
   test('gives a revise run the card Edgar filed for the run it revises, so its writes reach that card', async () => {
     const project = await oneFeed();
     const parent = await readyRun(project);
