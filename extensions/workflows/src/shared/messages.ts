@@ -443,16 +443,6 @@ export function coveredText(title: string, pull: string | undefined): string {
 }
 
 /**
- * The comment a card gets when triage found that an open pull request of the project already makes the card's fix, and Edgar checked it, so the run plans nothing and leaves the card where it is.
- * @param pull The open pull request's link.
- * @param reason Triage's reason.
- * @returns The comment.
- */
-export function openCoveredText(pull: string, reason: string): string {
-  return `I stopped before planning anything: the open pull request ${pull} already makes the fix this card needs, so a second pull request would only repeat it. ${sentence(reason)} I left this card where it is: once that pull request merges the finding closes, and if it is closed without merging, start a new run from this card.`;
-}
-
-/**
  * The comment a card gets when a pull request merged since the run's base, or closed without merging lately, already makes the same change, so this run pushes nothing: merged names it, closed names it and who closed it, and says that a reply naming it asks for the change again.
  * @param pull The pull request.
  * @returns The comment.

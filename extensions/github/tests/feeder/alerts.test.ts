@@ -171,21 +171,6 @@ describe('alertsFeeder', () => {
     expect(result.value.items[0]?.targets).toEqual(['hello-world|pip|django']);
   });
 
-  test("gives an alert's first patched version as its fix target's fix version, and none when GitHub gives none", async () => {
-    const alert = alertAt(2, '2022-06-15T07:43:03Z');
-    const unpatched = {
-      ...alertAt(3, '2022-06-15T07:43:03Z'),
-      security_vulnerability: { ...alert.security_vulnerability, first_patched_version: null },
-    };
-    const { feeder } = feederWith([answer(200, [alert, unpatched])]);
-    const result = await feeder.poll(null, signal);
-    if (!result.ok) throw new Error(result.error.code);
-    expect(result.value.items.map((item) => item.fixVersions)).toEqual([
-      { 'hello-world|pip|django': '2.0.2' },
-      undefined,
-    ]);
-  });
-
   test.each<readonly [string, Priority | undefined]>([
     ['critical', 'urgent'],
     ['medium', 'normal'],

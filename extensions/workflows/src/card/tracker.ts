@@ -134,8 +134,8 @@ export async function moved(
   }
 }
 
-/** How a run's end leaves its card: done when nothing is left to do, waiting on the person who asked when a person must act, waiting on that person, or on nobody, when the run stopped, and where it is when another change that is not merged yet makes it. */
-export type CardEnd = 'done' | 'person' | 'stopped' | 'stays';
+/** How a run's end leaves its card: done when nothing is left to do, waiting on the person who asked when a person must act, and waiting on that person, or on nobody, when the run stopped. */
+export type CardEnd = 'done' | 'person' | 'stopped';
 
 /** The halts that leave nothing to do: a card a person decided needs no change, and a change another open run already makes; an outside author's card is never moved. */
 const doneCodes: ReadonlySet<string> = new Set(['error_flow_decided', 'error_change_covered']);
@@ -151,7 +151,7 @@ function endOf(code: string): CardEnd {
 }
 
 /**
- * Owes the move a run's end makes on its card: done, or waiting and handed to the person who asked, or for a stopped run to that person or nobody, or none when the card stays where it is.
+ * Owes the move a run's end makes on its card: done, or waiting and handed to the person who asked, or for a stopped run to that person or nobody.
  * @param ports The ports.
  * @param context The step's context, whose transaction the write joins.
  * @param state Any state with the run input.
@@ -164,7 +164,6 @@ async function ending(
   state: { readonly input: RunInput },
   end: CardEnd,
 ): Promise<void> {
-  if (end === 'stays') return;
   if (end === 'done') return moved(ports, context, state, 'done');
   const assignee = end === 'person' ? 'requester' : 'requester-or-nobody';
   return moved(ports, context, state, 'waiting', assignee);

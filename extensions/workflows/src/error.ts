@@ -31,14 +31,8 @@ export const errors = {
   error_change_covered: {
     kind: 'conflict',
     description:
-      '"#{title}" already makes the same change (#{pull}): an open run or pull request, or one merged or closed lately. Nothing was pushed.',
+      '"#{title}" already makes the same change to the same lines (#{pull}): an open run or a pull request merged or closed lately. Nothing was pushed.',
     fix: 'Nothing to do; read that pull request. If a change closed without merging is still needed, reply on the card naming that pull request and say why.',
-  },
-  error_pull_uncovered: {
-    kind: 'rejected',
-    description:
-      'Triage named #{pull} as already making this change, but #{why}, so it was not counted.',
-    fix: 'Nothing to do; the run went on as for any other decline.',
   },
   error_change_unknown: {
     kind: 'unavailable',

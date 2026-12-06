@@ -45,7 +45,7 @@ const reasonLimit = 280;
  * @param path The path as written.
  * @returns The path from the repository's root.
  */
-export function rootPath(path: string): string {
+function rootPath(path: string): string {
   return path
     .trim()
     .replace(/\/{2,}/g, '/')
