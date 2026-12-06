@@ -3,6 +3,7 @@ import {
   changeWords,
   endedSaid,
   type HealthState,
+  type MergeRisk,
   type Notice,
   type NoticeCard,
   type NoticePerson,
@@ -98,6 +99,28 @@ function readyWords(
 }
 
 /**
+ * The merge risk of a review done, as its chat message says it: the level with each reason, then what a reviewer must know; a low or unrated risk shows only its notices, and nothing without them.
+ * @param risk The risk, if judged.
+ * @returns The lines, one paragraph, or nothing.
+ */
+function riskWords(risk: MergeRisk | undefined): string {
+  if (risk === undefined) return '';
+  const told = [
+    ...new Set(risk.notices.map((notice) => notice.trim()).filter((notice) => notice !== '')),
+  ];
+  const rated = risk.level !== undefined && risk.level !== 'low';
+  if (!rated && told.length === 0) return '';
+  const level = risk.level;
+  const head =
+    level === undefined
+      ? 'Merge risk:'
+      : `Merge risk - ${level.charAt(0).toUpperCase()}${level.slice(1)}:`;
+  const reasons = rated ? risk.reasons.map((reason) => reason.trim()) : [];
+  const lines = [...reasons, ...told].filter((line) => line !== '');
+  return [head, ...lines.map((line) => `- ${line}`)].join('\n');
+}
+
+/**
  * Names a person by name, never by address: an address keeps only the part before the `@`.
  * @param person The person.
  * @returns Their name, or `somebody`.
@@ -131,7 +154,7 @@ function updateLine(update: QuestionUpdate): string {
 }
 
 /**
- * Picks a mail's subject and paragraphs for each kind of notice; a ready pull request or a done review leads with the same headline, says on whose behalf, by name, and a pull request that stays a draft says so, and a done review ends with what the review did.
+ * Picks a mail's subject and paragraphs for each kind of notice; a ready pull request or a done review leads with the same headline, says on whose behalf, by name, and a pull request that stays a draft says so, and a done review shows its merge risk and ends with what the review did.
  * @param notice The notice.
  * @returns The subject and paragraphs.
  */
@@ -150,7 +173,7 @@ function contentOf(notice: Notice): Content {
       const behalf = asker === 'somebody' ? '' : `On behalf of ${asker}.`;
       return {
         subject: `Review done: ${name || notice.summary}`,
-        paragraphs: [name, behalf, notice.summary],
+        paragraphs: [name, behalf, riskWords(notice.risk), notice.summary],
       };
     }
     case 'question':

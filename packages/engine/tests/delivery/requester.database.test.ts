@@ -333,13 +333,46 @@ describe("a reply to one person's own request", () => {
     expect(await routed(await runOf(left), requestDone)).toEqual(['notifier']);
   });
 
+  test('tells nobody by email of an announcement when the person who asked linked no chat account', async () => {
+    const person = await askerOf({ linked: false });
+    const ready: QueuedNotice = {
+      kind: 'pulls_ready',
+      card: undefined,
+      change: undefined,
+      summary: 'Fix the login page',
+      source: undefined,
+      behalf: undefined,
+      pulls: [
+        {
+          repository: 'acme/web',
+          number: 7,
+          url: 'https://forge.example.com/acme/web/pull/7',
+          title: 'Fix the login page',
+        },
+      ],
+      risk: undefined,
+    };
+    expect(await routed(await runOf(person), ready)).toEqual(['notifier']);
+  });
+
   test('leaves an announcement where the notifier posts, and tells the person who asked in chat', async () => {
     const person = await askerOf({ linked: true });
     const ready: QueuedNotice = {
-      ...reviewDone,
       kind: 'pulls_ready',
+      card: undefined,
       change: undefined,
+      summary: 'Fix the login page',
       source: undefined,
+      behalf: undefined,
+      pulls: [
+        {
+          repository: 'acme/web',
+          number: 7,
+          url: 'https://forge.example.com/acme/web/pull/7',
+          title: 'Fix the login page',
+        },
+      ],
+      risk: undefined,
     };
     expect((await routed(await runOf(person), ready)).toSorted()).toEqual([
       'notifier',

@@ -11,6 +11,7 @@ import {
   type ProviderError,
   type RunId,
 } from '@edgar/core';
+import { sql } from 'kysely';
 import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { drain } from '../../src/delivery/drain';
@@ -264,7 +265,12 @@ function notifiers(goneThread?: string) {
         thread: `${delivery.to === undefined ? 'channel' : 'direct'}-${chatted.length}`,
       });
     },
-    find: async () => ok('absent' as const),
+    find: async (delivery) => {
+      const { notice } = delivery;
+      if ('thread' in notice && goneThread !== undefined && notice.thread === goneThread)
+        return { ok: false, error: gone() };
+      return ok('absent' as const);
+    },
   } satisfies Notifier;
   const mail = {
     personal: { channel: 'email', service: 'Mail', send: recorded },
@@ -555,6 +561,57 @@ async function askedAgain(who: MemberId): Promise<RunId> {
   return run;
 }
 
+/**
+ * A signal nobody aborts.
+ * @returns The signal.
+ */
+function signal(): AbortSignal {
+  return new AbortController().signal;
+}
+
+/**
+ * Reads the status of the first notifier's row with a dedupe key.
+ * @param key The dedupe key.
+ * @returns The status.
+ */
+async function statusOf(key: string): Promise<string> {
+  const row = await database()
+    .selectFrom('outbox')
+    .select('status')
+    .where('subscriber', '=', notifierSubscriber)
+    .where('dedupe_key', '=', key)
+    .executeTakeFirstOrThrow();
+  return row.status;
+}
+
+/**
+ * Reads the first notifier's latest row of a run and a kind as a worker claims it, on a given attempt of ten.
+ * @param kind The kind of notice.
+ * @param run The run it belongs to.
+ * @param attempts The attempts spent, this one included.
+ * @returns The claimed message.
+ */
+async function claimed(kind: string, run: RunId, attempts: number) {
+  const row = await database()
+    .selectFrom('outbox')
+    .select(['id', 'payload', 'dedupe_key'])
+    .where('subscriber', '=', notifierSubscriber)
+    .where('run_id', '=', run)
+    .where(sql<boolean>`payload->>'kind' = ${kind}`)
+    .orderBy('id', 'desc')
+    .executeTakeFirstOrThrow();
+  return {
+    id: row.id,
+    subscriber: notifierSubscriber,
+    runId: run,
+    dedupeKey: row.dedupe_key,
+    payload: row.payload,
+    attempts,
+    maxAttempts: 10,
+    lease: { epoch: 1, tokenHash: Buffer.from('lease') },
+  };
+}
+
 describe('a review done and the announcement of its pull request', () => {
   const other: NoticePull = {
     ...pull,
@@ -727,6 +784,103 @@ describe('a review done and the announcement of its pull request', () => {
       'review_done',
     ]);
     expect(postedDone(mounted)).toMatchObject({ thread: undefined });
+  });
+
+  test('goes on without an announcement that failed for good, and is never dead for waiting', async () => {
+    const { run } = await askedRun();
+    const mounted = notifiers();
+    await queue(run, ready, 'ready');
+    await database()
+      .updateTable('outbox')
+      .set({ status: 'dead' })
+      .where('dedupe_key', '=', 'ready')
+      .execute();
+    await queue(run, done, 'done');
+    await deliver(mounted);
+    expect(postedDone(mounted)).not.toHaveProperty('thread');
+    expect(await statusOf('done')).toBe('delivered');
+  });
+
+  test('stops waiting for an announcement still waiting at its own last attempt, and posts without it', async () => {
+    const { run } = await askedRun();
+    const mounted = notifiers();
+    await queue(run, ready, 'ready');
+    await queue(run, done, 'done');
+    const early = await deliverNotice(
+      database(),
+      mounted.chat,
+      await claimed('review_done', run, 9),
+      signal(),
+    );
+    expect(early).toMatchObject({
+      ok: false,
+      error: { code: 'error_notice_announcement_pending' },
+    });
+    const last = await deliverNotice(
+      database(),
+      mounted.chat,
+      await claimed('review_done', run, 10),
+      signal(),
+    );
+    expect(last).toMatchObject({ ok: true });
+    expect(postedDone(mounted)).not.toHaveProperty('thread');
+  });
+
+  test('on a retry whose thread is gone, is looked up and posted on its own, never dead', async () => {
+    const { run } = await askedRun();
+    const mounted = notifiers('channel-1');
+    await queue(run, ready, 'ready');
+    await deliver(mounted);
+    await queue(run, done, 'done');
+    const sent = await deliverNotice(
+      database(),
+      mounted.chat,
+      await claimed('review_done', run, 2),
+      signal(),
+    );
+    expect(sent).toMatchObject({ ok: true });
+    expect(postedDone(mounted)).toMatchObject({ thread: undefined });
+  });
+
+  test('replies under the first review done that opened its own thread once the announcement is gone', async () => {
+    const { run } = await askedRun();
+    const mounted = notifiers('channel-1');
+    await queue(run, ready, 'ready');
+    await deliver(mounted);
+    await queue(run, done, 'done');
+    await deliver(mounted);
+    await queue(run, done, 'done-2');
+    await deliver(mounted);
+    const posted = mounted.chatted.filter(({ notice }) => notice.kind === 'review_done');
+    expect(posted.map(({ notice }) => ('thread' in notice ? notice.thread : 'none'))).toEqual([
+      undefined,
+      'channel-2',
+    ]);
+  });
+
+  test('never replies under an announcement in a direct conversation', async () => {
+    const { run } = await askedRun();
+    const mounted = notifiers();
+    await database()
+      .insertInto('outbox')
+      .values({
+        subscriber: notifierSubscriber,
+        run_id: run,
+        dedupe_key: 'direct-ready',
+        payload: jsonb({
+          kind: 'pulls_ready',
+          card: { id: 'ACME-7', title: 'Fix the login' },
+          summary: 'Fix the login',
+          pulls: [{ repository: 'acme/web', number: 7, url: pull.url, title: 'Fix the login' }],
+        }),
+        status: 'delivered',
+        thread: 'direct-9',
+        max_attempts: 1,
+      })
+      .execute();
+    await queue(run, done, 'done');
+    await deliver(mounted);
+    expect(postedDone(mounted)).not.toHaveProperty('thread');
   });
 
   test('reaches an asker with no chat account by email, and is still posted in the channel', async () => {
@@ -941,6 +1095,24 @@ describe('one post per card', () => {
     await deliver(mounted);
     expect(mounted.chatted.map(({ notice }) => notice.kind)).toEqual(['question', 'ask']);
     expect(mounted.chatted[1]?.notice).toMatchObject({ thread: 'channel-1' });
+  });
+
+  test('an ask retried after its thread is gone is looked up and posted on its own, never dead', async () => {
+    const { run: first } = await askedRun();
+    const mounted = notifiers('channel-1');
+    await queue(first, question, 'q');
+    await deliver(mounted);
+    const second = await sameCard(first, true);
+    await queue(second, { ...question, question: 'Ship it today?' }, 'q-2');
+    await askAt(second);
+    const sent = await deliverNotice(
+      database(),
+      mounted.chat,
+      await claimed('ask', second, 2),
+      signal(),
+    );
+    expect(sent).toMatchObject({ ok: true });
+    expect(mounted.chatted.at(-1)?.notice).toMatchObject({ kind: 'ask', thread: undefined });
   });
 
   test('a card whose earlier post is gone asks in a new post of its own', async () => {

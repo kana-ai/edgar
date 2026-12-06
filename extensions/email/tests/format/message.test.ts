@@ -57,6 +57,23 @@ describe('mailOf headlines', () => {
     expect(mail.text).not.toContain('Original finding');
   });
 
+  test('a review done shows its merge risk before what the review did, and a low one with no notice not at all', () => {
+    const done: Notice = {
+      kind: 'review_done',
+      card,
+      summary: 'Performed the requested review and fixes.',
+      behalf: undefined,
+      pulls: [pull],
+      risk: { level: 'moderate', reasons: ['Touches billing'], notices: ['Frontend affected'] },
+    };
+    expect(mailOf(done).text).toStartWith(
+      'ENG-1 - Stop the crash\n\nMerge risk - Moderate:\n- Touches billing\n- Frontend affected\n\nPerformed the requested review and fixes.\n\n',
+    );
+    const low = mailOf({ ...done, risk: { level: 'low', reasons: ['Tiny'], notices: [] } });
+    expect(low.text).not.toContain('Merge risk');
+    expect(mailOf({ ...ready, risk: done.risk }).text).not.toContain('Merge risk');
+  });
+
   test('with no card the summary stands alone', () => {
     expect(
       mailOf({ ...ready, card: undefined, change: undefined, source: undefined }).subject,
