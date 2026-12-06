@@ -149,25 +149,30 @@ export async function disproof(
   return typeof read === 'string' ? undefined : read.why.slice(0, reasonLimit);
 }
 
+/** Why Edgar takes no close of a finding with a fixed version. */
+const fixedText =
+  'A finding of this card has a fixed version: Edgar never closes it, so work the card and upgrade to the fixed release.';
+
+/** Why Edgar takes no risk to tolerate of a finding its scanner says nothing of a fix for. */
+const unknownFixText =
+  'The scanner does not say whether a fixed version exists for every finding of this card: a risk to tolerate is closed only when no fix exists, so work the card.';
+
 /**
- * Tells what a close rests on: its proof lines, for a finding that is wrong or names what the code does not use; for a risk to tolerate, which needs every finding the run carries to have no fixed version, the owner's recorded acceptance when they accepted every one, else its proof lines; and nothing for a risk to tolerate any finding with a fix or no word on one, which the run fixes instead, whatever the owner accepted.
+ * Tells why a close cannot rest on its proof whatever it quotes: a finding the run carries has a fixed version, which the run fixes instead, or, for a risk to tolerate, one has no word on a fix.
  * @param input The run input, with the findings it carries.
  * @param close The close proposed.
- * @returns What the close rests on.
+ * @returns Why, or undefined when its proof decides.
  */
-function closeGround(input: RunInput, close: ProposedClose): 'proof' | 'accepted' | 'refused' {
-  if (close.reason !== 'tolerable') return 'proof';
+function closeRefusal(input: RunInput, close: ProposedClose): string | undefined {
   const items = [input.item, ...input.riders];
-  if (!items.every((item) => item.fixable === false)) return 'refused';
-  return items.every((item) => item.riskAccepted === true) ? 'accepted' : 'proof';
+  if (items.some((item) => item.fixable === true)) return fixedText;
+  if (close.reason === 'tolerable' && !items.every((item) => item.fixable === false))
+    return unknownFixText;
+  return undefined;
 }
 
-/** Why a risk to tolerate is not taken. */
-const fixedText =
-  'A finding of this card has a fixed version, or its scanner does not say: a risk to tolerate is closed only when no fix exists, so work the card.';
-
 /**
- * Checks the proof of a close, by triage or the planner: it names from 1 to `closeProofLimit` lines, each in the run's own repository, and the file of each holds its line on the default branch, read through the forge; a risk to tolerate needs none when the owner accepted every finding, and is never proven when one has a fix, or no word on one. Unlike a move, a check that cannot be made fails the close: no proof, a forge that cannot read files, one that is out, or a file it refuses, since closing a finding on a reading nothing proved could hide a real one.
+ * Checks the proof of a close, by triage or the planner: it names from 1 to `closeProofLimit` lines, each in the run's own repository, and the file of each holds its line on the default branch, read through the forge; no close is proven when a finding has a fixed version, and a risk to tolerate is not when one has no word on a fix. Unlike a move, a check that cannot be made fails the close: no proof, a forge that cannot read files, one that is out, or a file it refuses, since closing a finding on a reading nothing proved could hide a real one.
  * @param ports The ports, for the forge.
  * @param state The run's project and input.
  * @param close The close proposed.
@@ -180,9 +185,8 @@ export async function closeUnproven(
   close: ProposedClose,
   signal: AbortSignal,
 ): Promise<string | undefined> {
-  const ground = closeGround(state.input, close);
-  if (ground === 'accepted') return undefined;
-  if (ground === 'refused') return fixedText;
+  const refusal = closeRefusal(state.input, close);
+  if (refusal !== undefined) return refusal;
   const { project } = state;
   if (close.proof.length === 0)
     return 'The close names no proof lines: quote the lines of code you checked.';

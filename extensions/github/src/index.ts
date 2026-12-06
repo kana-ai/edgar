@@ -41,9 +41,6 @@ function handsOver(options: {
   );
 }
 
-/** A GitHub security advisory id, as GitHub shows it. */
-const advisoryPattern = /^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$/;
-
 /** GitHub: repositories, pull requests, checks and a read-only code search of the workspace's repositories, signed in with a token or as a GitHub App. */
 export const github = defineExtension({
   name: 'github',
@@ -64,18 +61,6 @@ export const github = defineExtension({
       label: z.string().min(1).max(50).optional(),
       feed: z.enum(['issues', 'dependabot', 'pulls']).default('issues'),
       upstream: z.boolean().default(false),
-      accepted_advisories: z
-        .array(
-          z
-            .string()
-            .regex(
-              advisoryPattern,
-              'use the advisory id as GitHub shows it, such as GHSA-xvch-5gv4-984h',
-            ),
-        )
-        .min(1)
-        .max(500)
-        .optional(),
       review_label: z.string().min(1).max(50).optional(),
       review_requests: z.boolean().default(false),
       review_teams: z
@@ -94,14 +79,6 @@ export const github = defineExtension({
       message: 'label filters issues only; remove it from a mount with feed = "dependabot"',
       path: ['label'],
     })
-    .refine(
-      (options) => options.feed === 'dependabot' || options.accepted_advisories === undefined,
-      {
-        message:
-          'accepted_advisories marks Dependabot alerts only; set it on a mount with feed = "dependabot"',
-        path: ['accepted_advisories'],
-      },
-    )
     .refine((options) => options.feed === 'dependabot' || !options.upstream, {
       message:
         'upstream dismisses Dependabot alerts only; set it on a mount with feed = "dependabot"',

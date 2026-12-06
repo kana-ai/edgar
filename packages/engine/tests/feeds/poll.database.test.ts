@@ -1567,10 +1567,15 @@ describe('pollFeed on findings that name what one change fixes', () => {
     });
   });
 
-  test('carries whether a fix exists and the owner accepted a finding on the run and its riders, and nothing for a finding with no word', async () => {
+  test('carries whether a fix exists and the places a finding names on the run and its riders, each place once, and nothing for a finding with no word', async () => {
     const project = await oneFeed({ trust: 'team', batch });
+    const long = `${'a/'.repeat(300)}package.json`;
     const items = [
-      finding('d-1', { batch: 'dependencies', fixable: false, riskAccepted: true }),
+      finding('d-1', {
+        batch: 'dependencies',
+        fixable: false,
+        places: ['api/package.json', 'api/package.json', ' ', long],
+      }),
       finding('d-2', { batch: 'dependencies', fixable: true }),
       finding('d-3', { batch: 'dependencies' }),
     ];
@@ -1578,10 +1583,10 @@ describe('pollFeed on findings that name what one change fixes', () => {
     const stored = await storedFor(project);
     const input = stored.runs.find((run) => run.trigger_key === 'cards:d-1')?.input;
     expect(input).toMatchObject({
-      item: { fixable: false, riskAccepted: true },
+      item: { fixable: false, places: ['api/package.json'] },
       riders: [{ fixable: true }, {}],
     });
-    expect(JSON.stringify(input)).not.toContain('"riskAccepted":false');
+    expect(JSON.stringify(input)).not.toContain('"places":[]');
   });
 
   test.each([

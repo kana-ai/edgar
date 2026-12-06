@@ -171,8 +171,12 @@ describe('ignoreFinding', () => {
     expect(aikidoFeeder({ ...context, upstream: true }).silence).toBeFunction();
   });
 
-  test('never takes a close Edgar decides as a risk to tolerate, so its risks stay with a person', () => {
+  test("takes Edgar's own close only for a finding it proved wrong or unused, never a risk to accept", () => {
     const { context } = sessionOf([]);
-    expect(aikidoFeeder({ ...context, upstream: true }).toleratesRisk).toBeUndefined();
+    expect(aikidoFeeder(context).closesOnProof).toBeUndefined();
+    expect(aikidoFeeder({ ...context, upstream: true }).closesOnProof).toEqual([
+      'inaccurate',
+      'unused',
+    ]);
   });
 });

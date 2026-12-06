@@ -194,27 +194,32 @@ export function silenceOf(mounts: ReadonlySet<string>): AnswerPorts['silence'] {
 }
 
 /**
- * Builds the ports that offer and owe closing, in its scanner, the item a run came from and each other finding its batch carries, on the run's own mount, one close per item keyed by the run and the item, so a step run again owes each once, and each as it was when the run started, so what the scanner found since stays open. A close Edgar decides as an accepted risk is offered and owed only on a mount whose scanner tolerates risk.
+ * Builds the ports that offer and owe closing, in its scanner, the item a run came from and each other finding its batch carries, on the run's own mount, one close per item keyed by the run and the item, so a step run again owes each once, and each as it was when the run started, so what the scanner found since stays open. Edgar's own close is offered only for a reason the mount's scanner takes on proof; a close a person decided is owed on any mount that can close findings, for the reason they chose. A close may name the items it covers, so a batch closes only those.
  * @param mounts The mounts whose feeder can close findings: those that set upstream = true.
- * @param tolerating Those of them whose feeder tolerates risk.
+ * @param reasons For each of them, the reasons its scanner takes a close Edgar decides itself.
  * @returns The ports.
  */
 export function closingOf(
   mounts: ReadonlySet<string>,
-  tolerating: ReadonlySet<string>,
+  reasons: ReadonlyMap<string, ReadonlySet<SilenceReason>>,
 ): Pick<CardPorts, 'closable' | 'close'> {
-  const closableSource = async (context: LocalContext, reason: SilenceReason) => {
+  const closableSource = async (context: LocalContext) => {
     const source = await runSource(context, context.runId);
-    if (source === undefined || !mounts.has(source.mount)) return undefined;
-    return reason !== 'accepted' || tolerating.has(source.mount) ? source : undefined;
+    return source !== undefined && mounts.has(source.mount) ? source : undefined;
   };
   return {
-    closable: async (context, reason) => (await closableSource(context, reason)) !== undefined,
-    close: async (context, decision) => {
-      const source = await closableSource(context, decision.reason);
+    closable: async (context, reason) => {
+      const source = await closableSource(context);
+      return source !== undefined && (reasons.get(source.mount)?.has(reason) ?? false);
+    },
+    close: async (context, { only, ...decision }) => {
+      const source = await closableSource(context);
       if (source === undefined) return false;
       const decided = { ...decision, at: source.readAt };
-      for (const item of [source, ...source.riders]) {
+      const items = [source, ...source.riders].filter(
+        (item) => only === undefined || only.includes(item.upstreamId),
+      );
+      for (const item of items) {
         const key = `silence:${context.runId}:${item.upstreamId}`;
         await owed(context, key, { ...item, mount: source.mount }, decided);
       }

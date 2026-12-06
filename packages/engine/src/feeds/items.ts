@@ -111,6 +111,18 @@ function targetsOf(raw: FeedItem): readonly string[] {
 }
 
 /**
+ * Cleans the repository paths a feeder says a finding names, each once, leaving out a blank one and one too long to keep whole, since a cut path would name a wider folder than the finding does.
+ * @param raw The item as the feeder read it.
+ * @returns The places, none when the feeder gave none.
+ */
+function placesOf(raw: FeedItem): readonly string[] {
+  const places = [...new Set((raw.places ?? []).map(clean))];
+  return places
+    .filter((place) => place.trim() !== '' && clipBytes(place, findingBytes) === place)
+    .slice(0, findingLimit);
+}
+
+/**
  * Cleans and bounds the request a feeder named for an item, and names none when nothing is left, so such an item runs again as one without a request does.
  * @param named The request as the feeder named it, if it did.
  * @returns The item's request, or nothing.
@@ -149,7 +161,7 @@ function ownerOf(item: StoredItem) {
 export type RunItem = ReturnType<typeof itemInput>;
 
 /**
- * The item as a run carries it, its text plain stored text, with its short key, whose request it is, whom it belongs to, its findings and fix targets, whether a fix exists and whether its risk was accepted, comments, links and the request that asked for the run when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
+ * The item as a run carries it, its text plain stored text, with its short key, whose request it is, whom it belongs to, its findings and fix targets, whether a fix exists and the paths the finding names, comments, links and the request that asked for the run when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
  * @param item The item, its text clipped.
  * @returns The run's copy of the item.
  */
@@ -174,7 +186,7 @@ export function itemInput(item: StoredItem) {
       ? {}
       : { targets: [...item.targets] }),
     ...(item.fixable === undefined ? {} : { fixable: item.fixable }),
-    ...(item.riskAccepted === true ? { riskAccepted: true } : {}),
+    ...(item.places === undefined || item.places.length === 0 ? {} : { places: [...item.places] }),
     ...(item.comments.length === 0 ? {} : { comments: [...item.comments] }),
     ...(item.links.length === 0 ? {} : { links: [...item.links] }),
     ...(item.request === undefined ? {} : { request: item.request }),
@@ -196,6 +208,7 @@ export function cleanedOf(raw: FeedItem): StoredItem {
     labels: raw.labels.map(clean),
     findings: findingsOf(raw),
     targets: targetsOf(raw),
+    places: placesOf(raw),
     ...requestOf(request),
     ...contextOf(raw),
   };

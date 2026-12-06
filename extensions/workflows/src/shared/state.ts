@@ -23,7 +23,7 @@ export const commitId = z.string().regex(/^[0-9a-f]{40}$/);
 /** A check's verdict. */
 export const checkVerdict = z.enum(['passed', 'failed', 'pending', 'unavailable']);
 
-/** The card a feeder run carries, as the engine's poll builds it, with where and when it was seen, and what stays the same across its sightings, when it is a sighting.; `comments` are its newest comments, newest first, `links` its attachment and linked-card links, and `findings` the stable keys of the findings a scanner card holds, `fixable` whether a fixed version exists for what it names, unknown when absent, `riskAccepted` that the workspace's owner accepted its risk in the mount's settings, `owner` the person the card belongs to in its tracker, and `request` what asked for the run, such as a pull request's head commit or the comment that mentioned Edgar, each absent on a card with none and on a run stored before they existed. */
+/** The card a feeder run carries, as the engine's poll builds it, with where and when it was seen, and what stays the same across its sightings, when it is a sighting.; `comments` are its newest comments, newest first, `links` its attachment and linked-card links, and `findings` the stable keys of the findings a scanner card holds, `fixable` whether a fixed version exists for what it names, unknown when absent, `places` the repository paths a scanner finding names, `owner` the person the card belongs to in its tracker, and `request` what asked for the run, such as a pull request's head commit or the comment that mentioned Edgar, each absent on a card with none and on a run stored before they existed. */
 const CardItem = z.strictObject({
   upstreamId,
   key: z.string().min(1).max(100).exactOptional(),
@@ -49,7 +49,7 @@ const CardItem = z.strictObject({
   findings: z.array(z.string().max(500)).max(100).exactOptional(),
   targets: z.array(z.string().max(500)).max(100).exactOptional(),
   fixable: z.boolean().exactOptional(),
-  riskAccepted: z.literal(true).exactOptional(),
+  places: z.array(z.string().max(500)).max(100).exactOptional(),
   request: z.string().min(1).max(200).exactOptional(),
 });
 

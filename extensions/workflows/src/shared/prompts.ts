@@ -429,21 +429,23 @@ const closeLimits = `Each proof line is from this project's own repository and q
 const findingRules =
   'Decide "person" on a finding only for an act Edgar cannot do, such as a setting in a console, a credential, money or another team\'s system. A finding you judged wrong or unused carries "close" with its proof lines, and a finding that is real is "work": follow its ticket and fix it, upgrading to the fixed release and moving every consumer to it (override or pin, patch to its API, test). A recorded hold or risk acceptance never ends the work. Edgar never asks a person about a close: a close it cannot prove goes back to you once, and the card is then worked.';
 
+/** What triage and the planner are told of a card with a finding that has a fixed version. */
+const fixedNote =
+  'This card is a finding of a scanner, and a fixed version exists for it: Edgar never closes it, accepts its risk or asks a person to. Plan the change that upgrades to the fixed release and moves every consumer to it.';
+
 /**
- * Tells when the card's findings may be closed as a risk to tolerate: only when none has a fixed version, with proof lines that show the code is never reached, or with none when the owner accepted every one; never when one has a fix, or the scanner does not say, since the run then fixes it, accepted or not.
+ * Tells when the card's findings may be closed as a risk to tolerate: only when none has a fixed version, with proof lines that show the code is never reached; never when one has a fix, or the scanner does not say, since the run then fixes it.
  * @param input The run input.
  * @returns The note, or nothing when no such close is allowed.
  */
 function tolerableNote(input: RunInput): string | undefined {
   const items = [input.item, ...input.riders];
   if (!items.every((item) => item.fixable === false)) return undefined;
-  if (items.every((item) => item.riskAccepted === true))
-    return 'No fixed version exists for this card\'s findings, and the workspace\'s owner accepted their risk. When the code needs no change for them, you may close the card with "reason": "tolerable" and no proof lines.';
   return 'No fixed version exists for this card\'s findings. When the lines you quote show the vulnerable code is never reached in this project, you may close it with "reason": "tolerable". This is the one risk Edgar closes itself; leave it out when the code may be reached.';
 }
 
 /**
- * Tells triage or the planner how to propose closing a scanner finding: only on a team's card of findings, and only for findings it checked in the code are wrong, name what the code does not use, or are a risk to tolerate, with the lines that prove it.
+ * Tells triage or the planner how to propose closing a scanner finding: only on a team's card of findings none of which has a fixed version, and only for findings it checked in the code are wrong, name what the code does not use, or are a risk to tolerate, with the lines that prove it.
  * @param input The run input.
  * @param step Triage, which proposes a close with "person", or the planner, which proposes it with a decline.
  * @returns The note, or nothing for any other card.
@@ -451,6 +453,8 @@ function tolerableNote(input: RunInput): string | undefined {
 function closeNote(input: RunInput, step: 'triage' | 'plan'): string[] {
   const { findings = [] } = input.item;
   if (findings.length === 0 || input.trust !== 'team') return [];
+  if ([input.item, ...input.riders].some((item) => item.fixable === true))
+    return [fixedNote, ...(step === 'triage' ? [findingRules] : [])];
   const tolerable = tolerableNote(input);
   const shape = closeShape(tolerable !== undefined);
   const how =

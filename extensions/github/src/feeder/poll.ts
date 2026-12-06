@@ -30,7 +30,6 @@ export interface GithubFeedContext {
     readonly repos?: readonly string[] | undefined;
     readonly label?: string | undefined;
     readonly upstream?: boolean | undefined;
-    readonly accepted_advisories?: readonly string[] | undefined;
     readonly review_label?: string | undefined;
     readonly review_requests?: boolean | undefined;
     readonly review_teams?: readonly string[] | undefined;

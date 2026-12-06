@@ -149,8 +149,9 @@ describe('deactivateFailing', () => {
     expect(vantaFeeder({ ...context, upstream: true }).silence).toBeFunction();
   });
 
-  test('never takes a close Edgar decides as a risk to tolerate, so its risks stay with a person', () => {
+  test('takes no close Edgar decides itself, so only a person deactivates a resource', () => {
     const { context } = sessionOf([]);
-    expect(vantaFeeder({ ...context, upstream: true }).toleratesRisk).toBeUndefined();
+    expect(vantaFeeder(context).closesOnProof).toBeUndefined();
+    expect(vantaFeeder({ ...context, upstream: true }).closesOnProof).toBeUndefined();
   });
 });

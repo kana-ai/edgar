@@ -78,7 +78,7 @@ function nextLink(after: string): Record<string, string> {
 function feederWith(
   answers: readonly (Response | Error)[],
   repos: readonly string[] = [repo],
-  more: { readonly upstream?: boolean; readonly accepted_advisories?: readonly string[] } = {},
+  more: { readonly upstream?: boolean } = {},
 ) {
   const fake = replay(answers);
   const feeder = alertsFeeder({
@@ -133,15 +133,13 @@ describe('alertsFeeder', () => {
     expect(result.value.complete).toBe(true);
   });
 
-  test('says whether a fixed version exists, and marks only an alert whose advisory the mount accepted', async () => {
+  test('says whether a fixed version exists, and names the manifest as the place the alert is about', async () => {
     const unfixed = alertAt(3, '2022-06-15T07:43:03Z');
-    const other = { ...unfixed.security_advisory, ghsa_id: 'GHSA-xvch-5gv4-984h' };
     const answers = [
       answer(200, [
         alertAt(2, '2022-06-15T07:43:03Z'),
         {
           ...unfixed,
-          security_advisory: other,
           security_vulnerability: {
             ...unfixed.security_vulnerability,
             first_patched_version: null,
@@ -149,20 +147,21 @@ describe('alertsFeeder', () => {
         },
       ]),
     ];
-    const { feeder } = feederWith(answers, [repo], {
-      accepted_advisories: ['GHSA-xvch-5gv4-984h'],
-    });
-    const result = await feeder.poll(null, signal);
+    const result = await feederWith(answers).feeder.poll(null, signal);
     if (!result.ok) throw new Error(result.error.code);
-    expect(result.value.items.map((item) => [item.fixable, item.riskAccepted])).toEqual([
-      [true, undefined],
-      [false, true],
+    expect(result.value.items.map((item) => [item.fixable, item.places])).toEqual([
+      [true, ['path/to/requirements.txt']],
+      [false, ['path/to/requirements.txt']],
     ]);
   });
 
-  test('takes a close Edgar decides as a risk to tolerate only on a mount that closes alerts', () => {
-    expect(feederWith([]).feeder.toleratesRisk).toBeUndefined();
-    expect(feederWith([], [repo], { upstream: true }).feeder.toleratesRisk).toBe(true);
+  test("takes Edgar's own close for a wrong, unused or tolerable alert only on a mount that closes alerts", () => {
+    expect(feederWith([]).feeder.closesOnProof).toBeUndefined();
+    expect(feederWith([], [repo], { upstream: true }).feeder.closesOnProof).toEqual([
+      'inaccurate',
+      'unused',
+      'accepted',
+    ]);
   });
 
   test("names an alert's repository, ecosystem and package as its fix target", async () => {
