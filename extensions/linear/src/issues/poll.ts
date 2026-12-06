@@ -373,17 +373,14 @@ async function pollPage(
   });
 }
 
-/** A card's short key, such as ENG-412, which a run names a card by when another item named it, and which Linear's filter by id does not take. */
-const shortKey = /^[A-Z][A-Z0-9]{0,49}-[0-9]{1,9}$/;
-
 /**
- * Builds the Linear feeder: issues of the configured teams carrying the label, or assigned to the API key's user, each open one with its newest comments, attachment links and linked issues, and the comments on them, oldest changes first, one page per poll; it also reads one issue by its link, short key or id. A watched card named by its short key is left out of the read by id, and is read only when the mount's own filter takes it. On a mount that takes only the cards assigned to that user, it also reads who cards are assigned to now, so a card a person took from it is known; on any other mount a card may be a person's from the start, so it reads none.
+ * Builds the Linear feeder: issues of the configured teams carrying the label, or assigned to the API key's user, each open one with its newest comments, attachment links and linked issues, and the comments on them, oldest changes first, one page per poll; it also reads one issue by its link, short key or id. On a mount that takes only the cards assigned to that user, it also reads who cards are assigned to now, so a card a person took from it is known; on any other mount a card may be a person's from the start, so it reads none.
  * @param context The options, the API key and the host's fetcher.
  * @returns The feeder.
  */
 export function linearFeeder(context: LinearFeedContext): Feeder {
   const poll: Feeder['poll'] = (position, signal, watched = []) =>
-    pollPage(context, position, signal, [...watched].filter((id) => !shortKey.test(id)).sort());
+    pollPage(context, position, signal, [...watched].sort());
   const item: Feeder['item'] = (reference, signal) => readCard(context, reference, signal);
   if (context.options.assigned !== 'me') return { poll, item };
   return { poll, item, assignees: (ids, signal) => assigneesOf(context, ids, signal) };

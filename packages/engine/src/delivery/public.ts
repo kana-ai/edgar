@@ -11,6 +11,7 @@ import type {
   ReviewDismissal,
   ReviewRequest,
   Tracker,
+  UpstreamId,
 } from '@edgar/core';
 import { pause } from '../scheduler/wake';
 
@@ -221,24 +222,48 @@ async function prefixesOf(
   return asked.value;
 }
 
-/** How a tracker mount's card keys read, as a pattern of its declared prefixes, such as ENG for ENG-412: undefined when the mount declares none or its prefixes were never read. */
-export type CardKeys = (tracker: string, signal: AbortSignal) => Promise<RegExp | undefined>;
+/** What a tracker answered for a card an item names by its key: the card's id, `missing` when the tracker has no such card, or `unread` when the read failed, so nothing is filed for it. */
+export type CardName =
+  | { readonly kind: 'found'; readonly id: UpstreamId }
+  | { readonly kind: 'missing' }
+  | { readonly kind: 'unread' };
+
+/** How each tracker mount's cards are named by key: the pattern of its card keys, `unread` when its prefixes were never read, undefined when it declares none or finds no card by its key; and the card a key names. */
+export interface CardNames {
+  readonly keys: (tracker: string, signal: AbortSignal) => Promise<RegExp | 'unread' | undefined>;
+  readonly card: (tracker: string, key: string, signal: AbortSignal) => Promise<CardName>;
+}
+
+/** What card names read of a tracker: its key prefixes and how it finds a card by its key. */
+export type NamingTracker = Pick<Tracker, 'keyPrefixes' | 'cardOf'>;
 
 /**
- * Builds the reader of each tracker mount's card keys, from the prefixes its tracker declares, each list kept for an hour and a failed read keeping the last good one, as the scrubber reads them.
- * @param sources How each tracker mount tells its key prefixes, by mount id.
+ * Builds the reader of each tracker mount's card names: its key pattern, from the prefixes its tracker declares, each list kept for an hour and a failed read keeping the last good one, as the scrubber reads them; and the card a key names, asked of the tracker each time.
+ * @param trackers Each tracker mount's tracker, by mount id.
  * @param now The clock the kept lists are aged by.
  * @returns The reader.
  */
-export function cardKeysOf(
-  sources: ReadonlyMap<string, KeySource>,
+export function cardNamesOf(
+  trackers: ReadonlyMap<string, NamingTracker>,
   now: () => number = Date.now,
-): CardKeys {
+): CardNames {
   const kept: Kept = { visibility: new Map(), prefixes: new Map(), now };
-  return async (tracker, signal) => {
-    const source = sources.get(tracker);
-    const prefixes = source === undefined ? undefined : await prefixesOf(source, kept, signal);
-    return prefixes === undefined ? undefined : keyPattern(prefixes);
+  return {
+    keys: async (mount, signal) => {
+      const tracker = trackers.get(mount);
+      if (tracker?.cardOf === undefined) return undefined;
+      const prefixes = await prefixesOf(tracker.keyPrefixes, kept, signal);
+      return prefixes === undefined ? 'unread' : keyPattern(prefixes);
+    },
+    card: async (mount, key, signal) => {
+      const cardOf = trackers.get(mount)?.cardOf;
+      if (cardOf === undefined) return { kind: 'missing' };
+      const found = await cardOf(key, signal);
+      if (!found.ok) return { kind: 'unread' };
+      return found.value === undefined
+        ? { kind: 'missing' }
+        : { kind: 'found', id: found.value.id };
+    },
   };
 }
 

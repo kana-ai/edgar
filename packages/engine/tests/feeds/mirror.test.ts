@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { upstreamId, type Notice } from '@edgar/core';
 import { z } from 'zod';
+import type { CardName } from '../../src/delivery/public';
 import {
+  cardNamed,
   filedNotice,
   mirrorOf,
   namedCard,
@@ -74,7 +76,7 @@ describe('mirrorOf', () => {
   });
 
   test('uses the card an item names on the tracker, with nothing to file, and only where it would file one', () => {
-    const named = { ...report, named: 'ACME-12' };
+    const named = { ...report, named: upstreamId.parse('ACME-12') };
     expect(mirrorOf(reports, named, 'k')).toEqual({
       tracker: 'board',
       id: upstreamId.parse('ACME-12'),
@@ -98,6 +100,30 @@ describe('namedKey', () => {
     const item = { title: 'Fix OTHER-9 and XACME-1', branch: 'main', body: 'AES-256' };
     expect(namedKey(item, keys)).toBeUndefined();
     expect(namedKey({ ...item, title: 'ACME-12' }, undefined)).toBeUndefined();
+  });
+});
+
+describe('cardNamed', () => {
+  const keys = /\bACME-\d+\b/;
+  const cards = new Map<string, CardName>([
+    ['ACME-12', { kind: 'found', id: upstreamId.parse('card-12') }],
+    ['ACME-34', { kind: 'missing' }],
+    ['ACME-56', { kind: 'unread' }],
+  ]);
+  const named = (title: string) => ({ title, body: '' });
+
+  test("names the card the tracker found by its id, none for a key it has no card of or no key, and holds the item while the key's card was not read", () => {
+    expect(cardNamed(named('ACME-12'), { keys, cards })).toBe(upstreamId.parse('card-12'));
+    expect(cardNamed(named('ACME-34'), { keys, cards })).toBeUndefined();
+    expect(cardNamed(named('Fix the footer'), { keys, cards })).toBeUndefined();
+    expect(cardNamed(named('ACME-56'), { keys, cards })).toBe('held');
+    expect(cardNamed(named('ACME-78'), { keys, cards })).toBe('held');
+  });
+
+  test("holds every item while the tracker's keys were not read, and names none when it names no card by key", () => {
+    expect(cardNamed(named('Fix the footer'), { keys: 'unread', cards })).toBe('held');
+    expect(cardNamed(named('ACME-12'), { keys: undefined, cards })).toBeUndefined();
+    expect(cardNamed(named('ACME-12'), undefined)).toBeUndefined();
   });
 });
 

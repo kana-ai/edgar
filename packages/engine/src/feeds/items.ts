@@ -163,7 +163,7 @@ function ownerOf(item: StoredItem) {
 export type RunItem = ReturnType<typeof itemInput>;
 
 /**
- * The item as a run carries it, its text plain stored text, with its short key, whose request it is, whom it belongs to, its findings and fix targets, whether a fix exists and the paths the finding names, comments, links and the request that asked for the run when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
+ * The item as a run carries it, its text plain stored text, with its short key, whose request it is, whom it belongs to, its findings and fix targets, whether a fix exists and the paths the finding names, comments, links, the request that asked for the run and the branch of a pull request's change when the feeder gave them, so a run of an item with none carries the shape it had before they existed.
  * @param item The item, its text clipped.
  * @returns The run's copy of the item.
  */
@@ -192,6 +192,7 @@ export function itemInput(item: StoredItem) {
     ...(item.comments.length === 0 ? {} : { comments: [...item.comments] }),
     ...(item.links.length === 0 ? {} : { links: [...item.links] }),
     ...(item.request === undefined ? {} : { request: item.request }),
+    ...(item.branch === undefined ? {} : { branch: clipBytes(clean(item.branch), 300) }),
   };
 }
 

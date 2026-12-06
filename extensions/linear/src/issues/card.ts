@@ -29,7 +29,7 @@ const issueUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
  * @param reference The card's link, key or id.
  * @returns The filter, or undefined when the reference names no Linear issue.
  */
-function cardFilterOf(reference: string): Record<string, unknown> | undefined {
+export function cardFilterOf(reference: string): Record<string, unknown> | undefined {
   const trimmed = reference.trim();
   const key = issueLink.exec(trimmed)?.[1] ?? trimmed;
   const parts = issueKey.exec(key);

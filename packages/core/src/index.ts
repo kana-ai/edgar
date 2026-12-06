@@ -216,6 +216,7 @@ export {
   CardRequest,
   operationId,
   type FiledCard,
+  type FoundCard,
   type FoundComment,
   type CardPage,
   type CardQuery,

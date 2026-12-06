@@ -248,3 +248,35 @@ describe('linearTracker.keyPrefixes', () => {
     expect(sent).toHaveLength(2);
   });
 });
+
+describe('linearTracker.cardOf', () => {
+  const found = (nodes: readonly object[]) => answer(200, { data: { issues: { nodes } } });
+
+  test("finds a card by its short key, by its team's key and number, with the id its writes name", async () => {
+    const issue = {
+      id: 'issue-12',
+      identifier: 'ENG-12',
+      url: 'https://linear.app/example/issue/ENG-12',
+    };
+    const { tracker, sent } = trackerWith([found([issue])]);
+    expect(await tracker.cardOf?.('ENG-12', signal)).toEqual({
+      ok: true,
+      value: { id: upstreamId.parse('issue-12'), key: 'ENG-12', url: issue.url },
+    });
+    expect(sent[0]?.body).toMatchObject({
+      variables: { filter: { team: { key: { eq: 'ENG' } }, number: { eq: 12 } } },
+    });
+  });
+
+  test('answers no card when Linear has none of that key, or the text names no key, asking nothing for the latter', async () => {
+    const { tracker, sent } = trackerWith([found([])]);
+    expect(await tracker.cardOf?.('ENG-99', signal)).toEqual({ ok: true, value: undefined });
+    expect(await tracker.cardOf?.('not a key', signal)).toEqual({ ok: true, value: undefined });
+    expect(sent).toHaveLength(1);
+  });
+
+  test('answers a failed read as a failure, never as no card', async () => {
+    const { tracker } = trackerWith([answer(500, { errors: [{ message: 'down' }] })]);
+    expect(await tracker.cardOf?.('ENG-12', signal)).toMatchObject({ ok: false });
+  });
+});

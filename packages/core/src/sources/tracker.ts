@@ -151,6 +151,11 @@ export interface FiledCard {
   readonly url: string;
 }
 
+/** A card a tracker found by its short key: its upstream id, which its writes name, its short key and its link. */
+export interface FoundCard extends FiledCard {
+  readonly id: UpstreamId;
+}
+
 /** Which open cards to list: those that wear a label, in a team or project or the tracker's own pick, from a cursor, at most so many. */
 export interface CardQuery {
   readonly label: string;
@@ -186,6 +191,11 @@ export interface Tracker {
   ) => Promise<Result<FiledCard, ProviderError>>;
   /** The key prefixes of every card of the tracker's workspace, such as ENG for ENG-412, so text Edgar posts on a public forge drops their keys, and an item that answers requests, such as a pull request under review, is known to name one of its cards: the keys the mount's settings name joined with every key the workspace has, read on the first public need and again once an hour old, never while the mount is built; a failed read is a failure, never a shorter list. Required, so no tracker leaves its keys undropped by omission: one whose cards never take a key's shape answers an empty list. */
   readonly keyPrefixes: (signal: AbortSignal) => Promise<Result<readonly string[], ProviderError>>;
+  /** Finds a card by its short key, such as ENG-412, so a run whose item names it writes to it by its id: undefined only when the tracker answers that it has no such card, and a failed read is a failure, never undefined. Optional: a tracker that leaves it out names no card for an item, and its runs file their own. */
+  readonly cardOf?: (
+    key: string,
+    signal: AbortSignal,
+  ) => Promise<Result<FoundCard | undefined, ProviderError>>;
   /** Lists the open cards that wear a label, one capped page at a time. Optional, since not every tracker lists cards. */
   readonly incidents?: (
     query: CardQuery,

@@ -8,7 +8,8 @@ import {
   type RunId,
 } from '@edgar/core';
 import { z } from 'zod';
-import type { CardKeys } from '../delivery/public';
+import type { CardNames } from '../delivery/public';
+import type { Naming } from './mirror';
 import type { Workflow } from '../steps/define';
 import type { ProjectFeed, RouteNote, Routing } from './routes';
 import { feedSettings } from './sync';
@@ -17,12 +18,12 @@ import type { FixChecks, Sighting } from './recurrence';
 import type { TrustRules } from './trust';
 
 /** A feeder and the extension it comes from, such as github, which decides whether its author ids are GitHub ids. */
-interface MountedFeeder {
+export interface MountedFeeder {
   readonly feeder: Feeder;
   readonly kind: string;
 }
 
-/** What one poll tick needs: the feeders by mount, the workflows this release runs, who is on the team, what each run gets, the bounds of the tick, the routing of each mount several projects share, and what a sighting of a fixed card is checked against, with no checks a sighting linking to its card's run as any new version does; the forges a shared mount's routing asks which project's repository holds an item's commit, none asking nothing; and the extension kind of every mount, so a run files a card only for an item that is no card on its tracker; and how each tracker mount's card keys read, so an item that answers requests and names a card there uses it, none naming no card. */
+/** What one poll tick needs: the feeders by mount, the workflows this release runs, who is on the team, what each run gets, the bounds of the tick, the routing of each mount several projects share, and what a sighting of a fixed card is checked against, with no checks a sighting linking to its card's run as any new version does; the forges a shared mount's routing asks which project's repository holds an item's commit, none asking nothing; and the extension kind of every mount, so a run files a card only for an item that is no card on its tracker; and how each tracker mount's cards are named by key, so an item that answers requests and names a card there uses that card by its id, none naming no card. */
 export interface PollOptions {
   readonly feeders: ReadonlyMap<string, MountedFeeder>;
   readonly workflows: readonly Workflow[];
@@ -37,7 +38,7 @@ export interface PollOptions {
   readonly fixes?: FixChecks | undefined;
   readonly commits?: CommitChecks | undefined;
   readonly kinds: ReadonlyMap<string, string>;
-  readonly cardKeys?: CardKeys | undefined;
+  readonly cardNames?: CardNames | undefined;
 }
 
 /** A sighting that started no run while the run that fixed its card writes back nowhere, so nobody was told: the item, the fixed run and why. */
@@ -61,11 +62,11 @@ export interface PollTally {
   readonly held?: { readonly mount: string; readonly since: string; readonly reason: string };
 }
 
-/** What the items of one page are routed with: each project's feed on the polled mount, by slug, what the forges said about each item's commit, found before the page's transaction, the routes worth logging, the sightings of fixed cards decided before the page's transaction, those told to no card, the items closed upstream again, and the card keys of the polled feed's tracker, read before the page's transaction. */
+/** What the items of one page are routed with: each project's feed on the polled mount, by slug, what the forges said about each item's commit, found before the page's transaction, the routes worth logging, the sightings of fixed cards decided before the page's transaction, those told to no card, the items closed upstream again, and the cards the page's items name on the polled feed's tracker, read before the page's transaction. */
 export interface PageRoutes {
   readonly feeds: ReadonlyMap<string, ProjectFeed>;
   readonly holders: ReadonlyMap<string, CommitVerdict>;
-  readonly keys: RegExp | undefined;
+  readonly naming: Naming | undefined;
   readonly notes: RouteNote[];
   readonly sightings: ReadonlyMap<string, Sighting>;
   readonly untold: UntoldNote[];

@@ -941,17 +941,6 @@ describe('linearFeeder on the cards EDGAR runs still work on or wait on', () => 
     });
   });
 
-  test('leaves a card named by its short key out of the cards it asks for by id, since that filter takes ids', async () => {
-    const { sent } = await pollWith([], true, edgarViewer, ['issue-7', 'ACME-12']);
-    const watched = { id: { in: ['issue-7'] } };
-    expect(sent[0]?.body).toMatchObject({
-      variables: {
-        filter: { or: [{ assignee: { isMe: { eq: true } } }, watched] },
-        comments: { issue: { or: [{}, watched] } },
-      },
-    });
-  });
-
   test('spells a mount filter of several conditions as an explicit and beside those cards, for issues and for comments', async () => {
     const fake = replay([
       answer(200, {

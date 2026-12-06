@@ -1,5 +1,6 @@
-import { cardIdOf, upstreamId, type Notice, type NoticeCard, type UpstreamId } from '@edgar/core';
+import { cardIdOf, type Notice, type NoticeCard, type UpstreamId } from '@edgar/core';
 import { z } from 'zod';
+import type { CardName } from '../delivery/public';
 
 /** A run's settings as far as its tracker card goes: the tracker mount, and the card Edgar filed there for an item that is no card on it, if it did. */
 const RunCard = z.object({ tracker: z.string().min(1), card: z.string().min(1).optional() });
@@ -16,7 +17,7 @@ const noTracker = 'none';
 /** The longest title a filed card takes. */
 const titleLength = 200;
 
-/** The card a run writes to for an item that is no card on its feed's tracker: the tracker mount, the id the card is filed under, and the card as the owed `file` write stores it, or, for a card the item names that the tracker already holds, its key as the id and nothing to file. */
+/** The card a run writes to for an item that is no card on its feed's tracker: the tracker mount, the id the card is filed under, and the card as the owed `file` write stores it, or, for a card the item names that the tracker already holds, that card's id and nothing to file. */
 export interface Mirror {
   readonly tracker: string;
   readonly id: UpstreamId;
@@ -63,7 +64,7 @@ function filesCard(feed: FilingFeed, machine: boolean): boolean {
 /**
  * Plans the card a run files on its feed's tracker when its item is no card there, as filesCard decides: a scanner finding, a log incident, an issue, a report from an application or a pull request handed over for review, as earlier versions filed each finding; the card carries the item's title and link, never its body, and wears the feeder's label; its filing records it, which keeps it from waking a run of its own, so its text carries no hidden marker. An item that names a card the tracker holds, such as a pull request whose title names ENG-412, uses that card, and nothing is filed.
  * @param feed The feed.
- * @param item The item's title, link, whether a machine wrote it, and the key of the card it names on the tracker, if any.
+ * @param item The item's title, link, whether a machine wrote it, and the id of the card it names on the tracker, if any.
  * @param key The card's key: the run's project and the trigger key of the item's card.
  * @returns The card, or undefined when the run writes back to its own item or nowhere.
  */
@@ -73,13 +74,13 @@ export function mirrorOf(
     readonly title: string;
     readonly url: string;
     readonly machine: boolean;
-    readonly named?: string | undefined;
+    readonly named?: UpstreamId | undefined;
   },
   key: string,
 ): Mirror | undefined {
   if (!filesCard(feed, item.machine)) return undefined;
   if (item.named !== undefined)
-    return { tracker: feed.tracker, id: upstreamId.parse(item.named), desired: undefined };
+    return { tracker: feed.tracker, id: item.named, desired: undefined };
   const title = item.title.trim().slice(0, titleLength) || `An item from ${feed.mount}`;
   const body = `EDGAR is working on this item from ${feed.mount}: ${item.url}`;
   const labels = feed.label === undefined ? {} : { labels: [feed.label] };
@@ -103,6 +104,61 @@ export function namedKey(
   if (keys === undefined) return undefined;
   const texts = [item.title, item.branch?.toUpperCase() ?? '', item.body];
   return texts.map((text) => keys.exec(text)?.[0]).find((found) => found !== undefined);
+}
+
+/** What a tick knows of the cards that items answering requests name on a feed's tracker, read before any transaction: the pattern of the tracker's card keys, `unread` when they could not be read, undefined when the tracker names no card by key; and each key named as the tracker answered it. */
+export interface Naming {
+  readonly keys: RegExp | 'unread' | undefined;
+  readonly cards: ReadonlyMap<string, CardName>;
+}
+
+/** How one tick names the cards of a feed's tracker: the tracker mount, its key pattern as `Naming` holds it, and the card a key names, each asked of the tracker on its own. */
+export interface CardReader {
+  readonly tracker: string;
+  readonly keys: Naming['keys'];
+  readonly card: (key: string) => Promise<CardName>;
+}
+
+/** An item's text a card is named in. */
+type NamingText = Parameters<typeof namedKey>[0];
+
+/**
+ * Reads, outside any transaction, the card each item names on the reader's tracker, each key asked once.
+ * @param items The items that answer requests, their text cleaned as they are stored.
+ * @param reader The tick's reader.
+ * @returns What the items name.
+ */
+export async function readNaming(
+  items: readonly NamingText[],
+  reader: CardReader,
+): Promise<Naming> {
+  const cards = new Map<string, CardName>();
+  const { keys } = reader;
+  if (!(keys instanceof RegExp)) return { keys, cards };
+  for (const item of items) {
+    const key = namedKey(item, keys);
+    if (key !== undefined && !cards.has(key)) cards.set(key, await reader.card(key));
+  }
+  return { keys, cards };
+}
+
+/**
+ * Tells which card an item that answers requests names: none, so its run files its own, when it names no key or the tracker has no such card; the card's id; or `held` when the keys or the card could not be read, so its run starts with no card and a later tick names or files it, never filing one the item may name.
+ * @param item The item's text.
+ * @param naming What the tick read, undefined when the feed's tracker names no card by key.
+ * @returns The card's id, `held`, or undefined.
+ */
+export function cardNamed(
+  item: NamingText,
+  naming: Naming | undefined,
+): UpstreamId | 'held' | undefined {
+  if (naming?.keys === undefined) return undefined;
+  if (naming.keys === 'unread') return 'held';
+  const key = namedKey(item, naming.keys);
+  if (key === undefined) return undefined;
+  const card = naming.cards.get(key);
+  if (card === undefined || card.kind === 'unread') return 'held';
+  return card.kind === 'found' ? card.id : undefined;
 }
 
 /** Each field of a run's settings that naming reads, read on its own, so one that cannot be read leaves the others. */
