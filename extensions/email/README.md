@@ -1,6 +1,6 @@
 # @edgar/extension-email
 
-Sends EDGAR's notices by email, through SendGrid: one mail per notice to a fixed list of addresses. It sends pull requests ready for review, questions and cards only a person can resolve, and, when you turn them on, notices about EDGAR's own health. A review done goes only to the person who asked for it, never to the list. It only sends; answers by email are not heard.
+Sends EDGAR's notices by email, through SendGrid. It mails a fixed list of addresses, the workspace's admins, about a feed or a credential a person must fix, and mails a person their own notices when they hear them by email, such as a review done. Pull requests and questions go to chat, never to the list. It only sends; answers by email are not heard.
 
 ```ts
 import { defineConfig } from '@edgar/core';

@@ -13,18 +13,10 @@ import { errors } from '../error';
 /** The state key that holds the operation ids a mount sent. */
 const sentKey = 'sent';
 
-/** The state key that holds when a mount last sent a budget notice, in milliseconds since the epoch. */
-const budgetKey = 'budget';
-
 /** The most operation ids kept; the oldest is forgotten first. */
 const maximumSent = 200;
 
-/** How long after a budget notice another one is held back, in milliseconds. */
-const budgetQuiet = 3_600_000;
-
 const Sent = z.array(z.string().max(200)).max(maximumSent);
-
-const Stamp = z.int().min(0).nullable();
 
 /** A value read from a mount's state, and the version a write must name. */
 interface Versioned<T> {
@@ -129,17 +121,6 @@ async function readSent(
 }
 
 /**
- * Reads when a mount last sent a budget notice.
- * @param state The mount's state.
- * @returns The time, null when never, and the version a write must name.
- */
-async function readBudget(
-  state: ExtensionState,
-): Promise<Result<Versioned<number | null>, Problem>> {
-  return readKey(state, budgetKey, Stamp, null);
-}
-
-/**
  * Tells whether a mount already sent the mail of an operation.
  * @param state The mount's state.
  * @param operationId The operation id.
@@ -170,39 +151,5 @@ export async function rememberSent(
     sentKey,
     () => readSent(state),
     (ids) => (ids.includes(operationId) ? undefined : [...ids, operationId].slice(-maximumSent)),
-  );
-}
-
-/**
- * Tells whether a mount sent a budget notice less than an hour ago, so another one is held back.
- * @param state The mount's state.
- * @param now The time now, in milliseconds since the epoch.
- * @returns True inside the hour, or `error_email_state_unreadable` with the state's problem as its cause.
- */
-export async function budgetQuietNow(
-  state: ExtensionState,
-  now: number,
-): Promise<Result<boolean, ProviderError>> {
-  const current = await readBudget(state);
-  if (!current.ok) return err(unreadable(current.error));
-  const last = current.value.value;
-  return ok(last !== null && now - last < budgetQuiet);
-}
-
-/**
- * Remembers when a mount's budget notice was accepted, keeping the later time when another writer got there first.
- * @param state The mount's state.
- * @param at When SendGrid accepted it, in milliseconds since the epoch.
- * @returns Nothing, or the state's problem.
- */
-export async function rememberBudget(
-  state: ExtensionState,
-  at: number,
-): Promise<Result<void, Problem>> {
-  return changeKey(
-    state,
-    budgetKey,
-    () => readBudget(state),
-    (last) => (last !== null && last >= at ? undefined : at),
   );
 }

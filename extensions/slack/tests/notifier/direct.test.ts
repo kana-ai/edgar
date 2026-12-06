@@ -15,7 +15,7 @@ const signal = new AbortController().signal;
 async function sendTo(notice: Notice, chatUser: string | undefined, answers: readonly Response[]) {
   const fake = replay(answers);
   const notifier = slackNotifier({
-    options: { requests: 'C0123456789' },
+    options: { requests: 'C0123456789', questions: 'C0QUESTION1' },
     environment: { SLACK_BOT_TOKEN: new Secret('xoxb-test-token') },
     fetch: fake.fetch,
   });
@@ -75,7 +75,7 @@ describe('a notice posted to one person', () => {
   function notifierOf(answers: readonly Response[]) {
     const fake = replay(answers);
     const notifier = slackNotifier({
-      options: { questions: 'C0QUESTION1' },
+      options: { requests: 'C0REQUESTS1', questions: 'C0QUESTION1' },
       environment: { SLACK_BOT_TOKEN: new Secret('xoxb-test-token') },
       fetch: fake.fetch,
     });

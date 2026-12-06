@@ -24,7 +24,6 @@ import { sendSignal } from '../../src/store/signals';
 import {
   answersTold,
   claimRun,
-  endedNotice,
   markReplay,
   release,
   runningRun,
@@ -415,7 +414,7 @@ describe('executeStep', () => {
     expect((await journal(fence)).slice(-3)).toEqual(['step_started', 'step_failed', 'run_failed']);
   });
 
-  test('tells the card and the thread once when a failed step fails the run, and a second pass tells nothing more', async () => {
+  test('tells the card once, and no thread, when a failed step fails the run, and a second pass tells nothing more', async () => {
     const fence = await runningRun(database());
     await seedCardThread(database(), fence.runId);
     const failing = defineLocalStep({
@@ -430,10 +429,7 @@ describe('executeStep', () => {
     await executeStep(execution(fence), failing, row);
     const again = await executeStep(execution(fence), failing, row);
     expect(again).toMatchObject({ ok: false, error: { code: 'error_run_moved' } });
-    expect(await toldOf(database(), fence.runId)).toEqual({
-      comments: [1],
-      notices: [endedNotice(fence.runId, 'failed')],
-    });
+    expect(await toldOf(database(), fence.runId)).toEqual({ comments: [1], notices: [] });
   });
 
   test('commits a local step and its writes together', async () => {
@@ -507,7 +503,7 @@ describe('executeStep', () => {
     expect((await journal(fence)).at(-1)).toBe('run_cancelled');
   });
 
-  test("tells the run's thread once that it was cancelled, by a step's cancel or a member's, and the card the step's reason", async () => {
+  test("tells nobody that a run was cancelled, by a step's cancel or a member's: no card, no thread", async () => {
     const declined = await runningRun(database());
     const stopped = await runningRun(database());
     await seedCardThread(database(), declined.runId);
@@ -528,14 +524,8 @@ describe('executeStep', () => {
     });
     await executeStep(execution(declined), decline, await stepOf(declined, decline));
     await transaction(database(), (open) => cancelHeld(open, execution(stopped)));
-    for (const [fence, comments] of [
-      [declined, [1]],
-      [stopped, []],
-    ] as const)
-      expect(await toldOf(database(), fence.runId)).toEqual({
-        comments,
-        notices: [endedNotice(fence.runId, 'cancelled')],
-      });
+    for (const fence of [declined, stopped])
+      expect(await toldOf(database(), fence.runId)).toEqual({ comments: [], notices: [] });
   });
 
   test('releases the lease and sets wake_at when a wait starts', async () => {
@@ -1293,7 +1283,7 @@ describe('executeStep', () => {
     expect((await journal(fence)).at(-1)).toBe('run_parked');
   });
 
-  test('tells the card and the thread once when it parks a run whose outcome nobody knows', async () => {
+  test('tells the card once, and no thread, when it parks a run whose outcome nobody knows', async () => {
     const fence = await runningRun(database());
     await seedCardThread(database(), fence.runId);
     const step = lookupStep('lookup-told', defaultRetryPolicy, {
@@ -1304,10 +1294,7 @@ describe('executeStep', () => {
     const row = await stepOf(fence, step);
     await executeStep(execution(fence), step, row);
     await executeStep(execution(fence), step, await readStep(row.id));
-    expect(await toldOf(database(), fence.runId)).toEqual({
-      comments: [1],
-      notices: [endedNotice(fence.runId, 'failed')],
-    });
+    expect(await toldOf(database(), fence.runId)).toEqual({ comments: [1], notices: [] });
   });
 });
 

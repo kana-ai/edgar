@@ -95,7 +95,7 @@ export type PreferencesData = {
 export type NotifyChannel = 'chat' | 'email';
 
 /** What EDGAR can tell you about. */
-export type NotifyEvent = 'waiting' | 'finished' | 'failed' | 'keyRefused' | 'dailySummary';
+export type NotifyEvent = 'waiting' | 'finished' | 'keyRefused' | 'dailySummary';
 
 /** How much EDGAR may do on a pull request you wrote before it asks you. */
 export type ReviewLevel = 'just_fix_it' | 'ask_blockers' | 'ask_everything' | 'review_only';

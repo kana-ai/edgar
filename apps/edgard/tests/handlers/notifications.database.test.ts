@@ -162,10 +162,10 @@ describe('accountNotificationsWhen', () => {
     const when = createAccountNotificationsWhen({ database, senders: [] });
     const context = await asMember(ada);
     const on = await when({ event: 'dailySummary', channel: 'email', on: true }, context);
-    const off = await when({ event: 'failed', channel: 'chat', on: false }, context);
+    const off = await when({ event: 'finished', channel: 'chat', on: false }, context);
     const again = await when({ event: 'dailySummary', channel: 'email', on: false }, context);
     expect(on).toMatchObject({ ok: true, value: { when: { dailySummary: { email: true } } } });
-    expect(off).toMatchObject({ ok: true, value: { when: { failed: { chat: false } } } });
+    expect(off).toMatchObject({ ok: true, value: { when: { finished: { chat: false } } } });
     expect(again).toMatchObject({ ok: true, value: { when: { dailySummary: { email: false } } } });
     const rows = await database
       .selectFrom('member_notifications')
@@ -175,7 +175,7 @@ describe('accountNotificationsWhen', () => {
       .execute();
     expect(rows).toEqual([
       { member_id: ada.id, event: 'dailySummary', channel: 'email', enabled: false },
-      { member_id: ada.id, event: 'failed', channel: 'chat', enabled: false },
+      { member_id: ada.id, event: 'finished', channel: 'chat', enabled: false },
     ]);
   });
 

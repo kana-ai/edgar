@@ -21,9 +21,9 @@ import { askSubscriber, deliverAsk, type AskDelivery } from './asks';
 const extraNotifiers = extraNotifierSubscriber('');
 
 /**
- * Routes a claimed outbox message: a notice to the first notifier mount, which copies it to the other notifier mounts, and a copy to its own mount's notifier, either skipped when its mount is gone or none is mounted; a person's notice to the first notifier that sends on its channel; a finding to close to the feeder of its mount, whose decision is then kept; the answer of an ask heard on the channel to that channel; and every other message to the built-in delivery.
+ * Routes a claimed outbox message: a notice to the first notifier mount that chats, whatever the mount order, since only a chat holds threads and direct messages, then the first mail list when none chats, which copies it to the other notifier mounts, and a copy to its own mount's notifier, either skipped when its mount is gone or none is mounted; a person's notice to the first notifier that sends on its channel; a finding to close to the feeder of its mount, whose decision is then kept; the answer of an ask heard on the channel to that channel; and every other message to the built-in delivery.
  * @param database The worker's database, where a notice's thread is kept.
- * @param notifiers The mounted notifiers by mount id, in mount order.
+ * @param notifiers The mounted notifiers by mount id, in mount order; chats go before mail lists, each in mount order.
  * @param web The web console's address, which a notice links its run's page under, when it is set.
  * @param silencing The feeders that can close findings in their scanner, by mount id.
  * @param asks The channel asks are heard on and the filing an ask for work goes to.
@@ -36,7 +36,10 @@ export function deliveryOf(
   silencing: ReadonlyMap<string, Feeder> = new Map(),
   asks: Omit<AskDelivery, 'web'> = { channel: undefined, file: undefined },
 ): (message: OutboxMessage, signal: AbortSignal) => Promise<Result<OutboxSent, CallFailure>> {
-  const [first, ...others] = [...notifiers];
+  const ordered = [...notifiers].sort(
+    ([, one], [, other]) => Number(listed(one)) - Number(listed(other)),
+  );
+  const [first, ...others] = ordered;
   const extras = new Map(
     others.map(([mountId, notifier]) => [extraNotifierSubscriber(mountId), notifier]),
   );
@@ -86,4 +89,13 @@ export function silencingOf(sources: Sources): ReadonlyMap<string, Feeder> {
       .filter(([, mounted]) => mounted.feeder.silence !== undefined)
       .map(([mount, mounted]) => [mount, mounted.feeder]),
   );
+}
+
+/**
+ * Says whether a notifier is a mail list rather than a chat: its sender to one person sends email.
+ * @param notifier The notifier.
+ * @returns True for a mail list.
+ */
+function listed(notifier: Notifier): boolean {
+  return notifier.personal?.channel === 'email';
 }

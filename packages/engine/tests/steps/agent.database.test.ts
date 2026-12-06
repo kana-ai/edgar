@@ -30,7 +30,6 @@ import { sendSignal } from '../../src/store/signals';
 import {
   answersTold,
   claimRun,
-  endedNotice,
   release,
   runningRun,
   seedAnswerer,
@@ -736,7 +735,7 @@ describe('the agent step', () => {
 
   test.each([
     [{ decision: 'continue', addMicroUsd: 500_000 }, ['answered']],
-    [{ decision: 'stop' }, ['answered', 'ended']],
+    [{ decision: 'stop' }, ['answered']],
     [{ decision: 'unreadable' }, []],
   ] as const)(
     'a budget answer of %j is told to the thread only once it is taken',
@@ -829,7 +828,7 @@ describe('the agent step', () => {
     });
   });
 
-  test('a passed deadline tells the card and the thread once that the run ran out of time', async () => {
+  test('a passed deadline tells the card once, and no thread, that the run ran out of time', async () => {
     const fence = await runningRun(database);
     await seedCardThread(database, fence.runId);
     const step = await stepOf(fence);
@@ -839,10 +838,7 @@ describe('the agent step', () => {
       .where('id', '=', fence.runId)
       .execute();
     await execute(fence, step, fakePort(scripted([])).port);
-    expect(await toldOf(database, fence.runId)).toEqual({
-      comments: [1],
-      notices: [endedNotice(fence.runId, 'timed_out')],
-    });
+    expect(await toldOf(database, fence.runId)).toEqual({ comments: [1], notices: [] });
   });
 
   test("a turn stopped at its stage's timeout ends the run out of time, and tells the card to raise timeout_minutes", async () => {
@@ -856,10 +852,7 @@ describe('the agent step', () => {
       code: 'error_runtime_timed_out',
     });
     expect(await endedComment(fence)).toBe(endedText({ stage: 'implement' }));
-    expect(await toldOf(database, fence.runId)).toEqual({
-      comments: [1],
-      notices: [endedNotice(fence.runId, 'timed_out')],
-    });
+    expect(await toldOf(database, fence.runId)).toEqual({ comments: [1], notices: [] });
   });
 
   test("a turn stopped at the run's deadline ends the run as past its deadline", async () => {

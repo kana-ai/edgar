@@ -736,7 +736,6 @@ export const NOTIFICATIONS: NotificationsData = {
   when: {
     waiting: { chat: true, email: false },
     finished: { chat: true, email: false },
-    failed: { chat: true, email: true },
     keyRefused: { chat: false, email: true },
     dailySummary: { chat: false, email: true },
   },

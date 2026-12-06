@@ -143,7 +143,7 @@ async function waitingOnPeople(source: Feeder): Promise<ProjectId> {
         subscriber: 'notifier',
         run_id: run.id,
         dedupe_key: `${run.id}:question`,
-        payload: jsonb({}),
+        payload: jsonb({ kind: 'question', card: { title: 'A card' }, question: 'Ship it?' }),
         max_attempts: 5,
         status: 'delivered',
         delivered_at: new Date(),

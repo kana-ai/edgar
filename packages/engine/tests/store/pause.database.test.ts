@@ -67,26 +67,17 @@ async function lockWaiter(): Promise<void> {
 }
 
 describe('pauses', () => {
-  test('queues one paused notice on a pause and one on its resume', async () => {
+  test('queues no notice for people on a pause or its resume, which the audit records', async () => {
     await database().deleteFrom('outbox').execute();
     await transaction(database(), (open) => pauseWork(open, null, 'Draining for a deploy'));
     await transaction(database(), (open) => pauseWork(open, null, 'Again'));
     await transaction(database(), (open) => resumeWork(open, null));
     const rows = await database()
       .selectFrom('outbox')
-      .select(['dedupe_key', 'payload'])
+      .select('dedupe_key')
       .where('dedupe_key', 'like', 'health:%')
-      .orderBy('id')
       .execute();
-    expect(rows.map((row) => row.payload)).toEqual([
-      {
-        kind: 'health',
-        state: 'paused',
-        summary: 'New work is paused: Draining for a deploy. Runs under way carry on.',
-      },
-      { kind: 'health', state: 'paused', summary: 'New work is resumed.' },
-    ]);
-    await database().deleteFrom('outbox').execute();
+    expect(rows).toEqual([]);
   });
 
   test('lists every card family an open pause lets start, adds one only once, takes back one or all, refuses taking back a card it does not allow, records each change and whether it changed anything, and lists none once resumed', async () => {
@@ -332,5 +323,8 @@ describe('breakOnCrashes', () => {
     await transaction(crashDatabase(), (open) => resumeWork(open, null));
     expect(await breakOnCrashes(crashDatabase())).toEqual(ok({ checked: 0 }));
     expect((await pauseState(crashDatabase())).open).toBeUndefined();
+    for (const worker of ['worker-5', 'worker-6', 'worker-7', 'worker-8']) await crash(worker, 0);
+    expect(await breakOnCrashes(crashDatabase())).toEqual(ok({ checked: 1 }));
+    expect(await notices()).toHaveLength(2);
   });
 });

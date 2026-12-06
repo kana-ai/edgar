@@ -82,7 +82,7 @@ function updateLine(update: QuestionUpdate): string {
 }
 
 /**
- * Picks a mail's subject and paragraphs for each kind of notice; a ready pull request or a done review says on whose behalf, by name.
+ * Picks a mail's subject and paragraphs for each kind of notice; a ready pull request or a done review says on whose behalf, by name, and a pull request that stays a draft says so.
  * @param notice The notice.
  * @returns The subject and paragraphs.
  */
@@ -90,7 +90,9 @@ function contentOf(notice: Notice): Content {
   switch (notice.kind) {
     case 'pulls_ready':
     case 'review_done': {
-      const head = notice.kind === 'pulls_ready' ? 'Ready for review' : 'Review done';
+      const ready =
+        notice.kind === 'pulls_ready' && notice.draft === true ? 'Draft' : 'Ready for review';
+      const head = notice.kind === 'pulls_ready' ? ready : 'Review done';
       const name = cardName(notice.card);
       const asker = notice.behalf === undefined ? 'somebody' : personName(notice.behalf);
       const behalf = asker === 'somebody' ? '' : `On behalf of ${asker}.`;

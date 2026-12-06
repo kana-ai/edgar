@@ -1,11 +1,8 @@
-import { ok, type HealthState } from '@edgar/core';
+import { ok } from '@edgar/core';
 import { transaction, type Database } from '@edgar/database';
-import { enqueueHealth, type Engine } from '@edgar/engine';
+import type { Engine } from '@edgar/engine';
 import type { Logger } from './logger';
 import type { EngineContext } from './context';
-
-/** How long the started and stopped notices of one deploy share a key: every worker of a rolling deploy starts inside it, and a later restart of the same release gets a pair of its own. */
-const healthWindowMilliseconds = 15 * 60_000;
 
 /** How often a worker logs its heartbeat and, while every pass is healthy, stamps its row in `workers`. */
 const heartbeatMilliseconds = 30_000;
@@ -59,51 +56,4 @@ export function startHeartbeat(
       .then(async (stamped) => (stamped ? context.watchdog?.() : undefined))
       .then(undefined, context.fatal);
   }, heartbeatMilliseconds);
-}
-
-/**
- * Queues one notice about a worker of this release starting or stopping; the release and the time window in its dedupe key keep it once however many workers of one deploy do the same, while a later restart of the same release tells people again, and a failure is only logged, since the worker goes on either way. shortcut: a deploy that crosses a window's edge sends its notice twice; key it on a deploy id when deploys carry one.
- * @param database The worker's database.
- * @param health The state, the release and the plain sentences people read.
- * @param context Where a failure is logged, and the clock.
- * @returns Once queued or logged.
- */
-export async function announce(
-  database: Database,
-  health: {
-    readonly state: HealthState;
-    readonly release: string;
-    readonly summary: string;
-  },
-  context: Pick<EngineContext, 'logger' | 'now'>,
-): Promise<void> {
-  const { state, release, summary } = health;
-  const time = (context.now?.() ?? new Date()).getTime();
-  const window = Math.floor(time / healthWindowMilliseconds) * healthWindowMilliseconds;
-  const dedupeKey = `health:${state}:${release}:${new Date(window).toISOString().slice(0, 16)}`;
-  const queued = await transaction(database, async (open) =>
-    ok(await enqueueHealth(open, { runId: null, dedupeKey, state, summary })),
-  );
-  if (!queued.ok)
-    context.logger.log('warn', 'health notice not queued', { state, code: queued.error.code });
-}
-
-/**
- * Says that a worker is stopping on purpose.
- * @param release The release.
- * @returns The sentence of the stopped notice.
- */
-export function stopText(release: string): string {
-  return `A worker of EDGAR ${release} is stopping, as it does for a deploy or a restart.`;
-}
-
-/**
- * Says how many worker processes a release runs on.
- * @param release The release.
- * @param processes The worker processes of the deployment.
- * @returns The sentences of the started notice.
- */
-export function startedText(release: string, processes: number): string {
-  const counted = processes === 1 ? '1 worker process' : `${processes} worker processes`;
-  return `EDGAR ${release} started. This deployment runs ${counted}.`;
 }

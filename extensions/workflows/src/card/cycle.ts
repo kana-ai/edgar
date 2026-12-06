@@ -718,7 +718,9 @@ export async function watched(
   };
   await moved(ports, context, state, 'review');
   const notices = touchedNotices(state);
-  await ports.notify(context, pullsReady(state.input, state.plan, pull, notices), 'pulls_ready');
+  const draft = state.marked === undefined ? undefined : state.marked === 'draft';
+  const ready = pullsReady(state.input, state.plan, pull, notices, draft);
+  await ports.notify(context, ready, 'pulls_ready');
   return ok(watchOf(state));
 }
 

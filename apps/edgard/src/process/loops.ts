@@ -33,7 +33,7 @@ import { sweepBounds, sweepLoop, sweepSlots, type SweepTally } from './sweep';
 import { watchReminders, type ReminderPlan } from './reminders';
 import { windowLoop } from './windows';
 import type { DaemonEngine, EngineContext } from './context';
-import { announce, startedText, startHeartbeat, stopText } from './heartbeat';
+import { startHeartbeat } from './heartbeat';
 import { engineOptionsOf, type RunOptions, slotDaysOf, watchOf } from './options';
 
 /**
@@ -298,8 +298,6 @@ export async function run(
   const engine = await startEngine(engineOptionsOf(options, context, signal));
   if (!engine.ok) return err([engine.error]);
   logger.log('info', 'engine started', { worker: engine.value.workerId, release, slots });
-  const summary = startedText(release, context.processes ?? 1);
-  await announce(database, { state: 'started', release, summary }, context);
   const budget = options.runBudget;
   const { feeders, kinds } = sources;
   const feeds = { ...pollBounds, budget, feeders, kinds, workflows, release, signal };
@@ -326,7 +324,6 @@ export async function run(
     check: () => engineCheck(engine.value, listening.state, options.disk),
     stop: async () => {
       clearInterval(heartbeat);
-      await announce(database, { state: 'stopped', release, summary: stopText(release) }, context);
       controller.abort();
       const loops = [...feeding, watching, deploying, listening.heard, ...periodic];
       await Promise.all([engine.value.stopped, ...loops]);

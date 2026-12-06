@@ -169,7 +169,7 @@ describe('cancelRun', () => {
     expect(row.status).toBe('cancelled');
   });
 
-  test("tells a waiting run's thread and its card once that a member cancelled it", async () => {
+  test('tells nobody that a member cancelled a waiting run: no card, no thread', async () => {
     const fence = await runningRun(database());
     await seedCardThread(database(), fence.runId);
     await database()
@@ -180,8 +180,22 @@ describe('cancelRun', () => {
     const by = { kind: 'member', id: member } as const;
     await transaction(database(), (open) => cancelRun(open, fence.runId, by, release));
     await transaction(database(), (open) => cancelRun(open, fence.runId, by, release));
+    expect(await toldOf(database(), fence.runId)).toEqual({ comments: [], notices: [] });
+  });
+
+  test("tells a waiting run's question thread once that it is no longer needed when a feeder cancelled it", async () => {
+    const fence = await runningRun(database());
+    await seedCardThread(database(), fence.runId);
+    await database()
+      .updateTable('runs')
+      .set({ status: 'waiting', waiting_on: 'person', wait_signal: 'approve' })
+      .where('id', '=', fence.runId)
+      .execute();
+    const by = { kind: 'feeder', id: 'tracker' } as const;
+    await transaction(database(), (open) => cancelRun(open, fence.runId, by, release));
+    await transaction(database(), (open) => cancelRun(open, fence.runId, by, release));
     expect(await toldOf(database(), fence.runId)).toEqual({
-      comments: [1],
+      comments: [],
       notices: [endedNotice(fence.runId, 'cancelled')],
     });
   });

@@ -113,6 +113,8 @@ export type Notice = { readonly context?: NoticeContext } & (
       readonly behalf: NoticePerson | undefined;
       readonly pulls: readonly NoticePull[];
       readonly risk: MergeRisk | undefined;
+      /** True when the pull request stays a draft, false when it is ready for review; a notice stored before this existed does not say. */
+      readonly draft?: boolean;
     }
   | {
       readonly kind: 'review_done';
@@ -127,6 +129,8 @@ export type Notice = { readonly context?: NoticeContext } & (
       readonly card: NoticeCard;
       readonly question: string;
       readonly brief?: string | undefined;
+      /** Set on a question only the person who asked for its run answers, such as a pull request's author at their own review level: it reaches them by direct message and never a channel. */
+      readonly personal?: true;
     }
   | {
       readonly kind: 'declined';
@@ -158,14 +162,13 @@ export type Notice = { readonly context?: NoticeContext } & (
   | { readonly kind: 'health'; readonly state: HealthState; readonly summary: string }
 );
 
-/** What a person may choose to hear about: a run waits for their answer, a run they started finishes, fails or stops, a model key of theirs is refused or limited, and their daily summary. */
-export type NotifyEvent = 'waiting' | 'finished' | 'failed' | 'keyRefused' | 'dailySummary';
+/** What a person may choose to hear about: a run waits for their answer, a run they started finishes, a model key of theirs is refused or limited, and their daily summary. A run that failed or was cancelled is told on its card, never to a person. */
+export type NotifyEvent = 'waiting' | 'finished' | 'keyRefused' | 'dailySummary';
 
 /** Every event a person may choose to hear about, in the order Settings lists them. */
 export const notifyEvents = [
   'waiting',
   'finished',
-  'failed',
   'keyRefused',
   'dailySummary',
 ] as const satisfies readonly NotifyEvent[];
@@ -183,7 +186,6 @@ export type NotifyChoices = Readonly<Record<NotifyEvent, Readonly<Record<NotifyC
 export const notifyDefaults = {
   waiting: { chat: true, email: false },
   finished: { chat: true, email: false },
-  failed: { chat: true, email: true },
   keyRefused: { chat: false, email: true },
   dailySummary: { chat: false, email: false },
 } as const satisfies NotifyChoices;
@@ -230,6 +232,10 @@ export interface PersonalSender {
 /** Posts notices where people read them, and reads back a post whose answer was lost; the thread a post returns is where its updates go; `personal` sends a notice to one person, on a notifier that can. */
 export interface Notifier {
   readonly personal?: PersonalSender;
+  /** The topics the mount's options name that send nothing any more, which the doctor warns about. */
+  readonly retired?: readonly string[];
+  /** The channel options the mount needs to post that are unset, which the doctor warns about. */
+  readonly unset?: readonly string[];
   readonly post: (
     delivery: NoticeDelivery,
     signal: AbortSignal,

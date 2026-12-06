@@ -7,6 +7,7 @@ import { checkApplicationDatabase, checkDatabase, type InspectDatabase } from '.
 import { checkEnvironment } from './environment';
 import { checkExtensions, type LoadConfiguration } from './extensions';
 import { checkHost, type HostProbes } from './host';
+import { checkNotifiers } from './notifiers';
 import { checkPrices, type ReadPricedModels } from './prices';
 import { checkForges, checkProjects, checkSettings, stacked } from './projects';
 import { checkReplies } from './replies';
@@ -23,7 +24,7 @@ export interface DoctorDependencies {
 }
 
 /**
- * Checks a workspace folder: its data files, project checks and scripts folder, its agents and skills, its extensions, the variables they read and who they admit, what agent sessions need on this host, then its database and the prices of the models its agents name. A bad setup is a report, never a throw.
+ * Checks a workspace folder: its data files, project checks and scripts folder, its agents and skills, its extensions, the variables they read and who they admit, where notices go, what agent sessions need on this host, then its database and the prices of the models its agents name. A bad setup is a report, never a throw.
  * @param root The workspace root.
  * @param processEnvironment The process's own variables.
  * @param resolveHost Resolves an `@edgar/*` import to the host's own module.
@@ -36,22 +37,18 @@ export async function runDoctor(
   resolveHost: ResolveHostModule,
   dependencies: DoctorDependencies = {},
 ): Promise<DoctorReport> {
+  const { loadConfiguration, inspect, probes } = dependencies;
   const workspace = await checkWorkspace(root, dependencies.loadWorkspace);
   const agents = await checkAgents(workspace.workspace, dependencies.loadRegistry);
   const environment = await readWorkspaceEnvironment(root, processEnvironment);
-  const extensions = await checkExtensions(
-    root,
-    environment,
-    resolveHost,
-    dependencies.loadConfiguration,
-  );
+  const extensions = await checkExtensions(root, environment, resolveHost, loadConfiguration);
   const variables = await checkEnvironment(
     root,
     workspace.workspace,
     extensions.extensions,
     processEnvironment,
   );
-  const database = await checkDatabase(workspace.workspace, environment, dependencies.inspect);
+  const database = await checkDatabase(workspace.workspace, environment, inspect);
   return report(root, [
     ...workspace.checks,
     ...checkProjects(workspace.workspace),
@@ -65,12 +62,8 @@ export async function runDoctor(
     ...variables,
     ...checkAccess(workspace.workspace, extensions.extensions, environment),
     ...checkReplies(extensions.mounts ?? [], environment),
-    ...(await checkHost(
-      extensions.mounts,
-      environment,
-      stacked(workspace.workspace),
-      dependencies.probes,
-    )),
+    ...checkNotifiers(extensions.mounts ?? [], environment),
+    ...(await checkHost(extensions.mounts, environment, stacked(workspace.workspace), probes)),
     ...database,
     ...(await checkPrices(
       workspace.workspace,

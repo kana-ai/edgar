@@ -20,13 +20,13 @@ import {
   enqueueAsk,
   enqueueHealth,
   enqueueNotice,
-  enqueueQuestion,
   extraNotifierSubscriber,
   notifierSubscriber,
   type AskedNotice,
   type QueuedNotice,
 } from '../../src/delivery/notify';
 import { enqueue, outboxLane } from '../../src/delivery/outbox';
+import { enqueueQuestion } from '../../src/delivery/report';
 import { errors } from '../../src/error';
 import { tokenHash, newLeaseToken } from '../../src/store/leases';
 import { release, seedProject, seedRun } from '../seed';
@@ -297,7 +297,7 @@ describe('the notifier subscriber', () => {
     expect((await rows()).map((row) => row.thread)).toEqual(['thread-1', 'thread-1']);
   });
 
-  test("posts an ask into its question's thread, and on its own when the question opened none", async () => {
+  test("posts an ask into its question's thread, and never one whose question was not queued", async () => {
     const ask = {
       kind: 'ask',
       card,
@@ -311,26 +311,22 @@ describe('the notifier subscriber', () => {
       ['ask-2', { ...ask, follows: 'question-9' }],
     ]);
     const fake = fakeNotifier();
-    expect(await drainNotices(fake.notifier)).toEqual(ok({ sent: 3, dead: 0 }));
+    await drainNotices(fake.notifier);
     expect(fake.posts.map((post) => post.notice).slice(1)).toEqual([
       { ...ask, thread: 'thread-1' },
-      { ...ask, thread: undefined },
     ]);
+    expect((await rows()).map((row) => row.status)).toEqual(['delivered', 'delivered', 'skipped']);
   });
 
-  test("posts a run's ended update into its question's thread", async () => {
+  test("queues no update that a run stopped into its question's thread, since a stopped run is told on its card", async () => {
     const ended = { kind: 'ended', outcome: 'timed_out' } as const;
     await queue([
       ['question-1', question],
       ['update-1', { kind: 'question_update', question: 'question-1', update: ended }],
     ]);
     const fake = fakeNotifier();
-    expect(await drainNotices(fake.notifier)).toEqual(ok({ sent: 2, dead: 0 }));
-    expect(fake.posts.map((post) => post.notice).at(-1)).toEqual({
-      kind: 'question_update',
-      thread: 'thread-1',
-      update: ended,
-    });
+    expect(await drainNotices(fake.notifier)).toEqual(ok({ sent: 1, dead: 0 }));
+    expect(fake.posts.map((post) => post.notice)).toEqual([question]);
   });
 
   test('skips every notice when no notifier is mounted, as no failure', async () => {
@@ -429,6 +425,16 @@ async function drainBoth(first: Notifier, mail: Notifier, batches = 5) {
 }
 
 /**
+ * Makes a notifier a mail list: its sender to one person sends email.
+ * @param notifier The notifier.
+ * @returns The same notifier as a mail list.
+ */
+function listOf(notifier: Notifier): Notifier {
+  const send = async () => ok(undefined);
+  return { ...notifier, personal: { channel: 'email', service: 'Mail', send } };
+}
+
+/**
  * Reads the outbox rows in order, with their subscriber.
  * @returns Their subscriber, dedupe key, status and attempts.
  */
@@ -452,12 +458,13 @@ async function readyNow(): Promise<void> {
 }
 
 describe('notifier mounts after the first', () => {
-  test('get a copy of a health notice, which is queued once however often it is enqueued', async () => {
+  test('get a copy of a feed problem, which is queued once however often it is enqueued, and only a mail list posts it', async () => {
     const health = {
       runId: null,
-      dedupeKey: 'health:started:test-release',
-      state: 'started',
-      summary: 'EDGAR test-release started.',
+      dedupeKey: 'health:unhealthy:feed-1',
+      event: 'feed_problem',
+      state: 'unhealthy',
+      summary: 'The acme feed failed 3 polls in a row.',
     } as const;
     for (let times = 0; times < 2; times += 1)
       await transaction(database(), async (open) => {
@@ -465,17 +472,17 @@ describe('notifier mounts after the first', () => {
         return ok(undefined);
       });
     const [first, mail] = [fakeNotifier(), fakeNotifier()];
-    await drainBoth(first.notifier, mail.notifier);
+    await drainBoth(first.notifier, listOf(mail.notifier));
     const notice: Notice = {
       kind: 'health',
-      state: 'started',
-      summary: 'EDGAR test-release started.',
+      state: 'unhealthy',
+      summary: 'The acme feed failed 3 polls in a row.',
     };
-    expect(first.posts.map((post) => post.notice)).toEqual([notice]);
+    expect(first.posts).toEqual([]);
     expect(mail.posts.map((post) => post.notice)).toEqual([notice]);
     expect((await lanes()).map((row) => [row.subscriber, row.dedupe_key, row.status])).toEqual([
-      ['notifier', 'health:started:test-release', 'delivered'],
-      ['notifier:mail', 'health:started:test-release', 'delivered'],
+      ['notifier', 'health:unhealthy:feed-1', 'skipped'],
+      ['notifier:mail', 'health:unhealthy:feed-1', 'delivered'],
     ]);
   });
 
@@ -668,10 +675,9 @@ describe('a question asked again', () => {
     ]);
   });
 
-  test('is posted on its own, with its ask in its thread, while nobody answered in the thread', async () => {
+  test('is one ask in the thread of the first, with its own brief, naming nobody while nobody answered in the thread, and no second card', async () => {
     const posts = await askAgainAfter([]);
     expect(posts).toEqual([
-      again,
       {
         kind: 'ask',
         card: again.card,
@@ -679,7 +685,7 @@ describe('a question asked again', () => {
         brief: again.brief,
         ask,
         people: [],
-        thread: 'thread-2',
+        thread: 'thread-1',
       },
     ]);
   });
