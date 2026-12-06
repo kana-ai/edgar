@@ -96,7 +96,7 @@ export function filedCard(
 }
 
 /**
- * Names in a run's notice the card filed for its item, its key linked to the card, with a machine-written item's mount as the source, linked to the item through the card's finding; a run whose card is not filed yet has no card key, only the item's title with its source and finding, and a run of a card on its own tracker is left as it is.
+ * Names in a run's notice the card filed for its item, its key linked to the card, with a machine-written item's mount as the source, of the card and of a ready pull request's or a review done's headline, linked to the item through the card's finding; a run whose card is not filed yet has no card key, only the item's title with its source and finding, and a run of a card on its own tracker is left as it is.
  * @param settings The run's settings.
  * @param notice The notice.
  * @returns The notice, naming the filed card and the source when the run has them.
@@ -120,6 +120,7 @@ export function filedNotice(settings: unknown, notice: Notice): Notice {
     ...(item.url === undefined || review ? {} : { finding: item.url }),
     source: source ?? item.source,
   };
-  if (notice.kind === 'pulls_ready') return { ...notice, card, source: source ?? notice.source };
+  if (notice.kind === 'pulls_ready' || notice.kind === 'review_done')
+    return { ...notice, card, source: source ?? notice.source };
   return { ...notice, card };
 }

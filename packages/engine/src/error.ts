@@ -91,6 +91,12 @@ export const errors = {
     description: 'The question #{question} has no thread, so its update has nowhere to go.',
     fix: 'Nothing to do for this update; the question was never posted.',
   },
+  error_notice_announcement_pending: {
+    kind: 'unavailable',
+    description:
+      'The announcement of the pull request #{pull} has not posted yet, so its review done waits to reply under it.',
+    fix: 'Nothing to do: the review done posts under the announcement once it posts; when it fails for good, or still waits at the last attempt of the review done, the review done posts without it.',
+  },
   error_notice_unreachable: {
     kind: 'not_found',
     description:

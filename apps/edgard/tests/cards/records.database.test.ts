@@ -437,7 +437,7 @@ describe('the notify port', () => {
 });
 
 describe("the notify port's reply to one person's own request", () => {
-  test('queues a review done for the person who asked for the run, and none for the channel', async () => {
+  test('queues a review done for the channel and for the person who asked for the run', async () => {
     const run = await runOf('reviewing');
     const name = `acme-${crypto.randomUUID()}`;
     const member = await fresh.database
@@ -459,7 +459,7 @@ describe("the notify port's reply to one person's own request", () => {
     const notice = {
       kind: 'review_done' as const,
       card: undefined,
-      summary: 'Applied the changes asked for in review.',
+      summary: 'Performed the requested review and fixes.',
       behalf: undefined,
       pulls: [],
       risk: undefined,
@@ -477,9 +477,12 @@ describe("the notify port's reply to one person's own request", () => {
       .select(['subscriber', 'dedupe_key'])
       .where('run_id', '=', run)
       .execute();
-    expect(rows).toEqual([
-      { subscriber: `person:${member.id}:chat`, dedupe_key: `${run}:review_done:c1` },
-    ]);
+    expect(rows.toSorted((left, right) => left.subscriber.localeCompare(right.subscriber))).toEqual(
+      [
+        { subscriber: 'notifier', dedupe_key: `${run}:review_done:c1` },
+        { subscriber: `person:${member.id}:chat`, dedupe_key: `${run}:review_done:c1` },
+      ],
+    );
   });
 });
 
