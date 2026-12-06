@@ -101,7 +101,7 @@ function forgeOf(states: ReadonlyMap<number, Said>): Forge {
 }
 
 /**
- * Seeds a run waiting on `pull.closed` with its waiting step.
+ * Seeds a run waiting on `pull.closed` with its waiting step, whose watch says its pull request was announced unless the input says otherwise.
  * @param input The waiting step's input.
  * @returns The run id.
  */
@@ -122,7 +122,9 @@ async function waitingOn(input: unknown): Promise<RunId> {
     name: 'merge',
     kind: 'wait',
     status: 'waiting',
-    input: JSON.stringify(input),
+    input: JSON.stringify(
+      typeof input === 'object' && input !== null ? { announce: false, ...input } : input,
+    ),
   });
   return fence.runId;
 }
@@ -757,7 +759,12 @@ describe('watchPulls reading comments', () => {
       name: 'merge',
       kind: 'wait',
       status: 'waiting',
-      input: JSON.stringify({ mount: 'github', repository: 'acme/app', number: 7 }),
+      input: JSON.stringify({
+        mount: 'github',
+        repository: 'acme/app',
+        number: 7,
+        announce: false,
+      }),
     });
     await placeRun(database(), run, 'running');
     await database()
@@ -849,7 +856,12 @@ describe('watchPulls reading comments', () => {
       created_at: first,
       started_at: first,
       finished_at: first,
-      input: JSON.stringify({ mount: 'github', repository: 'acme/app', number: 7 }),
+      input: JSON.stringify({
+        mount: 'github',
+        repository: 'acme/app',
+        number: 7,
+        announce: false,
+      }),
     });
     const asked: Date[] = [];
     const forge: Forge = {
