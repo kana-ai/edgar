@@ -194,6 +194,8 @@ export interface World {
   readonly drafts: DraftRequest[];
   readonly edits: BodyEdit[];
   readonly reviews: ReviewRequest[];
+  /** What the forge answers a review post with when it fails; it posts when unset. */
+  reviewFailure: ProviderError | undefined;
   readonly noteReplies: NoteReply[];
   noteReply: Result<void, ProviderError>;
   readonly dismissed: ReviewDismissal[];
@@ -390,6 +392,7 @@ export function world(): World {
     drafts: [],
     edits: [],
     reviews: [],
+    reviewFailure: undefined,
     noteReplies: [],
     noteReply: ok(undefined),
     dismissed: [],
@@ -617,6 +620,7 @@ function forge(state: World): Forge {
     },
     review: async (request) => {
       state.log.push('forge:review');
+      if (state.reviewFailure !== undefined) return err(state.reviewFailure);
       const first = state.reviews.find((entry) => entry.operationId === request.operationId);
       if (first === undefined) state.reviews.push(request);
       const notes = (first ?? request).notes.map((note, index) => ({
@@ -802,6 +806,9 @@ export function ports(state: World): CardPorts {
     family: async () => ok(state.family),
     unchecked: (_context, failure) => {
       state.log.push(`unchecked:${failure.code}`);
+    },
+    unposted: (_context, failure) => {
+      state.log.push(`unposted:${failure.code}`);
     },
     publicAddress: state.publicAddress,
     now: () => state.now,

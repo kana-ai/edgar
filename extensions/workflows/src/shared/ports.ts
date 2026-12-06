@@ -173,6 +173,8 @@ export interface CardPorts {
   readonly family: (context: StepContext) => Promise<Result<readonly string[], CallFailure>>;
   /** Hears why another change could not be compared with the run's, such as a forge that could not be read or lines that could not be, so the run went on without counting it; it never stops the run. */
   readonly unchecked: (context: StepContext, failure: Pick<Problem, 'code' | 'message'>) => void;
+  /** Hears why a note on the run's pull request that decides nothing, such as the comment that says what the review did, could not be posted; it never stops the run. */
+  readonly unposted: (context: StepContext, failure: Pick<Problem, 'code' | 'message'>) => void;
   /** Starts the run of one part of a change across repositories, on the same card in another project of the workspace, in the step's own transaction; a repeat for the same part finds the run the first made. */
   readonly startPart: (
     context: LocalContext,

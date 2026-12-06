@@ -373,17 +373,43 @@ function reviewSummary(facts: ReviewFacts, off: boolean): string {
   return `${rounds}: ${parts.join(', ')}`;
 }
 
+/** What the review rounds of a change were, and whether its project turns review off. */
+type ReviewInput = Pick<BodyInput, 'rounds' | 'reviewOff'>;
+
+/**
+ * The review's summary and its lines, which its fold in the body and its comment on the pull request both show, so the two never tell a reviewer different things.
+ * @param input The rounds and whether review is off.
+ * @returns The summary, starting "Code review - ", and the lines.
+ */
+function reviewParts(input: ReviewInput): {
+  readonly summary: string;
+  readonly lines: string[];
+} {
+  const facts = reviewFacts(input.rounds);
+  return {
+    summary: `Code review - ${reviewSummary(facts, input.reviewOff)}`,
+    lines: reviewLines(facts, input.reviewOff),
+  };
+}
+
 /**
  * The review's own fold, first among the folds, so a reviewer sees from its summary alone that the review ran and what it did.
  * @param input The rounds and whether review is off.
  * @returns The fold's lines.
  */
-function reviewFold(input: Pick<BodyInput, 'rounds' | 'reviewOff'>): string[] {
-  const facts = reviewFacts(input.rounds);
-  return fold(
-    `Code review - ${reviewSummary(facts, input.reviewOff)}`,
-    reviewLines(facts, input.reviewOff),
-  );
+function reviewFold(input: ReviewInput): string[] {
+  const { summary, lines } = reviewParts(input);
+  return fold(summary, lines);
+}
+
+/**
+ * The comment that tells a pull request's readers what the review did: the fold's summary, then its lines, open rather than folded.
+ * @param input The rounds and whether review is off.
+ * @returns The comment's markdown.
+ */
+export function reviewComment(input: ReviewInput): string {
+  const { summary, lines } = reviewParts(input);
+  return [summary, '', ...lines].join('\n').trimEnd();
 }
 
 /**

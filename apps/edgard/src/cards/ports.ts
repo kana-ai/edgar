@@ -274,11 +274,12 @@ function missedOf(logger: CardContext['logger']): CardPorts['missed'] {
 }
 
 /**
- * Builds the port that logs, as a warning with the run and why, that another change could not be compared with the run's, so the run went on without counting it.
+ * Builds a port that logs, as a warning with the run and why, something the run went on without, such as another change it could not compare with its own or a note it could not post on its pull request.
  * @param logger The worker's logger.
+ * @param what What the run went on without, the warning's message.
  * @returns The port.
  */
-function uncheckedOf(logger: CardContext['logger']): CardPorts['unchecked'] {
+function warnedOf(logger: CardContext['logger'], what: string): CardPorts['unchecked'] {
   return (step, failure) => {
     const fields = {
       run: step.runId,
@@ -286,20 +287,23 @@ function uncheckedOf(logger: CardContext['logger']): CardPorts['unchecked'] {
       code: failure.code,
       reason: failure.message,
     };
-    logger.log('warn', 'change not compared', fields);
+    logger.log('warn', what, fields);
   };
 }
 
 /**
- * Builds the ports a run compares its change with other changes through: the other open runs' claims, the pull requests its own card's runs opened, and the log of a change it could not compare.
+ * Builds the ports a run compares its change with other changes through: the other open runs' claims, the pull requests its own card's runs opened, and the log of a change it could not compare, with the log of a note it could not post on its pull request.
  * @param context What the worker holds.
  * @returns The ports.
  */
-function comparingOf(context: CardContext): Pick<CardPorts, 'claims' | 'family' | 'unchecked'> {
+function comparingOf(
+  context: CardContext,
+): Pick<CardPorts, 'claims' | 'family' | 'unchecked' | 'unposted'> {
   return {
     claims: claimsOf(context.logger),
     family: familyOf(context.database),
-    unchecked: uncheckedOf(context.logger),
+    unchecked: warnedOf(context.logger, 'change not compared'),
+    unposted: warnedOf(context.logger, 'pull request note not posted'),
   };
 }
 
