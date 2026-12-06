@@ -72,7 +72,7 @@ const endedStatuses: readonly RunStatus[] = ['succeeded', 'failed', 'cancelled']
 
 /**
  * The most cards one poll reads by id besides the feed's filters.
- * shortcut: any 200 of a mount's watched cards; order them by the run's last change if a mount ever has more unended runs at once.
+ * shortcut: past 200 unended runs on one mount, the cards of the runs changed longest ago are not read by id; page the ids if a mount ever holds more at once.
  */
 const watchedLimit = 200;
 
@@ -88,17 +88,15 @@ export async function watchedCards(
 ): Promise<Result<readonly UpstreamId[], DatabaseFailure>> {
   const started = sql<boolean>`(${ofCards(extension)} AND runs.project_id IN (SELECT project_id FROM feeds WHERE extension = ${extension} AND archived_at IS NULL))`;
   const filed = sql<boolean>`(runs.settings->>'tracker' = ${extension} AND runs.settings->>'card' IS NOT NULL)`;
+  const card = sql<string>`CASE WHEN ${started} THEN runs.ticket ELSE runs.settings->>'card' END`;
   const rows = await read(database, (open) =>
     open
       .selectFrom('runs')
-      .select(
-        sql<string>`CASE WHEN ${started} THEN runs.ticket ELSE runs.settings->>'card' END`.as(
-          'card',
-        ),
-      )
-      .distinct()
+      .select(card.as('card'))
       .where('status', 'not in', endedStatuses)
       .where(sql<boolean>`(${started} OR ${filed})`)
+      .groupBy(sql`1`)
+      .orderBy(sql`max(runs.updated_at)`, 'desc')
       .limit(watchedLimit)
       .execute(),
   );

@@ -18,6 +18,7 @@ import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { pollFeed } from '../../src/feeds/poll';
+import { watchedCards } from '../../src/feeds/taken';
 import type { PollOptions } from '../../src/feeds/types';
 import { syncFeeds } from '../../src/feeds/sync';
 import { placeRun, release, seedProject, sendBack, testWorkflow } from '../seed';
@@ -339,6 +340,25 @@ describe('pollFeed on cards a person took', () => {
       .execute();
     await pollFeed(database(), options(recording));
     expect(watched.map((cards) => [...cards].sort())).toEqual([[], ['v-2']]);
+  });
+
+  test('gives the feeder the cards of the newest runs first when more runs are unended than one poll reads by id', async () => {
+    const project = await waitingOnPeople(feeder(['n-1'], [ok(new Map())]).feeder);
+    const [first] = await runsOf(project);
+    const copy = (key: string, ticket: string, at: string) => sql`
+      INSERT INTO runs (project_id, workflow, workflow_fingerprint, release, trigger_key, title, ticket, status, waiting_on, wait_signal, budget_micro_usd, deadline_at, deadline_seconds, settings, input, started_at, updated_at)
+      SELECT project_id, workflow, workflow_fingerprint, release, ${key} || n, title, ${ticket} || n, status, waiting_on, wait_signal, budget_micro_usd, deadline_at, deadline_seconds, settings, input, started_at, now() - ${at}::interval
+      FROM runs, generate_series(1, 200) AS n WHERE runs.id = ${first?.id ?? ''}`;
+    await copy('cards:o-', 'o-', '2 days').execute(database());
+    await database()
+      .updateTable('runs')
+      .set({ updated_at: sql<Date>`now() - interval '3 days'` })
+      .where('id', '=', first?.id ?? '')
+      .execute();
+    await copy('cards:x-', 'x-', '1 hour').execute(database());
+    const watched = await watchedCards(database(), 'cards');
+    if (!watched.ok) throw new Error('the watched cards could not be read');
+    expect(watched.value.map(String).every((card) => card.startsWith('x-'))).toBe(true);
   });
 
   test('tells the thread once that a person took the card of a run that was sent back', async () => {

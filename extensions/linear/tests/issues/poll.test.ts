@@ -859,6 +859,34 @@ const handedIssue = {
 };
 
 describe('linearFeeder on the cards EDGAR runs still work on or wait on', () => {
+  test('starts a sweep from its lower bound again when the watched cards changed mid-sweep, so the old cursor never skips a card under the new filter', async () => {
+    const data = (page: number) => {
+      const more = { hasNextPage: true, endCursor: `p-${page}` };
+      return {
+        viewer: edgarViewer,
+        issues: { nodes: [], pageInfo: more },
+        comments: { nodes: [], pageInfo: more },
+      };
+    };
+    const { feeder, sent } = feederWith([1, 2, 3].map((page) => answer(200, { data: data(page) })));
+    const since = '2026-11-20T09:00:00.000Z';
+    const at = position({ updatedAfter: since, newest: null, after: null });
+    const cards = (ids: readonly string[]) => ids.map((id) => upstreamId.parse(id));
+    const first = await feeder.poll(at, signal, cards(['issue-7']));
+    if (!first.ok) throw new Error(first.error.code);
+    const same = await feeder.poll(first.value.next, signal, cards(['issue-7']));
+    if (!same.ok) throw new Error(same.error.code);
+    await feeder.poll(same.value.next, signal, cards(['issue-7', 'issue-9']));
+    const pages = sent.map((each) => z.object({ variables: z.unknown() }).parse(each.body));
+    expect(pages[1]?.variables).toMatchObject({ after: 'p-1', commentsAfter: 'p-1' });
+    expect(JSON.parse(same.value.next)).toMatchObject({ after: 'p-2' });
+    expect(pages[2]?.variables).toMatchObject({
+      after: null,
+      commentsAfter: null,
+      filter: { updatedAt: { gt: since } },
+    });
+  });
+
   test('asks Linear for those cards and their comments by id, besides the mount filter, in the same page', async () => {
     const { sent } = await pollWith([], true, edgarViewer, ['issue-7', 'issue-9']);
     const watched = { id: { in: ['issue-7', 'issue-9'] } };

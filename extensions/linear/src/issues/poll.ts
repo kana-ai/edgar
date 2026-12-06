@@ -12,6 +12,7 @@ import {
   type ProviderError,
   type Result,
 } from '@edgar/core';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { graphql } from '../client/graphql';
 import { badAnswer, type Call } from '../client/mapping';
@@ -57,7 +58,10 @@ const Sweep = z.strictObject({
   after: z.string().min(1).max(512).nullable(),
 });
 
-const Position = Sweep.extend({ comments: Sweep.optional() });
+const Position = Sweep.extend({
+  comments: Sweep.optional(),
+  watched: z.string().max(64).optional(),
+});
 
 type Sweep = z.output<typeof Sweep>;
 
@@ -263,11 +267,21 @@ function variablesOf(
 }
 
 /**
+ * Keys the filter a sweep's cursor was read under by the cards it also reads by id.
+ * @param watched The ids, sorted.
+ * @returns A short digest of them, or undefined when there are none, as a position saved before cards were read by id has.
+ */
+function watchedKey(watched: readonly string[]): string | undefined {
+  if (watched.length === 0) return undefined;
+  return createHash('sha256').update(watched.join(',')).digest('hex').slice(0, 32);
+}
+
+/**
  * Reads one page of issues with the context of its open ones, and one page of comments on those issues, after the saved position; the cards EDGAR runs still work on or wait on are read by id in the same page, whatever the mount's filters say, so a card handed to a person or without the label is still heard. The poll is complete once both sweeps are.
  * @param context The options, the key and the fetcher.
  * @param position Where the last page ended.
  * @param signal Cancels the call.
- * @param watched The ids of the cards EDGAR runs still work on or wait on, sorted, so a sweep's cursor keeps one filter.
+ * @param watched The ids of the cards EDGAR runs still work on or wait on, sorted; when they differ from those the saved cursors were read under, each sweep starts again from its lower bound, since a cursor of one filter can skip cards under another.
  * @returns The page, or the classified failure.
  */
 async function pollPage(
@@ -276,8 +290,12 @@ async function pollPage(
   signal: AbortSignal,
   watched: readonly string[],
 ): Promise<Result<PollPage, ProviderError>> {
-  const at = savedPosition(Position, position, start);
-  const comments = at.comments ?? { ...start, updatedAfter: at.updatedAfter };
+  const saved = savedPosition(Position, position, start);
+  const filter = watchedKey(watched);
+  const kept = saved.watched === filter;
+  const at = kept ? saved : { ...saved, after: null };
+  const swept = at.comments ?? { ...start, updatedAfter: at.updatedAfter };
+  const comments = kept ? swept : { ...swept, after: null };
   const variables = variablesOf(context.options, at, comments, watched);
   const token = context.environment.LINEAR_API_KEY;
   const data = await graphql(
@@ -291,7 +309,7 @@ async function pollPage(
   const excluded = new Set(
     (context.options.excludeAssigneeEmails ?? []).map((email) => email.toLowerCase()),
   );
-  const kept = nodes.filter((issue) => !excluded.has(issue.assignee?.email.toLowerCase() ?? ''));
+  const open = nodes.filter((issue) => !excluded.has(issue.assignee?.email.toLowerCase() ?? ''));
   const step = advance(
     at,
     nodes.map((issue) => issue.updatedAt),
@@ -301,7 +319,7 @@ async function pollPage(
     nodes: [],
     pageInfo: { hasNextPage: false, endCursor: null },
   };
-  const swept = advance(
+  const commented = advance(
     comments,
     read.nodes.map((comment) => comment.updatedAt),
     read.pageInfo,
@@ -309,13 +327,15 @@ async function pollPage(
   const viewer = answer.data.viewer;
   const assigned = context.options.assigned === 'me';
   const heard = new Set(watched);
-  const items = await itemsOf(context, kept, viewer, signal);
+  const items = await itemsOf(context, open, viewer, signal);
   if (!items.ok) return items;
   return ok({
     items: items.value,
     comments: read.nodes.flatMap((comment) => toComment(comment, viewer, assigned, heard) ?? []),
-    next: feedPosition.parse(JSON.stringify({ ...step.next, comments: swept.next })),
-    complete: step.complete && swept.complete,
+    next: feedPosition.parse(
+      JSON.stringify({ ...step.next, comments: commented.next, watched: filter }),
+    ),
+    complete: step.complete && commented.complete,
   });
 }
 
