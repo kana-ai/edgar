@@ -110,13 +110,14 @@ function keptRisk(
   return rounds.at(-1)?.risk;
 }
 
-/** A finding the bouncer upheld: its id alone, or its id with how the bouncer reproduced it, as evidence or, as its agent definition also words it, as the reason. */
+/** A finding the bouncer upheld: its id alone, or its id with how the bouncer reproduced it, as evidence or, as its agent definition also words it, as the reason, and whether only a person can check it. */
 const Upheld = z.union([
   z.string(),
   z.strictObject({
     id: z.string(),
     evidence: Finding.shape.evidence,
     reason: Finding.shape.evidence,
+    personCheck: Finding.shape.personCheck,
   }),
 ]);
 
@@ -206,7 +207,7 @@ function sortedVerdicts(verdicts: z.infer<typeof Verdicts>, evidenced: boolean) 
 }
 
 /**
- * Reads the bouncer's verdicts: a finding it upheld stays, one it dropped goes with the reason recorded, so a finding it did not reproduce never holds the loop open, the problems it found itself are upheld beside the reviewer's, and its risk of the change as it will ship is kept for the verifier; a reply that leaves a finding or the risk out goes back to the bouncer. With `bounce_reads_first` on, a reply that upholds a finding without evidence goes back too, and a reply asked again that still does drops that finding, so missing evidence never ends the run.
+ * Reads the bouncer's verdicts: a finding it upheld stays, apart from the others when the bouncer's own verdict marks it as one only a person can check, since the reviewer's mark alone counts only when no bouncer ran, one it dropped goes with the reason recorded, so a finding it did not reproduce never holds the loop open, the problems it found itself are upheld beside the reviewer's, and its risk of the change as it will ship is kept for the verifier; a reply that leaves a finding or the risk out goes back to the bouncer. With `bounce_reads_first` on, a reply that upholds a finding without evidence goes back too, and a reply asked again that still does drops that finding, so missing evidence never ends the run.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply The bouncer's reply.
@@ -234,11 +235,14 @@ export async function bounced(
   const own = verdicts.own.map((finding) =>
     taken.has(finding.id) ? { ...finding, id: `bouncer-${finding.id}` } : finding,
   );
-  const upheld = [
+  const marked = new Set(verdicts.upheld.flatMap(upheldPersonCheck));
+  const confirmed = [
     ...findings.flatMap((finding) => {
       if (!kept.has(finding.id)) return [];
+      const { personCheck: _reviewerMark, ...unmarked } = finding;
       const reproduced = evidence.get(finding.id);
-      return [reproduced === undefined ? finding : { ...finding, evidence: reproduced }];
+      const proved = reproduced === undefined ? unmarked : { ...unmarked, evidence: reproduced };
+      return [marked.has(finding.id) ? { ...proved, personCheck: true as const } : proved];
     }),
     ...own,
   ];
@@ -249,7 +253,30 @@ export async function bounced(
       reason: reasons.get(finding.id) ?? 'The bouncer upheld neither this nor dropped it.',
     }));
   const risk = { level: verdicts.risk, reason: verdicts.riskReason };
-  return ok({ ...state, upheld, dropped, unreviewed: null, risk });
+  return ok({ ...state, ...apart(confirmed), dropped, unreviewed: null, risk });
+}
+
+/**
+ * Names the id of a finding the bouncer upheld as one only a person can check.
+ * @param upheld The upheld entry.
+ * @returns The id, or nothing when the entry does not mark it.
+ */
+function upheldPersonCheck(upheld: z.infer<typeof Upheld>): string[] {
+  return typeof upheld !== 'string' && upheld.personCheck === true ? [upheld.id] : [];
+}
+
+/**
+ * Keeps the findings only a person can check apart from those upheld, so they never reach the fixer, never hold the review loop open and never block a push: every way a round's findings are upheld, with the bouncer or without it, splits them here.
+ * @param confirmed Every finding upheld.
+ * @returns The findings upheld, and the person checks when there are any.
+ */
+export function apart(confirmed: readonly z.infer<typeof Finding>[]): {
+  readonly upheld: z.infer<typeof Finding>[];
+  readonly personChecks?: z.infer<typeof Finding>[];
+} {
+  const upheld = confirmed.filter((finding) => finding.personCheck !== true);
+  const personChecks = confirmed.filter((finding) => finding.personCheck === true);
+  return personChecks.length === 0 ? { upheld } : { upheld, personChecks };
 }
 
 /**
@@ -277,6 +304,7 @@ export async function judged(
     dropped,
     unreviewed,
     risk,
+    personChecks,
     ...rest
   } = state;
   const facts = {
@@ -290,6 +318,7 @@ export async function judged(
     reReviewed: true,
     unreviewed,
     ...(risk === undefined ? {} : { risk }),
+    ...(personChecks === undefined ? {} : { personChecks }),
   };
   return ok({ ...rest, rounds: [...state.rounds, facts] });
 }
