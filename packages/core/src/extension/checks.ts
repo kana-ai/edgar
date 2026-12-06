@@ -6,7 +6,14 @@ import { reasonOf } from './capabilities';
 import type { ExtensionMount, MountContext } from './types';
 
 /** The part of a definition a define-time check refused. */
-export type DefinitionRule = 'title' | 'hosts' | 'tools' | 'skills' | 'screens' | 'routes';
+export type DefinitionRule =
+  | 'title'
+  | 'hosts'
+  | 'links'
+  | 'tools'
+  | 'skills'
+  | 'screens'
+  | 'routes';
 
 /** An extension definition that breaks the capability contract: a bug in the extension, found when it is defined. */
 export class BrokenDefinition extends Error {
@@ -45,21 +52,25 @@ const relative = z
     error: 'use a path without . or .. segments',
   });
 
+/** Hostnames a definition declares: exact ones, or `*.` and a name for one label under it, never an IP address. */
+const hostnames = z
+  .array(
+    z
+      .string()
+      .max(253)
+      .regex(
+        new RegExp(`^(\\*\\.)?${label}(\\.${label})+$`),
+        'use an exact hostname, or *. and a name for one label under it',
+      )
+      .refine((host) => !/^\d+$/.test(host.split('.').at(-1) ?? ''), {
+        error: 'use a hostname, not an IP address',
+      }),
+  )
+  .max(32);
+
 const declarations = {
-  hosts: z
-    .array(
-      z
-        .string()
-        .max(253)
-        .regex(
-          new RegExp(`^(\\*\\.)?${label}(\\.${label})+$`),
-          'use an exact hostname, or *. and a name for one label under it',
-        )
-        .refine((host) => !/^\d+$/.test(host.split('.').at(-1) ?? ''), {
-          error: 'use a hostname, not an IP address',
-        }),
-    )
-    .max(32),
+  hosts: hostnames,
+  links: hostnames,
   title: z
     .string()
     .trim()
@@ -122,6 +133,7 @@ const declarations = {
 const rules = [
   'title',
   'hosts',
+  'links',
   'tools',
   'skills',
   'screens',
@@ -129,7 +141,7 @@ const rules = [
 ] as const satisfies readonly DefinitionRule[];
 
 /**
- * Checks the declared title, hosts, tools, skills, screens and routes of a definition.
+ * Checks the declared title, hosts, links, tools, skills, screens and routes of a definition.
  * @param definition The definition as written.
  * @returns Nothing; a broken rule throws `BrokenDefinition`.
  */

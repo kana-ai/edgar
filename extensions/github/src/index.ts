@@ -97,6 +97,7 @@ export const github = defineExtension({
     .default({ feed: 'issues', upstream: false, review_requests: false, review_mentions: false }),
   environment: githubVariables,
   hosts: ['api.github.com', ...logHosts],
+  links: ['github.com'],
   feeder: (context) => {
     switch (context.options.feed) {
       case 'dependabot':

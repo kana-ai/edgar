@@ -134,19 +134,16 @@ export function prose(limit: number) {
     .transform((text) => cutAtWord(text, limit) || text.slice(0, limit));
 }
 
-/** What must never reach a pull request or a comment on one: HTML comments, run ids, internal paths, tracker links, card ids and Edgar markers. */
+/** What must never reach a pull request, a comment or a card: HTML comments, run ids, internal paths and Edgar markers. Tracker keys and links depend on where the text goes, so the forge drops them where it is built, as the engine's `publicForge` does. */
 const denied = [
   /<!--[\s\S]*?(-->|$)/g,
   /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
   /(?<![\w.-])\/(srv|home|Users)\/\S*/g,
-  /https?:\/\/(?:[\w-]+\.)*(?:linear\.app|atlassian\.net|asana\.com|trello\.com|clickup\.com|youtrack\.cloud)(?:\/\S*)?/gi,
-  /\b(?!(?:UTF|SHA|ISO|RFC|CVE|GHSA)-)[A-Z][A-Z0-9]{1,9}-\d+\b/g,
   /edgar:\S*/gi,
 ];
 
 /**
- * Drops what must never reach a pull request: HTML comments, run ids, internal paths, tracker URLs,
- * card ids and Edgar markers. Drops instead of refusing, so a card title that carries such text still gets a pull request.
+ * Drops what must never reach a pull request or a card: HTML comments, run ids, internal paths and Edgar markers. Drops instead of refusing, so a card title that carries such text still gets a pull request. A tracker key or link is left for the forge to drop, since the card's own tracker keeps them.
  * @param text The text.
  * @returns The text with each match removed, its lines kept.
  */

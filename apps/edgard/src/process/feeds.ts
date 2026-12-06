@@ -26,6 +26,9 @@ import {
 import { transaction, type Database, type DatabaseFailure } from '@edgar/database';
 import {
   builtInOwedTarget,
+  linkHostsOf,
+  publicForge,
+  publicTracker,
   syncFeeds,
   trackerTarget,
   type FeedSync,
@@ -285,7 +288,7 @@ function feederMounts(projects: readonly Project[]): {
 }
 
 /**
- * Builds the feeder of each mount a project reads and the tracker of each mount a project or a feeder writes to.
+ * Builds the feeder of each mount a project reads and the tracker of each mount a project or a feeder writes to; the tracker of a mount that is also a forge drops the tracker keys and the links of the workspace's other mounts from every comment it posts.
  * @param mounts The mounted extensions.
  * @param context The host context the capabilities are built with.
  * @param feeding The mounts the feeders read and the trackers they name.
@@ -310,7 +313,12 @@ function itemPortsOf(
     const writes = named.has(mount.mountId) || feeder?.ok === true;
     const tracker = writes ? mount.tracker?.(context) : undefined;
     if (tracker?.ok === true)
-      (read.has(mount.mountId) ? conversations : trackers).set(mount.mountId, tracker.value);
+      (read.has(mount.mountId) ? conversations : trackers).set(
+        mount.mountId,
+        mount.forge === undefined
+          ? tracker.value
+          : publicTracker(tracker.value, linkHostsOf(mounts, mount.mountId)),
+      );
     if (tracker?.ok === false) problems.push(tracker.error);
   }
   return { feeders, trackers, conversations, problems };
@@ -465,7 +473,7 @@ function logsOf(
 }
 
 /**
- * Builds each mount's forge by mount id, with the extension each comes from, which says how a forge author's id maps to a person.
+ * Builds each mount's forge by mount id, with the extension each comes from, which says how a forge author's id maps to a person; every text a forge posts drops the tracker keys and the links of the workspace's other mounts first.
  * @param mounts The mounts.
  * @param context What a mount is built from.
  * @returns The forges, their extensions, and the problems of the ones that failed to build.
@@ -476,7 +484,8 @@ function forgesOf(mounts: readonly ExtensionMount[], context: MountContext) {
   const problems: Problem[] = [];
   for (const mount of mounts) {
     const forge = mount.forge?.(context);
-    if (forge?.ok === true) forges.set(mount.mountId, forge.value);
+    if (forge?.ok === true)
+      forges.set(mount.mountId, publicForge(forge.value, linkHostsOf(mounts, mount.mountId)));
     if (forge?.ok === true) kinds.set(mount.mountId, mount.definition.name);
     if (forge?.ok === false) problems.push(forge.error);
   }

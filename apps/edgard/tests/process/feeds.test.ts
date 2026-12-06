@@ -604,6 +604,88 @@ describe('the forges of a worker', () => {
   });
 });
 
+/** Every text the public mounts below were asked to post, in order. */
+const posted: string[] = [];
+
+/** Agent text that names a card of the private tracker by key and link, and the public forge's own issue by reference and link. */
+const named =
+  'Fixed as ABC-123 asked, see https://board.example.com/acme/issue/ABC-123 and acme/app#7 at https://code.example.com/acme/app/issues/7';
+
+const kept = 'Fixed as  asked, see  and acme/app#7 at https://code.example.com/acme/app/issues/7';
+
+/**
+ * Builds a tracker that records the text of each write.
+ * @returns The tracker.
+ */
+function postingTracker(): Tracker {
+  return {
+    write: async (write) => {
+      posted.push(write.desired);
+      return ok({ remoteId: 'comment-1' });
+    },
+    find: async () => ok('absent'),
+  };
+}
+
+const privateBoard = defineExtension({
+  name: 'private-board',
+  version: '1.0.0',
+  options: z.strictObject({}).default({}),
+  environment: z.object({}),
+  links: ['board.example.com'],
+  tracker: postingTracker,
+});
+
+const publicCode = defineExtension({
+  name: 'public-code',
+  version: '1.0.0',
+  options: z.strictObject({}).default({}),
+  environment: z.object({}),
+  links: ['code.example.com'],
+  feeder: () => feeder,
+  tracker: postingTracker,
+  forge: () => ({
+    ...forge,
+    openDraft: async (request) => {
+      posted.push(request.title, request.body);
+      return forge.openDraft(request, signal);
+    },
+  }),
+});
+
+describe('what a forge mount posts', () => {
+  const mounted = [privateBoard({}, { id: 'board' }), publicCode({}, { id: 'code' })];
+  const projects = [projectWith([{ mount: 'code', workflow: 'card.to-pr', tracker: 'board' }])];
+
+  test("drops another mount's keys and links from a pull request and from a comment on its own issue", async () => {
+    const sources = sourcesOf(mounted, context, projects);
+    if (!sources.ok) throw new Error('the sources did not build');
+    posted.length = 0;
+    const draft = {
+      repository: 'acme/app',
+      head: 'b',
+      base: 'main',
+      title: named,
+      body: named,
+    } as const;
+    await sources.value.forges.get('code')?.openDraft(draft, signal);
+    const comment = { ...owed('code', 'comment:question'), desired: named };
+    await sources.value.owed.write(comment, signal);
+    expect(posted).toEqual([kept, kept, kept]);
+  });
+
+  test('keeps the keys and links of a comment posted on the private tracker the card lives on', async () => {
+    const sources = sourcesOf(mounted, context, projects);
+    if (!sources.ok) throw new Error('the sources did not build');
+    posted.length = 0;
+    await sources.value.owed.write(
+      { ...owed('board', 'comment:question'), desired: named },
+      signal,
+    );
+    expect(posted).toEqual([named]);
+  });
+});
+
 const notifier: Notifier = {
   post: async () => ok({ thread: 'thread-1' }),
   find: async () => ok('absent'),

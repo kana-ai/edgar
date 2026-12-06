@@ -447,14 +447,16 @@ describe('pullText', () => {
     expect(body).toContain('- `deploy` fails on the base commit too.');
   });
 
-  test('internal text is dropped without a trace, and tracker URLs and card ids go with it', () => {
+  test('internal text is dropped without a trace, and a card key and link are left for the forge to drop', () => {
     const title = untrusted(
-      'ABC-123 run 0f8fad5b-d9cb-469f-a165-70867728950e at /srv/edgar/runs <!-- edgar:op=1 --> see https://linear.app/acme/issue/ABC-123/save',
+      'ABC-123 run 0f8fad5b-d9cb-469f-a165-70867728950e at /srv/edgar/runs <!-- edgar:op=1 --> see https://tracker.example.com/issue/ABC-123',
     );
     const summary = 'Fix ABC-123 seen in /Users/me/repo.';
     const { body } = pullText({ ...input, cardTitle: title, plan: { ...input.plan, summary } });
-    expect(body).toContain('This change answers the request `run at see`.');
-    expect(body).toContain('Bug-fix\n\nFix seen in\n\n<details>');
+    expect(body).toContain(
+      'This change answers the request `ABC-123 run at see https://tracker.example.com/issue/ABC-123`.',
+    );
+    expect(body).toContain('Bug-fix\n\nFix ABC-123 seen in\n\n<details>');
     expect(body).not.toContain('[removed]');
     expect(body).not.toContain('<!--');
   });

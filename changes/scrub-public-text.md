@@ -1,0 +1,3 @@
+### Fixed
+
+- Text an agent writes no longer carries a private tracker's key or link to a forge. Everything EDGAR posts on a forge passes one filter where the forge is built: commit messages, pull request titles and bodies, reviews and their notes, replies in note threads, a review's withdrawal, and comments on an issue or a pull request of that forge. It drops every tracker key and every link to a card of another mount, and keeps the forge's own references and links. A question asked on a public issue and the implementer's own commit message were not filtered before. A comment on the card's own private tracker now keeps its keys and links. Extensions declare the hosts of their cards' links in a new optional `links` field.

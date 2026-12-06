@@ -93,7 +93,11 @@ describe('passMessage', () => {
     diffLines: 4,
     fingerprint: { kind: 'failed' },
     upheld: [
-      { id: 'f1', path: 'src/button.ts', summary: 'Double submit on Enter, see ACME-12.' },
+      {
+        id: 'f1',
+        path: 'src/button.ts',
+        summary: 'Double submit on Enter, see /srv/edgar/runs/1.',
+      },
       { id: 'f2', path: 'src/form.ts', summary: 'The form forgets its state.' },
     ],
     dropped: [],
@@ -110,9 +114,9 @@ describe('passMessage', () => {
     );
   });
 
-  test('falls back to the upheld findings, scrubbed of card ids, when the fixer fixed them without lines', () => {
+  test('falls back to the upheld findings, scrubbed of internal paths, when the fixer fixed them without lines', () => {
     expect(passMessage({ ...round, changed: 'Both fixed.' }, 2)).toBe(
-      'Code review fixes (pass 2)\n\n- Double submit on Enter, see .\n- The form forgets its state.',
+      'Code review fixes (pass 2)\n\n- Double submit on Enter, see\n- The form forgets its state.',
     );
   });
 

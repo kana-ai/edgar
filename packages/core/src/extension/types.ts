@@ -51,6 +51,8 @@ export interface ExtensionDefinition<
   readonly project?: z.ZodType;
   /** The exact https hostnames its capabilities may fetch; an authentication declaring none keeps the host's fetcher. */
   readonly hosts?: readonly string[];
+  /** The hostnames the links to its own cards and items are on, such as a tracker's web address; text Edgar posts on any other mount's forge drops a link to one of them. */
+  readonly links?: readonly string[];
 }
 
 /** Who sent a request, as an authentication capability proved it. */

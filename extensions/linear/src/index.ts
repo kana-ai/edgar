@@ -34,6 +34,7 @@ export const linear = defineExtension({
     .default({}),
   environment: z.object({ LINEAR_API_KEY: z.string().max(200).pipe(secret) }),
   hosts: ['api.linear.app'],
+  links: ['linear.app'],
   feeder: linearFeeder,
   tracker: linearTracker,
 });
