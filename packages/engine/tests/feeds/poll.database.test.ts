@@ -3188,6 +3188,22 @@ describe('pollFeed on an item that answers requests, on a tracker of another mou
     ]);
   });
 
+  test("counts only the cards it asks the tracker toward a tick's 20, so runs past it get their card on the next tick from the hour's answers", async () => {
+    const project = await oneFeed({ tracker: 'board', trust: 'team' });
+    const numbers = Array.from({ length: 25 }, (_, index) => index + 200);
+    const items = numbers.map((number) =>
+      card(`c-${number}`, { request: 'head-a', title: untrusted(`ACME-${number}`) }),
+    );
+    const { names, asked } = boardNames();
+    expect(await pollKnown(project, items, names)).toBe(25);
+    expect(asked).toHaveLength(20);
+    await pollKnown(project, items, names);
+    expect(asked).toHaveLength(25);
+    expect(new Set(asked).size).toBe(25);
+    const held = (await cardsOf(project)).runs.filter(([, id]) => id === null);
+    expect(held).toEqual([]);
+  });
+
   test('asks one tracker about at most 20 cards a tick, and leaves the runs of the rest with no card for a later tick', async () => {
     const project = await oneFeed({ tracker: 'board', trust: 'team' });
     const numbers = Array.from({ length: 22 }, (_, index) => index + 100);

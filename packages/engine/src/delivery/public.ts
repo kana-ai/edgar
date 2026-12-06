@@ -228,10 +228,11 @@ export type CardName =
   | { readonly kind: 'missing' }
   | { readonly kind: 'unread' };
 
-/** How each tracker mount's cards are named by key: the pattern of its card keys, `unread` when its prefixes were never read, undefined when it declares none or finds no card by its key; and the card a key names. */
+/** How each tracker mount's cards are named by key: the pattern of its card keys, `unread` when its prefixes were never read, undefined when it declares none or finds no card by its key; the card a key names; and the answer the hour already holds for a key, asking nothing. */
 export interface CardNames {
   readonly keys: (tracker: string, signal: AbortSignal) => Promise<RegExp | 'unread' | undefined>;
   readonly card: (tracker: string, key: string, signal: AbortSignal) => Promise<CardName>;
+  readonly known: (tracker: string, key: string) => CardName | undefined;
 }
 
 /** What card names read of a tracker: its key prefixes and how it finds a card by its key. */
@@ -249,6 +250,10 @@ export function cardNamesOf(
 ): CardNames {
   const kept: Kept = { visibility: new Map(), prefixes: new Map(), now };
   const answers = new Map<string, { readonly name: CardName; readonly at: number }>();
+  const known = (mount: string, key: string) => {
+    const answer = answers.get(`${mount}:${key}`);
+    return answer !== undefined && now() - answer.at < keysLife ? answer.name : undefined;
+  };
   return {
     keys: async (mount, signal) => {
       const tracker = trackers.get(mount);
@@ -259,8 +264,8 @@ export function cardNamesOf(
     card: async (mount, key, signal) => {
       const cardOf = trackers.get(mount)?.cardOf;
       if (cardOf === undefined) return { kind: 'missing' };
-      const known = answers.get(`${mount}:${key}`);
-      if (known !== undefined && now() - known.at < keysLife) return known.name;
+      const kept = known(mount, key);
+      if (kept !== undefined) return kept;
       const found = await cardOf(key, signal);
       if (!found.ok) return { kind: 'unread' };
       const name: CardName =
@@ -268,6 +273,8 @@ export function cardNamesOf(
       answers.set(`${mount}:${key}`, { name, at: now() });
       return name;
     },
+    known: (mount, key) =>
+      trackers.get(mount)?.cardOf === undefined ? undefined : known(mount, key),
   };
 }
 

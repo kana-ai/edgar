@@ -1540,6 +1540,55 @@ describe('a comment on a card Edgar filed for a run', () => {
     ]);
   });
 
+  /** What a run whose item named its card keeps in its settings. */
+  const named = { named: true, filed: { key: 'ACME-12', url: 'https://b/1' } };
+
+  /**
+   * Marks a run's card as one its own item named, a person's card.
+   * @param run The run.
+   * @returns Once marked.
+   */
+  const mark = (run: RunId) =>
+    sql`UPDATE runs SET settings = settings || ${jsonb(named)} WHERE id = ${run}`.execute(
+      database(),
+    );
+
+  test("answers no open question from a comment on a card the run's own item named, which stays its owner's", async () => {
+    const project = await oneFeed();
+    const run = await filedRun(project, 'named-q', { status: 'running' });
+    await mark(run);
+    await seedStep(database(), { run_id: run, name: 'prepare', kind: 'wait', status: 'waiting' });
+    await database()
+      .updateTable('runs')
+      .set({ status: 'waiting', waiting_on: 'person', wait_signal: 'review' })
+      .where('id', '=', run)
+      .execute();
+    await poll(project, [filedOn('named-q', 'nq')]);
+    const signals = await database()
+      .selectFrom('signals')
+      .select('dedupe_key')
+      .where('run_id', '=', run)
+      .execute();
+    expect(signals).toEqual([]);
+  });
+
+  test("starts no run again from a reply on a card a failed run's own item named", async () => {
+    const project = await oneFeed();
+    await mark(await filedRun(project, 'named-f', { status: 'failed' }));
+    expect(await poll(project, [filedOn('named-f', 'nf')])).toBe(0);
+    expect(await reopened(project)).toEqual([]);
+  });
+
+  test("starts no revise run from a comment on a card a ready run's own item named", async () => {
+    const project = await oneFeed();
+    const ready = await readyRun(project, 'waiting', 'alerts:named-r');
+    const filed = { tracker: 'cards', card: 'named-r', ...named };
+    await sql`UPDATE runs SET settings = settings || ${jsonb(filed)} WHERE id = ${ready}`.execute(
+      database(),
+    );
+    expect(await poll(project, [filedOn('named-r', 'nr')])).toBe(0);
+  });
+
   test('starts one revise run of a ready run, writing to its filed card', async () => {
     const project = await oneFeed();
     const parent = await readyRun(project, 'waiting', 'alerts:filed-r');

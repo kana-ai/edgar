@@ -8,10 +8,7 @@ import type { PollOptions, StoredItem } from './types';
 /** The tick's readers of the cards items name, one per tracker mount. */
 export type Readers = (tracker: string) => Promise<CardReader>;
 
-/**
- * The most cards one tick asks one tracker for; a card past it waits for the next tick.
- * shortcut: a card the hour's answers already hold counts too; count only the cards asked of the tracker if a busy mount ever names more at once.
- */
+/** The most cards one tick asks one tracker for; a card past it waits for the next tick, and an answer the hour already holds asks nothing, so it never counts. */
 const lookupLimit = 20;
 
 /** What a card past the tick's bound reads as: not read, so its run waits. */
@@ -33,13 +30,18 @@ async function readerOf(
     inBackground(options.signal, AbortSignal.timeout(options.timeoutSeconds * 1000));
   const keys = await names.keys(tracker, timed());
   const cards = new Map<string, Promise<CardName>>();
+  const asked = { calls: 0 };
+  const ask = (key: string) => {
+    const kept = names.known(tracker, key);
+    if (kept !== undefined) return Promise.resolve(kept);
+    if (asked.calls >= lookupLimit) return Promise.resolve(unread);
+    asked.calls += 1;
+    return names.card(tracker, key, timed());
+  };
   const card = (key: string) => {
-    const known = cards.get(key);
-    if (known !== undefined) return known;
-    const asked =
-      cards.size < lookupLimit ? names.card(tracker, key, timed()) : Promise.resolve(unread);
-    cards.set(key, asked);
-    return asked;
+    const answer = cards.get(key) ?? ask(key);
+    cards.set(key, answer);
+    return answer;
   };
   return { tracker, keys, card };
 }
