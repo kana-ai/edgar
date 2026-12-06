@@ -138,7 +138,7 @@ const Ready = Taken.extend({
 
 const commentRef = z.string().min(1).max(290);
 
-/** What the reviser replies: what it changed, answered, refused and noticed, and one question or null. */
+/** What the reviser replies: what it changed, answered, refused and noticed, what it left to Edgar, which a reply from before it was kept lacks, and one question or null. */
 const ReviserReply = z.strictObject({
   done: z.array(z.strictObject({ comment: commentRef, change: prose(1000) })).max(50),
   answered: z.array(z.strictObject({ comment: commentRef, answer: prose(1000) })).max(50),
@@ -152,6 +152,10 @@ const ReviserReply = z.strictObject({
     )
     .max(50),
   noticed: z.array(z.strictObject({ what: prose(300), where: prose(300) })).max(50),
+  left: z
+    .array(z.strictObject({ comment: commentRef, point: prose(300) }))
+    .max(20)
+    .exactOptional(),
   question: prose(240).nullable(),
 });
 
@@ -319,7 +323,7 @@ async function checkedOut(
 }
 
 /**
- * The revise prompt, which says Edgar commits and pushes the edits so the reply describes only the code: the pull request, its plan, the failing check's log when the comment is about one, the instructions people gave the run that opened the pull request, which win over any earlier note, the reviser's earlier questions with their answers, the fenced comment and the card.
+ * The revise prompt, which says Edgar commits and pushes the edits so the reply describes only the code, and that what Edgar's workflow does itself, such as marking the pull request ready, is left to it, never refused: the pull request, its plan, the failing check's log when the comment is about one, the instructions people gave the run that opened the pull request, which win over any earlier note, the reviser's earlier questions with their answers, the fenced comment and the card.
  * @param state The ready state.
  * @returns The prompt.
  */
@@ -346,8 +350,9 @@ export function revisePrompt(state: z.infer<typeof Ready>): string {
       ? []
       : ['Your earlier questions and the answers:', fence(untrusted(asked), 'the answers')]),
     voice,
-    'Reply with one JSON object: {"done": [{"comment": string, "change": string}], "answered": [{"comment": string, "answer": string}], "refused": [{"comment": string, "point": string, "reason": string}], "noticed": [{"what": string, "where": string}], "question": null | string}. "comment" is the comment id below. Ask a question only when two readings of the comment would ship different code.',
-    'Put every point the comment asks for in exactly one list: done, answered or refused. For each point you did not do, "point" names it in a few words and "reason" says why.',
+    'Reply with one JSON object: {"done": [{"comment": string, "change": string}], "answered": [{"comment": string, "answer": string}], "refused": [{"comment": string, "point": string, "reason": string}], "noticed": [{"what": string, "where": string}], "left": [{"comment": string, "point": string}], "question": null | string}. "comment" is the comment id below. Ask a question only when two readings of the comment would ship different code.',
+    'Put every point the comment asks for in exactly one list: done, answered, refused or left. For each point you did not do, "point" names it in a few words and "reason" says why.',
+    'Edgar itself marks the pull request ready for review or back to a draft, asks for review, moves the card and runs the checks again, once its checks on your edits pass. Never refuse a point that asks for one of these: put it in "left", with "point" naming it in a few words.',
     `The comment's id: ${state.input.commentId}`,
     fencedComment(state.input),
     card({ input: state.card }),

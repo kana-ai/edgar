@@ -668,6 +668,7 @@ export interface RevisedSaid {
   readonly answered: readonly { readonly answer: string }[];
   readonly refused: readonly { readonly reason: string; readonly point?: string }[];
   readonly noticed: readonly { readonly what: string; readonly where: string }[];
+  readonly left?: readonly { readonly point: string }[];
 }
 
 /** What happened to the reviser's edits: pushed to the pull request, with what the verifier held for a person to check and how the pull request stands after the push; nothing to push; held back by failing checks, with those that fail on the base commit too apart; or held back for another reason, such as a protected path or a broken check environment. */
@@ -791,7 +792,7 @@ function notDoneLines(said: RevisedSaid, pushed: boolean): string[] {
 }
 
 /**
- * The reply a revise run posts in the comment's thread: what happened to the edits, then each list the reviser gave.
+ * The reply a revise run posts in the comment's thread: what happened to the edits, then each list the reviser gave, with what it left to Edgar, such as marking the pull request ready, apart from what it did not do.
  * @param said The reviser's lists.
  * @param outcome What happened to the edits.
  * @returns The reply.
@@ -808,6 +809,10 @@ export function revisedText(said: RevisedSaid, outcome: RevisedOutcome): string 
       said.answered.map((entry) => entry.answer),
     ),
     ...list('Not done:', notDoneLines(said, pushed)),
+    ...list(
+      'Left to me once the checks pass:',
+      (said.left ?? []).map((entry) => entry.point),
+    ),
     ...list(
       'I noticed these and left them alone:',
       said.noticed.map((entry) => `${entry.what} (${entry.where})`),

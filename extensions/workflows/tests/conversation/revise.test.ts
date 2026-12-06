@@ -507,11 +507,11 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(summary).not.toContain('Applied the changes asked for in review.');
   });
 
-  test('tells the reviser to name every point of the comment as done, answered or not done', async () => {
+  test('tells the reviser to name every point of the comment as done, answered, not done or left to Edgar', async () => {
     const state = await revisable();
     await drive(flow(state), state, comment);
     expect(state.prompts[0]).toContain(
-      'Put every point the comment asks for in exactly one list: done, answered or refused. For each point you did not do, "point" names it in a few words and "reason" says why.',
+      'Put every point the comment asks for in exactly one list: done, answered, refused or left. For each point you did not do, "point" names it in a few words and "reason" says why.',
     );
   });
 
@@ -1041,3 +1041,64 @@ const readyPull = {
   draft: true,
   state: 'open',
 } as const;
+
+describe('a point asking for what Edgar does itself is left to Edgar, never refused', () => {
+  const held = {
+    untested: [],
+    risk: 'high',
+    riskReason: 'Every database connection now requires TLS, and no check could test that',
+    verdict: 'hold',
+    question: 'Does every database the service reaches accept TLS',
+    recommendation: 'stop',
+  };
+
+  test('tells the reviser that marking ready, drafts, review requests, card moves and checks are left to Edgar', async () => {
+    const state = await revisable();
+    await drive(flow(state), state, comment);
+    expect(state.prompts[0]).toContain(
+      'Edgar itself marks the pull request ready for review or back to a draft, asks for review, moves the card and runs the checks again, once its checks on your edits pass. Never refuse a point that asks for one of these: put it in "left", with "point" naming it in a few words.',
+    );
+  });
+
+  test('a mark-ready point is not shown as refused, and the pull request is made ready once the gates pass', async () => {
+    const first = world();
+    first.replies.vet = JSON.stringify(held);
+    const opened = cardToPr(ports(first));
+    if (!opened.ok) throw new Error(opened.error.code);
+    await drive(opened.value, first, card);
+    expect(first.log).not.toContain('forge:ready');
+    const state = await revisable();
+    state.parent = first.stored.get('opened');
+    state.replies.revise = JSON.stringify({
+      ...JSON.parse(doneReply),
+      left: [{ comment: 'c-1', point: 'Mark the pull request ready for review' }],
+    });
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    const reply = replyOf(state);
+    expect(reply).not.toContain('Not done:');
+    expect(reply).toContain(
+      'Left to me once the checks pass:\n- Mark the pull request ready for review.',
+    );
+    const pushed = PullPushed.parse(state.handed[0]?.pushed);
+    const parent = world();
+    parent.replies.vet = JSON.stringify(held);
+    parent.pulls = [pushed];
+    parent.effects.merge = [
+      (next) => {
+        next.heads.set(`edgar/${run}`, pushed.head);
+        next.replies.revet = JSON.stringify({
+          untested: [],
+          risk: 'low',
+          riskReason: 'CI ran the whole test suite on the head and it passed',
+          verdict: 'ship',
+        });
+      },
+    ];
+    const built = cardToPr(ports(parent));
+    if (!built.ok) throw new Error(built.error.code);
+    expect((await drive(built.value, parent, card)).failure).toBeUndefined();
+    expect(parent.log.filter((entry) => entry === 'forge:ready')).toEqual(['forge:ready']);
+    expect(parent.notified.filter((entry) => entry.key === 'pulls_ready')).toHaveLength(1);
+  });
+});
