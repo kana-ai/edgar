@@ -2,6 +2,7 @@ import { operationId, type Problem, type Slot } from '@edgar/core';
 import { Jump, type CardAssignee, type CardStage, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { Announcement } from './announce';
+import type { errors } from '../error';
 import type { CardPorts } from '../shared/ports';
 import type { Halt, RunInput } from '../shared/state';
 
@@ -137,17 +138,44 @@ export async function moved(
 /** How a run's end leaves its card: done when nothing is left to do, waiting on the person who asked when a person must act, and waiting on that person, or on nobody, when the run stopped. */
 export type CardEnd = 'done' | 'person' | 'stopped';
 
-/** The halts that leave nothing to do: a card a person decided needs no change, and a change another open run already makes; an outside author's card is never moved. */
-const doneCodes: ReadonlySet<string> = new Set(['error_flow_decided', 'error_change_covered']);
+/** The codes of the halts that refuse a card, every one of which must say how it leaves the card, so a new one fails to compile until it does. */
+type RefusedCode = {
+  [Code in keyof typeof errors]: (typeof errors)[Code]['kind'] extends 'rejected' ? Code : never;
+}[keyof typeof errors];
+
+/** How each refusing halt leaves the card: done when a person decided nothing needs to change, the person who asked for a decline, a decline that followed another part's included, and stopped for the rest. */
+const refusedEnds = {
+  error_flow_declined: 'person',
+  error_flow_followed: 'person',
+  error_flow_decided: 'done',
+  error_plan_rejected: 'stopped',
+  error_base_unproven: 'stopped',
+  error_base_test_missing: 'stopped',
+  error_verify_failed: 'stopped',
+  error_change_empty: 'stopped',
+  error_review_unread: 'stopped',
+  error_revision_stopped: 'stopped',
+  error_review_blocked: 'stopped',
+  error_flow_stopped: 'stopped',
+  error_ci_stopped: 'stopped',
+  error_catch_up_stopped: 'stopped',
+  error_pull_closed: 'stopped',
+  error_pull_unreviewable: 'stopped',
+} as const satisfies Record<RefusedCode, CardEnd>;
+
+/** How a halt leaves the card by its code: a change another open run already makes leaves nothing to do, and a code that refuses nothing stops; an outside author's card is never moved. */
+const cardEnds: ReadonlyMap<string, CardEnd> = new Map([
+  ...Object.entries(refusedEnds),
+  ['error_change_covered', 'done'],
+]);
 
 /**
- * Tells how a halt leaves the run's card when its step names no kind: done for a halt that leaves nothing to do, a person for a decline, and stopped for any other; a step that knows its decline's kind passes it instead.
+ * Tells how a halt leaves the run's card when its step names no kind, as cardEnds says, and stopped for any other; a step that knows its decline's kind passes it instead.
  * @param code The halt's problem code.
  * @returns The card's end.
  */
 function endOf(code: string): CardEnd {
-  if (doneCodes.has(code)) return 'done';
-  return code === 'error_flow_declined' ? 'person' : 'stopped';
+  return cardEnds.get(code) ?? 'stopped';
 }
 
 /**

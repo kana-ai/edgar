@@ -18,7 +18,15 @@ import type { CardNaming, LocalContext, QueuedNotice, StepContext } from '@edgar
 import type { Announcement } from '../card/announce';
 import type { OpenIncident, WindowFinding, WindowInput } from '../investigate/evidence';
 import type { Fingerprint } from '../verdicts/review';
-import type { ChangedLines, OtherCard, ProjectFacts, PullPushed, RunInput } from './state';
+import type { z } from 'zod';
+import type {
+  ChangedLines,
+  OtherCard,
+  PartOutcome,
+  ProjectFacts,
+  PullPushed,
+  RunInput,
+} from './state';
 import type { CheckExit, ProjectCheck, RunCheck } from '../verdicts/verify';
 
 /** A run's checkout: its folder and the base commit it was made at. */
@@ -99,10 +107,21 @@ export interface PullPace {
   readonly deadline: Date;
 }
 
-/** The pull request another part of the same change opened: its repository and address. */
-export interface PartPull {
-  readonly repository: RepositoryName;
-  readonly url: string;
+/** Another run of the same change: its repository, the pull request it opened, if any, and how it ended without one, if it did. */
+export type PartPull = z.infer<typeof PartOutcome>;
+
+/** How a part's run ended when it tells the run that planned its change: declined, or covered by another change, with why. */
+export interface PartEnded {
+  readonly ending: 'declined' | 'covered';
+  readonly reason: string;
+  /** Set when the run declined only because it heard another member's decline, which the others then never judge again as a premise of its own. */
+  readonly followed?: true;
+}
+
+/** Another member's ending as a member of a change across repositories hears it: the run that ended, by which each ending is told once, and its project. */
+export interface HeardPart extends PartEnded {
+  readonly run: string;
+  readonly project: string;
 }
 
 /** What a claim of a pull request's branch found: free, claimed, or what keeps the push off. */
@@ -168,8 +187,14 @@ export interface CardPorts {
   ) => Promise<Result<boolean, CallFailure>>;
   /** Reads how the run names its cards: the card filed on the tracker for its item, such as a scanner finding, which its pull request names in place of the item, none before it is filed and for a run of a person's card, and whether a machine wrote its items, whose own links are never shown. */
   readonly naming: (context: StepContext) => Promise<Result<CardNaming, CallFailure>>;
-  /** Lists the pull requests the other runs of this run's change opened so far, for a change across repositories. */
+  /** Lists the other runs of this run's change, for a change across repositories: the pull request each opened so far, and how each that ended without one ended. */
   readonly parts: (context: StepContext) => Promise<Result<readonly PartPull[], CallFailure>>;
+  /** Lists the other runs of this run's change as `parts` does, in the step's own transaction. */
+  readonly partsNow: (context: LocalContext) => Promise<readonly PartPull[]>;
+  /** Tells every other member of this run's change across repositories, the run that planned it and each part's run, that this run ended declined or covered and why, as a signal kept once on each, in the step's own transaction; a run in no change tells nobody. */
+  readonly endPart: (context: LocalContext, ended: PartEnded) => Promise<void>;
+  /** Takes the endings the other members of this run's change told it, or told an earlier attempt it retries, and it has not heard yet, oldest first, in the step's own transaction, so each is heard once. */
+  readonly hearParts: (context: LocalContext) => Promise<readonly HeardPart[]>;
   /** Counts the pull requests opened lately, in the step's own transaction. */
   readonly pace: (context: LocalContext) => Promise<PullPace>;
   /** Makes the run's checkout at a full commit id and readies it, which the signal stops; idempotent per run. */

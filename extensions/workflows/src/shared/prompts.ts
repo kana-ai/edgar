@@ -9,7 +9,7 @@ import {
   waitLimit,
   waitSeconds,
 } from '../verdicts/triage';
-import { siblingsOf } from '../card/parts';
+import { partStatus, siblingsOf } from '../card/parts';
 import { planWaitDays } from '../card/plan';
 import type { Finding, RoundFacts } from '../verdicts/review';
 import { advisoryText, failsOnBaseDifferentlyText, failsOnBaseText } from '../verdicts/verify';
@@ -1189,7 +1189,23 @@ function collectedLines(state: z.infer<typeof Reviewed>): string[] {
 }
 
 /**
- * The verify prompt, with the card, the plan, the diff stat, the sentence that says what Edgar's checks ran, each check with its command and verdict, the implementer's test with its base result, the bouncer's risk, the evidence collected, and, with no CI, the rule to hold code no check reaches.
+ * Lists how each other part of a change across repositories stands, fenced, since a part's reason is an agent's words, and that Edgar itself holds the change while one was declined.
+ * @param state The reviewed state.
+ * @returns The lines, or nothing for a change in one repository or a state from before outcomes were kept.
+ */
+function partOutcomeLines(state: z.infer<typeof Reviewed>): string[] {
+  const outcomes = state.partOutcomes ?? [];
+  if (outcomes.length === 0) return [];
+  const lines = outcomes.map((part) => `- ${part.repository}: ${partStatus(part)}`);
+  return [
+    'This change is one part of a change across repositories. How each other part stands:',
+    fence(untrusted(lines.join('\n')), 'the other parts'),
+    'Edgar holds this change as a draft while any other part was declined, whatever you answer, and asks a person whether it is still needed, so judge the change on its own.',
+  ];
+}
+
+/**
+ * The verify prompt, with the card, the plan, the diff stat, the sentence that says what Edgar's checks ran, each check with its command and verdict, the implementer's test with its base result, the bouncer's risk, the evidence collected, how the other parts of a change across repositories stand, and, with no CI, the rule to hold code no check reaches.
  * @param state The reviewed state.
  * @returns The prompt.
  */
@@ -1210,6 +1226,7 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
     ...bouncerRisk(state),
     ...leftOpen(state),
     ...collectedLines(state),
+    ...partOutcomeLines(state),
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
     ...ownDecisions(state),

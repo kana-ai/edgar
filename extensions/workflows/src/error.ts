@@ -18,6 +18,12 @@ export const errors = {
     description: 'Edgar declined the card: #{reason}',
     fix: 'Nothing to do; a card that needs work starts a new run when it changes.',
   },
+  error_flow_followed: {
+    kind: 'rejected',
+    description:
+      'Another part of this change was declined, so this part is not needed either: #{reason}',
+    fix: 'Nothing to do; a card that needs work starts a new run when it changes.',
+  },
   error_flow_decided: {
     kind: 'rejected',
     description: 'Nothing to change, as a person decided: #{reason}',

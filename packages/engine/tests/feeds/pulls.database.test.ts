@@ -19,7 +19,13 @@ import { sql } from 'kysely';
 import { troubleBound, watchTroubleSignal, type WatchFailure } from '../../src/feeds/faults';
 import { watchPulls } from '../../src/feeds/pulls';
 import { claimWriter, releaseWriter } from '../../src/feeds/revisions';
-import { cardClosedSignal, pullSignal, sendSignal, writerSignal } from '../../src/store/signals';
+import {
+  cardClosedSignal,
+  partEndedSignal,
+  pullSignal,
+  sendSignal,
+  writerSignal,
+} from '../../src/store/signals';
 import { syncFeeds } from '../../src/feeds/sync';
 import {
   placeRun,
@@ -181,6 +187,26 @@ async function cardClosed(run: RunId): Promise<void> {
 }
 
 /**
+ * Keeps the ending one part of a change across repositories told a run, as the part's last step does.
+ * @param run The run that planned the change, or the first attempt it retries.
+ * @param part The part's run, by which the ending is kept once.
+ * @returns Once kept.
+ */
+async function partEnded(run: RunId, part: string): Promise<void> {
+  const kept = await transaction(database(), (open) =>
+    sendSignal(open, {
+      runId: run,
+      name: partEndedSignal,
+      dedupeKey: part,
+      payload: { project: 'api', ending: 'declined', reason: 'The fault is already fixed.' },
+      sender: { kind: 'engine', id: 'parts' },
+      release,
+    }),
+  );
+  expect(kept.ok).toBe(true);
+}
+
+/**
  * Reads the comments owed on pull requests that say their card closed upstream.
  * @returns Each comment's mount, target, slot and status.
  */
@@ -239,6 +265,60 @@ describe('watchPulls', () => {
       },
     ]);
     expect((await stateOf(quiet)).status).toBe('waiting');
+  });
+
+  test('wakes the run resting on an open pull request once for each ending a part of its change kept on it, or on the first attempt it retries, and leaves waiting one whose endings were heard and one whose watch names no parts', async () => {
+    await forgetPullWaits();
+    const watch = { mount: 'github', repository: 'octo/example', parts: true };
+    const told = await waitingOn({ ...watch, number: 10 });
+    const retried = await waitingOn({ ...watch, number: 11 });
+    const heard = await waitingOn({ ...watch, number: 12 });
+    const alone = await waitingOn({ mount: 'github', repository: 'octo/example', number: 13 });
+    const first = await seedRun(database(), await seedProject(database()));
+    await database()
+      .updateTable('runs')
+      .set({ retry_of: first, retry_from_stage: 0 })
+      .where('id', '=', retried)
+      .execute();
+    await partEnded(told, 'part-1');
+    await partEnded(first, 'part-2');
+    await partEnded(heard, 'part-3');
+    await partEnded(alone, 'part-4');
+    await database()
+      .updateTable('signals')
+      .set({ status: 'taken' })
+      .where('run_id', '=', heard)
+      .execute();
+    const said = new Map<number, Said>([
+      [10, 'open'],
+      [11, 'open'],
+      [12, 'open'],
+      [13, 'open'],
+    ]);
+    const options = {
+      forges: new Map([['github', forgeOf(said)]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      checkSeconds: 0,
+    };
+    expect(await watchPulls(database(), options)).toEqual(
+      ok({ checked: 4, closed: 2, failed: 0, failures: [] }),
+    );
+    const word = { state: 'part_ended', head: 'a'.repeat(40), draft: false };
+    const woken = await stateOf(told);
+    expect(woken.status).toBe('pending');
+    expect(woken.payloads).toContainEqual({
+      number: 10,
+      url: 'https://github.com/octo/example/pull/10',
+      ...word,
+    });
+    expect(await stateOf(retried)).toMatchObject({
+      status: 'pending',
+      payloads: [{ number: 11, ...word }],
+    });
+    expect((await stateOf(heard)).status).toBe('waiting');
+    expect((await stateOf(alone)).status).toBe('waiting');
   });
 
   test('signals the run whose pull request was merged or closed, once, and leaves an open one waiting', async () => {
