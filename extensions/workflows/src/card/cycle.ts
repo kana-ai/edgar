@@ -22,7 +22,7 @@ import {
 } from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '../error';
-import { pullTitle, type CiState } from './body';
+import { pullTitle, reviewComment, type CiState } from './body';
 import { Announcement, type FirstWords } from './announce';
 import { decideCi, type CiAction, type CiInput } from '../verdicts/ci';
 import { unjudged } from './revet';
@@ -39,7 +39,7 @@ import {
   ranOf,
 } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
-import { forgeOf, fresh, textOf } from './push';
+import { forgeOf, fresh, reviewOf, textOf } from './push';
 import { verified } from './checks';
 import { current, teamOnly } from './guards';
 import { announced, comment, halted, moved } from './tracker';
@@ -526,6 +526,40 @@ async function described(
   );
 }
 
+/**
+ * Posts what the review did as one comment on the pull request, the same summary and lines as the body's review fold, once per run and pull request: the operation id comes from both, so a retried step, or the same run deciding on a later head, finds the comment it already posted and the forge skips it, while a later run on the pull request posts its own. The comment goes out as a review that only comments, with no notes, through the forge the workflow is given, so the text a public repository must not show is dropped as from the body. A forge that cannot post a review posts none, and a post that fails is noted on the run's log and never fails the run, since the body carries the same fold.
+ * @param ports The ports, for the run's log.
+ * @param context The step's context, for the run id.
+ * @param forge The forge.
+ * @param state The drafted state.
+ * @param commit The pull request's head commit, which the review is posted on.
+ * @param signal Stops the call.
+ * @returns Nothing.
+ */
+async function reviewNoted(
+  ports: Pick<CardPorts, 'unposted'>,
+  context: StepContext,
+  forge: Forge,
+  state: DraftedState,
+  commit: string,
+  signal: AbortSignal,
+): Promise<void> {
+  if (forge.review === undefined) return;
+  const posted = await forge.review(
+    {
+      repository: state.project.repository,
+      pull: state.pull.number,
+      commit,
+      verdict: 'comment',
+      body: reviewComment(reviewOf(state)),
+      notes: [],
+      operationId: operationId(`${context.runId}:review-comment:${state.pull.number}`, 0),
+    },
+    signal,
+  );
+  if (!posted.ok) ports.unposted(context, posted.error);
+}
+
 /** Whether a pull request is a draft or ready for review. */
 type Marked = NonNullable<DraftedState['marked']>;
 
@@ -583,6 +617,7 @@ export async function readied(
   const marks = marksOf(judged, pull.value);
   const edited = await described(ports, context, forge.value, judged, outcome, signal, marks.left);
   if (!edited.ok) return edited;
+  await reviewNoted(ports, context, forge.value, judged, pull.value.headSha, signal);
   if (marks.left !== undefined) return ok(judged);
   const repository = state.project.repository;
   const marked = await markedAs(forge.value, repository, state.pull.number, marks, signal);

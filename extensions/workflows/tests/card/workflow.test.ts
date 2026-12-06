@@ -15,8 +15,10 @@ import {
   adoptable,
   DeployWatch,
   deploySignal,
+  publicForge,
   PullWatch,
   pullSignal,
+  scrubberOf,
   type RecordedStep,
   type Workflow,
 } from '@edgar/engine';
@@ -45,6 +47,7 @@ import {
   ports,
   run,
   savedHead,
+  unexpected,
   world,
   type World,
 } from '../shared/world';
@@ -275,6 +278,7 @@ describe('cardToPr', () => {
       'forge:findPull',
       'forge:openDraft',
       'forge:editBody',
+      'forge:review',
       'forge:ready',
       `owe:comment:opened:${run}`,
       'owe:status',
@@ -3362,6 +3366,76 @@ describe('CI', () => {
     await step.call({ runId: run, step: 'ready' }, input, key, new AbortController().signal);
     expect(state.edits).toHaveLength(2);
     expect(state.edits[1]).toEqual(state.edits[0]);
+  });
+
+  test("after the review loop, one comment on the pull request says what the review did, word for word the body's review fold", async () => {
+    const state = world();
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.reviews).toHaveLength(1);
+    expect(state.reviews[0]).toMatchObject({
+      repository: 'octo/example',
+      pull: 7,
+      verdict: 'comment',
+      notes: [],
+      operationId: operationId(`${run}:review-comment:7`, 0),
+    });
+    const fold = /<summary>(Code review - [^<]*)<\/summary>\n\n([\s\S]*?)\n\n<\/details>/.exec(
+      state.edits[0]?.body ?? '',
+    );
+    expect(fold?.[1]).toBe('Code review - 1 round: 0 fixed, 1 set aside');
+    expect(state.reviews[0]?.body).toBe(`${fold?.[1]}\n\n${fold?.[2]}`);
+    expect(state.reviews[0]?.body).toContain('- `src/button.ts`: Double submit on Enter.');
+  });
+
+  test('a replayed ready step posts the review comment under the same key, so the forge writes it once', async () => {
+    const state = world();
+    const workflow = flow(state);
+    await drive(workflow, state, team);
+    const step = workflow.steps.find((entry) => entry.name === 'ready');
+    if (step?.kind !== 'remote') throw new Error('the workflow has no ready step');
+    const input = step.input.parse(state.stored.get('ready'));
+    const key = callKey.parse('c'.repeat(64));
+    await step.call({ runId: run, step: 'ready' }, input, key, new AbortController().signal);
+    expect(state.log.filter((entry) => entry === 'forge:review')).toHaveLength(2);
+    expect(state.reviews).toHaveLength(1);
+  });
+
+  test('a review comment the forge refuses is noted on the run log and leaves the run as it was', async () => {
+    const state = world();
+    state.reviewFailure = { ...unexpected, kind: 'unavailable', retry: 'temporary' };
+    const workflow = flow(state);
+    const driven = await drive(workflow, state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached).toEqual(
+      workflow.steps
+        .map((step) => step.name)
+        .filter((name) => !loopOnly.has(name) && !deployOnly.has(name)),
+    );
+    expect(state.reviews).toHaveLength(0);
+    expect(state.log).toContain('unposted:error_unexpected');
+    expect(state.log.indexOf('forge:review')).toBeLessThan(state.log.indexOf('forge:ready'));
+  });
+
+  test('the review comment goes through the forge the workflow is given, so a public repository never sees a declared card key', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({
+      findings: [
+        { id: 'f1', path: 'src/button.ts', summary: 'Double submit on Enter, as ABC-123 says.' },
+      ],
+    });
+    const faked = ports(state);
+    const raw = faked.forges.get('github');
+    if (raw === undefined) throw new Error('the world has no forge');
+    const hosts = { own: ['example.com'], others: ['board.example.com'] };
+    const scrubber = scrubberOf(raw, hosts, [async () => ok(['ABC'])]);
+    const built = cardToPr({ ...faked, forges: new Map([['github', publicForge(raw, scrubber)]]) });
+    if (!built.ok) throw new Error(built.error.code);
+    const driven = await drive(built.value, state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.reviews).toHaveLength(1);
+    expect(state.reviews[0]?.body).toContain('Double submit on Enter');
+    expect(state.reviews[0]?.body).not.toContain('ABC-123');
   });
 
   test('after a CI fix the body update is owed once, for the new head', async () => {

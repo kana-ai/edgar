@@ -154,7 +154,7 @@ export function textOf(
     ran: ranOf(state),
     test: state.test,
     proof: state.proof,
-    rounds: state.rounds,
+    ...reviewOf(state),
     untested: state.vetting.untested,
     closes: closesOf(state.input.item.url, state.project.repository),
     alsoFixes: alsoFixesOf(state, naming),
@@ -167,7 +167,6 @@ export function textOf(
     parts: partsOf(state, pulls),
     evidence: state.evidence ?? [],
     publicAddress: ports.publicAddress,
-    reviewOff: state.project.stages.review?.enabled === false,
     decisions: state.decisions ?? [],
     left: left === undefined ? null : leftText(left),
     ...(state.landed?.state === 'closed' ? { reopens: state.landed.url } : {}),
@@ -181,6 +180,18 @@ export function textOf(
         ? `I chose to open this as a draft ${heldBecause(state.vetting.riskReason, state.vetting.question)}`
         : null,
   });
+}
+
+/**
+ * What the review rounds of a run were, and whether its project turns review off, as the body's review fold and the review comment both read them.
+ * @param state Any state with the rounds and the project.
+ * @returns The rounds and whether review is off.
+ */
+export function reviewOf(state: Pick<z.infer<typeof Vetted>, 'rounds' | 'project'>): {
+  readonly rounds: z.infer<typeof Vetted>['rounds'];
+  readonly reviewOff: boolean;
+} {
+  return { rounds: state.rounds, reviewOff: state.project.stages.review?.enabled === false };
 }
 
 /**

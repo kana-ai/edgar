@@ -1,6 +1,6 @@
 import { untrusted } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
-import { pullText, pullTitle, type BodyInput } from '../../src/card/body';
+import { pullText, pullTitle, reviewComment, type BodyInput } from '../../src/card/body';
 import type { RoundFacts } from '../../src/verdicts/review';
 
 const doubleSubmit = { id: 'f1', path: 'src/button.ts', summary: 'Double submit on Enter.' };
@@ -373,6 +373,23 @@ describe('pullText', () => {
       '<summary>Code review - no review read this change</summary>\n\nNo review round ran on this change.\n\n</details>',
     );
     expect(body).not.toContain('found nothing');
+  });
+
+  test('the review comment of a change no review read says so in the words of the fold', () => {
+    expect(reviewComment({ rounds: [], reviewOff: false })).toBe(
+      'Code review - no review read this change\n\nNo review round ran on this change.',
+    );
+    expect(reviewComment({ rounds: [], reviewOff: true })).toBe(
+      'Code review - turned off for this project\n\nReview is turned off for this project, so no reviewer read this change.',
+    );
+  });
+
+  test('the review comment shows the same summary and lines as the fold', () => {
+    const comment = reviewComment(input);
+    expect(comment.split('\n')[0]).toBe('Code review - 2 rounds: 1 fixed, 1 set aside');
+    expect(pullText(input).body).toContain(
+      `<summary>Code review - 2 rounds: 1 fixed, 1 set aside</summary>\n\n${comment.split('\n').slice(2).join('\n')}\n\n</details>`,
+    );
   });
 
   test('a finding left open with nothing fixed is counted as still open', () => {
