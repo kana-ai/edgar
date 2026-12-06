@@ -782,7 +782,7 @@ export function notifyOf(): CardPorts['notify'] {
 }
 
 /**
- * Builds the port that tells whether a ready notice of a run's pull request was queued, in the step's own transaction, by the dedupe key `notifyOf` gave it.
+ * Builds the port that tells whether a ready notice of a run's pull request was queued, in the step's own transaction, by the dedupe key `notifyOf` gave it; a notice an older release queued for a draft tells nobody it is ready, so it does not count.
  * @returns The port.
  */
 export function toldReadyOf(): CardPorts['toldReady'] {
@@ -792,6 +792,7 @@ export function toldReadyOf(): CardPorts['toldReady'] {
       .select('id')
       .where('run_id', '=', context.runId)
       .where('dedupe_key', '=', `${context.runId}:pulls_ready`)
+      .where(sql<boolean>`payload ->> 'draft' is distinct from 'true'`)
       .limit(1)
       .executeTakeFirst();
     return row !== undefined;

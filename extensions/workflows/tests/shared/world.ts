@@ -628,7 +628,12 @@ export function ports(state: World): CardPorts {
       const notice = sent instanceof Announcement ? sent.words?.notice : sent;
       if (notice !== undefined) state.notified.push({ key, notice });
     },
-    toldReady: async () => state.notified.some((entry) => entry.key === 'pulls_ready'),
+    toldReady: async () =>
+      state.notified.some(
+        (entry) =>
+          entry.key === 'pulls_ready' &&
+          !(entry.notice.kind === 'pulls_ready' && entry.notice.draft === true),
+      ),
     unfinished: async (_context, reason) => {
       state.unfinished.push(reason);
     },

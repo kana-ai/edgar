@@ -9,6 +9,7 @@ import {
   type EvidenceRequest,
   type Problem,
   type ProviderError,
+  upstreamId,
 } from '@edgar/core';
 import {
   adoptable,
@@ -6406,6 +6407,52 @@ describe('a run adopted from before Edgar kept whether it announced its pull req
     expect(driven.failure).toBeUndefined();
     expect(state.log).toContain('forge:ready');
     expect(announcements(state)).toEqual(['opened', 'pulls_ready', 'review']);
+  });
+
+  test('a held draft whose old run queued a draft notice is announced once when a person marks it ready, its opened comment edited in place', async () => {
+    const state = world();
+    state.replies.vet = JSON.stringify(held);
+    state.pulls = [{ number: 7, state: 'ready', url: pullUrl, head: made }];
+    const legacy = 'I opened a draft pull request for this.';
+    state.effects.merge = [
+      (next) => {
+        adopted(next);
+        next.owed.push({
+          operationId: `${run}:comment:opened`,
+          target: upstreamId.parse('octo/example#12'),
+          slot: `comment:opened:${run}`,
+          desired: legacy,
+          queuedAt: new Date(0),
+        });
+        next.notified.push({
+          key: 'pulls_ready',
+          notice: {
+            kind: 'pulls_ready',
+            draft: true,
+            card: undefined,
+            change: undefined,
+            summary: 'Fix the button',
+            source: undefined,
+            behalf: undefined,
+            pulls: [],
+            risk: undefined,
+          },
+        });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const opened = comments(state).filter(([slot]) => slot.includes(':opened:'));
+    expect(opened.map(([slot]) => slot)).toEqual([
+      `comment:opened:${run}`,
+      `comment:opened:${run}`,
+    ]);
+    expect(opened.at(-1)?.[1]).not.toBe(legacy);
+    const ready = state.notified.filter(
+      (entry) => entry.notice.kind === 'pulls_ready' && entry.notice.draft !== true,
+    );
+    expect(ready).toHaveLength(1);
+    expect(moves(state).filter((stage) => stage.startsWith('review'))).toEqual(['review']);
   });
 
   test.each([

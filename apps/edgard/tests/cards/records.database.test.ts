@@ -485,7 +485,7 @@ describe("the notify port's reply to one person's own request", () => {
 });
 
 describe('the told-ready port', () => {
-  test("tells a ready notice of the run was queued, by the run's own key only", async () => {
+  test("tells a ready notice of the run was queued, by the run's own key only, never one an older release queued for a draft", async () => {
     const run = await runOf('announcing');
     const other = await runOf('announcing');
     const told = async (): Promise<boolean> =>
@@ -508,6 +508,17 @@ describe('the told-ready port', () => {
           max_attempts: 3,
         })
         .execute();
+    expect(await told()).toBe(false);
+    await fresh.database
+      .insertInto('outbox')
+      .values({
+        subscriber: 'person:acme:chat',
+        run_id: run,
+        dedupe_key: `${run}:pulls_ready`,
+        payload: '{"kind":"pulls_ready","draft":true}',
+        max_attempts: 3,
+      })
+      .execute();
     expect(await told()).toBe(false);
     await fresh.database
       .insertInto('outbox')
