@@ -96,7 +96,7 @@ export function filedCard(
 }
 
 /**
- * Names in a run's notice the card filed for its item, its key linked to the card, with a machine-written item's mount as the source, linked to the item; a run whose card is not filed yet keeps its item as the card, and a run of a card on its own tracker is left as it is.
+ * Names in a run's notice the card filed for its item, its key linked to the card, with a machine-written item's mount as the source, linked to the item through the card's finding; a run whose card is not filed yet has no card key, only the item's title with its source and finding, and a run of a card on its own tracker is left as it is.
  * @param settings The run's settings.
  * @param notice The notice.
  * @returns The notice, naming the filed card and the source when the run has them.
@@ -107,9 +107,17 @@ export function filedNotice(settings: unknown, notice: Notice): Notice {
   const { source, filed } = read.data;
   if (source === undefined && filed === undefined) return notice;
   const item = notice.card;
+  const review = notice.kind === 'review_done';
+  const named =
+    filed !== undefined
+      ? { id: filed.key, url: filed.url }
+      : review
+        ? {}
+        : { id: undefined, url: undefined };
   const card: NoticeCard = {
     ...item,
-    ...(filed === undefined ? {} : { id: filed.key, url: filed.url }),
+    ...named,
+    ...(item.url === undefined || review ? {} : { finding: item.url }),
     source: source ?? item.source,
   };
   if (notice.kind === 'pulls_ready') return { ...notice, card, source: source ?? notice.source };

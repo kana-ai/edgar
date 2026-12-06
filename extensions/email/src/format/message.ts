@@ -1,5 +1,6 @@
 import {
   answerWhere,
+  changeWords,
   endedSaid,
   type HealthState,
   type Notice,
@@ -38,14 +39,56 @@ const endedWords = {
 } as const satisfies Record<Extract<Notice, { readonly kind: 'ended' }>['outcome'], string>;
 
 /**
+ * Names a card by its short key and what is said of it, or what is said alone when it has no short key.
+ * @param card The card, if any.
+ * @param what What is said of it: the title, or the change.
+ * @returns The headline, empty when there is nothing to say.
+ */
+function headline(card: NoticeCard | undefined, what: string): string {
+  const id = card?.id?.trim() ?? '';
+  return id === '' ? what : [id, what].filter((part) => part !== '').join(' - ');
+}
+
+/**
  * Names a card by its short key and title, or its title alone.
  * @param card The card, if any.
  * @returns The name, empty when there is no card.
  */
 function cardName(card: NoticeCard | undefined): string {
-  if (card === undefined) return '';
-  const id = card.id?.trim() ?? '';
-  return id === '' ? card.title.trim() : `${id} - ${card.title.trim()}`;
+  return card === undefined ? '' : headline(card, card.title.trim());
+}
+
+/**
+ * Says where a card came from in lower case, in parentheses, with its leading space.
+ * @param source The feeder's name, if any.
+ * @returns The words, or nothing.
+ */
+function fromWords(source: string | undefined): string {
+  const name = source?.trim().toLowerCase() ?? '';
+  return name === '' ? '' : ` (${name})`;
+}
+
+/**
+ * A card's title and where it came from, as a question names it: the source is left out when the title already ends with it.
+ * @param card The card.
+ * @returns The title with its source.
+ */
+function titled(card: NoticeCard): string {
+  const title = card.title.trim();
+  const source = card.source?.trim().toLowerCase() ?? '';
+  return title.toLowerCase().endsWith(`(${source})`) ? title : `${title}${fromWords(source)}`;
+}
+
+/**
+ * The first line of a ready pull request: the kind of change and its summary, then where it came from, as `Bug-fix: summary (source)`.
+ * @param notice The pulls ready notice.
+ * @returns The words.
+ */
+function readyWords(notice: Extract<Notice, { readonly kind: 'pulls_ready' }>): string {
+  const kind = notice.change === undefined ? '' : changeWords[notice.change];
+  const said = notice.summary.trim();
+  const what = kind !== '' && said !== '' ? `${kind}: ${said}` : kind || said;
+  return `${what}${fromWords(notice.source ?? notice.card?.source)}`.trim();
 }
 
 /**
@@ -88,23 +131,28 @@ function updateLine(update: QuestionUpdate): string {
  */
 function contentOf(notice: Notice): Content {
   switch (notice.kind) {
-    case 'pulls_ready':
+    case 'pulls_ready': {
+      const head = notice.draft === true ? 'Draft' : 'Ready for review';
+      const name = headline(notice.card, readyWords(notice));
+      const asker = notice.behalf === undefined ? 'somebody' : personName(notice.behalf);
+      const behalf = asker === 'somebody' ? '' : `On behalf of ${asker}.`;
+      return { subject: `${head}: ${name}`, paragraphs: [name, behalf] };
+    }
     case 'review_done': {
-      const ready =
-        notice.kind === 'pulls_ready' && notice.draft === true ? 'Draft' : 'Ready for review';
-      const head = notice.kind === 'pulls_ready' ? ready : 'Review done';
       const name = cardName(notice.card);
       const asker = notice.behalf === undefined ? 'somebody' : personName(notice.behalf);
       const behalf = asker === 'somebody' ? '' : `On behalf of ${asker}.`;
-      const paragraphs = [name, behalf, notice.summary];
-      return { subject: `${head}: ${name || notice.summary}`, paragraphs };
+      return {
+        subject: `Review done: ${name || notice.summary}`,
+        paragraphs: [name, behalf, notice.summary],
+      };
     }
     case 'question':
     case 'ask':
       return {
-        subject: `Question: ${cardName(notice.card)}`,
+        subject: `Question: ${headline(notice.card, titled(notice.card))}`,
         paragraphs: [
-          cardName(notice.card),
+          headline(notice.card, titled(notice.card)),
           notice.question.replaceAll(answerWhere, '').trim(),
           mailAnswer,
         ],
@@ -157,6 +205,10 @@ function linksOf(notice: Notice): readonly MailLink[] {
       label: `${pull.repository}#${pull.number}: ${pull.title}`,
       url: webLink(pull.url),
     })),
+    {
+      label: 'Original finding',
+      url: webLink(notice.kind === 'review_done' ? undefined : card?.finding),
+    },
     { label: runLinkName(notice), url: webLink(notice.context?.run) },
   ];
   return links.flatMap(({ label, url }) => (url === undefined ? [] : [{ label, url }]));

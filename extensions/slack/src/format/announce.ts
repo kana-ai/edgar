@@ -1,15 +1,8 @@
-import type { ChangeKind, Notice, NoticeCard } from '@edgar/core';
-import { behalf, escaped, link, pullBullets, riskBlock } from './markup';
+import { changeWords, type Notice, type NoticeCard } from '@edgar/core';
+import { behalf, escaped, fromSource, link, pullBullets, riskBlock } from './markup';
 
 /** A notice that announces pull requests: ready for review, or a review done. */
 export type Announced = Extract<Notice, { readonly kind: 'pulls_ready' | 'review_done' }>;
-
-const changeWords = {
-  bug_fix: 'Bug-fix',
-  improvement: 'Improvement',
-  security_fix: 'Security-fix',
-  performance_fix: 'Performance-fix',
-} as const satisfies Record<ChangeKind, string>;
 
 /**
  * The first line: the card's short key linked, then what the change is, which is never a link; with no short key, what the change is stands alone.
@@ -29,11 +22,11 @@ function headline(card: NoticeCard | undefined, what: string): string {
  * @returns The words, escaped.
  */
 function readyLine(notice: Extract<Announced, { readonly kind: 'pulls_ready' }>): string {
-  const where = escaped(notice.source?.trim().toLowerCase() ?? '');
   const kind = notice.change === undefined ? '' : changeWords[notice.change];
   const said = escaped(notice.summary.trim());
   const what = kind !== '' && said !== '' ? `${kind}: ${said}` : kind || said;
-  return `${what}${where === '' ? '' : ` (${where})`}`.trim();
+  const where = fromSource(notice.source ?? notice.card?.source, notice.card?.finding);
+  return `${what}${where}`.trim();
 }
 
 /**

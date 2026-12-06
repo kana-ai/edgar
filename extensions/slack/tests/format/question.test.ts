@@ -35,15 +35,35 @@ describe('questionText, as earlier versions asked the channel', () => {
     );
   });
 
-  test('links the title of a card with no short key, never a tracker id', () => {
+  test('shows the title of a card with no short key as plain text, never linked, never a tracker id', () => {
     const finding = {
       id: undefined,
       url: 'https://app.example.com/tests/code-review',
       title: 'Code changes approved',
       source: undefined,
     };
-    expect(questionText(finding, 'Ok?', '')).toBe(
-      '<https://app.example.com/tests/code-review|Code changes approved>\nRequires a human: Ok?',
+    expect(questionText(finding, 'Ok?', '')).toBe('Code changes approved\nRequires a human: Ok?');
+  });
+
+  test('links the source to the original finding when there is one, and leaves it plain otherwise', () => {
+    const renamed = { ...card, title: 'Improvement: tidy the export', source: 'Scanner' };
+    const found = { ...renamed, finding: 'https://scanner.example.com/findings/41' };
+    expect(questionText(found, 'Ok?', '').split('\n')[0]).toBe(
+      '<https://tracker.example.com/issue/ENG-123|ENG-123> - Improvement: tidy the export (<https://scanner.example.com/findings/41|scanner>)',
+    );
+    expect(questionText(renamed, 'Ok?', '').split('\n')[0]).toEndWith('tidy the export (scanner)');
+  });
+
+  test('a card with no key and no card shows the title with its linked source and no EDGAR suffix', () => {
+    const unfiled = {
+      id: undefined,
+      url: undefined,
+      title: 'Old lodash',
+      source: 'scanner',
+      finding: 'https://scanner.example.com/findings/41',
+    };
+    expect(questionText(unfiled, 'Ok?', '')).toBe(
+      'Old lodash (<https://scanner.example.com/findings/41|scanner>)\nRequires a human: Ok?',
     );
   });
 

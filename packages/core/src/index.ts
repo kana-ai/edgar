@@ -152,6 +152,7 @@ export {
 } from './sources/forge';
 export {
   answerWhere,
+  changeWords,
   endedSaid,
   healthStates,
   notifyChannels,

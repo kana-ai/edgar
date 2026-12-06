@@ -80,6 +80,37 @@ describe('announcement of pulls ready (A7)', () => {
     );
   });
 
+  test('links the source to the original finding, and leaves a finding-less source plain', () => {
+    const base = { ...ready, behalf: undefined, risk: undefined, pulls: [] };
+    const found = {
+      ...base,
+      card: { ...card, finding: 'https://scanner.example.com/findings/41' },
+    };
+    expect(announcement(found, undefined)).toBe(
+      '<https://tracker.example.com/issue/ENG-695|ENG-695> - Security-fix: Check the payload length before slicing it (<https://scanner.example.com/findings/41|audit>)',
+    );
+    expect(announcement(base, undefined)).toEndWith('slicing it (audit)');
+  });
+
+  test('a card with no key shows the summary alone, with a linked source and no card link', () => {
+    const unfiled: Announced = {
+      ...ready,
+      card: {
+        id: undefined,
+        url: undefined,
+        title: 'x',
+        source: 'audit',
+        finding: 'https://scanner.example.com/findings/41',
+      },
+      behalf: undefined,
+      risk: undefined,
+      pulls: [],
+    };
+    expect(announcement(unfiled, undefined)).toBe(
+      'Security-fix: Check the payload length before slicing it (<https://scanner.example.com/findings/41|audit>)',
+    );
+  });
+
   test('says who asked, the card and the change, every pull request, and the merge risk', () => {
     expect(announcement(ready, 'U0123ABCD')).toBe(
       [

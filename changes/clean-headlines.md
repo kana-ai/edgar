@@ -1,0 +1,4 @@
+### Changed
+
+- Every message headline has one shape. A chat message, a mail's subject and its first line, say the card's key, then the kind of change and the summary, then the source in lower case, with no `EDGAR` suffix. The key is linked to the card in chat. The title is plain text, never a link. The source is linked to the original finding when there is one, and a finding whose card is not filed yet shows its title alone, never an item id. A mail now says the kind of change and the source too, and links the original finding. See [Slack](docs/guides/slack.md) and [Email](docs/guides/email.md).
+- An item whose title arrives as JSON gets a short summary as its title when it is taken in: the first of `title`, `summary`, `message` or `name`, else the text cut to 80 characters. The original stays at the start of its body. See [Linear](docs/guides/linear.md).

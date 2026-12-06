@@ -33,6 +33,17 @@ export function link(url: string | undefined, text: string): string {
 }
 
 /**
+ * Names where a card came from in lower case, in parentheses, linked to the original finding when there is one; nothing without a source.
+ * @param source The feeder's name, if any.
+ * @param finding The link to the original finding, if any.
+ * @returns The ` (source)` text with its leading space, or nothing.
+ */
+export function fromSource(source: string | undefined, finding: string | undefined): string {
+  const name = source?.trim().toLowerCase() ?? '';
+  return name === '' ? '' : ` (${link(finding, escaped(name))})`;
+}
+
+/**
  * Names a person by name, never by address: an address keeps only the part before the `@`.
  * @param person The person.
  * @returns Their name, escaped, or `somebody` when there is none.

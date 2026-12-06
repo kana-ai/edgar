@@ -1,3 +1,6 @@
+import { fromThrowing } from '@edgar/core';
+import { z } from 'zod';
+
 /** The NUL character, which Postgres refuses in text and jsonb. */
 export const nul = String.fromCodePoint(0);
 
@@ -37,4 +40,40 @@ export function clipUnits(text: string, max: number): string {
   const cut = text.slice(0, max);
   const last = cut.charCodeAt(cut.length - 1);
   return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+}
+
+/** The longest summary a title that arrived as JSON is replaced by. */
+const summaryLength = 80;
+
+/**
+ * Cuts text at the last whole word within a limit, marking the cut with an ellipsis.
+ * @param text The text, on one line.
+ * @param max The most characters kept before the ellipsis.
+ * @returns The text, or its cut start followed by an ellipsis.
+ */
+function cutAtWord(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max).replace(/\s+\S*$/, '')}…`;
+}
+
+/**
+ * Makes a title people can read: a title that parses as a JSON object or array is replaced by its first string field among `title`, `summary`, `message` and `name`, else by its compact text cut at a word within 80 characters; any other title, including invalid JSON, is returned as it is.
+ * @param title The title as the feeder gave it.
+ * @returns The readable title.
+ */
+export function readableTitle(title: string): string {
+  const text = title.trim();
+  if (!/^[[{]/.test(text)) return title;
+  const parsed = fromThrowing(
+    (): unknown => JSON.parse(text),
+    () => undefined,
+  );
+  if (!parsed.ok || typeof parsed.value !== 'object' || parsed.value === null) return title;
+  const fields = z.record(z.string(), z.unknown()).safeParse(parsed.value);
+  const named = (fields.success ? ['title', 'summary', 'message', 'name'] : [])
+    .map((key) => fields.data?.[key])
+    .find((value): value is string => typeof value === 'string' && value.trim() !== '');
+  return cutAtWord(
+    (named ?? JSON.stringify(parsed.value)).replace(/\s+/g, ' ').trim(),
+    summaryLength,
+  );
 }

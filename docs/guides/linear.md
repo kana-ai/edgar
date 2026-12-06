@@ -191,3 +191,5 @@ Every code is in [Error codes](../reference/errors.md#linear-extension).
 | Filing from chat fails                             | Set `teams`; a card is filed in the first team.                                          |
 
 A worker polls only feeders whose workflow it loads, and it loads `card.to-pr` only with the session variables set.
+
+When an item's title arrives as JSON, such as a log line, intake keeps a short summary as the title: the first of `title`, `summary`, `message` or `name`, else the text cut to 80 characters. The original stays at the start of the body.
