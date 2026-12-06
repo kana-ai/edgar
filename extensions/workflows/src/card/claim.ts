@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { ok, problem, type CallFailure, type Result } from '@edgar/core';
 import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
@@ -44,22 +45,64 @@ function touches(left: LineRange, right: LineRange): boolean {
   return left.start <= right.start + right.count && right.start <= left.start + left.count;
 }
 
+/** One changed range as a diff shows it: the line right before it, the lines it removes and adds, and the line right after it, empty at the start or end of the file. */
+export interface RangeLines {
+  readonly before: string;
+  readonly removed: readonly string[];
+  readonly added: readonly string[];
+  readonly after: string;
+}
+
+/** A line with no letter or digit, such as a blank line, a brace or punctuation. */
+const trivialLine = /^[\p{P}\p{S}\s]*$/u;
+
 /**
- * Whether two ranges are the same change wherever it sits: the same count of base lines replaced by the same added lines, by their hash, at any line, since a commit above them moves both; a range that only removes lines must also start at the same line, since what it removes is not hashed.
+ * Names a changed range by the first 16 hex characters of the sha256 of the line before it, the lines it removes and adds, and the line after it, so two ranges with the same name make the same change in the same place of the same text; a range of only blank, brace or punctuation lines gets no name, since such lines alone say nothing about the change.
+ * @param range The range's lines.
+ * @returns The name, empty for a range of only such lines.
+ */
+export function changeHash(range: RangeLines): string {
+  if ([...range.removed, ...range.added].every((line) => trivialLine.test(line))) return '';
+  const text = JSON.stringify([range.before, range.removed, range.added, range.after]);
+  return createHash('sha256').update(text).digest('hex').slice(0, 16);
+}
+
+/**
+ * Whether two ranges are the same change: the same count of base lines and the same named lines, as `changeHash` names them; a range with no name is never the same as another.
  * @param range One range.
  * @param their The other range.
  * @returns True when they are the same change.
  */
 function equal(range: LineRange, their: LineRange): boolean {
-  const placed = range.added !== '' || their.start === range.start;
-  return placed && their.count === range.count && their.added === range.added;
+  return range.added !== '' && their.count === range.count && their.added === range.added;
+}
+
+/**
+ * Whether the other change holds every range of one file of the run's, all moved by one offset, since a commit above them moves them together; a file the run keeps whole, or one the other change does not touch, is never held.
+ * @param file The run's file.
+ * @param theirs The other change's same file, if it touches it.
+ * @returns True when it holds the whole file's change.
+ */
+function contained(file: ChangedLines, theirs: ChangedLines | undefined): boolean {
+  const [first] = file.ranges;
+  if (first === undefined || theirs === undefined) return false;
+  return theirs.ranges
+    .filter((their) => equal(first, their))
+    .some((anchor) =>
+      file.ranges.every((range) =>
+        theirs.ranges.some(
+          (their) =>
+            their.start - range.start === anchor.start - first.start && equal(range, their),
+        ),
+      ),
+    );
 }
 
 /** How another change stands against the run's: the same change on every range the run changes, some of the same lines changed differently, a shared file whose changed lines cannot be read, or apart. */
 export type Likeness = 'same' | 'different' | 'unknown' | 'apart';
 
 /**
- * Tells how another change stands against the run's: the same only when every range of every file the run changes is in the other change, as `equal` says; a shared file either side keeps whole, added or deleted whole or past the range limit, is unknown, never the same; ranges of a shared file that touch, as `touches` says, are different; any other change is apart.
+ * Tells how another change stands against the run's: the same only when it holds the run's whole change, every file as `contained` says; a shared file either side keeps whole, added or deleted whole or past the range limit, is unknown, never the same; ranges of a shared file that touch, as `touches` says, are different; any other change is apart.
  * @param own The run's changed lines.
  * @param other The other change's changed lines.
  * @returns How they stand.
@@ -70,10 +113,7 @@ export function likeness(own: readonly ChangedLines[], other: readonly ChangedLi
   if (shared.length === 0) return 'apart';
   if (shared.some((file) => file.ranges.length === 0 || theirsOf(file.path)?.ranges.length === 0))
     return 'unknown';
-  const same = own.every((file) =>
-    file.ranges.every((range) => theirsOf(file.path)?.ranges.some((their) => equal(range, their))),
-  );
-  if (same) return 'same';
+  if (own.every((file) => contained(file, theirsOf(file.path)))) return 'same';
   const near = shared.some((file) =>
     file.ranges.some((range) => theirsOf(file.path)?.ranges.some((their) => touches(range, their))),
   );

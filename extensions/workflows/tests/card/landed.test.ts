@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
 import { describe, expect, test } from 'bun:test';
 import { err, ok, type ClosedPull, type Forge, type ProviderError } from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
+import { changeHash, likeness } from '../../src/card/claim';
 import { patchLines } from '../../src/card/landed';
 import { cardToPr } from '../../src/card/workflow';
 import { Seen, Vetted, type ChangedLines } from '../../src/shared/state';
@@ -125,20 +125,68 @@ function endedComment(state: World): unknown {
 }
 
 describe('patchLines', () => {
-  test('reads a replaced line as the base line it replaces, with the hash of the line it adds', () => {
-    const added = createHash('sha256').update('    "minimatch": "^3.1.2",').digest('hex');
+  test('reads a replaced line as the base line it replaces, named with the lines around it and the lines it removes and adds', () => {
+    const added = changeHash({
+      before: '    "express": "^4.18.2",',
+      removed: ['    "minimatch": "^3.0.4",'],
+      added: ['    "minimatch": "^3.1.2",'],
+      after: '    "semver": "^7.5.4",',
+    });
     expect(patchLines({ path: 'package.json', patch: upgrade })).toEqual({
       path: 'package.json',
-      ranges: [{ start: 42, count: 1, added: added.slice(0, 16) }],
+      ranges: [{ start: 42, count: 1, added }],
     });
   });
 
   test('reads an insertion as lines added after the line before it, and a file with no patch as whole', () => {
     const inserted = patchLines({ path: 'list.txt', patch: '@@ -10,3 +10,4 @@\n a\n b\n+c\n d' });
-    expect(inserted.ranges).toEqual([
-      { start: 11, count: 0, added: createHash('sha256').update('c').digest('hex').slice(0, 16) },
-    ]);
+    const added = changeHash({ before: 'b', removed: [], added: ['c'], after: 'd' });
+    expect(inserted.ranges).toEqual([{ start: 11, count: 0, added }]);
     expect(patchLines({ path: 'logo.png' })).toEqual({ path: 'logo.png', ranges: [] });
+  });
+});
+
+describe('a change another change holds', () => {
+  const own = (patch: string) => [patchLines({ path: 'package.json', patch })];
+
+  test('the very same upgrade 5 lines lower, after a commit above it, is the same', () => {
+    expect(
+      likeness(own(upgrade), own(upgrade.replace('@@ -40,7 +40,7 @@', '@@ -45,7 +45,7 @@'))),
+    ).toBe('same');
+  });
+
+  test('a run whose new test file the other change does not have is never held', () => {
+    const tested = [...own(upgrade), { path: 'tests/minimatch.test.ts', ranges: [] }];
+    expect(likeness(tested, own(upgrade))).not.toBe('same');
+  });
+
+  test('a closing brace changed the same way 850 lines away is never the same', () => {
+    const brace = (line: number) => `@@ -${line},3 +${line},3 @@\n run();\n-}\n+};\n stop();`;
+    expect(likeness(own(brace(10)), own(brace(860)))).not.toBe('same');
+    expect(likeness(own(brace(10)), own(brace(10)))).not.toBe('same');
+  });
+
+  test('two ranges each found in the other change but moved by different offsets are not the same', () => {
+    const two = (first: number, second: number) =>
+      [
+        `@@ -${first},3 +${first},3 @@`,
+        ' const a = 1;',
+        '-const b = 2;',
+        '+const b = 3;',
+        ' const c = 4;',
+        `@@ -${second},3 +${second},3 @@`,
+        ' const x = 1;',
+        '-const y = 2;',
+        '+const y = 3;',
+        ' const z = 4;',
+      ].join('\n');
+    expect(likeness(own(two(10, 50)), own(two(15, 55)))).toBe('same');
+    expect(likeness(own(two(10, 50)), own(two(15, 60)))).not.toBe('same');
+  });
+
+  test('the same new line with other lines around it is not the same', () => {
+    const moved = upgrade.replace('     "express": "^4.18.2",', '     "chalk": "^5.3.0",');
+    expect(likeness(own(upgrade), own(moved))).not.toBe('same');
   });
 });
 
@@ -436,6 +484,38 @@ describe('a run that waited for an open run changing the same lines differently'
     expect(driven.cancelled?.code).toBe('error_change_covered');
     expect(endedComment(state)).toContain(`already merged in ${mergedNear}`);
     expect(state.drafts).toEqual([]);
+  });
+
+  test('starts again from a fresh checkout at most once a run, though another awaited pull request merges after it', async () => {
+    const state = waitingOn(otherVersion);
+    const second = 'https://example.com/octo/example/pull/40';
+    const near = patchLines({ path: 'package.json', patch: otherVersion });
+    state.effects['implement'] = [
+      () => undefined,
+      (now) => {
+        now.claims = [{ title: 'Bump minimatch to 3.1.0', pull: second, hunks: [near] }];
+      },
+    ];
+    state.effects['overlap-wait']?.push((now) => {
+      now.claims = [];
+      now.closedPulls = ok([
+        closedPull(40, 'merged', 'Bump minimatch to 3.1.0'),
+        closedPull(39, 'merged', 'Bump minimatch to 3.1.1'),
+      ]);
+      now.patches.set(40, [{ path: 'package.json', patch: otherVersion }]);
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'overlap-wait')).toHaveLength(2);
+    expect(driven.reached.filter((step) => step === 'slot')).toHaveLength(2);
+  });
+
+  test('a run pinned to a base commit never starts again from a fresh checkout, and goes on', async () => {
+    const state = waitingOn(otherVersion);
+    const driven = await drive(flow(state), state, { ...team, base });
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached).toContain('overlap-again');
+    expect(driven.reached.filter((step) => step === 'slot')).toHaveLength(1);
   });
 
   test('a check after the wait may take the list the forge kept and reads at most 3 pages', async () => {

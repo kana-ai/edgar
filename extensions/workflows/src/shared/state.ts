@@ -222,7 +222,7 @@ export const LandedPull = z.strictObject({
 /** A pull request of the project's repository merged or closed lately. */
 export type LandedPull = z.infer<typeof LandedPull>;
 
-/** After the card was marked seen: the run input, the project, and the project's other open cards Edgar has runs for, so triage can spot a duplicate, the project's pull requests merged or closed lately that touch what the card fixes, read after it, and the other projects a finding can be moved to; a state stored before any was read has none. `waits` counts the times triage waited for an earlier run to plan, absent before the first, and `retriaged` is set once triage was sent back about a scanner finding's close or a "person" Edgar should not hand on, absent before, so it is sent back at most once a run, with `retriage` holding what triage hears that time, apart from `reask`, so the format and elsewhere send-backs keep their own once. */
+/** After the card was marked seen: the run input, the project, and the project's other open cards Edgar has runs for, so triage can spot a duplicate, the project's pull requests merged or closed lately that touch what the card fixes, read after it, and the other projects a finding can be moved to; a state stored before any was read has none. `waits` counts the times triage waited for an earlier run to plan, absent before the first, and `retriaged` is set once triage was sent back about a scanner finding's close or a "person" Edgar should not hand on, absent before, so it is sent back at most once a run, with `retriage` holding what triage hears that time, apart from `reask`, so the format and elsewhere send-backs keep their own once. `rebased` is the merged pull request a run waited for and then started again from on a fresh checkout of the new base, kept through every later jump so that happens at most once a run. */
 export const Seen = z.strictObject({
   input: RunInput,
   project: ProjectFacts,
@@ -233,6 +233,7 @@ export const Seen = z.strictObject({
   retriaged: z.int().min(1).max(1).exactOptional(),
   retriage: Reask.omit({ step: true }).exactOptional(),
   reask,
+  rebased: LandedPull.exactOptional(),
 });
 
 /** A run's checkout: its folder, the commit it was made at, when that commit was read as the head of the default branch, absent for a pinned base and a checkout stored before it was kept, and the local commit the last review round saved the change in, which the push lays on the branch with the commits before it, with how many review fix passes it saved, so a pass number is never used twice, across a plan made again or a retry too; a checkout no round saved yet, or one stored before rounds were saved, has neither. */
@@ -336,11 +337,10 @@ export const Deciding = Triaged.extend({
   }),
 });
 
-/** After the plan was saved and the input and configuration frozen; a run sent back to a fresh checkout because a pull request it waited for merged keeps that pull request, so it makes only what is left there, once. */
+/** After the plan was saved and the input and configuration frozen. */
 export const Planned = Triaged.extend({
   plan: Plan,
   frozen: z.strictObject({ input: json, configuration: json, digest: z.string() }),
-  rebased: LandedPull.exactOptional(),
 });
 
 /** The lines a finding is about, 1-based on the new side of the change, first to last. */

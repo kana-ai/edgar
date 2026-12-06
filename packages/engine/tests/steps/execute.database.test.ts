@@ -16,6 +16,7 @@ import {
 import { enqueueNotice } from '../../src/delivery/notify';
 import { rateLimitWaits } from '../../src/machine/decide';
 import { reap } from '../../src/scheduler/reaper';
+import { wakeDue } from '../../src/scheduler/wake';
 import { executeStep, insertStep } from '../../src/steps/execute';
 import { cancelHeld, type Execution, type StepRow } from '../../src/steps/settle';
 import { callMarginSeconds, newLeaseToken, type Fence } from '../../src/store/leases';
@@ -720,6 +721,63 @@ describe('executeStep', () => {
     const capped = await waited(false);
     expect(capped.wake_at).toEqual(capped.deadline_at);
     expect(capped.deadline_at.getTime()).toBeLessThan(Date.now() + 120_000);
+  });
+
+  test('stops the deadline clock while a time wait waits, so a run that waits 3 days keeps exactly the working time it had and runs its next step', async () => {
+    const fence = await runningRun(database());
+    await database()
+      .updateTable('runs')
+      .set({ deadline_at: sql<Date>`now() + interval '60 seconds'` })
+      .where('id', '=', fence.runId)
+      .execute();
+    const pause = defineWaitStep({
+      name: 'pause',
+      stage: 0,
+      kind: 'wait',
+      on: 'time',
+      timeoutSeconds: 3 * 86_400,
+      input: z.string(),
+      output: z.unknown(),
+    });
+    expect(await executeStep(execution(fence), pause, await stepOf(fence, pause))).toEqual(
+      ok({ step: 'waiting', run: 'waiting' }),
+    );
+    const left = () =>
+      database()
+        .selectFrom('runs')
+        .select(['status', 'deadline_at'])
+        .select(sql<number>`extract(epoch from deadline_at - now())::float`.as('seconds'))
+        .select(sql<number>`extract(epoch from wake_at - now())::float`.as('wakes'))
+        .where('id', '=', fence.runId)
+        .executeTakeFirstOrThrow();
+    const entered = await left();
+    expect(entered.wakes).toBeGreaterThan(3 * 86_400 - 5);
+    expect(entered.seconds - entered.wakes).toBeCloseTo(60, 0);
+    await database()
+      .updateTable('runs')
+      .set({
+        wake_at: sql<Date>`wake_at - interval '3 days 5 seconds'`,
+        deadline_at: sql<Date>`deadline_at - interval '3 days 5 seconds'`,
+      })
+      .where('id', '=', fence.runId)
+      .execute();
+    await database().deleteFrom('leases').where('subject_id', '=', fence.runId).execute();
+    await wakeDue(database(), release, 100);
+    const woken = await left();
+    expect(woken.status).toBe('pending');
+    expect(woken.seconds).toBeCloseTo(60, 0);
+    const next = defineLocalStep({
+      name: 'next',
+      stage: 0,
+      kind: 'local',
+      input: z.string(),
+      output: z.string(),
+      run: async () => ok('done'),
+    });
+    const later = await runningRun(database());
+    const resumed = { ...execution(later), deadline: woken.deadline_at };
+    const outcome = await executeStep(resumed, next, await stepOf(later, next));
+    expect(outcome.ok && outcome.value.step).toBe('succeeded');
   });
 
   test('finishes a wait step with a signal sent before the step started', async () => {

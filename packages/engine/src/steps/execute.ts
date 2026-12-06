@@ -21,6 +21,7 @@ import { boardOfStep, showBoard } from '../delivery/board';
 import { enqueueAsk } from '../delivery/notify';
 import { errors } from '../error';
 import { recover } from '../machine/recover';
+import { moved } from '../scheduler/wake';
 import { commit, type FailureFacts } from '../store/guard';
 import { replaying } from '../store/replay';
 import { consumeSignal, refuseSignal, tellAnswered, type ConsumedSignal } from '../store/signals';
@@ -350,7 +351,7 @@ async function askedReplay(
 }
 
 /**
- * Starts a wait or resumes one: with the run locked first, a kept signal of the wait's name that its output schema reads finishes it on either entry, and one it cannot read is refused; otherwise a replay at a person wait ends as asked, and any other run waits until its limit, capped by the run's deadline unless the wait outlives it, when the deadline moves to the wait's end, or with no limit for a person wait without one; a person wait also queues its question's ask.
+ * Starts a wait or resumes one: with the run locked first, a kept signal of the wait's name that its output schema reads finishes it on either entry, and one it cannot read is refused; otherwise a replay at a person wait ends as asked, and any other run waits until its limit: a time wait to its own limit with the run's deadline clock stopped, the deadline moved by the wait on entry, and by any lateness on wake; another wait capped by the run's deadline unless it outlives it, when the deadline moves to the wait's end, or with no limit for a person wait without one; a person wait also queues its question's ask.
  * @param execution The execution.
  * @param definition The step definition.
  * @param row The step row, pending or waiting.
@@ -372,8 +373,11 @@ async function runWait(
       definition.timeoutSeconds === null
         ? null
         : sql<Date>`now() + make_interval(secs => ${definition.timeoutSeconds})`;
-    const outlives = definition.outlivesDeadline === true && ends !== null;
-    const limit = ends === null || outlives ? ends : sql<Date>`least(${ends}, deadline_at)`;
+    const timed = definition.on === 'time' && definition.timeoutSeconds !== null;
+    const outlives = !timed && definition.outlivesDeadline === true && ends !== null;
+    const limit =
+      ends === null || outlives || timed ? ends : sql<Date>`least(${ends}, deadline_at)`;
+    const stopped = timed && row.status === 'pending' ? moved(definition.timeoutSeconds) : {};
     const wakeAt = row.status === 'waiting' ? sql<Date>`coalesce(wake_at, ${limit})` : limit;
     const left = await leave(open, execution, {
       ...commitBase(execution),
@@ -385,6 +389,7 @@ async function runWait(
           wait_signal: name,
           wake_at: wakeAt,
           ...(outlives ? { deadline_at: sql<Date>`greatest(deadline_at, ${wakeAt})` } : {}),
+          ...stopped,
         },
       },
       ...(row.status === 'pending' ? { step: { id: row.id, from: 'pending', to: 'waiting' } } : {}),

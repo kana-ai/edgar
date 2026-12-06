@@ -20,7 +20,7 @@ import {
   type DatabaseTransaction,
   type DatabaseURL,
 } from '@edgar/database';
-import { sql } from 'kysely';
+import { sql, type RawBuilder } from 'kysely';
 import pg from 'pg';
 import { tellEnded } from '../delivery/endings';
 import type { RunPage } from '../delivery/notify';
@@ -38,11 +38,11 @@ export const rearmed = {
 };
 
 /**
- * What a rate-limit wait sets on its run: the deadline moved by the wait, with the window it had kept, so a later answer grants no more than before.
- * @param seconds The wait.
+ * What a rate-limit wait, and a time wait, sets on its run: the deadline moved by the wait, with the window it had kept, so a later answer grants no more than before and waiting never spends the run's working time.
+ * @param seconds The wait, or an expression of it.
  * @returns The columns to set.
  */
-export function moved(seconds: number) {
+export function moved(seconds: number | RawBuilder<number>) {
   return {
     deadline_seconds: deadlineWindow,
     deadline_at: sql<Date>`deadline_at + make_interval(secs => ${seconds})`,
@@ -293,8 +293,11 @@ function closes(
   return definition?.kind === 'wait' && definition.on === 'person' && definition.closes === true;
 }
 
+/** What a time wait that ends sets on its run: the deadline moved on by however late the wake came, since entering the wait moved it by the wait itself, so the run keeps exactly the working time it had left. */
+const late = moved(sql<number>`greatest(0, extract(epoch from now() - wake_at))`);
+
 /**
- * Sends a due waiting run back to the queue with its waiting step done and no output, so the step after it goes on; a person wait that closed also gets its deadline window again, as an answer would give it.
+ * Sends a due waiting run back to the queue with its waiting step done and no output, so the step after it goes on; a person wait that closed also gets its deadline window again, as an answer would give it, and a time wait keeps the working time it had left.
  * @param open The run's own transaction.
  * @param woken The run, who wakes it, the release writing, its waiting step and what it waited on.
  * @returns That it was woken, or a refusal that rolls back.
@@ -317,7 +320,7 @@ async function wokenUp(
     run: {
       from: 'waiting',
       to: 'pending',
-      set: { ...unwaited, ...(wait === 'person' ? rearmed : {}) },
+      set: { ...unwaited, ...(wait === 'person' ? rearmed : {}), ...(wait === 'time' ? late : {}) },
     },
     ...(step === undefined ? {} : { step: { id: step, from: 'waiting', to: 'succeeded' } }),
     event: { type: 'run_woken', data: { wait } },

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   inBackground,
   ok,
@@ -21,7 +20,7 @@ import {
   type Seen,
   type Vetted,
 } from '../shared/state';
-import { likeness, type Likeness } from './claim';
+import { changeHash, likeness, type Likeness } from './claim';
 
 /** How far back a pull request closed without merging still counts, in days. */
 const closedDays = 30;
@@ -38,17 +37,21 @@ const candidateLimit = 10;
 /** A hunk header, with the first old line number. */
 const hunkHeader = /^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@/;
 
-/** One range of base lines a patch replaces, filled while the patch is read. */
+/** One range of base lines a patch replaces, filled while the patch is read: its first base line, how many it replaces, the line before it, its removed and added lines, and the line after it once read. */
 interface PatchRange {
   start: number;
   count: number;
+  readonly before: string;
+  readonly removed: string[];
   readonly added: string[];
+  after: string;
 }
 
-/** Where the reading of a patch stands: the next old line number, and whether the line before was a change. */
+/** Where the reading of a patch stands: the next old line number, whether the line before was a change, and the last unchanged line of the hunk, empty at its start. */
 interface PatchPosition {
   old: number;
   changing: boolean;
+  context: string;
 }
 
 /**
@@ -59,47 +62,61 @@ interface PatchPosition {
  */
 function rangeLine(ranges: PatchRange[], position: PatchPosition, line: string): void {
   const removed = line.startsWith('-');
+  const text = line.slice(1);
   const last = ranges.at(-1);
   if (!position.changing || last === undefined) {
     const start = removed ? position.old : Math.max(0, position.old - 1);
-    ranges.push({ start, count: removed ? 1 : 0, added: removed ? [] : [line.slice(1)] });
-  } else if (!removed) last.added.push(line.slice(1));
+    const lines = { removed: removed ? [text] : [], added: removed ? [] : [text] };
+    ranges.push({ start, count: removed ? 1 : 0, before: position.context, ...lines, after: '' });
+  } else if (!removed) last.added.push(text);
   else {
     if (last.count === 0) last.start = position.old;
     last.count += 1;
+    last.removed.push(text);
   }
   position.changing = true;
   if (removed) position.old += 1;
 }
 
 /**
- * Reads a file's patch into the base lines it replaces, as a run records its own change: each range with the first 16 hex characters of the sha256 of the lines it adds; a file the forge sent no patch for stands for the whole file.
+ * Reads one unchanged line of a hunk: the range it follows, if any, takes it as the line after it.
+ * @param ranges The ranges so far; updated.
+ * @param position Where the reading stands; updated.
+ * @param text The line, without its marker.
+ */
+function contextLine(ranges: PatchRange[], position: PatchPosition, text: string): void {
+  const last = ranges.at(-1);
+  if (position.changing && last !== undefined) last.after = text;
+  position.changing = false;
+  position.context = text;
+  position.old += 1;
+}
+
+/**
+ * Reads a file's patch into the base lines it replaces, as a run records its own change: each range named by `changeHash`; a file the forge sent no patch for stands for the whole file.
  * @param file The file and its patch.
  * @returns The changed lines.
  */
 export function patchLines(file: FilePatch): ChangedLines {
   if (file.patch === undefined) return { path: file.path, ranges: [] };
   const ranges: PatchRange[] = [];
-  const position: PatchPosition = { old: 0, changing: false };
+  const position: PatchPosition = { old: 0, changing: false, context: '' };
   for (const line of file.patch.split('\n')) {
     const hunk = hunkHeader.exec(line);
-    if (line.startsWith('+') || line.startsWith('-')) {
-      rangeLine(ranges, position, line);
-      continue;
+    if (line.startsWith('+') || line.startsWith('-')) rangeLine(ranges, position, line);
+    else if (line.startsWith(' ')) contextLine(ranges, position, line.slice(1));
+    else if (hunk !== null) {
+      position.old = Number(hunk[1]);
+      position.changing = false;
+      position.context = '';
     }
-    if (hunk !== null) position.old = Number(hunk[1]);
-    else if (line.startsWith(' ')) position.old += 1;
-    position.changing = false;
   }
   return {
     path: file.path,
-    ranges: ranges.map(({ start, count, added }) => ({
-      start,
-      count,
-      added:
-        added.length === 0
-          ? ''
-          : createHash('sha256').update(added.join('\n')).digest('hex').slice(0, 16),
+    ranges: ranges.map((range) => ({
+      start: range.start,
+      count: range.count,
+      added: changeHash(range),
     })),
   };
 }

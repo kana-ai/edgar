@@ -139,10 +139,43 @@ describe('likeness', () => {
     expect(likeness(minimatch, shifted(otherMinimatch, 5))).toBe('apart');
   });
 
-  test('removing the same count of lines elsewhere is never the same, since what is removed is not hashed', () => {
-    const removed = [{ path: 'yarn.lock', ranges: [{ start: 10, count: 3, added: '' }] }];
-    expect(likeness(removed, removed)).toBe('same');
-    expect(likeness(removed, shifted(removed, 5))).toBe('apart');
+  test('a range with no name, of only blank, brace or punctuation lines, is never the same', () => {
+    const braces = [{ path: 'yarn.lock', ranges: [{ start: 10, count: 3, added: '' }] }];
+    expect(likeness(braces, braces)).toBe('different');
+    expect(likeness(braces, shifted(braces, 5))).toBe('apart');
+  });
+
+  test('ranges each found in the other change but moved by different offsets are never the same', () => {
+    const uneven = [
+      { path: 'package.json', ranges: [{ start: 47, count: 1, added: '1a1a1a1a1a1a1a1a' }] },
+      { path: 'yarn.lock', ranges: [{ start: 1211, count: 4, added: '2b2b2b2b2b2b2b2b' }] },
+    ];
+    expect(likeness(minimatch, uneven)).toBe('same');
+    const twoRanges = [
+      {
+        path: 'yarn.lock',
+        ranges: [
+          { start: 100, count: 1, added: '1a1a1a1a1a1a1a1a' },
+          { start: 200, count: 1, added: '2b2b2b2b2b2b2b2b' },
+        ],
+      },
+    ];
+    const skewed = [
+      {
+        path: 'yarn.lock',
+        ranges: [
+          { start: 105, count: 1, added: '1a1a1a1a1a1a1a1a' },
+          { start: 210, count: 1, added: '2b2b2b2b2b2b2b2b' },
+        ],
+      },
+    ];
+    expect(likeness(twoRanges, shifted(twoRanges, 5))).toBe('same');
+    expect(likeness(twoRanges, skewed)).not.toBe('same');
+  });
+
+  test('a run whose new file the other change never has is never held', () => {
+    const withTest = [...minimatch, { path: 'tests/minimatch.test.ts', ranges: [] }];
+    expect(likeness(withTest, minimatch)).toBe('different');
   });
 
   test('a change that misses one of the files the run changes is never the same', () => {

@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { err, ok, problem, runId as runIdSchema, type Problem, type Result } from '@edgar/core';
 import { gitPort, errors as runtimeErrors, type GitPort, type Slots } from '@edgar/runtime';
-import { createHash } from 'node:crypto';
+import { changeHash } from '@edgar/extension-workflows';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -447,7 +447,7 @@ describe('the tree port', () => {
     );
   });
 
-  test('reads the base lines each file of the change replaces, as a diff with no context gives them, and a file added or deleted whole', async () => {
+  test('reads the base lines each file of the change replaces, each named with the lines around it and the lines it removes and adds, and a file added or deleted whole', async () => {
     const upgrade = [
       'diff --git a/package.json b/package.json',
       'index 1111111..2222222 100644',
@@ -474,18 +474,36 @@ describe('the tree port', () => {
       unchecked,
       signal,
     );
-    const added = (...lines: readonly string[]) =>
-      createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 16);
+    const named = (before: string, removed: string[], added: string[], after: string) =>
+      changeHash({ before, removed, added, after });
+    const lodash = '    "lodash": "4.17.21",';
+    const semver = '    "semver": "7.5.4",';
     expect(tree.ok && tree.value.hunks).toEqual([
       { path: 'gone.txt', ranges: [] },
-      { path: 'keep.txt', ranges: [{ start: 2, count: 1, added: added('B', 'c') }] },
+      {
+        path: 'keep.txt',
+        ranges: [{ start: 2, count: 1, added: named('a', ['b'], ['B', 'c'], '') }],
+      },
       { path: 'café menu.txt', ranges: [] },
       {
         path: 'package.json',
         ranges: [
-          { start: 42, count: 1, added: added('    "minimatch": "3.1.2",') },
-          { start: 43, count: 0, added: added('    "tar": "6.2.1",') },
-          { start: 91, count: 2, added: '' },
+          {
+            start: 42,
+            count: 1,
+            added: named(
+              lodash,
+              ['    "minimatch": "3.0.4",'],
+              ['    "minimatch": "3.1.2",'],
+              semver,
+            ),
+          },
+          {
+            start: 43,
+            count: 0,
+            added: named(semver, [], ['    "tar": "6.2.1",'], '    "ws": "8.17.1"'),
+          },
+          { start: 91, count: 2, added: named('a', ['b', 'c'], [], '') },
         ],
       },
     ]);
