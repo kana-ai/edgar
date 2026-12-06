@@ -388,36 +388,27 @@ describe('a review done', () => {
       notice.kind === 'review_done' ? notice.behalf : undefined,
     );
     const ada = { name: 'Ada', email: 'Ada@Example.com', chatUser: 'U0ADA00001' };
-    expect(named).toEqual([
-      { ...ada, emails: ['ada@example.com'] },
-      { ...ada, emails: ['ada@example.com'] },
-    ]);
+    expect(named).toEqual([ada, ada]);
   });
 
-  test('gives every address known for whoever it is on behalf of, the sign-in address first, when they linked no chat account', async () => {
-    const { run } = await askedRun({ linked: false });
+  test('never names whoever it is on behalf of by the chat account of the person who asked for the run', async () => {
+    const { run } = await askedRun();
     const { notifier, posts } = chat();
-    const behalf = { name: 'Ada', email: 'ada@acme-labs.example.com' };
+    const behalf = { name: 'Grace', email: 'grace@example.com' };
     await reviewed(run, { ...done, behalf });
     await deliver(notifier);
     const notice = posts[0]?.notice;
-    expect(notice?.kind === 'review_done' ? notice.behalf : undefined).toEqual({
-      ...behalf,
-      emails: ['ada@example.com', 'ada@acme-labs.example.com'],
-    });
+    expect(notice?.kind === 'review_done' ? notice.behalf : undefined).toEqual(behalf);
   });
 
-  test('names a person nobody signed in as by the address the notice gives only', async () => {
-    const run = await seedRun(database(), await seedProject(database()));
+  test('names a person who left the workspace by no chat account', async () => {
+    const { run } = await askedRun({ left: true });
     const { notifier, posts } = chat();
-    const behalf = { name: 'grace@example.com', email: 'grace@example.com' };
+    const behalf = { name: 'Ada', email: 'ada@example.com' };
     await reviewed(run, { ...done, behalf });
     await deliver(notifier);
     const notice = posts[0]?.notice;
-    expect(notice?.kind === 'review_done' ? notice.behalf : undefined).toEqual({
-      ...behalf,
-      emails: ['grace@example.com'],
-    });
+    expect(notice?.kind === 'review_done' ? notice.behalf : undefined).toEqual(behalf);
   });
 
   test('is still posted in the channel when nobody asked for the run, and messages nobody', async () => {

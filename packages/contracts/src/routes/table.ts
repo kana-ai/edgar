@@ -29,7 +29,6 @@ import {
   NotifyChoice,
   NotifyTestSent,
   ReviewLevelChoice,
-  ChatLinkInput,
 } from '../wire/notifications';
 import { Releases, ReleasesQuery } from '../wire/releases';
 import { Events, EventsQuery } from '../wire/events';
@@ -173,7 +172,7 @@ export const routes = {
     method: 'POST',
     path: '/v1/account/notifications/chat',
     role: 'viewer',
-    input: ChatLinkInput,
+    input: nothing,
     output: Notifications,
     refusals: findRefusals,
     mcp: false,

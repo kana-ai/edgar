@@ -207,17 +207,12 @@ describe('chatAccountOf', () => {
     expect(asked).toEqual([]);
   });
 
-  test('tries each address the person is known by, the sign-in address first, and names the first account found', async () => {
-    const { people, asked } = knowing({ email: 'ada@acme-labs.example.com', user: 'U0ADA00002' });
-    const person = { ...ada, emails: ['ada@example.com', 'ada@acme-labs.example.com'] };
-    expect(await chatAccountOf(people, person, signal)).toEqual(ok('U0ADA00002'));
-    expect(asked).toEqual(['ada@example.com', 'ada@acme-labs.example.com']);
-  });
-
-  test('names nobody once every address misses', async () => {
-    const { people, asked } = knowing({ email: 'nobody@example.com', user: 'U0NOBODY01' });
-    const person = { ...ada, emails: ['ada@acme-labs.example.com'] };
-    expect(await chatAccountOf(people, person, signal)).toEqual(ok(undefined));
-    expect(asked).toEqual(['ada@acme-labs.example.com', 'ada@example.com']);
+  test('looks up the address of a person who linked no account, and names nobody when it misses', async () => {
+    const { people, asked } = knowing({ email: 'ada@example.com', user: 'U0ADA00001' });
+    const grace = { name: 'Grace', email: 'grace@example.com' };
+    expect(await chatAccountOf(people, ada, signal)).toEqual(ok('U0ADA00001'));
+    expect(await chatAccountOf(people, grace, signal)).toEqual(ok(undefined));
+    expect(await chatAccountOf(people, undefined, signal)).toEqual(ok(undefined));
+    expect(asked).toEqual(['ada@example.com', 'grace@example.com', undefined]);
   });
 });

@@ -3,6 +3,7 @@ import {
   notifyDefaults,
   ok,
   type CallFailure,
+  type LinkedChatAccounts,
   type MemberId,
   type Notice,
   type NoticePerson,
@@ -178,38 +179,27 @@ export async function requesterOf(
   return found[0] === undefined ? null : memberId.parse(found[0].id);
 }
 
-/** A member as a chat notice names them: the address they signed in with and the chat account they linked. */
-interface ChatMember {
-  readonly email: string;
-  readonly chat_user: string | null;
-}
-
 /**
- * Rewrites each person a notice names, saying for each whether it is whoever the notice is on behalf of; a notice that names nobody is kept as it is.
+ * Rewrites each person a notice names; a notice that names nobody is kept as it is.
  * @param notice The notice.
- * @param change Rewrites one person, told whether they are whoever the notice is on behalf of.
+ * @param change Rewrites one person.
  * @returns The notice with each person rewritten.
  */
-function eachPerson(
-  notice: Notice,
-  change: (person: NoticePerson, behalf: boolean) => NoticePerson,
-): Notice {
+function eachPerson(notice: Notice, change: (person: NoticePerson) => NoticePerson): Notice {
   switch (notice.kind) {
     case 'pulls_ready':
     case 'review_done':
-      return notice.behalf === undefined
-        ? notice
-        : { ...notice, behalf: change(notice.behalf, true) };
+      return notice.behalf === undefined ? notice : { ...notice, behalf: change(notice.behalf) };
     case 'ask':
       return {
         ...notice,
-        people: notice.people.map((person) => change(person, false)),
-        ...(notice.again === undefined ? {} : { again: change(notice.again, false) }),
+        people: notice.people.map(change),
+        ...(notice.again === undefined ? {} : { again: change(notice.again) }),
       };
     case 'question_update': {
       const { update } = notice;
       if (update.kind === 'ended' || update.by === undefined) return notice;
-      return { ...notice, update: { ...update, by: change(update.by, false) } };
+      return { ...notice, update: { ...update, by: change(update.by) } };
     }
     case 'question':
     case 'declined':
@@ -223,81 +213,67 @@ function eachPerson(
 }
 
 /**
- * Adds to a person the chat account they linked and every address EDGAR knows for them, best first: the one they signed in with, then the one the notice gave.
- * @param person The person as the notice names them.
- * @param member Their member row, if one is known.
- * @returns The person, with the account and the addresses when there are any.
+ * Lowercases an address as members hold it.
+ * @param email The address, if any.
+ * @returns The address, or empty for none.
  */
-function addressed(person: NoticePerson, member: ChatMember | undefined): NoticePerson {
-  const given = person.email?.trim().toLowerCase() ?? '';
-  const emails = [...new Set([member?.email ?? '', given])].filter((email) => email !== '');
-  return {
-    ...person,
-    ...(member === undefined || member.chat_user === null ? {} : { chatUser: member.chat_user }),
-    ...(emails.length === 0 ? {} : { emails }),
-  };
+function lowered(email: string | undefined): string {
+  return email?.trim().toLowerCase() ?? '';
 }
 
 /**
- * Reads the members a notice's people may be: the ones who signed in with an address it gives, and the person who asked for its run.
+ * Reads the chat account each of some people linked, by the address they signed in with; one who left the workspace counts as none.
  * @param reader The typed database.
- * @param run The run the notice belongs to, if any.
- * @param emails The addresses the notice gives, lowercase.
- * @returns The members by address, and the person who asked for the run, if any.
+ * @param emails The addresses, lowercase.
+ * @returns The chat accounts by address, only of those who linked one.
  */
-async function chatMembers(
+async function linkedOf(
   reader: Database,
-  run: RunId | null,
   emails: readonly string[],
-): Promise<{ readonly byEmail: ReadonlyMap<string, ChatMember>; readonly asker?: ChatMember }> {
-  const rows =
-    emails.length === 0
-      ? []
-      : await reader
-          .selectFrom('members')
-          .select(['email', 'chat_user'])
-          .where('email', 'in', emails)
-          .where('archived_at', 'is', null)
-          .execute();
-  const asker =
-    run === null
-      ? undefined
-      : await reader
-          .selectFrom('runs')
-          .innerJoin('members', 'members.id', 'runs.requested_by')
-          .select(['members.email', 'members.chat_user'])
-          .where('runs.id', '=', run)
-          .where('members.archived_at', 'is', null)
-          .executeTakeFirst();
-  const byEmail = new Map(rows.map((row) => [row.email, row]));
-  return asker === undefined ? { byEmail } : { byEmail, asker };
+): Promise<ReadonlyMap<string, string>> {
+  if (emails.length === 0) return new Map();
+  const rows = await reader
+    .selectFrom('members')
+    .select(['email', 'chat_user'])
+    .where('email', 'in', emails)
+    .where('archived_at', 'is', null)
+    .execute();
+  return new Map(
+    rows.flatMap((row) => (row.chat_user === null ? [] : [[row.email, row.chat_user]])),
+  );
 }
 
 /**
- * Names each person a notice names the way every chat notice finds them: the member who signed in with the address the notice gives, or for whoever the notice is on behalf of the person who asked for its run, adds the chat account they linked and every address EDGAR knows for them, so the chat extension mentions the linked account first, then the first account an address finds, and shows the name otherwise.
+ * Builds how a chat channel asks which chat account each person linked now, so a reminder follows a later link or unlink.
  * @param database The typed database.
- * @param run The run the notice belongs to, if any.
+ * @returns The lookup.
+ */
+export function linkedChatAccounts(database: Database): LinkedChatAccounts {
+  return (emails) =>
+    read(database, (reader) => linkedOf(reader, [...new Set(emails.map(lowered))]));
+}
+
+/**
+ * Names each person a notice names the way every chat notice finds them: with the chat account linked by the member who signed in with the person's own address, never another member's, so the chat extension mentions it first, then the account the address finds, and shows the name otherwise.
+ * @param database The typed database.
  * @param notice The notice.
- * @returns The notice with its people addressed, or the database failure.
+ * @returns The notice with its people's linked accounts, or the database failure.
  */
 export async function chatPeopleOf(
   database: Database,
-  run: RunId | null,
   notice: Notice,
 ): Promise<Result<Notice, CallFailure>> {
   const given = new Set<string>();
   eachPerson(notice, (person) => {
-    const email = person.email?.trim().toLowerCase() ?? '';
-    if (email !== '') given.add(email);
+    if (lowered(person.email) !== '') given.add(lowered(person.email));
     return person;
   });
-  const found = await read(database, (reader) => chatMembers(reader, run, [...given]));
+  const found = await read(database, (reader) => linkedOf(reader, [...given]));
   if (!found.ok) return found;
-  const { byEmail, asker } = found.value;
   return ok(
-    eachPerson(notice, (person, behalf) => {
-      const own = byEmail.get(person.email?.trim().toLowerCase() ?? '');
-      return addressed(person, own ?? (behalf ? asker : undefined));
+    eachPerson(notice, (person) => {
+      const chatUser = found.value.get(lowered(person.email));
+      return chatUser === undefined ? person : { ...person, chatUser };
     }),
   );
 }

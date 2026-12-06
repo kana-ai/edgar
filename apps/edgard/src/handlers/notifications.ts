@@ -204,28 +204,27 @@ async function linkChat(
       actor: request.actor,
       action: 'member.chat_linked',
       target: request.email,
-      detail: { handle: account.handle },
+      detail: { chatUser: account.user, chatEmail: request.chatEmail, handle: account.handle },
     });
     return ok(account.handle);
   });
 }
 
 /**
- * Builds the handler that links the caller's chat account by the address they signed in with, or by the address the chat service knows them by when they give it, then answers their notifications.
+ * Builds the handler that links the caller's chat account by the address they signed in with, never another, so nobody can take over someone else's chat account; a different chat address is linked by an Admin. It then answers their notifications.
  * @param dependencies The database and the personal senders.
  * @returns The handler; no chat account with that address is not found, and no chat sender, a failed lookup or a refused message is unavailable.
  */
 export function createAccountChatLink(
   dependencies: NotificationsDependencies,
 ): Handler<'accountChatLink'> {
-  return async (input, context) => {
+  return async (_input, context) => {
     const member = askerOf(context);
     if (!member.ok) return member;
     const shown = await shownOf(dependencies, member.value);
     if (!shown.ok) return shown;
     const { email } = shown.value;
-    const chatEmail = input.chatEmail ?? email;
-    const request = { member: member.value, email, chatEmail, actor: member.value };
+    const request = { member: member.value, email, chatEmail: email, actor: member.value };
     const linked = await linkChat(dependencies, request, context.signal);
     return linked.ok ? shownOf(dependencies, member.value) : linked;
   };

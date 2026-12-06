@@ -288,16 +288,20 @@ describe('accountChatLink', () => {
     ]);
   });
 
-  test('links by the chat email the caller gives, when Slack knows them by another address, and keeps an audit entry', async () => {
+  test('links only by the address the caller signed in with, never another a viewer gives, and keeps an audit entry', async () => {
     const ada = await seedMember('ada');
-    const slack = slackSender(ok({ user: 'U0ADA00002', handle: 'ada' }));
-    const link = createAccountChatLink({ database, senders: [slack.sender] });
-    const answer = await link({ chatEmail: 'ada@acme-labs.example.com' }, await asMember(ada));
-    expect(answer).toMatchObject({ ok: true, value: { chat: { linked: true, handle: 'ada' } } });
-    expect(slack.asked).toEqual(['ada@acme-labs.example.com']);
-    expect(await linkOf(ada.id)).toEqual({ chat_user: 'U0ADA00002', chat_handle: 'ada' });
+    expect(routes.accountChatLink.input.safeParse({ chatEmail: 'bob@example.com' }).success).toBe(
+      false,
+    );
+    const slack = slackSender(ok({ user: 'U0ADA00001', handle: 'ada' }));
+    await createAccountChatLink({ database, senders: [slack.sender] })({}, await asMember(ada));
+    expect(slack.asked).toEqual([ada.email]);
     expect(await auditOf(ada.email)).toEqual([
-      { actor: ada.id, action: 'member.chat_linked', detail: { handle: 'ada' } },
+      {
+        actor: ada.id,
+        action: 'member.chat_linked',
+        detail: { chatUser: 'U0ADA00001', chatEmail: ada.email, handle: 'ada' },
+      },
     ]);
   });
 
@@ -454,7 +458,15 @@ describe('memberChatLink', () => {
     expect(await linkOf(charles.id)).toEqual({ chat_user: 'U0CHARLES1', chat_handle: 'charles' });
     expect(await linkOf(admin.id)).toEqual({ chat_user: null, chat_handle: null });
     expect(await auditOf(charles.email)).toEqual([
-      { actor: admin.id, action: 'member.chat_linked', detail: { handle: 'charles' } },
+      {
+        actor: admin.id,
+        action: 'member.chat_linked',
+        detail: {
+          chatUser: 'U0CHARLES1',
+          chatEmail: 'charles@acme-labs.example.com',
+          handle: 'charles',
+        },
+      },
     ]);
   });
 

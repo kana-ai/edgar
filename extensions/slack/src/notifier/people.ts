@@ -129,24 +129,19 @@ export function accounts(access: SlackAccess): Accounts {
 }
 
 /**
- * Finds the Slack account of a person a notice names: the account they linked in EDGAR, else the first account one of their addresses finds, in the order EDGAR knows them, else nobody.
+ * Finds the Slack account of a person a notice names: the account they linked in EDGAR, else the account their address finds, else nobody.
  * @param people The mount's accounts.
  * @param person The person, if any.
- * @param signal Cancels the lookups.
- * @returns Their Slack user id, `undefined` for nobody, or the first lookup that failed.
+ * @param signal Cancels the lookup.
+ * @returns Their Slack user id, `undefined` for nobody, or the lookup that failed.
  */
 export async function chatAccountOf(
   people: Accounts,
   person: NoticePerson | undefined,
   signal: AbortSignal,
 ): Promise<Result<string | undefined, ProviderError>> {
-  if (person === undefined) return ok(undefined);
-  if (person.chatUser !== undefined) return ok(person.chatUser);
-  for (const email of new Set([...(person.emails ?? []), person.email])) {
-    const found = await people.mention(email, signal);
-    if (!found.ok || found.value !== undefined) return found;
-  }
-  return ok(undefined);
+  if (person?.chatUser !== undefined) return ok(person.chatUser);
+  return people.mention(person?.email, signal);
 }
 
 /**

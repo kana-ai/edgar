@@ -540,7 +540,7 @@ export function queuedOf(message: OutboxMessage): Result<QueuedNotice, CallFailu
 }
 
 /**
- * Builds what a notifier is handed for a row: the notice with its question's thread, the card filed for its run, the chat account and addresses of each person it names, and the run's page, under the row's id as the operation id.
+ * Builds what a notifier is handed for a row: the notice with its question's thread, the card filed for its run, the chat account each person it names linked, and the run's page, under the row's id as the operation id.
  * @param database The typed database.
  * @param message The claimed outbox message.
  * @param queued The notice it holds.
@@ -557,7 +557,7 @@ export async function deliveryFrom(
   if (!found.ok) return found;
   const named = await namedCard(database, message.runId, found.value);
   if (!named.ok) return named;
-  const notice = await chatPeopleOf(database, message.runId, named.value);
+  const notice = await chatPeopleOf(database, named.value);
   if (!notice.ok) return notice;
   const run = message.runId === null ? undefined : runPage(message.runId);
   return ok({ operationId: message.id, notice: withRun(notice.value, run) });

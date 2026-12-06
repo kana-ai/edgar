@@ -1,6 +1,5 @@
 import { notifyChannels, notifyEvents, reviewLevels } from '@edgar/core';
 import { z } from 'zod';
-import { ChatEmail } from './workspace';
 
 /** An event a person may choose to hear about. */
 export const NotifyEvent = z.enum(notifyEvents);
@@ -32,9 +31,6 @@ export const NotifyChoice = z.strictObject({
   channel: NotifyChannel,
   on: z.boolean(),
 });
-
-/** Links your chat account by the address you signed in with, or by the one the chat service knows you by when you give it. */
-export const ChatLinkInput = z.strictObject({ chatEmail: ChatEmail.optional() });
 
 /** Picks your review level. */
 export const ReviewLevelChoice = z.strictObject({ level: ReviewLevel });

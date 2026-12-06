@@ -118,6 +118,7 @@ export {
   type ChatAsk,
   type ChatOption,
   type LiveQuestion,
+  type LinkedChatAccounts,
   type LiveQuestions,
 } from './sources/chat';
 export { codeBlock, fence, untrusted, type Fenced, type UntrustedText } from './sources/fence';

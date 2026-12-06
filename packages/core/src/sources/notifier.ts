@@ -23,14 +23,12 @@ export interface NoticeCard {
   readonly finding?: string | undefined;
 }
 
-/** A person a notice names: a chat extension mentions the chat account they linked, else the first account one of their addresses finds, and shows the name otherwise; the engine adds the linked account and the addresses when it sends the notice. */
+/** A person a notice names: a chat extension mentions the chat account they linked, else the account their address finds, and shows the name otherwise; the engine adds the linked account of the member who signed in with that address when it sends the notice. */
 export interface NoticePerson {
   readonly name: string;
   readonly email: string | undefined;
   /** The chat account the person linked in EDGAR, which a chat extension mentions without looking anybody up. */
   readonly chatUser?: string | undefined;
-  /** Every address EDGAR knows for the person, best first: the one they signed in with, then the one the card's source gave; a chat extension looks each up in turn. */
-  readonly emails?: readonly string[] | undefined;
 }
 
 /** One pull request a notice lists, in merge order. */

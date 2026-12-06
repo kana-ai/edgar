@@ -26,14 +26,13 @@ const OpenAsk = z.strictObject({
         name: z.string().max(200),
         email: z.string().max(320).nullable(),
         chatUser: z.string().max(40).optional(),
-        emails: z.array(z.string().max(320)).max(10).optional(),
       }),
     )
     .max(20),
   at: z.number(),
 });
 
-/** An ask still waiting: its thread, what it asks, who can act with the chat account and addresses EDGAR knows for each, and when it was last asked or reminded. */
+/** An ask still waiting: its thread, what it asks, who can act with the chat account each had linked when it was asked, kept for a host that cannot say who linked what now, and when it was last asked or reminded. */
 export type OpenAsk = z.output<typeof OpenAsk>;
 
 const Asks = z.array(OpenAsk).max(maximumAsks);
@@ -95,7 +94,6 @@ export function openAskOf(notice: Notice, thread: string, now: number): OpenAsk 
       name: person.name,
       email: person.email ?? null,
       ...(person.chatUser === undefined ? {} : { chatUser: person.chatUser }),
-      ...(person.emails === undefined ? {} : { emails: person.emails.slice(0, 10) }),
     })),
     at: now,
   };

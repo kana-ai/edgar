@@ -105,37 +105,14 @@ describe('post', () => {
     });
   });
 
-  test('mentions the account another address of whoever asked finds when the sign-in address finds nobody', async () => {
-    const emails = ['ada@example.com', 'ada@acme-labs.example.com'];
-    const known: Notice = { ...ready, behalf: { ...behalfOf(ready), emails } };
-    const { sent } = await post(known, [
-      await fixture('nobody'),
-      await fixture('lookup'),
-      await fixture('posted'),
-    ]);
-    expect(sent.map((request) => request.url)).toEqual([
-      'https://slack.com/api/users.lookupByEmail?email=ada%40example.com',
-      'https://slack.com/api/users.lookupByEmail?email=ada%40acme-labs.example.com',
-      'https://slack.com/api/chat.postMessage',
-    ]);
-    expect(sent[2]?.body).toMatchObject({
-      text: '_On behalf of <@U0ADA00001>:_\nBug-fix: Stop the crash',
-    });
-  });
-
-  test('names whoever asked without their domain once every address finds nobody', async () => {
-    const behalf = {
-      name: 'charles@example.com',
-      email: 'charles@example.com',
-      emails: ['charles@example.com', 'charles@acme-labs.example.com'],
-    };
+  test('names whoever asked without their domain when they linked no account and their address finds nobody', async () => {
+    const behalf = { name: 'charles@example.com', email: 'charles@example.com' };
     const { sent } = await post({ ...ready, behalf }, [
       await fixture('nobody'),
-      await fixture('nobody'),
       await fixture('posted'),
     ]);
-    expect(sent).toHaveLength(3);
-    expect(sent[2]?.body).toMatchObject({
+    expect(sent).toHaveLength(2);
+    expect(sent[1]?.body).toMatchObject({
       text: '_On behalf of *charles*:_\nBug-fix: Stop the crash',
     });
   });
@@ -352,17 +329,17 @@ describe('post', () => {
       expect(JSON.stringify(posts[0]?.body)).not.toContain('Fix the login');
     });
 
-    test('asked first mentions each person by the account they linked, or else by the account an address of theirs finds', async () => {
+    test('asked first mentions each person by the account they linked, or else by the account their address finds', async () => {
       const people = [
         { name: 'Ada', email: 'ada@example.com', chatUser: 'U0ADA00009' },
-        { name: 'Grace', email: 'grace@example.com', emails: ['grace@acme-labs.example.com'] },
+        { name: 'Grace', email: 'grace@example.com' },
       ];
       const { sent } = await post({ ...findings, people }, [
         await fixture('lookup'),
         await fixture('posted'),
       ]);
       expect(sent.map((request) => request.url)).toEqual([
-        'https://slack.com/api/users.lookupByEmail?email=grace%40acme-labs.example.com',
+        'https://slack.com/api/users.lookupByEmail?email=grace%40example.com',
         'https://slack.com/api/chat.postMessage',
       ]);
       const { text } = z.object({ text: z.string() }).parse(sent[1]?.body);

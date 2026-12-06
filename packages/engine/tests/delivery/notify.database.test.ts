@@ -659,7 +659,7 @@ describe('a question asked again', () => {
     return fake.posts.slice(1 + answers.length).map((post) => post.notice);
   }
 
-  test('is one ask in the thread of the first, with its own brief, naming whoever answered last by every address known for them, and no second card', async () => {
+  test('is one ask in the thread of the first, with its own brief, naming whoever answered last, and no second card', async () => {
     const posts = await askAgainAfter([{ name: 'Sam', email: 'sam@example.com' }, lena]);
     expect(posts).toEqual([
       {
@@ -669,7 +669,7 @@ describe('a question asked again', () => {
         brief: again.brief,
         ask,
         people: [],
-        again: { ...lena, emails: ['lena@example.com'] },
+        again: lena,
         thread: 'thread-1',
       },
     ]);
