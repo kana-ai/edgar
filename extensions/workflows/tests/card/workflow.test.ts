@@ -135,6 +135,8 @@ function comments(state: World): readonly (readonly [string, string])[] {
 const loopOnly = new Set([
   'overlap-wait',
   'overlap-again',
+  'early-wait',
+  'early-again',
   'approve-implement',
   'approved-implement',
   'approve-review',
@@ -1675,6 +1677,7 @@ describe('who may push', () => {
       'idempotent',
       'idempotent',
       'idempotent',
+      'idempotent',
       'lookup',
       'lookup',
       'lookup',
@@ -1786,6 +1789,7 @@ describe('review loop', () => {
     state.effects.fix = [fixTo('tree-2', clean)];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'early-landed')).toHaveLength(1);
     expect(fromReview(driven.reached).slice(0, 22)).toEqual([
       'review',
       'reviewed',
