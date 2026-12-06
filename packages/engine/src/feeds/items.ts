@@ -2,12 +2,10 @@ import { problem, type FeedItem, type Trust } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { errors } from '../error';
 import type { FailureFacts } from '../store/guard';
-import { clean, clipBytes } from './text';
+import { clean, cleanedText, clipBytes } from './text';
 import { seenOf, sightingOf } from './recurrence';
 import type { ClaimedFeed, PolledFeed, StoredItem } from './types';
 
-const titleBytes = 4096;
-const bodyBytes = 65_536;
 const commentBytes = 8192;
 const linkBytes = 2048;
 const findingBytes = 500;
@@ -184,16 +182,17 @@ export function itemInput(item: StoredItem) {
 }
 
 /**
- * Cleans and bounds the text of an item a feeder read, as it is stored and as its run carries it.
+ * Cleans and bounds the text of an item a feeder read, as it is stored and as its run carries it; a title that arrived as JSON becomes a short readable summary, and the original leads the body.
  * @param raw The item as the feeder read it.
  * @returns The item, its text cleaned and clipped.
  */
 export function cleanedOf(raw: FeedItem): StoredItem {
   const { request, ...rest } = raw;
+  const text = cleanedText(raw.title, raw.body);
   return {
     ...rest,
-    title: clipBytes(clean(raw.title), titleBytes),
-    body: clipBytes(clean(raw.body), bodyBytes),
+    title: text.title,
+    body: text.body,
     labels: raw.labels.map(clean),
     findings: findingsOf(raw),
     targets: targetsOf(raw),

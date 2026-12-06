@@ -35,7 +35,7 @@ describe('questionText, as earlier versions asked the channel', () => {
     );
   });
 
-  test('links the title of a card with no short key, never a tracker id', () => {
+  test('links the title of a card with no short key and no source, since nothing else can carry the link, never a tracker id', () => {
     const finding = {
       id: undefined,
       url: 'https://app.example.com/tests/code-review',
@@ -44,6 +44,53 @@ describe('questionText, as earlier versions asked the channel', () => {
     };
     expect(questionText(finding, 'Ok?', '')).toBe(
       '<https://app.example.com/tests/code-review|Code changes approved>\nRequires a human: Ok?',
+    );
+  });
+
+  test('shows the title of a card with no key as plain text when a source carries the link to the card', () => {
+    const named = {
+      id: undefined,
+      url: 'https://app.example.com/f/1',
+      title: 'Old lodash',
+      source: 'scanner',
+    };
+    expect(questionText(named, 'Ok?', '')).toBe(
+      'Old lodash (<https://app.example.com/f/1|scanner>)\nRequires a human: Ok?',
+    );
+  });
+
+  test('links the source to the original finding when there is one, and leaves it plain otherwise', () => {
+    const renamed = { ...card, title: 'Improvement: tidy the export', source: 'Scanner' };
+    const found = { ...renamed, finding: 'https://scanner.example.com/findings/41' };
+    expect(questionText(found, 'Ok?', '').split('\n')[0]).toBe(
+      '<https://tracker.example.com/issue/ENG-123|ENG-123> - Improvement: tidy the export (<https://scanner.example.com/findings/41|scanner>)',
+    );
+    expect(questionText(renamed, 'Ok?', '').split('\n')[0]).toEndWith('tidy the export (scanner)');
+  });
+
+  test('links the title of a card with no key whose title already ends with its source, to the finding', () => {
+    const named = {
+      id: undefined,
+      url: undefined,
+      title: 'Old lodash (scanner)',
+      source: 'scanner',
+      finding: 'https://scanner.example.com/findings/41',
+    };
+    expect(questionText(named, 'Ok?', '')).toBe(
+      '<https://scanner.example.com/findings/41|Old lodash (scanner)>\nRequires a human: Ok?',
+    );
+  });
+
+  test('a card with no key and no card shows the title with its linked source and no EDGAR suffix', () => {
+    const unfiled = {
+      id: undefined,
+      url: undefined,
+      title: 'Old lodash',
+      source: 'scanner',
+      finding: 'https://scanner.example.com/findings/41',
+    };
+    expect(questionText(unfiled, 'Ok?', '')).toBe(
+      'Old lodash (<https://scanner.example.com/findings/41|scanner>)\nRequires a human: Ok?',
     );
   });
 

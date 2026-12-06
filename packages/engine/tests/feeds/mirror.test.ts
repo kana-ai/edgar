@@ -98,15 +98,22 @@ describe('filedNotice', () => {
         url: 'https://tracker.example.com/issue/ENG-700',
         title: 'Old lodash',
         source: 'scanner',
+        finding: 'https://scanner.example.com/findings/41',
       },
       source: 'scanner',
     });
   });
 
-  test('keeps the finding as the card until its card is filed, and names its source', () => {
+  test('keeps no key and no card link until its card is filed, and names its source with the finding', () => {
     expect(filedNotice({ source: 'scanner' }, ready)).toEqual({
       ...ready,
-      card: { ...finding, source: 'scanner' },
+      card: {
+        id: undefined,
+        url: undefined,
+        title: 'Old lodash',
+        source: 'scanner',
+        finding: 'https://scanner.example.com/findings/41',
+      },
       source: 'scanner',
     });
   });

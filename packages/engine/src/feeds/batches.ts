@@ -4,6 +4,7 @@ import { sql } from 'kysely';
 import { runMoves } from '../machine/run';
 import { leftSince, stale } from './family';
 import type { FeedBatch, FeedSettings } from './sync';
+import { sameText } from './text';
 
 /** The batch a finding goes into: its kind and the feed's batch settings. */
 export interface Batching extends FeedBatch {
@@ -76,7 +77,7 @@ async function takes(
     .where('upstream_id', '=', place.upstreamId)
     .where('run_id', 'is not', null)
     .execute();
-  const same = versions.filter((each) => each.title === item.title && each.body === item.body);
+  const same = versions.filter((each) => sameText(each, item));
   if (!versions.some((each) => each.run_id === run && same.includes(each))) return false;
   if (await leftSince(open, place.storedBy, item, { id: run, created_at: row.created_at }))
     return false;

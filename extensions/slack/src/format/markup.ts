@@ -23,13 +23,26 @@ export function shortened(text: string, longest: number): string {
 }
 
 /**
- * Builds a Slack link, or the bare text when there is nowhere to point it.
+ * Builds a Slack link, or the bare text when there is nowhere to point it with `<`, `>` and `|` in the address percent-encoded, which would break the markup otherwise.
  * @param url Where it points, if anywhere.
  * @param text The text shown, already escaped.
  * @returns The link markup or the text.
  */
 export function link(url: string | undefined, text: string): string {
-  return url === undefined || url === '' ? text : `<${url}|${text}>`;
+  if (url === undefined || url === '') return text;
+  const safe = url.replaceAll('|', '%7C').replaceAll('<', '%3C').replaceAll('>', '%3E');
+  return `<${safe}|${text}>`;
+}
+
+/**
+ * Names where a card came from in lower case, in parentheses, linked to the original finding when there is one; nothing without a source.
+ * @param source The feeder's name, if any.
+ * @param finding The link to the original finding, if any.
+ * @returns The ` (source)` text with its leading space, or nothing.
+ */
+export function fromSource(source: string | undefined, finding: string | undefined): string {
+  const name = source?.trim().toLowerCase() ?? '';
+  return name === '' ? '' : ` (${link(finding, escaped(name))})`;
 }
 
 /**

@@ -81,6 +81,10 @@ A feeder that reads only the cards assigned to EDGAR, such as the Linear extensi
 
 Some feeders name the request that asks for each version, such as the GitHub review feed, which names a pull request's head commit or the comment that mentioned EDGAR. For such an item, only the request counts: once the newest run has ended, a version with a new request starts the next run, and one with the same request starts nothing, whatever else changed. A version with a new request that arrives while the newest run is still going is not stored, and the feeder offers it again on a later poll, so it starts the next run once that run has ended.
 
+## Titles that arrive as JSON
+
+When a feeder gives an item a title that parses as a JSON object or array, such as a raw log line, EDGAR takes the item in with a short summary as its title: the first of `title`, `summary`, `message` or `name`, also one level down, else the compact text cut at a word within 80 characters. The original title, bounded like any title, leads the body. A title that is not valid JSON, or a title such as `[Bug] Export fails`, stays as it is. Every message headline then shows the summary. Changing how text is cleaned never counts as a person's edit, so it starts no run.
+
 ## Run states
 
 | State       | Meaning                                                                                                 |
