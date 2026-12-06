@@ -77,6 +77,19 @@ const rendered = [
   'Stop the button from submitting twice.',
   '',
   '<details>',
+  '<summary>Code review - 2 rounds: 1 fixed, 1 set aside</summary>',
+  '',
+  '2 review rounds: 1 finding upheld, 1 fixed, 1 dropped.',
+  '',
+  'Fixed after review:',
+  '- `src/button.ts`: Double submit on Enter.',
+  '',
+  'Set aside by a second reading, not fixed:',
+  '- `src/button.css`: The colour is off.',
+  '',
+  '</details>',
+  '',
+  '<details>',
   '<summary>Verified - 2 things</summary>',
   '',
   '- **The fault was reproduced before the change, and is gone after it.**',
@@ -100,14 +113,6 @@ const rendered = [
   '',
   "Edgar marks this pull request ready for review only after the repository's CI passes.",
   '',
-  '**Code review.** 2 review rounds: 1 finding upheld, 1 fixed, 1 dropped.',
-  '',
-  'Fixed after review:',
-  '- `src/button.ts`: Double submit on Enter.',
-  '',
-  'Set aside by a second reading, not fixed:',
-  '- `src/button.css`: The colour is off.',
-  '',
   "**Risk.** Low: Only the button's click handler changes.",
   '',
   '**What a reviewer should look at.**',
@@ -121,6 +126,19 @@ const opening = [
   '[ABC-123](https://tracker.example.com/issue/ABC-123/save) (Bug-fix)',
   '',
   'Stop the button from submitting twice.',
+  '',
+  '<details>',
+  '<summary>Code review - 2 rounds: 1 fixed, 1 set aside</summary>',
+  '',
+  '2 review rounds: 1 finding upheld, 1 fixed, 1 dropped.',
+  '',
+  'Fixed after review:',
+  '- `src/button.ts`: Double submit on Enter.',
+  '',
+  'Set aside by a second reading, not fixed:',
+  '- `src/button.css`: The colour is off.',
+  '',
+  '</details>',
   '',
   '<details>',
   '<summary>Verified - 2 things</summary>',
@@ -218,7 +236,7 @@ describe('pullText', () => {
   test('a review that found nothing says so, and open findings shipped as they are are named', () => {
     const clean = pullText({ ...input, rounds: [round(1)] }).body;
     expect(clean).toContain(
-      '**Code review.** 1 review round: 0 findings upheld, 0 fixed, 0 dropped.\n\nThe review found nothing to fix.\n\n**Risk.**',
+      '<summary>Code review - 1 round, nothing to fix</summary>\n\n1 review round: 0 findings upheld, 0 fixed, 0 dropped.\n\nThe review found nothing to fix.\n\n</details>',
     );
     const shipped = pullText({
       ...input,
@@ -229,7 +247,9 @@ describe('pullText', () => {
     }).body;
     expect(shipped).toContain(
       [
-        '**Code review.** 2 review rounds: 2 findings upheld, 1 fixed, 1 dropped.',
+        '<summary>Code review - 2 rounds: 1 fixed, 1 still open, 1 set aside</summary>',
+        '',
+        '2 review rounds: 2 findings upheld, 1 fixed, 1 dropped.',
         '',
         'Fixed after review:',
         '- `src/button.ts`: Double submit on Enter.',
@@ -249,7 +269,7 @@ describe('pullText', () => {
       rounds: [round(1, { unreviewed: 'The internal-review guide was unavailable.' })],
     });
     expect(body).toContain(
-      '**Code review.** No review read this change: the review could not run, and a person opened it as it is.\n\n**Risk.**',
+      '<summary>Code review - no review read this change</summary>\n\nNo review read this change: the review could not run, and a person opened it as it is.\n\n</details>',
     );
     expect(body).not.toContain('The review found nothing to fix.');
     expect(body).not.toContain('internal-review');
@@ -276,7 +296,7 @@ describe('pullText', () => {
   test('a project that turns review off says no reviewer read the change, never that the review found nothing', () => {
     const { body } = pullText({ ...input, rounds: [round(1)], reviewOff: true });
     expect(body).toContain(
-      '**Code review.** Review is turned off for this project, so no reviewer read this change.\n\n**Risk.**',
+      '<summary>Code review - turned off for this project</summary>\n\nReview is turned off for this project, so no reviewer read this change.\n\n</details>',
     );
     expect(body).not.toContain('The review found nothing to fix.');
     expect(body).not.toContain('review round');
@@ -292,7 +312,9 @@ describe('pullText', () => {
     });
     expect(body).toContain(
       [
-        '**Code review.** 1 review round: 1 finding upheld, 1 fixed, 0 dropped.',
+        '<summary>Code review - 1 round: 1 fixed, the final version not reviewed</summary>',
+        '',
+        '1 review round: 1 finding upheld, 1 fixed, 0 dropped.',
         '',
         'The last review could not run on the final version, and a person opened it as it is; an earlier round reviewed an earlier version.',
         'Fixed after review:',
@@ -311,7 +333,9 @@ describe('pullText', () => {
     const { body } = pullText({ ...input, rounds: [round(1, { dropped })] });
     expect(body).toContain(
       [
-        '**Code review.** 1 review round: 0 findings upheld, 0 fixed, 2 dropped.',
+        '<summary>Code review - 1 round: 0 fixed, 2 set aside</summary>',
+        '',
+        '1 review round: 0 findings upheld, 0 fixed, 2 dropped.',
         '',
         'Nothing was fixed after review.',
         '',
@@ -321,6 +345,30 @@ describe('pullText', () => {
       ].join('\n'),
     );
     expect(body).not.toContain('found nothing');
+  });
+
+  test('the code review is its own fold before the checks, never inside More details, and its summary counts what it did', () => {
+    const { body } = pullText(input);
+    const review = body.indexOf('<summary>Code review - 2 rounds: 1 fixed, 1 set aside</summary>');
+    expect(review).toBeGreaterThan(-1);
+    expect(review).toBeLessThan(body.indexOf('<summary>Verified'));
+    expect(body.slice(body.indexOf('<summary>More details</summary>'))).not.toContain(
+      'review round',
+    );
+    expect(body).not.toContain('**Code review.**');
+  });
+
+  test('a change with no review round never says the review found nothing, and its summary agrees', () => {
+    const { body } = pullText({ ...input, rounds: [] });
+    expect(body).toContain(
+      '<summary>Code review - no review read this change</summary>\n\nNo review round ran on this change.\n\n</details>',
+    );
+    expect(body).not.toContain('found nothing');
+  });
+
+  test('a finding left open with nothing fixed is counted as still open', () => {
+    const { body } = pullText({ ...input, rounds: [round(1, { upheld: [doubleSubmit] })] });
+    expect(body).toContain('<summary>Code review - 1 round: 0 fixed, 1 still open</summary>');
   });
 
   test('says plainly when the repository has no CI and readiness rests on Edgar checks', () => {
@@ -614,7 +662,7 @@ describe('the layout reviewers asked for', () => {
     { what: 'The retry after a timeout', why: 'No test makes the request time out' },
   ];
 
-  test('opens with the linked card key and the kind of change, then the gist, then the three folds', () => {
+  test('opens with the linked card key and the kind of change, then the gist, then the review fold and the three folds', () => {
     const { title, body } = pullText({ ...input, card, untested });
     expect(title).toBe('ABC-123: Stop the button from submitting twice');
     expect(body.startsWith(opening)).toBe(true);
