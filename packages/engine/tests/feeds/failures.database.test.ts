@@ -223,6 +223,33 @@ describe('failureLog', () => {
     expect(read.ok && read.value.entries.map((entry) => entry.labels['run'])).toEqual([other]);
   });
 
+  test("files nothing for a fault raised while a run worked on a ticket the mount's findings filed, known by its record with no marker, and still reads another source's ticket", async () => {
+    const project = await seedProject(database());
+    await failedRun(project, { ticket: 'card-recorded', code: 'error_workflow_bug', ago: 300 });
+    const other = await failedRun(project, {
+      ticket: 'card-logs',
+      code: 'error_workflow_bug',
+      ago: 200,
+    });
+    await database()
+      .insertInto('filed_cards')
+      .values([
+        {
+          tracker: 'linear',
+          card: 'card-recorded',
+          source: 'edgar-self',
+          fingerprint: '0123456789abcdef',
+        },
+        { tracker: 'linear', card: 'card-logs', source: 'logs', fingerprint: 'fedcba9876543210' },
+      ])
+      .execute();
+    await feedItem(project, 'linear', 'card-recorded', 'A person handed this ticket to EDGAR.');
+    const source = failureLog(database(), 'edgar-self');
+    const since = '2000-01-01T00:00:00.000Z';
+    const read = await source.read({ since, limit: 100, maxBytes: 1024, signal });
+    expect(read.ok && read.value.entries.map((entry) => entry.labels['run'])).toEqual([other]);
+  });
+
   test("never reads the mount's own window runs, so a tracker that cannot file never files about itself", async () => {
     const project = await seedProject(database());
     const own = await failedRun(project, { code: 'error_workflow_bug', ago: 300 });

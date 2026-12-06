@@ -359,6 +359,20 @@ describe('requestCard and serveCards', () => {
     expect((await stateOf(id)).runs).toEqual([]);
   });
 
+  test("settle as Edgar's own a card Edgar filed through another mount, known by its record alone", async () => {
+    const id = await project();
+    await database()
+      .insertInto('filed_cards')
+      .values({ tracker: 'board', card: 'c-filed' })
+      .execute();
+    const asked = await ask(id, 'c-filed');
+    const served = await serveCards(database(), options(feeder([card('c-filed')]).source));
+    const outcome = asked.ok ? await cardOutcome(database(), asked.value) : asked;
+    expect(served).toEqual(ok({ checked: 1, started: 0, failed: 1 }));
+    expect(outcome.ok ? outcome.value?.failure?.code : 'refused').toBe('error_card_own');
+    expect((await stateOf(id)).runs).toEqual([]);
+  });
+
   test("start a card run an Admin asked for on that Admin's behalf, not the card author's", async () => {
     const id = await project();
     await database()
