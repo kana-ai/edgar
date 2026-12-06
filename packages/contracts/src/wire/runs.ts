@@ -22,9 +22,10 @@ export const RunState = z.enum([
 /** A parsed run state. */
 export type RunState = z.output<typeof RunState>;
 
-/** The codes a run ends with when Edgar declined its card, only answered a card of an outside author, or found its change already made by another open run. */
+/** The codes a run ends with when Edgar declined its card, or declined it because another part of its change was declined, only answered a card of an outside author, or found its change already made by another open run. */
 const declinedCodes: ReadonlySet<string> = new Set([
   'error_flow_declined',
+  'error_flow_followed',
   'error_flow_read_only',
   'error_change_covered',
 ]);

@@ -145,4 +145,28 @@ describe('the feeder handlers', () => {
       value: { mount: 'edgar-self', projects: [] },
     });
   });
+
+  test("count a part that declined because another part's decline made it unneeded among the declined", async () => {
+    const followed = await seedRun(database, acme, {
+      status: 'cancelled',
+      failure: { code: 'error_flow_followed', message: 'Another part was declined' },
+      finished_at: new Date(),
+    });
+    await database
+      .insertInto('feed_items')
+      .values(item('blog', 15, followed))
+      .execute();
+    try {
+      const read = await feeder({ mountId: 'uptimerobot' }, admin);
+      if (!read.ok) throw new Error('the feeder was refused', { cause: read.error });
+      expect(read.value.projects[0]?.week).toEqual({
+        came: 4,
+        started: 3,
+        declined: 2,
+        waiting: 1,
+      });
+    } finally {
+      await database.deleteFrom('feed_items').where('upstream_id', '=', 'blog').execute();
+    }
+  });
 });

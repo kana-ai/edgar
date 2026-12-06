@@ -5,7 +5,7 @@ import { planReply } from '../../src/card/parts';
 import { cardToPr } from '../../src/card/workflow';
 import type { HeardPart, PartEnded } from '../../src/shared/ports';
 import { Drafted, type Halt as HaltState, type Vetting } from '../../src/shared/state';
-import { base, drive, made, ports, run, world, type World } from '../shared/world';
+import { base, drive, made, moves, ports, run, world, type World } from '../shared/world';
 
 /** A halt a run ends with. */
 type Halt = z.infer<typeof HaltState>;
@@ -635,6 +635,7 @@ describe('every member of a change across repositories hears the others', () => 
     state.heardParts = [heard];
     const driven = await drive(flow(state), state, webPart);
     expect(driven.cancelled?.code).toBe('error_flow_followed');
+    expect(moves(state).at(-1)).toBe('waiting:requester');
     expect(state.endedParts.map(({ ending, followed }) => ({ ending, followed }))).toEqual([
       { ending: 'declined', followed: true },
     ]);

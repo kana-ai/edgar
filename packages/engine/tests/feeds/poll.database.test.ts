@@ -2294,7 +2294,7 @@ describe('pollFeed on an incident seen again after its quiet window', () => {
     expect(await owedTo(`${kind}-1`)).toEqual([['tracker', true, fixed]]);
   });
 
-  test('asks the card of a declined incident once whether the decline still holds, and starts no run', async () => {
+  test.each(['error_flow_declined', 'error_flow_followed'])('asks the card of an incident declined with %s once whether the decline still holds, and starts no run', async (code) => {
     const project = await oneFeed();
     const kind = crypto.randomUUID().replaceAll('-', '').slice(0, 16);
     const declined = await seedRun(database(), project, `cards:${kind}-1`);
@@ -2304,7 +2304,7 @@ describe('pollFeed on an incident seen again after its quiet window', () => {
       .set({
         status: 'cancelled',
         finished_at: sql<Date>`now()`,
-        failure: jsonb({ code: 'error_flow_declined', message: 'Edgar declined the card.' }),
+        failure: jsonb({ code, message: 'Edgar declined the card.' }),
         ticket: `${kind}-1`,
         settings: jsonb({ mode: 'feeder_team', feed: 'cards', tracker: 'tracker' }),
         input: jsonb({ trust: 'team', item: { upstreamId: `${kind}-1`, fingerprint: kind } }),
