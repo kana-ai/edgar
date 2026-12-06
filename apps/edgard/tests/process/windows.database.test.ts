@@ -9,6 +9,7 @@ import {
   incidentMarker,
   markedIncident,
   microUsd,
+  cardIdOf,
   cardRequestOf,
   ok,
   sourceMarker,
@@ -455,6 +456,52 @@ describe('windowPorts', () => {
     expect(await ports.incidents(context, 'cards', signal)).toEqual(
       ok([{ fingerprint: print, title: 'Timeouts', target: 'card-7' }]),
     );
+  });
+
+  test('lists an open card with no marker as the incident Edgar recorded when it filed the card, through a mount since renamed too, so a window counts it and files no new card', async () => {
+    const recorded = 'fedcba9876543210';
+    await current()
+      .database.insertInto('filed_cards')
+      .values({ tracker: 'old-board', card: 'card-8', source: 'logs', fingerprint: recorded })
+      .execute();
+    const ports = windowPorts(
+      current().database,
+      new Map(),
+      new Map([['board', filingTracker().tracker]]),
+      [],
+    );
+    const context = {
+      runId: runId.parse('019ac8a0-0000-7000-8000-000000000003'),
+      step: 'evidence',
+    };
+    const listed = await ports.incidents(context, 'board', signal);
+    await current().database.deleteFrom('filed_cards').where('card', '=', 'card-8').execute();
+    expect(listed).toEqual(
+      ok([
+        { fingerprint: print, title: 'Timeouts', target: 'card-7' },
+        { fingerprint: recorded, title: 'A person wrote this', target: 'card-8' },
+      ]),
+    );
+  });
+
+  test('records the card a new finding files with its source and incident, so the next window and the own-fault reader know it with no marker', async () => {
+    const run = await windowRunOf('recorded');
+    const ports = windowPorts(
+      current().database,
+      new Map(),
+      new Map([['cards', filingTracker().tracker]]),
+      [investigating('recorded')],
+    );
+    await transaction(current().database, async (open) => {
+      await ports.file({ runId: run, step: 'filed', transaction: open }, 'cards', finding('new'));
+      return ok(undefined);
+    });
+    const recorded = await current()
+      .database.selectFrom('filed_cards')
+      .select(['tracker', 'source', 'fingerprint'])
+      .where('card', '=', cardIdOf(`logs:2026-11-28:${print}`))
+      .execute();
+    expect(recorded).toEqual([{ tracker: 'cards', source: 'logs', fingerprint: print }]);
   });
 
   test('queues a new finding as one card once, which its key files once however often it is sent, and a finding seen again as a note on its incident', async () => {

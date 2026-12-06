@@ -1,0 +1,4 @@
+### Changed
+
+- EDGAR records every card it files, with the log source and incident it tracks and the card's key, instead of relying only on hidden markers in the card's text. A card EDGAR filed never starts a run of its own on any mount, even once its marker is gone, and the next window counts a finding on its open card by the record. A ticket `edgar-self` filed stays EDGAR's own: a fault while EDGAR works on it files nothing, even after a person removes its marker.
+- To have EDGAR work an incident card it filed, a person assigns the card to EDGAR's account. On a Linear feeder that reads only cards assigned to EDGAR (`assigned = "me"`), a comment asking EDGAR to take the card works too; on any other feeder, assign it. Deleting the card's hidden marker no longer hands it over. Only a card filed so long ago that EDGAR no longer holds its filing is still taken once its marker is deleted.

@@ -68,10 +68,21 @@ export interface OwnCommentsTable {
   readonly written_at: Generated<Date>;
 }
 
-/** The tables of migration 0005, with owed_writes.parent_id from 0018, the incident days of 0069 and the own comments of 0072. */
+/** The `filed_cards` table: each card Edgar files on a tracker, by its id there, with the log source and incident it tracks and the short key the tracker gave it. */
+export interface FiledCardsTable {
+  readonly tracker: string;
+  readonly card: string;
+  readonly source: string | null;
+  readonly fingerprint: string | null;
+  readonly key: string | null;
+  readonly filed_at: Generated<Date>;
+}
+
+/** The tables of migration 0005, with owed_writes.parent_id from 0018, the incident days of 0069, the own comments of 0072 and the filed cards of 0073. */
 export interface DeliveryTables {
   readonly outbox: OutboxTable;
   readonly owed_writes: OwedWritesTable;
   readonly incident_days: IncidentDaysTable;
   readonly own_comments: OwnCommentsTable;
+  readonly filed_cards: FiledCardsTable;
 }

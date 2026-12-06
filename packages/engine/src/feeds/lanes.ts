@@ -16,6 +16,7 @@ import {
 import { jsonb, transaction, type Database, type DatabaseFailure } from '@edgar/database';
 import { sql } from 'kysely';
 import { noAnswer } from '../delivery/drain';
+import { filedCardOf } from '../delivery/owe';
 import type { OwedTarget, OwedWrite } from '../delivery/owed';
 import { errors } from '../error';
 import { unroutableWrite } from '../workflows/builtin';
@@ -195,7 +196,7 @@ export function journalSkips(database: Database): SkipNote {
 }
 
 /**
- * Keeps the card a `file` write filed on the run whose own card it is, the run's `card` setting, as the run's `filed` setting, so the run's notices name it; a card a run files beside its own, such as a finding of an investigation, is not kept. A failed keep fails the write, whose resend finds the same card.
+ * Keeps the short key a tracker gave a filed card on the card's record, which every card Edgar files has, and on the run whose own card it is, the run's `card` setting, as the run's `filed` setting, so the run's notices name it; a card a run files beside its own, such as a finding of an investigation, is kept on its record only. A failed keep fails the write, whose resend finds the same card.
  * @param target The owed-write target.
  * @param database The typed database.
  * @returns The same target, keeping each filed card.
@@ -206,14 +207,21 @@ export function keptFiled(target: OwedTarget, database: Database): OwedTarget {
     ...(target.own === undefined ? {} : { own: target.own }),
     write: async (write, signal) => {
       const written = await target.write(write, signal);
-      const run = write.runId;
-      if (!written.ok || written.value === undefined || !('key' in written.value) || run === null)
-        return written;
+      if (!written.ok || written.value === undefined || !('key' in written.value)) return written;
       const filed = { key: written.value.key, url: written.value.url };
+      const card = filedCardOf(write.desired) ?? write.target;
+      const run = write.runId;
       const kept = await transaction(database, async (open) => {
-        await sql`UPDATE runs SET settings = settings || ${jsonb({ filed })} WHERE id = ${run} AND settings->>'card' = ${write.target}`.execute(
-          open,
-        );
+        await open
+          .updateTable('filed_cards')
+          .set({ key: filed.key })
+          .where('tracker', '=', write.extension)
+          .where('card', '=', card)
+          .execute();
+        if (run !== null)
+          await sql`UPDATE runs SET settings = settings || ${jsonb({ filed })} WHERE id = ${run} AND settings->>'card' = ${write.target}`.execute(
+            open,
+          );
         return ok(undefined);
       });
       return kept.ok ? written : kept;

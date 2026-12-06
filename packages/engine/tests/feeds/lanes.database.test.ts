@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { err, ok, operationId, type ProviderError, type Tracker } from '@edgar/core';
+import { cardIdOf, err, ok, operationId, type ProviderError, type Tracker } from '@edgar/core';
 import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { drain } from '../../src/delivery/drain';
@@ -203,10 +203,12 @@ describe('keptFiled', () => {
   /**
    * Files one card for a new run whose own card is `card-<run>`, through a tracker that files it as ENG-700.
    * @param owedFor Names the card the file write is owed for, from the run.
+   * @param key The card's key.
    * @returns The run and its settings after the drain.
    */
   async function fileFor(
     owedFor: (run: string) => string,
+    key: string = 'finding-41',
   ): Promise<{ readonly run: string; readonly settings: unknown }> {
     const run = await seedRun(database(), await seedProject(database()));
     await database()
@@ -214,7 +216,7 @@ describe('keptFiled', () => {
       .set({ settings: jsonb({ budget: 1, card: `card-${run}` }) })
       .where('id', '=', run)
       .execute();
-    const card = JSON.stringify({ key: 'finding-41', title: 'Old lodash', body: 'Seen.' });
+    const card = JSON.stringify({ key, title: 'Old lodash', body: 'Seen.' });
     await transaction(database(), async (open) => {
       await owe(open, {
         extension: 'cards',
@@ -256,5 +258,16 @@ describe('keptFiled', () => {
   test('keeps no card the run filed beside its own', async () => {
     const { run, settings } = await fileFor((id) => `other-${id}`);
     expect(settings).toEqual({ budget: 1, card: `card-${run}` });
+  });
+
+  test("keeps the key the tracker gave every filed card on the card's record, a card filed beside the run's own too", async () => {
+    const key = `finding-${crypto.randomUUID()}`;
+    await fileFor((id) => `other-${id}`, key);
+    const recorded = await database()
+      .selectFrom('filed_cards')
+      .select(['tracker', 'key'])
+      .where('card', '=', cardIdOf(key))
+      .execute();
+    expect(recorded).toEqual([{ tracker: 'cards', key: 'ENG-700' }]);
   });
 });

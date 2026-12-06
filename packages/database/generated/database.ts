@@ -203,6 +203,15 @@ export interface Feeds {
   status: Generated<string>;
 }
 
+export interface FiledCards {
+  card: string;
+  filed_at: Generated<Timestamp>;
+  fingerprint: string | null;
+  key: string | null;
+  source: string | null;
+  tracker: string;
+}
+
 export interface IncidentDays {
   day: Timestamp;
   filed: Generated<boolean>;
@@ -591,6 +600,7 @@ export interface DB {
   extension_state: ExtensionState;
   feed_items: FeedItems;
   feeds: Feeds;
+  filed_cards: FiledCards;
   incident_days: IncidentDays;
   invitations: Invitations;
   leases: Leases;

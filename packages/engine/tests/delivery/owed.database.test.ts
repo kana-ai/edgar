@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
-import { ok, type CallFailure, type Result } from '@edgar/core';
+import { cardIdOf, ok, type CallFailure, type Result } from '@edgar/core';
 import { transaction } from '@edgar/database';
 import { deliveryRetryPolicy } from '../../src/budget/budget';
 import { drain } from '../../src/delivery/drain';
@@ -295,6 +295,50 @@ describe('owed writes', () => {
       .where('target', '=', target)
       .execute();
     expect(rows).toEqual([{ slot: 'comment', run_id: real }]);
+  });
+
+  test('records the card a file write files, once, with its source and incident, and nothing for a replay or any other slot', async () => {
+    const key = `logs:2026-12-05:${crypto.randomUUID()}`;
+    const replayed = `logs:2026-12-05:${crypto.randomUUID()}`;
+    const project = await seedProject(database());
+    const real = await seedRun(database(), project);
+    const replay = await seedRun(database(), project);
+    await markReplay(database(), replay, real);
+    const card = (cardKey: string) =>
+      JSON.stringify({ key: cardKey, title: 'Timeouts', body: 'Seen.' });
+    const filing = {
+      extension: 'board',
+      slot: 'file',
+      source: 'logs',
+      fingerprint: '0123456789abcdef',
+    };
+    await transaction(database(), async (open) => {
+      await owe(open, { ...filing, target: key, desired: card(key), runId: real });
+      await owe(open, { ...filing, target: key, desired: card(key), runId: real });
+      await owe(open, { ...filing, target: replayed, desired: card(replayed), runId: replay });
+      await owe(open, {
+        ...filing,
+        slot: 'comment:incident-1',
+        target: cardIdOf(key),
+        desired: 'Seen again.',
+        runId: real,
+      });
+      return ok(undefined);
+    });
+    const recorded = await database()
+      .selectFrom('filed_cards')
+      .select(['tracker', 'card', 'source', 'fingerprint', 'key'])
+      .where('card', 'in', [cardIdOf(key), cardIdOf(replayed)])
+      .execute();
+    expect(recorded).toEqual([
+      {
+        tracker: 'board',
+        card: cardIdOf(key),
+        source: 'logs',
+        fingerprint: '0123456789abcdef',
+        key: null,
+      },
+    ]);
   });
 
   test('stores a write with every key shape redacted, so neither the target nor the database keeps one', async () => {

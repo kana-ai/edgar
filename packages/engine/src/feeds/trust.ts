@@ -150,14 +150,38 @@ function ownAuthor(author: Author, rules: TrustRules): boolean {
   return own.has(author.id.toLowerCase()) || (email !== undefined && own.has(email));
 }
 
+/** What Edgar recorded of a card it filed: whether it tracks an incident, which a person may hand back to Edgar to work. */
+export interface FiledRecord {
+  readonly incident: boolean;
+}
+
 /**
- * Decides what intake does with an item: Edgar's own items and items carrying its lineage marker are dropped, so Edgar never wakes itself.
+ * Tells whether a person handed an item to Edgar: the tracker assigned it to Edgar's own account and names who asked, such as whoever assigned it or asked in a comment for Edgar to take it, by an address that is neither the card's author, which is Edgar's account on the mount that filed it, nor one of Edgar's own accounts; a tracker that names the card's creator when nobody handed it over, read through another mount, so names no person.
+ * @param item The item.
+ * @param rules Edgar's own accounts.
+ * @returns True for a card a person handed over.
+ */
+function handedOver(
+  item: Pick<FeedItem, 'assignedToEdgar' | 'requestedBy' | 'author'>,
+  rules: TrustRules,
+): boolean {
+  const email = item.requestedBy?.email?.toLowerCase();
+  if (item.assignedToEdgar !== true || email === undefined) return false;
+  return email !== item.author.email?.toLowerCase() && !ownAuthor({ id: email, email }, rules);
+}
+
+/**
+ * Decides what intake does with an item: Edgar's own items, cards it filed and items carrying its lineage marker are dropped, so Edgar never wakes itself; a card filed for an incident that a person handed to Edgar is the one filed card that is taken, as the team's, since it is assigned to Edgar.
  * @param item The item.
  * @param rules The grants, the project and Edgar's own accounts.
+ * @param filed What Edgar recorded of the item when it filed it as a card, on any mount; undefined for a card it never filed.
  * @returns team, outside, or dropped.
  */
-export function intake(item: FeedItem, rules: TrustRules): Intake {
-  if (ownAuthor(item.author, rules) || item.body.includes(lineageMarker)) return 'dropped';
+export function intake(item: FeedItem, rules: TrustRules, filed?: FiledRecord): Intake {
+  if (ownAuthor(item.author, rules)) return 'dropped';
+  if (filed !== undefined)
+    return filed.incident && handedOver(item, rules) ? trustOf(item, rules) : 'dropped';
+  if (item.body.includes(lineageMarker)) return 'dropped';
   return trustOf(item, rules);
 }
 
