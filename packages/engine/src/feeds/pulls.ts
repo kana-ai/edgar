@@ -433,7 +433,7 @@ const lateKey = 'end:';
 type Next = 'interval' | 'never' | Date;
 
 /**
- * Claims the runs that failed in the last `lateWatchDays` days, as when CI stopped or the merge wait timed out, never a run a person cancelled, whose newest watch, a waiting step's or the one its end kept, still asks to hear its pull request marked ready, as `claimChecks` claims waiting runs: leased under SKIP LOCKED, so one worker checks each per interval, and least recently checked first, so none starves; a run whose watch stopped for good is never due. Each run's check is kept under its own `end:` key in `watch_sweeps`, never in the merge watch's `watch_checks`, so the end of this watch never touches what the merge watch reads.
+ * Claims the runs that failed in the last `lateWatchDays` days, as when CI stopped or the merge wait timed out, never a run a person cancelled, whose newest watch, a waiting step's or the one its end kept, still asks to hear its pull request marked ready, as `claimChecks` claims waiting runs: leased under SKIP LOCKED, so one worker checks each per interval, and least recently checked first, so none starves; a run whose watch stopped for good is never due. Each run's check is kept under its own `end:` key in `watch_sweeps`, never in the merge watch's `watch_checks`, so the end of this watch never touches what the merge watch reads. A stopped run's key stays while the run is inside the window, so it is never read again, and goes once the run leaves the window, is deleted or moves again.
  * @param open The claim's transaction.
  * @param bounds The most runs to claim, the interval and one check's budget.
  * @returns Each claimed run with its watch.
@@ -443,6 +443,14 @@ async function claimLate(
   bounds: ClaimBounds,
 ): Promise<readonly { readonly run_id: string; readonly watch: unknown }[]> {
   const lease = leaseSeconds(bounds);
+  await sql`
+    DELETE FROM watch_sweeps w
+    WHERE starts_with(w.name, ${lateKey})
+      AND NOT EXISTS (
+        SELECT 1 FROM runs r
+        WHERE r.id = substr(w.name, ${lateKey.length + 1})::uuid
+          AND r.finished_at > now() - make_interval(days => ${lateWatchDays})
+      )`.execute(open);
   const claimed = await sql<{ readonly run_id: string; readonly watch: unknown }>`
     WITH due AS (
       SELECT r.id, l.watch FROM runs r

@@ -1055,6 +1055,10 @@ describe('watchPulls on runs that ended with a draft nobody was told of', () => 
     await forgetPullWaits();
     const states = new Map<number, 'ready' | 'merged'>([[302, 'ready']]);
     const run = await endedOn(302, 1);
+    await database()
+      .insertInto('watch_checks')
+      .values({ run_id: run, due_at: sql<Date>`now() - interval '1 minute'` })
+      .execute();
     const announced: string[] = [];
     const options = {
       forges: new Map([['github', forgeSaying(states)]]),
@@ -1102,5 +1106,34 @@ describe('watchPulls on runs that ended with a draft nobody was told of', () => 
     states.set(302, 'merged');
     await watchPulls(database(), options);
     expect(await stateOf(run)).toMatchObject({ payloads: [{ number: 302, state: 'merged' }] });
+  });
+
+  test("drops an ended run's check once the run left the 14 days or is gone, and keeps a stopped one inside them", async () => {
+    const old = await endedOn(303, 15 * 24 * 60);
+    const stopped = await endedOn(304, 1);
+    const gone = crypto.randomUUID();
+    await database()
+      .insertInto('watch_sweeps')
+      .values(
+        [old, stopped, gone].map((run) => ({
+          name: `end:${run}`,
+          due_at: sql<Date>`'infinity'::timestamptz`,
+        })),
+      )
+      .execute();
+    await watchPulls(database(), {
+      forges: new Map([['github', forgeSaying(new Map())]]),
+      release,
+      signal: new AbortController().signal,
+      limit: 50,
+      checkSeconds: 0,
+      late: async () => {},
+    });
+    const left = await database()
+      .selectFrom('watch_sweeps')
+      .select('name')
+      .where('name', 'in', [`end:${old}`, `end:${stopped}`, `end:${gone}`])
+      .execute();
+    expect(left.map((row) => row.name)).toEqual([`end:${stopped}`]);
   });
 });
