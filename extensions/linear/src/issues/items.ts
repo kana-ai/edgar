@@ -40,7 +40,7 @@ function newest<T extends { readonly createdAt: string }>(entries: readonly T[])
 }
 
 /**
- * Says when a person last handed an issue to the API key's user; a hand-over that user made itself, such as a run taking its card back, never counts.
+ * Says when someone other than the API key's user, a person or another account, last handed an issue to that user; a hand-over that user made itself, such as a run taking its card back, and an assignment nobody made never count.
  * shortcut: reads the newest 50 history entries the context holds, page further back when a card's hand-over is older.
  * @param read The issue's context, if it was read.
  * @param viewer The API key's user.
