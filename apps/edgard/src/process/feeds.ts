@@ -26,6 +26,11 @@ import {
 import { transaction, type Database, type DatabaseFailure } from '@edgar/database';
 import {
   builtInOwedTarget,
+  linkHostsOf,
+  publicFeeder,
+  publicForge,
+  publicTracker,
+  scrubberOf,
   syncFeeds,
   trackerTarget,
   type FeedSync,
@@ -34,7 +39,9 @@ import {
   type OwedWrite,
   type PollOptions,
   type PollTally,
+  type KeySource,
   type ProjectFeeders,
+  type Scrubber,
   type WatchFailure,
 } from '@edgar/engine';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -285,32 +292,40 @@ function feederMounts(projects: readonly Project[]): {
 }
 
 /**
- * Builds the feeder of each mount a project reads and the tracker of each mount a project or a feeder writes to.
+ * Builds the feeder of each mount a project reads and the tracker of each mount a project or a feeder writes to; on a mount that is also a forge, a comment the tracker posts and a note the feeder closes a finding with go through that forge's scrubber, as the forge's own writes do.
  * @param mounts The mounted extensions.
  * @param context The host context the capabilities are built with.
  * @param feeding The mounts the feeders read and the trackers they name.
  * @param feeding.read The mounts the feeders read.
  * @param feeding.named The trackers the feeders and the `[[investigate]]` entries name.
+ * @param scrubbers The scrubbers of the forge mounts, by mount id.
  * @returns The feeders, the trackers, those of the mounts a feeder reads apart, and every one that failed to build.
  */
 function itemPortsOf(
   mounts: readonly ExtensionMount[],
   context: MountContext,
   { read, named }: { readonly read: ReadonlySet<string>; readonly named: ReadonlySet<string> },
+  scrubbers: ReadonlyMap<string, Scrubber>,
 ) {
   const feeders = new Map<string, { readonly feeder: Feeder; readonly kind: string }>();
   const trackers = new Map<string, Tracker>();
   const conversations = new Map<string, Tracker>();
   const problems: Problem[] = [];
   for (const mount of mounts) {
+    const scrubber = scrubbers.get(mount.mountId);
     const feeder = read.has(mount.mountId) ? mount.feeder?.(context) : undefined;
-    if (feeder?.ok === true)
-      feeders.set(mount.mountId, { feeder: feeder.value, kind: mount.definition.name });
+    if (feeder?.ok === true) {
+      const built = scrubber === undefined ? feeder.value : publicFeeder(feeder.value, scrubber);
+      feeders.set(mount.mountId, { feeder: built, kind: mount.definition.name });
+    }
     if (feeder?.ok === false) problems.push(feeder.error);
     const writes = named.has(mount.mountId) || feeder?.ok === true;
     const tracker = writes ? mount.tracker?.(context) : undefined;
     if (tracker?.ok === true)
-      (read.has(mount.mountId) ? conversations : trackers).set(mount.mountId, tracker.value);
+      (read.has(mount.mountId) ? conversations : trackers).set(
+        mount.mountId,
+        scrubber === undefined ? tracker.value : publicTracker(tracker.value, scrubber),
+      );
     if (tracker?.ok === false) problems.push(tracker.error);
   }
   return { feeders, trackers, conversations, problems };
@@ -333,8 +348,9 @@ export function sourcesOf(
   noted?: SkipNote,
 ): Result<Sources, Problems> {
   const { moves, refused, ...feeding } = feederMounts(projects);
-  const { feeders, trackers, conversations, ...fed } = itemPortsOf(mounts, context, feeding);
   const built = forgesOf(mounts, context);
+  const ported = itemPortsOf(mounts, context, feeding, built.scrubbers);
+  const { feeders, trackers, conversations, ...fed } = ported;
   const shown = evidenceOf(mounts, context);
   const projected = projectedOf(mounts, context, projects);
   const sourced = logsOf(mounts, context, projects);
@@ -465,22 +481,47 @@ function logsOf(
 }
 
 /**
- * Builds each mount's forge by mount id, with the extension each comes from, which says how a forge author's id maps to a person.
+ * Lists how the trackers of every mount but one tell their cards' key prefixes, which no build asks: each is asked only when a write first needs it. A tracker that cannot be built gives none here; its own build reports why where the workspace needs it.
+ * @param mounts The mounts.
+ * @param context What a mount is built from; a capability is built once per context, so this is the tracker the workspace writes through.
+ * @param to The mount whose own tracker is left out.
+ * @returns The lookups.
+ */
+function keySources(
+  mounts: readonly ExtensionMount[],
+  context: MountContext,
+  to: string,
+): readonly KeySource[] {
+  return mounts.flatMap((mount) => {
+    if (mount.mountId === to) return [];
+    const tracker = mount.tracker?.(context);
+    return tracker?.ok === true ? [tracker.value.keyPrefixes] : [];
+  });
+}
+
+/**
+ * Builds each mount's forge by mount id, with the extension each comes from, which says how a forge author's id maps to a person, and the scrubber of each: every text a forge posts to a repository not known to be private drops the tracker keys and the links of the workspace's other mounts first.
  * @param mounts The mounts.
  * @param context What a mount is built from.
- * @returns The forges, their extensions, and the problems of the ones that failed to build.
+ * @returns The forges, their scrubbers, their extensions, and the problems of the ones that failed to build.
  */
 function forgesOf(mounts: readonly ExtensionMount[], context: MountContext) {
   const forges = new Map<string, Forge>();
+  const scrubbers = new Map<string, Scrubber>();
   const kinds = new Map<string, string>();
   const problems: Problem[] = [];
   for (const mount of mounts) {
     const forge = mount.forge?.(context);
-    if (forge?.ok === true) forges.set(mount.mountId, forge.value);
-    if (forge?.ok === true) kinds.set(mount.mountId, mount.definition.name);
+    if (forge?.ok === true) {
+      const hosts = linkHostsOf(mounts, mount.mountId);
+      const scrubber = scrubberOf(forge.value, hosts, keySources(mounts, context, mount.mountId));
+      scrubbers.set(mount.mountId, scrubber);
+      forges.set(mount.mountId, publicForge(forge.value, scrubber));
+      kinds.set(mount.mountId, mount.definition.name);
+    }
     if (forge?.ok === false) problems.push(forge.error);
   }
-  return { forges, kinds, problems };
+  return { forges, scrubbers, kinds, problems };
 }
 
 /**

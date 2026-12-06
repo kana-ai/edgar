@@ -55,6 +55,7 @@ function refusal(
   capabilities: ExtensionCapabilities & {
     readonly title?: string;
     readonly hosts?: readonly string[];
+    readonly links?: readonly string[];
   },
 ): string {
   const defined = fromThrowing(
@@ -66,11 +67,12 @@ function refusal(
 }
 
 describe('checkDefinition', () => {
-  test('accepts a declared title, hosts, tools, skills, screens and routes that keep the contract', () => {
+  test('accepts a declared title, hosts, links, tools, skills, screens and routes that keep the contract', () => {
     expect(
       refusal({
         title: 'Items',
         hosts: ['api.example.com'],
+        links: ['example.com'],
         tools: [tool, { ...tool, name: 'read_item' }],
         skills: [{ name: 'triage', path: 'skills/triage' }],
         screens: [{ id: 'board', label: 'Board', icon: 'DashboardSquare01Icon', role: 'viewer' }],
@@ -96,6 +98,8 @@ describe('checkDefinition', () => {
     [{ hosts: ['api.*.example.com'] }, 'hosts'],
     [{ hosts: ['*.*.example.com'] }, 'hosts'],
     [{ hosts: ['*.10.0.0.1'] }, 'hosts'],
+    [{ links: ['https://example.com'] }, 'links'],
+    [{ links: ['example.com', 'example.com'] }, 'links'],
     [{ tools: [{ ...tool, name: 'SearchItems' }] }, 'tools'],
     [{ tools: [{ ...tool, name: 'search__items' }] }, 'tools'],
     [{ tools: [tool, tool] }, 'tools'],
@@ -138,6 +142,7 @@ const feeder: Feeder = {
 };
 
 const tracker: Tracker = {
+  keyPrefixes: async () => ok([]),
   write: async () => ok({ remoteId: 'one' }),
   find: async () => ok('absent'),
 };

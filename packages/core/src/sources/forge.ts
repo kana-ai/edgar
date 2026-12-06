@@ -293,6 +293,13 @@ export interface Forge {
     commit: string,
     signal: AbortSignal,
   ) => Promise<Result<string | undefined, ProviderError>>;
+  /** Whether a repository is private, on the forge's own word, the same mark a pull request's `private` carries; optional, and text posted where the forge cannot tell is scrubbed as for a public one. */
+  readonly repositoryPrivate?: (
+    repository: RepositoryName,
+    signal: AbortSignal,
+  ) => Promise<Result<boolean, ProviderError>>;
+  /** The repository one of the mount's items lives in, such as an issue, a pull request or an alert, read from its upstream id, or undefined when the id names none; optional, and an item no repository is known for counts as in a public one. */
+  readonly repositoryOf?: (item: string) => RepositoryName | undefined;
   /** Whether the forge protects a branch, such as against force pushes or with required reviews; optional, since not every forge can tell. */
   readonly branchProtected?: (
     repository: RepositoryName,

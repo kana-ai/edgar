@@ -6,6 +6,8 @@ const Ref = z.object({ ref: z.string().max(300), object: z.object({ sha: Sha }) 
 
 const Branch = z.object({ name: z.string().max(255), protected: z.boolean() });
 
+const Repository = z.object({ private: z.boolean() });
+
 /**
  * Reads the commit a branch points at; GitHub answers 404 for a missing branch and for a repository the token cannot see alike.
  * @param context The token and the fetcher.
@@ -93,4 +95,29 @@ export async function branchProtected(
   const path = `/repos/${repository}/branches/${name}`;
   const found = await send(context, { method: 'GET', path, operation, repository }, Branch, signal);
   return found.ok ? ok(found.value.protected) : found;
+}
+
+/**
+ * Reads whether a repository is private, as GitHub marks it, the same mark a pull request's base repository carries.
+ * @param context The token and the fetcher.
+ * @param repository The repository as owner/name.
+ * @param signal Cancels the call.
+ * @returns Whether it is private, or the failure; a repository the token cannot see is `error_github_not_found`.
+ */
+export async function repositoryPrivate(
+  context: GithubForgeContext,
+  repository: string,
+  signal: AbortSignal,
+): Promise<Result<boolean, ProviderError>> {
+  const operation = 'repos.get';
+  const named = validNames(operation, [['repository', repository]]);
+  if (!named.ok) return named;
+  const path = `/repos/${repository}`;
+  const found = await send(
+    context,
+    { method: 'GET', path, operation, repository },
+    Repository,
+    signal,
+  );
+  return found.ok ? ok(found.value.private) : found;
 }

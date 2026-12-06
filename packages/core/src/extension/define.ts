@@ -264,6 +264,29 @@ function remembered<Mount extends ExtensionMount>(mount: Mount): Mount {
 }
 
 /**
+ * Copies the declared fields of a definition, its hosts and links frozen, and freezes the copy.
+ * @param definition The definition as written.
+ * @param allowed The frozen copy of its hosts, when it declares some.
+ * @returns The frozen definition a mount carries.
+ */
+function frozenDefinition<Name extends string>(
+  definition: ExtensionDefinition<Name>,
+  allowed: readonly string[] | undefined,
+): ExtensionDefinition<Name> {
+  const links = frozenCopy(definition.links);
+  return Object.freeze({
+    name: definition.name,
+    ...(definition.title === undefined ? {} : { title: definition.title.trim() }),
+    version: definition.version,
+    options: definition.options,
+    environment: definition.environment,
+    ...(definition.project === undefined ? {} : { project: definition.project }),
+    ...(allowed === undefined ? {} : { hosts: allowed }),
+    ...(links === undefined ? {} : { links }),
+  });
+}
+
+/**
  * Defines an extension and returns the factory a workspace mounts it with; membership in a private set is the brand.
  * @param definition The extension's name, version, options schema, environment schema and capabilities.
  * @returns A factory whose mounts are frozen and branded.
@@ -280,18 +303,7 @@ export function defineExtension<
   const allowed = frozenCopy(definition.hosts);
   const [toolList, routeList] = [frozenCopy(definition.tools), frozenCopy(definition.routes)];
   const [skillList, screenList] = [frozenCopy(definition.skills), frozenCopy(definition.screens)];
-  const { name, version } = definition;
-  const fields = {
-    name,
-    ...(definition.title === undefined ? {} : { title: definition.title.trim() }),
-    version,
-    options: definition.options,
-    environment: definition.environment,
-    ...(definition.project === undefined ? {} : { project: definition.project }),
-  };
-  const frozen: ExtensionDefinition<Name> = Object.freeze(
-    allowed === undefined ? fields : { ...fields, hosts: allowed },
-  );
+  const frozen = frozenDefinition(definition, allowed);
   const guard = (fetch: Fetcher): Fetcher => guardedFetch(allowed ?? [], fetch);
   const factory = (options?: unknown, mount?: MountArgument): ExtensionMount<Name> => {
     const mountId = mount?.id ?? frozen.name;

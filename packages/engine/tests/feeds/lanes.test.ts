@@ -37,6 +37,7 @@ function owed(overrides: Partial<OwedWrite> = {}): OwedWrite {
 const calls: string[] = [];
 
 const tracker: Tracker = {
+  keyPrefixes: async () => ok([]),
   write: async (write) => {
     calls.push(`write ${write.slot}`);
     return ok({ remoteId: 'comment-1' });

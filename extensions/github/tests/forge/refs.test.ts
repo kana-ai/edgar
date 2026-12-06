@@ -1,6 +1,6 @@
 import { Secret } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
-import { branch, branchProtected, head } from '../../src/forge/refs';
+import { branch, branchProtected, head, repositoryPrivate } from '../../src/forge/refs';
 import { z } from 'zod';
 import { answer, captured, fixture, replay } from '../fixtures/replay';
 
@@ -144,5 +144,29 @@ describe('branchProtected', () => {
       error: { code: 'error_github_name_invalid' },
     });
     expect(sent).toEqual([]);
+  });
+});
+
+describe('repositoryPrivate', () => {
+  test('reads whether GitHub marks a repository private', async () => {
+    const hidden = contextWith([answer(200, { id: 1, private: true })]);
+    const open = contextWith([answer(200, { id: 2, private: false })]);
+    expect(await repositoryPrivate(hidden.context, 'octo/example', signal)).toEqual({
+      ok: true,
+      value: true,
+    });
+    expect(await repositoryPrivate(open.context, 'octo/example', signal)).toEqual({
+      ok: true,
+      value: false,
+    });
+    expect(new URL(hidden.sent[0]?.url ?? '').pathname).toBe('/repos/octo/example');
+  });
+
+  test('maps a repository the token cannot see to a permanent not found', async () => {
+    const { context } = contextWith([await fixture('errors/missing')]);
+    expect(await repositoryPrivate(context, 'octo/example', signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_github_not_found', retry: 'permanent' },
+    });
   });
 });

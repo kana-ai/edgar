@@ -7,6 +7,7 @@ import {
   problem,
   type Fetcher,
   type ProviderError,
+  type RepositoryName,
   type Result,
   type Secret,
 } from '@edgar/core';
@@ -126,6 +127,20 @@ export interface IssueAddress {
 }
 
 const issueTarget = /^([A-Za-z0-9-]{1,39}\/(?!\.\.?#)[A-Za-z0-9._-]{1,100})#([1-9][0-9]{0,9})$/;
+
+/** A Dependabot alert's upstream id, as the alerts feeder writes it: owner/name/dependabot/number. */
+const alertTarget = /^([A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100})\/dependabot\/[1-9][0-9]{0,9}$/;
+
+/**
+ * Reads the repository an issue, a pull request or an alert lives in from its upstream id.
+ * @param item The upstream id, such as owner/name#12 or owner/name/dependabot/3.
+ * @returns The repository as owner/name, or undefined when the id names none.
+ */
+export function repositoryOf(item: string): RepositoryName | undefined {
+  const [owner, name] =
+    (issueTarget.exec(item)?.[1] ?? alertTarget.exec(item)?.[1])?.split('/') ?? [];
+  return owner === undefined || name === undefined ? undefined : `${owner}/${name}`;
+}
 
 /**
  * Reads a response body as text, stopping once it passes the size cap.

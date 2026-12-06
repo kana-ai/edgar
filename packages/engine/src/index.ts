@@ -112,6 +112,15 @@ export {
 } from './delivery/outbox';
 export { owe, type OwedInput } from './delivery/owe';
 export {
+  linkHostsOf,
+  publicFeeder,
+  publicForge,
+  publicTracker,
+  scrubberOf,
+  type KeySource,
+  type Scrubber,
+} from './delivery/public';
+export {
   owedLane,
   resendOwed,
   type OwedTarget,

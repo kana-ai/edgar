@@ -218,3 +218,33 @@ describe('linearTracker.incidents', () => {
     expect(listed).toEqual({ ok: true, value: { cards: [], next: null } });
   });
 });
+
+describe('linearTracker.keyPrefixes', () => {
+  const workspace = (keys: readonly string[]) =>
+    answer(200, { data: { teams: { nodes: keys.map((key) => ({ key })) } } });
+
+  test("reads every team key of the workspace, beyond the teams the mount reads, joined with the mount's own", async () => {
+    const { tracker, sent } = trackerWith([workspace(['ENG', 'OPS'])], ['ENG', 'UI']);
+    expect(await tracker.keyPrefixes?.(signal)).toEqual({ ok: true, value: ['ENG', 'UI', 'OPS'] });
+    expect(sent).toHaveLength(1);
+  });
+
+  test('reads every team key from Linear when the settings name no team', async () => {
+    const fake = replay([workspace(['ENG', 'OPS'])]);
+    const tracker = linearTracker({
+      environment: { LINEAR_API_KEY: new Secret('lin_api_key') },
+      fetch: fake.fetch,
+      options: {},
+    });
+    expect(await tracker.keyPrefixes?.(signal)).toEqual({ ok: true, value: ['ENG', 'OPS'] });
+    expect(fake.sent).toHaveLength(1);
+  });
+
+  test('answers a failed read as a failure, never as the configured teams alone, and reads again when asked again', async () => {
+    const failed = answer(500, { errors: [{ message: 'down' }] });
+    const { tracker, sent } = trackerWith([failed, workspace(['ENG', 'OPS'])], ['ENG']);
+    expect(await tracker.keyPrefixes?.(signal)).toMatchObject({ ok: false });
+    expect(await tracker.keyPrefixes?.(signal)).toEqual({ ok: true, value: ['ENG', 'OPS'] });
+    expect(sent).toHaveLength(2);
+  });
+});
