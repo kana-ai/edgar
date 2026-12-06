@@ -40,6 +40,22 @@ function newest<T extends { readonly createdAt: string }>(entries: readonly T[])
 }
 
 /**
+ * Says when a person last handed an issue to the API key's user; a hand-over that user made itself, such as a run taking its card back, never counts.
+ * shortcut: reads the newest 50 history entries the context holds, page further back when a card's hand-over is older.
+ * @param read The issue's context, if it was read.
+ * @param viewer The API key's user.
+ * @returns The item's handedAt, or nothing.
+ */
+function handedAt(read: IssueContext | undefined, viewer: Viewer): Pick<FeedItem, 'handedAt'> {
+  const handovers = (read?.history.nodes ?? []).filter(
+    (entry) =>
+      entry.toAssignee?.id === viewer.id && entry.actor !== null && entry.actor.id !== viewer.id,
+  );
+  const handover = newest(handovers);
+  return handover === undefined ? {} : { handedAt: handover.createdAt };
+}
+
+/**
  * Names who last handed an issue to the API key's user: whoever assigned it, or, when that user took it itself on a mention, the author of the newest comment that asked it for work.
  * shortcut: reads the newest 50 history entries and the 50 comments the context holds, page further back when a card's hand-over is older.
  * @param read The issue's context.
@@ -151,6 +167,7 @@ export async function itemsOf(
       return {
         ...toItem(issue, viewer.id),
         ...requested(issue, viewer, read),
+        ...handedAt(read, viewer),
         ...ownedBy(issue, viewer),
         ...contextOf(issue, read),
       };

@@ -192,13 +192,16 @@ interface AgainFeed {
 }
 
 /** The parts of a version that tell whether a card came back: its id, its cleaned text, whether it is assigned to Edgar, and the request that asked for it, if its feeder names one. */
-type Version = Pick<FeedItem, 'upstreamId' | 'assignedToEdgar' | 'request' | 'author'> & {
+type Version = Pick<
+  FeedItem,
+  'upstreamId' | 'assignedToEdgar' | 'request' | 'author' | 'handedAt'
+> & {
   readonly title: string;
   readonly body: string;
 };
 
 /**
- * Decides what a new open version of a card means once the card has a run: when its newest run, retries counted, finished, and the version names a request other than the one that run works on, or names none and its title or text differs from the card that run works on, or since that run started a version of it was closed, or was not assigned to Edgar while this one is, or a machine-written card's same text is due for its one recheck (`stale`), the next run of the card starts; otherwise the newest run takes the version, so Edgar's own comments and labels after a run start nothing.
+ * Decides what a new open version of a card means once the card has a run: when its newest run, retries counted, finished, and the version names a request other than the one that run works on, or names none and a person handed the card to Edgar after that run ended, or its title or text differs from the card that run works on, or since that run started a version of it was closed, or was not assigned to Edgar while this one is, or a machine-written card's same text is due for its one recheck (`stale`), the next run of the card starts; otherwise the newest run takes the version, so Edgar's own comments and labels after a run start nothing.
  * A version that shows the card with the person who asked for that run, received while the run worked on it, is the run's own hand-over, not the card leaving: a feed that reads only the cards assigned to Edgar still reads one its live run handed to a person, and that hand-over and its hand-back never start the next run, while another person's take, whether it ended the run or not, does.
  * @param open The page's transaction.
  * @param feed The feed that stored the version, the card's mount and the project that runs it.
@@ -219,10 +222,22 @@ export async function againOf(
   const again: Again = { kind: 'again', n: nextNumber(runs) };
   const worked = firstOf(runs, newest);
   if (item.request !== undefined) return worked.request === item.request ? stays : again;
+  if (handedAfter(item, newest.finished_at)) return again;
   const edited = !sameText(worked, item);
   if (edited || (await leftSince(open, feed.storedBy, item, newest))) return again;
   if (!machineWritten(item)) return stays;
   return stale(newest.finished_at, workedText(runs, item), new Date()) ? again : stays;
+}
+
+/**
+ * Whether a person handed a card to Edgar after its newest run ended; a hand-over while that run went on, such as an answer to its question, is that run's own business.
+ * @param item The version, with when a person last handed the card to Edgar, if the feeder tells.
+ * @param finished When the card's newest run ended.
+ * @returns Whether the hand-over is newer than the run's end.
+ */
+function handedAfter(item: Version, finished: Date | null): boolean {
+  if (item.handedAt === undefined || finished === null) return false;
+  return Date.parse(item.handedAt) > finished.getTime();
 }
 
 /** What the journal keeps as the reason a run waiting on a person ended when its card named a new request. */
