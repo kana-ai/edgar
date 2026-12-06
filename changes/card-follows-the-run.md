@@ -10,5 +10,7 @@
 
 - On a Linear mount that reads only the cards assigned to EDGAR, a card handed to a person is still read while its run lives, so an approval answered there is heard and closing the card cancels the run. A card EDGAR filed without the feed's label is read the same way.
 
+- What happens to a card while a run works on it, such as a hand-over to a person and back, no longer starts a new run on a later update once that run ended. Only versions received after the newest run ended tell whether the card left EDGAR and came back.
+- A lost answer to a Linear status write that also hands the card over is written again when the assignee did not change, not only when the state did not.
 - A run waiting on the member it handed its card to is no longer cancelled as if a person took the card. A hand-over an earlier run made no longer hides a real take.
 - An assignee write on a GitHub issue no longer posts its value as a comment; GitHub issues keep their assignees.

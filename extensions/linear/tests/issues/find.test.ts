@@ -114,13 +114,35 @@ describe('linearTracker.find', () => {
     ['In Progress', 'absent'],
     [JSON.stringify({ state: 'Done', ahead: [] }), 'present'],
     [JSON.stringify({ state: 'In Testing', ahead: ['Done'] }), 'absent'],
-    [JSON.stringify({ state: 'Done', ahead: [], assignee: 'person:ana@acme.dev' }), 'present'],
   ] as const)('compares the status with %s: %s', async (name, expected) => {
     const { tracker } = trackerWith([
       answer(200, { data: { issue: { state: { name: 'Done' } } } }),
     ]);
     expect(await tracker.find(owed('status', name), signal)).toEqual({ ok: true, value: expected });
   });
+
+  test.each([
+    [{ id: 'u-ana', email: 'Ana@acme.dev' }, 'present'],
+    [{ id: 'me-1', email: 'edgar@acme.dev' }, 'absent'],
+  ] as const)(
+    'reads back the assignee a status hands the card to, held by %j: %s',
+    async (assignee, expected) => {
+      const { tracker, sent } = trackerWith([
+        answer(200, { data: { issue: { state: { name: 'Waiting' } } } }),
+        answer(200, { data: { viewer: { id: 'me-1' }, issue: { assignee } } }),
+      ]);
+      const desired = JSON.stringify({
+        state: 'Waiting',
+        ahead: [],
+        assignee: 'person:ana@acme.dev',
+      });
+      expect(await tracker.find(owed('status', desired), signal)).toEqual({
+        ok: true,
+        value: expected,
+      });
+      expect(sent).toHaveLength(2);
+    },
+  );
 
   test.each([
     ['["bug","edgar"]', 'present'],

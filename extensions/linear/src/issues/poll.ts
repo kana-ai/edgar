@@ -277,11 +277,26 @@ function watchedKey(watched: readonly string[]): string | undefined {
 }
 
 /**
+ * Reads where the issue and comment sweeps are; when the watched cards differ from those the saved cursors were read under, each sweep starts again from its lower bound, since a cursor of one filter can skip cards under another.
+ * @param position Where the last page ended.
+ * @param watched The ids of the cards EDGAR runs still work on or wait on, sorted.
+ * @returns Both sweeps, and the key of the filter they now read under.
+ */
+function sweepsOf(position: FeedPosition | null, watched: readonly string[]) {
+  const saved = savedPosition(Position, position, start);
+  const filter = watchedKey(watched);
+  const kept = saved.watched === filter;
+  const at = kept ? saved : { ...saved, after: null };
+  const swept = at.comments ?? { ...start, updatedAfter: at.updatedAfter };
+  return { at, comments: kept ? swept : { ...swept, after: null }, filter };
+}
+
+/**
  * Reads one page of issues with the context of its open ones, and one page of comments on those issues, after the saved position; the cards EDGAR runs still work on or wait on are read by id in the same page, whatever the mount's filters say, so a card handed to a person or without the label is still heard. The poll is complete once both sweeps are.
  * @param context The options, the key and the fetcher.
  * @param position Where the last page ended.
  * @param signal Cancels the call.
- * @param watched The ids of the cards EDGAR runs still work on or wait on, sorted; when they differ from those the saved cursors were read under, each sweep starts again from its lower bound, since a cursor of one filter can skip cards under another.
+ * @param watched The ids of the cards EDGAR runs still work on or wait on, sorted, which key the filter the saved cursors were read under.
  * @returns The page, or the classified failure.
  */
 async function pollPage(
@@ -290,12 +305,7 @@ async function pollPage(
   signal: AbortSignal,
   watched: readonly string[],
 ): Promise<Result<PollPage, ProviderError>> {
-  const saved = savedPosition(Position, position, start);
-  const filter = watchedKey(watched);
-  const kept = saved.watched === filter;
-  const at = kept ? saved : { ...saved, after: null };
-  const swept = at.comments ?? { ...start, updatedAfter: at.updatedAfter };
-  const comments = kept ? swept : { ...swept, after: null };
+  const { at, comments, filter } = sweepsOf(position, watched);
   const variables = variablesOf(context.options, at, comments, watched);
   const token = context.environment.LINEAR_API_KEY;
   const data = await graphql(

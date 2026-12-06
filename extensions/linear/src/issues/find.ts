@@ -253,7 +253,7 @@ async function findComment(
 }
 
 /**
- * Reads back a status, labels or "seen" write by comparing the field with the desired value.
+ * Reads back a status, labels or "seen" write by comparing the field with the desired value; a status that also hands the card over is present only once the card's assignee is the one it names too, so a lost assignee change is written again.
  * @param context The key and the fetcher.
  * @param write The owed write.
  * @param signal Cancels the call.
@@ -273,9 +273,10 @@ async function findField(
       signal,
     );
     if (!found.ok) return found;
-    const same =
-      found.value.issue.state.name.toLowerCase() === statusMove(write).state.toLowerCase();
-    return ok(same ? 'present' : 'absent');
+    const move = statusMove(write);
+    const same = found.value.issue.state.name.toLowerCase() === move.state.toLowerCase();
+    if (!same || move.assignee === undefined) return ok(same ? 'present' : 'absent');
+    return findAssignee(context, { ...write, desired: move.assignee }, signal);
   }
   if (write.slot === 'labels') {
     const wanted = labelNames(write);
