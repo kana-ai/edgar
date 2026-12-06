@@ -1,12 +1,32 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  assigneeOf,
   cardIdOf,
   cardRequestOf,
   groupChange,
   incidentMarker,
   labelGroupOf,
   markedIncident,
+  personAssignee,
 } from '../../src/sources/tracker';
+
+describe('assigneeOf', () => {
+  test('reads Edgar, nobody, and a member by the email a person write names', () => {
+    expect(assigneeOf('self')).toEqual({ kind: 'self' });
+    expect(assigneeOf('none')).toEqual({ kind: 'nobody' });
+    expect(assigneeOf(personAssignee('ana@acme.dev'))).toEqual({
+      kind: 'person',
+      email: 'ana@acme.dev',
+    });
+  });
+
+  test.each(['', 'ana@acme.dev', 'person:', 'person:ana', 'user:ana@acme.dev'])(
+    'names nobody it can assign for %j',
+    (desired) => {
+      expect(assigneeOf(desired)).toBeUndefined();
+    },
+  );
+});
 
 describe('groupChange', () => {
   test('puts the one stage label on and takes every other stage label off, leaving labels outside the group', () => {

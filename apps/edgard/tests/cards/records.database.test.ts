@@ -33,10 +33,17 @@ import {
   storedOf,
   unfinishedOf,
 } from '../../src/cards/records';
+import { z } from 'zod';
 import { askSubscriber } from '../../src/process/asks';
 import { seedProject, seedRun, seedStep, type RunColumns } from '../handlers/seed';
 
 const fresh = await freshDatabase();
+
+/** The notes the owe port logs, newest last. */
+const notes: string[] = [];
+
+/** A logger that keeps each note's message. */
+const quiet = { log: (_level: string, message: string) => void notes.push(message) };
 
 afterAll(async () => {
   await fresh.drop();
@@ -821,7 +828,7 @@ describe('the owe port', () => {
       .where('id', '=', run)
       .execute();
     await transaction(fresh.database, async (open) => {
-      await oweOf()({ runId: run, step: 'seen', transaction: open }, write, to);
+      await oweOf(quiet)({ runId: run, step: 'seen', transaction: open }, write, to);
       return ok(undefined);
     });
     return fresh.database
@@ -910,7 +917,7 @@ describe('the owe port for a move', () => {
       queuedAt: new Date('2026-01-01T00:00:00Z'),
     };
     await transaction(fresh.database, async (open) => {
-      await oweOf()({ runId: run, step: 'watch', transaction: open }, write, 'source');
+      await oweOf(quiet)({ runId: run, step: 'watch', transaction: open }, write, 'source');
       return ok(undefined);
     });
     return fresh.database
@@ -985,6 +992,165 @@ describe('the owe port for a move', () => {
   });
 });
 
+describe('the owe port for a move that hands the card over', () => {
+  const statuses = { working: 'In Progress', waiting: 'Waiting' };
+
+  /**
+   * Inserts a run of a Linear feed with the given settings, asked for by a member when one is named.
+   * @param requester The member who asked for the run, if any: their email, and whether they left the workspace.
+   * @param feed The feed's settings.
+   * @returns The run.
+   */
+  async function handingRun(
+    requester: { readonly email: string; readonly left?: boolean } | undefined,
+    feed: JsonValue,
+  ): Promise<RunId> {
+    const joined = new Date('2026-01-01T00:00:00Z');
+    const member =
+      requester === undefined
+        ? undefined
+        : await fresh.database
+            .insertInto('members')
+            .values({
+              identity: crypto.randomUUID(),
+              email: requester.email,
+              display_name: 'Ana',
+              created_at: joined,
+              archived_at: requester.left === true ? joined : null,
+            })
+            .returning('id')
+            .executeTakeFirstOrThrow();
+    const project = await seedProject(fresh.database, `handing-${crypto.randomUUID()}`);
+    await fresh.database
+      .insertInto('feeds')
+      .values({
+        project_id: project,
+        extension: 'linear',
+        name: 'cards',
+        settings: jsonb(feed),
+        poll_seconds: 60,
+      })
+      .execute();
+    const settings = { mode: 'feeder_team', feed: 'cards', tracker: 'none' };
+    const run = await seedRun(fresh.database, project, {
+      requested_by: member?.id ?? null,
+      settings,
+    });
+    return runIdSchema.parse(run);
+  }
+
+  /**
+   * Owes a move for a run of a Linear feed, asked for by a member when one is named, and reads back what it owed on the card.
+   * @param desired The flow's status write: a stage, or a stage and who the card goes to.
+   * @param requester The member who asked for the run, if any: their email, and whether they left the workspace.
+   * @param feed The feed's settings.
+   * @param before The owed writes the card already holds, each with whether this run owed it.
+   * @returns The card's owed state and assignee, by slot.
+   */
+  async function handed(
+    desired: string,
+    requester?: { readonly email: string; readonly left?: boolean },
+    feed: JsonValue = { workflow: 'card.to-pr', tracker: 'none', statuses },
+    before: readonly { readonly desired: string; readonly ours: boolean }[] = [],
+  ): Promise<Readonly<Record<string, unknown>>> {
+    const run = await handingRun(requester, feed);
+    const target = `CARD-${crypto.randomUUID()}`;
+    for (const owed of before) {
+      const row = { extension: 'linear', target, slot: 'assignee', desired: jsonb(owed.desired) };
+      await fresh.database
+        .insertInto('owed_writes')
+        .values({ ...row, run_id: owed.ours ? run : null })
+        .execute();
+    }
+    const write: OwedWrite = {
+      operationId: 'e'.repeat(32),
+      target: upstreamId.parse(target),
+      slot: 'status',
+      desired,
+      queuedAt: new Date('2026-01-01T00:00:00Z'),
+    };
+    await transaction(fresh.database, async (open) => {
+      await oweOf(quiet)({ runId: run, step: 'asked', transaction: open }, write, 'source');
+      return ok(undefined);
+    });
+    const rows = await fresh.database
+      .selectFrom('owed_writes')
+      .select(['slot', 'desired'])
+      .where('target', '=', target)
+      .execute();
+    const state = z.object({ state: z.string() });
+    const shown = (desired: unknown) => state.parse(JSON.parse(z.string().parse(desired))).state;
+    return Object.fromEntries(
+      rows.map((row) => [row.slot, row.slot === 'status' ? shown(row.desired) : row.desired]),
+    );
+  }
+
+  /**
+   * The flow's status write for a move that hands the card over.
+   * @param stage The stage.
+   * @param assignee Who the card goes to.
+   * @returns The desired value.
+   */
+  function move(stage: string, assignee: string): string {
+    return JSON.stringify({ stage, assignee });
+  }
+
+  test('moves the card to waiting and hands it to the member who asked for the run, by the email they signed in with', async () => {
+    expect(await handed(move('waiting', 'requester'), { email: 'ana@acme.dev' })).toEqual({
+      status: 'Waiting',
+      assignee: 'person:ana@acme.dev',
+    });
+  });
+
+  test('leaves the assignee alone, with a note, when nobody known asked for the run', async () => {
+    notes.length = 0;
+    expect(await handed(move('waiting', 'requester'))).toEqual({ status: 'Waiting' });
+    expect(notes).toEqual(['card assignee left alone: no member to hand it to']);
+  });
+
+  test('never hands the card to a person who left the workspace', async () => {
+    const left = { email: 'gone@acme.dev', left: true };
+    expect(await handed(move('waiting', 'requester'), left)).toEqual({ status: 'Waiting' });
+    expect(await handed(move('waiting', 'requester-or-nobody'), left)).toEqual({
+      status: 'Waiting',
+      assignee: 'none',
+    });
+  });
+
+  test("hands a stopped run's card to the member who asked, or to nobody when none did", async () => {
+    expect(await handed(move('waiting', 'requester-or-nobody'), { email: 'bo@acme.dev' })).toEqual({
+      status: 'Waiting',
+      assignee: 'person:bo@acme.dev',
+    });
+    expect(await handed(move('waiting', 'requester-or-nobody'))).toEqual({
+      status: 'Waiting',
+      assignee: 'none',
+    });
+  });
+
+  test('gives the card back to Edgar only when this run handed it to a person', async () => {
+    const back = move('working', 'edgar');
+    expect(
+      await handed(back, undefined, undefined, [{ desired: 'person:ana@acme.dev', ours: true }]),
+    ).toEqual({
+      status: 'In Progress',
+      assignee: 'self',
+    });
+    expect(await handed(back)).toEqual({ status: 'In Progress' });
+    expect(
+      await handed(back, undefined, undefined, [{ desired: 'person:ana@acme.dev', ours: false }]),
+    ).toEqual({
+      status: 'In Progress',
+      assignee: 'person:ana@acme.dev',
+    });
+  });
+
+  test('changes neither state nor assignee on a feed that names no state for the stage', async () => {
+    const feed = { workflow: 'card.to-pr', tracker: 'none', statuses: { working: 'In Progress' } };
+    expect(await handed(move('waiting', 'requester'), { email: 'cy@acme.dev' }, feed)).toEqual({});
+  });
+});
+
 describe('the owe port for a move of a filed card', () => {
   /**
    * Owes a move to working for a run of a scanner feed whose card Edgar filed on the board, with the given feeds, and reads back what was owed.
@@ -1030,7 +1196,7 @@ describe('the owe port for a move of a filed card', () => {
       queuedAt: new Date('2026-01-01T00:00:00Z'),
     };
     await transaction(fresh.database, async (open) => {
-      await oweOf()({ runId: run, step: 'seen', transaction: open }, write, 'source');
+      await oweOf(quiet)({ runId: run, step: 'seen', transaction: open }, write, 'source');
       return ok(undefined);
     });
     return fresh.database

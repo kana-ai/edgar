@@ -124,7 +124,7 @@ export async function released(
     touchedProtected(state.value).length > 0 || state.value.project.approvals.length > 0;
   if (answer === null && guarded) return ok(new Jump('hold', state.value));
   if (answer?.answer !== 'stop') {
-    await moved(ports, context, state.value, 'working');
+    await moved(ports, context, state.value, 'working', 'edgar');
     return ok(heard(state.value, answer?.text));
   }
   const found = problem(errors, 'error_flow_stopped', {

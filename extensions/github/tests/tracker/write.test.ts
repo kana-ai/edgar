@@ -42,6 +42,20 @@ function trackerWith(answers: readonly (Response | Error)[]) {
 }
 
 describe('githubTracker.write', () => {
+  test.each(['self', 'none', 'person:ana@acme.dev'])(
+    'leaves the assignee %s as it is, never as a comment, and succeeds without calling GitHub',
+    async (desired) => {
+      const { tracker, sent } = trackerWith([]);
+      const result = await tracker.write(owed('assignee', desired), signal);
+      expect(result).toMatchObject({ ok: true });
+      expect(sent).toHaveLength(0);
+      expect(await tracker.find(owed('assignee', desired), signal)).toEqual({
+        ok: true,
+        value: 'present',
+      });
+    },
+  );
+
   test('posts a comment once, ending with the marker', async () => {
     const { tracker, sent } = trackerWith([answer(201, { id: 77 })]);
     const result = await tracker.write(owed(`comment:${operation}`, 'Plan is ready.'), signal);

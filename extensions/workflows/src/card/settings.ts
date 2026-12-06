@@ -263,7 +263,7 @@ export async function approved<S extends z.infer<typeof Slotted>>(
   const state = await carried(ports, context, approvalWaits[stage], schema);
   if (!state.ok) return state;
   if (answer.answer === 'go') {
-    await moved(ports, context, state.value, 'working');
+    await moved(ports, context, state.value, 'working', 'edgar');
     return ok(heard(state.value, answer.text));
   }
   const found = problem(errors, 'error_flow_stopped', { step: `the approval before ${stage}` });

@@ -1,5 +1,5 @@
 import { operationId, type Problem, type Slot } from '@edgar/core';
-import { Jump, type CardStage, type LocalContext } from '@edgar/engine';
+import { Jump, type CardAssignee, type CardStage, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import type { CardPorts } from '../shared/ports';
 import type { Halt, RunInput } from '../shared/state';
@@ -59,12 +59,12 @@ export async function comment(
 }
 
 /**
- * Owes the move of a team run's card, and of each other card its batch carries, to a stage, on its feed's own mount, where the feed's `statuses` name the state; a feed that names none moves nothing, and an outside author's card, whose run never changes code, is never moved.
- * shortcut: nothing moves a card to done yet; a deploy watch, not yet built, will call this with done.
+ * Owes the move of a team run's card, and of each other card its batch carries, to a stage, on its feed's own mount, where the feed's `statuses` name the state; a feed that names none moves nothing, and an outside author's card, whose run never changes code, is never moved. A move that hands the card over names who it goes to, and the card's assignee changes only where its state does.
  * @param ports The ports.
  * @param context The step's context, whose transaction the write joins.
  * @param state Any state with the run input.
  * @param stage The stage the card moves to.
+ * @param assignee Who the card goes to with the move; none leaves its assignee alone.
  * @returns Nothing.
  */
 export async function moved(
@@ -72,28 +72,70 @@ export async function moved(
   context: LocalContext,
   state: { readonly input: RunInput },
   stage: CardStage,
+  assignee?: CardAssignee,
 ): Promise<void> {
   if (state.input.trust !== 'team') return;
+  const desired = assignee === undefined ? stage : JSON.stringify({ stage, assignee });
   for (const card of cardsOf(state.input)) {
     const write = {
       operationId: operationId(`${context.runId}:status:${stage}${card.suffix}`, 0),
       target: card.target,
       slot: 'status',
-      desired: stage,
+      desired,
       queuedAt: ports.now(),
     } as const;
     await ports.owe(context, write, 'source');
   }
 }
 
+/** How a run's end leaves its card: done when nothing is left to do, waiting on the person who asked when a person must act, and waiting on that person, or on nobody, when the run stopped. */
+export type CardEnd = 'done' | 'person' | 'stopped';
+
+/** The halts that leave nothing to do: a card a person decided needs no change, an outside author's card answered, and a change another open run already makes. */
+const doneCodes: ReadonlySet<string> = new Set([
+  'error_flow_decided',
+  'error_flow_read_only',
+  'error_change_covered',
+]);
+
 /**
- * Owes the comment that says why the run ends, under the `ended` slot the engine's own ending uses, so the card is told once; then hands the problem to the last step, which stops the run with it; a failing step would roll the comment back.
+ * Tells how a halt leaves the run's card: done for a halt that leaves nothing to do, a person for a decline, and stopped for any other.
+ * @param code The halt's problem code.
+ * @returns The card's end.
+ */
+function endOf(code: string): CardEnd {
+  if (doneCodes.has(code)) return 'done';
+  return code === 'error_flow_declined' ? 'person' : 'stopped';
+}
+
+/**
+ * Owes the move a run's end makes on its card: done, or waiting and handed to the person who asked, or for a stopped run to that person or nobody.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the write joins.
+ * @param state Any state with the run input.
+ * @param end How the run's end leaves the card.
+ * @returns Nothing.
+ */
+async function ending(
+  ports: Pick<CardPorts, 'owe' | 'now'>,
+  context: LocalContext,
+  state: { readonly input: RunInput },
+  end: CardEnd,
+): Promise<void> {
+  if (end === 'done') return moved(ports, context, state, 'done');
+  const assignee = end === 'person' ? 'requester' : 'requester-or-nobody';
+  return moved(ports, context, state, 'waiting', assignee);
+}
+
+/**
+ * Owes the comment that says why the run ends, under the `ended` slot the engine's own ending uses, so the card is told once, and on the run's own card the move its end makes; then hands the problem to the last step, which stops the run with it; a failing step would roll both back.
  * @param ports The ports.
  * @param context The step's context.
  * @param state Any state with the run input.
  * @param text What the comment says.
  * @param found The problem the run ends with.
- * @param to `source` to say it where the run's item came from, such as the pull request a review is on, instead of on the card.
+ * @param to `source` to say it where the run's item came from, such as the pull request a review is on, instead of on the card, which then does not move.
+ * @param end How the end leaves the card, when the problem's code alone does not tell, as a decline that found nothing to change.
  * @returns The jump to the last step.
  */
 export async function halted(
@@ -103,7 +145,9 @@ export async function halted(
   text: string,
   found: Problem,
   to?: 'source',
+  end: CardEnd = endOf(found.code),
 ): Promise<Jump<'ended', z.infer<typeof Halt>>> {
   await comment(ports, context, state, 'ended', text, to);
+  if (to === undefined) await ending(ports, context, state, end);
   return new Jump('ended', { halt: found });
 }

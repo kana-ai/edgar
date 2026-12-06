@@ -107,7 +107,7 @@ export async function unparked(
   const state = await carried(ports, context, 'ci-park', Drafted);
   if (!state.ok) return state;
   if (answer.answer === 'one_more_round') {
-    await moved(ports, context, state.value, 'working');
+    await moved(ports, context, state.value, 'working', 'edgar');
     return ok(new Jump('ci-fix', heard(state.value, answer.text)));
   }
   if (state.value.handed !== undefined) {

@@ -249,10 +249,12 @@ export {
   type DeployTally,
 } from './feeds/deploys';
 export {
+  cardMove,
   cardStage,
   feedSettings,
   feedStatuses,
   syncFeeds,
+  type CardAssignee,
   type CardStage,
   type FeedSettings,
   type FeedStatuses,

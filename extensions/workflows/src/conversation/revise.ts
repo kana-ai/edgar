@@ -838,7 +838,7 @@ function replyOf(vetting: z.infer<typeof Vetting>): z.infer<typeof VetReply> {
 }
 
 /**
- * Follows a person's answer to the question card.to-pr's clearance asked before the revision's push, first moving the card back to review from the wait the question moved it to: ship pushes it with the verdict it was asked about; stop pushes nothing and says so in the comment's thread.
+ * Follows a person's answer to the question card.to-pr's clearance asked before the revision's push, first moving the card back to review from the wait the question moved it to, and back to Edgar from the person it was handed to: ship pushes it with the verdict it was asked about; stop pushes nothing and says so in the comment's thread.
  * @param ports The ports.
  * @param context The step's context.
  * @param answer The person's answer.
@@ -852,7 +852,7 @@ async function releasedRevision(
   const state = await carried(ports, context, 'hold', Vetted);
   if (!state.ok) return state;
   const { vetting, claimed: _claimed, ...reviewed } = state.value;
-  await moved(ports, context, reviewed, 'review');
+  await moved(ports, context, reviewed, 'review', 'edgar');
   if (answer.answer === 'stop')
     return heldRevision(ports, context, reviewed, problem(errors, 'error_revision_stopped'));
   const revised = await judgedRevision(ports, context, reviewed, vetting);

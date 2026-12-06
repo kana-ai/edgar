@@ -138,6 +138,22 @@ Each comment EDGAR writes carries a hidden marker with an operation id, so a los
 
 Both queues retry a send that failed for a reason that may pass, such as a rate limit or an outage, apart from the retries of steps: ten attempts, backing off from 5 seconds up to 10 minutes, about 20 minutes in all on average and at most 40. When GitHub, Linear, Slack or SendGrid say how long to wait, through `Retry-After` or their reset header, the next attempt waits at least that long, at most an hour. A message already in the outbox keeps the number of attempts it was queued with. A send that fails for good, or runs out of attempts, is recorded as `delivery_dead` in its run's journal.
 
+## How a run moves its card
+
+A team run moves its card through the states its feeder's `statuses` name, as an owed write of the status. A stage the feeder names no state for moves nothing, and an outside author's card never moves.
+
+| When                                                                     | State               | Assignee                                                 |
+| ------------------------------------------------------------------------ | ------------------- | -------------------------------------------------------- |
+| Triage decides to work, or a person's answer lets the run go on          | `working`           | Back to EDGAR, when this run handed the card to a person |
+| The pull request is ready                                                | `review`            | Unchanged                                                |
+| A person is asked, such as a stage approval                              | `waiting`           | The member who asked for the run                         |
+| The run ends declined and a person must act                              | `waiting`           | The member who asked for the run                         |
+| The run stops, such as a person answering stop or a limit it reached     | `waiting`           | The member who asked for the run, else nobody            |
+| The run ends with nothing left to do: no change needed, decided, covered | `done`              | Unchanged                                                |
+| The merge, with or without a deploy watch                                | `testing` or `done` | Unchanged                                                |
+
+The member who asked for the run is its requester. The tracker finds their account by the email they sign in with, the address that made them the requester. A person who left the workspace is never assigned. When nobody can be assigned, the assignee stays as it is and the server's log says `card assignee left alone`. The assignee changes only on a card whose state moves. While a run waits on the member it handed its card to, the card counts as still with EDGAR; another person who takes it ends the run, as before. A run a person cancels leaves its card as it is. Limit: a run the engine itself ends, such as one out of time or out of budget, tells its card why but does not move it.
+
 ## Money and time
 
 Each run has a spend cap, its spend so far and a deadline. The wait for a merge moves the deadline to its own end, since the run spends nothing while it waits. An agent session stops at the earlier of its stage's `timeout_minutes` and the run's deadline. The model proxy meters each request and adds its cost to the run, priced by the dated price in force. A model with no price is refused by the proxy. See [Sessions and sandbox](sessions-and-sandbox.md).

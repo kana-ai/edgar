@@ -1,4 +1,5 @@
 import {
+  assigneeOf,
   err,
   fromThrowing,
   marker,
@@ -46,7 +47,7 @@ const statusQuery = `query Status($id: String!) { issue(id: $id) { state { name 
 
 const assigneeQuery = `query Assignee($id: String!) {
   viewer { id }
-  issue(id: $id) { assignee { id } }
+  issue(id: $id) { assignee { id email } }
 }`;
 
 const labelsQuery = `query Labels($id: String!) { issue(id: $id) { labels(first: 100) { nodes { name } } } }`;
@@ -97,7 +98,9 @@ const Seen = z.object({
 
 const Assignee = z.object({
   viewer: z.object({ id: z.string().max(100) }),
-  issue: z.object({ assignee: z.object({ id: z.string().max(100) }).nullable() }),
+  issue: z.object({
+    assignee: z.object({ id: z.string().max(100), email: z.string().max(320) }).nullable(),
+  }),
 });
 
 const DesiredLabels = z.array(z.string().min(1).max(200)).max(50);
@@ -301,7 +304,7 @@ async function findField(
 }
 
 /**
- * Reads back an assignee write: present when the card is assigned to the API key's own user.
+ * Reads back an assignee write: present when the card is assigned to whom it names, the API key's own user, the member by their email, or nobody.
  * @param context The key and the fetcher.
  * @param write The owed write.
  * @param signal Cancels the call.
@@ -320,7 +323,15 @@ async function findAssignee(
     signal,
   );
   if (!found.ok) return found;
-  return ok(found.value.issue.assignee?.id === found.value.viewer.id ? 'present' : 'absent');
+  const now = found.value.issue.assignee;
+  const wanted = assigneeOf(write.desired);
+  const held =
+    wanted?.kind === 'self'
+      ? now?.id === found.value.viewer.id
+      : wanted?.kind === 'person'
+        ? now?.email.toLowerCase() === wanted.email.toLowerCase()
+        : now === null;
+  return ok(held ? 'present' : 'absent');
 }
 
 /**

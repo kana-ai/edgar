@@ -110,7 +110,7 @@ async function refusedOut(
 }
 
 /**
- * Follows an implementer that changed nothing: the plan goes back to the planner with the implementer's notes as the reason, as a plan found wrong does; an empty change once the run planned again as often as it may ends the run declined with those notes, since the code takes no change.
+ * Follows an implementer that changed nothing: the plan goes back to the planner with the implementer's notes as the reason, as a plan found wrong does; an empty change once the run planned again as often as it may ends the run declined with those notes, since the code takes no change, and moves the card to done.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param state The state without the refusal.
@@ -125,7 +125,7 @@ async function emptied(
   const again = replanOf(state, reason);
   if (again !== undefined) return new Jump('plan', again);
   const found = problem(errors, 'error_flow_declined', { step: 'implement', reason });
-  return halted(ports, context, state, declinedText('plan', reason), found);
+  return halted(ports, context, state, declinedText('plan', reason), found, undefined, 'done');
 }
 
 /**
@@ -433,7 +433,7 @@ export async function answered(
     });
     return ok(await halted(ports, context, state.value, stoppedText, found));
   }
-  await moved(ports, context, state.value, 'working');
+  await moved(ports, context, state.value, 'working', 'edgar');
   return decided(ports, context, heard(state.value, answer?.text));
 }
 
@@ -472,7 +472,7 @@ export async function unblocked(
     return ok(await refusedOut(ports, context, state.value, verified.value, repeated));
   }
   if (answer.answer !== 'stop') {
-    await moved(ports, context, state.value, 'working');
+    await moved(ports, context, state.value, 'working', 'edgar');
     return ok(new Jump('implement', heard(state.value, answer.text)));
   }
   const found = problem(errors, 'error_flow_stopped', {

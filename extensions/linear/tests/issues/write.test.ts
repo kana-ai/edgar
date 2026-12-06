@@ -262,13 +262,53 @@ describe('linearTracker.write of the assignee', () => {
     ]);
   });
 
-  test('refuses any assignee but the API key user without calling Linear', async () => {
-    const { tracker, sent } = trackerWith([]);
-    expect(await tracker.write(owed('assignee', 'someone@example.com'), signal)).toMatchObject({
-      ok: false,
-      error: { code: 'error_linear_desired_invalid', progress: 'not_sent' },
+  test.each(['someone@example.com', 'person:not-an-address', 'person:'])(
+    'refuses %s, which names nobody it can assign, without calling Linear',
+    async (desired) => {
+      const { tracker, sent } = trackerWith([]);
+      expect(await tracker.write(owed('assignee', desired), signal)).toMatchObject({
+        ok: false,
+        error: { code: 'error_linear_desired_invalid', progress: 'not_sent' },
+      });
+      expect(sent).toHaveLength(0);
+    },
+  );
+
+  test('assigns the card to the member a run waits on, by the active Linear user with their email', async () => {
+    const users = answer(200, { data: { users: { nodes: [{ id: 'u-ana' }] } } });
+    const updated = answer(200, { data: { issueUpdate: { success: true } } });
+    const { tracker, sent } = trackerWith([users, updated]);
+    const result = await tracker.write(owed('assignee', 'person:ana@acme.dev'), signal);
+    expect(result).toEqual({
+      ok: true,
+      value: { remoteId: '5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01' },
     });
-    expect(sent).toHaveLength(0);
+    expect(sent.map((call) => call.body)).toMatchObject([
+      { variables: { email: 'ana@acme.dev' } },
+      { variables: { input: { assigneeId: 'u-ana' } } },
+    ]);
+  });
+
+  test.each([
+    ['no Linear account', []],
+    ['an address two users share', [{ id: 'u-1' }, { id: 'u-2' }]],
+  ])('leaves the card as it is for a member with %s, and succeeds', async (_case, nodes) => {
+    const users = answer(200, { data: { users: { nodes } } });
+    const { tracker, sent } = trackerWith([users]);
+    expect(await tracker.write(owed('assignee', 'person:ana@acme.dev'), signal)).toEqual({
+      ok: true,
+      value: { remoteId: '5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01' },
+    });
+    expect(sent).toHaveLength(1);
+  });
+
+  test('takes the card from everyone for nobody, without reading a user', async () => {
+    const updated = answer(200, { data: { issueUpdate: { success: true } } });
+    const { tracker, sent } = trackerWith([updated]);
+    expect(await tracker.write(owed('assignee', 'none'), signal)).toMatchObject({ ok: true });
+    expect(sent.map((call) => call.body)).toMatchObject([
+      { variables: { input: { assigneeId: null } } },
+    ]);
   });
 
   test('passes a failed read of the user through without updating the card', async () => {

@@ -18,13 +18,17 @@ import {
 import {
   defaultReviewLevel,
   err,
+  fromThrowing,
+  personAssignee,
   findingAuthor,
   incidentAuthor,
   ok,
   problem,
   runId,
   type CallFailure,
+  type OwedWrite,
   type ReviewLevel,
+  type RunId,
   type Problem,
   type Result,
   type Retry,
@@ -37,6 +41,7 @@ import {
   type JsonValue,
 } from '@edgar/database';
 import {
+  cardMove,
   cardStage,
   claimWriter,
   releaseWriter,
@@ -54,6 +59,7 @@ import {
   replaying,
   sendSignal,
   trackerCard,
+  type CardAssignee,
   type CardStage,
   type LocalContext,
   type StepContext,
@@ -884,15 +890,107 @@ async function movesOf(
 }
 
 /**
- * Builds the port that owes a tracker write in the step's own transaction, to the tracker the run's feed names, on the card Edgar filed there for the run when it filed one, or for a write to the source, to the mount of the feed the run came from, whatever its tracker; a run whose feed writes back nowhere, or that came from no feed, owes nothing there. A status names a stage and owes the state a feed's `statuses` names for it, or nothing when none does: for a run with a filed card, that card moves, and a person's item on its own mount too, as in movesOf. The engine derives the write's operation id from its row and version, so the flow's own id and time are not kept.
+ * Reads a flow's status write: the bare stage, or a move that also hands the card over, a JSON object of the stage and who the card goes to.
+ * @param desired The status write's desired value.
+ * @returns The stage, and who the card goes to when the move names one.
+ */
+function moveOf(desired: string): { readonly stage: string; readonly assignee?: CardAssignee } {
+  const json = fromThrowing(
+    (): unknown => JSON.parse(desired),
+    () => undefined,
+  );
+  const move = cardMove.safeParse(json.ok ? json.value : undefined);
+  return move.success ? move.data : { stage: desired };
+}
+
+/** The run a move hands a card over for: its id, and the member who asked for it, if any. */
+interface HandingRun {
+  readonly id: RunId;
+  readonly requested_by: string | null;
+}
+
+/**
+ * Gives the assignee a move owes: Edgar's own account on a card this run handed to a person, the member who asked for the run by the email they signed in with, which links their tracker account as it links them as a requester, or, for a stopped run with no such member, nobody; a person who left the workspace or never was in it is never named.
+ * @param open The step's transaction.
+ * @param run The run and who asked for it.
+ * @param card The card the move goes to.
+ * @param assignee Who the flow hands the card to.
+ * @returns The assignee write's desired value, or undefined to leave the assignee alone.
+ */
+async function assigneeFor(
+  open: DatabaseTransaction,
+  run: HandingRun,
+  card: Move['card'],
+  assignee: CardAssignee,
+): Promise<string | undefined> {
+  if (assignee === 'edgar') {
+    const handed = await open
+      .selectFrom('owed_writes')
+      .select(['run_id', 'desired'])
+      .where('extension', '=', card.extension)
+      .where('target', '=', card.target)
+      .where('slot', '=', 'assignee')
+      .executeTakeFirst();
+    return handed?.run_id === run.id && handed.desired !== 'self' ? 'self' : undefined;
+  }
+  const member =
+    run.requested_by === null
+      ? undefined
+      : await open
+          .selectFrom('members')
+          .select('email')
+          .where('id', '=', run.requested_by)
+          .where('archived_at', 'is', null)
+          .executeTakeFirst();
+  if (member !== undefined) return personAssignee(member.email);
+  return assignee === 'requester-or-nobody' ? 'none' : undefined;
+}
+
+/**
+ * Owes a flow's move on each card movesOf finds, by the state its feed names for the stage, and where the move hands the card over, its assignee on the cards whose state moves; a person the card cannot go to leaves the assignee alone, with a note in the log.
+ * @param open The step's transaction.
+ * @param run The run, its project, settings and requester.
+ * @param source The run's own feed, if it has one.
+ * @param write The flow's status write.
+ * @param logger Where the note goes.
+ * @returns Nothing.
+ */
+async function oweMove(
+  open: DatabaseTransaction,
+  run: HandingRun & { readonly project_id: string; readonly settings: unknown },
+  source: { readonly extension: string; readonly settings: unknown } | undefined,
+  write: Pick<OwedWrite, 'target' | 'desired'>,
+  logger: Logger,
+): Promise<void> {
+  const move = moveOf(write.desired);
+  const runId = run.id;
+  for (const { card, settings } of await movesOf(open, run, source, write.target)) {
+    const desired = statusMove(settings, move.stage);
+    if (desired === undefined || card.extension === 'none') continue;
+    await owe(open, { ...card, slot: 'status', desired, runId });
+    if (move.assignee === undefined) continue;
+    const assignee = await assigneeFor(open, run, card, move.assignee);
+    if (assignee !== undefined)
+      await owe(open, { ...card, slot: 'assignee', desired: assignee, runId });
+    else if (move.assignee !== 'edgar')
+      logger.log('info', 'card assignee left alone: no member to hand it to', {
+        run: run.id,
+        mount: card.extension,
+      });
+  }
+}
+
+/**
+ * Builds the port that owes a tracker write in the step's own transaction, to the tracker the run's feed names, on the card Edgar filed there for the run when it filed one, or for a write to the source, to the mount of the feed the run came from, whatever its tracker; a run whose feed writes back nowhere, or that came from no feed, owes nothing there. A status names a stage, or a move that also hands the card over, and owes as oweMove does. The engine derives the write's operation id from its row and version, so the flow's own id and time are not kept.
+ * @param logger Where a hand-over that finds nobody to hand the card to is noted.
  * @returns The port.
  */
-export function oweOf(): CardPorts['owe'] {
+export function oweOf(logger: Logger): CardPorts['owe'] {
   return async (context, write, to) => {
     const open = context.transaction;
     const run = await open
       .selectFrom('runs')
-      .select(['settings', 'project_id'])
+      .select(['settings', 'project_id', 'requested_by'])
       .where('id', '=', context.runId)
       .executeTakeFirst();
     const settings = RunTracker.safeParse(run?.settings);
@@ -900,14 +998,8 @@ export function oweOf(): CardPorts['owe'] {
     const feed = settings.data.feed;
     const source =
       to === 'source' && feed !== undefined ? await feedOf(open, run.project_id, feed) : undefined;
-    if (to === 'source' && write.slot === 'status') {
-      for (const move of await movesOf(open, run, source, write.target)) {
-        const desired = statusMove(move.settings, write.desired);
-        if (desired !== undefined && move.card.extension !== 'none')
-          await owe(open, { ...move.card, slot: write.slot, desired, runId: context.runId });
-      }
-      return;
-    }
+    if (to === 'source' && write.slot === 'status')
+      return oweMove(open, { ...run, id: context.runId }, source, write, logger);
     const card =
       to === 'source'
         ? source === undefined

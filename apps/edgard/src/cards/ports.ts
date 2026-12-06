@@ -287,7 +287,7 @@ export function cardPorts(context: CardContext): CardPorts {
       forges: [...context.forges.keys()],
       knobs: workspace.file.workflows,
     }),
-    owe: oweOf(),
+    owe: oweOf(context.logger),
     ask: askOf(),
     decide: decideOf(),
     handOver: handOverOf(),

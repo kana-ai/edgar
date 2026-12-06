@@ -4,7 +4,7 @@ import { approveQuestion } from '../../src/shared/messages';
 import { stageProblems } from '../../src/card/settings';
 import { Findings, Reviewed, type StageSettings } from '../../src/shared/state';
 import { cardToPr } from '../../src/card/workflow';
-import { drive, ports, savedHead, world, type World } from '../shared/world';
+import { drive, moves, ports, savedHead, world, type World } from '../shared/world';
 
 const team = {
   trust: 'team',
@@ -459,6 +459,7 @@ describe('stage settings in a run', () => {
     expect(parked.asked.map((question) => question.prompt)).toEqual([
       approveQuestion('implement').prompt,
     ]);
+    expect(moves(parked)).toEqual(['working', 'waiting:requester']);
     const approved = staged({ implement: { ...running, approval: 'before' } });
     approved.answers.push({ answer: 'go' });
     const driven = await drive(flow(approved), approved, team);
@@ -468,6 +469,7 @@ describe('stage settings in a run', () => {
     ]);
     expect(approved.log).toContain('agent:implement');
     expect(approved.log).toContain('forge:openDraft');
+    expect(moves(approved).slice(0, 3)).toEqual(['working', 'waiting:requester', 'working:edgar']);
   });
 
   test('a stop before an approved stage ends the run without it', async () => {
@@ -476,6 +478,7 @@ describe('stage settings in a run', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.reached).not.toContain('review');
     expect(driven.reached.at(-1)).toBe('ended');
+    expect(moves(state).at(-1)).toBe('waiting:requester-or-nobody');
   });
 
   test("a stage's agent comes from the settings the run kept", async () => {

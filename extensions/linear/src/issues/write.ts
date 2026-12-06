@@ -1,8 +1,10 @@
 import {
+  assigneeOf,
   err,
   marker,
   ok,
   problem,
+  type AssigneeWrite,
   type OwedWrite,
   type ProviderError,
   type Result,
@@ -34,6 +36,10 @@ const reactionMutation = `mutation React($input: ReactionCreateInput!) {
 }`;
 
 const viewerQuery = `query Viewer { viewer { id } }`;
+
+const memberQuery = `query Member($email: String!) {
+  users(first: 2, filter: { email: { eqIgnoreCase: $email }, active: { eq: true } }) { nodes { id } }
+}`;
 
 const updateMutation = `mutation Update($id: String!, $input: IssueUpdateInput!) {
   issueUpdate(id: $id, input: $input) { success }
@@ -70,6 +76,8 @@ const Updated = z.object({ issueUpdate: z.object({ success: z.literal(true) }) }
 const Viewer = z.object({ viewer: z.object({ id: z.string().min(1).max(100) }) });
 
 const Nodes = z.object({ nodes: z.array(z.object({ id: z.string().max(100) })).max(2) });
+
+const Members = z.object({ users: Nodes });
 
 const States = z.object({
   issue: z.object({
@@ -266,9 +274,45 @@ async function setLabels(
 }
 
 /**
- * Assigns the card to the API key's own user, the only assignee Edgar ever sets.
+ * Reads the Linear user an assignee write names: the API key's own user, or the one active user whose email is the member's; a member with no Linear account, or an address two users share, names nobody.
  * @param context The key and the fetcher.
- * @param write The owed write; `desired` is "self".
+ * @param write The owed write.
+ * @param assignee Edgar or a member.
+ * @param signal Cancels the call.
+ * @returns The user's id, undefined when the member has no account, or the failure.
+ */
+async function userOf(
+  context: LinearTrackerContext,
+  write: OwedWrite,
+  assignee: Exclude<AssigneeWrite, { readonly kind: 'nobody' }>,
+  signal: AbortSignal,
+): Promise<Result<string | undefined, ProviderError>> {
+  if (assignee.kind === 'self') {
+    const request = { query: viewerQuery, variables: {}, schema: Viewer };
+    const viewer = await send(
+      context,
+      write,
+      { ...request, operation: 'viewer.read', read: true },
+      signal,
+    );
+    return viewer.ok ? ok(viewer.value.viewer.id) : viewer;
+  }
+  const request = { query: memberQuery, variables: { email: assignee.email }, schema: Members };
+  const found = await send(
+    context,
+    write,
+    { ...request, operation: 'users.find', read: true },
+    signal,
+  );
+  if (!found.ok) return found;
+  const [user, other] = found.value.users.nodes;
+  return ok(other === undefined ? user?.id : undefined);
+}
+
+/**
+ * Assigns the card to the API key's own user, to the member a run waits on, by their Linear user, or to nobody; a member with no Linear account leaves the card as it is, and the write succeeds without a change.
+ * @param context The key and the fetcher.
+ * @param write The owed write; `desired` is "self", "none" or "person:" and the member's email.
  * @param signal Cancels the call.
  * @returns The card id, or the failure; any other desired value is `error_linear_desired_invalid`.
  */
@@ -277,21 +321,19 @@ async function assign(
   write: OwedWrite,
   signal: AbortSignal,
 ): Promise<Written> {
-  if (write.desired !== 'self') {
+  const assignee = assigneeOf(write.desired);
+  if (assignee === undefined) {
     const found = problem(errors, 'error_linear_desired_invalid', {
       slot: write.slot,
       target: write.target,
     });
     return err(notSent(found, { operation: 'issue.update', target: write.target, read: false }));
   }
-  const viewer = await send(
-    context,
-    write,
-    { query: viewerQuery, variables: {}, operation: 'viewer.read', read: true, schema: Viewer },
-    signal,
-  );
-  if (!viewer.ok) return viewer;
-  return update(context, write, { assigneeId: viewer.value.viewer.id }, signal);
+  if (assignee.kind === 'nobody') return update(context, write, { assigneeId: null }, signal);
+  const user = await userOf(context, write, assignee, signal);
+  if (!user.ok) return user;
+  if (user.value === undefined) return ok({ remoteId: write.target });
+  return update(context, write, { assigneeId: user.value }, signal);
 }
 
 /**
@@ -315,7 +357,7 @@ function deliver(
 }
 
 /**
- * Builds the Linear tracker: comments, status, labels, groups of Edgar's own labels, the "seen" reaction and Edgar as the assignee, each read back on a lost answer, cards filed once per key, and the open cards of a label listed.
+ * Builds the Linear tracker: comments, status, labels, groups of Edgar's own labels, the "seen" reaction and the assignee, Edgar, a member a run waits on or nobody, each read back on a lost answer, cards filed once per key, and the open cards of a label listed.
  * @param context The API key and the host's fetcher.
  * @returns The tracker.
  */

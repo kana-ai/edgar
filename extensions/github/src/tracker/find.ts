@@ -281,7 +281,7 @@ async function findField(
 }
 
 /**
- * Reads back an owed write whose answer was lost.
+ * Reads back an owed write whose answer was lost; an assignee, which the tracker leaves as it is, always reads present.
  * @param context The token and the fetcher.
  * @param write The owed write.
  * @param signal Cancels the calls.
@@ -292,6 +292,7 @@ export async function readBack(
   write: OwedWrite,
   signal: AbortSignal,
 ): Promise<Result<'present' | 'absent', ProviderError>> {
+  if (write.slot === 'assignee') return ok('present');
   const address = issueAddress(write.target, `find.${write.slot}`);
   if (!address.ok) return address;
   if (write.slot === 'reaction:seen') return findSeen(context, write, address.value, signal);

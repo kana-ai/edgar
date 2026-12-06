@@ -5,7 +5,7 @@ import { fromThrowing } from '../result/capture';
 import type { Result } from '../result/value';
 import { upstreamId, type UpstreamId } from './feeder';
 
-/** What an owed write sets upstream: a comment, the status, the labels, one group of Edgar's own labels that leaves every other label alone, the "seen" reaction, or the assignee, which only ever becomes Edgar's own account. */
+/** What an owed write sets upstream: a comment, the status, the labels, one group of Edgar's own labels that leaves every other label alone, the "seen" reaction, or the assignee: Edgar's own account, nobody, or a workspace member a run waits on, as `assigneeOf` reads it. */
 export type Slot =
   | `comment:${string}`
   | 'status'
@@ -57,6 +57,36 @@ export function groupChange(
     (name) => !on.has(name) && (off.has(name) || (prefix !== undefined && name.startsWith(prefix))),
   );
   return { add: group.on.filter((name) => !worn.includes(name)), remove };
+}
+
+/** Who an `assignee` write gives a card to: Edgar's own account, nobody, or a workspace member by the email they signed in with, which a tracker that links accounts by email finds them by. */
+export type AssigneeWrite =
+  | { readonly kind: 'self' }
+  | { readonly kind: 'nobody' }
+  | { readonly kind: 'person'; readonly email: string };
+
+const personPrefix = 'person:';
+
+/**
+ * Names a workspace member as the desired value of an `assignee` write.
+ * @param email The email the member signed in with.
+ * @returns The desired value.
+ */
+export function personAssignee(email: string): string {
+  return `${personPrefix}${email}`;
+}
+
+/**
+ * Reads who an `assignee` write gives a card to: `self`, `none`, or `person:` and a member's email.
+ * @param desired The owed write's desired value.
+ * @returns The assignee, or undefined when the value is none of them.
+ */
+export function assigneeOf(desired: string): AssigneeWrite | undefined {
+  if (desired === 'self') return { kind: 'self' };
+  if (desired === 'none') return { kind: 'nobody' };
+  if (!desired.startsWith(personPrefix)) return undefined;
+  const email = z.email().max(320).safeParse(desired.slice(personPrefix.length));
+  return email.success ? { kind: 'person', email: email.data } : undefined;
 }
 
 /** One owed write to deliver: its operation id, the card, the slot, the desired value frozen when it was queued, and for a comment slot that replies, the upstream comment it answers. */
