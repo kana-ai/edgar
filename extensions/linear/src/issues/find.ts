@@ -2,7 +2,6 @@ import {
   assigneeOf,
   err,
   fromThrowing,
-  marker,
   ok,
   problem,
   type Fetcher,
@@ -35,10 +34,10 @@ export interface Ask {
   readonly read: boolean;
 }
 
-const commentsQuery = `query Find($id: String!, $since: DateTimeOrDuration!, $comment: ID!, $marker: String!) {
+const commentsQuery = `query Find($id: String!, $since: DateTimeOrDuration!, $comment: ID!) {
   issue(id: $id) {
-    comments(first: 10, filter: { createdAt: { gte: $since }, or: [{ id: { eq: $comment } }, { body: { contains: $marker }, user: { isMe: { eq: true } } }] }) {
-      nodes { id body user { isMe } }
+    comments(first: 10, filter: { createdAt: { gte: $since }, id: { eq: $comment } }) {
+      nodes { id }
     }
   }
 }`;
@@ -61,15 +60,7 @@ const seenQuery = `query Seen($id: String!) {
 const Comments = z.object({
   issue: z.object({
     comments: z.object({
-      nodes: z
-        .array(
-          z.object({
-            id: z.string().max(100),
-            body: z.string().max(1_048_576),
-            user: z.object({ isMe: z.boolean() }).nullable(),
-          }),
-        )
-        .max(10),
+      nodes: z.array(z.object({ id: z.string().max(100) })).max(10),
     }),
   }),
 });
@@ -223,7 +214,7 @@ async function readWith<T>(
 }
 
 /**
- * Reads back a comment: present when a comment since the write was queued has its record id, or carries its marker and was written by the key's own user; Linear lists a thread's replies among the issue's comments, so a reply is read back the same way.
+ * Reads back a comment: present when a comment since the write was queued has its record id, the id the write created it under; Linear lists a thread's replies among the issue's comments, so a reply is read back the same way.
  * @param context The key and the fetcher.
  * @param write The owed write.
  * @param signal Cancels the call.
@@ -235,9 +226,8 @@ async function findComment(
   signal: AbortSignal,
 ): Promise<Result<'present' | 'absent', ProviderError>> {
   const id = recordId(write.operationId);
-  const tag = marker(write.operationId);
   const since = new Date(write.queuedAt.getTime() - skewMilliseconds).toISOString();
-  const variables = { id: write.target, since, comment: id, marker: tag };
+  const variables = { id: write.target, since, comment: id };
   const found = await readWith(
     context,
     write,
@@ -246,10 +236,7 @@ async function findComment(
   );
   if (!found.ok) return found;
   const nodes = found.value.issue.comments.nodes;
-  const ours = nodes.some(
-    (node) => node.id === id || (node.user?.isMe === true && node.body.includes(tag)),
-  );
-  return ok(ours ? 'present' : 'absent');
+  return ok(nodes.some((node) => node.id === id) ? 'present' : 'absent');
 }
 
 /**

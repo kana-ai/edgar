@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { marker, operationId, Secret } from '@edgar/core';
+import { operationId, Secret } from '@edgar/core';
 import { recordId } from '../../src/issues/find';
 import { linearTracker } from '../../src/issues/write';
 import { answer, owed, replay } from '../fixtures/replay';
@@ -43,7 +43,7 @@ function trackerWith(answers: readonly (Response | Error)[]) {
 }
 
 describe('linearTracker.write', () => {
-  test('posts a comment once, under the derived record id, ending with the marker', async () => {
+  test('posts a comment once, under the derived record id, with no hidden marker in its text', async () => {
     const created = answer(200, {
       data: { commentCreate: { success: true, comment: { id: 'c-1' } } },
     });
@@ -56,10 +56,11 @@ describe('linearTracker.write', () => {
         input: {
           id: recordId(operation),
           issueId: '5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01',
-          body: `Plan is ready.\n\n${marker(operation)}`,
+          body: 'Plan is ready.',
         },
       },
     });
+    expect(JSON.stringify(sent[0]?.body)).not.toContain('edgar:op');
   });
 
   test('posts a reply under the comment it answers, and a top-level comment under none', async () => {
@@ -76,11 +77,11 @@ describe('linearTracker.write', () => {
             id: recordId(operation),
             issueId: '5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01',
             parentId: 'c-1',
-            body: `Yes.\n\n${marker(operation)}`,
+            body: 'Yes.',
           },
         },
       },
-      { variables: { input: { body: `Plan is ready.\n\n${marker(operation)}` } } },
+      { variables: { input: { body: 'Plan is ready.' } } },
     ]);
     expect(sent[1]?.body).not.toHaveProperty('variables.input.parentId');
   });

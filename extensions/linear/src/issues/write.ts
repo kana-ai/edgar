@@ -1,7 +1,6 @@
 import {
   assigneeOf,
   err,
-  marker,
   ok,
   problem,
   type AssigneeWrite,
@@ -129,7 +128,7 @@ async function send<T>(
 }
 
 /**
- * Posts a comment once, under a record id derived from the operation id, ending with the marker; a reply goes under the comment it answers, as a thread.
+ * Posts a comment once, under a record id derived from the operation id, which is how a lost answer is read back, so its text carries no hidden marker; a reply goes under the comment it answers, as a thread.
  * @param context The key and the fetcher.
  * @param write The owed write.
  * @param signal Cancels the call.
@@ -143,7 +142,7 @@ async function comment(
   const input = {
     id: recordId(write.operationId),
     issueId: write.target,
-    body: `${write.desired}\n\n${marker(write.operationId)}`,
+    body: write.desired,
     ...(write.parentId === undefined ? {} : { parentId: write.parentId }),
   };
   const operation = 'comment.create';
