@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  fingerprint,
   logCursor,
   ok,
   untrusted,
@@ -78,6 +79,42 @@ describe('edgarSelf', () => {
     if (built?.ok !== true) throw new Error('the feeder was not built');
     const page = await built.value.poll(null, signal);
     expect(page.ok && page.value.items.map((item) => item.state)).toEqual(['open', 'closed']);
+  });
+
+  test('files nothing for a fault the register of known decisions names, by its code or its fingerprint', async () => {
+    const known = failure('card.to-pr/open', 'error_github_unexpected', 2);
+    const named = failure('card.to-pr/verify', 'error_known_quirk', 3);
+    const kept = failure('card.to-pr/verify', 'error_github_unexpected', 1);
+    const { context } = hostWith([known, named, kept]);
+    const options = { knownDecisions: ['error_known_quirk', fingerprint(known)] };
+    const built = edgarSelf(options).logs?.(context);
+    if (built?.ok !== true) throw new Error('the logs source was not built');
+    const read = await built.value.read({ limit: 10, maxBytes: 1024, signal });
+    expect(read.ok && read.value.entries).toEqual([kept]);
+    const feeder = edgarSelf(options).feeder?.(context);
+    if (feeder?.ok !== true) throw new Error('the feeder was not built');
+    const page = await feeder.value.poll(null, signal);
+    expect(page.ok && page.value.items.map((item) => String(item.title))).toEqual([
+      'EDGAR · card.to-pr/verify: error_github_unexpected',
+    ]);
+  });
+
+  test('says its tickets go to the team, assignee and label of its options, ten a day by default', () => {
+    const { context } = hostWith([]);
+    const plain = edgarSelf().logs?.(context);
+    const routed = edgarSelf({
+      dailyCap: 3,
+      team: 'OPS',
+      assignee: 'dana@acme.example',
+      label: 'edgar-fault',
+    }).logs?.(context);
+    expect(plain?.ok === true && plain.value.filing).toEqual({ dailyCap: 10 });
+    expect(routed?.ok === true && routed.value.filing).toEqual({
+      dailyCap: 3,
+      team: 'OPS',
+      assignee: 'dana@acme.example',
+      label: 'edgar-fault',
+    });
   });
 
   test('takes a daily cap up to 1000, and refuses more or none', () => {

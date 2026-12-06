@@ -49,8 +49,21 @@ export interface OwedWritesTable {
   readonly parent_id: string | null;
 }
 
-/** The tables of migration 0005, with owed_writes.parent_id from 0018. */
+/** The `incident_days` table: per tracker, log source, incident fingerprint and day, how often it was seen, how much a card or note told, whether a card was filed that day, and whether that day's note was written. */
+export interface IncidentDaysTable {
+  readonly tracker: string;
+  readonly source: string;
+  readonly fingerprint: string;
+  readonly day: Date;
+  readonly seen: Generated<number>;
+  readonly reported: Generated<number>;
+  readonly filed: Generated<boolean>;
+  readonly noted: Generated<boolean>;
+}
+
+/** The tables of migration 0005, with owed_writes.parent_id from 0018, and the incident days of 0069. */
 export interface DeliveryTables {
   readonly outbox: OutboxTable;
   readonly owed_writes: OwedWritesTable;
+  readonly incident_days: IncidentDaysTable;
 }

@@ -1,6 +1,6 @@
 # @edgar/extension-edgar-self
 
-Turns EDGAR's own failed runs into incidents, so EDGAR can triage and fix its own bugs. Runs that failed with a bug become log lines an agent can read, and a feeder groups them into one work item per kind of failure.
+Turns EDGAR's own faults into incidents or tracker tickets, so EDGAR or a person can fix them. Runs that failed on EDGAR's own fault become log lines an agent can read, less the known decisions; a feeder groups them into one work item per kind of fault, and an `[[investigate]]` entry files one ticket per kind, within a daily cap, in the team and to the person the options name.
 
 ```ts
 import { edgarSelf } from '@edgar/extension-edgar-self';

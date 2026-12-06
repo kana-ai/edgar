@@ -17,8 +17,9 @@ import { badAnswer, notSent } from '../client/mapping';
 import { errors } from '../error';
 import type { LinearTrackerContext } from './find';
 
-const filingQuery = `query Filing($id: ID!, $team: String!, $names: [String!]!) {
+const filingQuery = `query Filing($id: ID!, $team: String!, $names: [String!]!, $assignee: String!) {
   viewer { id }
+  users(first: 1, filter: { email: { eq: $assignee } }) { nodes { id } }
   teams(first: 1, filter: { key: { eq: $team } }) {
     nodes { id labels(first: 100, filter: { name: { in: $names } }) { nodes { id name } } }
   }
@@ -49,6 +50,7 @@ const Named = z.object({
 
 const Filing = z.object({
   viewer: z.object({ id: z.string().min(1).max(100) }),
+  users: z.object({ nodes: z.array(z.object({ id: z.string().min(1).max(100) })).max(1) }),
   teams: z.object({
     nodes: z.array(z.object({ id: z.string().min(1).max(100), labels: Named })).max(1),
   }),
@@ -146,11 +148,28 @@ async function labelIds(
 }
 
 /**
- * Files a card in the mount's first team under a card id derived from the request key, with its labels, found on the team or the workspace or created on the team, and assigned to the API key's own user unless the request says not to: a card already filed for the key is returned as it is, so a repeated ask or a retried send files once.
+ * Picks the user a card is assigned to: the person the request names by email, else the API key's own user unless the request says not to.
+ * @param card The request.
+ * @param found The filing read, with the user the email names and the API key's own user.
+ * @returns The user id, undefined for nobody, or `error_linear_assignee_unknown` when Linear has no user of that email.
+ */
+function assigneeOf(
+  card: CardRequest,
+  found: z.output<typeof Filing>,
+): Result<string | undefined, ProviderError> {
+  if (card.assignee === undefined) return ok(card.assign === false ? undefined : found.viewer.id);
+  const person = found.users.nodes[0];
+  if (person !== undefined) return ok(person.id);
+  const missing = problem(errors, 'error_linear_assignee_unknown', { assignee: card.assignee });
+  return err(notSent(missing, { operation: 'issue.create', target: undefined, read: false }));
+}
+
+/**
+ * Files a card in the team the request names, else the mount's first team, under a card id derived from the request key, with its labels, found on the team or the workspace or created on the team, and assigned to the person the request names by email, else to the API key's own user unless the request says not to: a card already filed for the key is returned as it is, so a repeated ask or a retried send files once.
  * @param context The key, the fetcher and the mount's teams.
- * @param card The key, title, text, labels and assignment.
+ * @param card The key, title, text, labels, team and assignment.
  * @param signal Cancels the calls.
- * @returns The card's short key and link, or the failure; a mount with no team, or a team Linear does not have, is `error_linear_team_unknown`.
+ * @returns The card's short key and link, or the failure; no team, or a team Linear does not have, is `error_linear_team_unknown`, and an assignee Linear does not have is `error_linear_assignee_unknown`.
  */
 export async function fileCard(
   context: LinearTrackerContext,
@@ -158,9 +177,9 @@ export async function fileCard(
   signal: AbortSignal,
 ): Promise<Result<FiledCard, ProviderError>> {
   const id = cardIdOf(card.key);
-  const team = context.options?.teams?.[0] ?? '';
+  const team = card.team ?? context.options?.teams?.[0] ?? '';
   const names = card.labels ?? [];
-  const variables = { id, team, names };
+  const variables = { id, team, names, assignee: card.assignee ?? '' };
   const read = { query: filingQuery, variables, operation: 'issue.file', read: true };
   const found = await sendFiling(context, { ...read, schema: Filing }, signal);
   if (!found.ok) return found;
@@ -171,6 +190,8 @@ export async function fileCard(
     const missing = problem(errors, 'error_linear_team_unknown', { team: JSON.stringify(team) });
     return err(notSent(missing, { operation: 'issue.create', target: undefined, read: false }));
   }
+  const assignee = assigneeOf(card, found.value);
+  if (!assignee.ok) return assignee;
   const known = [...teamFound.labels.nodes, ...found.value.issueLabels.nodes];
   const labels = await labelIds(context, { team: teamFound.id, known }, names, signal);
   if (!labels.ok) return labels;
@@ -180,7 +201,7 @@ export async function fileCard(
     title: card.title,
     description: card.body,
     ...(names.length > 0 ? { labelIds: labels.value } : {}),
-    ...(card.assign === false ? {} : { assigneeId: found.value.viewer.id }),
+    ...(assignee.value === undefined ? {} : { assigneeId: assignee.value }),
   };
   const create = { query: createMutation, variables: { input }, operation: 'issue.create' };
   const created = await sendFiling(context, { ...create, read: false, schema: Created }, signal);

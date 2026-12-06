@@ -5,6 +5,7 @@ import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import {
   allowCard,
+  breakOnCrashes,
   disallowCard,
   followCard,
   pauseState,
@@ -244,5 +245,92 @@ describe('pauses', () => {
     expect(twice).toMatchObject({ ok: false, error: { code: 'error_work_not_paused' } });
     expect(after.open).toBeUndefined();
     expect(after.lately[0]).toMatchObject({ by: 'Ada', reason: 'Deploying', resumedBy: 'Lin' });
+  });
+});
+
+describe('breakOnCrashes', () => {
+  const own: { current?: FreshDatabase } = {};
+
+  beforeAll(async () => {
+    own.current = await freshDatabase();
+  });
+
+  afterAll(async () => {
+    await own.current?.drop();
+  });
+
+  /**
+   * The crash test's own database, so no other test's resume moves its window.
+   * @returns The database.
+   */
+  function crashDatabase(): FreshDatabase['database'] {
+    if (own.current === undefined) throw new Error('beforeAll did not run');
+    return own.current.database;
+  }
+
+  /**
+   * Marks a run crashed by a worker some minutes ago, as a worker does when its process ends on a bug.
+   * @param worker The worker's id.
+   * @param ago How many minutes ago.
+   * @returns Once marked.
+   */
+  async function crash(worker: string, ago: number): Promise<void> {
+    const run = await seedRun(crashDatabase(), await seedProject(crashDatabase()));
+    await crashDatabase()
+      .insertInto('step_events')
+      .values({
+        run_id: run,
+        n: 1000,
+        step_id: null,
+        epoch: 0,
+        type: 'run_crashed',
+        actor_kind: 'worker',
+        actor_id: worker,
+        release: 'test-release',
+        data: { worker },
+        at: sql<Date>`now() - make_interval(mins => ${ago})`,
+      })
+      .execute();
+  }
+
+  /**
+   * Reads the paused notices queued so far.
+   * @returns Each notice's summary.
+   */
+  async function notices(): Promise<readonly unknown[]> {
+    const rows = await crashDatabase()
+      .selectFrom('outbox')
+      .select('payload')
+      .where('dedupe_key', 'like', 'health:paused:%')
+      .execute();
+    return rows.map((row) => row.payload);
+  }
+
+  test('pauses new work as the server once 4 worker processes crashed within 30 minutes, with one notice, and counts no crash from before a resume', async () => {
+    await crash('worker-old', 45);
+    await crash('worker-1', 25);
+    await crash('worker-2', 20);
+    await crash('worker-2', 19);
+    await crash('worker-3', 10);
+    expect(await breakOnCrashes(crashDatabase())).toEqual(ok({ checked: 0 }));
+    expect((await pauseState(crashDatabase())).open).toBeUndefined();
+    await crash('worker-4', 5);
+    expect(await breakOnCrashes(crashDatabase())).toEqual(ok({ checked: 1 }));
+    expect(await breakOnCrashes(crashDatabase())).toEqual(ok({ checked: 0 }));
+    expect((await pauseState(crashDatabase())).open).toMatchObject({
+      by: 'the server',
+      reason: '4 worker processes crashed within 30 minutes',
+    });
+    expect(await notices()).toEqual([
+      {
+        kind: 'health',
+        state: 'paused',
+        summary:
+          'New work is paused: 4 worker processes crashed within 30 minutes. Runs under way carry on.',
+      },
+    ]);
+    await transaction(crashDatabase(), (open) => resumeWork(open, null));
+    expect(await breakOnCrashes(crashDatabase())).toEqual(ok({ checked: 0 }));
+    expect((await pauseState(crashDatabase())).open).toBeUndefined();
   });
 });

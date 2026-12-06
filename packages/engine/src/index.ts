@@ -151,6 +151,7 @@ export {
   allowCard,
   disallowCard,
   followCard,
+  breakOnCrashes,
   pauseState,
   pauseWork,
   resumeWork,

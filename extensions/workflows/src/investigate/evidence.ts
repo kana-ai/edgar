@@ -22,6 +22,7 @@ import { errors } from '../error';
 import { reask, stop, type Stop } from '../shared/state';
 import { reread, type Reply } from '../shared/reply';
 import { prose } from '../shared/messages';
+import { capped } from './lines';
 
 const groupLimit = 100;
 const openLimit = 100;
@@ -70,12 +71,13 @@ export const OpenIncident = z.strictObject({
 /** An incident the tracker still has open. */
 export type OpenIncident = z.infer<typeof OpenIncident>;
 
-/** What the window's logs hold, the bytes the read skipped for good, and the incidents still open. */
+/** What the window's logs hold, the bytes the read skipped for good, the incidents still open, and, when the source has a daily cap, how many new cards the day still allows. */
 export const Evidence = z.strictObject({
   input: WindowInput,
   lines: z.array(EvidenceLine).max(groupLimit),
   gaps: z.array(z.string().max(500)).max(100),
   open: z.array(OpenIncident).max(openLimit),
+  room: z.int().min(0).optional(),
   reask,
 });
 /** What the window's logs hold. */
@@ -359,7 +361,7 @@ function fold(
  * Reads the investigator's reply: every reference must be in the evidence and every fingerprint one of its cited lines'; findings sharing a fingerprint fold into one, and a fingerprint of an open incident is that incident seen again, never a new finding.
  * @param evidence The evidence the agent read.
  * @param reply The agent's reply.
- * @returns The summary, findings and gaps, the jump back to the investigator for a first reply that breaks its shape, or a stop for a second one or for a citation outside the evidence.
+ * @returns The summary, findings within the day's cap and gaps, the jump back to the investigator for a first reply that breaks its shape, or a stop for a second one or for a citation outside the evidence.
  */
 export function investigated(
   evidence: Evidence,
@@ -374,10 +376,11 @@ export function investigated(
   if (!checked.ok) return checked;
   const folded = new Map<string, WindowFinding>();
   for (const finding of report.findings) fold(folded, finding, { known, open: state.open });
-  return ok({
+  const found = {
     input: state.input,
     summary: report.summary,
     findings: [...folded.values()],
     gaps: [...new Set([...state.gaps, ...report.gaps])],
-  });
+  };
+  return ok(capped(found, state));
 }
