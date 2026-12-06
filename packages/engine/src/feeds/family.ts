@@ -222,7 +222,7 @@ export async function againOf(
   const again: Again = { kind: 'again', n: nextNumber(runs) };
   const worked = firstOf(runs, newest);
   if (item.request !== undefined) return worked.request === item.request ? stays : again;
-  if (handedAfter(item, newest.finished_at)) return again;
+  if (item.assignedToEdgar === true && handedAfter(item, newest.finished_at)) return again;
   const edited = !sameText(worked, item);
   if (edited || (await leftSince(open, feed.storedBy, item, newest))) return again;
   if (!machineWritten(item)) return stays;

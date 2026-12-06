@@ -597,6 +597,27 @@ describe('linearFeeder', () => {
       undefined,
     ],
     [
+      'the newer of two people who handed it over',
+      [
+        { createdAt: '2026-11-20T07:00:00.000Z', actor: ada, toAssignee: { id: 'me' } },
+        {
+          createdAt: '2026-11-20T09:00:00.000Z',
+          actor: { id: 'bob', email: 'bob@example.com', name: 'Bob' },
+          toAssignee: { id: 'me' },
+        },
+      ],
+      [],
+      { name: 'Bob', email: 'bob@example.com' },
+      '2026-11-20T09:00:00.000Z',
+    ],
+    [
+      'its creator, when an automation with no person behind it assigned it to Edgar',
+      [{ createdAt: '2026-11-20T10:00:00.000Z', actor: null, toAssignee: { id: 'me' } }],
+      [],
+      { name: 'Alan', email: 'alan@example.com' },
+      undefined,
+    ],
+    [
       'its creator, when nobody handed it over',
       [{ createdAt: '2026-11-20T10:00:00.000Z', actor: null, toAssignee: { id: 'other' } }],
       [],
@@ -627,7 +648,7 @@ describe('linearFeeder', () => {
         inverseRelations: { nodes: [] },
       };
       const viewer = { id: 'me', displayName: 'edgar' };
-      const { feeder } = feederWith(
+      const { feeder, contexts } = feederWith(
         [answer(200, { data: { viewer, issues: { nodes: [node], pageInfo } } })],
         [answer(200, { data: { issues: { nodes: [read] } } })],
       );
@@ -635,6 +656,7 @@ describe('linearFeeder', () => {
       if (!result.ok) throw new Error(result.error.code);
       expect(result.value.items[0]?.requestedBy).toEqual(requestedBy);
       expect(result.value.items[0]?.handedAt).toBe(handedAt);
+      expect(JSON.stringify(contexts[0]?.body)).toContain('history(first: 50)');
     },
   );
 

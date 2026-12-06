@@ -2671,6 +2671,19 @@ describe('pollFeed on a card whose run finished', () => {
     },
   );
 
+  test('starts nothing for a card handed to Edgar after its run ended and then to a person, read while the person holds it', async () => {
+    const project = await oneFeed();
+    await pollOnce(project, [card('c-1', { assignedToEdgar: true })]);
+    await finish(project, 'succeeded');
+    const held = card('c-1', {
+      version: day(2),
+      handedAt: day(2),
+      assigneeEmail: 'bo@example.com',
+    });
+    expect(await pollOnce(project, [held])).toBe(0);
+    expect((await familyOf(project)).runs).toEqual([['cards:c-1', 'succeeded']]);
+  });
+
   test('starts nothing for a later version of a card a person handed to Edgar before its run ended', async () => {
     const project = await oneFeed();
     await pollOnce(project, [card('c-1', { assignedToEdgar: true })]);
