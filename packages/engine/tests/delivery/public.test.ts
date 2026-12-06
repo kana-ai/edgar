@@ -4,6 +4,7 @@ import {
   err,
   notSentError,
   ok,
+  providerError,
   problem,
   upstreamId,
   type Feeder,
@@ -14,12 +15,14 @@ import {
 import { z } from 'zod';
 import { errors } from '../../src/error';
 import {
+  keyPattern,
   linkHostsOf,
   publicFeeder,
   publicForge,
   publicText,
   publicTracker,
   scrubberOf,
+  type KeySource,
   type LinkHosts,
 } from '../../src/delivery/public';
 
@@ -34,36 +37,58 @@ const agent =
 const scrubbed =
   'Fixed as  asked, see  and the card, as acme/app#7 says at https://code.example.com/acme/app/issues/7.';
 
+/** The keys of the workspace's other tracker, whose mount declares the prefix ABC. */
+const key = keyPattern(['ABC']);
+
+/** The other tracker's key prefixes, read from its mount's settings with no call. */
+const declared: KeySource = async () => ok(['ABC']);
+
 describe('publicText', () => {
   test("drops another mount's key and links, a markdown link keeping its label, and keeps the forge's own reference and link", () => {
-    expect(publicText(agent, hosts)).toBe(scrubbed);
+    expect(publicText(agent, hosts, key)).toBe(scrubbed);
   });
 
-  test("drops a link that holds a key on a host no mount declares, and keeps one on the mount's own host whole", () => {
+  test("drops a link that holds a declared key on a host no mount declares, and keeps one on the mount's own host whole", () => {
     expect(
       publicText(
-        'See https://tracker.example.org/browse/OPS-9, then https://code.example.com/acme/app/blob/main/ADR-12.md.',
+        'See https://tracker.example.org/browse/ABC-9, then https://code.example.com/acme/app/blob/main/ABC-12.md.',
         hosts,
+        key,
       ),
-    ).toBe('See , then https://code.example.com/acme/app/blob/main/ADR-12.md.');
+    ).toBe('See , then https://code.example.com/acme/app/blob/main/ABC-12.md.');
   });
 
-  test('keeps standard names of a key shape, plain links and every line', () => {
-    const text = 'Read UTF-8 and SHA-256, see CVE-2024-3094\nand https://docs.example.net/guide.';
-    expect(publicText(text, hosts)).toBe(text);
+  test('leaves names of a key shape no tracker declares, plain links and every line as they are', () => {
+    const text =
+      'Use AES-256-GCM, not AES-128-CBC (CWE-327); TLS-1.3 only. `OPS-9` stays\nand https://docs.example.net/OPS-9.';
+    expect(publicText(text, hosts, key)).toBe(text);
+  });
+
+  test('drops a declared key in prose and in inline code', () => {
+    expect(
+      publicText('Fixes ABC-123, see `ABC-124` and `npm run ABC-125-check`.', hosts, key),
+    ).toBe('Fixes , see `` and `npm run -check`.');
+  });
+
+  test('drops no key when no tracker declares a prefix', () => {
+    expect(keyPattern([])).toBeUndefined();
+    expect(publicText('Fixes ABC-123.', hosts, keyPattern([]))).toBe('Fixes ABC-123.');
   });
 
   test('leaves a fenced code block as it is, such as a suggestion quoted in a comment', () => {
     const text = 'See ABC-123:\n\n```ts\nconst card = "ABC-123";\n```\nDone ABC-124.';
-    expect(publicText(text, hosts)).toBe('See :\n\n```ts\nconst card = "ABC-123";\n```\nDone .');
+    expect(publicText(text, hosts, key)).toBe(
+      'See :\n\n```ts\nconst card = "ABC-123";\n```\nDone .',
+    );
   });
 
   test('drops a link under a declared wildcard host', () => {
     expect(
-      publicText('Thread: https://acme.chat.example.com/archives/1', {
-        own: [],
-        others: ['*.chat.example.com'],
-      }),
+      publicText(
+        'Thread: https://acme.chat.example.com/archives/1',
+        { own: [], others: ['*.chat.example.com'] },
+        key,
+      ),
     ).toBe('Thread: ');
   });
 });
@@ -201,7 +226,10 @@ async function draftAndCommit(forge: Forge, repository: RepositoryName): Promise
 describe('publicForge', () => {
   test("keeps the card's key and link in a private repository's pull request and commit", async () => {
     sent.length = 0;
-    await draftAndCommit(publicForge(recorded, scrubberOf(recorded, hosts)), repositories.hidden);
+    await draftAndCommit(
+      publicForge(recorded, scrubberOf(recorded, hosts, [declared])),
+      repositories.hidden,
+    );
     const body = `${linkedCard} (Bug-fix)`;
     expect(sent).toEqual([
       expect.objectContaining({ title: titled, body }),
@@ -216,7 +244,7 @@ describe('publicForge', () => {
     ['a forge that cannot tell visibility at all', blind, repositories.hidden],
   ] as const)('drops the key and link in %s', async (_case, forge, repository) => {
     sent.length = 0;
-    await draftAndCommit(publicForge(forge, scrubberOf(forge, hosts)), repository);
+    await draftAndCommit(publicForge(forge, scrubberOf(forge, hosts, [declared])), repository);
     expect(sent).toEqual([
       expect.objectContaining({ title: ': Upgrade tar', body: ' (Bug-fix)' }),
       expect.objectContaining({ body: ' (Bug-fix)' }),
@@ -226,7 +254,7 @@ describe('publicForge', () => {
 
   test('scrubs every text it posts to a public repository and leaves suggested code as it is', async () => {
     sent.length = 0;
-    const forge = publicForge(recorded, scrubberOf(recorded, hosts));
+    const forge = publicForge(recorded, scrubberOf(recorded, hosts, [declared]));
     const repository = repositories.open;
     const files = [{ path: 'a.ts', contents: null }];
     const history = [{ message: agent, files }];
@@ -262,17 +290,117 @@ describe('publicForge', () => {
   });
 
   test("asks the forge once for a repository's visibility, not on every write", async () => {
-    const scrubber = scrubberOf(recorded, hosts);
+    const scrubber = scrubberOf(recorded, hosts, [declared]);
     asked = 0;
     await draftAndCommit(publicForge(recorded, scrubber), repositories.hidden);
     expect(asked).toBe(1);
   });
 
   test('offers only the optional writes the forge has', () => {
-    const forge = publicForge(required, scrubberOf(required, hosts));
+    const forge = publicForge(required, scrubberOf(required, hosts, [declared]));
     expect(forge.editBody).toBeUndefined();
     expect(forge.review).toBeUndefined();
-    expect(publicForge(recorded, scrubberOf(recorded, hosts)).replyNote).toBeDefined();
+    expect(publicForge(recorded, scrubberOf(recorded, hosts, [declared])).replyNote).toBeDefined();
+  });
+});
+
+/** A failure the forge says retrying can help with. */
+const busy = providerError(
+  'forge',
+  problem(errors, 'error_owed_unroutable', { mount: 'code', slot: 'comment' }),
+  { operation: 'repos.get', target: 'acme/hidden' },
+  { retry: 'temporary', progress: 'sent_without_answer', vendorCode: undefined, cause: undefined },
+);
+
+/**
+ * Builds a forge whose word on visibility comes from a list of answers, one per ask, the last repeated, and counts the asks.
+ * @param answers The answers, in order: private, or a failure.
+ * @returns The forge and how often it was asked.
+ */
+function answering(answers: readonly ('private' | 'busy' | 'refused')[]) {
+  const calls = { count: 0 };
+  const forge: Forge = {
+    ...required,
+    repositoryPrivate: async () => {
+      const answer = answers[Math.min(calls.count, answers.length - 1)];
+      calls.count += 1;
+      if (answer === 'busy') return err(busy);
+      return answer === 'refused' ? err(unanswered) : ok(true);
+    },
+  };
+  return { forge, calls };
+}
+
+describe('the forge word on visibility', () => {
+  const draft = {
+    repository: repositories.hidden,
+    head: 'b',
+    base: 'main',
+    title: titled,
+    body: '',
+  };
+
+  test.each([
+    [
+      'one temporary failure, then private: kept, after a second ask',
+      ['busy', 'private'],
+      titled,
+      2,
+    ],
+    ['two temporary failures: scrubbed', ['busy', 'busy'], ': Upgrade tar', 2],
+    ['a permanent failure: scrubbed, with no retry', ['refused', 'private'], ': Upgrade tar', 1],
+  ] as const)('%s', async (_case, answers, title, count) => {
+    sent.length = 0;
+    const { forge, calls } = answering(answers);
+    await publicForge(forge, scrubberOf(forge, hosts, [declared])).openDraft(draft, signal);
+    expect(sent).toEqual([expect.objectContaining({ title })]);
+    expect(calls.count).toBe(count);
+  });
+
+  test('asks again on the next write after a failed lookup, keeping no failure', async () => {
+    sent.length = 0;
+    const { forge, calls } = answering(['refused', 'private']);
+    const wrapped = publicForge(forge, scrubberOf(forge, hosts, [declared]));
+    await wrapped.openDraft(draft, signal);
+    await wrapped.openDraft(draft, signal);
+    expect(sent).toEqual([
+      expect.objectContaining({ title: ': Upgrade tar' }),
+      expect.objectContaining({ title: titled }),
+    ]);
+    expect(calls.count).toBe(2);
+  });
+});
+
+describe('the key prefixes of the other trackers', () => {
+  const draft = { repository: repositories.open, head: 'b', base: 'main', body: '' } as const;
+  const sentence = 'ABC-123 and OPS-9: use AES-256';
+
+  test('drops only the keys of the prefixes another tracker declares', async () => {
+    sent.length = 0;
+    const fromSettings: KeySource = async () => ok(['OPS']);
+    const forge = publicForge(recorded, scrubberOf(recorded, hosts, [fromSettings]));
+    await forge.openDraft({ ...draft, title: sentence }, signal);
+    expect(sent).toEqual([expect.objectContaining({ title: 'ABC-123 and : use AES-256' })]);
+  });
+
+  test('keeps prefixes read from the tracker, and asks again after a failure, which drops any key shape for that write', async () => {
+    sent.length = 0;
+    const answers = ['failed', 'ok', 'ok'];
+    const calls = { count: 0 };
+    const lazy: KeySource = async () => {
+      const answer = answers[calls.count];
+      calls.count += 1;
+      return answer === 'failed' ? err(unanswered) : ok(['ABC']);
+    };
+    const forge = publicForge(recorded, scrubberOf(recorded, hosts, [lazy]));
+    for (let write = 0; write < 3; write += 1)
+      await forge.openDraft({ ...draft, title: sentence }, signal);
+    expect(sent).toEqual([
+      expect.objectContaining({ title: ' and : use ' }),
+      expect.objectContaining({ title: ' and OPS-9: use AES-256' }),
+      expect.objectContaining({ title: ' and OPS-9: use AES-256' }),
+    ]);
+    expect(calls.count).toBe(2);
   });
 });
 
@@ -283,9 +411,21 @@ describe('publicTracker', () => {
       return ok({ remoteId: 'c' });
     },
     find: async () => ok('absent'),
+    file: async (card) => {
+      sent.push(card);
+      return ok({ key: 'acme/app#9', url: 'https://code.example.com/acme/app/issues/9' });
+    },
   };
+
+  test('scrubs the title and body of a card it files, whose repository is not known, keeping a title', async () => {
+    sent.length = 0;
+    const issues = publicTracker(tracker, scrubberOf(recorded, hosts, [declared]));
+    await issues.file?.({ key: 'k', title: 'ABC-123', body: agent }, signal);
+    expect(sent).toEqual([{ key: 'k', title: 'A card EDGAR filed', body: scrubbed }]);
+  });
+
   const write = { operationId: 'o', queuedAt: new Date(0), slot: 'comment:question' } as const;
-  const issues = publicTracker(tracker, scrubberOf(recorded, hosts));
+  const issues = publicTracker(tracker, scrubberOf(recorded, hosts, [declared]));
 
   test("keeps the card's key and link in a comment on a private repository's issue", async () => {
     sent.length = 0;
@@ -312,7 +452,7 @@ describe('publicFeeder', () => {
       return ok(undefined);
     },
   };
-  const alerts = publicFeeder(feeder, scrubberOf(recorded, hosts));
+  const alerts = publicFeeder(feeder, scrubberOf(recorded, hosts, [declared]));
   const closing = { note: agent, reason: 'accepted', decidedAt: '2026-12-06T00:00:00Z' } as const;
 
   test('scrubs the note a finding is closed with in a public repository, and keeps it in a private one', async () => {
@@ -330,6 +470,6 @@ describe('publicFeeder', () => {
 
   test('leaves a feeder that closes nothing as it is', () => {
     const { silence: _silence, ...reading } = feeder;
-    expect(publicFeeder(reading, scrubberOf(recorded, hosts))).toBe(reading);
+    expect(publicFeeder(reading, scrubberOf(recorded, hosts, [declared]))).toBe(reading);
   });
 });

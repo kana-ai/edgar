@@ -117,6 +117,7 @@ export {
   publicForge,
   publicTracker,
   scrubberOf,
+  type KeySource,
   type Scrubber,
 } from './delivery/public';
 export {

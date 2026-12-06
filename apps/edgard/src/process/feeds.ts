@@ -39,6 +39,7 @@ import {
   type OwedWrite,
   type PollOptions,
   type PollTally,
+  type KeySource,
   type ProjectFeeders,
   type Scrubber,
   type WatchFailure,
@@ -480,6 +481,26 @@ function logsOf(
 }
 
 /**
+ * Lists how the trackers of every mount but one tell their cards' key prefixes, which no build asks: each is asked only when a write first needs it. A tracker that cannot be built gives none here; its own build reports why where the workspace needs it.
+ * @param mounts The mounts.
+ * @param context What a mount is built from; a capability is built once per context, so this is the tracker the workspace writes through.
+ * @param to The mount whose own tracker is left out.
+ * @returns The lookups.
+ */
+function keySources(
+  mounts: readonly ExtensionMount[],
+  context: MountContext,
+  to: string,
+): readonly KeySource[] {
+  return mounts.flatMap((mount) => {
+    if (mount.mountId === to) return [];
+    const tracker = mount.tracker?.(context);
+    const prefixes = tracker?.ok === true ? tracker.value.keyPrefixes : undefined;
+    return prefixes === undefined ? [] : [prefixes];
+  });
+}
+
+/**
  * Builds each mount's forge by mount id, with the extension each comes from, which says how a forge author's id maps to a person, and the scrubber of each: every text a forge posts to a repository not known to be private drops the tracker keys and the links of the workspace's other mounts first.
  * @param mounts The mounts.
  * @param context What a mount is built from.
@@ -493,7 +514,8 @@ function forgesOf(mounts: readonly ExtensionMount[], context: MountContext) {
   for (const mount of mounts) {
     const forge = mount.forge?.(context);
     if (forge?.ok === true) {
-      const scrubber = scrubberOf(forge.value, linkHostsOf(mounts, mount.mountId));
+      const hosts = linkHostsOf(mounts, mount.mountId);
+      const scrubber = scrubberOf(forge.value, hosts, keySources(mounts, context, mount.mountId));
       scrubbers.set(mount.mountId, scrubber);
       forges.set(mount.mountId, publicForge(forge.value, scrubber));
       kinds.set(mount.mountId, mount.definition.name);

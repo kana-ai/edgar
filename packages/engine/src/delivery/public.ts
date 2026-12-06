@@ -1,5 +1,6 @@
 import type {
   BodyEdit,
+  CardRequest,
   CommitRequest,
   ExtensionMount,
   Feeder,
@@ -11,15 +12,19 @@ import type {
   ReviewRequest,
   Tracker,
 } from '@edgar/core';
+import { pause } from '../scheduler/wake';
 
-/** A tracker key such as ABC-123: a capital, up to nine more capitals or digits, a hyphen and a number; a standard name of that shape, such as UTF-8, SHA-256, an ISO or RFC number or a security advisory's id, is no key. */
-const key = /\b(?!(?:UTF|SHA|ISO|RFC|CVE|GHSA)-)[A-Z][A-Z0-9]{1,9}-\d+\b/;
+/** Any text of a tracker key's shape, such as ABC-123, apart from standard names of that shape, such as UTF-8, SHA-256, an ISO or RFC number or a security advisory's id: what a write drops when the key prefixes of a tracker could not be read, so it fails closed. */
+const anyKey = /\b(?!(?:UTF|SHA|ISO|RFC|CVE|GHSA)-)[A-Z][A-Z0-9]{1,9}-\d+\b/;
 
-/** What the scrubber decides on, in one pass: a markdown link with its label and address, a bare link, or a key outside any link. */
-const piece = new RegExp(
-  `\\[([^\\]\\n]*)\\]\\((https?://[^\\s)]+)\\)|(https?://[^\\s<>"'\`)\\]]+)|${key.source}`,
-  'g',
-);
+/** A key prefix a tracker may declare: a capital, then up to nine capitals or digits. */
+const prefixShape = /^[A-Z][A-Z0-9]{0,9}$/;
+
+/** A markdown link with its label and address, or a bare link: what the scrubber decides on beside keys. */
+const links = `\\[([^\\]\\n]*)\\]\\((https?://[^\\s)]+)\\)|(https?://[^\\s<>"'\`)\\]]+)`;
+
+/** How long a failed lookup of a repository's visibility waits before its one retry, when the forge says retrying can help. */
+const retryPause = 200;
 
 /** A fenced code block, which the scrubber leaves as it is, since a suggestion or a quoted file must stay exactly as written. */
 const fenced = /(```[\s\S]*?```)/;
@@ -63,32 +68,44 @@ function onHost(host: string, declared: readonly string[]): boolean {
  * Tells whether a link names a card of another mount: a link on another mount's host, or one that holds a key, unless it is on the mount's own host.
  * @param link The link.
  * @param hosts The link hosts.
+ * @param key The keys the write drops, if any.
  * @returns True when the link must not be posted.
  */
-function foreign(link: string, hosts: LinkHosts): boolean {
+function foreign(link: string, hosts: LinkHosts, key: RegExp | undefined): boolean {
   const host = URL.parse(link)?.hostname ?? '';
   if (onHost(host, hosts.own)) return false;
-  return onHost(host, hosts.others) || key.test(link);
+  return onHost(host, hosts.others) || (key?.test(link) ?? false);
 }
 
 /**
- * Drops from prose posted on a forge every tracker key and every link to another mount's card: a key goes without a trace, a bare link with it, and a markdown link to such a card keeps only its label. A link on the mount's own host stays whole, keys in it included, and so does a forge's own reference, such as owner/name#12.
- * shortcut: a forge's own cards never take a key's shape, so every key goes; let a mount declare its key prefixes if a forge ever names its cards with keys.
+ * Builds the pattern of the keys a write drops: those of the declared prefixes, none when no tracker declares one.
+ * @param prefixes The key prefixes the workspace's other trackers declare.
+ * @returns The pattern, or undefined when no key is dropped.
+ */
+export function keyPattern(prefixes: readonly string[]): RegExp | undefined {
+  const declared = [...new Set(prefixes)].filter((prefix) => prefixShape.test(prefix));
+  return declared.length === 0 ? undefined : new RegExp(`\\b(?:${declared.join('|')})-\\d+\\b`);
+}
+
+/**
+ * Drops from prose posted on a forge every key of another tracker and every link to another mount's card: a key goes without a trace, inline code included, a bare link with it, and a markdown link to such a card keeps only its label. A link on the mount's own host stays whole, keys in it included, and so does a forge's own reference, such as owner/name#12, and any text of a key's shape no tracker declares, such as AES-256.
  * @param text Prose with no fenced code block.
  * @param hosts The link hosts of the mount it is posted on.
+ * @param key The keys the write drops, if any.
  * @returns The prose with each such key and link removed, its lines kept.
  */
-function publicProse(text: string, hosts: LinkHosts): string {
+function publicProse(text: string, hosts: LinkHosts, key: RegExp | undefined): string {
+  const piece = new RegExp(key === undefined ? links : `${links}|${key.source}`, 'g');
   return text.replace(
     piece,
     (_whole, label: string | undefined, linked: string | undefined, bare: string | undefined) => {
       if (linked !== undefined) {
-        const shown = publicProse(label ?? '', hosts);
-        return foreign(linked, hosts) ? shown : `[${shown}](${linked})`;
+        const shown = publicProse(label ?? '', hosts, key);
+        return foreign(linked, hosts, key) ? shown : `[${shown}](${linked})`;
       }
       if (bare === undefined) return '';
       const link = bare.replace(/[.,;:!?]+$/, '');
-      return foreign(link, hosts) ? bare.slice(link.length) : bare;
+      return foreign(link, hosts, key) ? bare.slice(link.length) : bare;
     },
   );
 }
@@ -97,12 +114,13 @@ function publicProse(text: string, hosts: LinkHosts): string {
  * Drops from text posted to a public repository every tracker key and every link to another mount's card, as `publicProse` does, outside fenced code blocks: code a session writes, such as a suggestion, is never changed.
  * @param text The text.
  * @param hosts The link hosts of the mount it is posted on.
+ * @param key The keys the write drops, if any.
  * @returns The text with each such key and link removed outside its code blocks.
  */
-export function publicText(text: string, hosts: LinkHosts): string {
+export function publicText(text: string, hosts: LinkHosts, key: RegExp | undefined): string {
   return text
     .split(fenced)
-    .map((part, index) => (index % 2 === 1 ? part : publicProse(part, hosts)))
+    .map((part, index) => (index % 2 === 1 ? part : publicProse(part, hosts, key)))
     .join('');
 }
 
@@ -122,7 +140,27 @@ interface Visibility {
 }
 
 /**
- * Tells whether the forge says a repository is private, asking it again once its last answer is older than `visibilityLife`; a repository not known, a forge that cannot tell and an answer that failed all count as public, so the scrub fails closed.
+ * Asks the forge whether a repository is private, once more after a short pause when its failure says retrying can help; a permanent failure is not asked again.
+ * @param ask The forge's lookup.
+ * @param repository The repository.
+ * @param signal Stops the calls and the pause.
+ * @returns The forge's answer, or undefined when it gave none.
+ */
+async function visibilityOf(
+  ask: NonNullable<Forge['repositoryPrivate']>,
+  repository: RepositoryName,
+  signal: AbortSignal,
+): Promise<boolean | undefined> {
+  const first = await ask(repository, signal);
+  if (first.ok) return first.value;
+  if (first.error.retry !== 'temporary' || signal.aborted) return undefined;
+  await pause(retryPause, signal);
+  const second = await ask(repository, signal);
+  return second.ok ? second.value : undefined;
+}
+
+/**
+ * Tells whether the forge says a repository is private, asking it again once its last answer is older than `visibilityLife`; a repository not known, a forge that cannot tell and an answer that failed all count as public, so the scrub fails closed, and a failure is never kept, so the next write asks again.
  * @param forge The forge.
  * @param known The answers so far, by repository.
  * @param repository The repository, when known.
@@ -138,10 +176,38 @@ async function privateRepository(
   if (repository === undefined || forge.repositoryPrivate === undefined) return false;
   const kept = known.get(repository);
   if (kept !== undefined && Date.now() - kept.at < visibilityLife) return kept.private;
-  const asked = await forge.repositoryPrivate(repository, signal);
-  if (!asked.ok) return false;
-  known.set(repository, { private: asked.value, at: Date.now() });
-  return asked.value;
+  const asked = await visibilityOf(forge.repositoryPrivate, repository, signal);
+  if (asked === undefined) return false;
+  known.set(repository, { private: asked, at: Date.now() });
+  return asked;
+}
+
+/** How a workspace's other trackers tell the key prefixes of their cards, each asked once its answer is needed. */
+export type KeySource = NonNullable<Tracker['keyPrefixes']>;
+
+/**
+ * Reads the keys a write to a public or unknown repository drops: those of the prefixes every other tracker declares, each tracker's answer kept once it gave one; when one cannot answer, any text of a key's shape for this one write, and the next write asks again.
+ * @param sources The other trackers' prefix lookups.
+ * @param kept The answers so far, by lookup.
+ * @param signal Stops the lookups.
+ * @returns The pattern of the keys to drop, or undefined when none is declared.
+ */
+async function keysOf(
+  sources: readonly KeySource[],
+  kept: Map<KeySource, readonly string[]>,
+  signal: AbortSignal,
+): Promise<RegExp | undefined> {
+  const read = await Promise.all(
+    sources.map(async (source) => {
+      const known = kept.get(source);
+      if (known !== undefined) return known;
+      const asked = await source(signal);
+      if (asked.ok) kept.set(source, asked.value);
+      return asked.ok ? asked.value : undefined;
+    }),
+  );
+  if (read.some((prefixes) => prefixes === undefined)) return anyKey;
+  return keyPattern(read.flatMap((prefixes) => prefixes ?? []));
 }
 
 /**
@@ -154,18 +220,25 @@ function whole(text: string): string {
 }
 
 /**
- * Builds the scrubber of one forge mount: text to a repository the forge says is private passes whole, as a private repository's pull request names its card on purpose; text to any other repository, public or unknown, drops what `publicText` drops.
+ * Builds the scrubber of one forge mount: text to a repository the forge says is private passes whole, as a private repository's pull request names its card on purpose; text to any other repository, public or unknown, drops what `publicText` drops, with the keys the other trackers declare.
  * @param forge The forge, which tells a repository's visibility and an item's repository.
  * @param hosts The link hosts of the forge's mount.
+ * @param sources How the workspace's other trackers tell their key prefixes.
  * @returns The scrubber.
  */
-export function scrubberOf(forge: Forge, hosts: LinkHosts): Scrubber {
+export function scrubberOf(
+  forge: Forge,
+  hosts: LinkHosts,
+  sources: readonly KeySource[],
+): Scrubber {
   const known = new Map<string, Visibility>();
+  const prefixes = new Map<KeySource, readonly string[]>();
   return {
-    to: async (repository, signal) =>
-      (await privateRepository(forge, known, repository, signal))
-        ? whole
-        : (text) => publicText(text, hosts),
+    to: async (repository, signal) => {
+      if (await privateRepository(forge, known, repository, signal)) return whole;
+      const key = await keysOf(sources, prefixes, signal);
+      return (text) => publicText(text, hosts, key);
+    },
     repositoryOf: (item) => forge.repositoryOf?.(item),
   };
 }
@@ -292,12 +365,27 @@ export function publicForge(forge: Forge, scrubber: Scrubber): Forge {
 }
 
 /**
- * Wraps the tracker of a mount that is also a forge, such as its issues, so every comment it posts to a repository that is not known to be private drops the keys and links `publicText` drops; its other writes carry no free text.
+ * Scrubs a card to file: its title, kept non-empty, and its body.
+ * @param card The card.
+ * @param scrub The scrub for where it is filed.
+ * @returns The card with its text scrubbed.
+ */
+function publicCard(card: CardRequest, scrub: Scrub): CardRequest {
+  return {
+    ...card,
+    title: scrub(card.title).trim() || 'A card EDGAR filed',
+    body: scrub(card.body),
+  };
+}
+
+/**
+ * Wraps the tracker of a mount that is also a forge, such as its issues, so every comment it posts and every card it files, which an owed `file` write reaches through `file`, in a repository that is not known to be private, drops the keys and links `publicText` drops; its other writes carry no free text.
  * @param tracker The tracker.
  * @param scrubber The mount's scrubber.
- * @returns The tracker, posting only scrubbed comments to a public or unknown repository.
+ * @returns The tracker, posting only scrubbed text to a public or unknown repository.
  */
 export function publicTracker(tracker: Tracker, scrubber: Scrubber): Tracker {
+  const { file } = tracker;
   return {
     ...tracker,
     write: async (write, signal) => {
@@ -305,6 +393,12 @@ export function publicTracker(tracker: Tracker, scrubber: Scrubber): Tracker {
       const scrub = await scrubber.to(scrubber.repositoryOf(write.target), signal);
       return tracker.write({ ...write, desired: scrub(write.desired) }, signal);
     },
+    ...(file === undefined
+      ? {}
+      : {
+          file: async (card: CardRequest, signal: AbortSignal) =>
+            file(publicCard(card, await scrubber.to(undefined, signal)), signal),
+        }),
   };
 }
 

@@ -218,3 +218,33 @@ describe('linearTracker.incidents', () => {
     expect(listed).toEqual({ ok: true, value: { cards: [], next: null } });
   });
 });
+
+describe('linearTracker.keyPrefixes', () => {
+  test("reads the team keys the mount's settings name, with no call to Linear", async () => {
+    const { tracker, sent } = trackerWith([], ['ENG', 'OPS']);
+    expect(await tracker.keyPrefixes?.(signal)).toEqual({ ok: true, value: ['ENG', 'OPS'] });
+    expect(sent).toHaveLength(0);
+  });
+
+  test('reads every team key from Linear when the settings name no team', async () => {
+    const fake = replay([
+      answer(200, { data: { teams: { nodes: [{ key: 'ENG' }, { key: 'OPS' }] } } }),
+    ]);
+    const tracker = linearTracker({
+      environment: { LINEAR_API_KEY: new Secret('lin_api_key') },
+      fetch: fake.fetch,
+      options: {},
+    });
+    expect(await tracker.keyPrefixes?.(signal)).toEqual({ ok: true, value: ['ENG', 'OPS'] });
+    expect(fake.sent).toHaveLength(1);
+  });
+
+  test('answers a failed read as a failure, never as no prefix', async () => {
+    const fake = replay([answer(500, { errors: [{ message: 'down' }] })]);
+    const tracker = linearTracker({
+      environment: { LINEAR_API_KEY: new Secret('lin_api_key') },
+      fetch: fake.fetch,
+    });
+    expect(await tracker.keyPrefixes?.(signal)).toMatchObject({ ok: false });
+  });
+});

@@ -634,7 +634,7 @@ const privateBoard = defineExtension({
   options: z.strictObject({}).default({}),
   environment: z.object({}),
   links: ['board.example.com'],
-  tracker: postingTracker,
+  tracker: () => ({ ...postingTracker(), keyPrefixes: async () => ok(['ABC']) }),
 });
 
 const publicCode = defineExtension({

@@ -83,6 +83,18 @@ const Incidents = z.object({
   }),
 });
 
+const teamKeysQuery = `query TeamKeys($first: Int!) {
+  teams(first: $first) { nodes { key } }
+}`;
+
+/** The team keys Linear answers, each the prefix of its cards' keys. */
+const TeamKeys = z.object({
+  teams: z.object({ nodes: z.array(z.object({ key: z.string().min(1).max(10) })).max(250) }),
+});
+
+/** The most teams one read of key prefixes asks Linear for. */
+const teamLimit = 250;
+
 /** The most cards one page of incidents asks Linear for. */
 const pageLimit = 50;
 
@@ -244,4 +256,22 @@ export async function listIncidents(
     body: node.description ?? '',
   }));
   return ok({ cards, next: pageInfo.hasNextPage ? pageInfo.endCursor : null });
+}
+
+/**
+ * Reads the key prefixes of the mount's cards: the team keys its `teams` option names, with no call, or else every team's key, read from Linear once it is asked.
+ * shortcut: one page of 250 teams; read further pages if a workspace ever has more.
+ * @param context The key, the fetcher and the mount's options.
+ * @param signal Cancels the call.
+ * @returns The prefixes, or the failure.
+ */
+export async function teamKeys(
+  context: LinearTrackerContext,
+  signal: AbortSignal,
+): Promise<Result<readonly string[], ProviderError>> {
+  const teams = context.options?.teams;
+  if (teams !== undefined) return ok(teams);
+  const read = { query: teamKeysQuery, variables: { first: teamLimit }, operation: 'teams.keys' };
+  const answer = await sendFiling(context, { ...read, read: true, schema: TeamKeys }, signal);
+  return answer.ok ? ok(answer.value.teams.nodes.map((node) => node.key)) : answer;
 }

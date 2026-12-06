@@ -184,6 +184,8 @@ export interface Tracker {
     card: CardRequest,
     signal: AbortSignal,
   ) => Promise<Result<FiledCard, ProviderError>>;
+  /** The key prefixes of the tracker's cards, such as ENG for ENG-412, so text Edgar posts on a public forge drops their keys: read from the mount's own settings with no call when they name them, else asked of the tracker when first needed. It never runs when the mount is built. Optional, and a tracker without it has none of its keys dropped. */
+  readonly keyPrefixes?: (signal: AbortSignal) => Promise<Result<readonly string[], ProviderError>>;
   /** Lists the open cards that wear a label, one capped page at a time. Optional, since not every tracker lists cards. */
   readonly incidents?: (
     query: CardQuery,

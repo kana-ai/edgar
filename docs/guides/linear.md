@@ -21,6 +21,7 @@ The tracker can file a new card, and list the open cards that wear a label.
 
 - A person who asks EDGAR in chat to file a card gets one filed here, assigned to EDGAR's own user. See [Slack](slack.md#what-it-does).
 - An [`[[investigate]]`](../reference/configuration.md#investigate) entry files what it finds here, unassigned unless its source names a person, and a feed with `assigned = "me"` never reads such a card. It lists the open cards that wear its incident label, so the next window knows which incidents are still open.
+- The keys of the mount's cards are dropped from text EDGAR posts to a public repository. Their prefixes are the team keys in `teams`, read with no call. Without `teams`, EDGAR reads every team's key from Linear when a public write first needs them, and keeps them. If that read fails, that one write drops any text of a key's shape, such as `AES-256`, and the next write reads again.
 - A card goes to the team its request names, such as the `team` option of [`edgar-self`](edgar-self.md#only-open-tickets), else to the mount's first team in `teams`. With neither, it cannot file, and answers `error_linear_team_unknown`.
 - A card whose request names a person by email is assigned to the Linear user with that email. A workspace with no such user answers `error_linear_assignee_unknown`, and nothing is filed.
 - A card is created under an id made from its key, so a retry finds it and never files a second one.
