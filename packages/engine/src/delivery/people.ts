@@ -102,7 +102,7 @@ export async function recipientOf(
 }
 
 /**
- * Finds the one channel a reply to one person's own request reaches the person who asked for its run on: chat when they hear its event in chat and linked an account there, else email to the address they signed in with, as long as they hear its event somewhere; a run nobody asked for, a person who left, and one who turned the event off on both channels get nothing.
+ * Finds the one channel a reply to one person's own request reaches the person who asked for its run on: chat when they hear its event in chat and linked an account there, else email, which the email extension sends to its own list or to the address they signed in with, as long as they hear its event somewhere; a run nobody asked for, a person who left, and one who turned the event off on both channels get nothing.
  * @param reader The caller's transaction.
  * @param run The run.
  * @param event The event whose choices the notice follows.

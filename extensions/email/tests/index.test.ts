@@ -7,8 +7,13 @@ describe('email extension', () => {
   test('needs one to twenty addresses, sends only health notices by default, and takes nothing else', () => {
     expect(options.safeParse({ to: ['team@example.com'] })).toMatchObject({
       success: true,
-      data: { to: ['team@example.com'], on: ['health'] },
+      data: { to: ['team@example.com'], on: ['health'], personal: 'list' },
     });
+    expect(options.safeParse({ to: ['team@example.com'], personal: 'self' })).toMatchObject({
+      success: true,
+      data: { personal: 'self' },
+    });
+    expect(options.safeParse({ to: ['team@example.com'], personal: 'anyone' }).success).toBe(false);
     const older = ['pulls_ready', 'review_done', 'question', 'declined'];
     expect(options.safeParse({ to: ['team@example.com'], on: older })).toMatchObject({
       success: true,

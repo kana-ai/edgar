@@ -5,7 +5,7 @@ The `email` extension sends EDGAR's notices by email, through SendGrid, and fill
 ## What it does
 
 - It mails every address in `to`, the workspace's admins, about a feed or a credential a person must fix and a problem only an admin can fix, whatever `on` lists. See [Health notices](#health-notices). Pull requests, questions and cards only a person can resolve go to chat channels, never to this list; see [Who hears a notice](../concepts/workflows.md#who-hears-a-notice).
-- It mails a person their own notices at the address they signed in with, when they hear them by email, such as a review done of a change they asked for.
+- A person's own notices, such as a review done of a change they asked for, go to the same `to` addresses, with the person's address leading the subject (`For ada@example.com: ...`), so nobody outside `to` ever gets a mail from EDGAR. With `personal` set to `self`, they go instead to the address the person signed in with, when they hear them by email.
 - Each mail has the same headline as the chat message, as its subject after the state and as its first line: the card's key, then the kind of change and the summary for a ready pull request or a review done, whose summary is its pull request's title, or the title for a question, then the source in lower case. It also has the summary, question or reason, and a review done shows its merge risk, as the chat message does, and ends with what the review did. It has a line "On behalf of" with the person's name when a person asked for the card, and the pull request links, and a link to the original finding when a feeder wrote one. A title that arrived as JSON is read as [Titles that arrive as JSON](../concepts/work-items-and-runs.md#titles-that-arrive-as-json) says. It links the run's page when `edgard` has `EDGAR_WEB_URL` set. See [Environment variables](../reference/environment.md#edgard).
 - It sends plain text and html, with every value escaped in the html.
 - With Slack mounted too, each notice goes where the reporting table sends it, each mount with its own retries, so one failing never sends the other twice.
@@ -34,7 +34,7 @@ When each is sent:
 
   The mail names the feed, its project and the last failure's code or the days it stayed silent, or says what the problem is and what still runs.
 
-- **`test`**: a person pressed Send a test in Settings › Notifications, or ran `edgar account notifications test`. It goes only to that person's sign-in address, whatever `on` lists.
+- **`test`**: a person pressed Send a test in Settings › Notifications, or ran `edgar account notifications test`. It goes where that person's own notices go (see `personal`), whatever `on` lists.
 - **`key`**: a provider refused or limited one of a person's own model keys in Settings › Model keys while a run used it. It goes only to that person, on the channels they chose in Settings › Notifications, whatever `on` lists. It is sent at most once a day for each provider and state. It names the key's provider and kind, never its value.
 
 A person who turned on Daily summary in Settings › Notifications gets their own, in the 09:00 hour of [`EDGAR_TIME_ZONE`](../reference/environment.md). It says how many of the runs they started finished or failed in the last 24 hours, and how many wait on them now. It goes only to them, on the channels they chose, whatever `on` lists, and not at all on a day with nothing to say.
@@ -83,10 +83,11 @@ No project file lines are needed.
 
 ## Options
 
-| Option | Type            | Default         | Allowed values                 | What it does                                                                         |
-| ------ | --------------- | --------------- | ------------------------------ | ------------------------------------------------------------------------------------ |
-| `to`   | list of emails  | none (required) | 1 to 20 addresses              | Where each mail goes.                                                                |
-| `on`   | list of strings | `health`        | notice kinds and health states | Which optional notices are sent. A problem for the admins is sent whatever it lists. |
+| Option     | Type            | Default         | Allowed values                 | What it does                                                                                                                                                                |
+| ---------- | --------------- | --------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `to`       | list of emails  | none (required) | 1 to 20 addresses              | Where each mail goes.                                                                                                                                                       |
+| `on`       | list of strings | `health`        | notice kinds and health states | Which optional notices are sent. A problem for the admins is sent whatever it lists.                                                                                        |
+| `personal` | string          | `list`          | `list`, `self`                 | Where a person's own notice goes: `list`, the `to` addresses, naming the person in the subject, so only `to` ever gets mail; `self`, the address the person signed in with. |
 
 `on` takes these values:
 

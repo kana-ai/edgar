@@ -55,7 +55,7 @@ export async function unlinkChat(): Promise<Outcome<OutputOf<'accountChatUnlink'
 }
 
 /**
- * Sends you a test email at the address you signed in with.
+ * Sends you a test email where your own email notices go.
  * @returns Where it went, or the refusal when no email can be sent now.
  */
 export async function testEmail(): Promise<Outcome<OutputOf<'accountNotificationsTest'>>> {

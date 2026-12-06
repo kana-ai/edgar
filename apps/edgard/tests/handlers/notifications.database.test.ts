@@ -419,6 +419,18 @@ describe('accountNotificationsTest', () => {
     expect(queued).toEqual([]);
   });
 
+  test("answers the email extension's list as where the test went when it mails only its list", async () => {
+    const ada = await seedMember('ada');
+    const email = emailSender(ok(undefined));
+    const listed = { ...email.sender, listed: ['owner@example.com', 'second@example.com'] };
+    const answer = await createAccountNotificationsTest({ database, senders: [listed] })(
+      {},
+      await asMember(ada),
+    );
+    expect(answer).toEqual(ok({ sentTo: 'owner@example.com, second@example.com' }));
+    expect(email.sent).toHaveLength(1);
+  });
+
   test('refuses as unavailable when the send fails or no email sender is mounted', async () => {
     const ada = await seedMember('ada');
     const context = await asMember(ada);

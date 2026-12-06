@@ -307,7 +307,7 @@ edgar account notifications test
 
 Role: viewer.
 
-Sends you one test email at the address you signed in with, at once and not through the outbox. No email extension, or a refused send, is refused with `error_email_unavailable`. API: `POST /v1/account/notifications/test`.
+Sends you one test email, at once and not through the outbox, where your own notices go: the email mount's `to` addresses, or the address you signed in with when it sets `personal` to `self`. No email extension, or a refused send, is refused with `error_email_unavailable`. API: `POST /v1/account/notifications/test`.
 
 ### runs
 
