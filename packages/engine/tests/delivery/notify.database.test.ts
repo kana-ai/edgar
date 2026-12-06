@@ -22,6 +22,7 @@ import {
   enqueueNotice,
   extraNotifierSubscriber,
   notifierSubscriber,
+  postedQuestion,
   type AskedNotice,
   type QueuedNotice,
 } from '../../src/delivery/notify';
@@ -687,5 +688,46 @@ describe('a question asked again', () => {
         thread: 'thread-1',
       },
     ]);
+  });
+});
+
+describe("a moved card's family", () => {
+  test('finds the question its card posted in the project it came from, for a run moved to a project that reads no feed of its mount', async () => {
+    const home = await seedProject(database());
+    await database()
+      .insertInto('feeds')
+      .values({
+        project_id: home,
+        extension: 'acme-scanner',
+        name: 'findings',
+        settings: jsonb({ workflow: 'card.to-pr', tracker: 'none' }),
+        poll_seconds: 60,
+      })
+      .execute();
+    const settings = { mode: 'feeder_team', feed: 'findings', tracker: 'none' };
+    const first = await seedRun(database(), home);
+    const moved = await seedRun(database(), await seedProject(database()));
+    await database()
+      .updateTable('runs')
+      .set({ ticket: 'finding-1', settings: jsonb(settings) })
+      .where('id', '=', first)
+      .execute();
+    await database()
+      .updateTable('runs')
+      .set({ ticket: 'finding-1', settings: jsonb({ ...settings, feed_project: home }) })
+      .where('id', '=', moved)
+      .execute();
+    await transaction(database(), async (open) => {
+      await enqueueNotice(open, { runId: first, dedupeKey: 'question-1', notice: question });
+      return ok(undefined);
+    });
+    await database()
+      .updateTable('outbox')
+      .set({ status: 'delivered', delivered_at: new Date(), thread: 'thread-1' })
+      .execute();
+    const found = await transaction(database(), async (open) =>
+      ok(await postedQuestion(open, moved)),
+    );
+    expect(found).toEqual(ok('question-1'));
   });
 });

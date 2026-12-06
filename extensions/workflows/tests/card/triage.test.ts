@@ -203,6 +203,7 @@ describe('triaged with a move', () => {
   test('starts the run in the other project, tells the card and ends done', async () => {
     const state = world();
     state.movable = ['api'];
+    state.project.neighbours = [{ project: 'api', repository: 'octo/api' }];
     state.replies.triage = moving('api');
     const driven = await drive(flow(state), state, team);
     expect(driven.reached.slice(-2)).toEqual(['triaged', 'ended']);
@@ -236,6 +237,7 @@ describe('triaged with a move', () => {
   ])('works the card here when triage names %s', async (_name, project, taken, why) => {
     const state = world();
     state.movable = ['api'];
+    state.project.neighbours = [{ project: 'api', repository: 'octo/api' }];
     state.moveTaken = taken;
     state.replies.triage = moving(project);
     const driven = await drive(flow(state), state, team);
@@ -247,6 +249,7 @@ describe('triaged with a move', () => {
   test('moves a finding moved once again, counting a run stored before moves were counted as one move', async () => {
     const state = world();
     state.movable = ['api'];
+    state.project.neighbours = [{ project: 'api', repository: 'octo/api' }];
     state.replies.triage = moving('api');
     const before = { of: run, repository: 'octo/web', reason: 'It is not here.' };
     const driven = await drive(flow(state), state, { ...team, moved: before });
@@ -263,6 +266,7 @@ describe('triaged with a move', () => {
   test('keeps the projects a finding can go to until its third move, and moves it the third time', async () => {
     const state = world();
     state.movable = ['api'];
+    state.project.neighbours = [{ project: 'api', repository: 'octo/api' }];
     state.replies.triage = moving('api');
     const before = { of: run, repository: 'octo/web', reason: 'It is not here.', hops: 2 };
     await drive(flow(state), state, { ...team, moved: before });
@@ -270,9 +274,22 @@ describe('triaged with a move', () => {
     expect(state.moves).toMatchObject([{ project: 'api', input: { moved: { hops: 3 } } }]);
   });
 
+  test('never moves a card to a project that lists no repository, since no proof can name one', async () => {
+    const state = world();
+    state.movable = ['api'];
+    state.replies.triage = moving('api');
+    const driven = await drive(flow(state), state, team);
+    expect(state.moves).toEqual([]);
+    expect(driven.reached).toContain('plan');
+    expect(JSON.stringify(state.stored.get('plan'))).toContain(
+      'api lists no repository with an owner and a name',
+    );
+  });
+
   test('never moves a finding that made every move it may make: no projects are offered, and a move is worked here with why', async () => {
     const state = world();
     state.movable = ['api'];
+    state.project.neighbours = [{ project: 'api', repository: 'octo/api' }];
     state.replies.triage = moving('api');
     const before = { of: run, repository: 'octo/web', reason: 'It is not here.', hops: 3 };
     const driven = await drive(flow(state), state, { ...team, moved: before });
@@ -489,6 +506,29 @@ describe('a decline because the code is elsewhere', () => {
     const state = declinable(declining('Already fixed upstream.'));
     await drive(flow(state), state, team);
     expect(state.log.filter((entry) => entry === 'agent:triage')).toHaveLength(1);
+  });
+
+  test('a flagged decline goes back once even when no project can take the card, and is worked when given again', async () => {
+    const state = declinable(declining('The check lives in acme-api.', true));
+    state.movable = [];
+    const driven = await drive(flow(state), state, team);
+    expect(state.log.filter((entry) => entry === 'agent:triage')).toHaveLength(2);
+    expect(state.prompts[1]).toContain('no other project of this workspace can take this card');
+    expect(driven.reached).toContain('plan');
+    expect(state.notified.map((entry) => entry.key)).not.toContain('declined');
+  });
+
+  test('a flagged decline sent back with no project to take the card is declined when triage then shows no change is needed anywhere', async () => {
+    const proven = JSON.stringify({
+      decision: 'nothing',
+      reason: 'The check passes on the default branch of every repository.',
+      facts: [],
+    });
+    const state = declinable(declining('The check lives in acme-api.', true), proven);
+    state.movable = [];
+    const driven = await drive(flow(state), state, team);
+    expect(state.log.filter((entry) => entry === 'agent:triage')).toHaveLength(2);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
   });
 });
 

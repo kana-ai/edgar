@@ -1,6 +1,7 @@
 import {
   inBackground,
   ok,
+  projectId,
   runId,
   type Forge,
   type Problem,
@@ -30,6 +31,7 @@ import {
   type ClaimBounds,
 } from './due';
 import { faultOf, troubled, type WatchFailure, type WatchFault } from './faults';
+import { feedHome } from './moves';
 import { writerUnderWay } from './revisions';
 
 const repositoryPattern = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9_.-]{1,100}$/;
@@ -70,12 +72,14 @@ export interface WatchOptions {
   readonly checkBudgetSeconds?: number;
 }
 
-/** A run waiting on a signal: its id, its waiting step's input, when it first waited at that step, its project, and the feed that started it. */
+/** A run waiting on a signal: its id, its waiting step's input, when it first waited at that step, its project, the feed that started it and the project that owns that feed. */
 interface WaitingRow {
   readonly runId: string;
   readonly input: unknown;
   readonly projectId: string;
+  readonly project: string;
   readonly feed: string | null;
+  readonly home: string;
   readonly since: Date;
 }
 
@@ -109,6 +113,7 @@ export function waitingRuns(database: Database, signal: string, bounds: ClaimBou
             'since',
           ),
           sql<string | null>`runs.settings->>'feed'`.as('feed'),
+          feedHome('runs').as('home'),
         ])
         .where('runs.id', 'in', claimed)
         .where('runs.status', '=', 'waiting')
@@ -147,7 +152,7 @@ export function wordOf(
 }
 
 /**
- * Finds the feed that started a run, live in its project, as the comment intake reads it: answer runs are left out, since their replies would go to that feed's card rather than the pull request, so a comment here only revises the run or answers its question.
+ * Finds the feed that started a run, live in the project that owns it, as the comment intake reads it, in the run's own project, so a run moved to a project that reads no feed of its item's mount still hears its pull request: answer runs are left out, since their replies would go to that feed's card rather than the pull request, so a comment here only revises the run or answers its question.
  * @param open The transaction.
  * @param row The waiting run.
  * @param kind The forge mount's extension, by which an author's id maps to a person.
@@ -161,17 +166,19 @@ async function feedOfRun(
   if (row.feed === null) return undefined;
   const found = await open
     .selectFrom('feeds')
-    .innerJoin('projects', 'projects.id', 'feeds.project_id')
-    .select(['feeds.id as feed_id', 'feeds.project_id', 'feeds.extension', 'feeds.name'])
-    .select(['feeds.settings', 'feeds.created_at', 'projects.slug'])
-    .where('feeds.project_id', '=', row.projectId)
+    .select(['feeds.id as feed_id', 'feeds.extension', 'feeds.name'])
+    .select(['feeds.settings', 'feeds.created_at'])
+    .where('feeds.project_id', '=', row.home)
     .where('feeds.name', '=', row.feed)
     .where('feeds.archived_at', 'is', null)
     .orderBy('feeds.created_at', 'desc')
     .executeTakeFirst();
-  const parsed = StoredFeed.safeParse(found);
+  const parsed = StoredFeed.safeParse(
+    found === undefined ? undefined : { ...found, project_id: row.projectId, slug: row.project },
+  );
   if (!parsed.success) return undefined;
-  return { ...parsed.data, kind, settings: { ...parsed.data.settings, mentions: [] } };
+  const home = row.home === row.projectId ? {} : { home: projectId.parse(row.home) };
+  return { ...parsed.data, ...home, kind, settings: { ...parsed.data.settings, mentions: [] } };
 }
 
 /**
