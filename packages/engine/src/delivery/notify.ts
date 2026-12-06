@@ -561,18 +561,14 @@ export async function deliveryFrom(
 }
 
 /**
- * Selects the rows that list any of some pull requests by link, as their own pull requests or as their run's open ones.
+ * Selects the rows whose own pull requests list any of some pull requests by link, as an announcement or a review done lists them.
  * @param pulls The pull requests, at least one.
  * @returns The condition, as SQL.
  */
 function listing(pulls: readonly NoticePull[]): RawBuilder<boolean> {
-  const lists = pulls.flatMap((pull) => {
-    const one = jsonb([{ url: pull.url }]);
-    return [
-      sql<boolean>`payload->'pulls' @> ${one}`,
-      sql<boolean>`payload->'context'->'pulls' @> ${one}`,
-    ];
-  });
+  const lists = pulls.map(
+    (pull) => sql<boolean>`payload->'pulls' @> ${jsonb([{ url: pull.url }])}`,
+  );
   return sql<boolean>`(${sql.join(lists, sql` OR `)})`;
 }
 
@@ -604,7 +600,7 @@ async function announcedThread(
 }
 
 /**
- * Finds the thread of the earliest other post a notifier mount made about some pull requests in a channel, such as a question about one, or an earlier review done that opened its own thread; a post in a direct conversation never counts.
+ * Finds the thread of the earliest announcement or review done a notifier mount posted about some pull requests, such as an earlier review done that opened its own thread, so a review done stays in their channel; a question or a decline, posted elsewhere, and a post in a direct conversation never count.
  * shortcut: reads the first 50 such posts; read further if a pull request ever gathers more direct conversations than that before its first channel post.
  * @param database The typed database.
  * @param notifier The mount's notifier, which tells a direct conversation.
@@ -624,6 +620,7 @@ async function earliestThread(
       .select('thread')
       .where('subscriber', '=', subscriber)
       .where('thread', 'is not', null)
+      .where(sql<boolean>`payload->>'kind' IN ('pulls_ready', 'review_done')`)
       .where(listing(pulls))
       .orderBy('created_at', 'asc')
       .orderBy('id', 'asc')
@@ -636,7 +633,7 @@ async function earliestThread(
 }
 
 /**
- * Finds the channel thread a review done replies under: the latest announcement of its pull request that the row's own notifier mount was given, waiting while it still waits to post, else the earliest other channel post that mount made about the pull request; with neither, it is posted on its own, and that post is the thread a later review done replies under.
+ * Finds the channel thread a review done replies under: the latest announcement of its pull request that the row's own notifier mount was given, waiting while it still waits to post, else the earliest announcement or earlier review done that mount posted about the pull request; with neither, it is posted on its own, and that post is the thread a later review done replies under.
  * shortcut: reads the mount's posts by their payload, which no index covers; index the pull request's link if this read grows slow on a large outbox.
  * @param database The typed database.
  * @param notifier The row's notifier.
@@ -795,7 +792,7 @@ async function postOnce(
 }
 
 /**
- * Delivers one notice once, where the reporting table routes its kind of message: with no notifier, or on a mount that does not carry it, it is skipped, so a mail list never gets a channel post and a chat never gets a mail for the admins; a held update is never posted, as the ask after it says it, and settles in its question's thread; a first notifier's row is first copied to every other notifier mount, on each attempt, so its failure never stops theirs; a retried row first asks the notifier whether its operation id was already posted, so a crash between the post and the settle never posts twice; an ask waits for the question it follows and never posts on its own; a review done replies in a channel thread about its pull request, under its latest announcement by the same mount, waiting while that announcement still waits to post, else under that mount's earliest other channel post about it, and is posted on its own only when there is none; a message for one person goes to them in chat, and when they cannot be reached there it fails for good, so the run's journal notes it, never to a channel.
+ * Delivers one notice once, where the reporting table routes its kind of message: with no notifier, or on a mount that does not carry it, it is skipped, so a mail list never gets a channel post and a chat never gets a mail for the admins; a held update is never posted, as the ask after it says it, and settles in its question's thread; a first notifier's row is first copied to every other notifier mount, on each attempt, so its failure never stops theirs; a retried row first asks the notifier whether its operation id was already posted, so a crash between the post and the settle never posts twice; an ask waits for the question it follows and never posts on its own; a review done replies in a channel thread about its pull request, under its latest announcement by the same mount, waiting while that announcement still waits to post, else under that mount's earliest announcement or earlier review done of it, and is posted on its own only when there is none; a message for one person goes to them in chat, and when they cannot be reached there it fails for good, so the run's journal notes it, never to a channel.
  * @param database The typed database.
  * @param notifier The notifier extension of the row's mount, or undefined when none is mounted.
  * @param message The claimed outbox message, whose id is the operation id.

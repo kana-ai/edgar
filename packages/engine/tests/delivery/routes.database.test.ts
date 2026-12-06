@@ -585,7 +585,7 @@ describe('a review done and the announcement of its pull request', () => {
     expect(postedDone(mounted)).not.toHaveProperty('thread');
   });
 
-  test('replies under the earliest other channel post about its pull request when it was never announced', async () => {
+  test('never replies under a question or a decline about its pull request, which are posted elsewhere, and a later review done replies under the first', async () => {
     const { run } = await askedRun();
     const mounted = notifiers();
     await queue(run, { ...question, context: { pulls: [pull] } }, 'q');
@@ -593,8 +593,15 @@ describe('a review done and the announcement of its pull request', () => {
     await deliver(mounted);
     await queue(run, done, 'done');
     await deliver(mounted);
-    expect(postedDone(mounted)).toMatchObject({ thread: 'channel-1' });
-    expect(mounted.direct.map(({ notice }) => notice.kind)).toEqual(['review_done']);
+    await queue(run, done, 'done-2');
+    await deliver(mounted);
+    const posted = mounted.chatted.filter(({ notice }) => notice.kind === 'review_done');
+    const first = mounted.chatted.findIndex(({ notice }) => notice.kind === 'review_done') + 1;
+    expect(posted.map(({ notice }) => ('thread' in notice ? notice.thread : 'none'))).toEqual([
+      'none',
+      `channel-${first}`,
+    ]);
+    expect(mounted.direct.map(({ notice }) => notice.kind)).toEqual(['review_done', 'review_done']);
   });
 
   test('with no post about its pull request is posted on its own, and a later review done replies under it', async () => {
