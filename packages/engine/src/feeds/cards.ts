@@ -26,6 +26,9 @@ import { sql } from 'kysely';
 import { z } from 'zod';
 import { errors } from '../error';
 import { recordAudit } from '../store/audit';
+import { cleanedOf } from './items';
+import type { Names } from './mirror';
+import { namesOf, readersOf } from './naming';
 import { startCard, type CardFeed } from './start';
 import type { PollOptions } from './types';
 import { feedSettings } from './sync';
@@ -353,6 +356,25 @@ async function fetchCard(
 }
 
 /**
+ * Reads, before the request's transaction, the card a card that answers requests names on its feed's tracker, as a poll reads it.
+ * @param feed The feed the card comes from.
+ * @param card The card, if one was found.
+ * @param options The card names, the timeout and the stop signal.
+ * @returns What the card names, by tracker, undefined when nothing reads names.
+ */
+async function cardNames(
+  feed: CardFeed,
+  card: FeedItem | undefined,
+  options: PollOptions,
+): Promise<Names | undefined> {
+  const { tracker } = feed.settings;
+  const requests =
+    card === undefined ? [] : [cleanedOf(card)].filter((item) => item.request !== undefined);
+  const trackers = tracker === 'none' || tracker === feed.extension ? [] : [tracker];
+  return namesOf(requests, readersOf(options), trackers);
+}
+
+/**
  * Serves one claimed card request: a paused feed, a feeder that cannot read one card, a card it cannot find and a failed read settle it with why; a found card starts its run the way a poll does, on behalf of the member who asked.
  * shortcut: a read that fails for a moment, such as a rate limit, settles the request with that failure, and the person asks again; retry temporary failures here if asks often meet them.
  * @param database The typed database.
@@ -379,6 +401,7 @@ async function serveRequest(
         ? err(problem(errors, 'error_card_unsupported', where))
         : await fetchCard(read, request, options);
   const feed: CardFeed = { ...request, kind: mounted.kind };
+  const names = await cardNames(feed, fetched.ok ? fetched.value : undefined, options);
   return transaction(database, async (open) => {
     const card = fetched.ok ? fetched.value : undefined;
     const missing = problem(errors, 'error_card_not_found', {
@@ -389,7 +412,7 @@ async function serveRequest(
       ? fetched
       : card === undefined
         ? err(missing)
-        : await startCard(open, feed, card, options, request.requested_by);
+        : await startCard(open, feed, card, options, request.requested_by, names);
     await settle(open, request.id, outcome);
     return ok(!outcome.ok ? 'failed' : outcome.value.started ? 'started' : 'found');
   });

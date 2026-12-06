@@ -15,7 +15,7 @@ import { sql, type RawBuilder } from 'kysely';
 import { z } from 'zod';
 import { owe } from '../delivery/owe';
 import { append, type CommitRefusal } from '../store/guard';
-import { replaying } from '../store/replay';
+import { notReplay, replaying } from '../store/replay';
 import { cardMove, cardStage, feedStatuses, type CardAssignee, type CardStage } from './sync';
 
 /** Where a skip noted on a run's journal happened: the mount, the card, the slot, and why. */
@@ -77,20 +77,25 @@ const behind = {
 } as const satisfies Record<CardStage, readonly CardStage[]>;
 
 /**
- * Turns a flow's move to a stage into the status its feed owes: the state the feed names for the stage, the states of the stages after it, where a card stays, the states of the stages before it, which a card moves on from, and the stage itself, for a tracker that acts on one, as GitHub closes an issue on done.
+ * Turns a flow's move to a stage into the status its feed owes: the state the feed names for the stage, the states of the stages after it, where a card stays, the states of the stages before it, which a card moves on from, and the stage itself, for a tracker that acts on one, as GitHub closes an issue on done. A move back to work on a new request, such as a second review of a pull request, takes the card on from review too.
  * @param settings The settings of the run's feed.
  * @param desired The stage the flow moves the card to.
+ * @param again Whether the move starts work on a new request of a card in review.
  * @returns A JSON object of `state`, `ahead`, `behind` and `stage`, or undefined when the feed sets no state for that stage.
  */
-function statusMove(settings: unknown, desired: string): string | undefined {
+function statusMove(settings: unknown, desired: string, again = false): string | undefined {
   const feed = FeedMoves.safeParse(settings);
   const stage = cardStage.safeParse(desired);
   if (!feed.success || !stage.success) return undefined;
   const names = feed.data.statuses ?? {};
   const state = names[stage.data];
   if (state === undefined) return undefined;
-  const later = ahead[stage.data].flatMap((next) => names[next] ?? []);
-  const earlier = behind[stage.data].flatMap((before) => names[before] ?? []);
+  const after = ahead[stage.data].filter((next) => !again || next !== 'review');
+  const before: readonly CardStage[] = again
+    ? [...behind[stage.data], 'review']
+    : behind[stage.data];
+  const later = after.flatMap((next) => names[next] ?? []);
+  const earlier = before.flatMap((stage) => names[stage] ?? []);
   return JSON.stringify({ state, ahead: later, behind: earlier, stage: stage.data });
 }
 
@@ -262,11 +267,56 @@ function moveOf(desired: string): { readonly stage: string; readonly assignee?: 
   return move.success ? move.data : { stage: desired };
 }
 
-/** The run a move hands a card over for: its id, the member who asked for it, if any, and its settings, which say whether a machine wrote its item. */
+/** The run a move hands a card over for: its id, the member who asked for it, if any, its settings, which say whether a machine wrote its item and whether its card is one its item named, and whether its item answers requests. */
 interface HandingRun {
   readonly id: RunId;
   readonly requested_by: string | null;
   readonly settings: unknown;
+  readonly requested: boolean;
+}
+
+/** Whether a run's item answers requests, such as a pull request handed over for review, read from its input or, for a retry from a later stage, the input it kept. */
+export const requestedItem = sql<boolean>`(coalesce(runs.input #> '{item,request}', runs.input #> '{input,item,request}') IS NOT NULL)`;
+
+/** The part of a run's settings that says its card is one its item named, a person's own card. */
+const RunNamed = z.object({ named: z.literal(true), tracker: z.string(), card: z.string() });
+
+/** The stages a move takes a card its item named to: forward to working and on to review, never back to waiting, never to done. */
+const namedStages: ReadonlySet<string> = new Set(['working', 'review']);
+
+/**
+ * Tells whether a move goes to the card a run's item named, a person's own card.
+ * @param run The run's settings.
+ * @param card The card the move goes to.
+ * @returns True for the named card.
+ */
+function namedMove(run: HandingRun, card: Move['card']): boolean {
+  const named = RunNamed.safeParse(run.settings);
+  return named.success && named.data.tracker === card.extension && named.data.card === card.target;
+}
+
+/**
+ * Tells whether another live run that the card itself started works on a card, so it owns the card's status.
+ * @param open The step's transaction.
+ * @param run The run that moves the card.
+ * @param card The card.
+ * @returns True when such a run is live.
+ */
+async function cardRunning(
+  open: DatabaseTransaction,
+  run: RunId,
+  card: Move['card'],
+): Promise<boolean> {
+  const found = await open
+    .selectFrom('runs')
+    .select('id')
+    .where('id', '<>', run)
+    .where('ticket', '=', card.target)
+    .where('status', 'not in', ['succeeded', 'failed', 'cancelled'])
+    .where(notReplay('runs'))
+    .limit(1)
+    .executeTakeFirst();
+  return found !== undefined;
 }
 
 /**
@@ -359,7 +409,7 @@ async function assigneeFor(
 }
 
 /**
- * Owes a flow's move on each card movesOf finds, by the state its feed names for the stage, and where the move hands the card over, its assignee in the same status write, so a tracker that leaves the card's state alone, such as for a card further along, leaves its assignee alone too; a person the card cannot go to leaves the assignee alone, and the run's own journal says why.
+ * Owes a flow's move on each card movesOf finds, by the state its feed names for the stage, and where the move hands the card over, its assignee in the same status write, so a tracker that leaves the card's state alone, such as for a card further along, leaves its assignee alone too; a person the card cannot go to leaves the assignee alone, and the run's own journal says why. A card the run's item named, a person's own card, only moves forward to working and review, never changes hands, and keeps its status while a run the card itself started is live; a run whose item answers a new request takes a card it filed back from review to working.
  * @param open The step's transaction.
  * @param run The run, its project, settings and requester.
  * @param source The run's own feed, if it has one.
@@ -374,13 +424,20 @@ async function oweMove(
 ): Promise<void> {
   const move = moveOf(write.desired);
   for (const { card, settings } of await movesOf(open, run, source, write.target)) {
-    const desired = statusMove(settings, move.stage);
+    const named = namedMove(run, card);
+    if (named && (!namedStages.has(move.stage) || (await cardRunning(open, run.id, card))))
+      continue;
+    const again = run.requested && !named && move.stage === 'working';
+    const desired = statusMove(settings, move.stage, again);
     if (desired === undefined || card.extension === 'none') continue;
     const assignee =
-      move.assignee === undefined ? undefined : await assigneeFor(open, run, card, move.assignee);
+      move.assignee === undefined || named
+        ? undefined
+        : await assigneeFor(open, run, card, move.assignee);
     const handing = assignee === undefined ? desired : withAssignee(desired, assignee);
     await owe(open, { ...card, slot: 'status', desired: handing, runId: run.id });
-    if (assignee === undefined && move.assignee !== undefined && move.assignee !== 'edgar') {
+    const handed = !named && move.assignee !== undefined && move.assignee !== 'edgar';
+    if (assignee === undefined && handed) {
       const skip = { mount: card.extension, target: card.target, slot: 'status', reason: noMember };
       const noted = await noteSkip(open, run.id, skip);
       if (!noted.ok) throw new Error(`run ${run.id} could not note a skipped hand-over`);
@@ -419,6 +476,7 @@ export async function oweCardMove(
   const row = await open
     .selectFrom('runs')
     .select(['settings', 'project_id', 'requested_by'])
+    .select(requestedItem.as('requested'))
     .where('id', '=', run)
     .executeTakeFirst();
   if (row === undefined) return;

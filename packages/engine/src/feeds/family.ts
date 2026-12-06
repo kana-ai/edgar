@@ -49,13 +49,13 @@ export function ofCards(extension: string): RawBuilder<boolean> {
 }
 
 /**
- * Matches the runs whose card Edgar filed on a tracker, by the tracker mount and the card's id there that the run's settings keep.
+ * Matches the runs whose card Edgar filed on a tracker, by the tracker mount and the card's id there that the run's settings keep; never a run of a card its item named, which is a person's own card, so a comment on it neither answers nor starts such a run.
  * @param tracker The tracker mount.
  * @param card The filed card's id on that mount.
  * @returns The condition on runs.
  */
 export function filedCard(tracker: string, card: string): RawBuilder<boolean> {
-  return sql<boolean>`(runs.settings->>'tracker' = ${tracker} AND runs.settings->>'card' = ${card})`;
+  return sql<boolean>`(runs.settings->>'tracker' = ${tracker} AND runs.settings->>'card' = ${card} AND NOT (runs.settings ? 'named'))`;
 }
 
 /**

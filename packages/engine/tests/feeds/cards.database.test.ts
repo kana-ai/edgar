@@ -11,7 +11,7 @@ import {
   type Feeder,
   type ProjectId,
 } from '@edgar/core';
-import { transaction } from '@edgar/database';
+import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import {
@@ -22,6 +22,7 @@ import {
   type CardAsk,
   type FeedStatus,
 } from '../../src/feeds/cards';
+import { cardNamesOf } from '../../src/delivery/public';
 import { pollFeed } from '../../src/feeds/poll';
 import type { PollOptions } from '../../src/feeds/types';
 import { syncFeeds, type FeederEntry } from '../../src/feeds/sync';
@@ -406,5 +407,38 @@ describe('requestCard and serveCards', () => {
       .execute();
     expect(asked.ok).toBe(true);
     expect(runs).toEqual([{ requested_by: admin.id }]);
+  });
+});
+
+describe('serveCards on a card that answers requests, on a tracker of another mount', () => {
+  test('looks up the card it names on the tracker before it starts, and writes to that card by its id, as a poll does', async () => {
+    const id = await project();
+    await sql`UPDATE feeds SET settings = settings || ${jsonb({ tracker: 'board' })} WHERE project_id = ${id}`.execute(
+      database(),
+    );
+    const item = card('c-1', { request: 'head-a', title: untrusted('Fix ACME-12') });
+    const asked: string[] = [];
+    const board = {
+      keyPrefixes: async () => ok(['ACME']),
+      cardOf: async (key: string) => {
+        asked.push(key);
+        return ok({ id: upstreamId.parse('board-card-12'), key, url: 'https://board.example/1' });
+      },
+    };
+    expect((await ask(id, 'c-1')).ok).toBe(true);
+    const kinds = new Map([
+      ['cards', 'cards'],
+      ['board', 'board'],
+    ]);
+    const cardNames = cardNamesOf(new Map([['board', board]]));
+    const tick = { ...options(feeder([item]).source), kinds, cardNames };
+    expect(await serveCards(database(), tick)).toMatchObject(ok({ started: 1 }));
+    const run = await database()
+      .selectFrom('runs')
+      .select(sql<string | null>`settings->>'card'`.as('card'))
+      .where('project_id', '=', id)
+      .executeTakeFirstOrThrow();
+    expect(asked).toEqual(['ACME-12']);
+    expect(run.card).toBe('board-card-12');
   });
 });

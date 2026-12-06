@@ -12,14 +12,14 @@ import {
 } from '@edgar/core';
 import { parseRow, transaction, type Database, type DatabaseFailure } from '@edgar/database';
 import { noAnswer } from '../delivery/drain';
-import type { CardName } from '../delivery/public';
 import type { RouteNote } from './routes';
 import { endTakenRuns, watchedCards } from './taken';
 import { fileOpenRuns } from './start';
 import { sightingsOf, type Sighting } from './recurrence';
 import { claimFeed, failed, leaseSeconds } from './claim';
 import { cleanedOf, misfitOf, wakes } from './items';
-import { readNaming, type CardReader, type Naming } from './mirror';
+import type { Names } from './mirror';
+import { mountTrackers, namesOf, readersOf, type Readers } from './naming';
 import { heldBack, holdersOf, ownedOf, type CommitVerdict } from './commits';
 import { commitPage } from './store';
 import {
@@ -114,43 +114,26 @@ function heldOf(extension: string, options: PollOptions): NonNullable<PollTally[
 }
 
 /**
- * Builds the tick's reader of the cards items name on the tracker a feed names, when it names a tracker of another mount and the tick can read names: its card keys read now, before any transaction, and each card asked of the tracker once a tick, under the tick's timeout, so a card that could not be read waits for the next tick.
+ * Reads, before a page's transaction, the cards its items that answer requests and wake a run name on each tracker the mount's feeds name, from their text as it is stored.
  * @param feed The claimed feed.
- * @param options The card names reader, the timeout and the stop signal.
- * @returns The reader, or undefined when the tick reads no names.
+ * @param items The page's items.
+ * @param naming The tick's readers, if it reads names, and the trackers the mount's feeds name.
+ * @returns What the items name, by tracker, undefined when the tick reads no names.
  */
-async function cardReader(
+function pageNames(
   feed: ClaimedFeed,
-  options: PollOptions,
-): Promise<CardReader | undefined> {
-  const { tracker } = feed.settings;
-  const names = options.cardNames;
-  if (names === undefined || tracker === 'none' || tracker === feed.extension) return undefined;
-  const timed = () =>
-    inBackground(options.signal, AbortSignal.timeout(options.timeoutSeconds * 1000));
-  const keys = await names.keys(tracker, timed());
-  const cards = new Map<string, Promise<CardName>>();
-  const card = (key: string) => {
-    const known = cards.get(key) ?? names.card(tracker, key, timed());
-    cards.set(key, known);
-    return known;
-  };
-  return { tracker, keys, card };
+  items: readonly FeedItem[],
+  naming: PageNaming,
+): Promise<Names | undefined> {
+  const waking = items.filter((item) => misfitOf(item) === undefined && wakes(feed, item));
+  const requests = waking.map(cleanedOf).filter((item) => item.request !== undefined);
+  return namesOf(requests, naming.readers, naming.trackers);
 }
 
-/**
- * Reads, before a page's transaction, the cards its items that answer requests name on the feed's tracker, from their text as it is stored.
- * @param items The page's items.
- * @param reader The tick's reader, if it has one.
- * @returns What the items name, undefined when the tick reads no names.
- */
-async function pageNaming(
-  items: readonly FeedItem[],
-  reader: CardReader | undefined,
-): Promise<Naming | undefined> {
-  if (reader === undefined) return undefined;
-  const requests = items.filter((item) => item.request !== undefined).map(cleanedOf);
-  return readNaming(requests, reader);
+/** The tick's readers of the cards items name, if it reads names, and the trackers the polled mount's feeds name. */
+interface PageNaming {
+  readonly readers: Readers | undefined;
+  readonly trackers: readonly string[];
 }
 
 /**
@@ -171,14 +154,14 @@ function mountedOf(feed: ClaimedFeed, options: PollOptions): MountedFeeder {
  * @param database The typed database.
  * @param feed The claimed feed.
  * @param options The tick's options.
- * @param reader The tick's reader of the cards items name on the feed's tracker, if it has one.
+ * @param naming The tick's readers of the cards items name, and the trackers the mount's feeds name.
  * @returns The tally, or the database failure.
  */
 async function pages(
   database: Database,
   feed: ClaimedFeed,
   options: PollOptions,
-  reader: CardReader | undefined,
+  naming: PageNaming,
 ): Promise<Result<PollTally, DatabaseFailure>> {
   const mounted = mountedOf(feed, options);
   const tally = { feed: feed.name, pages: 0, stored: 0, started: 0 };
@@ -204,8 +187,8 @@ async function pages(
     if (!holders.ok) return failed(database, current, holders.error, summary());
     if (heldBack(current.extension, page.value, holders.value, options.commits))
       return ok({ ...summary(), outcome: 'more', held: heldOf(current.extension, options) });
-    const naming = await pageNaming(page.value.items, reader);
-    const decided = { sightings: sightings.value, holders: holders.value, naming };
+    const names = await pageNames(current, page.value.items, naming);
+    const decided = { sightings: sightings.value, holders: holders.value, names };
     const more = !page.value.complete && page.value.next !== current.position;
     const last = tally.pages + 1 >= options.maxPages;
     const due = !more ? current.poll_seconds : last ? 0 : leaseSeconds(options);
@@ -227,7 +210,7 @@ async function pages(
 }
 
 /**
- * Runs one poll tick: claims the feed due longest, reads the card keys of its tracker, and reads it page by page, with the cards each page's items name there, each page committed with its items, runs and cursor in one transaction, then files a card for each of its open runs that has none when the feed files cards, and ends the waiting runs of the cards a person took; a failure of that last check is named in the tally and fails nothing.
+ * Runs one poll tick: claims the feed due longest, and reads it page by page, with the cards each page's items name on the trackers of the mount's feeds, each page committed with its items, runs and cursor in one transaction, then files a card for each of its open runs that has none when the feed files cards, and ends the waiting runs of the cards a person took; a failure of that last check is named in the tally and fails nothing.
  * @param database The typed database.
  * @param options The feeders, workflows, trust rules, run defaults and bounds.
  * @returns What the tick did, undefined when no feed was due, or the database failure.
@@ -243,10 +226,14 @@ export async function pollFeed(
   const parsed = parseRow(claimedFeed, 'feeds', row.feed_id, row);
   if (!parsed.ok)
     return failed(database, row, parsed.error, { feed: row.name, pages: 0, stored: 0, started: 0 });
-  const reader = await cardReader(parsed.value, options);
-  const polled = await pages(database, parsed.value, options, reader);
+  const readers = readersOf(options);
+  const trackers =
+    readers === undefined ? ok([]) : await mountTrackers(database, parsed.value.extension);
+  if (!trackers.ok) return trackers;
+  const naming = { readers, trackers: trackers.value };
+  const polled = await pages(database, parsed.value, options, naming);
   if (!polled.ok) return polled;
-  const late = await fileOpenRuns(database, parsed.value, options.kinds, reader);
+  const late = await fileOpenRuns(database, parsed.value, options.kinds, readers);
   if (!late.ok) return late;
   const feeder = options.feeders.get(row.extension)?.feeder;
   const taken = await endTakenRuns(database, parsed.value, feeder, options);

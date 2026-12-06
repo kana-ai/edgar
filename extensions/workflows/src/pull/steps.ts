@@ -1112,8 +1112,9 @@ export async function replied(
   const lines = summaryOf(state);
   const ended = [...lines, doneText].join(' ');
   const summed = review.asks !== undefined && !state.asked.includes('apply');
-  if (review.stopped === undefined) await moved(ports, context, state, Announcement.reviewed());
-  else await moved(ports, context, state, 'waiting', 'requester');
+  const done = Announcement.reviewed(review);
+  if (done === undefined) await moved(ports, context, state, 'waiting', 'requester');
+  else await moved(ports, context, state, done);
   if (lines.length > 0 && !summed)
     await comment(ports, context, state, 'reviewed', ended, 'source');
   const { number, url } = state.pull;

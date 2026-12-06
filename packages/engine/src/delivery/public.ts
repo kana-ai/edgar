@@ -222,9 +222,9 @@ async function prefixesOf(
   return asked.value;
 }
 
-/** What a tracker answered for a card an item names by its key: the card's id, `missing` when the tracker has no such card, or `unread` when the read failed, so nothing is filed for it. */
+/** What a tracker answered for a card an item names by its key: the card's id, short key and link, `missing` when the tracker has no such card, or `unread` when the read failed, so nothing is filed for it. */
 export type CardName =
-  | { readonly kind: 'found'; readonly id: UpstreamId }
+  | { readonly kind: 'found'; readonly id: UpstreamId; readonly key: string; readonly url: string }
   | { readonly kind: 'missing' }
   | { readonly kind: 'unread' };
 
@@ -238,7 +238,7 @@ export interface CardNames {
 export type NamingTracker = Pick<Tracker, 'keyPrefixes' | 'cardOf'>;
 
 /**
- * Builds the reader of each tracker mount's card names: its key pattern, from the prefixes its tracker declares, each list kept for an hour and a failed read keeping the last good one, as the scrubber reads them; and the card a key names, asked of the tracker each time.
+ * Builds the reader of each tracker mount's card names: its key pattern, from the prefixes its tracker declares, each list kept for an hour and a failed read keeping the last good one, as the scrubber reads them; and the card a key names, the tracker's answer kept for an hour, a failed read never kept.
  * @param trackers Each tracker mount's tracker, by mount id.
  * @param now The clock the kept lists are aged by.
  * @returns The reader.
@@ -248,6 +248,7 @@ export function cardNamesOf(
   now: () => number = Date.now,
 ): CardNames {
   const kept: Kept = { visibility: new Map(), prefixes: new Map(), now };
+  const answers = new Map<string, { readonly name: CardName; readonly at: number }>();
   return {
     keys: async (mount, signal) => {
       const tracker = trackers.get(mount);
@@ -258,11 +259,14 @@ export function cardNamesOf(
     card: async (mount, key, signal) => {
       const cardOf = trackers.get(mount)?.cardOf;
       if (cardOf === undefined) return { kind: 'missing' };
+      const known = answers.get(`${mount}:${key}`);
+      if (known !== undefined && now() - known.at < keysLife) return known.name;
       const found = await cardOf(key, signal);
       if (!found.ok) return { kind: 'unread' };
-      return found.value === undefined
-        ? { kind: 'missing' }
-        : { kind: 'found', id: found.value.id };
+      const name: CardName =
+        found.value === undefined ? { kind: 'missing' } : { kind: 'found', ...found.value };
+      answers.set(`${mount}:${key}`, { name, at: now() });
+      return name;
     },
   };
 }

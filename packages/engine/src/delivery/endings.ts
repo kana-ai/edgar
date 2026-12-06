@@ -7,7 +7,7 @@ import { owe } from './owe';
 import { cancelledOf } from './cancelled';
 import { stopKey, turnOf } from './turn';
 import { trackerCard } from '../feeds/mirror';
-import { oweCardMove, stageOfOwed } from '../feeds/moves';
+import { oweCardMove, requestedItem, runFeedOf, stageOfOwed } from '../feeds/moves';
 
 /** What the card is told for each way the engine itself ends a run, as earlier versions handed a card back: why it stopped, whose fault it is, and what a person does next; a failed run can be retried, a parked one waits for a person. */
 const endings = {
@@ -177,6 +177,16 @@ export async function endedComment(
   const card = row === undefined ? undefined : trackerCard(row.settings, row.ticket);
   if (card === undefined) return undefined;
   const write = { ...card, slot: endedSlot(run) };
+  return { write, version: await versionOf(open, write) };
+}
+
+/**
+ * Reads the version a comment was last owed at.
+ * @param open The caller's transaction.
+ * @param write The comment's mount, card and slot.
+ * @returns The version, zero when it never was.
+ */
+async function versionOf(open: DatabaseTransaction, write: EndedComment['write']): Promise<number> {
   const owed = await open
     .selectFrom('owed_writes')
     .select('version')
@@ -184,21 +194,48 @@ export async function endedComment(
     .where('target', '=', write.target)
     .where('slot', '=', write.slot)
     .executeTakeFirst();
-  return { write, version: owed?.version ?? 0 };
+  return owed?.version ?? 0;
 }
 
 /**
- * Owes the run's card one comment that says why it ended, unless a step or the engine already owed it since a person last sent the run back; a run with no card or no tracker owes nothing.
+ * Finds the comment on a run's own item, such as the pull request a review is on, that says why it ended, for a run whose item answers requests and is not its card: the person who asked is told where they asked.
+ * @param open The caller's transaction.
+ * @param run The run.
+ * @param card Where the run's card comment goes, if anywhere.
+ * @returns The comment, or undefined when the item answers no request, came from no feed, or is the card.
+ */
+async function sourceComment(
+  open: DatabaseTransaction,
+  run: RunId,
+  card: EndedComment['write'] | undefined,
+): Promise<EndedComment | undefined> {
+  const row = await open
+    .selectFrom('runs')
+    .select(['ticket', 'settings', 'project_id', requestedItem.as('requested')])
+    .where('id', '=', run)
+    .executeTakeFirst();
+  if (row === undefined || !row.requested || row.ticket === null) return undefined;
+  const feed = await runFeedOf(open, row);
+  if (feed === undefined) return undefined;
+  const write = { extension: feed.extension, target: row.ticket, slot: endedSlot(run) };
+  if (card?.extension === write.extension && card.target === write.target) return undefined;
+  return { write, version: await versionOf(open, write) };
+}
+
+/**
+ * Owes the run's card one comment that says why it ended, and the run's own item too when it answers requests and is not the card, such as the pull request a review is on, unless a step or the engine already owed it since a person last sent the run back; a run with no card or no tracker owes nothing on a card.
  * @param open The transaction that ends the run.
  * @param run The run.
  * @param text What the comment says.
- * @returns Once the comment is owed or skipped.
+ * @returns Once the comments are owed or skipped.
  */
 async function tellCard(open: DatabaseTransaction, run: RunId, text: string): Promise<void> {
   const comment = await endedComment(open, run);
-  if (comment === undefined) return;
+  const source = await sourceComment(open, run, comment?.write);
   const { told } = await turnOf(open, run);
-  if (comment.version <= told) await owe(open, { ...comment.write, desired: text, runId: run });
+  for (const each of [comment, source])
+    if (each !== undefined && each.version <= told)
+      await owe(open, { ...each.write, desired: text, runId: run });
 }
 
 /**
@@ -234,7 +271,7 @@ const RunCards = z.object({
 const stoppedMove = JSON.stringify({ stage: 'waiting', assignee: 'requester-or-nobody' });
 
 /**
- * Moves the cards of a team run the engine ended as a step's stop moves them, through the same owed move: to waiting, with the member who asked for the run, else nobody. Only a card the run left working or in review moves, so a run that never took its card, such as a pull request's review, leaves it alone, as it leaves a card a step already handed on, such as to a person for a question; an outside author's card, or a run with no card, never moves.
+ * Moves the cards of a team run the engine ended as a step's stop moves them, through the same owed move: to waiting, with the member who asked for the run, else nobody. Only a card the run left working or in review moves, so a run that never took its card leaves it alone, as it leaves a card a step already handed on, such as to a person for a question; an outside author's card, or a run with no card, never moves, and a card its item named, a person's own card, never moves back to waiting or changes hands, as the owed move refuses.
  * @param open The transaction that ends the run.
  * @param run The run.
  * @returns Once the moves are owed or skipped.

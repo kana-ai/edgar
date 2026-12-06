@@ -43,11 +43,13 @@ export class Announcement {
   }
 
   /**
-   * Lets the card of a person's pull request rest in review once Edgar's review of it is done, as the pull request then waits on its people; nothing is announced.
-   * @returns The announcement, with no words.
+   * Lets the card of a person's pull request rest in review once Edgar's review of it is done, as the pull request then waits on its people, only for a review that did not stop; nothing is announced.
+   * @param review The review, whose stop, if any, says why it ended early.
+   * @param review.stopped Why the review stopped, if it did.
+   * @returns The announcement, with no words, or undefined for a review that stopped.
    */
-  static reviewed(): Announcement {
-    return new Announcement(undefined);
+  static reviewed(review: { readonly stopped?: string | undefined }): Announcement | undefined {
+    return review.stopped === undefined ? new Announcement(undefined) : undefined;
   }
 
   /**

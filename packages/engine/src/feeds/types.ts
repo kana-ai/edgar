@@ -9,7 +9,7 @@ import {
 } from '@edgar/core';
 import { z } from 'zod';
 import type { CardNames } from '../delivery/public';
-import type { Naming } from './mirror';
+import type { Names } from './mirror';
 import type { Workflow } from '../steps/define';
 import type { ProjectFeed, RouteNote, Routing } from './routes';
 import { feedSettings } from './sync';
@@ -62,11 +62,11 @@ export interface PollTally {
   readonly held?: { readonly mount: string; readonly since: string; readonly reason: string };
 }
 
-/** What the items of one page are routed with: each project's feed on the polled mount, by slug, what the forges said about each item's commit, found before the page's transaction, the routes worth logging, the sightings of fixed cards decided before the page's transaction, those told to no card, the items closed upstream again, and the cards the page's items name on the polled feed's tracker, read before the page's transaction. */
+/** What the items of one page are routed with: each project's feed on the polled mount, by slug, what the forges said about each item's commit, found before the page's transaction, the routes worth logging, the sightings of fixed cards decided before the page's transaction, those told to no card, the items closed upstream again, and the cards the page's items name, by tracker, read before the page's transaction. */
 export interface PageRoutes {
   readonly feeds: ReadonlyMap<string, ProjectFeed>;
   readonly holders: ReadonlyMap<string, CommitVerdict>;
-  readonly naming: Naming | undefined;
+  readonly names: Names | undefined;
   readonly notes: RouteNote[];
   readonly sightings: ReadonlyMap<string, Sighting>;
   readonly untold: UntoldNote[];

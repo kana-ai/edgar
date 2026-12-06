@@ -699,3 +699,68 @@ describe('tellCancelled', () => {
     expect(await personalTexts(run)).toEqual([]);
   });
 });
+
+describe('tellEnded on a run whose item answers requests', () => {
+  /**
+   * Seeds a run of a pull request under review whose feed of the code mount names the board as its tracker.
+   * @param settings The run's card settings: its card, or that it waits for one.
+   * @returns The run.
+   */
+  async function reviewRun(settings: Readonly<Record<string, unknown>>): Promise<RunId> {
+    const project = await seedProject(database());
+    await database()
+      .insertInto('feeds')
+      .values({
+        project_id: project,
+        extension: 'code',
+        name: 'reviews',
+        settings: jsonb({ workflow: 'pr.review', tracker: 'board' }),
+        poll_seconds: 60,
+      })
+      .execute();
+    const run = await seedRun(database(), project);
+    const input = { trust: 'team', item: { upstreamId: 'acme/web#12', request: 'head-a' } };
+    await database()
+      .updateTable('runs')
+      .set({
+        ticket: 'acme/web#12',
+        settings: jsonb({ mode: 'feeder_team', feed: 'reviews', tracker: 'board', ...settings }),
+        input: jsonb(input),
+      })
+      .where('id', '=', run)
+      .execute();
+    return run;
+  }
+
+  /**
+   * Ends a run as the engine does, and reads the comments it owes.
+   * @param run The run.
+   * @returns Each comment's mount and target.
+   */
+  async function endedOn(run: RunId) {
+    await transaction(database(), async (open) => {
+      await tellEnded(open, run, 'deadline');
+      return ok(undefined);
+    });
+    return database()
+      .selectFrom('owed_writes')
+      .select(['extension', 'target'])
+      .where('run_id', '=', run)
+      .where('slot', 'like', 'comment:ended:%')
+      .orderBy('extension')
+      .execute();
+  }
+
+  test('tells the pull request why it ended as well as its card on the board', async () => {
+    const run = await reviewRun({ card: 'card-12' });
+    expect(await endedOn(run)).toEqual([
+      { extension: 'board', target: 'card-12' },
+      { extension: 'code', target: 'acme/web#12' },
+    ]);
+  });
+
+  test('tells only the pull request while its card waits to be named or filed, never the board under the pull request id', async () => {
+    const run = await reviewRun({ held: true });
+    expect(await endedOn(run)).toEqual([{ extension: 'code', target: 'acme/web#12' }]);
+  });
+});
