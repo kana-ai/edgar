@@ -467,7 +467,7 @@ async function claimLate(
  * @param options The forges, the announcement, the stop signal, the bounds and when the pass started.
  * @returns The tally, or the database failure of the claim.
  */
-export async function watchLate(
+async function watchLate(
   database: Database,
   options: {
     readonly forges: ReadonlyMap<string, Forge>;
