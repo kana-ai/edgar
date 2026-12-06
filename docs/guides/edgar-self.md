@@ -20,7 +20,9 @@ The `edgar-self` extension turns EDGAR's own faults into incidents or tracker ti
 
 ### It never feeds on itself
 
-A run that a feed of this mount started never counts, nor its retries, nor the runs that revise it. A run that works on a ticket this mount filed never counts either: every such ticket carries a hidden marker that names the mount, so a fault while EDGAR works on its own fault ticket files nothing. Only the ticket's latest version counts, so a person who removes the marker makes its runs count again. A window run that reads this mount and fails, such as when the tracker cannot file, never counts either.
+A run that a feed of this mount started never counts, nor its retries, nor the runs that revise it. A run that works on a ticket this mount filed never counts either: EDGAR records each ticket it files, with the mount that found it, so a fault while EDGAR works on its own fault ticket files nothing, even when a person handed that ticket to EDGAR. A ticket filed before EDGAR recorded its tickets is known by the hidden marker that names the mount, and only its latest version counts, so a person who removes that marker makes its runs count again. A window run that reads this mount and fails, such as when the tracker cannot file, never counts either.
+
+A ticket EDGAR filed never starts a run of its own, on any mount that reads it. To have EDGAR work one, a person assigns it to EDGAR's account, or asks EDGAR in a comment to take it; the tracker then names who handed it over, and EDGAR takes it as the team's. Only on a ticket filed so long ago that EDGAR no longer holds its filing does the person also delete the hidden marker.
 
 ### Known decisions
 

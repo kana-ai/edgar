@@ -75,6 +75,42 @@ describe('a card assigned to Edgar', () => {
   });
 });
 
+describe('a card Edgar filed', () => {
+  const edgar = { id: 'u-edgar', email: undefined };
+  const asker = { name: 'Lead', email: 'lead@example.com' };
+
+  test('is dropped by its record alone, with no marker, whoever reads it and wherever it is assigned', () => {
+    const mirror = { incident: false };
+    const held: FeedItem = { ...item(edgar), assignedToEdgar: true };
+    const handed: FeedItem = { ...held, requestedBy: asker };
+    expect([
+      intake(item(edgar), rules, mirror),
+      intake(held, rules, mirror),
+      intake(handed, rules, mirror),
+      intake(held, rules, { incident: true }),
+      intake({ ...item(edgar), requestedBy: asker }, rules, { incident: true }),
+    ]).toEqual(['dropped', 'dropped', 'dropped', 'dropped', 'dropped']);
+  });
+
+  test('is taken as the team work once a person hands its incident to Edgar, its old marker or not', () => {
+    const handed: FeedItem = { ...item(edgar), assignedToEdgar: true, requestedBy: asker };
+    const marked: FeedItem = {
+      ...handed,
+      body: untrusted(`Seen 3 times.\n\n<!-- edgar:incident=0123456789abcdef -->`),
+    };
+    expect([
+      intake(handed, rules, { incident: true }),
+      intake(marked, rules, { incident: true }),
+    ]).toEqual(['team', 'team']);
+  });
+
+  test('is still dropped by its marker when no record names it, while an unrecorded card a person asked for in chat starts', () => {
+    const marked = item(edgar, `EDGAR is working on this item.\n\n${lineageMarker}card -->`);
+    const asked: FeedItem = { ...item(edgar, 'Fix the login page.'), assignedToEdgar: true };
+    expect([intake(marked, rules), intake(asked, rules)]).toEqual(['dropped', 'team']);
+  });
+});
+
 describe('trustOf', () => {
   test.each([
     ['a verified email with a grant', { id: 'u-1', email: 'lead@example.com' }, 'team'],

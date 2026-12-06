@@ -1,9 +1,11 @@
 import { problem, type FeedItem, type Trust } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
+import { sql } from 'kysely';
 import { errors } from '../error';
 import type { FailureFacts } from '../store/guard';
 import { clean, cleanedText, clipBytes } from './text';
 import { seenOf, sightingOf } from './recurrence';
+import type { FiledRecord } from './trust';
 import type { ClaimedFeed, PolledFeed, StoredItem } from './types';
 
 const commentBytes = 8192;
@@ -212,6 +214,25 @@ export function cleanedOf(raw: FeedItem): StoredItem {
     ...requestOf(request),
     ...contextOf(raw),
   };
+}
+
+/**
+ * Reads what Edgar recorded of a card it filed, by the card's id alone, so a card filed through one mount is known on every mount that reads it.
+ * @param open The transaction.
+ * @param card The item's upstream id.
+ * @returns Whether it tracks an incident, or undefined for a card Edgar never filed.
+ */
+export async function filedOf(
+  open: DatabaseTransaction,
+  card: string,
+): Promise<FiledRecord | undefined> {
+  const found = await open
+    .selectFrom('filed_cards')
+    .select(sql<boolean>`bool_or(fingerprint IS NOT NULL)`.as('incident'))
+    .where('card', '=', card)
+    .having(sql<boolean>`count(*) > 0`)
+    .executeTakeFirst();
+  return found === undefined ? undefined : { incident: found.incident };
 }
 
 /**

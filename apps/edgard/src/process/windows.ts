@@ -105,13 +105,47 @@ export function unfiledWindows(
 }
 
 /**
- * Reads the incidents a tracker still has open: its open cards that wear the incident label and name an incident in their body, page by page, up to the cap.
- * @param tracker The tracker.
+ * Reads the incidents Edgar recorded for cards it filed on a tracker.
+ * @param database The worker's database.
+ * @param tracker The tracker's mount id.
+ * @param cards The cards' ids.
+ * @returns Each recorded card's incident fingerprint, by card id, or the database failure.
+ */
+async function recordedIncidents(
+  database: Database,
+  tracker: string,
+  cards: readonly string[],
+): Promise<Result<ReadonlyMap<string, string>, DatabaseFailure>> {
+  if (cards.length === 0) return ok(new Map());
+  const rows = await transaction(database, async (open) =>
+    ok(
+      await open
+        .selectFrom('filed_cards')
+        .select(['card', 'fingerprint'])
+        .where('tracker', '=', tracker)
+        .where('card', 'in', cards)
+        .where('fingerprint', 'is not', null)
+        .execute(),
+    ),
+  );
+  if (!rows.ok) return rows;
+  return ok(
+    new Map(
+      rows.value.flatMap((row) => (row.fingerprint === null ? [] : [[row.card, row.fingerprint]])),
+    ),
+  );
+}
+
+/**
+ * Reads the incidents a tracker still has open: its open cards that wear the incident label and track an incident, as Edgar recorded when it filed them or, for a card filed before cards were recorded, as its body's marker names, page by page, up to the cap.
+ * @param database The worker's database.
+ * @param tracker The tracker, and its mount id.
  * @param signal Cancels the reads.
- * @returns The open incidents, or the tracker's failure.
+ * @returns The open incidents, or the tracker's or the database's failure.
  */
 async function openIncidents(
-  tracker: Required<Pick<Tracker, 'incidents'>>,
+  database: Database,
+  tracker: Required<Pick<Tracker, 'incidents'>> & { readonly mount: string },
   signal: AbortSignal,
 ): Promise<Result<readonly OpenIncident[], CallFailure>> {
   const found: OpenIncident[] = [];
@@ -120,8 +154,11 @@ async function openIncidents(
     const query = { label: incidentLabel, cursor, limit: openCards - found.length };
     const listed = await tracker.incidents(query, signal);
     if (!listed.ok) return listed;
+    const ids = listed.value.cards.map((card) => card.id);
+    const recorded = await recordedIncidents(database, tracker.mount, ids);
+    if (!recorded.ok) return recorded;
     for (const card of listed.value.cards) {
-      const fingerprint = markedIncident(card.body);
+      const fingerprint = recorded.value.get(card.id) ?? markedIncident(card.body);
       if (fingerprint !== undefined && card.id.length <= 200)
         found.push({ fingerprint, title: card.title.slice(0, 500), target: card.id });
     }
@@ -312,7 +349,7 @@ function cardOf(where: Filing, finding: WindowFinding, key: string): string {
 }
 
 /**
- * Files a new card for a finding once a day, keyed by its source, day and incident, and marks its day filed.
+ * Files a new card for a finding once a day, keyed by its source, day and incident, recorded with that source and incident, and marks its day filed.
  * @param where The filing.
  * @param finding The finding.
  * @param target The write's target, which is also the card's key.
@@ -322,7 +359,10 @@ async function fileCard(where: Filing, finding: WindowFinding, target: string): 
   const { context, tracker } = where;
   const desired = cardOf(where, finding, target);
   const runId = context.runId;
-  await owe(context.transaction, { extension: tracker, target, slot: 'file', desired, runId });
+  const { source } = where;
+  const { fingerprint } = finding;
+  const write = { extension: tracker, target, slot: 'file', desired, runId, source, fingerprint };
+  await owe(context.transaction, write);
   await tally(where, finding.fingerprint, { seen: finding.seen, filed: true });
 }
 
@@ -456,7 +496,9 @@ export function windowPorts(
     logs,
     incidents: async (_context, tracker, signal) => {
       const incidents = trackers.get(tracker)?.incidents;
-      return incidents === undefined ? unsupported(tracker) : openIncidents({ incidents }, signal);
+      return incidents === undefined
+        ? unsupported(tracker)
+        : openIncidents(database, { incidents, mount: tracker }, signal);
     },
     filedToday: async (_context, input) => filedOn(database, input),
     file: async (context, tracker, finding) => {

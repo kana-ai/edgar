@@ -30,7 +30,7 @@ import { clean } from './text';
 import { mirrorOf, type Mirror } from './mirror';
 import { seenOf, type Sighting } from './recurrence';
 import { intake, machineWritten, requesterEmails, rulesOf } from './trust';
-import { cleanedOf, insertItem, itemInput, misfitOf } from './items';
+import { cleanedOf, filedOf, insertItem, itemInput, misfitOf } from './items';
 import type { PolledFeed, PollOptions, StoredItem } from './types';
 
 /** A run a stored item starts: the run, the card it files on its feed's tracker, if any, and its requester's granted emails, best first. */
@@ -166,7 +166,7 @@ export async function startCard(
   const misfit = misfitOf(raw);
   if (misfit !== undefined)
     return err(problem(errors, 'error_feed_item_invalid', { item: card, field: misfit }));
-  const trust = intake(raw, rulesOf(feed, options));
+  const trust = intake(raw, rulesOf(feed, options), await filedOf(open, raw.upstreamId));
   if (trust === 'dropped') return err(problem(errors, 'error_card_own', { card }));
   if (raw.state !== 'open') return err(problem(errors, 'error_card_closed', { card }));
   const item = cleanedOf(raw);

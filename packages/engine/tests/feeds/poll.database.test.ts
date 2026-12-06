@@ -622,6 +622,34 @@ describe('pollFeed', () => {
     ]);
   });
 
+  test('skips a card Edgar filed by its record alone, filed through another mount, while it starts an incident card a person handed to Edgar and a card a person asked for in chat', async () => {
+    const project = await oneFeed();
+    await database()
+      .insertInto('filed_cards')
+      .values([
+        { tracker: 'board', card: 'f-mirror' },
+        { tracker: 'board', card: 'f-held', source: 'logs', fingerprint: '0123456789abcdef' },
+        { tracker: 'board', card: 'f-handed', source: 'logs', fingerprint: 'fedcba9876543210' },
+      ])
+      .execute();
+    const edgar = { author: { id: 'u-edgar', email: undefined }, assignedToEdgar: true };
+    const asker = { name: 'Team', email: 'team@example.com' };
+    const items = [
+      card('f-mirror', { ...edgar, body: untrusted('EDGAR is working on this item.') }),
+      card('f-held', { ...edgar, body: untrusted('Seen 3 times.') }),
+      card('f-handed', { ...edgar, body: untrusted('Seen 3 times.'), requestedBy: asker }),
+      card('f-asked', { ...edgar, body: untrusted('Fix the login page.') }),
+    ];
+    const tally = await pollFeed(database(), options(feeder([ok(page(items, 'p-1'))]).feeder));
+    const stored = await storedFor(project);
+    expect(tally).toMatchObject({ ok: true, value: { stored: 2, started: 2 } });
+    expect(stored.items.map((item) => [item.upstream_id, item.trust])).toEqual([
+      ['f-asked', 'team'],
+      ['f-handed', 'team'],
+    ]);
+    expect(stored.runs.map((run) => run.trigger_key)).toEqual(['cards:f-asked', 'cards:f-handed']);
+  });
+
   test('records a provider failure and backs off without moving the cursor', async () => {
     const project = await oneFeed();
     const tally = await pollFeed(database(), options(feeder([err(unavailable)]).feeder));
