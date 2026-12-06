@@ -474,7 +474,9 @@ describe('windowPorts', () => {
       runId: runId.parse('019ac8a0-0000-7000-8000-000000000003'),
       step: 'evidence',
     };
-    expect(await ports.incidents(context, 'board', signal)).toEqual(
+    const listed = await ports.incidents(context, 'board', signal);
+    await current().database.deleteFrom('filed_cards').where('card', '=', 'card-8').execute();
+    expect(listed).toEqual(
       ok([
         { fingerprint: print, title: 'Timeouts', target: 'card-7' },
         { fingerprint: recorded, title: 'A person wrote this', target: 'card-8' },
