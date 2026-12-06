@@ -21,12 +21,18 @@ const OpenAsk = z.strictObject({
   kind: z.enum(['question', 'approval']),
   id: z.string().max(200),
   people: z
-    .array(z.strictObject({ name: z.string().max(200), email: z.string().max(320).nullable() }))
+    .array(
+      z.strictObject({
+        name: z.string().max(200),
+        email: z.string().max(320).nullable(),
+        chatUser: z.string().max(40).optional(),
+      }),
+    )
     .max(20),
   at: z.number(),
 });
 
-/** An ask still waiting: its thread, what it asks, who can act, and when it was last asked or reminded. */
+/** An ask still waiting: its thread, what it asks, who can act with the chat account each had linked when it was asked, kept for a host that cannot say who linked what now, and when it was last asked or reminded. */
 export type OpenAsk = z.output<typeof OpenAsk>;
 
 const Asks = z.array(OpenAsk).max(maximumAsks);
@@ -84,9 +90,11 @@ export function openAskOf(notice: Notice, thread: string, now: number): OpenAsk 
     thread,
     kind: ask.kind,
     id: ask.kind === 'question' ? ask.questionId : `${ask.approvalId}:${ask.version}`,
-    people: notice.people
-      .slice(0, 20)
-      .map((person) => ({ name: person.name, email: person.email ?? null })),
+    people: notice.people.slice(0, 20).map((person) => ({
+      name: person.name,
+      email: person.email ?? null,
+      ...(person.chatUser === undefined ? {} : { chatUser: person.chatUser }),
+    })),
     at: now,
   };
 }

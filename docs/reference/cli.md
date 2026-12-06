@@ -287,7 +287,7 @@ edgar account notifications chat link
 
 Role: viewer.
 
-Links your chat account: the chat extension looks up the address you signed in with, and its direct messages from the EDGAR app then reach you. No chat account with that address is refused with `error_chat_user_not_found`; no chat extension, or a chat service failure, with `error_notifier_unavailable`. API: `POST /v1/account/notifications/chat`.
+Links your chat account: the chat extension looks up the address you signed in with, never another, and its direct messages from the EDGAR app then reach you. When your chat service knows you by another address, an admin links it with `edgar members chat`. Each link is in the audit log. No chat account with that address is refused with `error_chat_user_not_found`; no chat extension, or a chat service failure, with `error_notifier_unavailable`. API: `POST /v1/account/notifications/chat`.
 
 #### edgar account notifications chat unlink
 
@@ -545,6 +545,16 @@ edgar members role --email <email> --role <viewer|operator|admin>
 Role: admin.
 
 Gives a member a workspace role. It applies at their next request. An admin cannot change their own role, the last admin keeps theirs (`conflict`), and an email that never signed in is `not_found`. API: `PATCH /v1/members`.
+
+#### edgar members chat
+
+```text
+edgar members chat --email <email> --chat-email <email>
+```
+
+Role: admin.
+
+Links a member's chat account by the address their chat service knows them by, for a person whose chat address is not the one they signed in with. The chat extension looks up the chat email, sends that account one direct message to confirm the link, and keeps the account's user id and handle on the member. Notices then mention that account and send their direct messages there. The link is in the audit log, with the admin who made it, the chat email and the chat account's user id. An email that never signed in, or a chat email no chat account uses, is `not_found`; no chat extension, or a chat service failure, is `unavailable`. API: `POST /v1/members/chat`.
 
 #### edgar members remove
 

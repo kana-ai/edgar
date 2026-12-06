@@ -1,9 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 import { ok, Secret } from '@edgar/core';
-import { accounts, lookup, mentions, type Accounts } from '../../src/notifier/people';
+import {
+  accounts,
+  chatAccountOf,
+  lookup,
+  mentions,
+  type Accounts,
+} from '../../src/notifier/people';
 import { answer, fixture, replay } from '../fixtures/replay';
 
 const signal = new AbortController().signal;
+
+const ada = { name: 'Ada', email: 'ada@example.com' };
 
 /**
  * Builds a lookup's access over a fake fetcher.
@@ -147,14 +155,15 @@ describe('mentions', () => {
   test('looks up at most four people at once, in order', async () => {
     const running = { now: 0, most: 0 };
     const emails = Array.from({ length: 20 }, (_, index) => `p${index}@example.com`);
-    expect(await mentions(counting(running), emails, signal)).toEqual(ok(emails));
+    const persons = emails.map((email) => ({ name: email, email }));
+    expect(await mentions(counting(running), persons, signal)).toEqual(ok(emails));
     expect(running.most).toBe(4);
   });
 
   test('names nobody once the lookups are cancelled', async () => {
     const running = { now: 0, most: 0 };
     const cancelled = AbortSignal.abort();
-    expect(await mentions(counting(running), ['ada@example.com'], cancelled)).toEqual(ok([]));
+    expect(await mentions(counting(running), [ada], cancelled)).toEqual(ok([]));
     expect(running.most).toBe(0);
   });
 
@@ -164,9 +173,46 @@ describe('mentions', () => {
       environment: { SLACK_BOT_TOKEN: new Secret('xoxb-1') },
       fetch: fake.fetch,
     });
-    expect(await mentions(people, ['ada@example.com'], signal)).toMatchObject({
+    expect(await mentions(people, [ada], signal)).toMatchObject({
       ok: false,
       error: { code: 'error_slack_rate_limited', retry: 'temporary' },
     });
+  });
+});
+
+/**
+ * Builds accounts that know one address and record every address they were asked about.
+ * @param known The address Slack knows, and its user id.
+ * @param known.email The address.
+ * @param known.user The user id.
+ * @returns The accounts and the addresses asked.
+ */
+function knowing(known: { readonly email: string; readonly user: string }) {
+  const asked: (string | undefined)[] = [];
+  const people: Accounts = {
+    mention: async (email) => {
+      asked.push(email);
+      return ok(email === known.email ? known.user : undefined);
+    },
+    own: () => Promise.resolve(ok({ userId: 'U0EDGAR001', botId: 'B0EDGAR001' })),
+  };
+  return { people, asked };
+}
+
+describe('chatAccountOf', () => {
+  test('names the account a person linked without looking anybody up', async () => {
+    const { people, asked } = knowing({ email: 'ada@example.com', user: 'U0ADA00001' });
+    const linked = { ...ada, chatUser: 'U0ADA00009' };
+    expect(await chatAccountOf(people, linked, signal)).toEqual(ok('U0ADA00009'));
+    expect(asked).toEqual([]);
+  });
+
+  test('looks up the address of a person who linked no account, and names nobody when it misses', async () => {
+    const { people, asked } = knowing({ email: 'ada@example.com', user: 'U0ADA00001' });
+    const grace = { name: 'Grace', email: 'grace@example.com' };
+    expect(await chatAccountOf(people, ada, signal)).toEqual(ok('U0ADA00001'));
+    expect(await chatAccountOf(people, grace, signal)).toEqual(ok(undefined));
+    expect(await chatAccountOf(people, undefined, signal)).toEqual(ok(undefined));
+    expect(asked).toEqual(['ada@example.com', 'grace@example.com', undefined]);
   });
 });

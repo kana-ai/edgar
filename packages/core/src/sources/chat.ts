@@ -71,16 +71,22 @@ export type LiveQuestions = (
   questionIds: readonly string[],
 ) => Promise<Result<ReadonlyMap<string, LiveQuestion>, Problem>>;
 
+/** Tells which chat account each of some people linked in EDGAR, by the address they signed in with, lowercase; an address it leaves out linked none or is nobody's. It must not reject: a host that cannot tell returns why. */
+export type LinkedChatAccounts = (
+  emails: readonly string[],
+) => Promise<Result<ReadonlyMap<string, string>, Problem>>;
+
 /** Hears people in a chat: answers by button, thread reply or direct message, approvals, and other messages. */
 export interface Channel {
   /** What people call the chat service, such as "Slack", for notices that it stopped or came back. */
   readonly service: string;
-  /** Hears events until the signal aborts, reconnecting on its own, calls `connected` each time a connection is up, and asks `live` which of the questions it posted still wait before it reminds about one; it ends early only on a failure retrying cannot fix. A handler must not reject. */
+  /** Hears events until the signal aborts, reconnecting on its own, calls `connected` each time a connection is up, asks `live` which of the questions it posted still wait before it reminds about one, and asks `linked` which chat account each person to remind linked now; it ends early only on a failure retrying cannot fix. A handler must not reject. */
   readonly listen: (
     handler: (event: ChannelEvent) => Promise<ChannelOutcome>,
     signal: AbortSignal,
     connected?: () => void,
     live?: LiveQuestions,
+    linked?: LinkedChatAccounts,
   ) => Promise<Result<void, ProviderError>>;
   /** Posts plain text under a thread an event named; an `operation`, when given, rides along on the post so `replied` can find it again. */
   readonly reply: (

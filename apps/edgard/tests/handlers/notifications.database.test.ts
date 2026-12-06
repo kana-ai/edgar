@@ -21,6 +21,7 @@ import {
   createAccountReviewLevel,
   createAccountChatLink,
   createAccountChatUnlink,
+  createMemberChatLink,
 } from '../../src/handlers/notifications';
 import { contextOf, unreachableDatabase } from './seed';
 
@@ -224,6 +225,33 @@ describe('accountReviewLevel', () => {
   });
 });
 
+/**
+ * Reads the chat account kept on a member row.
+ * @param member The member's id.
+ * @returns The chat user and handle.
+ */
+async function linkOf(member: string) {
+  return database
+    .selectFrom('members')
+    .select(['chat_user', 'chat_handle'])
+    .where('id', '=', member)
+    .executeTakeFirst();
+}
+
+/**
+ * Reads the audit entries of chat links about one member.
+ * @param email The member's address.
+ * @returns Who linked them, the action and its detail.
+ */
+async function auditOf(email: string) {
+  return database
+    .selectFrom('audit_log')
+    .select(['actor', 'action', 'detail'])
+    .where('target', '=', email)
+    .where('action', '=', 'member.chat_linked')
+    .execute();
+}
+
 describe('accountChatLink', () => {
   test("links the Slack account Slack finds for the caller's sign-in address, on their row only", async () => {
     const [ada, bob] = await Promise.all([seedMember('ada'), seedMember('bob')]);
@@ -257,6 +285,23 @@ describe('accountChatLink', () => {
     expect(rows.toSorted((left) => (left.id === ada.id ? -1 : 1))).toEqual([
       { id: ada.id, chat_user: 'U0ADA00001', chat_handle: 'ada' },
       { id: bob.id, chat_user: null, chat_handle: null },
+    ]);
+  });
+
+  test('links only by the address the caller signed in with, never another a viewer gives, and keeps an audit entry', async () => {
+    const ada = await seedMember('ada');
+    expect(routes.accountChatLink.input.safeParse({ chatEmail: 'bob@example.com' }).success).toBe(
+      false,
+    );
+    const slack = slackSender(ok({ user: 'U0ADA00001', handle: 'ada' }));
+    await createAccountChatLink({ database, senders: [slack.sender] })({}, await asMember(ada));
+    expect(slack.asked).toEqual([ada.email]);
+    expect(await auditOf(ada.email)).toEqual([
+      {
+        actor: ada.id,
+        action: 'member.chat_linked',
+        detail: { chatUser: 'U0ADA00001', chatEmail: ada.email, handle: 'ada' },
+      },
     ]);
   });
 
@@ -397,5 +442,50 @@ describe('accountNotificationsTest', () => {
     );
     expect(answer).toMatchObject({ ok: false, error: { code: 'error_account_member_only' } });
     expect(email.sent).toEqual([]);
+  });
+});
+
+describe('memberChatLink', () => {
+  test("links another member's Slack account by the chat email an Admin gives, and keeps an audit entry naming the Admin", async () => {
+    const [admin, charles] = await Promise.all([seedMember('admin'), seedMember('charles')]);
+    const slack = slackSender(ok({ user: 'U0CHARLES1', handle: 'charles' }));
+    const link = createMemberChatLink({ database, senders: [slack.sender] });
+    const input = { email: charles.email, chatEmail: 'charles@acme-labs.example.com' };
+    const answer = await link(input, await asMember(admin));
+    expect(answer).toEqual(ok({ email: charles.email, handle: 'charles' }));
+    expect(slack.asked).toEqual(['charles@acme-labs.example.com']);
+    expect(slack.sent).toMatchObject([{ to: { chatUser: 'U0CHARLES1', email: charles.email } }]);
+    expect(await linkOf(charles.id)).toEqual({ chat_user: 'U0CHARLES1', chat_handle: 'charles' });
+    expect(await linkOf(admin.id)).toEqual({ chat_user: null, chat_handle: null });
+    expect(await auditOf(charles.email)).toEqual([
+      {
+        actor: admin.id,
+        action: 'member.chat_linked',
+        detail: {
+          chatUser: 'U0CHARLES1',
+          chatEmail: 'charles@acme-labs.example.com',
+          handle: 'charles',
+        },
+      },
+    ]);
+  });
+
+  test('refuses a member nobody signed in as, and a chat email Slack does not know, keeping nothing', async () => {
+    const [admin, charles] = await Promise.all([seedMember('admin'), seedMember('charles')]);
+    const context = await asMember(admin);
+    const missing = createMemberChatLink({
+      database,
+      senders: [slackSender(ok(undefined)).sender],
+    });
+    const answers = [
+      await missing({ email: 'nobody@example.com', chatEmail: 'nobody@example.com' }, context),
+      await missing({ email: charles.email, chatEmail: 'charles@acme-labs.example.com' }, context),
+    ];
+    expect(answers).toMatchObject([
+      { ok: false, error: { code: 'error_member_not_found' } },
+      { ok: false, error: { code: 'error_chat_user_not_found' } },
+    ]);
+    expect(await linkOf(charles.id)).toEqual({ chat_user: null, chat_handle: null });
+    expect(await auditOf(charles.email)).toEqual([]);
   });
 });

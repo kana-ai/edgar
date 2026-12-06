@@ -2,7 +2,9 @@ import {
   ok,
   type ExtensionState,
   type Fetcher,
+  type LinkedChatAccounts,
   type LiveQuestions,
+  type NoticePerson,
   type Logger,
   type Problem,
   type ProviderError,
@@ -25,19 +27,40 @@ export interface ReminderContext {
 }
 
 /**
+ * Names the people an ask is for as they stand now: each with the chat account the host says they linked now, so a later link or unlink counts, or with the account kept when it was asked while the host cannot tell or has no such lookup.
+ * @param ask The open ask.
+ * @param linked The host's lookup of who linked which chat account, if it has one.
+ * @returns The people, in order.
+ */
+async function peopleNow(
+  ask: OpenAsk,
+  linked: LinkedChatAccounts | undefined,
+): Promise<readonly NoticePerson[]> {
+  const lower = (email: string | null): string => email?.trim().toLowerCase() ?? '';
+  const emails = ask.people.map((person) => lower(person.email)).filter((email) => email !== '');
+  const now = linked === undefined ? undefined : await linked(emails);
+  return ask.people.map((person) => {
+    const chatUser = now?.ok === true ? now.value.get(lower(person.email)) : person.chatUser;
+    const email = person.email ?? undefined;
+    return { name: person.name, email, ...(chatUser === undefined ? {} : { chatUser }) };
+  });
+}
+
+/**
  * Writes a reminder, tagging everyone who can act.
  * @param ask The open ask.
  * @param people The mount's accounts.
  * @param signal Cancels the lookups.
+ * @param linked The host's lookup of who linked which chat account, if it has one.
  * @returns The reminder text, or the lookup that failed.
  */
 async function reminderText(
   ask: OpenAsk,
   people: Accounts,
   signal: AbortSignal,
+  linked: LinkedChatAccounts | undefined,
 ): Promise<Result<string, ProviderError>> {
-  const emails = ask.people.map((person) => person.email ?? undefined);
-  const ids = await mentions(people, emails, signal);
+  const ids = await mentions(people, await peopleNow(ask, linked), signal);
   if (!ids.ok) return ids;
   const names = ask.people.map((person, index) => {
     const id = ids.value[index];
@@ -106,6 +129,7 @@ async function claimed(
  * @param ask The claimed ask.
  * @param people The mount's accounts.
  * @param signal Cancels the calls.
+ * @param linked The host's lookup of who linked which chat account, if it has one.
  * @returns Nothing.
  */
 async function postReminder(
@@ -113,9 +137,10 @@ async function postReminder(
   ask: OpenAsk,
   people: Accounts,
   signal: AbortSignal,
+  linked: LinkedChatAccounts | undefined,
 ): Promise<void> {
   const [channel, parent] = ask.thread.split(':');
-  const text = await reminderText(ask, people, signal);
+  const text = await reminderText(ask, people, signal, linked);
   if (!text.ok) return context.log.warn('slack reminder not posted', { code: text.error.code });
   const body = {
     channel,
@@ -142,6 +167,7 @@ async function postReminder(
  * @param now The time, in milliseconds.
  * @param signal Cancels the pass.
  * @param live The host's lookup of how questions stand, if it has one.
+ * @param linked The host's lookup of who linked which chat account, if it has one.
  * @returns Nothing; failures are logged.
  */
 export async function remind(
@@ -150,6 +176,7 @@ export async function remind(
   now: number,
   signal: AbortSignal,
   live?: LiveQuestions,
+  linked?: LinkedChatAccounts,
 ): Promise<void> {
   const read = await readAsks(context.state);
   if (!read.ok) return context.log.warn('slack reminders skipped', { code: read.error.code });
@@ -159,6 +186,6 @@ export async function remind(
     return context.log.warn('slack reminders skipped', { code: standing.error.code });
   const claim = await claimed(context, asks, standing.value, now);
   if (!claim.ok) return context.log.warn('slack reminders skipped', { code: claim.error.code });
-  for (const ask of claim.value) await postReminder(context, ask, people, signal);
+  for (const ask of claim.value) await postReminder(context, ask, people, signal, linked);
   return undefined;
 }

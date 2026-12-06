@@ -356,14 +356,15 @@ describe('a review done', () => {
   /**
    * Queues a review done of a run as a workflow does.
    * @param run The run.
+   * @param notice The review done, nobody's by default.
    * @returns Once queued.
    */
-  async function reviewed(run: RunId): Promise<void> {
+  async function reviewed(run: RunId, notice: QueuedNotice = done): Promise<void> {
     await transaction(database(), async (open) => {
       await report(open, {
         runId: run,
         dedupeKey: `${run}:review_done:${crypto.randomUUID()}`,
-        notice: done,
+        notice,
       });
       return ok(undefined);
     });
@@ -376,6 +377,38 @@ describe('a review done', () => {
     await deliver(notifier);
     expect(posts.map(({ notice, to }) => [notice.kind, to])).toEqual([['review_done', undefined]]);
     expect(direct.map(({ notice }) => notice.kind)).toEqual(['review_done']);
+  });
+
+  test('names whoever it is on behalf of by the chat account they linked, in the channel and in the direct message alike', async () => {
+    const { run } = await askedRun();
+    const { notifier, posts, direct } = chat();
+    await reviewed(run, { ...done, behalf: { name: 'Ada', email: 'Ada@Example.com' } });
+    await deliver(notifier);
+    const named = [...posts, ...direct].map(({ notice }) =>
+      notice.kind === 'review_done' ? notice.behalf : undefined,
+    );
+    const ada = { name: 'Ada', email: 'Ada@Example.com', chatUser: 'U0ADA00001' };
+    expect(named).toEqual([ada, ada]);
+  });
+
+  test('never names whoever it is on behalf of by the chat account of the person who asked for the run', async () => {
+    const { run } = await askedRun();
+    const { notifier, posts } = chat();
+    const behalf = { name: 'Grace', email: 'grace@example.com' };
+    await reviewed(run, { ...done, behalf });
+    await deliver(notifier);
+    const notice = posts[0]?.notice;
+    expect(notice?.kind === 'review_done' ? notice.behalf : undefined).toEqual(behalf);
+  });
+
+  test('names a person who left the workspace by no chat account', async () => {
+    const { run } = await askedRun({ left: true });
+    const { notifier, posts } = chat();
+    const behalf = { name: 'Ada', email: 'ada@example.com' };
+    await reviewed(run, { ...done, behalf });
+    await deliver(notifier);
+    const notice = posts[0]?.notice;
+    expect(notice?.kind === 'review_done' ? notice.behalf : undefined).toEqual(behalf);
   });
 
   test('is still posted in the channel when nobody asked for the run, and messages nobody', async () => {
