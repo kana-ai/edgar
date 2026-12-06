@@ -3064,7 +3064,7 @@ describe('pull request body', () => {
       'The verifier rated it Low: The new test covers the only path that changed.',
     );
     expect(body).toContain(
-      '**Code review.** 1 review round: 0 findings upheld, 0 fixed, 1 dropped.',
+      '<summary>Code review - 1 round: 0 fixed, 1 set aside</summary>\n\n1 review round: 0 findings upheld, 0 fixed, 1 dropped.',
     );
   });
 
