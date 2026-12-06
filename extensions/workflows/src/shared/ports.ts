@@ -143,6 +143,8 @@ export interface CardPorts {
   readonly handOver: (context: LocalContext, pushed: PullPushed) => Promise<void>;
   /** Claims a pull request's branch for this run's push, in the step's own transaction, by the lock and rest test a revision starts under: free when no unfinished run of the project opened it, such as a person's; claimed while that run rests with no other writer, until the push is handed over; otherwise what keeps the push off, so it waits: the run that opened the pull request, working, a revision of it, or another review. */
   readonly claimWriter: (context: LocalContext, url: string) => Promise<WriterClaim>;
+  /** Tells whether an unfinished run of a card holds a pull request, which shows the pictures of its own pushes; a review of it takes none. */
+  readonly pullHeld: (context: StepContext, url: string) => Promise<Result<boolean, CallFailure>>;
   /** Releases the claims this run holds on a pull request's branch, in the step's own transaction, once its push was handed over or came to nothing. */
   readonly releaseWriter: (context: LocalContext) => Promise<void>;
   /** Tells whether the run is a replay, in a local step's own transaction: a replay ends before the branch with its change and findings kept, asks the forge for nothing that writes, and writes nothing outward. */

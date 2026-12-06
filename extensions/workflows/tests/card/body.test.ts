@@ -1,6 +1,12 @@
 import { untrusted } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
-import { pullText, pullTitle, reviewComment, type BodyInput } from '../../src/card/body';
+import {
+  evidenceLines,
+  pullText,
+  pullTitle,
+  reviewComment,
+  type BodyInput,
+} from '../../src/card/body';
 import type { RoundFacts } from '../../src/verdicts/review';
 
 const doubleSubmit = { id: 'f1', path: 'src/button.ts', summary: 'Double submit on Enter.' };
@@ -737,5 +743,28 @@ describe('the layout reviewers asked for', () => {
     expect(body).toContain('<summary>Verified - 1 thing</summary>');
     expect(body).toContain('<summary>Not verified - 1 thing</summary>');
     expect(pullText(input).body).not.toContain('Not verified');
+  });
+});
+
+describe('evidenceLines', () => {
+  const old = 'a'.repeat(40);
+  const head = 'b'.repeat(40);
+  const entry = { mount: 'screens', section: 'Seen.', files: [], take: old };
+
+  test('names the commit pictures were taken at, and whether the head still shows them', () => {
+    const { take: _take, ...first } = entry;
+    expect(evidenceLines([first], null, { head, shown: head, first: old })[2]).toBe(
+      'Taken at `aaaaaaa`; the later pushes changed nothing these pictures show.',
+    );
+    expect(
+      evidenceLines([{ ...entry, take: head }], null, { head, shown: head, first: old }),
+    ).toEqual(['Seen.', '', 'Taken at `bbbbbbb`.', '']);
+    expect(evidenceLines([entry], null, { head, shown: head, first: undefined })[2]).toBe(
+      'Taken at `aaaaaaa`; the later pushes changed nothing these pictures show.',
+    );
+    expect(evidenceLines([entry], null, { head, shown: old, first: undefined })[2]).toBe(
+      'Taken at `aaaaaaa`, before the latest push.',
+    );
+    expect(evidenceLines([entry], null)[2]).toBe('Taken at `aaaaaaa`.');
   });
 });

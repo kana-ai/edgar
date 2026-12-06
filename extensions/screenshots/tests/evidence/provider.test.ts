@@ -269,6 +269,18 @@ describe('screenshots', () => {
     await rm(checkout, { recursive: true });
   });
 
+  test('tells whether a push to some paths can change its pictures, by the same files it looks at', async () => {
+    const checkout = await mkdtemp(join(tmpdir(), 'screenshots-checkout-'));
+    await mkdir(join(checkout, 'src/components'), { recursive: true });
+    await writeFile(join(checkout, 'src/components/Button.vue'), '<template />');
+    const { draws } = screenshots(options, { warn: () => undefined });
+    if (draws === undefined) throw new Error('the provider cannot tell');
+    const drawing = (paths: readonly string[]) => draws({ checkout, paths });
+    expect(await drawing(['src/components/price.ts'])).toBe(true);
+    expect(await drawing(['server/api.ts', 'README.md'])).toBe(false);
+    await rm(checkout, { recursive: true });
+  });
+
   test('looks quietly at a script of a package of the workspace, which a folder of pages may use', async () => {
     const checkout = await mkdtemp(join(tmpdir(), 'screenshots-checkout-'));
     await mkdir(join(checkout, 'packages/format/src'), { recursive: true });

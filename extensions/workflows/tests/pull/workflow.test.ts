@@ -11,7 +11,7 @@ import {
   type PullRequest,
   type ReviewLevel,
 } from '@edgar/core';
-import type { Workflow } from '@edgar/engine';
+import { adoptable, type RecordedStep, type Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { authorOnlyText, doneText, movedText, unlinkedText } from '../../src/pull/answers';
 import { Posted } from '../../src/pull/state';
@@ -585,37 +585,62 @@ describe('pullReview', () => {
   const picture = (time: number): string =>
     `https://edgar.example.com/pub/${String(time).repeat(32)}.png`;
 
-  test("takes the pictures of the pull request it reviews, and again of the fixes it pushes to a person's branch, which the one review shows", async () => {
+  test("a review that fixes first takes the pictures once, of the fixes it pushes to a person's branch, which the one review shows", async () => {
     const state = world();
     const asked = pictured(state);
     reviewing(state, [onHunk]);
     state.effects.fix = [fixTo('tree-2')];
     const driven = await drive(fixing(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(asked).toHaveLength(2);
+    expect(asked).toHaveLength(1);
     expect(state.kept.at(-1)).toEqual({
       mount: 'screens',
       names: ['desktop-light.png'],
       take: made,
     });
     const [review] = state.reviews;
-    expect(review?.body).toContain(`![desktop](${picture(2)})`);
+    expect(review?.body).toContain(`![desktop](${picture(1)})`);
     expect(review?.body).toContain(`Taken at \`${made.slice(0, 7)}\`.`);
-    expect(review?.body).not.toContain(picture(1));
   });
 
-  test('takes no pictures of its own push to a branch the run that opened the pull request holds, which takes them itself', async () => {
-    const state = world();
-    const asked = pictured(state);
-    reviewing(state, [onHunk]);
-    state.effects.fix = [fixTo('tree-2')];
-    state.writers = ['claimed'];
-    const driven = await drive(fixing(state), state, team);
-    expect(driven.failure).toBeUndefined();
-    expect(asked).toHaveLength(1);
-    expect(state.handed).toHaveLength(1);
-    expect(state.reviews[0]?.body).toContain(`![desktop](${picture(1)})`);
+  test('takes no pictures of a pull request a run of a card holds, whether the review posts at once or after its push, since that run shows its own', async () => {
+    const pushing = world();
+    const asked = pictured(pushing);
+    reviewing(pushing, [onHunk]);
+    pushing.effects.fix = [fixTo('tree-2')];
+    pushing.writers = ['claimed'];
+    pushing.held = true;
+    const pushed = await drive(fixing(pushing), pushing, team);
+    expect(pushed.failure).toBeUndefined();
+    expect(pushing.handed).toHaveLength(1);
+    const posting = world();
+    const heard = pictured(posting);
+    posting.held = true;
+    reviewing(posting, [onHunk]);
+    await drive(flow(posting), posting, team);
+    expect([asked, heard]).toEqual([[], []]);
+    expect(pushing.reviews[0]?.body).not.toContain('![desktop]');
+    expect(posting.reviews[0]?.body).not.toContain('![desktop]');
   });
+
+  test.each(['posted', 'threaded'])(
+    'a run recorded up to %s before pictures were taken goes on under the steps that take them',
+    (next) => {
+      const workflow = flow(world());
+      const pictures = new Set(['collect', 'retake']);
+      const before = workflow.steps.filter((step) => !pictures.has(step.name));
+      const upTo = before.findIndex((step) => step.name === next);
+      const steps = before.slice(0, upTo + 1).map((step): RecordedStep => ({
+        name: step.name,
+        stage: step.stage,
+        kind: step.kind,
+        status: step.name === next ? 'pending' : 'succeeded',
+        jumpTo: null,
+      }));
+      expect(steps.map((step) => step.name)).toContain('round');
+      expect(adoptable(workflow, { steps, waitingOn: null, waitSignal: null })).toBe(true);
+    },
+  );
 
   test('a review posted before the fix shows the first pictures, and its summary the pictures of the push', async () => {
     const state = world();
@@ -628,6 +653,7 @@ describe('pullReview', () => {
     expect(driven.failure).toBeUndefined();
     expect(asked).toHaveLength(2);
     expect(state.reviews[0]?.body).toContain(`![desktop](${picture(1)})`);
+    expect(state.reviews[0]?.body).toContain(`Taken at \`${head.slice(0, 7)}\`.`);
     expect(state.owed.at(-1)?.desired).toStartWith(
       `I applied F1 in ${made.slice(0, 7)}. ${doneText}\n\n`,
     );
@@ -1493,7 +1519,7 @@ describe('pullReview', () => {
     expectStopped(state, movedText);
   });
 
-  test('a finding the newer commits already fixed is applied with nothing to change: no commit is pushed, also when the tree the fixer left is not the one the review read, and the review keeps its pictures', async () => {
+  test('a finding the newer commits already fixed is applied with nothing to change: no commit is pushed, also when the tree the fixer left is not the one the review read, and a review that fixed first and pushed nothing takes no pictures', async () => {
     const chosen = world();
     reviewing(chosen, [onHunk]);
     chosen.answers.push(byAuthor('apply_all'));
@@ -1510,7 +1536,7 @@ describe('pullReview', () => {
     await drive(fixing(first), first, team);
     expect(first.commits).toEqual([]);
     expect(first.reviews).toHaveLength(1);
-    expect(first.reviews[0]?.body).toContain(`![desktop](${picture(1)})`);
+    expect(first.reviews[0]?.body).not.toContain('![desktop]');
     expect(first.reviews[0]?.body).toContain('Nothing left to change on the newer commits.');
     expect(first.reviews[0]?.verdict).toBe('comment');
   });

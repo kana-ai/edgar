@@ -840,7 +840,7 @@ const keptOff = {
 } satisfies Record<Exclude<WriterClaim, 'free' | 'claimed'>, string>;
 
 /**
- * Claims the pull request's branch before the push, so only one run writes to it: a person's pull request is free, which the review keeps so it takes the pictures of its own push, and one Edgar opened is the review's only while the run that opened it rests with no revision or other review of it under way; while one keeps the push off, the review waits five minutes at a time, an hour at most, and then gives the fixes up, naming what kept them off.
+ * Claims the pull request's branch before the push, so only one run writes to it: a person's pull request is free, and one Edgar opened is the review's only while the run that opened it rests with no revision or other review of it under way; while one keeps the push off, the review waits five minutes at a time, an hour at most, and then gives the fixes up, naming what kept them off.
  * @param ports The ports.
  * @param context The step's context, whose transaction the claim joins.
  * @param state The posted state, about to push.
@@ -857,10 +857,8 @@ export async function writable(
   >
 > {
   const claim = await ports.claimWriter(context, state.pull.url);
-  const { waits: _waits, free: _free, ...review } = state.review;
-  if (claim === 'free')
-    return ok(new Jump('push', { ...state, review: { ...review, free: true } }));
-  if (claim === 'claimed') return ok(new Jump('push', { ...state, review }));
+  const { waits: _waits, ...review } = state.review;
+  if (claim === 'free' || claim === 'claimed') return ok(new Jump('push', { ...state, review }));
   const waits = (state.review.waits ?? 0) + 1;
   if (waits <= writerWaitLimit)
     return ok(new Jump('writer-wait', { ...state, review: { ...review, waits } }));
@@ -916,7 +914,7 @@ export async function handedFixes(
 }
 
 /**
- * Takes the evidence, such as screenshots, again of the fixes the review pushed to a branch no other run holds, such as a person's pull request, so what it posts shows the pushed commit; a pull request whose own run took the push over takes them itself, and a round that pushed nothing takes none.
+ * Takes the evidence, such as screenshots, of the fixes the review pushed, once per pushed commit, so what it posts shows that commit; a pull request a run of a card holds takes none, since that run shows its own, and a round that pushed nothing takes none.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The posted state after the push.
@@ -929,9 +927,11 @@ export async function reviewRetaken(
   state: Posted,
   signal: AbortSignal,
 ): Promise<Result<Posted, CallFailure>> {
-  const { pushed, free } = state.review;
-  if (ports.evidence.size === 0 || pushed === undefined || free !== true) return ok(state);
-  if (state.retook === pushed) return ok(state);
+  const { pushed } = state.review;
+  if (ports.evidence.size === 0 || pushed === undefined || state.retook === pushed)
+    return ok(state);
+  const held = await ports.pullHeld(context, state.pull.url);
+  if (!held.ok || held.value) return held.ok ? ok(state) : held;
   const at = { state, head: pushed };
   const evidence = await takenAgain(ports, context, at, signal, collectSeconds);
   return ok({ ...state, evidence, retook: pushed });

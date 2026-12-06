@@ -1,4 +1,4 @@
-import { isFields } from './files.ts';
+import { isFields } from './site.ts';
 import { foldersOf, inside, pagesOf, within } from './site.ts';
 
 /** How a package's dependencies are installed: where, by what program, and with which arguments. */

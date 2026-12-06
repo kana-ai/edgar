@@ -8,7 +8,7 @@ import {
 } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
 import { collectSeconds, evidenceSeconds } from '../../src/card/catalog';
-import { collected, retaken } from '../../src/card/collect';
+import { collected, retaken, seenOf } from '../../src/card/collect';
 import { cardToPr } from '../../src/card/workflow';
 import { Drafted, Vetted } from '../../src/shared/state';
 import { base, drive, made, ports, run, world } from '../shared/world';
@@ -120,20 +120,30 @@ describe('retaken', () => {
     readonly repairs: number;
     readonly shown?: string;
     readonly unreadable?: boolean;
+    readonly seen?: Readonly<Record<string, string>>;
+    readonly draws?: boolean;
   }) {
     const state = world();
     const flow = cardToPr(ports(state));
     if (!flow.ok) throw new Error(flow.error.code);
     state.evidence.set('plain', plain);
     await drive(flow.value, state, team);
-    const ready = Drafted.parse(state.stored.get('ready'));
-    const { unreadable = false, ...facts } = change;
+    const { seen: _seen, ...ready } = Drafted.parse(state.stored.get('ready'));
+    const { unreadable = false, draws, ...facts } = change;
     const asked: string[] = [];
     const provider: EvidenceProvider = {
       collect: async () => {
         asked.push('asked');
         return ok({ section: 'Seen again.', files: [] });
       },
+      ...(draws === undefined
+        ? {}
+        : {
+            draws: async ({ paths }) => {
+              asked.push(`draws ${paths.join(' ')}`);
+              return draws;
+            },
+          }),
     };
     const from = ports(state);
     const tree: typeof from.tree = async (slot, signal) =>
@@ -163,8 +173,25 @@ describe('retaken', () => {
     expect(known.asked).toEqual([]);
   });
 
+  test('asks again only when a push since the pictures changed a file a provider draws with, and else marks the head as showing them', async () => {
+    const now = seenOf(world().tree, base) ?? {};
+    const before = { ...now, 'src/button.ts': '0'.repeat(16) };
+    const same = await again({ repairs: 1, shown: base, seen: now, draws: true });
+    expect([same.asked, same.answer]).toMatchObject([
+      [],
+      { value: { evidence: [shown], shown: made } },
+    ]);
+    const quiet = await again({ repairs: 1, shown: base, seen: before, draws: false });
+    expect([quiet.asked, quiet.answer]).toMatchObject([
+      ['draws src/button.ts'],
+      { value: { evidence: [shown], shown: made, seen: now } },
+    ]);
+    const drawing = await again({ repairs: 1, shown: base, seen: before, draws: true });
+    expect(drawing.asked).toEqual(['draws src/button.ts', 'asked']);
+  });
+
   test('a change that cannot be read asks no provider and leaves its code in place of an older image', async () => {
-    const { answer, asked, missed } = await again({ repairs: 1, unreadable: true });
+    const { answer, asked, missed } = await again({ repairs: 1, shown: base, unreadable: true });
     const evidence = [{ mount: 'plain', failure: 'error_evidence_unread' }];
     expect([answer, asked]).toMatchObject([{ value: { evidence, shown: made } }, []]);
     expect(missed).toEqual(['missed:plain:error_evidence_unread']);

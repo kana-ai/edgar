@@ -21,12 +21,11 @@ import {
 } from '../shared/state';
 import { roundSteps, verifyStep } from '../card/workflow';
 import { cardAgents, evidenceSeconds } from '../card/catalog';
-import { collected } from '../card/collect';
 import { agentStep, checksSeconds, idempotent } from '../shared/define';
 import { applyPrompt, discussPrompt, pullReviewPrompt } from '../shared/prompts';
 import { Reply } from '../shared/reply';
 import { chosen, discussed, noted, offered } from './answers';
-import { posted } from './review';
+import { posted, reviewCollected } from './review';
 import { Opened, Posted, Unreviewable } from './state';
 import {
   applied,
@@ -98,7 +97,7 @@ function openSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The evidence, such as screenshots, of the pull request after its review, which the review shows, or of the fixes it pushed to a branch no run holds, which its summary shows.
+ * The evidence, such as screenshots, of the pull request after its review when the review is posted at once, which the review shows, or of the fixes it pushed, which the review or its summary shows; a pull request a run of a card holds gets none, since that run shows its own.
  * @param ports The ports.
  * @param when After the review, or after the push.
  * @returns The step.
@@ -114,7 +113,7 @@ function pictureSteps(
         5,
         { input: Reviewed, output: Reviewed },
         (state) => state.slot.path,
-        (context, state, signal) => collected(ports, context, state, signal),
+        (context, state, signal) => reviewCollected(ports, context, state, signal),
         evidenceSeconds,
       ),
     ];

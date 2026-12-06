@@ -15,9 +15,10 @@ import {
 } from '@edgar/core';
 import type { StepContext } from '@edgar/engine';
 import type { z } from 'zod';
+import { createHash } from 'node:crypto';
 import { errors } from '../error';
-import type { CardPorts } from '../shared/ports';
-import type { EvidenceEntry, Drafted, Reviewed } from '../shared/state';
+import type { CardPorts, TreeFacts } from '../shared/ports';
+import { seenLimit, type EvidenceEntry, type Drafted, type Reviewed } from '../shared/state';
 import { collectSeconds } from './catalog';
 
 /** Why a provider's evidence is missing. */
@@ -36,6 +37,7 @@ const warned = 0.9;
  * @param request What it is asked about.
  * @param milliseconds How long it may take.
  * @param open Opens the sandbox of its programs, closed once it answered or ran out of time.
+ * @param step The step that asks, so a provider another step left running is never taken for this one's.
  * @returns Its answer.
  */
 async function answerOf(
@@ -44,6 +46,7 @@ async function answerOf(
   request: Omit<EvidenceRequest, 'sandbox'>,
   milliseconds: number,
   open: (signal: AbortSignal) => Sandbox & AsyncDisposable,
+  step: string,
 ): Promise<Answer> {
   const ended = AbortSignal.any([request.signal, AbortSignal.timeout(milliseconds)]);
   const signal = AbortSignal.any([
@@ -66,7 +69,7 @@ async function answerOf(
     );
     return given.ok ? given.value : given;
   };
-  return await keyedCall(`evidence:${request.runId}:${mount}`, ended, call, {
+  return await keyedCall(`evidence:${request.runId}:${step}:${mount}`, ended, call, {
     outcome: err(problem(errors, 'error_evidence_late', { mount })),
     late: () => undefined,
     busy: () => undefined,
@@ -151,8 +154,13 @@ async function askedAll(
     const share = Math.max(0, ends - performance.now()) / (ports.evidence.size - evidence.length);
     const settings = state.project.extensions?.[mount] ?? {};
     const asked = { ...request, settings };
-    const answer = await answerOf(mount, provider, asked, Math.floor(share), (ended) =>
-      ports.sandbox(state.slot, changedPaths, ended),
+    const answer = await answerOf(
+      mount,
+      provider,
+      asked,
+      Math.floor(share),
+      (ended) => ports.sandbox(state.slot, changedPaths, ended),
+      context.step,
     );
     evidence.push(await entryOf(ports, context, mount, answer, take));
   }
@@ -166,6 +174,7 @@ async function askedAll(
  * @param state The reviewed or vetted state; one that already has its evidence is left as it is.
  * @param signal Stops the providers.
  * @param seconds How long the providers may take together.
+ * @param take The commit the checkout holds, which each entry names, none for a change not committed yet.
  * @returns The state with each provider's entry, or the state as it was when no provider is mounted or the evidence is there.
  */
 export async function collected<State extends z.infer<typeof Reviewed>>(
@@ -174,10 +183,12 @@ export async function collected<State extends z.infer<typeof Reviewed>>(
   state: State,
   signal: AbortSignal,
   seconds: number = collectSeconds,
+  take?: string,
 ): Promise<Result<State, CallFailure>> {
   if (ports.evidence.size === 0 || state.evidence !== undefined) return ok(state);
   const changedPaths = state.rounds.at(-1)?.changedPaths ?? state.plan.paths;
-  const evidence = await askedAll(ports, context, { state, changedPaths }, signal, seconds);
+  const shown = take === undefined ? { state, changedPaths } : { state, changedPaths, take };
+  const evidence = await askedAll(ports, context, shown, signal, seconds);
   return ok({ ...state, evidence });
 }
 
@@ -201,7 +212,87 @@ function unread(
 }
 
 /**
- * Collects the evidence again once a CI repair, a catch-up or a push a revision or a review handed over changed what the pull request holds, before the verifier's second look and before its body is written, by the run that holds the branch: what the body shows is the newest head's. The files of an earlier time keep their public names, since the body shows them until then.
+ * Tells whether the pictures the body shows may no longer show the head: a head they were not taken at or checked against, or, for a state stored before that was kept, any push since the pull request opened.
+ * @param state The drafted state.
+ * @returns True when they may not.
+ */
+export function stale(state: z.infer<typeof Drafted>): boolean {
+  if (state.shown !== undefined) return state.shown !== state.head;
+  return state.repairs > 0 || state.catchUp.count > 0 || state.handed !== undefined;
+}
+
+/**
+ * Digests what the change does to each changed path against its base, so a later digest tells which paths the pushes between changed; a new base, as a catch-up merges, changes every digest, since the base can change what any page shows.
+ * @param tree The tree against its base.
+ * @param base The base commit.
+ * @returns Each changed path's digest, or undefined when it changes more paths than are kept.
+ */
+export function seenOf(tree: TreeFacts, base: string): Record<string, string> | undefined {
+  if (tree.changed.length > seenLimit) return undefined;
+  const sections = tree.text.split(/^(?=diff --git )/m);
+  const digest = (path: string): string => {
+    const own = sections.find((section) => section.split('\n', 1)[0]?.endsWith(` b/${path}`));
+    return createHash('sha256')
+      .update(`${base}\n${own ?? ''}`)
+      .digest('hex')
+      .slice(0, 16);
+  };
+  return Object.fromEntries(tree.changed.map((path) => [path, digest(path)]));
+}
+
+/**
+ * Names the paths whose change differs between two digests: changed again, newly changed or put back.
+ * @param before The digests when the pictures were taken or checked.
+ * @param now The digests now.
+ * @returns The paths.
+ */
+function touched(
+  before: Readonly<Record<string, string>>,
+  now: Readonly<Record<string, string>>,
+): string[] {
+  const paths = new Set([...Object.keys(before), ...Object.keys(now)]);
+  return [...paths].filter((path) => before[path] !== now[path]);
+}
+
+/**
+ * Tells whether any provider may draw with one of the paths; a provider that cannot tell may.
+ * @param ports The ports.
+ * @param checkout The checkout.
+ * @param paths The paths.
+ * @returns True when one may.
+ */
+async function drawnWith(
+  ports: Pick<CardPorts, 'evidence'>,
+  checkout: string,
+  paths: readonly string[],
+): Promise<boolean> {
+  if (paths.length === 0) return false;
+  for (const provider of ports.evidence.values())
+    if (provider.draws === undefined || (await provider.draws({ checkout, paths }))) return true;
+  return false;
+}
+
+/**
+ * Names the head the first pictures show once the pull request opened on it, and keeps what the change does to each path there, so a later push that changes nothing they draw with keeps them. A tree that cannot be read keeps no digest, so the next push takes them again.
+ * @param ports The ports.
+ * @param state The committed state with its first evidence.
+ * @param signal Stops the read.
+ * @returns The fields to keep, none when there is no evidence.
+ */
+export async function firstShown(
+  ports: Pick<CardPorts, 'evidence' | 'tree'>,
+  state: z.infer<typeof Reviewed> & { readonly head: string },
+  signal: AbortSignal,
+): Promise<{ pictured?: string; shown?: string; seen?: Record<string, string> }> {
+  const { head } = state;
+  if (ports.evidence.size === 0 || state.evidence === undefined) return {};
+  const tree = await ports.tree(state.slot, signal);
+  const seen = tree.ok ? seenOf(tree.value, state.slot.base) : undefined;
+  return { pictured: head, shown: head, ...(seen === undefined ? {} : { seen }) };
+}
+
+/**
+ * Collects the evidence again once a CI repair, a catch-up or a push a revision or a review handed over changed what the pull request holds, before the verifier's second look and before its body is written, by the run that holds the branch: what the body shows is the newest head's. When the pushes since changed no path a provider draws with, the pictures stay and the head is marked as showing them. The files of an earlier time keep their public names, since the body shows them until then.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The drafted state; one whose evidence shows its head is left as it is.
@@ -217,10 +308,19 @@ export async function retaken(
   seconds: number = collectSeconds,
 ): Promise<Result<z.infer<typeof Drafted>, CallFailure>> {
   const { head } = state;
-  const untouched = state.repairs === 0 && state.catchUp.count === 0 && state.handed === undefined;
-  if (ports.evidence.size === 0 || untouched || state.shown === head) return ok(state);
-  const evidence = await takenAgain(ports, context, { state, head }, signal, seconds);
-  return ok({ ...state, evidence, shown: head });
+  if (ports.evidence.size === 0 || !stale(state)) return ok(state);
+  const tree = await ports.tree(state.slot, signal);
+  if (!tree.ok) return ok({ ...state, evidence: unread(ports, context, tree.error), shown: head });
+  const seen = seenOf(tree.value, state.slot.base);
+  const { seen: _before, ...rest } = state;
+  const kept = seen === undefined ? rest : { ...rest, seen };
+  const pushed =
+    state.seen === undefined || seen === undefined ? undefined : touched(state.seen, seen);
+  if (pushed !== undefined && !(await drawnWith(ports, state.slot.path, pushed)))
+    return ok({ ...kept, shown: head });
+  const asked = { state, changedPaths: tree.value.changed, take: head };
+  const evidence = await askedAll(ports, context, asked, signal, seconds);
+  return ok({ ...kept, evidence, shown: head });
 }
 
 /**

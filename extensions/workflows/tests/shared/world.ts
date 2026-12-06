@@ -131,6 +131,7 @@ export interface World {
   replies: Record<string, string>;
   unasked: string[];
   writers: WriterClaim[];
+  held: boolean;
   closed: {
     readonly number: number;
     readonly state: 'merged' | 'closed';
@@ -299,6 +300,7 @@ export function world(): World {
     },
     unasked: [],
     writers: [],
+    held: false,
     replies: {
       triage: JSON.stringify({ decision: 'work', reason: 'The button submits twice.', facts: [] }),
       plan: JSON.stringify({
@@ -822,6 +824,7 @@ export function ports(state: World): CardPorts {
       state.log.push('claimWriter');
       return state.writers.shift() ?? 'free';
     },
+    pullHeld: async () => ok(state.held),
     releaseWriter: async () => {
       state.log.push('releaseWriter');
     },

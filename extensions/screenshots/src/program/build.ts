@@ -1,6 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileLimit, isFields, jsonOf, listed, storyScript } from './files.ts';
+import { fileLimit, jsonOf, listed, storyScript } from './files.ts';
+import { isFields } from './site.ts';
 import { bookOf, installOf, outputOf, scriptsOf, type Install } from './recipe.ts';
 import type { Built, Lines } from './shapes.ts';
 import { shell } from './launch.ts';

@@ -33,6 +33,23 @@ const partFile = /\.(?:m?js|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf)$/i;
 /** A script, which draws a page only below a folder of pages. */
 const scriptFile = /\.(?:m?ts|m?js)$/i;
 
+/** The lists of a package's settings that name the packages it needs. */
+export const needing = [
+  'dependencies',
+  'devDependencies',
+  'peerDependencies',
+  'optionalDependencies',
+];
+
+/**
+ * Tells an object from any other value.
+ * @param value The value.
+ * @returns True for an object.
+ */
+export function isFields(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null;
+}
+
 /** A file a browser opens as a page. */
 const htmlFile = /\.html?$/i;
 

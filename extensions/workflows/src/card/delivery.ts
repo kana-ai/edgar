@@ -32,13 +32,13 @@ import {
   readied,
   rechecked,
   reslotted,
+  retook,
   watched,
 } from './cycle';
 import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';
 import { deployed } from './deploy';
 import { again, conflicted, resolved, unstuck } from './catchup';
-import { recycled, repaired, unparked } from './ci';
-import { retaken } from './collect';
+import { ciHalted, recycled, repaired, unparked } from './ci';
 import type { CardPorts } from '../shared/ports';
 import { catchUpPrompt, repairPrompt, revetPrompt } from '../shared/prompts';
 import { revetGate, revetRead, revetted } from './revet';
@@ -460,6 +460,34 @@ function handedSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
+ * The evidence again when a push changed what it shows, and the end of the run once a stopped CI repair's evidence is in the body.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function retakeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    idempotent(
+      'retake',
+      7,
+      { input: Drafted, output: Drafted },
+      (state) => state.head,
+      (context, state, signal) => retook(ports, context, state, signal),
+      evidenceSeconds,
+    ),
+    defineLocalStep({
+      name: 'retake-stop',
+      stage: 7,
+      kind: 'local',
+      jumps: ['ended'],
+      input: Drafted,
+      output: z.union([Drafted, Halt]),
+      run: async (context, state) =>
+        ok(state.stopping === true ? await ciHalted(ports, context, state) : state),
+    }),
+  ];
+}
+
+/**
  * A handed-over push, the evidence again when a push changed what it shows, the verifier's second look, ready, which goes straight back to the merge wait for a pull request merged or closed meanwhile, and the wait for a person to merge.
  * @param ports The ports.
  * @returns The steps.
@@ -467,14 +495,7 @@ function handedSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 export function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   return [
     ...handedSteps(ports),
-    idempotent(
-      'retake',
-      7,
-      { input: Drafted, output: Drafted },
-      (state) => state.head,
-      (context, state, signal) => retaken(ports, context, state, signal),
-      evidenceSeconds,
-    ),
+    ...retakeSteps(ports),
     ...revetSteps(ports),
     idempotent(
       'ready',

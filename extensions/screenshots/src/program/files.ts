@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { inside } from './site.ts';
+import { inside, isFields, needing } from './site.ts';
 
 /** The most files of a copy that are listed. */
 export const fileLimit = 50_000;
@@ -13,14 +13,6 @@ export const storyScript = 'build-storybook';
 
 /** The scripts of a package that make or serve pages. */
 const buildScripts = new Set(['build', 'dev', 'start', 'preview', 'storybook', storyScript]);
-
-/** The lists of a package's settings that name the packages it needs. */
-export const needing = [
-  'dependencies',
-  'devDependencies',
-  'peerDependencies',
-  'optionalDependencies',
-];
 
 /** The folder of a package that says how its stories are drawn. */
 export const drawnBy = '.storybook';
@@ -59,15 +51,6 @@ export async function listed(top: string, limit: number): Promise<string[]> {
     }
   }
   return files.toSorted().slice(0, limit);
-}
-
-/**
- * Tells an object from any other value.
- * @param value The value.
- * @returns True for an object.
- */
-export function isFields(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === 'object' && value !== null;
 }
 
 /**

@@ -3837,10 +3837,14 @@ function behind(conflicts: readonly string[]): World {
   state.effects.merge = [
     (next) => {
       next.heads.set('main', moved);
+      next.commit = ok({ sha: caught });
     },
   ];
   return state;
 }
+
+/** The merge commit a catch-up pushes. */
+const caught = 'd'.repeat(40);
 
 /**
  * Lists the steps a run reached from the first merge wait on.
@@ -3861,6 +3865,7 @@ const backToMerge = [
   'ci-3',
   'ci-next',
   'retake',
+  'retake-stop',
   'revet-gate',
   'ready',
   'ready-next',
@@ -4418,7 +4423,9 @@ describe('evidence', () => {
     });
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.drafts[0]?.body).toContain(`Closes #12.\n\n${section}\n\n<details>`);
+    expect(state.drafts[0]?.body).toContain(
+      `Closes #12.\n\n${section}\n\nTaken at \`${made.slice(0, 7)}\`.\n\n<details>`,
+    );
     expect(state.kept).toEqual([{ mount: 'screens', names: ['desktop-light.png'] }]);
     expect(asked).toMatchObject([
       {
@@ -4648,8 +4655,76 @@ describe('evidence', () => {
     expect(driven.failure).toBeUndefined();
     expect(driven.reached).toContain('retake');
     expect(asked).toHaveLength(1);
-    expect(state.edits.at(-1)?.body).toContain(`![desktop](${names[0]})`);
-    expect(state.edits.at(-1)?.body).not.toContain('Taken at');
+    expect(state.drafts[0]?.body).toContain(`Taken at \`${made.slice(0, 7)}\`.`);
+    expect(state.edits.at(-1)?.body).toContain(
+      `![desktop](${names[0]})\n\nTaken at \`${made.slice(0, 7)}\`.\n\n`,
+    );
+  });
+
+  test('a CI repair whose own changes draw nothing keeps the first pictures, and the body says the later push changed nothing they show', async () => {
+    const state = world();
+    const asked: EvidenceRequest[] = [];
+    const drew: (readonly string[])[] = [];
+    showing(state, asked);
+    const first = state.evidence.get('screens');
+    if (first === undefined) throw new Error('no provider');
+    state.evidence.set('screens', {
+      ...first,
+      draws: async ({ paths }) => {
+        drew.push(paths);
+        return false;
+      },
+    });
+    state.checks = failingCi();
+    state.effects['ci-fix'] = [
+      (next) => {
+        next.checks = [[{ ...failedBuild, verdict: 'passed' }]];
+        next.commit = ok({ sha: 'f'.repeat(40) });
+        const text = `${next.tree.text}diff --git a/tests/button.test.ts b/tests/button.test.ts\n+ more\n`;
+        next.tree = { ...next.tree, text };
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect([asked.length, drew]).toEqual([1, [['tests/button.test.ts']]]);
+    expect(state.edits.at(-1)?.body).toContain(
+      `![desktop](${names[0]})\n\nTaken at \`${made.slice(0, 7)}\`; the later pushes changed nothing these pictures show.`,
+    );
+    expect(state.stored.get('ready')).toMatchObject({ shown: 'f'.repeat(40) });
+  });
+
+  test('stopping a parked CI repair that pushed takes the pictures of its head again and writes them into the body before the run ends', async () => {
+    const state = world();
+    const asked: EvidenceRequest[] = [];
+    showing(state, asked);
+    state.limits = { ...state.limits, maxRepairs: 1 };
+    state.checks = failingCi();
+    state.effects['ci-fix'] = [
+      (next) => {
+        next.checks = failingCi();
+        next.commit = ok({ sha: 'f'.repeat(40) });
+        next.tree = { ...next.tree, text: `${next.tree.text}+  if (busy) return false;\n` };
+      },
+    ];
+    const ended = await drive(flow(state), state, team);
+    expect(ended.failure?.code).toBe('error_flow_stopped');
+    expect(ended.reached.slice(ended.reached.indexOf('ci-answered'))).toEqual([
+      'ci-answered',
+      'retake',
+      'retake-stop',
+      'ended',
+    ]);
+    expect(asked).toHaveLength(2);
+    expect(state.edits.at(-1)?.body).toContain(
+      `![desktop](${names[1]})\n\nTaken at \`fffffff\`.\n\n`,
+    );
+    expect(state.log.lastIndexOf('forge:editBody')).toBeLessThan(
+      state.log.lastIndexOf(`owe:comment:ended:${run}`),
+    );
+    expect(comments(state).at(-1)).toEqual([
+      `comment:ended:${run}`,
+      `Stopped. My pull request ${pullLink} stays a draft.`,
+    ]);
   });
 
   test('evidence that cannot be taken again leaves its code in place of an image of the older change', async () => {
@@ -4671,32 +4746,35 @@ describe('evidence', () => {
     expect(state.log).toContain('forge:ready');
   });
 
-  test.each([
-    ['ci-3', null],
-    ['ci-next', 'ready'],
-    ['merge', null],
-  ])('a run at %s before evidence was taken again goes on under the new steps', (last, jumpTo) => {
-    const workflow = flow(world());
-    const before = workflow.steps.filter((step) => step.name !== 'retake');
-    const jump = before.findIndex((step) => step.name === 'ci-next');
-    const ready = before.findIndex((step) => step.name === 'ready');
-    const upTo = before.findIndex((step) => step.name === last);
-    const skipped = last === 'merge' ? before.slice(jump + 1, ready) : [];
-    const steps = before
-      .slice(0, upTo + 1)
-      .filter((step) => !skipped.includes(step))
-      .map((step): RecordedStep => ({
-        name: step.name,
-        stage: step.stage,
-        kind: step.kind,
-        status: step.name === 'merge' ? 'waiting' : 'succeeded',
-        jumpTo: step.name === 'ci-next' ? (jumpTo ?? 'ready') : null,
-      }));
-    const waits = last === 'merge' ? ('signal' as const) : null;
-    expect(adoptable(workflow, { steps, waitingOn: waits, waitSignal: waits && pullSignal })).toBe(
-      true,
-    );
-  });
+  test.each(['ci-3', 'ci-next', 'merge'])(
+    'a run at %s before evidence was taken again goes on under the new steps',
+    (last) => {
+      const workflow = flow(world());
+      const retakes = new Set(['retake', 'retake-stop']);
+      const before = workflow.steps.filter((step) => !retakes.has(step.name));
+      const at = (step: string) => before.findIndex((entry) => entry.name === step);
+      const passed = (index: number) =>
+        index <= at('ci-next') || index === at('revet-gate') || index >= at('ready');
+      const jumps: Readonly<Record<string, string>> = {
+        'ci-next': 'revet-gate',
+        'revet-gate': 'ready',
+      };
+      const steps = before
+        .slice(0, at(last) + 1)
+        .filter((_step, index) => passed(index))
+        .map((step): RecordedStep => ({
+          name: step.name,
+          stage: step.stage,
+          kind: step.kind,
+          status: step.name === 'merge' ? 'waiting' : 'succeeded',
+          jumpTo: jumps[step.name] ?? null,
+        }));
+      const waits = last === 'merge' ? ('signal' as const) : null;
+      expect(
+        adoptable(workflow, { steps, waitingOn: waits, waitSignal: waits && pullSignal }),
+      ).toBe(true);
+    },
+  );
 
   test('no mounted provider changes nothing', async () => {
     const state = world();
@@ -5553,6 +5631,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
       'ci-3',
       'ci-next',
       'retake',
+      'retake-stop',
       'revet-gate',
       'ready',
       'ready-next',
@@ -5571,6 +5650,13 @@ describe('every push to its own pull request ends with one fresh decision on tha
 
   test('a push a revision hands over has its evidence taken again by the run that holds the branch, before the body is written', async () => {
     const state = pushedTo(shipVetting);
+    state.effects.merge = [
+      (next) => {
+        next.heads.set(`edgar/${run}`, revisedHead);
+        const text = `${next.tree.text}diff --git a/src/menu.ts b/src/menu.ts\n+ menu\n`;
+        next.tree = { ...next.tree, text, changed: [...next.tree.changed, 'src/menu.ts'] };
+      },
+    ];
     const asked: EvidenceRequest[] = [];
     const shot = { name: 'desktop-light.png', contents: new Uint8Array([137, 80, 78, 71]) };
     state.publicAddress = 'https://edgar.example.com';
@@ -6084,6 +6170,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
       'ci-park',
       'ci-answered',
       'retake',
+      'retake-stop',
       'revet-gate',
       'ready',
       'ready-next',

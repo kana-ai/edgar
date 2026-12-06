@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test';
+import type { Found } from '../../src/program/shapes.ts';
 import { drawn, siteOf } from '../../src/program/site.ts';
+
+/**
+ * Names a folder that builds its pages, as the find program finds it.
+ * @param folder The folder.
+ * @returns What was found.
+ */
+const builds = (folder: string): Found => ({ kind: 'build', folder });
 
 describe('siteOf', () => {
   test('serves the topmost folder with an index page over a changed file', () => {
@@ -58,7 +66,7 @@ describe('siteOf', () => {
 
   test('counts a script, a picture or a build setting of a built folder wherever the folder has the files of a page', () => {
     const files = ['app/package.json', 'app/src/a.tsx', 'app/src/a.ts', 'app/server/b.ts'];
-    const built = { kind: 'build', folder: 'app' } as const;
+    const built = builds('app');
     expect(siteOf(files, ['app/src/a.ts'], ['app'])).toEqual(built);
     expect(siteOf(files, ['app/src/gone.js'], ['app'])).toEqual(built);
     expect(siteOf(files, ['app/server/b.ts'], ['app'])).toEqual(built);
@@ -80,13 +88,13 @@ describe('siteOf', () => {
       ['packages/format', ['apps/web']],
       ['packages/tokens', ['apps/web']],
     ]);
-    const built = { kind: 'build', folder: 'apps/web' } as const;
-    const builds = ['apps/web', 'packages/format'];
-    expect(siteOf(files, ['packages/format/src/price.ts'], builds, users)).toEqual(built);
-    expect(siteOf(files, ['packages/tokens/color.json'], builds, users)).toEqual(built);
-    expect(siteOf(files, ['packages/api/src/a.ts'], builds, users)).toEqual({ kind: 'none' });
+    const built = builds('apps/web');
+    const builders = ['apps/web', 'packages/format'];
+    expect(siteOf(files, ['packages/format/src/price.ts'], builders, users)).toEqual(built);
+    expect(siteOf(files, ['packages/tokens/color.json'], builders, users)).toEqual(built);
+    expect(siteOf(files, ['packages/api/src/a.ts'], builders, users)).toEqual({ kind: 'none' });
     const unpaged = new Map([['packages/format', ['apps/api']]]);
-    expect(siteOf(files, ['packages/format/src/price.ts'], builds, unpaged)).toEqual({
+    expect(siteOf(files, ['packages/format/src/price.ts'], builders, unpaged)).toEqual({
       kind: 'none',
     });
   });

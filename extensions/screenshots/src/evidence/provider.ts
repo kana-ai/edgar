@@ -3,6 +3,7 @@ import {
   describeThrown,
   err,
   fromPromise,
+  fromThrowing,
   notSentError,
   ok,
   problem,
@@ -15,12 +16,11 @@ import {
   type SandboxAnswer,
   type SandboxProgram,
 } from '@edgar/core';
-import { readdir } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { errors } from '../error';
 import type { Built, Lines, Plan, Source } from '../program/shapes';
-import { isFields, jsonOf, needing } from '../program/files';
-import { drawsWith, foldersOf, marks, weightOf, within } from '../program/site';
+import { drawsWith, foldersOf, isFields, marks, needing, weightOf, within } from '../program/site';
 import { addressOf } from '../program/walk';
 import { programSources } from '../source/files';
 import { builtOf, foundOf, lookOf } from './answer';
@@ -305,10 +305,12 @@ async function placed(
  * @returns True when they do.
  */
 async function drawsPages(checkout: string, path: string): Promise<boolean> {
-  const read = await jsonOf(join(checkout, path));
-  if (!isFields(read)) return false;
+  const text = await fromPromise(() => readFile(join(checkout, path), 'utf8'), describeThrown);
+  const read = text.ok ? fromThrowing((): unknown => JSON.parse(text.value), describeThrown) : text;
+  if (!read.ok || !isFields(read.value)) return false;
+  const fields = read.value;
   return needing.some((list) => {
-    const named = read[list];
+    const named = fields[list];
     return isFields(named) && Object.keys(named).some((name) => drawsWith(name));
   });
 }
@@ -350,10 +352,11 @@ async function weighed(
 
 /**
  * Keeps the changed files that can draw a page, as many as a plan may name, and those of them that say why when no picture shows them: a page, the settings of a framework, design tokens, or a script below a folder of pages. A script of a package of the workspace is looked at quietly, and a script or a picture of a program with no page is not looked at.
- * @param request The change.
+ * @param checkout The run's checkout.
+ * @param changedPaths The changed files.
  * @returns The files.
  */
-async function drawing({ checkout, changedPaths }: EvidenceRequest): Promise<Drawing> {
+async function drawing(checkout: string, changedPaths: readonly string[]): Promise<Drawing> {
   const files: string[] = [];
   const telling: string[] = [];
   const read = new Map<string, readonly string[]>();
@@ -435,7 +438,7 @@ async function taken(
  * @returns The evidence, or why it could not be taken.
  */
 async function collected(work: Work): Promise<Result<RunEvidence, ProviderError>> {
-  const { files, telling } = await drawing(work.request);
+  const { files, telling } = await drawing(work.request.checkout, work.request.changedPaths);
   if (files.length === 0) return ok(nothing);
   if (!work.settings.enabled) return ok(untaken(telling, true));
   const evidence = await taken(work, files);
@@ -460,5 +463,6 @@ export function screenshots(programs: Programs, log: Log): EvidenceProvider {
       const call = { operation: 'settings', target: request.repository };
       return err(notSentError('screenshots', found, call, undefined));
     },
+    draws: async ({ checkout, paths }) => (await drawing(checkout, paths)).files.length > 0,
   };
 }

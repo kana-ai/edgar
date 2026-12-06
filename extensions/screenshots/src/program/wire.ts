@@ -1,5 +1,5 @@
 import type { Readable, Writable } from 'node:stream';
-import { isFields } from './files.ts';
+import { isFields } from './site.ts';
 
 /** The fields of a message. */
 export type Fields = Readonly<Record<string, unknown>>;

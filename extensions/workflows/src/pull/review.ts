@@ -15,6 +15,8 @@ import { errors } from '../error';
 import { bounded } from '../card/checks';
 import { evidenceLines } from '../card/body';
 import { forgeOf } from '../card/push';
+import { collectSeconds } from '../card/catalog';
+import { collected } from '../card/collect';
 import { carried } from '../shared/reply';
 import { code, plain } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
@@ -379,6 +381,59 @@ async function sent(
 }
 
 /**
+ * Numbers the last round's upheld findings, those only a person can check last, and splits the others by the level the pull request's author picked, read now, and the rails into those it fixes at once and those it asks about.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The reviewed state.
+ * @returns Every finding with its id, and the plan, or the failure.
+ */
+async function planned(
+  ports: CardPorts,
+  context: StepContext,
+  state: z.infer<typeof Reviewed>,
+): Promise<
+  Result<
+    { readonly all: z.infer<typeof Finding>[]; readonly plan: ReturnType<typeof planOf> },
+    CallFailure
+  >
+> {
+  const last = state.rounds.at(-1);
+  const upheld = [...(last?.upheld ?? []), ...(last?.personChecks ?? [])];
+  const all = upheld.map((finding, index) => ({ ...finding, id: `F${index + 1}` }));
+  const level = await ports.reviewLevel(context, state.input.item.authorId);
+  if (!level.ok) return level;
+  const rails = { root: state.slot.path, protected: state.project.protected };
+  const fixable = all.filter((finding) => finding.personCheck !== true);
+  return ok({ all, plan: planOf(fixable, level.value, rails) });
+}
+
+/**
+ * Takes the evidence, such as screenshots, of the pull request for a review posted at once, which shows it, at the head the run checked out. A review that fixes first takes it once, after its push; a pull request a run of a card holds takes none, since that run shows its own.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The reviewed state.
+ * @param signal Stops the providers.
+ * @returns The state with each provider's entry, or the state as it was, or the failure.
+ */
+export async function reviewCollected(
+  ports: CardPorts,
+  context: StepContext,
+  state: z.infer<typeof Reviewed>,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Reviewed>, CallFailure>> {
+  if (ports.evidence.size === 0 || state.evidence !== undefined) return ok(state);
+  const opened = await carried(ports, context, 'checked-out', Opened);
+  if (!opened.ok) return opened;
+  const { pull } = opened.value;
+  const held = await ports.pullHeld(context, pull.url);
+  if (!held.ok || held.value) return held.ok ? ok(state) : held;
+  const made = await planned(ports, context, state);
+  if (!made.ok) return made;
+  if (made.value.plan.fix.length > 0) return ok(state);
+  return collected(ports, context, state, signal, collectSeconds, pull.head);
+}
+
+/**
  * Plans the review once per run: the last round's upheld findings, those only a person can check last, numbered F1, F2 and on, which are posted open and never fixed or asked about, the rest split by the level the pull request's author picked, read now, and the rails into those it fixes at once and those it asks about. With a finding to fix, nothing is posted yet: the fix runs first, and the review is posted after it with what it fixed. With none, the review is posted now, every finding open; a review with no finding only comments. It never approves. A forge that cannot post a review stops the run before any fix.
  * @param ports The ports.
  * @param context The step's context.
@@ -402,22 +457,14 @@ export async function posted(
     return err(
       stop(problem(errors, 'error_forge_review_unsupported', { mount, number: pull.number })),
     );
-  const last = state.rounds.at(-1);
-  const upheld = [...(last?.upheld ?? []), ...(last?.personChecks ?? [])];
-  const all = upheld.map((finding, index) => ({ ...finding, id: `F${index + 1}` }));
-  const level = await ports.reviewLevel(context, state.input.item.authorId);
-  if (!level.ok) return level;
-  const rails = { root: state.slot.path, protected: state.project.protected };
-  const plan = planOf(
-    all.filter((finding) => finding.personCheck !== true),
-    level.value,
-    rails,
-  );
-  const planned = { exchanges: 0, turns: [], revised: [], asks: [...plan.ask] };
+  const made = await planned(ports, context, state);
+  if (!made.ok) return made;
+  const { all, plan } = made.value;
+  const opening = { exchanges: 0, turns: [], revised: [], asks: [...plan.ask] };
   if (plan.fix.length > 0) {
     const tree = await ports.tree(state.slot, signal);
     if (!tree.ok) return tree;
-    const review = { ...planned, findings: all, chosen: [...plan.fix] };
+    const review = { ...opening, findings: all, chosen: [...plan.fix] };
     return ok({ ...state, pull, diff: bounded(tree.value.text), review });
   }
   const open = new Set(all.map((finding) => finding.id));
@@ -425,7 +472,7 @@ export async function posted(
   const review = await sent(ports, context, { ...state, pull }, { all, open }, said, signal);
   if (!review.ok) return review;
   const { diff, ...discussion } = review.value;
-  return ok({ ...state, pull, diff, review: { ...planned, ...discussion } });
+  return ok({ ...state, pull, diff, review: { ...opening, ...discussion } });
 }
 
 /**

@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
-import { drawnBy, isFields } from './files.ts';
+import { drawnBy } from './files.ts';
+import { isFields } from './site.ts';
 import { foldersOf, inside, pageLimit } from './site.ts';
 
 /** The most story files shown of a change. */

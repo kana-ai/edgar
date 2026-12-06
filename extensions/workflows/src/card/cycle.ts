@@ -44,6 +44,7 @@ import { verified } from './checks';
 import { current, teamOnly } from './guards';
 import { announced, comment, halted, moved } from './tracker';
 import { carried } from '../shared/reply';
+import { retaken } from './collect';
 import { isPremise, siblingsOf, withOutcomes } from './parts';
 import { partHeld } from './vetting';
 import {
@@ -524,6 +525,39 @@ async function described(
     },
     signal,
   );
+}
+
+/**
+ * Takes the evidence again of a head pushed since the pictures the body shows, and, for a stopped CI repair the run ends on, writes it into the body with CI stopped, since the run still holds the branch and no later step writes the body.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The drafted state.
+ * @param signal Stops the providers and the call.
+ * @returns The state with the evidence, or the failure.
+ */
+export async function retook(
+  ports: CardPorts,
+  context: StepContext,
+  state: DraftedState,
+  signal: AbortSignal,
+): Promise<Result<DraftedState, CallFailure>> {
+  const taken = await retaken(ports, context, state, signal);
+  if (!taken.ok || taken.value.stopping !== true) return taken;
+  const { stopped } = taken.value.ci;
+  const forge = forgeOf(ports, state.project.mount);
+  if (!forge.ok) return forge;
+  if (stopped === null) return taken;
+  const outcome: CiState = { kind: 'stopped', reason: stopped.reason, checks: stopped.checks };
+  const written = await described(
+    ports,
+    context,
+    forge.value,
+    taken.value,
+    outcome,
+    signal,
+    undefined,
+  );
+  return written.ok ? taken : written;
 }
 
 /**
