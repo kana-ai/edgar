@@ -392,6 +392,15 @@ export function closedText(link: string, state: 'merged' | 'closed'): string {
 }
 
 /**
+ * The comment a card gets when its pull request goes back to a draft because another part of its change across repositories ended without a pull request.
+ * @param endings Each such part's repository, ending and reason.
+ * @returns The comment.
+ */
+export function partEndedText(endings: readonly string[]): string {
+  return `I turned the pull request back into a draft: another part of this change ended without a pull request (${cutAtWord(endings.join('; '), 1200)}). Check whether this change is still needed before you merge it, or close it.`;
+}
+
+/**
  * The comment a card gets once its merged fix runs on every fleet of an environment.
  * @param environment The environment.
  * @param fleets The fleets, each with when it got the build.

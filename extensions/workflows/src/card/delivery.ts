@@ -59,6 +59,7 @@ import {
   PullClosed,
   PullConflict,
   PullPushed,
+  PullPartEnded,
   PullReadied,
   Reviewable,
   Vetted,
@@ -495,7 +496,7 @@ export function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] 
       timeoutSeconds: mergeWaitSeconds,
       outlivesDeadline: true,
       input: PullWatch,
-      output: z.union([PullClosed, PullConflict, PullPushed, PullReadied]),
+      output: z.union([PullClosed, PullConflict, PullPushed, PullReadied, PullPartEnded]),
     }),
   ];
 }
@@ -512,8 +513,8 @@ export function endSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 8,
       kind: 'local',
       show: true,
-      jumps: ['ended', 'catch-up-merge', 'pushed-slot', 'merge'],
-      input: z.union([PullClosed, PullConflict, PullPushed, PullReadied]),
+      jumps: ['ended', 'catch-up-merge', 'pushed-slot', 'merge', 'ready'],
+      input: z.union([PullClosed, PullConflict, PullPushed, PullReadied, PullPartEnded]),
       output: z.union([DeployWatch, PullClosed, Halt, Drafted, PullWatch]),
       run: (context, closed) => merged(ports, context, closed),
     }),

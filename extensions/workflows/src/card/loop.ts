@@ -39,7 +39,6 @@ import { planPathLimit, repositoryPath } from './plan';
 import { halted, moved } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
 import { heard } from './questions';
-import { rejudged } from './parts';
 
 /** What the fixer answers: what it changed, with a line for the commit for each finding it fixed, which an answer from before those lines leaves out, and a list that does not fit reads as none, never failing the reply, or why it will not fix a finding. */
 export const FixAnswer = z.union([
@@ -48,7 +47,7 @@ export const FixAnswer = z.union([
 ]);
 
 /**
- * Decides after verify: an ending a part of the change told the run sends the plan back to the planner first, as `rejudged` says; an empty change goes back to the planner, and ends declined once the run planned again as often as it may; a check whose program is missing tells the card and ends the run, and checks that fail on the base commit too fail the run as temporary, since no code change can fix either; a verified change no review round recorded yet goes first to the check for another change that already makes it, and any verified change then to review's stage settings, also when no check ran at all, neither the project's nor a CI's, since its pull request then stays a draft that says so; a refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows, which sends the plan back to the planner with the refusal, and ends the run declined with the refusal on the card once the run planned again as often as it may; nobody is asked.
+ * Decides after verify: an empty change goes back to the planner, and ends declined once the run planned again as often as it may; a check whose program is missing tells the card and ends the run, and checks that fail on the base commit too fail the run as temporary, since no code change can fix either; a verified change no review round recorded yet goes first to the check for another change that already makes it, and any verified change then to review's stage settings, also when no check ran at all, neither the project's nor a CI's, since its pull request then stays a draft that says so; a refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows, which sends the plan back to the planner with the refusal, and ends the run declined with the refusal on the card once the run planned again as often as it may; nobody is asked.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The verified or refused state.
@@ -70,8 +69,6 @@ export async function checked(
     CallFailure
   >
 > {
-  const heard = await rejudged(ports, context, state);
-  if (heard !== undefined) return ok(heard);
   if (!('refusal' in state))
     return ok(new Jump(state.rounds.length === 0 ? 'early-landed' : 'stage-review', state));
   const { refusal, outputs, verify: _verify, ...slotted } = state;
@@ -349,7 +346,7 @@ async function followed(
 }
 
 /**
- * Decides after a review round of card.to-pr with afterRound and follows it, unless an ending a part of the change told the run sends the plan back to the planner first, as `rejudged` says.
+ * Decides after a review round of card.to-pr with afterRound and follows it.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The reviewed state.
@@ -360,8 +357,6 @@ export async function decided(
   context: LocalContext,
   state: z.infer<typeof Reviewed>,
 ): Promise<Result<Awaited<ReturnType<typeof followed>>, CallFailure>> {
-  const heard = await rejudged(ports, context, state);
-  if (heard !== undefined) return ok(heard);
   return ok(await followed(ports, context, afterRound(ports, state)));
 }
 

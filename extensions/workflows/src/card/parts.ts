@@ -1,5 +1,5 @@
 import { ok, type CallFailure, type Result } from '@edgar/core';
-import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
+import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { replanOf } from './implement';
 import { freeze, Plan, PlanAsk, PlanDecline, PlanMove, type PlanPart } from './plan';
@@ -184,37 +184,32 @@ function rejudgeText(heard: readonly HeardPart[]): string {
 }
 
 /**
- * Hears the endings the run's parts told it since it last listened, before the run pays for its next agent step, and sends the plan back to the planner once with each part's ending and reason, so it judges again whether the change is still needed; a run that planned again as often as it may goes on, and the verifier still sees how every part ended.
- * @param ports The ports.
- * @param context The step's context, whose transaction takes the endings.
+ * Sends the plan back to the planner with the parts' endings and reasons, so it judges again whether the change is still needed.
  * @param state A state past the checkout.
- * @returns The jump to the planner, or undefined when no part told anything new or no replan is left.
+ * @param heard The parts' endings.
+ * @returns The jump to the planner, or undefined once the run planned again as often as it may.
  */
-export async function rejudged(
-  ports: CardPorts,
-  context: LocalContext,
+export function rejudged(
   state: z.infer<typeof Slotted>,
-): Promise<Jump<'plan', z.infer<typeof Triaged>> | undefined> {
-  const heard = await ports.hearParts(context);
-  if (heard.length === 0) return undefined;
+  heard: readonly HeardPart[],
+): Jump<'plan', z.infer<typeof Triaged>> | undefined {
   const again = replanOf(state, rejudgeText(heard));
   return again === undefined ? undefined : new Jump('plan', again);
 }
 
 /**
- * Reads how each other part of the run's change stands now, for the verifier; a change in one repository reads nothing.
+ * Reads how each other part of the run's change stands now, in the step's own transaction, and holds the verdict, when there is one, for a part declined or covered, as partHeld says; a change in one repository reads nothing.
  * @param ports The ports.
  * @param context The step's context.
- * @param state A reviewed state.
- * @returns The state with each part's outcome, or the failure to read them.
+ * @param state A reviewed state, or one past the verifier.
+ * @returns The state with each part's outcome.
  */
 export async function withOutcomes<State extends z.infer<typeof Reviewed>>(
   ports: CardPorts,
-  context: StepContext,
+  context: LocalContext,
   state: State,
-): Promise<Result<State, CallFailure>> {
-  if (siblingsOf(state).length === 0) return ok(state);
-  const pulls = await ports.parts(context);
-  if (!pulls.ok) return pulls;
-  return ok({ ...state, partOutcomes: partsOf(state, pulls.value) });
+): Promise<State> {
+  if (siblingsOf(state).length === 0) return state;
+  const partOutcomes = partsOf(state, await ports.partsNow(context));
+  return { ...state, partOutcomes };
 }

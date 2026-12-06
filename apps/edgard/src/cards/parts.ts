@@ -1,8 +1,15 @@
 import type { CardPorts, PartPull } from '@edgar/extension-workflows';
 import type { Project } from '@edgar/configuration';
-import { err, memberId, microUsd, ok, problem, projectId, runId } from '@edgar/core';
-import { transaction, type Database } from '@edgar/database';
-import { createRun, PullWatch, sendSignal, shareCard } from '@edgar/engine';
+import { err, memberId, microUsd, ok, problem, projectId, runId, type RunId } from '@edgar/core';
+import { transaction, type Database, type DatabaseTransaction } from '@edgar/database';
+import {
+  attemptsOf,
+  createRun,
+  partEndedSignal,
+  PullWatch,
+  sendSignal,
+  shareCard,
+} from '@edgar/engine';
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { errors } from '../error';
@@ -18,9 +25,6 @@ const PartInput = z.object({ part: z.object({ of: runId }) });
 /** The trigger key of the run of one part of a change. */
 const partKey = (run: string, project: string) => `part:${run}:${project}`;
 
-/** The signal a part's run keeps on the run that planned its change when it ends declined or covered, once per part; no wait takes it, so the planning run hears it at its next step boundary, and the list of parts reads it. */
-const partEndedSignal = 'part.ended';
-
 /** The most characters of why a part ended that a signal and a list keep. */
 const reasonLimit = 2000;
 
@@ -35,7 +39,7 @@ const PartEnded = z.strictObject({
 const FailureMessage = z.object({ message: z.string().min(1) });
 
 /**
- * Builds the ports of a change across repositories: start a part's run, list the other runs of the change, tell the planning run how a part ended, and hear those endings.
+ * Builds the ports of a change across repositories: start a part's run, list the other runs of the change, in a transaction of its own or the step's, tell the planning run how a part ended, and hear those endings.
  * @param database The worker's database.
  * @param projects The workspace's projects.
  * @returns The ports.
@@ -43,10 +47,11 @@ const FailureMessage = z.object({ message: z.string().min(1) });
 export function partPortsOf(
   database: Database,
   projects: readonly Project[],
-): Pick<CardPorts, 'startPart' | 'parts' | 'endPart' | 'hearParts'> {
+): Pick<CardPorts, 'startPart' | 'parts' | 'partsNow' | 'endPart' | 'hearParts'> {
   return {
     startPart: startPartOf(),
     parts: partsOf(database, projects),
+    partsNow: partsNowOf(projects),
     endPart: endPartOf(),
     hearParts: hearPartsOf(),
   };
@@ -104,7 +109,17 @@ export function startPartOf(): CardPorts['startPart'] {
 }
 
 /**
- * Builds the port that tells the run that planned this run's change how this part ended: a signal kept once per part on that run, in the step's own transaction, which wakes nothing; a run that is no part tells nobody.
+ * Finds the first attempt of a run, the one every retry of it goes back to, which keeps the endings of its change's parts.
+ * @param open The transaction.
+ * @param run The run.
+ * @returns The first attempt.
+ */
+async function firstOf(open: DatabaseTransaction, run: RunId): Promise<RunId> {
+  return (await attemptsOf(open, run)).at(-1) ?? run;
+}
+
+/**
+ * Builds the port that tells the run that planned this run's change how this part ended: a signal kept once per part's run on the first attempt of that run, in the step's own transaction, which wakes nothing, so a retry of that run hears it too; a run that is no part tells nobody.
  * @returns The port.
  */
 export function endPartOf(): CardPorts['endPart'] {
@@ -118,7 +133,7 @@ export function endPartOf(): CardPorts['endPart'] {
     const parent = PartInput.safeParse(own.input).data?.part.of;
     if (parent === undefined) return;
     const sent = await sendSignal(context.transaction, {
-      runId: parent,
+      runId: await firstOf(context.transaction, parent),
       name: partEndedSignal,
       dedupeKey: context.runId,
       payload: {
@@ -137,7 +152,7 @@ export function endPartOf(): CardPorts['endPart'] {
 }
 
 /**
- * Builds the port that takes the endings this run's parts told it and it has not heard yet, oldest first, in the step's own transaction, marking each taken so it is heard once; an ending that cannot be read is taken and skipped.
+ * Builds the port that takes the endings this run's parts told it, or told the first attempt it retries, and no step took yet, oldest first, in the step's own transaction, marking each taken so it is heard once; an ending that cannot be read is taken and skipped.
  * @returns The port.
  */
 export function hearPartsOf(): CardPorts['hearParts'] {
@@ -145,7 +160,7 @@ export function hearPartsOf(): CardPorts['hearParts'] {
     const rows = await context.transaction
       .updateTable('signals')
       .set({ status: 'taken' })
-      .where('run_id', '=', context.runId)
+      .where('run_id', '=', await firstOf(context.transaction, context.runId))
       .where('name', '=', partEndedSignal)
       .where('status', '=', 'kept')
       .returning(['payload', 'created_at', 'id'])
@@ -160,57 +175,75 @@ export function hearPartsOf(): CardPorts['hearParts'] {
 }
 
 /**
- * Builds the port that lists the other runs of a run's change: the run that planned the change and each part's run, by the repository of its project, with the address its latest draft step stored and how it ended without one, as its signal or its failure says.
- * shortcut: the part runs are found by trigger key across projects, with no index on that alone; add one if the runs table grows past a scan per ready step.
+ * Builds the port that lists the other runs of a run's change in a transaction of its own, as `partsIn` reads them.
  * @param database The worker's database.
  * @param projects The workspace's projects.
  * @returns The port.
  */
 export function partsOf(database: Database, projects: readonly Project[]): CardPorts['parts'] {
   return async (context) =>
-    transaction(database, async (open) => {
-      const own = await open
-        .selectFrom('runs')
-        .select('input')
-        .where('id', '=', context.runId)
-        .executeTakeFirstOrThrow();
-      const root = PartInput.safeParse(own.input).data?.part.of ?? context.runId;
-      const rows = await open
-        .selectFrom('runs')
-        .innerJoin('projects', 'projects.id', 'runs.project_id')
-        .select(['projects.slug', 'runs.status', 'runs.failure'])
-        .select((select) => [
-          select
-            .selectFrom('steps')
-            .select('steps.output')
-            .whereRef('steps.run_id', '=', 'runs.id')
-            .where('steps.name', '=', 'draft')
-            .where('steps.output', 'is not', null)
-            .orderBy('steps.seq', 'desc')
-            .limit(1)
-            .as('draft'),
-          select
-            .selectFrom('signals')
-            .select('signals.payload')
-            .where('signals.run_id', '=', root)
-            .where('signals.name', '=', partEndedSignal)
-            .where('signals.status', '<>', 'refused')
-            .where(sql<boolean>`signals.dedupe_key = runs.id::text`)
-            .limit(1)
-            .as('ended'),
-        ])
-        .where((where) =>
-          where.or([
-            where('runs.id', '=', root),
-            where('runs.trigger_key', 'like', `part:${root}:%`),
-          ]),
-        )
-        .where('runs.id', '!=', context.runId)
-        .execute();
-      return ok(rows.flatMap((row) => pullOf(projects, row)));
-    });
+    transaction(database, async (open) => ok(await partsIn(open, projects, context.runId)));
 }
 
+/**
+ * Builds the port that lists the other runs of a run's change in the step's own transaction, as `partsIn` reads them.
+ * @param projects The workspace's projects.
+ * @returns The port.
+ */
+export function partsNowOf(projects: readonly Project[]): CardPorts['partsNow'] {
+  return async (context) => partsIn(context.transaction, projects, context.runId);
+}
+
+/** One run of a change across repositories, as the list of parts reads it: the newest attempt of each part, or of the run that planned the change. */
+interface PartRow {
+  readonly slug: string;
+  readonly status: string;
+  readonly failure: unknown;
+  readonly draft: unknown;
+  readonly ended: unknown;
+}
+
+/**
+ * Lists the other runs of a run's change: the run that planned the change and each part's run, each by its newest attempt, so a part retried after it ended is judged by its retry, by the repository of its project, with the address that attempt's latest draft step stored and how it ended without one, as its signal or its failure says; the run's own attempts are left out.
+ * shortcut: the part runs are found by trigger key across projects, with no index on that alone; add one if the runs table grows past a scan per ready step.
+ * @param open The transaction.
+ * @param projects The workspace's projects.
+ * @param run The run.
+ * @returns The other runs.
+ */
+async function partsIn(
+  open: DatabaseTransaction,
+  projects: readonly Project[],
+  run: RunId,
+): Promise<PartPull[]> {
+  const own = await open
+    .selectFrom('runs')
+    .select('input')
+    .where('id', '=', run)
+    .executeTakeFirstOrThrow();
+  const root = await firstOf(open, PartInput.safeParse(own.input).data?.part.of ?? run);
+  const rows = await sql<PartRow>`
+    WITH RECURSIVE planner (id, depth) AS (
+      SELECT id, 0 FROM runs WHERE id = ${root}
+      UNION ALL
+      SELECT r.id, p.depth + 1 FROM runs r JOIN planner p ON r.retry_of = p.id WHERE p.depth < 50
+    ), members (id, family, depth) AS (
+      SELECT id, id, 0 FROM runs WHERE id = ${root}
+      UNION ALL
+      SELECT r.id, r.id, 0 FROM runs r JOIN planner p ON starts_with(r.trigger_key, 'part:' || p.id || ':')
+      UNION ALL
+      SELECT r.id, m.family, m.depth + 1 FROM runs r JOIN members m ON r.retry_of = m.id WHERE m.depth < 50
+    )
+    SELECT DISTINCT ON (m.family) projects.slug, runs.status, runs.failure,
+      (SELECT s.output FROM steps s WHERE s.run_id = runs.id AND s.name = 'draft' AND s.output IS NOT NULL ORDER BY s.seq DESC LIMIT 1) AS draft,
+      (SELECT g.payload FROM signals g WHERE g.run_id = ${root} AND g.name = ${partEndedSignal} AND g.status <> 'refused' AND g.dedupe_key = runs.id::text LIMIT 1) AS ended
+    FROM members m
+    JOIN runs ON runs.id = m.id
+    JOIN projects ON projects.id = runs.project_id
+    WHERE m.family NOT IN (SELECT family FROM members WHERE id = ${run})
+    ORDER BY m.family, runs.created_at DESC, runs.id DESC`.execute(open);
+  return rows.rows.flatMap((row) => pullOf(projects, row));
+}
 /**
  * Reads how a run ended without a pull request: declined or covered, as its signal says, or failed, with its failure's message.
  * @param row The run's state, stored failure and kept signal.

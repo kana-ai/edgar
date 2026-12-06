@@ -28,6 +28,7 @@ import {
   mergeSteps,
   repairSteps,
 } from './delivery';
+import { withHearings } from './hearing';
 import { answered, checked, decided, fixed, unblocked } from './loop';
 import { asked, Confirmed, confirmed, triaged } from './triage';
 import { released, vetted } from './vetting';
@@ -542,14 +543,14 @@ function vetSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The card.to-pr workflow: from a card to a pull request a person merges, ready, or a draft that says why when the verifier held the change or no check ran on it, caught up with its base when it conflicts. Every outside effect comes through the ports; the forge, and so the push credentials, is called only from remote steps on the host, never from an agent. An implementer or review loop that gets stuck, a fixer that refuses and a change that grows past the knobs send the plan back to the planner in the same checkout, at most `maxReplans` times a run, and the run ends declined only once those are spent; the CI repair parks on a person past `max_repairs`. Every run ends at the last step, after the card was told how it ended.
+ * The card.to-pr workflow: from a card to a pull request a person merges, ready, or a draft that says why when the verifier held the change or no check ran on it, caught up with its base when it conflicts. Every outside effect comes through the ports; the forge, and so the push credentials, is called only from remote steps on the host, never from an agent. An implementer or review loop that gets stuck, a fixer that refuses and a change that grows past the knobs send the plan back to the planner in the same checkout, at most `maxReplans` times a run, and the run ends declined only once those are spent; the CI repair parks on a person past `max_repairs`. Every agent step after the plan is heard first, as `withHearings` says, so a part of a change across repositories that was declined or covered reaches the run before it pays for the next agent step. Every run ends at the last step, after the card was told how it ended.
  * @param ports Every outside effect.
  * @returns The checked workflow, or the first problem with its definition.
  */
 export function cardToPr(ports: CardPorts): Result<Workflow, Problem> {
   return defineWorkflow({
     name: cardWorkflow,
-    steps: [
+    steps: withHearings(ports, [
       ...changeSteps(ports),
       ...implementSteps(ports),
       ...reviewSteps(ports),
@@ -561,6 +562,6 @@ export function cardToPr(ports: CardPorts): Result<Workflow, Problem> {
       ...catchUpSteps(ports),
       ...mergeSteps(ports),
       ...endSteps(ports),
-    ],
+    ]),
   });
 }

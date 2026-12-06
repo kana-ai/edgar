@@ -4,6 +4,7 @@ import { ProjectFile } from '@edgar/configuration';
 import { ok, runId, upstreamId, type RunId } from '@edgar/core';
 import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
+import { sql } from 'kysely';
 import {
   allowCard,
   disallowCard,
@@ -12,7 +13,7 @@ import {
   resumeWork,
   type LocalContext,
 } from '@edgar/engine';
-import { endPartOf, hearPartsOf, partsOf, startPartOf } from '../../src/cards/parts';
+import { endPartOf, hearPartsOf, partsNowOf, partsOf, startPartOf } from '../../src/cards/parts';
 import { seedProject, seedRun, seedStep } from '../handlers/seed';
 
 const fresh = await freshDatabase();
@@ -117,10 +118,54 @@ const declined = {
  * @param run The run that ended.
  * @returns Once told.
  */
-async function end(run: RunId) {
+async function end(run: RunId, reason: string = declined.reason) {
   return transaction(fresh.database, async (open) =>
-    ok(await endPartOf()({ runId: run, step: 'ended', transaction: open }, declined)),
+    ok(
+      await endPartOf()(
+        { runId: run, step: 'ended', transaction: open },
+        { ending: 'declined', reason },
+      ),
+    ),
   );
+}
+
+/**
+ * Starts a retry of a run with its input, as a person's comment on its card does.
+ * @param run The run it retries.
+ * @param project The run's project.
+ * @returns The retry.
+ */
+async function retry(run: RunId, project: Awaited<ReturnType<typeof seedProject>>) {
+  const { input } = await fresh.database
+    .selectFrom('runs')
+    .select('input')
+    .where('id', '=', run)
+    .executeTakeFirstOrThrow();
+  const columns = {
+    trigger_key: `retry:comment:${run}`,
+    retry_of: run,
+    retry_from_stage: 0,
+    input,
+  };
+  return runId.parse(await seedRun(fresh.database, project, columns));
+}
+
+/**
+ * Marks a run failed with a message, as a step that failed does.
+ * @param run The run.
+ * @param message Why it failed.
+ * @returns Once marked.
+ */
+async function failed(run: RunId, message: string): Promise<void> {
+  await fresh.database
+    .updateTable('runs')
+    .set({
+      status: 'failed',
+      finished_at: new Date('2026-01-01T10:00:00Z'),
+      failure: jsonb({ kind: 'internal', message }),
+    })
+    .where('id', '=', run)
+    .execute();
 }
 
 /**
@@ -290,5 +335,60 @@ describe('a change across repositories', () => {
         },
       ]),
     );
+  });
+
+  test('keeps at most the reason a list keeps', async () => {
+    const { run, part } = await planWithPart();
+    await end(part, 'premise '.repeat(400));
+    const heard = await hear(run);
+    if (!heard.ok) throw new Error('nothing heard');
+    expect(heard.value[0]?.reason).toHaveLength(2000);
+  });
+
+  test('a part retried after it declined is judged by its newest attempt, and the run that planned the change hears both endings, oldest kept first', async () => {
+    const { run, part } = await planWithPart();
+    const read = partsOf(fresh.database, workspace);
+    await end(part, 'The fault is already fixed.');
+    const again = await retry(part, api);
+    expect(await read({ runId: run, step: 'vet' })).toEqual(ok([]));
+    await end(again, 'It was covered after all.');
+    const covered = { ending: 'declined', reason: 'It was covered after all.' } as const;
+    expect(await read({ runId: run, step: 'vet' })).toEqual(
+      ok([{ repository: 'octo/api', url: null, ending: covered }]),
+    );
+    await fresh.database
+      .updateTable('signals')
+      .set({ created_at: sql<Date>`created_at + interval '1 hour'` })
+      .where('dedupe_key', '=', part)
+      .execute();
+    expect(await hear(run)).toEqual(
+      ok([
+        { project: 'api', ...covered },
+        { project: 'api', ending: 'declined', reason: 'The fault is already fixed.' },
+      ]),
+    );
+    await failed(await retry(again, api), 'The checks broke.');
+    expect(await read({ runId: run, step: 'vet' })).toEqual(
+      ok([
+        {
+          repository: 'octo/api',
+          url: null,
+          ending: { ending: 'failed', reason: 'The checks broke.' },
+        },
+      ]),
+    );
+  });
+
+  test('a retry of the run that planned the change hears what its parts told the first attempt, and lists them in its own step transaction', async () => {
+    const { run, part } = await planWithPart();
+    await end(part);
+    const again = await retry(run, web);
+    expect(await hear(again)).toEqual(ok([{ project: 'api', ...declined }]));
+    expect(await hear(run)).toEqual(ok([]));
+    const listed = await transaction(fresh.database, async (open) =>
+      ok(await partsNowOf(workspace)({ runId: again, step: 'vet', transaction: open })),
+    );
+    expect(listed).toEqual(ok([{ repository: 'octo/api', url: null, ending: declined }]));
+    expect(await partsOf(fresh.database, workspace)({ runId: part, step: 'vet' })).toEqual(ok([]));
   });
 });

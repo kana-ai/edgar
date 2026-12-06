@@ -57,6 +57,7 @@ export {
   defineWorkflow,
   deriveCallKey,
   Cancel,
+  isJump,
   Jump,
   workflowFingerprint,
   type AgentStep,
@@ -184,6 +185,7 @@ export { createRun, type CreatedRun, type NewRun } from './store/runs';
 export { mountState } from './store/state';
 export {
   consumeSignal,
+  partEndedSignal,
   pullSignal,
   sendSignal,
   type SignalInput,
@@ -220,6 +222,7 @@ export { type PollOptions, type PollTally } from './feeds/types';
 export { type RunItem } from './feeds/items';
 export { filedCard, trackerCard } from './feeds/mirror';
 export {
+  attemptsOf,
   claimWriter,
   pullRuns,
   releaseWriter,

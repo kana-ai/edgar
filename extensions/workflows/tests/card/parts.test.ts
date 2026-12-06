@@ -4,7 +4,7 @@ import type { z } from 'zod';
 import { cardToPr } from '../../src/card/workflow';
 import type { HeardPart, PartEnded } from '../../src/shared/ports';
 import type { Halt as HaltState } from '../../src/shared/state';
-import { base, drive, ports, run, world, type World } from '../shared/world';
+import { base, drive, made, ports, run, world, type World } from '../shared/world';
 
 /** A halt a run ends with. */
 type Halt = z.infer<typeof HaltState>;
@@ -170,7 +170,7 @@ describe('a change across repositories', () => {
     expect(state.log).not.toContain('agent:plan');
     expect(state.log).not.toContain('owe:reaction:seen');
     expect(state.started).toEqual([]);
-    expect(state.drafts[0]?.body).toContain('- `octo/api`: not opened yet');
+    expect(state.drafts[0]?.body).toContain('- `octo/api`: https://example.com/octo/api/pull/3');
     expect(state.edits[0]?.body).toContain('- `octo/api`: https://example.com/octo/api/pull/3');
   });
 });
@@ -224,7 +224,38 @@ describe('a part that ends without a pull request', () => {
     expect(state.endedParts).toEqual([]);
   });
 
-  test("the run that planned the change hears a part's decline before its next agent step, and its planner judges the change again once", async () => {
+  test.each<[string, Halt]>([
+    [
+      'as a person decided',
+      {
+        halt: {
+          code: 'error_flow_decided',
+          kind: 'rejected',
+          message: 'Nothing to change, as a person decided: the fault is gone.',
+          fix: 'Nothing to do.',
+        },
+      },
+    ],
+  ])(
+    'tells the run that planned the change it ended declined when it ended %s',
+    async (_name, halt) => {
+      const state = world();
+      await drive(flow(state), state, halt, 'ended');
+      expect(state.endedParts).toEqual([{ ending: 'declined', reason: halt.halt.message }]);
+    },
+  );
+
+  test('cuts a long reason at a word within the limit a run keeps', async () => {
+    const state = world();
+    const long: Halt = { halt: { ...declined.halt, message: `${'premise '.repeat(400)}gone` } };
+    await drive(flow(state), state, long, 'ended');
+    const reason = state.endedParts[0]?.reason ?? '';
+    expect(reason.length).toBeLessThanOrEqual(2001);
+    expect(reason.length).toBeGreaterThan(1900);
+    expect(long.halt.message.startsWith(reason.replace(/…$/, ''))).toBe(true);
+  });
+
+  test("the run that planned the change hears a part's decline before its first agent step after the plan, and its planner judges the change again once", async () => {
     const state = twoProjects();
     state.replies.plan = planWith(state, [{ project: 'api' }]);
     state.heardParts = [heard];
@@ -236,10 +267,9 @@ describe('a part that ends without a pull request', () => {
     expect(plans[1]).toContain('an earlier commit already fixed the fault');
     expect(plans[1]).toContain('the premise this change shares with it is wrong, already fixed');
     const agents = state.log.filter((entry) => entry.startsWith('agent:'));
-    expect(agents.slice(0, 5)).toEqual([
+    expect(agents.slice(0, 4)).toEqual([
       'agent:triage',
       'agent:plan',
-      'agent:implement',
       'agent:plan',
       'agent:implement',
     ]);
@@ -259,57 +289,267 @@ describe('a part that ends without a pull request', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.cancelled?.code).toBe('error_flow_declined');
-    expect(state.log).not.toContain('agent:review');
+    expect(state.log).not.toContain('agent:implement');
   });
 
-  test('the verifier and the pull request body see how every other part ended, and the verifier is told to hold when a part disproved the premise', async () => {
+  test('an ending heard during review is heard before the bouncer, so no bounce is paid for', async () => {
     const state = twoProjects();
     state.replies.plan = planWith(state, [{ project: 'api' }]);
-    state.partPulls = [
-      { repository: 'octo/api', url: null, ending: { ending: 'declined', reason: heard.reason } },
+    state.effects.review = [
+      (next) => {
+        next.heardParts = [heard];
+      },
     ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const agents = state.log.filter((entry) => entry.startsWith('agent:'));
+    const review = agents.indexOf('agent:review');
+    expect(agents.slice(review, review + 2)).toEqual(['agent:review', 'agent:plan']);
+  });
+
+  test('with no replan left, an ending heard in the review loop goes straight to the verifier, which holds the change as a draft', async () => {
+    const state = spentWorld();
+    state.effects.review = [
+      (next) => {
+        next.heardParts = [heard];
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.prompts.filter((prompt) => prompt.startsWith('Triage chose'))).toHaveLength(3);
+    expect(state.log).not.toContain('agent:bounce');
+    expect(state.log).not.toContain('agent:fix');
+    expect(state.log).toContain('agent:vet');
+    expect(state.log).not.toContain('forge:ready');
+    expect(state.stored.get('ready')).toMatchObject({ vetting: { verdict: 'hold' } });
+  });
+
+  test('with no replan left and nothing built yet, an ending heard before the implementer declines the run with the part reason', async () => {
+    const state = spentWorld();
+    state.effects.plan = [
+      () => undefined,
+      () => undefined,
+      (next) => {
+        next.heardParts = [heard];
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(driven.cancelled?.message).toContain('an earlier commit already fixed the fault');
+    expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(2);
+  });
+
+  test('the verifier and the pull request body see how every other part ended, and Edgar holds the change itself, whatever the verifier answers', async () => {
+    const state = twoProjects();
+    state.replies.plan = planWith(state, [{ project: 'api' }]);
+    state.partPulls = [declinedApi];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     const vet = state.prompts.find((prompt) =>
       prompt.startsWith('Read the change in the checkout'),
     );
     expect(vet).toContain(`- octo/api: declined: ${heard.reason}`);
-    expect(vet).toContain('choose "hold"');
+    expect(vet).toContain('Edgar holds this change as a draft');
+    expect(vet).not.toContain('asking whether this pull request is still needed');
+    expect(state.drafts[0]?.body).toContain(`- \`octo/api\`: declined: ${heard.reason}`);
     expect(state.edits[0]?.body).toContain(`- \`octo/api\`: declined: ${heard.reason}`);
+    expect(state.edits[0]?.body).toContain('is this pull request still needed?');
+    expect(state.log).not.toContain('forge:ready');
   });
 
-  test('a pull request already open is judged again by the verifier when a part declines after it opened, held as a draft with its question, once', async () => {
+  test('a hold for a check only a person can run and a hold for a declined part compose: the draft keeps both, and its question asks both', async () => {
+    const state = twoProjects();
+    state.replies.plan = planWith(state, [{ project: 'api' }]);
+    state.partPulls = [declinedApi];
+    state.replies.review = JSON.stringify({
+      findings: [
+        {
+          id: 'f1',
+          path: 'src/store.ts',
+          severity: 'blocker',
+          summary: 'No live run against a real database server.',
+          personCheck: true,
+        },
+      ],
+    });
+    state.replies.bounce = JSON.stringify({
+      upheld: [{ id: 'f1', evidence: 'The session has no database server.', personCheck: true }],
+      dropped: [],
+      risk: 'low',
+      riskReason: 'One handler changes.',
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).not.toContain('forge:ready');
+    const held = state.stored.get('ready');
+    expect(held).toMatchObject({
+      vetting: {
+        verdict: 'hold',
+        recommendation: 'stop',
+        personChecks: ['No live run against a real database server (src/store.ts)'],
+        partEndings: [`octo/api: declined: ${heard.reason}`],
+      },
+    });
+    const question = state.edits.at(-1)?.body ?? '';
+    expect(question).toContain('No live run against a real database server');
+    expect(question).toContain('is this pull request still needed?');
+  });
+
+  test('an ending heard during the review is taken when the verifier starts, so it is judged once and never again after the pull request opens', async () => {
+    const state = twoProjects();
+    state.replies.plan = planWith(state, [{ project: 'api' }]);
+    state.effects.bounce = [
+      (next) => {
+        next.heardParts = [heard];
+        next.partPulls = [declinedApi];
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.prompts.filter((prompt) => prompt.startsWith('Triage chose'))).toHaveLength(1);
+    expect(state.log).not.toContain('agent:revet');
+    expect(state.stored.get('ready')).toMatchObject({ vetting: { verdict: 'hold' } });
+  });
+
+  test('a pull request already open is held as a draft with its question when a part declines after it opened, with no second look paid for, once', async () => {
     const state = twoProjects();
     state.replies.plan = planWith(state, [{ project: 'api' }]);
     state.effects.vet = [
       (next) => {
         next.heardParts = [heard];
-        next.partPulls = [
-          {
-            repository: 'octo/api',
-            url: null,
-            ending: { ending: 'declined', reason: heard.reason },
-          },
-        ];
+        next.partPulls = [declinedApi];
       },
     ];
-    state.replies.revet = JSON.stringify({
-      untested: [],
-      risk: 'medium',
-      riskReason: 'The api part found the fault already fixed',
-      verdict: 'hold',
-      question: 'The api part found the fault already fixed: is this pull request still needed?',
-      recommendation: 'stop',
-    });
     const workflow = flow(state);
     const driven = await drive(workflow, state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log.filter((entry) => entry === 'agent:revet')).toHaveLength(1);
-    expect(state.prompts.at(-1)).toContain(`- octo/api: declined: ${heard.reason}`);
+    expect(state.log).not.toContain('agent:revet');
     expect(state.log).not.toContain('forge:ready');
+    expect(state.edits.at(-1)?.body).toContain(`- \`octo/api\`: declined: ${heard.reason}`);
     expect(state.edits.at(-1)?.body).toContain('is this pull request still needed?');
+    expect(state.stored.get('ready')).toMatchObject({
+      vetting: { verdict: 'hold', recommendation: 'stop', risk: 'medium' },
+    });
     state.log.length = 0;
     await drive(workflow, state, state.stored.get('ready'), 'revet-gate');
     expect(state.log).not.toContain('agent:revet');
+    expect(state.log).not.toContain('forge:ready');
+  });
+
+  test('an ending heard after CI stopped holds the draft with no second look, so nothing claims CI passed', async () => {
+    const state = twoProjects();
+    state.replies.plan = planWith(state, [{ project: 'api' }]);
+    state.limits = { ...state.limits, ciWaitMinutes: 0 };
+    state.checks = [[{ id: '1', name: 'build', verdict: 'pending' }]];
+    state.effects.vet = [
+      (next) => {
+        next.heardParts = [heard];
+        next.partPulls = [declinedApi];
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure?.code).toBe('error_ci_stopped');
+    expect(driven.failure?.message).toContain('timed_out');
+    expect(state.log).not.toContain('agent:revet');
+    expect(state.log).not.toContain('forge:ready');
+    expect(state.edits.at(-1)?.body).toContain('is this pull request still needed?');
+  });
+
+  test('a CI repair after the pull request opened is not paid for once a part declined: the run stops on the failing check and the pull request stays a draft', async () => {
+    const state = twoProjects();
+    state.replies.plan = planWith(state, [{ project: 'api' }]);
+    const failed = { id: '1', name: 'build', verdict: 'failed' } as const;
+    const passed = { ...failed, verdict: 'passed' } as const;
+    state.checks = [[failed], [failed], [failed], [passed], [failed]];
+    state.effects.vet = [
+      (next) => {
+        next.heardParts = [heard];
+        next.partPulls = [declinedApi];
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure?.code).toBe('error_ci_stopped');
+    expect(driven.failure?.message).toContain('real_failures (build)');
+    expect(state.log).not.toContain('agent:ci-fix');
+    expect(state.log).not.toContain('forge:ready');
+    expect(state.edits.at(-1)?.body).toContain('is this pull request still needed?');
+  });
+
+  test('a ready pull request waiting for its merge hears a part decline once: back to a draft with the body written again, and the card told why', async () => {
+    const state = twoProjects();
+    state.replies.plan = planWith(state, [{ project: 'api' }]);
+    const workflow = flow(state);
+    await drive(workflow, state, team);
+    expect(state.log).toContain('forge:ready');
+    state.log.length = 0;
+    state.heardParts = [heard];
+    state.partPulls = [declinedApi];
+    const word = {
+      number: 7,
+      state: 'part_ended',
+      url: 'https://example.com/octo/example/pull/7',
+      head: made,
+    };
+    const driven = await drive(workflow, state, word, 'merged');
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain('forge:toDraft');
+    expect(state.log).not.toContain('forge:ready');
+    expect(state.edits.at(-1)?.body).toContain('is this pull request still needed?');
+    const told = state.owed.filter((write) => write.slot.startsWith('comment:part_ended_1'));
+    expect(told).toHaveLength(1);
+    expect(told[0]?.desired).toContain('another part of this change ended without a pull request');
+    state.log.length = 0;
+    await drive(workflow, state, word, 'merged');
+    expect(state.log).not.toContain('forge:toDraft');
+    expect(state.owed.filter((write) => write.slot.startsWith('comment:part_ended'))).toHaveLength(
+      1,
+    );
+  });
+});
+
+/** The api part's outcome once its planner declined. */
+const declinedApi = {
+  repository: 'octo/api',
+  url: null,
+  ending: { ending: 'declined', reason: heard.reason },
+} as const;
+
+/**
+ * A world whose run that planned a change with an api part plans again twice, for an implementer that found the plan wrong, so no replan is left.
+ * @returns The world.
+ */
+function spentWorld(): World {
+  const state = twoProjects();
+  state.replies.plan = planWith(state, [{ project: 'api' }]);
+  state.partPulls = [declinedApi];
+  const good = state.replies.implement ?? '';
+  const wrong = JSON.stringify({ replan: 'The plan names the wrong handler.' });
+  state.replies.implement = wrong;
+  state.effects.implement = [
+    () => undefined,
+    () => undefined,
+    (next) => {
+      next.replies.implement = good;
+    },
+  ];
+  return state;
+}
+
+describe('the hearing of part endings', () => {
+  test('every agent step a run that planned a change can reach after its plan is heard first, and nothing jumps past its hearing', () => {
+    const steps = flow(world()).steps;
+    const before = new Set(['triage', 'analyze', 'plan']);
+    const agents = steps.filter((step) => step.kind === 'agent' && !before.has(step.name));
+    expect(agents.map((step) => step.name).sort()).toEqual(
+      ['bounce', 'catch-up', 'ci-fix', 'fix', 'implement', 'review', 'revet', 'vet'].sort(),
+    );
+    for (const agent of agents) {
+      const index = steps.findIndex((step) => step.name === agent.name);
+      expect(steps[index - 1]?.name).toBe(`hear-${agent.name}`);
+      const past = steps.filter(
+        (step) => step.kind === 'local' && (step.jumps ?? []).includes(agent.name),
+      );
+      expect(past.map((step) => step.name)).toEqual([]);
+    }
   });
 });

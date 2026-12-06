@@ -714,6 +714,7 @@ export function ports(state: World): CardPorts {
     },
     filed: async () => ok(state.filed),
     parts: async () => ok(state.partPulls),
+    partsNow: async () => state.partPulls,
     endPart: async (_context, ended) => {
       state.endedParts.push(ended);
     },

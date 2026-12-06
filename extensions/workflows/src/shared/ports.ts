@@ -190,9 +190,11 @@ export interface CardPorts {
   readonly filed: (context: StepContext) => Promise<Result<FiledCard | undefined, CallFailure>>;
   /** Lists the other runs of this run's change, for a change across repositories: the pull request each opened so far, and how each that ended without one ended. */
   readonly parts: (context: StepContext) => Promise<Result<readonly PartPull[], CallFailure>>;
+  /** Lists the other runs of this run's change as `parts` does, in the step's own transaction. */
+  readonly partsNow: (context: LocalContext) => Promise<readonly PartPull[]>;
   /** Tells the run that planned this run's change, when this run is one of its parts, that it ended declined or covered and why, as a signal kept once on that run, in the step's own transaction; a run that is no part tells nobody. */
   readonly endPart: (context: LocalContext, ended: PartEnded) => Promise<void>;
-  /** Takes the endings this run's parts told it and it has not heard yet, oldest first, in the step's own transaction, so each is heard once. */
+  /** Takes the endings this run's parts told it, or told an earlier attempt it retries, and it has not heard yet, oldest first, in the step's own transaction, so each is heard once. */
   readonly hearParts: (context: LocalContext) => Promise<readonly HeardPart[]>;
   /** Counts the pull requests opened lately, in the step's own transaction. */
   readonly pace: (context: LocalContext) => Promise<PullPace>;

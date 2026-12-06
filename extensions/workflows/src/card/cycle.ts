@@ -33,6 +33,7 @@ import {
   heldText,
   overrodeText,
   openedText,
+  partEndedText,
   pullLink,
   pullsReady,
   ranOf,
@@ -43,6 +44,8 @@ import { verified } from './checks';
 import { current, teamOnly } from './guards';
 import { announced, comment, halted, moved } from './tracker';
 import { carried } from '../shared/reply';
+import { withOutcomes } from './parts';
+import { partHeld } from './vetting';
 import {
   Drafted,
   keptName,
@@ -54,6 +57,7 @@ import {
   type Moved,
   type PullClosed,
   type PullConflict,
+  type PullPartEnded,
   type PullPushed,
   type PullReadied,
   type Vetted,
@@ -925,7 +929,7 @@ async function reopened(
 }
 
 /**
- * Tells the card the forge's word: merged, which moves the card to testing and waits for the fix to run when the project names its releases and the forge named the merge commit, or else moves it to done, since nothing would ever move it on, and goes to the last step; or closed without a merge, which moves the card to waiting, handed to the person who asked for the run, and hands the problem to the last step. A word that leaves the pull request open goes on as `reopened` says.
+ * Tells the card the forge's word: merged, which moves the card to testing and waits for the fix to run when the project names its releases and the forge named the merge commit, or else moves it to done, since nothing would ever move it on, and goes to the last step; or closed without a merge, which moves the card to waiting, handed to the person who asked for the run, and hands the problem to the last step. A word that leaves the pull request open goes on as `reopened` says, and another part of the change that ended declined or covered as `partEndedOn` says.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param closed What the merge wait received.
@@ -938,18 +942,20 @@ export async function merged(
     | z.infer<typeof PullClosed>
     | z.infer<typeof PullConflict>
     | z.infer<typeof PullPushed>
-    | z.infer<typeof PullReadied>,
+    | z.infer<typeof PullReadied>
+    | z.infer<typeof PullPartEnded>,
 ): Promise<
   Result<
     | z.infer<typeof DeployWatch>
     | Jump<'ended', z.infer<typeof PullClosed> | z.infer<typeof Halt>>
-    | Jump<'catch-up-merge' | 'pushed-slot', DraftedState>
+    | Jump<'catch-up-merge' | 'pushed-slot' | 'ready', DraftedState>
     | Jump<'merge', z.infer<typeof PullWatch>>,
     CallFailure
   >
 > {
   const state = await resting(ports, context);
   if (!state.ok) return state;
+  if (closed.state === 'part_ended') return ok(await partEndedOn(ports, context, state.value));
   if (closed.state === 'pushed' || closed.state === 'conflicting' || closed.state === 'ready')
     return ok(await reopened(ports, context, state.value, closed));
   const link = pullLink(state.value.project.repository, closed);
@@ -963,6 +969,29 @@ export async function merged(
   const watch = deployWatchOf(ports, state.value, closed);
   await moved(ports, context, state.value, watch === undefined ? 'done' : 'testing');
   return ok(watch ?? new Jump('ended', closed));
+}
+
+/**
+ * Judges a resting pull request again once another part of its change told the run that it ended: the endings are taken, how every part stands is read, and a part declined or covered holds the change, as partHeld says, and tells the card why once for each new ending, before ready writes the body again and turns the pull request back into a draft, under the rule a person's mark keeps on the head Edgar last decided on; a word with nothing that holds goes back to the wait.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction takes the endings and joins the comment.
+ * @param state The state the wait rests on.
+ * @returns The jump to ready, or back to the wait.
+ */
+async function partEndedOn(
+  ports: CardPorts,
+  context: LocalContext,
+  state: DraftedState,
+): Promise<Jump<'ready', DraftedState> | Jump<'merge', z.infer<typeof PullWatch>>> {
+  await ports.hearParts(context);
+  const read = await withOutcomes(ports, context, state);
+  const vetting = partHeld(read.vetting, read);
+  const { partEndings } = vetting;
+  if (partEndings === undefined || partEndings === state.vetting.partEndings)
+    return new Jump('merge', watchOf(state));
+  const event = `part_ended_${partEndings.length}` as const;
+  await comment(ports, context, read, event, partEndedText(partEndings));
+  return new Jump('ready', { ...read, vetting });
 }
 
 /**
