@@ -15,17 +15,15 @@ export type LoadMounts = (
   environment: Environment,
 ) => Promise<Result<readonly ExtensionMount[], Problems>>;
 
-/** Where the engine logs, where a bug in a timer goes, the systemd watchdog each healthy heartbeat pings and the worker it last killed, how mounts load (tests replace it), where agent sessions live, when this worker runs them, how many worker processes the deployment runs, the web console's address, the address pull requests link kept images under, the workspace's time zone, and the clock (tests replace it). */
+/** Where the engine logs, where a bug in a timer goes, the systemd watchdog each healthy heartbeat pings and the worker it last killed, how mounts load (tests replace it), where agent sessions live, when this worker runs them, the web console's address, the address pull requests link kept images under, and the workspace's time zone. */
 export interface EngineContext {
   readonly logger: Logger;
   readonly fatal: (thrown: unknown) => void;
-  readonly processes?: number;
   readonly load?: LoadMounts;
   readonly sessions?: SessionSettings | undefined;
   readonly web?: string | undefined;
   readonly publicAddress?: string | undefined;
   readonly timeZone?: string | undefined;
-  readonly now?: () => Date;
   readonly watchdog?: (() => Promise<void>) | undefined;
   readonly watchdogKilled?: string | undefined;
 }

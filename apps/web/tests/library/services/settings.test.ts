@@ -1031,7 +1031,6 @@ describe('loadSettings', () => {
       when: {
         waiting: chatOnly,
         finished: chatOnly,
-        failed: { chat: true, email: true },
         keyRefused: { chat: false, email: true },
         dailySummary: { chat: false, email: false },
       },

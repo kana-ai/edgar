@@ -39,90 +39,36 @@ function contextOf(
   };
 }
 
-const budget: Notice = { kind: 'health', state: 'budget', summary: 'A run spent its budget.' };
-
-/**
- * Builds the context of a notifier that sends health notices.
- * @param fetch The fake fetcher.
- * @param state The mount's state.
- * @returns The context.
- */
-function healthContext(fetch: EmailContext['fetch'], state: ExtensionState): EmailContext {
-  return { ...contextOf(fetch, state), options: { to: ['team@example.com'], on: ['health'] } };
-}
-
 afterEach(() => {
   setSystemTime();
 });
 
-describe('emailNotifier budget notices', () => {
-  test('sends one mail for two budget notices ten minutes apart, and another after the hour', async () => {
-    const fake = replay([answer(202, null), answer(202, null)]);
-    const notifier = emailNotifier(healthContext(fake.fetch, memoryState().state));
-    setSystemTime(new Date('2099-01-01T09:00:00.000Z'));
-    expect(await notifier.post({ operationId: 'op-b1', notice: budget }, signal)).toEqual({
-      ok: true,
-      value: { thread: 'op-b1' },
-    });
-    setSystemTime(new Date('2099-01-01T09:10:00.000Z'));
-    expect(await notifier.post({ operationId: 'op-b2', notice: budget }, signal)).toEqual({
-      ok: true,
-      value: { thread: 'op-b2' },
-    });
-    expect(fake.sent).toHaveLength(1);
-    setSystemTime(new Date('2099-01-01T10:00:00.001Z'));
-    await notifier.post({ operationId: 'op-b3', notice: budget }, signal);
-    expect(fake.sent).toHaveLength(2);
-  });
-
-  test('keeps no budget time when SendGrid refuses the mail, so the next budget notice is sent', async () => {
-    const fake = replay([await fixture('errors/sender'), answer(202, null)]);
-    const memory = memoryState();
-    const notifier = emailNotifier(healthContext(fake.fetch, memory.state));
-    setSystemTime(new Date('2099-01-01T09:00:00.000Z'));
-    expect(await notifier.post({ operationId: 'op-b4', notice: budget }, signal)).toMatchObject({
-      ok: false,
-      error: { code: 'error_email_denied' },
-    });
-    expect(memory.entries.has('budget')).toBe(false);
-    setSystemTime(new Date('2099-01-01T09:10:00.000Z'));
-    await notifier.post({ operationId: 'op-b5', notice: budget }, signal);
-    expect(fake.sent).toHaveLength(2);
-    expect(memory.entries.get('budget')?.value).toBe(Date.parse('2099-01-01T09:10:00.000Z'));
-  });
-
-  test('holds back no other health notice inside the hour', async () => {
-    const fake = replay([answer(202, null), answer(202, null)]);
-    const notifier = emailNotifier(healthContext(fake.fetch, memoryState().state));
-    const daily: Notice = { kind: 'health', state: 'daily', summary: 'In the last 24 hours.' };
-    await notifier.post({ operationId: 'op-b6', notice: budget }, signal);
-    await notifier.post({ operationId: 'op-b7', notice: daily }, signal);
-    expect(fake.sent).toHaveLength(2);
-  });
-
-  test('sends only the health states named in on', async () => {
+describe('emailNotifier and on', () => {
+  test('mails a problem for the admins whatever on lists, also under the old default list', async () => {
     const fake = replay([answer(202, null)]);
     const context = contextOf(fake.fetch, memoryState().state);
     const notifier = emailNotifier({
       ...context,
-      options: { to: ['team@example.com'], on: ['started'] },
+      options: { to: ['team@example.com'], on: ['pulls_ready', 'question', 'declined'] },
     });
-    const started: Notice = { kind: 'health', state: 'started', summary: 'EDGAR started.' };
-    const daily: Notice = { kind: 'health', state: 'daily', summary: 'In the last 24 hours.' };
-    await notifier.post({ operationId: 'op-s1', notice: started }, signal);
-    await notifier.post({ operationId: 'op-s2', notice: daily }, signal);
+    const feed: Notice = { kind: 'health', state: 'unhealthy', summary: 'The acme feed failed.' };
+    await notifier.post({ operationId: 'op-s1', notice: feed }, signal);
     expect(fake.sent).toHaveLength(1);
   });
 
-  test('answers a budget time it cannot read as an error, and sends nothing', async () => {
-    const state: ExtensionState = { read: async () => failed, write: async () => failed };
-    const fake = replay([]);
-    const notifier = emailNotifier(healthContext(fake.fetch, state));
-    expect(await notifier.post({ operationId: 'op-b8', notice: budget }, signal)).toMatchObject({
-      ok: false,
-      error: { code: 'error_email_state_unreadable', retry: 'temporary' },
-    });
-    expect(fake.sent).toHaveLength(0);
+  test('names the topics its on list holds that send nothing any more', () => {
+    const context = contextOf(replay([]).fetch, memoryState().state);
+    const old = {
+      to: ['team@example.com'],
+      on: ['pulls_ready', 'question', 'declined', 'health'] as const,
+    };
+    expect(emailNotifier({ ...context, options: old }).retired).toEqual([
+      'pulls_ready',
+      'question',
+      'declined',
+    ]);
+    const current = { to: ['team@example.com'], on: ['health'] as const };
+    expect(emailNotifier({ ...context, options: current }).retired).toEqual([]);
   });
 });
 
@@ -282,7 +228,12 @@ describe('emailNotifier personal sender', () => {
   test("sends a person's notice to their own address only, whatever the mount's on list says, and finds it after", async () => {
     const fake = replay([answer(202, null)]);
     const notifier = emailNotifier(contextOf(fake.fetch, memoryState().state));
-    const delivery = { operationId: 'op-p1', notice: budget };
+    const notice: Notice = {
+      kind: 'health',
+      state: 'unhealthy',
+      summary: 'A run spent its budget.',
+    };
+    const delivery = { operationId: 'op-p1', notice };
     const to = { chatUser: undefined, email: 'ada@example.com' };
     expect(await notifier.personal?.find?.(delivery, signal)).toEqual({ ok: true, value: false });
     expect(await notifier.personal?.send(delivery, to, signal)).toEqual({

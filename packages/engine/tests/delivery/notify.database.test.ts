@@ -297,7 +297,7 @@ describe('the notifier subscriber', () => {
     expect((await rows()).map((row) => row.thread)).toEqual(['thread-1', 'thread-1']);
   });
 
-  test("posts an ask into its question's thread, and on its own when the question opened none", async () => {
+  test("posts an ask into its question's thread, and never one whose question was not queued", async () => {
     const ask = {
       kind: 'ask',
       card,
@@ -311,11 +311,11 @@ describe('the notifier subscriber', () => {
       ['ask-2', { ...ask, follows: 'question-9' }],
     ]);
     const fake = fakeNotifier();
-    expect(await drainNotices(fake.notifier)).toEqual(ok({ sent: 3, dead: 0 }));
+    await drainNotices(fake.notifier);
     expect(fake.posts.map((post) => post.notice).slice(1)).toEqual([
       { ...ask, thread: 'thread-1' },
-      { ...ask, thread: undefined },
     ]);
+    expect((await rows()).map((row) => row.status)).toEqual(['delivered', 'delivered', 'skipped']);
   });
 
   test("queues no update that a run stopped into its question's thread, since a stopped run is told on its card", async () => {

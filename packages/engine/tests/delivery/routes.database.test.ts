@@ -2,10 +2,13 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
   memberId,
   ok,
+  problem,
+  stepId,
   type MemberId,
   type NoticeDelivery,
   type NoticePull,
   type Notifier,
+  type ProviderError,
   type RunId,
 } from '@edgar/core';
 import { jsonb, transaction } from '@edgar/database';
@@ -14,6 +17,7 @@ import { drain } from '../../src/delivery/drain';
 import { tellEnded } from '../../src/delivery/endings';
 import {
   deliverNotice,
+  enqueueAsk,
   enqueueHealth,
   followThread,
   notifierSubscriber,
@@ -25,6 +29,7 @@ import { outwardRedactor } from '../../src/delivery/owe';
 import { deliverPersonal, personOf } from '../../src/delivery/personal';
 import { enqueueQuestion, report } from '../../src/delivery/report';
 import { tellRequesterEnded } from '../../src/delivery/requester';
+import { errors } from '../../src/error';
 import { cancelRun } from '../../src/store/cancel';
 import { release, seedCardThread, seedProject, seedRun, sendBack } from '../seed';
 
@@ -78,41 +83,39 @@ const declined: Extract<QueuedNotice, { readonly kind: 'declined' }> = {
   card,
   reason: 'A person must rotate the key.',
 };
-const options = [{ id: 'yes', label: 'Yes' }];
-
-/**
- * Builds an ask that follows a question.
- * @param named The ask's options.
- * @returns The ask.
- */
-function askOf(named: readonly { readonly id: string; readonly label: string }[]): QueuedNotice {
-  return {
-    kind: 'ask',
-    follows: 'q',
-    card,
-    question: 'Ship it?',
-    ask: { kind: 'question', questionId: 'step', options: named, recommended: undefined },
-    people: [],
-  };
+/** What the person who asked for a run set up: whether they linked a chat account, and whether they turned every notice of a run waiting on them off. */
+interface Asker {
+  readonly linked?: boolean;
+  readonly quiet?: boolean;
 }
 
 /**
- * Seeds a run that a person with a linked chat account asked for.
+ * Seeds a run that a person asked for, with a linked chat account unless told otherwise.
+ * @param asker What they set up.
  * @returns The run and the person.
  */
-async function askedRun(): Promise<{ readonly run: RunId; readonly who: MemberId }> {
+async function askedRun(
+  asker: Asker = {},
+): Promise<{ readonly run: RunId; readonly who: MemberId }> {
   const row = await database()
     .insertInto('members')
     .values({
-      identity: 'acme-ada',
+      identity: `acme-${crypto.randomUUID()}`,
       email: 'ada@example.com',
       display_name: 'Ada',
-      chat_user: 'U0ADA00001',
-      chat_handle: 'ada',
+      ...(asker.linked === false ? {} : { chat_user: 'U0ADA00001', chat_handle: 'ada' }),
     })
     .returning('id')
     .executeTakeFirstOrThrow();
   const who = memberId.parse(row.id);
+  if (asker.quiet === true)
+    await database()
+      .insertInto('member_notifications')
+      .values([
+        { member_id: who, event: 'waiting', channel: 'chat', enabled: false },
+        { member_id: who, event: 'waiting', channel: 'email', enabled: false },
+      ])
+      .execute();
   const run = await seedRun(database(), await seedProject(database()));
   await database().updateTable('runs').set({ requested_by: who }).where('id', '=', run).execute();
   return { run, who };
@@ -134,6 +137,69 @@ async function queue(run: RunId, notice: QueuedNotice, key = 'q'): Promise<void>
   });
 }
 
+const wait = { id: stepId.parse('00000000-0000-4000-8000-000000000002'), name: 'approve' };
+
+/**
+ * Records the question a run waits on and queues its ask, as a run that parks at a person wait does.
+ * @param run The run.
+ * @param labels The labels of the options the wait offers.
+ * @returns Once queued or skipped.
+ */
+async function askAt(run: RunId, labels: readonly string[] = ['Yes']): Promise<void> {
+  await transaction(database(), async (open) => {
+    await open
+      .insertInto('questions')
+      .values({
+        run_id: run,
+        wait_step: wait.name,
+        prompt: 'Ship it?',
+        options: jsonb(labels.map((label, index) => ({ optionId: `option-${index}`, label }))),
+      })
+      .execute();
+    await enqueueAsk(open, run, wait);
+    return ok(undefined);
+  });
+}
+
+/**
+ * Seeds a run on the card of an earlier run, as a retry of it or a run of the same card in another project.
+ * @param earlier The earlier run.
+ * @param retry Whether the new run is a retry of it.
+ * @returns The new run.
+ */
+async function sameCard(earlier: RunId, retry: boolean): Promise<RunId> {
+  const run = await seedRun(database(), await seedProject(database()));
+  await database()
+    .updateTable('runs')
+    .set({ ticket: 'ACME-7' })
+    .where('id', '=', earlier)
+    .execute();
+  await database()
+    .updateTable('runs')
+    .set({ ticket: 'ACME-7', retry_of: retry ? earlier : null, retry_from_stage: retry ? 0 : null })
+    .where('id', '=', run)
+    .execute();
+  return run;
+}
+
+/**
+ * A chat's refusal of a post into a thread whose first message is gone.
+ * @returns The failure.
+ */
+function gone(): ProviderError {
+  return {
+    ...problem(errors, 'error_notice_invalid', { row: 'fake' }),
+    kind: 'not_found',
+    retry: 'permanent',
+    progress: 'refused',
+    provider: 'fake',
+    operation: 'post',
+    vendorCode: 'thread_not_found',
+    target: undefined,
+    cause: undefined,
+  };
+}
+
 /**
  * Reads the subscribers of every row queued, sorted.
  * @returns The subscribers.
@@ -144,7 +210,7 @@ async function queued(): Promise<readonly string[]> {
 }
 
 /** A chat notifier that posts to channels and threads and holds direct conversations, and a mail list that mails the admins; each records what it sent. */
-function notifiers() {
+function notifiers(goneThread?: string) {
   const chatted: NoticeDelivery[] = [];
   const mailed: NoticeDelivery[] = [];
   const direct: NoticeDelivery[] = [];
@@ -160,8 +226,10 @@ function notifiers() {
       holds: (thread) => thread.startsWith('direct-'),
     },
     post: async (delivery) => {
-      chatted.push(delivery);
       const { notice } = delivery;
+      if ('thread' in notice && goneThread !== undefined && notice.thread === goneThread)
+        return { ok: false, error: gone() };
+      chatted.push(delivery);
       if ('thread' in notice && notice.thread !== undefined) return ok({ thread: notice.thread });
       return ok({
         thread: `${delivery.to === undefined ? 'channel' : 'direct'}-${chatted.length}`,
@@ -211,7 +279,9 @@ async function deliver(mounted: ReturnType<typeof notifiers>): Promise<void> {
  * @param event Its kind of message.
  * @returns Once stored or skipped.
  */
-async function health(event: 'feed_problem' | 'outage' | 'own_fault' | 'other'): Promise<void> {
+async function health(
+  event: 'feed_problem' | 'admin_problem' | 'outage' | 'own_fault' | 'other',
+): Promise<void> {
   await transaction(database(), async (open) => {
     const summary = 'The acme feed failed 3 polls in a row.';
     await enqueueHealth(open, {
@@ -279,7 +349,7 @@ describe('the reporting table', () => {
     await queue(run, question, 'q');
     await deliver(mounted);
     await queue(run, { ...question, question: 'Ship it today?' }, 'q-2');
-    await queue(run, askOf(options), 'a-2');
+    await askAt(run);
     await deliver(mounted);
     expect(mounted.chatted.map(({ notice, to }) => [notice.kind, to])).toEqual([
       ['question', undefined],
@@ -354,13 +424,16 @@ describe('the reporting table', () => {
     expect(await queued()).toEqual([]);
   });
 
-  test('a feed or credential problem a person must fix is mailed to the admins only', async () => {
-    const mounted = notifiers();
-    await health('feed_problem');
-    await deliver(mounted);
-    expect(mounted.mailed.map(({ notice }) => notice.kind)).toEqual(['health']);
-    expect([mounted.chatted, mounted.direct]).toEqual([[], []]);
-  });
+  test.each(['feed_problem', 'admin_problem'] as const)(
+    'a %s a person must fix is mailed to the admins only',
+    async (event) => {
+      const mounted = notifiers();
+      await health(event);
+      await deliver(mounted);
+      expect(mounted.mailed.map(({ notice }) => notice.kind)).toEqual(['health']);
+      expect([mounted.chatted, mounted.direct]).toEqual([[], []]);
+    },
+  );
 
   test.each(['outage', 'own_fault', 'other'] as const)(
     'a health notice of kind %s stays on the run page and in the logs',
@@ -406,8 +479,166 @@ describe('the reporting table', () => {
   });
 });
 
+describe('routing by kind, never by text', () => {
+  const titled = { ...card, title: '[Bug] Login fails' };
+
+  test.each([
+    ['a ready pull request', { ...ready, card: titled }],
+    ['a review done', { ...done, card: titled }],
+    ['a question', { ...question, card: titled }],
+    ['a decline', { ...declined, card: titled }],
+    ["a pull request author's question", { ...question, card: titled, personal: true }],
+  ] as const)(
+    '%s whose title starts with a bracket still reaches people',
+    async (_name, notice) => {
+      const { run } = await askedRun();
+      const mounted = notifiers();
+      await queue(run, notice);
+      await deliver(mounted);
+      expect([...mounted.chatted, ...mounted.direct].map((each) => each.notice.kind)).toContain(
+        notice.kind,
+      );
+    },
+  );
+
+  test('a request done whose title starts with a bracket still reaches its asker', async () => {
+    const { run, who } = await askedRun();
+    await database()
+      .updateTable('runs')
+      .set({ title: '[Bug] Login fails' })
+      .where('id', '=', run)
+      .execute();
+    await transaction(database(), async (open) => {
+      await tellRequesterEnded(open, run, 'succeeded');
+      return ok(undefined);
+    });
+    expect(await queued()).toEqual([`person:${who}:chat`]);
+  });
+
+  test('an ask names every option, an unnamed one by its id', async () => {
+    const { run } = await askedRun();
+    const mounted = notifiers();
+    await queue(run, question);
+    await askAt(run, ['Yes', ' ']);
+    await deliver(mounted);
+    expect(mounted.chatted.at(-1)?.notice).toMatchObject({
+      kind: 'ask',
+      ask: {
+        options: [
+          { id: 'option-0', label: 'Yes' },
+          { id: 'option-1', label: 'option-1' },
+        ],
+      },
+    });
+  });
+});
+
+describe("a pull request author's question", () => {
+  test('goes by email to an author who linked no chat account, and its ask is never posted in a channel', async () => {
+    const { run, who } = await askedRun({ linked: false });
+    const mounted = notifiers();
+    await queue(run, { ...question, personal: true });
+    await askAt(run);
+    await deliver(mounted);
+    expect(await queued()).toEqual([`person:${who}:email`]);
+    expect(mounted.chatted).toEqual([]);
+    expect(mounted.direct.map(({ notice }) => notice.kind)).toEqual(['question']);
+  });
+
+  test('is held with a note in the run journal when the author hears it nowhere, and its ask is never posted in a channel', async () => {
+    const { run } = await askedRun({ quiet: true });
+    const mounted = notifiers();
+    await queue(run, { ...question, personal: true });
+    await askAt(run);
+    await deliver(mounted);
+    expect([mounted.chatted, mounted.direct, mounted.mailed]).toEqual([[], [], []]);
+    const noted = await database()
+      .selectFrom('step_events')
+      .select('type')
+      .where('run_id', '=', run)
+      .where('type', '=', 'delivery_dead')
+      .execute();
+    expect(noted).toEqual([{ type: 'delivery_dead' }]);
+  });
+
+  test('has its ask wait, posting nothing, when the ask is taken before its question posted', async () => {
+    const { run } = await askedRun();
+    const mounted = notifiers();
+    await queue(run, { ...question, personal: true });
+    await askAt(run);
+    const row = await database()
+      .selectFrom('outbox')
+      .select(['id', 'payload'])
+      .where('dedupe_key', 'like', '%:ask:%')
+      .executeTakeFirstOrThrow();
+    const message = {
+      id: row.id,
+      subscriber: notifierSubscriber,
+      runId: run,
+      dedupeKey: `${run}:ask:${wait.id}`,
+      payload: row.payload,
+      attempts: 1,
+      maxAttempts: 5,
+      lease: { epoch: 1, tokenHash: Buffer.from('lease') },
+    };
+    const sent = await deliverNotice(
+      database(),
+      mounted.chat,
+      message,
+      new AbortController().signal,
+    );
+    expect(sent).toMatchObject({ ok: false, error: { retry: 'temporary' } });
+    expect(mounted.chatted).toEqual([]);
+    await deliver(mounted);
+    await database()
+      .updateTable('outbox')
+      .set({ ready_at: new Date(0) })
+      .execute();
+    await deliver(mounted);
+    expect(mounted.chatted.map(({ notice, to }) => [notice.kind, to?.chatUser])).toEqual([
+      ['question', 'U0ADA00001'],
+      ['ask', undefined],
+    ]);
+    expect(mounted.chatted[1]?.notice).toMatchObject({ thread: 'direct-1' });
+  });
+});
+
+describe('one post per card', () => {
+  test.each([
+    ['a retry', true],
+    ['a run of the same card in another project', false],
+  ])(
+    '%s asks again in the thread of the earlier run, with no second post',
+    async (_name, retry) => {
+      const { run: first } = await askedRun();
+      const mounted = notifiers();
+      await queue(first, question, 'q');
+      await deliver(mounted);
+      const second = await sameCard(first, retry);
+      await queue(second, { ...question, question: 'Ship it today?' }, 'q-2');
+      await askAt(second);
+      await deliver(mounted);
+      expect(mounted.chatted.map(({ notice }) => notice.kind)).toEqual(['question', 'ask']);
+      expect(mounted.chatted[1]?.notice).toMatchObject({ thread: 'channel-1' });
+    },
+  );
+
+  test('a card whose earlier post is gone asks in a new post of its own', async () => {
+    const { run: first } = await askedRun();
+    const mounted = notifiers('channel-1');
+    await queue(first, question, 'q');
+    await deliver(mounted);
+    const second = await sameCard(first, true);
+    await queue(second, { ...question, question: 'Ship it today?' }, 'q-2');
+    await askAt(second);
+    await deliver(mounted);
+    expect(mounted.chatted.map(({ notice }) => notice.kind)).toEqual(['question', 'ask']);
+    expect(mounted.chatted[1]?.notice).toMatchObject({ thread: undefined, question: 'Ship it?' });
+  });
+});
+
 describe('junk no person should read', () => {
-  test('eight shapes the reporting table sends nowhere', async () => {
+  test('four shapes the reporting table sends nowhere by their kind', async () => {
     const mounted = notifiers();
     await health('own_fault');
     const { run: reposted } = await askedRun();
@@ -422,16 +653,6 @@ describe('junk no person should read', () => {
       });
       await sendBack(database(), twice);
     }
-    const junk = await seedRun(database(), await seedProject(database()));
-    const shapes: readonly QueuedNotice[] = [
-      { ...declined, reason: ' ' },
-      askOf([]),
-      askOf([{ id: 'yes', label: '' }]),
-      { ...question, question: 'The build is red. Should I ship the docs?' },
-      { ...question, card: { ...card, title: '{"decision":"stop"}' } },
-      { ...ready, summary: '{"pulls":[]}' },
-    ];
-    for (const [index, shape] of shapes.entries()) await queue(junk, shape, `junk-${index}`);
     const merged = await seedRun(database(), await seedProject(database()));
     await queue(merged, ready, 'ready');
     await deliver(mounted);
@@ -440,8 +661,6 @@ describe('junk no person should read', () => {
     expect(mounted.chatted.map(({ notice }) => notice.kind)).toEqual(['question', 'pulls_ready']);
     expect(mounted.mailed).toEqual([]);
     const rows = await database().selectFrom('outbox').select('run_id').execute();
-    expect(
-      rows.filter((row) => row.run_id === junk || row.run_id === twice || row.run_id === null),
-    ).toEqual([]);
+    expect(rows.filter((row) => row.run_id === twice || row.run_id === null)).toEqual([]);
   });
 });

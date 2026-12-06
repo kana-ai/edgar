@@ -91,6 +91,12 @@ export const errors = {
     description: 'The question #{question} has no thread, so its update has nowhere to go.',
     fix: 'Nothing to do for this update; the question was never posted.',
   },
+  error_notice_unreachable: {
+    kind: 'not_found',
+    description:
+      'Nobody can be reached for the message in outbox row #{row}: the person it is for has no chat account linked, left, or hears it nowhere.',
+    fix: 'Answer on the card, the pull request or the run page; the run journal names this row.',
+  },
   error_engine_move_refused: {
     kind: 'conflict',
     description: 'A #{machine} cannot move from #{from} to #{to}.',

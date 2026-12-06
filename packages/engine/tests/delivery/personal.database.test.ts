@@ -82,16 +82,16 @@ describe('personal notices', () => {
     await fresh.database
       .insertInto('member_notifications')
       .values([
-        { member_id: bo, event: 'failed', channel: 'chat', enabled: false },
-        { member_id: bo, event: 'failed', channel: 'email', enabled: true },
+        { member_id: bo, event: 'finished', channel: 'chat', enabled: false },
+        { member_id: bo, event: 'finished', channel: 'email', enabled: true },
       ])
       .execute();
     const queue = () =>
       transaction(fresh.database, async (open) => {
         await enqueuePersonal(open, {
           runId: null,
-          event: 'failed',
-          dedupeKey: 'failed:1',
+          event: 'finished',
+          dedupeKey: 'finished:1',
           notice,
           people: [ada, bo, bo, gone],
         });
@@ -99,12 +99,8 @@ describe('personal notices', () => {
       });
     await queue();
     await queue();
-    expect(await queuedFor('failed:1')).toEqual(
-      [
-        personalSubscriber(ada, 'chat'),
-        personalSubscriber(ada, 'email'),
-        personalSubscriber(bo, 'email'),
-      ].toSorted(),
+    expect(await queuedFor('finished:1')).toEqual(
+      [personalSubscriber(ada, 'chat'), personalSubscriber(bo, 'email')].toSorted(),
     );
   });
 

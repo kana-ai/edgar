@@ -15,27 +15,23 @@ const channel = z
 /**
  * Slack: posts pull requests ready for review, reviews done and questions in fixed shapes, and reads back a post whose answer was lost.
  * The channel ids are deployment configuration, set per workspace in its config; nothing in this package names a real channel, and its tests use fake ids only.
- * Both channels are optional so the extension mounts with no options like every built-in; a notice for a channel left unset fails with `error_slack_channel_unset`.
+ * Both channels are required, so a mount without the channel its questions or its ready pull requests post in is refused at load instead of losing those messages.
  */
 export const slack = defineExtension({
   name: 'slack',
   title: 'Slack',
   version: '0.1.0',
-  options: z
-    .strictObject({
-      requests: channel.optional(),
-      questions: channel.optional(),
-      domains: z
-        .array(
-          z
-            .string()
-            .regex(/^[a-z0-9-]+(\.[a-z0-9-]+)+$/, 'use an email domain, such as example.com'),
-        )
-        .max(50)
-        .default([]),
-      reminderHours: z.int().min(1).max(168).default(8),
-    })
-    .prefault({}),
+  options: z.strictObject({
+    requests: channel,
+    questions: channel,
+    domains: z
+      .array(
+        z.string().regex(/^[a-z0-9-]+(\.[a-z0-9-]+)+$/, 'use an email domain, such as example.com'),
+      )
+      .max(50)
+      .default([]),
+    reminderHours: z.int().min(1).max(168).default(8),
+  }),
   environment: z.object({
     SLACK_BOT_TOKEN: z
       .string()

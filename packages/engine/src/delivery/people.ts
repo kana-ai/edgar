@@ -37,7 +37,6 @@ function choicesFrom(rows: readonly ChoiceRow[]): NotifyChoices {
   return {
     waiting: both('waiting'),
     finished: both('finished'),
-    failed: both('failed'),
     keyRefused: both('keyRefused'),
     dailySummary: both('dailySummary'),
   };

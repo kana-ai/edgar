@@ -4,7 +4,7 @@ The `email` extension sends EDGAR's notices by email, through SendGrid, and fill
 
 ## What it does
 
-- It mails every address in `to`, the workspace's admins, about a feed or a credential a person must fix. See [Health notices](#health-notices). Pull requests, questions and cards only a person can resolve go to chat channels, never to this list; see [Who hears a notice](../concepts/workflows.md#who-hears-a-notice).
+- It mails every address in `to`, the workspace's admins, about a feed or a credential a person must fix and a problem only an admin can fix, whatever `on` lists. See [Health notices](#health-notices). Pull requests, questions and cards only a person can resolve go to chat channels, never to this list; see [Who hears a notice](../concepts/workflows.md#who-hears-a-notice).
 - It mails a person their own notices at the address they signed in with, when they hear them by email, such as a review done of a change they asked for.
 - Each mail has a short subject, the card, and the summary, question or reason. It has a line "On behalf of" with the person's name when a person asked for the card, and the pull request links. It links the run's page when `edgard` has `EDGAR_WEB_URL` set. See [Environment variables](../reference/environment.md#edgard).
 - It sends plain text and html, with every value escaped in the html.
@@ -28,14 +28,18 @@ When each is sent:
   - A feed found no new item for its [`silent_after_days`](../reference/configuration.md#feeders).
   - EDGAR paused a feed whose last cards changed nothing ([`pause_after_nothing`](../reference/configuration.md#feeders)).
 
-  The mail names the feed, its project and the last failure's code or the days it stayed silent.
+  - The workspace reached its [`daily_usd` or `monthly_usd`](../reference/configuration.md#limits) money cap, once for that day or month.
+  - A folder of a worker fell below [`min_free_disk_gb`](../reference/configuration.md#limits), once a day for each folder.
+  - EDGAR paused new work because worker processes crashed again and again, once a day.
+
+  The mail names the feed, its project and the last failure's code or the days it stayed silent, or says what the problem is and what still runs.
 
 - **`test`**: a person pressed Send a test in Settings › Notifications, or ran `edgar account notifications test`. It goes only to that person's sign-in address, whatever `on` lists.
 - **`key`**: a provider refused or limited one of a person's own model keys in Settings › Model keys while a run used it. It goes only to that person, on the channels they chose in Settings › Notifications, whatever `on` lists. It is sent at most once a day for each provider and state. It names the key's provider and kind, never its value.
 
 A person who turned on Daily summary in Settings › Notifications gets their own, in the 09:00 hour of [`EDGAR_TIME_ZONE`](../reference/environment.md). It says how many of the runs they started finished or failed in the last 24 hours, and how many wait on them now. It goes only to them, on the channels they chose, whatever `on` lists, and not at all on a day with nothing to say.
 
-A worker that started, stopped, was restarted by its watchdog, lost the chat service for a while or ran low on disk, a pause of new work, a reached money cap, and a run that spent its budget send no mail: the logs, the health page and the Usage page show them.
+A worker that started, stopped, was restarted by its watchdog or lost the chat service for a while, a pause or a resume by a member, and a run that spent its budget send no mail: the logs, the health page and the Usage page show them.
 
 Each mail says what happened in plain sentences, with a link to the run's page when it is about a run. It never carries a failure's message or a secret.
 
@@ -79,14 +83,14 @@ No project file lines are needed.
 
 ## Options
 
-| Option | Type            | Default         | Allowed values                 | What it does            |
-| ------ | --------------- | --------------- | ------------------------------ | ----------------------- |
-| `to`   | list of emails  | none (required) | 1 to 20 addresses              | Where each mail goes.   |
-| `on`   | list of strings | `health`        | notice kinds and health states | Which notices are sent. |
+| Option | Type            | Default         | Allowed values                 | What it does                                                                         |
+| ------ | --------------- | --------------- | ------------------------------ | ------------------------------------------------------------------------------------ |
+| `to`   | list of emails  | none (required) | 1 to 20 addresses              | Where each mail goes.                                                                |
+| `on`   | list of strings | `health`        | notice kinds and health states | Which optional notices are sent. A problem for the admins is sent whatever it lists. |
 
 `on` takes these values:
 
-- Notice kinds: `pulls_ready`, `review_done`, `question`, `declined`, `ended`, `ask`, `question_update` and `health`. Every kind but `health` is still accepted, so an older configuration still loads, but the `to` addresses are never mailed it: the reporting table sends those to chat or to one person; see [Who hears a notice](../concepts/workflows.md#who-hears-a-notice). `health` turns on every health state.
+- Notice kinds: `pulls_ready`, `review_done`, `question`, `declined`, `ended`, `ask`, `question_update` and `health`. Every kind but `health` is still accepted, so an older configuration still loads, and `edgar doctor` warns about each, but the `to` addresses are never mailed it: the reporting table sends those to chat or to one person; see [Who hears a notice](../concepts/workflows.md#who-hears-a-notice). `health` turns on every health state.
 - Health states, one at a time: `started`, `stopped`, `unhealthy`, `paused`, `budget`, `daily`, `test` and `key`.
 
 A notice of a kind not in `on` is skipped, not failed.

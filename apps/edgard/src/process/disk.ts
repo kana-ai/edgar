@@ -111,7 +111,7 @@ export function diskPaths(root: string, sessions: SessionSettings | undefined): 
 }
 
 /**
- * Queues one health notice that a worker is low on disk; each low spell calls it once, under its own dedupe key, and a failure to queue it is only logged.
+ * Queues one health notice for the admins that a folder is low on disk, once per folder and UTC day however many low spells or workers see it, and logs each spell; a failure to queue it is only logged.
  * @param database The worker's database.
  * @param release The release, which the notice names.
  * @param low The folder below the floor.
@@ -126,13 +126,13 @@ export async function reportLow(
 ): Promise<void> {
   logger.log('warn', 'disk low', { path: low.path, freeGb: low.freeGb, floorGb: low.floorGb });
   const summary = `A worker of EDGAR ${release}: ${lowText(low)}. Runs already going finish.`;
-  const dedupeKey = `health:disk:${release}:${crypto.randomUUID()}`;
+  const dedupeKey = `health:disk:${low.path}:${new Date().toISOString().slice(0, 10)}`;
   const queued = await transaction(database, async (open) =>
     ok(
       await enqueueHealth(open, {
         runId: null,
         dedupeKey,
-        event: 'other',
+        event: 'admin_problem',
         state: 'unhealthy',
         summary,
       }),

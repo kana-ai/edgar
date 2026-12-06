@@ -1552,13 +1552,12 @@ export const Notifications: Story = {
     ).toEqual([
       'A run waits for your answer',
       'A run you started finishes',
-      'A run you started fails or stops',
       'A model key of yours is refused or limited',
       'Daily summary at 09:00',
     ]);
     await expect(
       table.getAllByRole('switch').map((toggle) => toggle.getAttribute('aria-checked')),
-    ).toEqual(['true', 'false', 'true', 'false', 'true', 'true', 'false', 'true', 'false', 'true']);
+    ).toEqual(['true', 'false', 'true', 'false', 'false', 'true', 'false', 'true']);
     const waitingByEmail = table.getByRole('switch', {
       name: 'Email: A run waits for your answer',
     });

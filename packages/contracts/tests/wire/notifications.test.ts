@@ -6,19 +6,19 @@ const data = {
   chat: { linked: true, handle: 'sam.ortiz' },
   chatService: 'Slack',
   email: 'sam@example.com',
-  when: { waiting: both, finished: both, failed: both, keyRefused: both, dailySummary: both },
+  when: { waiting: both, finished: both, keyRefused: both, dailySummary: both },
   reviewLevel: null,
 };
 
 describe('Notifications', () => {
   it('takes a linked or unlinked chat account, a named or absent chat service, and every event, and no chat user id', () => {
-    const { dailySummary: _dropped, ...fourEvents } = data.when;
+    const { dailySummary: _dropped, ...threeEvents } = data.when;
     const results = [
       data,
       { ...data, chat: { linked: false }, chatService: null },
       { ...data, chat: { linked: true } },
       { ...data, chat: { linked: true, handle: 'sam', user: 'U0123' } },
-      { ...data, when: fourEvents },
+      { ...data, when: threeEvents },
       { ...data, chatService: '' },
       { ...data, reviewLevel: 'ask_blockers' },
       { ...data, reviewLevel: 'yolo' },

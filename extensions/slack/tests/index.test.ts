@@ -4,13 +4,17 @@ import { slack } from '../src/index';
 describe('slack extension', () => {
   const { options, environment, hosts } = slack.definition;
 
-  test('takes channel ids only, both optional, and nothing else', () => {
-    expect(options.safeParse(undefined).success).toBe(true);
+  test('takes channel ids only, both required, since the notifier posts to both, and nothing else', () => {
+    expect(options.safeParse(undefined).success).toBe(false);
+    expect(options.safeParse({ requests: 'C0123456789' }).success).toBe(false);
+    expect(options.safeParse({ questions: 'C0123456789' }).success).toBe(false);
     expect(options.safeParse({ requests: 'C0123456789', questions: 'G0123456789' }).success).toBe(
       true,
     );
-    expect(options.safeParse({ requests: '#requests' }).success).toBe(false);
-    expect(options.safeParse({ requests: 'C0123' }).success).toBe(false);
+    expect(options.safeParse({ requests: '#requests', questions: 'C0123456789' }).success).toBe(
+      false,
+    );
+    expect(options.safeParse({ requests: 'C0123', questions: 'C0123456789' }).success).toBe(false);
     expect(options.safeParse({ channel: 'C0123456789' }).success).toBe(false);
   });
 
@@ -29,7 +33,7 @@ describe('slack extension', () => {
   });
 
   test('listens on a channel only with its app token, an empty one counting as unset', () => {
-    const mount = slack({ questions: 'C0123456789' });
+    const mount = slack({ requests: 'C0REQUESTS1', questions: 'C0123456789' });
     const build = (environment: Record<string, string>) =>
       mount.channel?.({ environment, fetch: async () => new Response(null) });
     expect(build({ SLACK_BOT_TOKEN: 'xoxb-1' })).toEqual({ ok: true, value: undefined });
@@ -42,7 +46,7 @@ describe('slack extension', () => {
   });
 
   test('mounts a notifier', () => {
-    const mount = slack({ requests: 'C0123456789' });
+    const mount = slack({ requests: 'C0123456789', questions: 'C0QUESTION1' });
     const built = mount.notifier?.({
       environment: { SLACK_BOT_TOKEN: 'xoxb-1' },
       fetch: async () => new Response(null),
