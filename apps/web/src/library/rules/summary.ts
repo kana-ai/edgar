@@ -31,6 +31,7 @@ export const cardWorkflow = 'card.to-pr';
 /** card.to-pr's steps in plain words, by the step names the server sends. */
 const cardSteps: ReadonlyMap<string, string> = new Map([
   ['seen', 'Saw the card'],
+  ['recent', 'Read the pull requests merged or closed lately'],
   ['stage-triage', 'Checked the triage settings'],
   ['triage', 'Decided whether to work on it'],
   ['confirmed', "Checked triage's facts"],
@@ -74,7 +75,10 @@ const cardSteps: ReadonlyMap<string, string> = new Map([
   ['hold', 'Asked you to release it'],
   ['released', 'Read your release'],
   ['evidence', 'Collected evidence for the pull request'],
-  ['claim', 'Checked that no other run already changes the same lines'],
+  ['landed', 'Checked that no pull request merged or closed lately makes the same change'],
+  ['claim', 'Checked that no other run already makes the same change'],
+  ['overlap-wait', 'Waited for another run that changes the same lines differently'],
+  ['overlap-again', 'Checked the other runs again'],
   ['branch', 'Pushed the branch'],
   ['commit', 'Made the commit'],
   ['pace', 'Counted the pull requests opened lately'],

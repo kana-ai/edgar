@@ -6,6 +6,7 @@ import {
   blockedText,
   cutAtWord,
   declinedText,
+  landedText,
   prose,
   refusedText,
   sentence,
@@ -110,7 +111,7 @@ async function refusedOut(
 }
 
 /**
- * Follows an implementer that changed nothing: the plan goes back to the planner with the implementer's notes as the reason, as a plan found wrong does; an empty change once the run planned again as often as it may ends the run declined with those notes, since the code takes no change, and moves the card to done.
+ * Follows an implementer that changed nothing: after a fresh checkout of a base where a pull request the run waited for merged, the run ends declined as covered, already merged there; otherwise the plan goes back to the planner with the implementer's notes as the reason, as a plan found wrong does; an empty change once the run planned again as often as it may ends the run declined with those notes, since the code takes no change, and moves the card to done.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param state The state without the refusal.
@@ -121,6 +122,14 @@ async function emptied(
   context: LocalContext,
   state: z.infer<typeof Slotted>,
 ): Promise<Jump<'plan', z.infer<typeof Triaged>> | Jump<'ended', z.infer<typeof Halt>>> {
+  const { rebased } = state;
+  if (rebased !== undefined) {
+    const found = problem(errors, 'error_change_covered', {
+      title: rebased.title,
+      pull: rebased.url,
+    });
+    return halted(ports, context, state, landedText(rebased), found);
+  }
   const reason = state.work.notes ?? errors.error_change_empty.description;
   const again = replanOf(state, reason);
   if (again !== undefined) return new Jump('plan', again);

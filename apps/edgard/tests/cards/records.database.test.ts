@@ -11,12 +11,13 @@ import {
 } from '@edgar/core';
 import { jsonb, transaction, type DatabaseTransaction, type JsonValue } from '@edgar/database';
 import type { LocalContext } from '@edgar/engine';
-import { cardWorkflow, overlapping } from '@edgar/extension-workflows';
+import { cardWorkflow, likeness } from '@edgar/extension-workflows';
 import { freshDatabase, race, type Racer } from '@edgar/database/harness';
 import {
   adminOf,
   askOf,
   claimsOf,
+  familyOf,
   commentOf,
   decideOf,
   filedOf,
@@ -1811,6 +1812,31 @@ describe('the others port', () => {
     );
   });
 
+  test("lists the pull requests the runs of the asking run's own card opened in its project, and no other card's", async () => {
+    const project = await seedProject(fresh.database, 'family');
+    const elsewhere = await seedProject(fresh.database, 'family-elsewhere');
+    const asking = await carded(project, 'f-own');
+    const earlier = await carded(project, 'f-own', { status: 'cancelled', minutes: 30 });
+    const other = await carded(project, 'f-other');
+    const away = await carded(elsewhere, 'f-own');
+    for (const [run, number] of [
+      [earlier, 21],
+      [other, 22],
+      [away, 23],
+    ] as const) {
+      const step = await seedStep(fresh.database, run, { name: 'draft', seq: 0, stage: 6 });
+      const output = { pull: { number, url: `https://example.com/octo/web/pull/${number}` } };
+      await fresh.database
+        .updateTable('steps')
+        .set({ output: jsonb(output) })
+        .where('id', '=', step)
+        .execute();
+    }
+    expect(await familyOf(fresh.database)({ runId: asking, step: 'landed' })).toEqual(
+      ok(['https://example.com/octo/web/pull/21']),
+    );
+  });
+
   test('lists the fix targets of every card a run carries and the paths its newest plan changes, so triage can end a duplicate', async () => {
     const project = await seedProject(fresh.database, 'others-targets');
     const asking = await carded(project, 't-own');
@@ -2233,7 +2259,7 @@ describe('the claims port', () => {
     await transaction(fresh.database, async (open) => ok(await claimIn(open, later)));
     const seen = await claimsSeen(earlier);
     expect(seen.map((claim) => claim.title)).toEqual(['Card o-later']);
-    expect(seen.some((claim) => overlapping(minimatch, claim.hunks))).toBe(true);
+    expect(seen.some((claim) => likeness(minimatch, claim.hunks) === 'same')).toBe(true);
   });
 
   test('of two runs at the claim at once with the same lines, exactly one claims its branch', async () => {
@@ -2244,7 +2270,7 @@ describe('the claims port', () => {
       async (open, meet) => {
         await meet();
         const listed = await claimsOf(quiet)({ runId: run, step: 'claim', transaction: open });
-        const covered = listed.some((claim) => overlapping(minimatch, claim.hunks));
+        const covered = listed.some((claim) => likeness(minimatch, claim.hunks) === 'same');
         if (!covered) await claimIn(open, run);
         return ok(covered);
       };

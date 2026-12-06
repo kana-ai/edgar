@@ -72,7 +72,7 @@ const MovedFrom = z.strictObject({
   hops: z.int().min(1).default(1),
 });
 
-/** The input a card.to-pr run starts with; `base` replays the run from an older commit when given, and `riders` are the other findings of a batch the same change fixes, none for a run stored before batches; `recurrenceOf` names the run whose fix did not hold, when the card was seen again on a build that holds it; `part` is set on a run that is one part of a change another run planned, and `moved` on a run of a finding another project's run moved here; `instruction` is what a team member wrote on the card when they asked Edgar to work on it again after a run ended without a merged change. */
+/** The input a card.to-pr run starts with; `base` replays the run from an older commit when given, and `riders` are the other findings of a batch the same change fixes, none for a run stored before batches; `recurrenceOf` names the run whose fix did not hold, when the card was seen again on a build that holds it; `part` is set on a run that is one part of a change another run planned, and `moved` on a run of a finding another project's run moved here; `instruction` is what a team member wrote on the card when they asked Edgar to work on it again after a run ended without a merged change, and `instructedAt` when they wrote its newest part, absent on a run stored before it was kept. */
 export const RunInput = z.strictObject({
   trust: z.enum(['team', 'outside']),
   item: CardItem,
@@ -82,6 +82,7 @@ export const RunInput = z.strictObject({
   part: PartOf.exactOptional(),
   moved: MovedFrom.exactOptional(),
   instruction: z.string().min(1).max(4000).exactOptional(),
+  instructedAt: z.iso.datetime({ offset: true }).exactOptional(),
 });
 /** The input a card.to-pr run starts with. */
 export type RunInput = z.infer<typeof RunInput>;
@@ -206,22 +207,40 @@ const OtherCard = z.strictObject({
 /** Another open card of the project that Edgar has a run for. */
 export type OtherCard = z.infer<typeof OtherCard>;
 
-/** After the card was marked seen: the run input, the project, and the project's other open cards Edgar has runs for, so triage can spot a duplicate, and the other projects a finding can be moved to; a state stored before either was read has none. `waits` counts the times triage waited for an earlier run to plan, absent before the first, and `retriaged` is set once triage was sent back about a scanner finding's close or a "person" Edgar should not hand on, absent before, so it is sent back at most once a run, with `retriage` holding what triage hears that time, apart from `reask`, so the format and elsewhere send-backs keep their own once. */
+/** The most pull requests merged or closed lately that triage reads. */
+export const landedLimit = 10;
+
+/** A pull request of the project's repository merged, or closed without merging, lately: its title, untrusted, its link, whether it merged, when it closed, the account that merged or closed it, when the forge names one, and up to 20 of the files it changes. */
+export const LandedPull = z.strictObject({
+  title: z.string().max(1000),
+  url: z.string().max(2000),
+  state: z.enum(['merged', 'closed']),
+  closedAt: z.iso.datetime(),
+  closedBy: z.string().max(100).exactOptional(),
+  paths: z.array(z.string().max(1000)).max(20),
+});
+/** A pull request of the project's repository merged or closed lately. */
+export type LandedPull = z.infer<typeof LandedPull>;
+
+/** After the card was marked seen: the run input, the project, and the project's other open cards Edgar has runs for, so triage can spot a duplicate, the project's pull requests merged or closed lately that touch what the card fixes, read after it, and the other projects a finding can be moved to; a state stored before any was read has none. `waits` counts the times triage waited for an earlier run to plan, absent before the first, and `retriaged` is set once triage was sent back about a scanner finding's close or a "person" Edgar should not hand on, absent before, so it is sent back at most once a run, with `retriage` holding what triage hears that time, apart from `reask`, so the format and elsewhere send-backs keep their own once. `rebased` is the merged pull request a run waited for and then started again from on a fresh checkout of the new base, kept through every later jump so that happens at most once a run. */
 export const Seen = z.strictObject({
   input: RunInput,
   project: ProjectFacts,
   others: z.array(OtherCard).max(50).default([]),
+  recent: z.array(LandedPull).max(landedLimit).default([]),
   movable: z.array(z.string().min(1)).max(50).default([]),
   waits: z.int().min(1).max(waitLimit).exactOptional(),
   retriaged: z.int().min(1).max(1).exactOptional(),
   retriage: Reask.omit({ step: true }).exactOptional(),
   reask,
+  rebased: LandedPull.exactOptional(),
 });
 
-/** A run's checkout: its folder, the commit it was made at, and the local commit the last review round saved the change in, which the push lays on the branch with the commits before it, with how many review fix passes it saved, so a pass number is never used twice, across a plan made again or a retry too; a checkout no round saved yet, or one stored before rounds were saved, has neither. */
+/** A run's checkout: its folder, the commit it was made at, when that commit was read as the head of the default branch, absent for a pinned base and a checkout stored before it was kept, and the local commit the last review round saved the change in, which the push lays on the branch with the commits before it, with how many review fix passes it saved, so a pass number is never used twice, across a plan made again or a retry too; a checkout no round saved yet, or one stored before rounds were saved, has neither. */
 export const slotFacts = z.strictObject({
   path: z.string().min(1),
   base: commitId,
+  at: z.iso.datetime().exactOptional(),
   saved: commitId.exactOptional(),
   passes: z.int().min(0).exactOptional(),
 });
@@ -569,9 +588,24 @@ export const Vetting = z.strictObject({
   unjudged: z.literal(true).exactOptional(),
 });
 
-/** After the verifier read the change; `claimed` is set once the run claimed its branch, so no other run's change of the same lines pushes after it. */
+/** Another change that touches lines the run changes, differently: its title and its pull request's link once it has one. */
+export const NearChange = z.strictObject({
+  title: z.string().max(1000),
+  url: z.string().max(2000).exactOptional(),
+});
+
+/** The most other changes a waiting run names. */
+export const nearLimit = 5;
+
+/** After the verifier read the change; `landed` is a pull request merged since the run's base, or closed without merging lately, that provably makes the same change, `touched` one closed without merging that changed some of the same lines differently, each found before the claim; `waiting` is when the run began to wait for other open runs that change some of the same lines differently and which they are, kept past the wait only when it ran out, so the pull request names them; and `claimed` is set once the run claimed its branch, so no other run's change of the same lines pushes after it. */
 export const Vetted = Reviewed.extend({
   vetting: Vetting,
+  landed: LandedPull.exactOptional(),
+  touched: LandedPull.exactOptional(),
+  moved: LandedPull.exactOptional(),
+  waiting: z
+    .strictObject({ since: z.iso.datetime(), near: z.array(NearChange).max(nearLimit) })
+    .exactOptional(),
   claimed: z.literal(true).exactOptional(),
 });
 

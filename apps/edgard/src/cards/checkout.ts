@@ -1,4 +1,4 @@
-import type { CardPorts, SlotFacts } from '@edgar/extension-workflows';
+import { changeHash, type CardPorts, type SlotFacts } from '@edgar/extension-workflows';
 import {
   describeThrown,
   err,
@@ -64,11 +64,14 @@ interface DiffLine {
   readonly text: string;
 }
 
-/** One range of base lines a change replaces: its first base line, how many base lines it replaces, 0 for lines inserted after that line, and the lines it adds. */
+/** One range of base lines a change replaces: its first base line, how many base lines it replaces, 0 for lines inserted after that line, the line before it, the lines it removes and adds, and the line after it once read. */
 interface BaseRange {
   start: number;
   count: number;
+  readonly before: string;
+  readonly removed: string[];
   readonly added: string[];
+  after: string;
 }
 
 /** One changed file of the slot against its base, filled while the diff is read: its path, its lines added and removed, its diff lines, the base ranges it replaces, and whether the change adds or deletes it whole. */
@@ -81,11 +84,12 @@ interface ChangedFile {
   whole: boolean;
 }
 
-/** Where the reading of a hunk stands: the next old and new line numbers, and whether the line before was a change, so the next change extends its range. */
+/** Where the reading of a hunk stands: the next old and new line numbers, whether the line before was a change, so the next change extends its range, and the hunk's last unchanged line, empty at its start. */
 interface HunkPosition {
   old: number;
   new: number;
   changing: boolean;
+  context: string;
 }
 
 /** The slot's diff against its base, as git printed it and parsed by file. */
@@ -167,32 +171,31 @@ function headerLine(file: ChangedFile, line: string): void {
 function rangeLine(file: ChangedFile, numbers: HunkPosition, line: string): void {
   const removed = line.startsWith('-');
   const last = file.ranges.at(-1);
+  const text = line.slice(1);
   if (!numbers.changing || last === undefined) {
-    const before = Math.max(0, numbers.old - 1);
-    const added = removed ? [] : [line.slice(1)];
-    file.ranges.push({ start: removed ? numbers.old : before, count: removed ? 1 : 0, added });
+    const start = removed ? numbers.old : Math.max(0, numbers.old - 1);
+    const lines = { removed: removed ? [text] : [], added: removed ? [] : [text] };
+    const before = numbers.context;
+    file.ranges.push({ start, count: removed ? 1 : 0, before, ...lines, after: '' });
     numbers.changing = true;
     return;
   }
   if (!removed) {
-    last.added.push(line.slice(1));
+    last.added.push(text);
     return;
   }
   if (last.count === 0) last.start = numbers.old;
   last.count += 1;
+  last.removed.push(text);
 }
 
 /**
- * Names the lines a range adds by the first 16 hex characters of the sha256 of them joined by newlines, so two insertions at one spot tell the same lines from others without storing them.
+ * Names a range by `changeHash`, from the lines around it and the lines it removes and adds, so two changes tell the same change from another without storing the lines.
  * @param range The range.
- * @returns The range as a round stores it, with the hash, empty when it adds no line.
+ * @returns The range as a round stores it, with the name, empty for a range of only blank, brace or punctuation lines.
  */
 function storedRange(range: BaseRange): { start: number; count: number; added: string } {
-  const added =
-    range.added.length === 0
-      ? ''
-      : createHash('sha256').update(range.added.join('\n')).digest('hex').slice(0, 16);
-  return { start: range.start, count: range.count, added };
+  return { start: range.start, count: range.count, added: changeHash(range) };
 }
 
 /**
@@ -215,7 +218,10 @@ function hunkLine(file: ChangedFile, numbers: HunkPosition, line: string): void 
     numbers.old += 1;
   } else if (marker === ' ') {
     file.lines.push({ kind: 'context', number: numbers.new, text });
+    const last = file.ranges.at(-1);
+    if (numbers.changing && last !== undefined) last.after = text;
     numbers.changing = false;
+    numbers.context = text;
     numbers.old += 1;
     numbers.new += 1;
   }
@@ -240,7 +246,8 @@ function parseDiff(text: string): readonly ChangedFile[] {
     }
     if (file === undefined) continue;
     const hunk = hunkHeader.exec(line);
-    if (hunk !== null) numbers = { old: Number(hunk[1]), new: Number(hunk[2]), changing: false };
+    if (hunk !== null)
+      numbers = { old: Number(hunk[1]), new: Number(hunk[2]), changing: false, context: '' };
     else if (numbers === undefined) headerLine(file, line);
     else hunkLine(file, numbers, line);
   }

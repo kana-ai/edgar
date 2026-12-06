@@ -62,6 +62,7 @@ import {
   adminOf,
   askOf,
   claimsOf,
+  familyOf,
   decideOf,
   commentOf,
   failure,
@@ -273,6 +274,36 @@ function missedOf(logger: CardContext['logger']): CardPorts['missed'] {
 }
 
 /**
+ * Builds the port that logs, as a warning with the run and why, that another change could not be compared with the run's, so the run went on without counting it.
+ * @param logger The worker's logger.
+ * @returns The port.
+ */
+function uncheckedOf(logger: CardContext['logger']): CardPorts['unchecked'] {
+  return (step, failure) => {
+    const fields = {
+      run: step.runId,
+      step: step.step,
+      code: failure.code,
+      reason: failure.message,
+    };
+    logger.log('warn', 'change not compared', fields);
+  };
+}
+
+/**
+ * Builds the ports a run compares its change with other changes through: the other open runs' claims, the pull requests its own card's runs opened, and the log of a change it could not compare.
+ * @param context What the worker holds.
+ * @returns The ports.
+ */
+function comparingOf(context: CardContext): Pick<CardPorts, 'claims' | 'family' | 'unchecked'> {
+  return {
+    claims: claimsOf(context.logger),
+    family: familyOf(context.database),
+    unchecked: uncheckedOf(context.logger),
+  };
+}
+
+/**
  * Builds every outside effect of card.to-pr from the worker's real effects.
  * @param context What the worker holds.
  * @returns The ports.
@@ -304,7 +335,7 @@ export function cardPorts(context: CardContext): CardPorts {
     forges: context.forges,
     limits: limitsOf(workspace),
     others: othersOf(),
-    claims: claimsOf(context.logger),
+    ...comparingOf(context),
     startPart: startPartOf(),
     movable: movableOf(),
     move: moveOf(),
