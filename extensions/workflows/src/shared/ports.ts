@@ -14,7 +14,7 @@ import type {
   SilenceReason,
   UpstreamId,
 } from '@edgar/core';
-import type { LocalContext, QueuedNotice, StepContext } from '@edgar/engine';
+import type { CardNaming, LocalContext, QueuedNotice, StepContext } from '@edgar/engine';
 import type { Announcement } from '../card/announce';
 import type { OpenIncident, WindowFinding, WindowInput } from '../investigate/evidence';
 import type { Fingerprint } from '../verdicts/review';
@@ -37,9 +37,11 @@ export interface TreeFacts {
   readonly hunks: readonly ChangedLines[];
 }
 
-/** The change of another open run of the project that claimed its branch, or pushed one: its card's title, its pull request's address once it has one, and the lines its latest round changes. */
+/** The change of another open run of the project that claimed its branch, or pushed one: its card's title, its card's key and link as the engine's `namedCard` names it, each when it may be shown, its pull request's address once it has one, and the lines its latest round changes. */
 export interface ClaimedChange {
   readonly title: string;
+  readonly key?: string;
+  readonly url?: string;
   readonly pull?: string;
   readonly hunks: readonly ChangedLines[];
 }
@@ -95,12 +97,6 @@ export interface PullPace {
   readonly lastHour: number;
   readonly lastDay: number;
   readonly deadline: Date;
-}
-
-/** The card filed on the tracker for a run's machine-written item: its short key and its link. */
-export interface FiledCard {
-  readonly key: string;
-  readonly url: string;
 }
 
 /** The pull request another part of the same change opened: its repository and address. */
@@ -170,8 +166,8 @@ export interface CardPorts {
     context: LocalContext,
     move: { readonly project: string; readonly input: RunInput },
   ) => Promise<Result<boolean, CallFailure>>;
-  /** Reads the card filed on the tracker for the run's machine-written item, such as a scanner finding, which its pull request names in place of the item; none before it is filed and for a run of a person's card. */
-  readonly filed: (context: StepContext) => Promise<Result<FiledCard | undefined, CallFailure>>;
+  /** Reads how the run names its cards: the card filed on the tracker for its item, such as a scanner finding, which its pull request names in place of the item, none before it is filed and for a run of a person's card, and whether a machine wrote its items, whose own links are never shown. */
+  readonly naming: (context: StepContext) => Promise<Result<CardNaming, CallFailure>>;
   /** Lists the pull requests the other runs of this run's change opened so far, for a change across repositories. */
   readonly parts: (context: StepContext) => Promise<Result<readonly PartPull[], CallFailure>>;
   /** Counts the pull requests opened lately, in the step's own transaction. */

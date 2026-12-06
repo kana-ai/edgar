@@ -282,6 +282,25 @@ describe('the claim before the branch', () => {
     expect(moves(state).at(-1)).toBe('done');
   });
 
+  test("names the covering run by the card filed for it, never by its finding's own link", async () => {
+    const state = world();
+    const filed = { key: 'ABC-123', url: 'https://tracker.example.com/issue/ABC-123' };
+    const named =
+      'the run for "Bump minimatch to 3.1.2" (ABC-123, https://tracker.example.com/issue/ABC-123) already changes';
+    state.claims = [{ ...claimant(minimatch), ...filed }];
+    await drive(flow(state, minimatch), state, team);
+    const early = state.owed.find((write) => write.slot === `comment:ended:${run}`);
+    expect(early?.desired).toContain(named);
+    const late = world();
+    claimedDuringReview(late, [{ ...claimant(minimatch), ...filed }]);
+    expect((await drive(flow(late, minimatch), late, team)).reached.slice(-2)).toEqual([
+      'claim',
+      'ended',
+    ]);
+    const ended = late.owed.find((write) => write.slot === `comment:ended:${run}`);
+    expect(ended?.desired).toContain(named);
+  });
+
   test('ends a change of the same lines another run claimed during the review loop as covered at the claim, with the same words', async () => {
     const state = world();
     claimedDuringReview(state, [claimant(minimatch)]);

@@ -140,9 +140,21 @@ A retry from the checks stage (`verify`) works in the checkout of the run it ret
 
 - A person merges every pull request. The `card.to-pr` workflow ends when the pull request is merged or closed, and waits up to 14 days for that. When the pull request conflicts with its base meanwhile, EDGAR merges the base branch into it, never a rebase, and waits again. A project with [`[releases]`](../reference/configuration.md#releases) waits after the merge until the fix runs where it deploys, as the project names it now, then tells the card. Meanwhile the run reads as merged and waiting for the deploy, and lists show it with the finished runs, not with the work in progress.
 - When the implementer or review loop stops making progress, the run ends declined and the card says why. A stuck CI loop waits for a person with no time limit. Nothing gives up silently.
-- A run ends as covered only when another change provably holds the very same change on every line it changes: another open run of the project that reached its branch first, a pull request merged since the run's base, or one closed without merging in the last 30 days, unless a team member asked again on the card after it closed, naming that pull request. It ends declined with `error_change_covered`, and its card links that pull request, so a person reviews one pull request, not two. An open run that changes some of the same lines differently makes the run wait, checking every 30 minutes for up to 3 days; when that run's pull request merges, the run starts again from the new base and makes only what is left. The same check runs once before the first review round, so a covered run pays for no review, and again before the branch. A forge that cannot be read never stops a run.
+- A run ends as covered only when another change provably holds the very same change on every line it changes: another open run of the project that reached its branch first, a pull request merged since the run's base, or one closed without merging in the last 30 days, unless a team member asked again on the card after it closed, naming that pull request. It ends declined with `error_change_covered`, and its card links that pull request, so a person reviews one pull request, not two; an open run that covers it is named by its card, as [How EDGAR names another card](#how-edgar-names-another-card) says. An open run that changes some of the same lines differently makes the run wait, checking every 30 minutes for up to 3 days; when that run's pull request merges, the run starts again from the new base and makes only what is left. The same check runs once before the first review round, so a covered run pays for no review, and again before the branch. A forge that cannot be read never stops a run.
 - Answering a question and deciding an approval always need a signed-in person. The local service account may not do either.
 - `edgar runs stop`, `edgar runs retry` and `edgar runs return` let an operator move a run by hand.
+
+## How EDGAR names another card
+
+Wherever EDGAR names a run's card to a person, it uses one rule, in this order:
+
+1. The card EDGAR filed on the tracker for that run, by its key and link, when it filed one.
+2. Otherwise the card itself, by its key and link, when a person wrote it.
+3. Otherwise only the card's title. A finding a machine wrote, such as a log incident or a scanner alert, is never named by its own key or page, which may be a query over a whole project.
+
+A key and link are shown only where the card lives. Text EDGAR posts on a mount, such as a comment on a card or an issue, or a pull request's body, names another card by its key and link only when that card lives on the same mount: the tracker its filed card is on, or else the mount its item came from. Anywhere else it names the card by its title alone, so a card of a private tracker never shows on a public issue. Notices and the web console are for your team, so they follow the rule above wherever the card lives.
+
+This holds for the other open cards triage and the planner read, and so for the reasons they write, such as a duplicate's, which go where the run's comments go; for the open run a covered run names; for the other findings of a batch listed under "Also fixes"; for the card a private repository's pull request names; for the ticket of a run in the web console's runs list; and for the cards of a release's notes. A notice names its own card by the same rule, and keeps the item's page as its original finding, unless the run's settings cannot be read.
 
 ## Replays
 

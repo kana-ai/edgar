@@ -3418,11 +3418,28 @@ describe('pull request body', () => {
     }
   });
 
+  test('never names a finding not filed yet by its own key or link, in the title or the body', async () => {
+    const state = world();
+    state.project = { ...state.project, private: true };
+    state.privateRepository = true;
+    state.naming = { filed: undefined, machine: true, from: 'logs', tracker: 'board' };
+    const query = 'https://logs.example.com/query?project=web';
+    await drive(flow(state), state, { ...team, item: { ...team.item, key: 'LOG-9', url: query } });
+    expect(state.drafts[0]?.title).toBe('Submit the form once per click');
+    for (const body of [state.drafts[0]?.body ?? '', state.edits[0]?.body ?? ''])
+      expect(body).not.toContain(query);
+  });
+
   test('names the card filed for a finding in place of the finding, by key from the start and linked from the update after CI', async () => {
     const state = world();
     state.project = { ...state.project, private: true };
     state.privateRepository = true;
-    state.filed = { key: 'ABC-7', url: 'https://tracker.example.com/ABC-7' };
+    state.naming = {
+      filed: { key: 'ABC-7', url: 'https://tracker.example.com/ABC-7' },
+      machine: true,
+      from: 'scanner',
+      tracker: 'board',
+    };
     await drive(flow(state), state, { ...team, item: { ...team.item, key: 'GHSA-1' } });
     expect(state.drafts[0]?.title).toBe('ABC-7: Submit the form once per click');
     expect(state.drafts[0]?.body.split('\n')[0]).toBe('ABC-7 (Bug-fix)');
@@ -4092,6 +4109,29 @@ describe('a run that carries a batch of findings', () => {
     expect(slotsOn(state, rider.upstreamId)).toContain('status');
   });
 
+  test("lists a machine finding the change also fixes by its title alone, never by its own link nor by the run's filed card", async () => {
+    const filed = { key: 'ABC-7', url: 'https://tracker.example.com/ABC-7' };
+    for (const naming of [
+      { filed: undefined, machine: true, from: 'scanner', tracker: 'board' },
+      { filed, machine: true, from: 'scanner', tracker: 'board' },
+    ]) {
+      const state = world();
+      state.naming = naming;
+      await drive(flow(state), state, batched);
+      expect(state.drafts[0]?.body).toContain('**Also fixes.**\n\n- `Move lodash past 4.17.20`\n');
+      expect(state.drafts[0]?.body).not.toContain(rider.url);
+      expect(state.drafts[0]?.body).not.toContain(filed.url);
+    }
+  });
+
+  test("lists a person's card the change also fixes by its title alone when it lives on another mount than the pull request's forge", async () => {
+    const state = world();
+    state.naming = { filed: undefined, machine: false, from: 'board', tracker: 'board' };
+    await drive(flow(state), state, batched);
+    expect(state.drafts[0]?.body).toContain('**Also fixes.**\n\n- `Move lodash past 4.17.20`\n');
+    expect(state.drafts[0]?.body).not.toContain(rider.url);
+  });
+
   test('lists the other cards the change also fixes in the pull request', async () => {
     const state = world();
     await drive(flow(state), state, batched);
@@ -4157,6 +4197,28 @@ describe('card context', () => {
       'Other open cards of this project that Edgar already has runs for (1), each with the packages its run fixes, as repository|ecosystem|package',
     );
     expect(triage.indexOf(said)).toBeLessThan(triage.indexOf('It also happens on Safari.'));
+  });
+
+  test("triage and plan name another card by the key and link they may show, never a machine finding's own link, and triage waits on that name", async () => {
+    const state = world();
+    state.others = [
+      { title: 'Errors on checkout' },
+      {
+        title: 'Old tar',
+        key: 'ABC-123',
+        url: 'https://tracker.example.com/issue/ABC-123',
+      },
+    ];
+    await drive(flow(state), state, team);
+    const triage = state.prompts[0] ?? '';
+    const plan = state.prompts.find((prompt) => prompt.startsWith('Triage chose')) ?? '';
+    for (const prompt of [triage, plan])
+      expect(blockOf(prompt, 'Errors on checkout')).toContain(
+        '- Errors on checkout\n- Old tar (ABC-123, https://tracker.example.com/issue/ABC-123)\n',
+      );
+    expect(blockOf(triage, 'Data from the cards whose runs have not planned')).toContain(
+      'Errors on checkout\nhttps://tracker.example.com/issue/ABC-123\n',
+    );
   });
 
   test('triage and plan show the pull request Edgar opened for another open card, fenced with that card', async () => {

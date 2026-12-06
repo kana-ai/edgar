@@ -301,6 +301,32 @@ describe('runsList', () => {
     expect((await idsOf({ project: 'alerts', search: 'edg-12' }, admin)).ids).toEqual([first]);
   });
 
+  test('never names or links a machine-written item by its own key or page before its card is filed, nor on its retry', async () => {
+    const alerts = await seedProject(database, 'alerts-unfiled');
+    const item = { key: 'prod:0a1b2c3d4e5f', url: 'https://logs.example.com/query?project=web' };
+    const first = await seedRun(database, alerts, {
+      created_at: at(62),
+      ticket: 'prod:0a1b2c3d4e5f',
+      trigger_key: 'sym-prod:prod:0a1b2c3d4e5f',
+      input: { item },
+      settings: { source: 'logs' },
+    });
+    const retry = await seedRun(database, alerts, {
+      created_at: at(63),
+      ticket: 'prod:0a1b2c3d4e5f',
+      trigger_key: 'retry:run-2:1:0',
+    });
+    const page = await list(routes.runsList.input.parse({ project: 'alerts-unfiled' }), admin);
+    if (!page.ok) throw new Error(`the list failed: ${page.error.code}`);
+    const named = routes.runsList.output
+      .parse(page.value)
+      .runs.map((run) => [run.runId, run.ticketKey, run.ticketUrl]);
+    expect(named).toEqual([
+      [retry, undefined, undefined],
+      [first, undefined, undefined],
+    ]);
+  });
+
   test('never lists a run a Chat message started, nor counts it, yet reads it by id', async () => {
     const chats = await seedProject(database, 'chat');
     const about = { ticket: 'acme/web#20' };
