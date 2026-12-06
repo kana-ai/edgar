@@ -339,7 +339,7 @@ export const Triaged = Seen.extend({
 });
 
 /** While the run waits for the time its planner named before planning again: that time, as an ISO time with its offset. */
-export const Waiting = Triaged.extend({ until: z.iso.datetime({ offset: true }) });
+export const PlanWaiting = Triaged.extend({ until: z.iso.datetime({ offset: true }) });
 
 /** After triage asked a person first: its reason or question, and, when it asks to close the scanner finding the card is, the note and why; a question stored before it could has none. */
 export const Asking = Seen.extend({

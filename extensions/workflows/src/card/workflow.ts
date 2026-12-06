@@ -72,7 +72,7 @@ import {
   Slotted,
   Triaged,
   Vetted,
-  Waiting,
+  PlanWaiting,
 } from '../shared/state';
 import { verified } from './checks';
 import { implemented, proved, slotted } from './implement';
@@ -184,7 +184,7 @@ function planWaitSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       kind: 'wait',
       on: 'time',
       timeoutSeconds: planWaitSeconds,
-      input: Waiting,
+      input: PlanWaiting,
       output: z.unknown(),
     }),
     defineLocalStep({
@@ -193,7 +193,7 @@ function planWaitSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       kind: 'local',
       jumps: ['plan', 'plan-wait'],
       input: z.unknown(),
-      output: z.union([Triaged, Waiting]),
+      output: z.union([Triaged, PlanWaiting]),
       run: (context) => replanned(ports, context),
     }),
   ];
@@ -220,7 +220,7 @@ function planSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       kind: 'local',
       jumps: ['ended', 'plan', 'plan-ask', 'plan-wait'],
       input: PlanChecked,
-      output: z.union([Planned, Halt, Triaged, Deciding, Moved, Waiting]),
+      output: z.union([Planned, Halt, Triaged, Deciding, Moved, PlanWaiting]),
       run: (context, reply) => planned(ports, context, reply),
     }),
   ];

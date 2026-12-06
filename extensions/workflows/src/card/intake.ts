@@ -36,7 +36,7 @@ import {
   Seen,
   Triaged,
   type RunInput,
-  Waiting,
+  PlanWaiting,
 } from '../shared/state';
 import { seenWrite } from '../verdicts/triage';
 import { cardsOf, commentSlot, halted, moved, type CardEnd } from './tracker';
@@ -356,7 +356,7 @@ export async function planned(
         | z.infer<typeof Triaged>
         | z.infer<typeof Halt>
         | z.infer<typeof Moved>
-        | z.infer<typeof Waiting>
+        | z.infer<typeof PlanWaiting>
       >,
     CallFailure
   >
@@ -401,7 +401,7 @@ async function waited(
   state: z.infer<typeof Triaged>,
   plan: PlanWait,
   reply: z.infer<typeof PlanChecked>,
-): Promise<Result<Relocated | Jump<'plan-wait', z.infer<typeof Waiting>>, CallFailure>> {
+): Promise<Result<Relocated | Jump<'plan-wait', z.infer<typeof PlanWaiting>>, CallFailure>> {
   const waits = (state.planWaits ?? 0) + 1;
   const now = ports.now();
   const from = state.planWaitFrom ?? now.toISOString();
@@ -429,9 +429,12 @@ export async function replanned(
   ports: CardPorts,
   context: LocalContext,
 ): Promise<
-  Result<Jump<'plan' | 'plan-wait', z.infer<typeof Triaged> | z.infer<typeof Waiting>>, CallFailure>
+  Result<
+    Jump<'plan' | 'plan-wait', z.infer<typeof Triaged> | z.infer<typeof PlanWaiting>>,
+    CallFailure
+  >
 > {
-  const stored = await carried(ports, context, 'plan-wait', Waiting);
+  const stored = await carried(ports, context, 'plan-wait', PlanWaiting);
   if (!stored.ok) return stored;
   const { until, ...state } = stored.value;
   if (Date.parse(until) > ports.now().getTime()) return ok(new Jump('plan-wait', stored.value));
