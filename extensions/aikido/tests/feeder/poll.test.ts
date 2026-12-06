@@ -259,6 +259,25 @@ describe('aikidoFeeder', () => {
     ]);
   });
 
+  test('says a fix exists when Aikido gives a patched version for an issue, and nothing otherwise', async () => {
+    const { result } = await poll(
+      [
+        [
+          issue(),
+          issue({ id: 1002, group_id: 25, patched_versions: [] }),
+          issue({ id: 1003, group_id: 26, patched_versions: null }),
+        ],
+      ],
+      JSON.stringify({ open: [24, 25, 26] }),
+    );
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.items.map((item) => [String(item.upstreamId), item.fixable])).toEqual([
+      ['24', true],
+      ['25', undefined],
+      ['26', undefined],
+    ]);
+  });
+
   test('closes the item of a project that drops out of a group, and every item of a group that is gone', async () => {
     const { result } = await poll(
       [[issue()]],

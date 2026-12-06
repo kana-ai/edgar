@@ -244,7 +244,7 @@ function placesOfFiles(issues: readonly Issue[]): Pick<FeedItem, 'places'> {
 }
 
 /**
- * Builds one open work item from issues of a group: its worst issue names it, its newest actionable change versions it, every place listed is fenced as data, a dependency finding may share a change with others and names its fix targets, and its finding is its own id, which the group keeps when it opens again.
+ * Builds one open work item from issues of a group: its worst issue names it, its newest actionable change versions it, every place listed is fenced as data, a dependency finding may share a change with others and names its fix targets, an item with an issue Aikido gives a patched version for says a fix exists, and says nothing of one otherwise, and its finding is its own id, which the group keeps when it opens again.
  * @param upstream The item's upstream id.
  * @param group The issue group id.
  * @param listed The issues, at least one, each with the place to name it by.
@@ -288,6 +288,7 @@ function itemOf(
     findings: [upstream],
     ...targetsOf(listed),
     ...(context.own ? placesOfFiles(issues) : {}),
+    ...(issues.some((issue) => (issue.patched_versions ?? []).length > 0) ? { fixable: true } : {}),
     ...(dependencyTypes.has(worst.type) ? { batch: 'dependencies' } : {}),
     ...(priority === undefined ? {} : { priority }),
   };

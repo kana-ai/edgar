@@ -246,6 +246,11 @@ describe('a test that fails on vulnerabilities', () => {
     expect(items.map((item) => item.priority)).toEqual([priority, priority]);
   });
 
+  test('says a fix exists when Vanta names a fixed version for a resource, and nothing when it names none', async () => {
+    const { items } = await poll({ tests: [vantaTest()], ...images });
+    expect(items.map((item) => item.fixable)).toEqual([true, undefined]);
+  });
+
   test('says that more resources fail it, in each project, and names no findings then', async () => {
     const { items } = await poll({ tests: [vantaTest()], ...images, moreEntities: true });
     expect(items.map((item) => item.body.includes('and more'))).toEqual([true, true]);

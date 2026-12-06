@@ -149,7 +149,7 @@ const urgency: ReadonlyMap<string, Priority> = new Map([
 ]);
 
 /**
- * Builds the work item of a Vanta test, or of one project's part of it: its id names it, its remediation deadline sets how soon it wants work, its last flip versions it unless the part names a version, every text Vanta wrote is fenced as data, its failing resources become routing labels, and, when every one was read, its findings.
+ * Builds the work item of a Vanta test, or of one project's part of it: its id names it, its remediation deadline sets how soon it wants work, its last flip versions it unless the part names a version, every text Vanta wrote is fenced as data, its failing resources become routing labels, and, when every one was read, its findings; a resource Vanta names a fixed version for says a fix exists.
  * @param test The test.
  * @param part What the item holds of it.
  * @returns The feed item.
@@ -184,8 +184,18 @@ export function testItem(test: Test, part: Part): FeedItem {
     url: `https://app.vanta.com/tests/${encodeURIComponent(test.id)}`,
     state,
     ...(findings === undefined ? {} : { findings }),
+    ...(fixedAny(failing) ? { fixable: true } : {}),
     ...(priority === undefined ? {} : { priority }),
   };
+}
+
+/**
+ * Tells whether Vanta names a version that fixes a resource failing the test; a resource with none says nothing, since Vanta leaves the version out when it does not know one.
+ * @param failing The resources failing the test, when read.
+ * @returns True when one has a fixed version.
+ */
+function fixedAny(failing: Failing | undefined): boolean {
+  return (failing?.entities ?? []).some((entity) => entity.place?.fixedVersion !== undefined);
 }
 
 /**
