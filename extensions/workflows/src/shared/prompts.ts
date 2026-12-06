@@ -1063,14 +1063,14 @@ function bounceChecks(state: z.infer<typeof Findings>): string[] {
   if (lines.length === 0) return [];
   return [
     [
-      "The project's checks, with how each did on this exact tree, so you need not look for them or run them to learn that. Run one again only to reproduce a finding, narrowed to what the finding is about:",
+      "The project's checks, with how each did on this exact tree, so you need not look for them or run them to learn that. A check that passed does not disprove a finding: reproduce the finding anyway. Run one again only to reproduce a finding, narrowed to what the finding is about:",
       ...lines,
     ].join('\n'),
   ];
 }
 
 /**
- * The bounce prompt: what stays the same from round to round first, so it reads the same each time, the opening, the card, the plan, the change with its files and size, the checks with their verdicts on this tree, the limits and the reply; then what each round changes, the reviewer's findings, the earlier rounds and what the fixer changed.
+ * The bounce prompt: what stays the same from round to round first, so it reads the same each time, the opening, the card, the plan, the person's instructions, the risk, the limits and the reply; then what each round changes, the change with its files and size, the checks with their verdicts on this tree, the reviewer's findings, the earlier rounds and what the fixer changed.
  * @param state The state with the reviewer's findings.
  * @returns The prompt.
  */
@@ -1086,11 +1086,11 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
     card(state),
     planned(state),
     ...instructed(state.instructions),
-    ...changeSummary(state),
-    ...bounceChecks(state),
     'Rate the risk of the change as it will ship once the upheld findings are fixed: how likely merging it gives the people who own the code something they do not want, or breaks something. Say why in riskReason, in one sentence.',
     sessionLimits,
     `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string, ${personField}}], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, ${severityField}, "summary": string, "evidence": string, ${personField}}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding the reviewer listed below in upheld or dropped. ${evidence} Uphold a finding the reviewer marked [person check] with "personCheck": true when it holds, and mark any other finding you uphold whose only demand is such a proof the same way; never drop it only because the session cannot run it. Put in "own" each blocking problem you found yourself and reproduced, rated ${severityWords}, or leave it [].`,
+    ...changeSummary(state),
+    ...bounceChecks(state),
     fence(untrusted(findings.join('\n') || 'No findings.'), 'the reviewer'),
     ...checklist(state.findings),
     ...history(state.rounds),
