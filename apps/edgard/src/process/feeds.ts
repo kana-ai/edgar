@@ -111,6 +111,7 @@ function conversational(write: OwedWrite): boolean {
  * @param conversations The trackers of the mounts Edgar feeds from, by mount id.
  * @param moves The mounts Edgar feeds from whose feeder lets Edgar move its cards.
  * @param noted Tells a write's run why the write left part of it undone, such as an assignee the tracker has no account for.
+ * @param kinds The extension of each mount, which scopes the id of each comment Edgar writes.
  * @returns The owed-write target the engine drains through.
  */
 export function owedTarget(
@@ -118,9 +119,10 @@ export function owedTarget(
   conversations: ReadonlyMap<string, Tracker> = new Map(),
   moves: ReadonlySet<string> = new Set(),
   noted?: SkipNote,
+  kinds: ReadonlyMap<string, string> = new Map(),
 ): OwedTarget {
-  const tracked = trackerTarget(trackers, noted);
-  const talked = trackerTarget(conversations, noted);
+  const tracked = trackerTarget(trackers, noted, kinds);
+  const talked = trackerTarget(conversations, noted, kinds);
   const pick = (write: OwedWrite): OwedTarget | undefined => {
     if (trackers.has(write.extension)) return tracked;
     if (!conversations.has(write.extension)) return builtInOwedTarget;
@@ -129,6 +131,7 @@ export function owedTarget(
   };
   return {
     find: async (write, signal) => pick(write)?.find(write, signal) ?? err(teamOwned(write)),
+    own: (write) => pick(write)?.own?.(write),
     write: async (write, signal) => pick(write)?.write(write, signal) ?? err(teamOwned(write)),
   };
 }
@@ -346,15 +349,16 @@ export function sourcesOf(
     ...settingsProblems(projects, mounts),
   );
   if (problems.length > 0) return err(problems);
+  const kinds = new Map(mounts.map((mount) => [mount.mountId, mount.definition.name]));
   return ok({
     feeders,
-    kinds: new Map(mounts.map((mount) => [mount.mountId, mount.definition.name])),
+    kinds,
     forges: built.forges,
     forgeKinds: built.kinds,
     releases: projected.releases,
     evidence: shown.evidence,
     environments: projected.environments,
-    owed: owedTarget(trackers, conversations, moves, noted),
+    owed: owedTarget(trackers, conversations, moves, noted, kinds),
     refused,
     notifiers,
     channel,

@@ -1,7 +1,6 @@
 import {
   assigneeOf,
   err,
-  marker,
   ok,
   problem,
   type AssigneeWrite,
@@ -129,7 +128,7 @@ async function send<T>(
 }
 
 /**
- * Posts a comment once, under a record id derived from the operation id, ending with the marker; a reply goes under the comment it answers, as a thread.
+ * Posts a comment once, under a record id derived from the operation id, which is how a lost answer is read back, so its text carries no hidden marker; a reply goes under the comment it answers, as a thread.
  * @param context The key and the fetcher.
  * @param write The owed write.
  * @param signal Cancels the call.
@@ -143,7 +142,7 @@ async function comment(
   const input = {
     id: recordId(write.operationId),
     issueId: write.target,
-    body: `${write.desired}\n\n${marker(write.operationId)}`,
+    body: write.desired,
     ...(write.parentId === undefined ? {} : { parentId: write.parentId }),
   };
   const operation = 'comment.create';
@@ -486,13 +485,14 @@ function deliver(
 }
 
 /**
- * Builds the Linear tracker: comments, status, labels, groups of Edgar's own labels, the "seen" reaction and the assignee, Edgar, a member a run waits on or nobody, each read back on a lost answer, cards filed once per key, and the open cards of a label listed.
+ * Builds the Linear tracker: comments, created under an id Edgar chooses, status, labels, groups of Edgar's own labels, the "seen" reaction and the assignee, Edgar, a member a run waits on or nobody, each read back on a lost answer, cards filed once per key, and the open cards of a label listed.
  * @param context The API key and the host's fetcher.
  * @returns The tracker.
  */
 export function linearTracker(context: LinearTrackerContext): Tracker {
   return {
     write: (write, signal) => deliver(context, write, signal),
+    commentId: (write) => recordId(write.operationId),
     file: (card, signal) => fileCard(context, card, signal),
     find: (write, signal) =>
       write.slot.startsWith('labels:')

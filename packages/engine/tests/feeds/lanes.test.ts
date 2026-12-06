@@ -164,7 +164,9 @@ describe('trackerTarget', () => {
       slot: 'comment:reply:5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01',
       parentId: 'c-1',
     });
-    expect(await recording.write(reply, signal)).toEqual(ok(undefined));
+    expect(await recording.write(reply, signal)).toEqual(
+      ok({ comment: 'comment-2', tracker: 'cards' }),
+    );
     await recording.write(owed(), signal);
     expect(seen.map((write) => [write.slot, write.parentId, 'parentId' in write])).toEqual([
       ['comment:reply:5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01', 'c-1', true],
@@ -216,6 +218,42 @@ describe('trackerTarget', () => {
     calls.length = 0;
     expect(await target.write(owed({ slot: 'status' }), signal)).toEqual(ok(undefined));
     expect(calls).toEqual(['write status']);
+  });
+
+  test("answers a comment with the id the tracker gave it, so feeds know it as Edgar's own, and keeps no id of any other slot", async () => {
+    expect(await target.write(owed(), signal)).toEqual(
+      ok({ comment: 'comment-1', tracker: 'cards' }),
+    );
+    expect(await target.write(owed({ slot: 'reaction:seen' }), signal)).toEqual(ok(undefined));
+  });
+
+  test("scopes a comment's id by its mount's extension, never the mount, whether it was written, read back or chosen before the send", async () => {
+    const chooser: Tracker = {
+      ...tracker,
+      find: async () => ok({ comment: 'comment-found' }),
+      commentId: (write) => `chosen-${write.operationId}`,
+    };
+    const scoped = trackerTarget(
+      new Map([
+        ['cards', chooser],
+        ['plain', tracker],
+      ]),
+      undefined,
+      new Map([['cards', 'board']]),
+    );
+    const write = owed();
+    expect(await scoped.write(write, signal)).toEqual(
+      ok({ comment: 'comment-1', tracker: 'board' }),
+    );
+    expect(await scoped.find(write, signal)).toEqual(
+      ok({ comment: 'comment-found', tracker: 'board' }),
+    );
+    expect(scoped.own?.(write)).toEqual({
+      comment: `chosen-${operationId(write.id, write.version)}`,
+      tracker: 'board',
+    });
+    expect(scoped.own?.(owed({ slot: 'status' }))).toBeUndefined();
+    expect(scoped.own?.(owed({ extension: 'plain' }))).toBeUndefined();
   });
 });
 
