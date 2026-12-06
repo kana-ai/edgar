@@ -1,5 +1,7 @@
 import { gatesFor } from '@edgar/agents';
 import {
+  announceEnded,
+  Announcement,
   cardWorkflow,
   ChangedLines,
   knobsOf,
@@ -26,6 +28,7 @@ import {
   type Problem,
   type Result,
   type Retry,
+  type RunId,
 } from '@edgar/core';
 import {
   jsonb,
@@ -51,6 +54,7 @@ import {
   replaying,
   sendSignal,
   trackerCard,
+  type LateAnnounce,
   type LocalContext,
   type StepContext,
 } from '@edgar/engine';
@@ -231,7 +235,7 @@ export function replayOf(database: Database): CardPorts['replay'] {
 }
 
 /**
- * Builds the port that reads the input the revised run's `opened` step was stored with, the same read as `storedOf` on another run, with the verdict the run keeps now, from its newest step that holds one, so what a later revision's review left open counts.
+ * Builds the port that reads the input the revised run's `opened` step was stored with, the same read as `storedOf` on another run, with the verdict the run keeps now, from its newest step that holds one, so what a later revision's review left open counts, and `unannounced` while nobody was told of its pull request yet.
  * @param database The worker's database.
  * @returns The port.
  */
@@ -253,8 +257,46 @@ export function parentOf(database: Database): RevisePorts['parent'] {
         .executeTakeFirst(),
     );
     if (!newest.ok) return newest;
-    return newest.value === undefined ? opened : ok({ ...state, vetting: newest.value.vetting });
+    const told = await unannouncedOf(database, context, runId.parse(run));
+    if (!told.ok) return told;
+    const vetting = newest.value === undefined ? {} : { vetting: newest.value.vetting };
+    return ok({ ...state, ...vetting, ...(told.value ? { unannounced: true } : {}) });
   };
+}
+
+/**
+ * Tells whether nobody was told of a card run's pull request yet: its newest merge wait still asks to hear a person mark it ready, or a state stored after that says it is unannounced; a run from before this was kept was announced when its pull request opened.
+ * @param database The worker's database.
+ * @param context The step's context.
+ * @param run The card run.
+ * @returns True while it is unannounced, or the failure.
+ */
+async function unannouncedOf(
+  database: Database,
+  context: StepContext,
+  run: RunId,
+): Promise<Result<boolean, CallFailure>> {
+  const row = await reading(database, context, (open) =>
+    open
+      .selectFrom('steps')
+      .select([
+        'name',
+        sql<JsonValue>`input -> 'announce'`.as('announce'),
+        sql<JsonValue>`input -> 'unannounced'`.as('unannounced'),
+      ])
+      .where('run_id', '=', run)
+      .where((where) =>
+        where.or([where('name', '=', 'merge'), sql<boolean>`input -> 'unannounced' is not null`]),
+      )
+      .orderBy('iteration', 'desc')
+      .orderBy('seq', 'desc')
+      .limit(1)
+      .executeTakeFirst(),
+  );
+  if (!row.ok) return row;
+  if (row.value === undefined) return ok(false);
+  const { name, announce, unannounced } = row.value;
+  return ok((name === 'merge' ? announce : unannounced) === true);
 }
 
 /**
@@ -727,15 +769,55 @@ export function handOverOf(): CardPorts['handOver'] {
 }
 
 /**
- * Builds the port that queues a notice for people in the step's own transaction, keyed by run so a replayed step queues it once, where the engine's reporting table routes it; a later question of the run goes into the thread its first opened.
+ * Builds the port that queues a notice for people in the step's own transaction, keyed by run so a replayed step queues it once, where the engine's reporting table routes it; a ready notice comes inside an announcement, and one with no first words queues nothing; a later question of the run goes into the thread its first opened.
  * @returns The port.
  */
 export function notifyOf(): CardPorts['notify'] {
-  return async (context, notice, key) => {
+  return async (context, sent, key) => {
+    const notice = sent instanceof Announcement ? sent.words?.notice : sent;
+    if (notice === undefined) return;
     const queued = { runId: context.runId, dedupeKey: `${context.runId}:${key}` };
     if (notice.kind === 'question')
       return enqueueQuestion(context.transaction, { ...queued, notice });
     await report(context.transaction, { ...queued, notice });
+  };
+}
+
+/**
+ * Builds the port that tells whether a ready notice of a run's pull request was queued, in the step's own transaction, by the dedupe key `notifyOf` gave it; a notice an older release queued for a draft tells nobody it is ready, so it does not count.
+ * @returns The port.
+ */
+export function toldReadyOf(): CardPorts['toldReady'] {
+  return async (context) => {
+    const row = await context.transaction
+      .selectFrom('outbox')
+      .select('id')
+      .where('run_id', '=', context.runId)
+      .where('dedupe_key', '=', `${context.runId}:pulls_ready`)
+      .where(sql<boolean>`payload ->> 'draft' is distinct from 'true'`)
+      .limit(1)
+      .executeTakeFirst();
+    return row !== undefined;
+  };
+}
+
+/**
+ * Builds what the pull watch calls once a person marks ready the draft of a card run that ended with nobody told of it: the run's newest stored state announces it, in the watch's transaction, as `announceEnded` says.
+ * @returns The announcement.
+ */
+export function lateAnnounceOf(): LateAnnounce {
+  const ports = { owe: oweOf(), notify: notifyOf(), now: () => new Date() };
+  return async (open, run, pull) => {
+    const row = await open
+      .selectFrom('steps')
+      .select('input')
+      .where('run_id', '=', run)
+      .where(sql<boolean>`input ? 'unannounced'`)
+      .orderBy('iteration', 'desc')
+      .orderBy('seq', 'desc')
+      .limit(1)
+      .executeTakeFirst();
+    await announceEnded(ports, { runId: run, step: 'ended', transaction: open }, row?.input, pull);
   };
 }
 

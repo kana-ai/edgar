@@ -823,7 +823,7 @@ export async function discussed(
     (entry) => review.findings.find((finding) => finding.id === entry.id)?.note === undefined,
   );
   const shown = [text || 'I have nothing to add.', ...unnoted.map(suggestionText)];
-  const event = `discussed-${review.exchanges}`;
+  const event = `discussed-${review.exchanges}` as const;
   await comment(ports, context, state, event, shown.join('\n\n'), 'source');
   const turns = [...review.turns, turn('edgar', said.reply)];
   return ok(new Jump('noted', { ...state, review: { ...review, turns, revised } }));

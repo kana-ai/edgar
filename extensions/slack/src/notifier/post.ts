@@ -15,7 +15,7 @@ import { errors } from '../error';
 import { announcement } from '../format/announce';
 import { askBlocks, askText } from '../format/ask';
 import { noticeLabels, questionText, updateText } from '../format/question';
-import { mentions, type Accounts, type SlackAccess } from './people';
+import { chatAccountOf, mentions, type Accounts, type SlackAccess } from './people';
 import { conversationPattern, placeOf, threadOf, type Channels, type SlackNotice } from './thread';
 
 /** What posting needs: the token, the fetcher and the mount's channels. */
@@ -49,8 +49,8 @@ async function updateOf(
   people: Accounts,
   signal: AbortSignal,
 ): Promise<Result<string, ProviderError>> {
-  const email = update.kind === 'asked_again' ? update.by?.email : undefined;
-  const mention = await people.mention(email, signal);
+  const person = update.kind === 'asked_again' ? update.by : undefined;
+  const mention = await chatAccountOf(people, person, signal);
   if (!mention.ok) return mention;
   const text = updateText(update, mention.value);
   if (text !== undefined) return ok(text);
@@ -76,8 +76,7 @@ async function askOf(
     return updateOf(update, notice.thread, people, signal);
   }
   const asked = notice.people.slice(0, askPeopleLimit);
-  const emails = asked.map((person) => person.email);
-  const ids = await mentions(people, emails, signal);
+  const ids = await mentions(people, asked, signal);
   if (!ids.ok) return ids;
   const named = asked.map((person, index): readonly [NoticePerson, string | undefined] => [
     person,
@@ -101,7 +100,7 @@ export async function textOf(
   switch (notice.kind) {
     case 'pulls_ready':
     case 'review_done': {
-      const mention = await people.mention(notice.behalf?.email, signal);
+      const mention = await chatAccountOf(people, notice.behalf, signal);
       return mention.ok ? ok(announcement(notice, mention.value)) : mention;
     }
     case 'question':

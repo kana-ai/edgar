@@ -8,6 +8,7 @@ import {
   type PullRequest,
   type RepositoryName,
   type Result,
+  type RunId,
 } from '@edgar/core';
 import {
   transaction,
@@ -26,6 +27,7 @@ import {
   boundsOf,
   claimChecks,
   claimSweep,
+  leaseSeconds,
   mayStart,
   releaseChecks,
   type ClaimBounds,
@@ -36,13 +38,14 @@ import { writerUnderWay } from './revisions';
 
 const repositoryPattern = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9_.-]{1,100}$/;
 
-/** The input of a step that waits on `pull.closed`: which forge mount, repository and pull request to watch. */
+/** The input of a step that waits on `pull.closed`: which forge mount, repository and pull request to watch, and with `announce`, whether nobody was told of the pull request yet, so the wait also ends once a person marks it ready for review; a watch kept before it said so listens too, so its run decides once. */
 export const PullWatch = z.strictObject({
   mount: z.string().min(1).max(63),
   repository: z.custom<RepositoryName>(
     (value) => typeof value === 'string' && repositoryPattern.test(value),
   ),
   number: z.int().min(1),
+  announce: z.boolean().exactOptional(),
 });
 
 /** What one watch pass did: pull requests read, runs signalled on a merge, a close or a conflict, and the runs whose read or send failed, with why. */
@@ -70,6 +73,8 @@ export interface WatchOptions {
   readonly checkSeconds?: number;
   /** How long one check may take, in seconds, for the lease on a claimed batch; 15 unless set. */
   readonly checkBudgetSeconds?: number;
+  /** Tells everyone of the pull request of a run that ended while a person might still mark it ready; with none, ended runs are not watched. */
+  readonly late?: LateAnnounce | undefined;
 }
 
 /** A run waiting on a signal: its id, its waiting step's input, when it first waited at that step, its project, the feed that started it and the project that owns that feed. */
@@ -125,19 +130,26 @@ export function waitingRuns(database: Database, signal: string, bounds: ClaimBou
 }
 
 /**
- * What the forge's word on a watched pull request tells its run: merged or closed ends the wait; an open one that conflicts with its base wakes it to catch up, once per head; an open one that merges, or whose mergeable state is unknown, as while the forge works it out, waits for the next pass.
+ * What the forge's word on a watched pull request tells its run: merged or closed ends the wait; an open one that conflicts with its base wakes it to catch up, once per head; an open one ready for review wakes it once, unless its watch says it was announced, so its run announces it if nobody was told; any other open one, as one whose mergeable state is unknown while the forge works it out, waits for the next pass.
  * @param pull The pull request as the forge reports it.
+ * @param announce Whether nobody was told of the pull request yet, as its watch says; a watch that does not say listens.
  * @returns The signal's dedupe key and payload, or undefined while the run keeps waiting.
  */
 export function wordOf(
   pull: PullRequest,
+  announce?: boolean,
 ): { readonly dedupeKey: string; readonly payload: JsonValue } | undefined {
   const { number, state, url } = pull;
+  if (state === 'open' && pull.mergeable === 'conflicting')
+    return {
+      dedupeKey: `${number}:conflicting:${pull.headSha}`,
+      payload: { number, state: 'conflicting', url, head: pull.headSha },
+    };
   if (state === 'open')
-    return pull.mergeable === 'conflicting'
+    return announce !== false && !pull.draft
       ? {
-          dedupeKey: `${number}:conflicting:${pull.headSha}`,
-          payload: { number, state: 'conflicting', url, head: pull.headSha },
+          dedupeKey: `${number}:ready`,
+          payload: { number, state: 'ready', url, head: pull.headSha },
         }
       : undefined;
   return {
@@ -283,7 +295,7 @@ async function taken(
 }
 
 /**
- * Reads one watched pull request and signals its run once the forge says it was merged, closed or conflicts with its base.
+ * Reads one watched pull request and signals its run once the forge says it was merged, closed, conflicts with its base, or, for one nobody was told of yet, is ready for review.
  * @param database The typed database.
  * @param row The waiting run and its step input.
  * @param options The forges, release and stop signal.
@@ -300,7 +312,7 @@ async function watchOne(
   if (forge === undefined) return faultOf('forge_unmounted');
   const pull = await forge.pull(watch.data.repository, watch.data.number, options.signal);
   if (!pull.ok) return faultOf('pull', pull.error);
-  const word = wordOf(pull.value);
+  const word = wordOf(pull.value, watch.data.announce);
   if (word === undefined)
     return (
       (await toldClosed(database, row, watch.data)) ??
@@ -328,7 +340,7 @@ async function watchOne(
 }
 
 /**
- * One watch pass, whose forge calls are background work: first, once per interval across every worker, the comments kept for busy runs that nothing else will take are acted on, as `settleKept` says, each run on its own so one that fails is reported and never stops the pass (when even the claim of the sweep or the list of those runs cannot be read, the claim of waiting runs right after reports the database failure); then each run waiting on `pull.closed` whose check is due is claimed under a lease, so one worker checks it per interval, the pass starting no check that could outlive the lease, and gets the forge's word on its pull request; merged, closed or a conflict sends the signal once, so the run goes on and decides; on one still open, the comments kept for it are taken and the comments written since the wait began go to the comment intake. A run the pass did not check, as when it stopped for its budget or a shutdown, or whose check a shutdown cut off, which counts as no failure, is due again at once.
+ * One watch pass, whose forge calls are background work: first, once per interval across every worker, the comments kept for busy runs that nothing else will take are acted on, as `settleKept` says, each run on its own so one that fails is reported and never stops the pass (when even the claim of the sweep or the list of those runs cannot be read, the claim of waiting runs right after reports the database failure); then each run waiting on `pull.closed` whose check is due is claimed under a lease, so one worker checks it per interval, the pass starting no check that could outlive the lease, and gets the forge's word on its pull request; merged, closed, a conflict, or a person marking ready a pull request nobody was told of yet sends the signal once, so the run goes on and decides; on one still open, the comments kept for it are taken and the comments written since the wait began go to the comment intake. A run the pass did not check, as when it stopped for its budget or a shutdown, or whose check a shutdown cut off, which counts as no failure, is due again at once.
  * @param database The typed database.
  * @param options The forges, release, stop signal, pass size, check interval and check budget.
  * @returns The tally, or the database failure of the claim or of giving unchecked runs back.
@@ -367,6 +379,13 @@ export async function watchPulls(
   }
   const released = await releaseChecks(database, unchecked);
   if (!released.ok) return released;
+  if (options.late !== undefined) {
+    const later = { ...quiet, announce: options.late, bounds, startedAt };
+    const late = await watchLate(database, later);
+    if (!late.ok) return late;
+    tally.checked += late.value.checked;
+    failures.push(...late.value.failures);
+  }
   const failed = new Set(failures.map((failure) => failure.runId)).size;
   return ok({ ...tally, failed, failures });
 }
@@ -388,4 +407,178 @@ async function keptFailures(
   if (!due.ok || !due.value) return [];
   const settled = await settleKept(database, intake.comments);
   return settled.ok ? settled.value.failures : [];
+}
+
+/** How long after a run ends a watch that still asks to hear its pull request marked ready goes on. */
+export const lateWatchDays = 14;
+
+/** Tells everyone of an ended run's pull request, in the transaction given, now that a person marked it ready. */
+export type LateAnnounce = (
+  open: DatabaseTransaction,
+  run: RunId,
+  pull: PullRequest,
+) => Promise<void>;
+
+/** What one pass over ended runs did: runs read, announced, and those whose read failed, with why. */
+interface LateTally {
+  readonly checked: number;
+  readonly announced: number;
+  readonly failures: readonly WatchFailure[];
+}
+
+/** The prefix of the key an ended run's check is kept under in `watch_sweeps`, apart from the merge watch's own rows. */
+const lateKey = 'end:';
+
+/** When an ended run is checked next: one interval on, at a rate limit's reset, or never again. */
+type Next = 'interval' | 'never' | Date;
+
+/**
+ * Claims the runs that failed in the last `lateWatchDays` days, as when CI stopped or the merge wait timed out, never a run a person cancelled, whose newest watch, a waiting step's or the one its end kept, still asks to hear its pull request marked ready, as `claimChecks` claims waiting runs: leased under SKIP LOCKED, so one worker checks each per interval, and least recently checked first, so none starves; a run whose watch stopped for good is never due. Each run's check is kept under its own `end:` key in `watch_sweeps`, never in the merge watch's `watch_checks`, so the end of this watch never touches what the merge watch reads. A stopped run's key stays while the run is inside the window, so it is never read again, and goes once the run leaves the window, is deleted or moves again.
+ * @param open The claim's transaction.
+ * @param bounds The most runs to claim, the interval and one check's budget.
+ * @returns Each claimed run with its watch.
+ */
+async function claimLate(
+  open: DatabaseTransaction,
+  bounds: ClaimBounds,
+): Promise<readonly { readonly run_id: string; readonly watch: unknown }[]> {
+  const lease = leaseSeconds(bounds);
+  await sql`
+    DELETE FROM watch_sweeps w
+    WHERE starts_with(w.name, ${lateKey})
+      AND NOT EXISTS (
+        SELECT 1 FROM runs r
+        WHERE r.id = substr(w.name, ${lateKey.length + 1})::uuid
+          AND r.finished_at > now() - make_interval(days => ${lateWatchDays})
+      )`.execute(open);
+  const claimed = await sql<{ readonly run_id: string; readonly watch: unknown }>`
+    WITH due AS (
+      SELECT r.id, l.watch FROM runs r
+      LEFT JOIN watch_sweeps w ON w.name = ${lateKey} || r.id::text
+      CROSS JOIN LATERAL (
+        SELECT coalesce(s.input -> 'watch', s.input) AS watch FROM steps s
+        WHERE s.run_id = r.id AND coalesce(s.input -> 'watch', s.input) ? 'announce'
+        ORDER BY s.iteration DESC, s.seq DESC LIMIT 1
+      ) l
+      WHERE r.status = 'failed'
+        AND r.finished_at > now() - make_interval(days => ${lateWatchDays})
+        AND l.watch -> 'announce' = 'true'::jsonb
+        AND (w.due_at IS NULL OR w.due_at <= now())
+      ORDER BY w.due_at NULLS FIRST, r.finished_at, r.id
+      LIMIT ${bounds.limit}
+      FOR NO KEY UPDATE OF r SKIP LOCKED
+    ), leased AS (
+      INSERT INTO watch_sweeps (name, due_at)
+      SELECT ${lateKey} || id::text, now() + make_interval(secs => ${lease}) FROM due
+      ON CONFLICT (name) DO UPDATE SET due_at = EXCLUDED.due_at WHERE watch_sweeps.due_at <= now()
+      RETURNING name
+    )
+    SELECT due.id AS run_id, due.watch FROM due JOIN leased ON leased.name = ${lateKey} || due.id::text`.execute(
+    open,
+  );
+  return claimed.rows;
+}
+
+/**
+ * One pass over ended runs whose pull request nobody was told of, on the pull watch's lease and budget: a pull request a person marked ready is announced once through `announce`, and its watch stops; a merged or closed one, one the forge cannot find or refuses for good, and a watch that does not parse stop too; a draft, or a read that failed for now, is due one interval later, and a rate limit puts it off until its reset without counting as a failure.
+ * @param database The typed database.
+ * @param options The forges, the announcement, the stop signal, the bounds and when the pass started.
+ * @returns The tally, or the database failure of the claim.
+ */
+async function watchLate(
+  database: Database,
+  options: {
+    readonly forges: ReadonlyMap<string, Forge>;
+    readonly announce: LateAnnounce;
+    readonly signal: AbortSignal;
+    readonly bounds: ClaimBounds;
+    readonly startedAt: number;
+  },
+): Promise<Result<LateTally, DatabaseFailure>> {
+  const rows = await transaction(database, async (open) =>
+    ok(await claimLate(open, options.bounds)),
+  );
+  if (!rows.ok) return rows;
+  const tally = { checked: 0, announced: 0, failures: new Array<WatchFailure>() };
+  for (const row of rows.value) {
+    const fresh =
+      !options.signal.aborted && mayStart(options.bounds, options.startedAt, Date.now());
+    const next = fresh ? await checkLate(database, row, options, tally) : 'interval';
+    const due = await dueAgain(database, row.run_id, fresh ? next : new Date(), options.bounds);
+    if (!due.ok) return due;
+  }
+  return ok(tally);
+}
+
+/**
+ * Checks one ended run's pull request and announces it when a person marked it ready.
+ * @param database The typed database.
+ * @param row The run and its watch.
+ * @param options The forges, the announcement and the stop signal.
+ * @param tally What the pass did so far, which this check adds to.
+ * @returns When the run is checked next.
+ */
+async function checkLate(
+  database: Database,
+  row: { readonly run_id: string; readonly watch: unknown },
+  options: {
+    readonly forges: ReadonlyMap<string, Forge>;
+    readonly announce: LateAnnounce;
+    readonly signal: AbortSignal;
+  },
+  tally: { checked: number; announced: number; failures: WatchFailure[] },
+): Promise<Next> {
+  const watch = PullWatch.safeParse(row.watch);
+  const forge = watch.success ? options.forges.get(watch.data.mount) : undefined;
+  if (!watch.success || forge === undefined) return 'never';
+  tally.checked += 1;
+  const pull = await forge.pull(watch.data.repository, watch.data.number, options.signal);
+  if (!pull.ok) {
+    const fault = faultOf('pull', pull.error);
+    if (fault.limited === true) return fault.retryAt ?? 'interval';
+    tally.failures.push({ ...fault, runId: row.run_id });
+    return pull.error.retry === 'temporary' ? 'interval' : 'never';
+  }
+  if (pull.value.state !== 'open') return 'never';
+  if (pull.value.draft) return 'interval';
+  const run = runId.parse(row.run_id);
+  const told = await transaction(database, async (open) =>
+    ok(await options.announce(open, run, pull.value)),
+  );
+  if (!told.ok) {
+    tally.failures.push({ ...faultOf('send', told.error), runId: row.run_id });
+    return 'interval';
+  }
+  tally.announced += 1;
+  return 'never';
+}
+
+/**
+ * Sets when an ended run is checked again: one interval on, at a given time, or never, which stops its watch for good.
+ * @param database The typed database.
+ * @param run The run.
+ * @param next When.
+ * @param bounds The interval.
+ * @returns Nothing, or the database failure.
+ */
+function dueAgain(
+  database: Database,
+  run: string,
+  next: Next,
+  bounds: ClaimBounds,
+): Promise<Result<void, DatabaseFailure>> {
+  const at =
+    next === 'never'
+      ? sql<Date>`'infinity'::timestamptz`
+      : next === 'interval'
+        ? sql<Date>`now() + make_interval(secs => ${bounds.seconds})`
+        : sql<Date>`${next}::timestamptz`;
+  return transaction(database, async (open) => {
+    await open
+      .updateTable('watch_sweeps')
+      .set({ due_at: at })
+      .where('name', '=', `${lateKey}${run}`)
+      .execute();
+    return ok(undefined);
+  });
 }

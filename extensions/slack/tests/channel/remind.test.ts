@@ -6,6 +6,7 @@ import {
   Secret,
   type ExtensionState,
   type LiveQuestion,
+  type LinkedChatAccounts,
   type LiveQuestions,
   type Logger,
 } from '@edgar/core';
@@ -31,6 +32,7 @@ const posted = post();
  * @param answers The fetcher's answers.
  * @param now The time of the pass.
  * @param live What the host says of the questions, if it can tell.
+ * @param linked What the host says of who linked which chat account, if it can tell.
  * @returns What was sent and what the state holds after.
  */
 async function pass(
@@ -38,6 +40,7 @@ async function pass(
   answers: readonly (Response | Error)[],
   now: number,
   live?: LiveQuestions,
+  linked?: LinkedChatAccounts,
 ) {
   const lines: string[] = [];
   const log: Logger = { ...silent, info: (message) => void lines.push(message) };
@@ -51,7 +54,7 @@ async function pass(
     state: memory.state,
     log,
   };
-  await remind(context, accounts(context), now, new AbortController().signal, live);
+  await remind(context, accounts(context), now, new AbortController().signal, live, linked);
   const entry = memory.entries.get('asks');
   return { sent: fake.sent, asks: entry?.value, version: entry?.version, lines };
 }
@@ -120,6 +123,54 @@ describe('remind', () => {
     expect(first.asks).toEqual([{ ...ask, at: 8 * hour }]);
     const again = await pass(first.asks instanceof Array ? first.asks : [], [], 8 * hour + 600_000);
     expect(again.sent).toHaveLength(0);
+  });
+
+  describe('tags the chat account each person linked when the reminder is posted', () => {
+    const ada = { name: 'Ada Lovelace', email: 'ada@example.com' };
+
+    /**
+     * Reads the text of the reminder a pass posted.
+     * @param sent What the pass sent.
+     * @returns The text of its last post.
+     */
+    function textOf(sent: readonly { readonly body?: unknown }[]): unknown {
+      const last = sent.at(-1)?.body;
+      return typeof last === 'object' && last !== null && 'text' in last ? last.text : undefined;
+    }
+
+    test('an account linked after the ask was posted, with no lookup', async () => {
+      const ask = { thread, kind: 'question', id: 'q-1', people: [ada], at: 0 };
+      const now: LinkedChatAccounts = async () => ok(new Map([['ada@example.com', 'U0ADA00009']]));
+      const { sent } = await pass([ask], [posted], 8 * hour, undefined, now);
+      expect(sent).toHaveLength(1);
+      expect(textOf(sent)).toBe('Still waiting on an answer from <@U0ADA00009>.');
+    });
+
+    test('no kept account once the person unlinked it, looking their address up instead', async () => {
+      const kept = { ...ada, chatUser: 'U0ADA00009' };
+      const ask = { thread, kind: 'question', id: 'q-1', people: [kept], at: 0 };
+      const now: LinkedChatAccounts = async () => ok(new Map());
+      const { sent } = await pass(
+        [ask],
+        [await fixture('lookup'), posted],
+        8 * hour,
+        undefined,
+        now,
+      );
+      expect(sent).toHaveLength(2);
+      expect(textOf(sent)).toBe('Still waiting on an answer from <@U0ADA00001>.');
+    });
+
+    test('the account kept when it was asked, while the host cannot tell or has no lookup', async () => {
+      const kept = { ...ada, chatUser: 'U0ADA00009' };
+      const ask = { thread, kind: 'question', id: 'q-1', people: [kept], at: 0 };
+      const down: LinkedChatAccounts = async () =>
+        err(problem(errors, 'error_slack_reminders_unchecked'));
+      for (const linked of [down, undefined]) {
+        const { sent } = await pass([ask], [posted], 8 * hour, undefined, linked);
+        expect(textOf(sent)).toBe('Still waiting on an answer from <@U0ADA00009>.');
+      }
+    });
   });
 
   test('posts nothing when another listener claimed the reminder between the read and the write', async () => {

@@ -42,6 +42,7 @@ import { Plan } from '../card/plan';
 import { card, fixPrompt, instructed, vetPrompt, voice } from '../shared/prompts';
 import { emptyChange, forgeOf, pushed, pushFound, touchedProtected } from '../card/push';
 import {
+  Asks,
   checkVerdict,
   commitId,
   Finding,
@@ -63,6 +64,7 @@ import {
 import { busyWait } from '../card/checks';
 import { teamOnly } from '../card/guards';
 import { moved } from '../card/tracker';
+import { Announcement } from '../card/announce';
 import { carried, Reply, reread } from '../shared/reply';
 import { fencedComment, replyTo, ThreadInput, type ThreadPorts } from './thread';
 import { runChecks } from '../verdicts/verify';
@@ -137,7 +139,7 @@ const Ready = Taken.extend({
 
 const commentRef = z.string().min(1).max(290);
 
-/** What the reviser replies: what it changed, answered, refused and noticed, and one question or null. */
+/** What the reviser replies: what it changed, answered, refused and noticed, what it left to Edgar, which a reply from before it was kept lacks, and one question or null. */
 const ReviserReply = z.strictObject({
   done: z.array(z.strictObject({ comment: commentRef, change: prose(1000) })).max(50),
   answered: z.array(z.strictObject({ comment: commentRef, answer: prose(1000) })).max(50),
@@ -151,6 +153,24 @@ const ReviserReply = z.strictObject({
     )
     .max(50),
   noticed: z.array(z.strictObject({ what: prose(300), where: prose(300) })).max(50),
+  left: z
+    .array(
+      z.discriminatedUnion('action', [
+        z.strictObject({
+          comment: commentRef,
+          point: prose(300),
+          action: z.enum(['ready', 'draft', 'review', 'checks']),
+        }),
+        z.strictObject({
+          comment: commentRef,
+          point: prose(300),
+          action: z.literal('card'),
+          stage: Asks.shape.stage.unwrap(),
+        }),
+      ]),
+    )
+    .max(20)
+    .exactOptional(),
   question: prose(240).nullable(),
 });
 
@@ -318,7 +338,7 @@ async function checkedOut(
 }
 
 /**
- * The revise prompt, which says Edgar commits and pushes the edits so the reply describes only the code: the pull request, its plan, the failing check's log when the comment is about one, the instructions people gave the run that opened the pull request, which win over any earlier note, the reviser's earlier questions with their answers, the fenced comment and the card.
+ * The revise prompt, which says Edgar commits and pushes the edits so the reply describes only the code, and that what Edgar's workflow does itself, such as marking the pull request ready, is left to it, never refused: the pull request, its plan, the failing check's log when the comment is about one, the instructions people gave the run that opened the pull request, which win over any earlier note, the reviser's earlier questions with their answers, the fenced comment and the card.
  * @param state The ready state.
  * @returns The prompt.
  */
@@ -345,8 +365,9 @@ export function revisePrompt(state: z.infer<typeof Ready>): string {
       ? []
       : ['Your earlier questions and the answers:', fence(untrusted(asked), 'the answers')]),
     voice,
-    'Reply with one JSON object: {"done": [{"comment": string, "change": string}], "answered": [{"comment": string, "answer": string}], "refused": [{"comment": string, "point": string, "reason": string}], "noticed": [{"what": string, "where": string}], "question": null | string}. "comment" is the comment id below. Ask a question only when two readings of the comment would ship different code.',
-    'Put every point the comment asks for in exactly one list: done, answered or refused. For each point you did not do, "point" names it in a few words and "reason" says why.',
+    'Reply with one JSON object: {"done": [{"comment": string, "change": string}], "answered": [{"comment": string, "answer": string}], "refused": [{"comment": string, "point": string, "reason": string}], "noticed": [{"what": string, "where": string}], "left": [{"comment": string, "point": string, "action": "ready" | "draft" | "review" | "checks" | "card", "stage"?: "working" | "waiting" | "testing" | "done"}], "question": null | string}. "comment" is the comment id below. Ask a question only when two readings of the comment would ship different code.',
+    'Put every point the comment asks for in exactly one list: done, answered, refused or left. For each point you did not do, "point" names it in a few words and "reason" says why.',
+    'Edgar itself marks the pull request ready for review or back to a draft, asks for review, moves the card and runs the checks again, once its checks on your edits pass. Never refuse a point that asks for one of these: put it in "left", with "point" naming it in a few words, "action" saying which, and for a card move, "stage" saying where to.',
     `The comment's id: ${state.input.commentId}`,
     fencedComment(state.input),
     card({ input: state.card }),
@@ -837,8 +858,30 @@ function replyOf(vetting: z.infer<typeof Vetting>): z.infer<typeof VetReply> {
   };
 }
 
+/** What card.revise reads of whether anybody was told of the revised run's pull request yet; a run from before this was kept was told when it opened. */
+const ToldParent = z.object({ unannounced: z.boolean().exactOptional() });
+
 /**
- * Follows a person's answer to the question card.to-pr's clearance asked before the revision's push, first moving the card back to review from the wait the question moved it to, and back to Edgar from the person it was handed to: ship pushes it with the verdict it was asked about; stop pushes nothing and says so in the comment's thread.
+ * Where the card goes back to after the revision's question: review once the revised run's pull request was announced, as `Announcement.resting` says, and working while it is a draft nobody was told of.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @returns The announcement that moves it to review, or working, or the failure of a read.
+ */
+async function stageOf(
+  ports: RevisePorts,
+  context: LocalContext,
+): Promise<Result<Announcement | 'working', CallFailure>> {
+  const taken = await carried(ports, context, 'slot', Taken);
+  if (!taken.ok) return taken;
+  const parent = await ports.parent(context, taken.value.input.runId);
+  if (!parent.ok) return parent;
+  const read = ToldParent.safeParse(parent.value);
+  const announced = !read.success || read.data.unannounced !== true;
+  return ok(Announcement.resting(announced) ?? 'working');
+}
+
+/**
+ * Follows a person's answer to the question card.to-pr's clearance asked before the revision's push, first moving the card back from the wait the question moved it to, to the stage it rests in while the revised run waits, and back to Edgar from the person it was handed to: ship pushes it with the verdict it was asked about; stop pushes nothing and says so in the comment's thread.
  * @param ports The ports.
  * @param context The step's context.
  * @param answer The person's answer.
@@ -851,8 +894,10 @@ async function releasedRevision(
 ): Promise<Result<Jump<'commit' | 'replied', z.infer<typeof Revised>>, CallFailure>> {
   const state = await carried(ports, context, 'hold', Vetted);
   if (!state.ok) return state;
+  const stage = await stageOf(ports, context);
+  if (!stage.ok) return stage;
   const { vetting, claimed: _claimed, ...reviewed } = state.value;
-  await moved(ports, context, reviewed, 'review', 'edgar');
+  await moved(ports, context, reviewed, stage.value, 'edgar');
   if (answer.answer === 'stop')
     return heldRevision(ports, context, reviewed, problem(errors, 'error_revision_stopped'));
   const revised = await judgedRevision(ports, context, reviewed, vetting);
@@ -886,7 +931,7 @@ async function judgedRevision(
 }
 
 /**
- * Hands a push to the run that opened the pull request, found by the pull request, with the verifier's verdict and what verify ran on the pushed tree, so that run waits for CI on the pushed head and decides afresh from what ran on it; a push from before the gates hands over no checks and a verdict held for a person; nothing pushed hands nothing over.
+ * Hands a push to the run that opened the pull request, found by the pull request, with the verifier's verdict, what verify ran on the pushed tree and what the comment asked Edgar to do itself, so that run waits for CI on the pushed head and decides afresh from what ran on it and what was asked; a push from before the gates hands over no checks and a verdict held for a person; a comment that asks Edgar to run the checks again hands none, so they run again; nothing pushed hands over only what was asked, at the head the revision read, with a verdict that adds no hold; nothing pushed and nothing asked, or a reviser that still asks, hands nothing over.
  * @param ports The ports.
  * @param context The step's context, whose transaction the hand-over joins.
  * @param outcome The replied state, or the halt.
@@ -897,20 +942,56 @@ async function handed(
   context: LocalContext,
   outcome: z.infer<typeof Revised> | z.infer<typeof Halt>,
 ): Promise<Result<z.infer<typeof Revised> | z.infer<typeof Halt>, CallFailure>> {
-  if ('halt' in outcome || outcome.head === null) return ok(outcome);
+  if ('halt' in outcome) return ok(outcome);
+  const asks = asksOf(outcome.said.left ?? []);
+  const asking = Object.keys(asks).length > 0;
+  if (outcome.head === null && (!asking || outcome.asked !== undefined)) return ok(outcome);
   const { number, url } = outcome.pull;
-  const vetting = outcome.vetting ?? unjudged;
+  const vetting = outcome.head === null ? untouched : (outcome.vetting ?? unjudged);
   const { ran } = outcome;
   await ports.handOver(context, {
     repository: outcome.project.repository,
     number,
     state: 'pushed',
     url,
-    head: outcome.head,
+    head: outcome.head ?? outcome.slot.base,
     vetting,
-    ...(ran === undefined ? {} : { verify: ran }),
+    ...(ran === undefined || asks.checks === true ? {} : { verify: ran }),
+    ...(asking ? { asks } : {}),
   });
   return ok(outcome);
+}
+
+/** The verdict a hand-over that pushed nothing goes with: it adds no hold and no risk, so the run keeps its own. */
+const untouched: z.infer<typeof Vetting> = {
+  untested: [],
+  risk: 'low',
+  riskReason: 'No code changed with this comment.',
+  verdict: 'ship',
+};
+
+/**
+ * What the points the reviser left to Edgar ask the run that opened the pull request to do; of a ready and a draft, the later one wins.
+ * @param left The points left to Edgar.
+ * @returns What they ask.
+ */
+function asksOf(left: NonNullable<z.infer<typeof ReviserReply>['left']>): z.infer<typeof Asks> {
+  return left.reduce<z.infer<typeof Asks>>((asks, point) => {
+    switch (point.action) {
+      case 'ready':
+      case 'draft':
+        return { ...asks, mark: point.action };
+      case 'review':
+        return { ...asks, review: true };
+      case 'checks':
+        return { ...asks, checks: true };
+      case 'card':
+        return { ...asks, stage: point.stage };
+      default:
+        point satisfies never;
+        throw new Error('unreachable');
+    }
+  }, {});
 }
 
 /**

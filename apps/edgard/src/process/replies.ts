@@ -9,6 +9,7 @@ import {
   type Channel,
   type ChannelEvent,
   type ChannelOutcome,
+  type LinkedChatAccounts,
   type LiveQuestions,
   type MemberId,
   type Problem,
@@ -16,6 +17,7 @@ import {
   type SocketOpener,
 } from '@edgar/core';
 import { read, type Database } from '@edgar/database';
+import { linkedChatAccounts } from '@edgar/engine';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createQuestionsAnswer } from '../handlers/answers';
 import { createChatAsk, type ChatAsk } from '../handlers/chat';
@@ -187,11 +189,12 @@ export interface ReplyState {
   code: string | undefined;
 }
 
-/** What keeps the listener going: where it logs, its state, how it tells which questions still wait, and how it waits before it listens again. */
+/** What keeps the listener going: where it logs, its state, how it tells which questions still wait and which chat account each person linked now, and how it waits before it listens again. */
 export interface ReplyCare {
   readonly logger: Logger;
   readonly state: ReplyState;
   readonly live: LiveQuestions;
+  readonly linked: LinkedChatAccounts;
   readonly pause: (milliseconds: number, signal: AbortSignal) => Promise<void>;
 }
 
@@ -226,7 +229,7 @@ export async function hearReplies(
   care: ReplyCare,
 ): Promise<void> {
   if (channel === undefined) return;
-  const { logger, state, live } = care;
+  const { logger, state, live, linked } = care;
   let stops = 0;
   const connected = (): void => {
     if (!state.stopped) return;
@@ -237,7 +240,7 @@ export async function hearReplies(
   while (!signal.aborted) {
     const began = Date.now();
     const heard = await fromPromise(
-      () => channel.listen(handler, signal, connected, live),
+      () => channel.listen(handler, signal, connected, live, linked),
       () => undefined,
     );
     if (signal.aborted) return;
@@ -301,8 +304,9 @@ export function startReplies(
     if (!slept.ok) return;
   };
   const live = liveQuestions(database);
+  const linked = linkedChatAccounts(database);
   return {
-    heard: hearReplies(channel, handler, signal, { logger, state, live, pause }),
+    heard: hearReplies(channel, handler, signal, { logger, state, live, linked, pause }),
     state,
   };
 }

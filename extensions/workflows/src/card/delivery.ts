@@ -57,6 +57,7 @@ import {
   PullClosed,
   PullConflict,
   PullPushed,
+  PullReadied,
   Vetted,
 } from '../shared/state';
 import { Reply } from '../shared/reply';
@@ -180,7 +181,7 @@ export function draftSteps(ports: CardPorts): readonly Step<unknown, unknown>[] 
       show: true,
       input: Drafted,
       output: Drafted,
-      run: (context, state) => opened(ports, context, state),
+      run: async (_context, state) => opened(state),
     }),
   ];
 }
@@ -434,7 +435,7 @@ export function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] 
       timeoutSeconds: mergeWaitSeconds,
       outlivesDeadline: true,
       input: PullWatch,
-      output: z.union([PullClosed, PullConflict, PullPushed]),
+      output: z.union([PullClosed, PullConflict, PullPushed, PullReadied]),
     }),
   ];
 }
@@ -452,7 +453,7 @@ export function endSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       kind: 'local',
       show: true,
       jumps: ['ended', 'catch-up-merge', 'pushed-slot', 'merge'],
-      input: z.union([PullClosed, PullConflict, PullPushed]),
+      input: z.union([PullClosed, PullConflict, PullPushed, PullReadied]),
       output: z.union([DeployWatch, PullClosed, Halt, Drafted, PullWatch]),
       run: (context, closed) => merged(ports, context, closed),
     }),

@@ -27,7 +27,7 @@ import { filedNotice } from '../feeds/mirror';
 import { feedHome } from '../feeds/moves';
 import { enqueue, type OutboxMessage, type OutboxSent } from './outbox';
 import { outward } from './owe';
-import { askerOf } from './people';
+import { askerOf, chatPeopleOf } from './people';
 import { eventOf, routeOf, type HealthEvent, type Route } from './routes';
 
 /** The outbox subscriber that posts notices for people through the first notifier mount, whose threads carry a question's updates. */
@@ -540,7 +540,7 @@ export function queuedOf(message: OutboxMessage): Result<QueuedNotice, CallFailu
 }
 
 /**
- * Builds what a notifier is handed for a row: the notice with its question's thread, the card filed for its run and the run's page, under the row's id as the operation id.
+ * Builds what a notifier is handed for a row: the notice with its question's thread, the card filed for its run, the chat account each person it names linked, and the run's page, under the row's id as the operation id.
  * @param database The typed database.
  * @param message The claimed outbox message.
  * @param queued The notice it holds.
@@ -555,7 +555,9 @@ export async function deliveryFrom(
 ): Promise<Result<NoticeDelivery, CallFailure>> {
   const found = await noticeOf(database, queued);
   if (!found.ok) return found;
-  const notice = await namedCard(database, message.runId, found.value);
+  const named = await namedCard(database, message.runId, found.value);
+  if (!named.ok) return named;
+  const notice = await chatPeopleOf(database, named.value);
   if (!notice.ok) return notice;
   const run = message.runId === null ? undefined : runPage(message.runId);
   return ok({ operationId: message.id, notice: withRun(notice.value, run) });

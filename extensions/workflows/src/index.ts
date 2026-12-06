@@ -26,9 +26,11 @@ export { cardRevise, reviseAgents, type RevisePorts } from './conversation/revis
 export type { ThreadChannel, ThreadInput, ThreadPorts, ThreadReply } from './conversation/thread';
 export { stageLabel } from './card/stages';
 export { commentSlot } from './card/tracker';
+export { Announcement } from './card/announce';
 export { overlapping } from './card/claim';
 export { cardAgents, cardAnswers, cardWorkflow, triageCap } from './card/catalog';
 export { cardToPr } from './card/workflow';
+export { announceEnded } from './card/cycle';
 export { stageProblems } from './card/settings';
 export { knobProblems, knobsOf } from './card/knobs';
 export { windowAgents, windowFile, windowInvestigate } from './investigate/window';

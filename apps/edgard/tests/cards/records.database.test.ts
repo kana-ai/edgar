@@ -31,6 +31,7 @@ import {
   reviewedOf,
   reviewLevelOf,
   storedOf,
+  toldReadyOf,
   unfinishedOf,
 } from '../../src/cards/records';
 import { z } from 'zod';
@@ -483,6 +484,56 @@ describe("the notify port's reply to one person's own request", () => {
         { subscriber: `person:${member.id}:chat`, dedupe_key: `${run}:review_done:c1` },
       ],
     );
+  });
+});
+
+describe('the told-ready port', () => {
+  test("tells a ready notice of the run was queued, by the run's own key only, never one an older release queued for a draft", async () => {
+    const run = await runOf('announcing');
+    const other = await runOf('announcing');
+    const told = async (): Promise<boolean> =>
+      transaction(fresh.database, async (open) =>
+        ok(await toldReadyOf()({ runId: run, step: 'merged', transaction: open })),
+      ).then((result) => result.ok && result.value);
+    expect(await told()).toBe(false);
+    const queued = [
+      { run: other, key: `${other}:pulls_ready` },
+      { run, key: `${run}:review_done:c1` },
+    ];
+    for (const { run: of, key } of queued)
+      await fresh.database
+        .insertInto('outbox')
+        .values({
+          subscriber: 'notifier',
+          run_id: of,
+          dedupe_key: key,
+          payload: '{}',
+          max_attempts: 3,
+        })
+        .execute();
+    expect(await told()).toBe(false);
+    await fresh.database
+      .insertInto('outbox')
+      .values({
+        subscriber: 'person:acme:chat',
+        run_id: run,
+        dedupe_key: `${run}:pulls_ready`,
+        payload: '{"kind":"pulls_ready","draft":true}',
+        max_attempts: 3,
+      })
+      .execute();
+    expect(await told()).toBe(false);
+    await fresh.database
+      .insertInto('outbox')
+      .values({
+        subscriber: 'notifier',
+        run_id: run,
+        dedupe_key: `${run}:pulls_ready`,
+        payload: '{}',
+        max_attempts: 3,
+      })
+      .execute();
+    expect(await told()).toBe(true);
   });
 });
 
@@ -1545,6 +1596,40 @@ describe('the parent port', () => {
       ok: true,
       value: { branch: 'edgar/web-1', vetting: now },
     });
+  });
+
+  test('says nobody was told of the pull request while its newest state or merge wait keeps it unannounced, and no longer once a merge wait stops asking', async () => {
+    const parent = await runOf('revising');
+    const child = await runOf('revising');
+    const read = async () => {
+      const found = await parentOf(fresh.database)({ runId: child, step: 'taken' }, parent);
+      return found.ok ? found.value : found.error.retry;
+    };
+    const watch = { mount: 'github', repository: 'acme/web', number: 7 };
+    await stepOf(parent, { name: 'opened', seq: 12, iteration: 0, input: { branch: 'b' } });
+    const opened = await read();
+    await stepOf(parent, {
+      name: 'ci-1',
+      seq: 14,
+      iteration: 0,
+      input: { branch: 'b', unannounced: true },
+    });
+    const drafted = await read();
+    await stepOf(parent, {
+      name: 'merge',
+      seq: 20,
+      iteration: 0,
+      input: { ...watch, announce: true },
+    });
+    const waiting = await read();
+    await stepOf(parent, { name: 'merge', seq: 31, iteration: 1, input: watch });
+    const announced = await read();
+    expect([opened, drafted, waiting, announced]).toEqual([
+      { branch: 'b' },
+      { branch: 'b', unannounced: true },
+      { branch: 'b', unannounced: true },
+      { branch: 'b' },
+    ]);
   });
 
   test('refuses a run that never opened a pull request, or is not a run id, for good', async () => {

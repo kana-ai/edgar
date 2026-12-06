@@ -8,6 +8,7 @@ import {
   type ChannelOutcome,
   type ChatActor,
   type Connector,
+  type LinkedChatAccounts,
   type LiveQuestions,
   type ProviderError,
   type Result,
@@ -268,6 +269,7 @@ async function stayConnected(
  * @param clock The clock.
  * @param signal Stops it.
  * @param live The host's lookup of how questions stand, if it has one.
+ * @param linked The host's lookup of who linked which chat account, if it has one.
  * @returns Nothing.
  */
 async function keepReminding(
@@ -276,10 +278,11 @@ async function keepReminding(
   clock: Clock,
   signal: AbortSignal,
   live: LiveQuestions | undefined,
+  linked: LinkedChatAccounts | undefined,
 ): Promise<void> {
   while (!signal.aborted) {
     const checked = await fromPromise(
-      () => remind(context, people, clock.now(), signal, live),
+      () => remind(context, people, clock.now(), signal, live, linked),
       () => problem(errors, 'error_slack_reminders_unchecked'),
     );
     if (!checked.ok) context.log.error('slack reminders not checked', { code: checked.error.code });
@@ -301,7 +304,7 @@ export function slackChannel(context: ChannelContext, clock: Clock = systemClock
   const judged = new Map<string, readonly OpenAsk[]>();
   return {
     service: 'Slack',
-    listen: async (handler, signal, connected = () => undefined, live) => {
+    listen: async (handler, signal, connected = () => undefined, live, linked) => {
       const token = context.environment.SLACK_APP_TOKEN;
       const operation = 'apps.connections.open';
       if (token === undefined) {
@@ -326,7 +329,7 @@ export function slackChannel(context: ChannelContext, clock: Clock = systemClock
           return context.log.info('slack envelope repeated', { type: envelope.type });
         chain = chain.then(() => handle(listening, envelope, stop));
       };
-      const reminding = keepReminding(context, people, clock, stop, live);
+      const reminding = keepReminding(context, people, clock, stop, live, linked);
       const result = await stayConnected(context, token, deliver, clock, stop, connected);
       inner.abort();
       await Promise.all([chain, reminding]);

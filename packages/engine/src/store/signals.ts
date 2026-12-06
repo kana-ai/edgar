@@ -22,7 +22,7 @@ export const heldSignal = 'comment.held';
 /** The signal a review keeps on the run that opened a pull request when it is about to push fixes to that pull request's branch, so no revision, catch-up or other review writes to the branch until the review ends; no step waits on it. */
 export const writerSignal = 'pull.writer';
 
-/** The signal a run waits on until a person merges or closes its pull request, the pull request conflicts with its base, or a revision or a review hands over a push to it. */
+/** The signal a run waits on until a person merges or closes its pull request, the pull request conflicts with its base, a person marks it ready for review before anybody was told of it, or a revision or a review hands over a push to it. */
 export const pullSignal = 'pull.closed';
 
 /** The signal kept on a run that opened a pull request when its card closes upstream; no wait takes it, so the run goes on, and the pull watch reads it while the pull request stays open. */

@@ -87,7 +87,7 @@ export {
   type AskedNotice,
   type QueuedNotice,
 } from './delivery/notify';
-export { choicesOf } from './delivery/people';
+export { choicesOf, linkedChatAccounts } from './delivery/people';
 export {
   deliverPersonal,
   enqueuePersonal,
@@ -247,7 +247,14 @@ export {
   type WindowOptions,
   type WindowSchedule,
 } from './feeds/windows';
-export { PullWatch, watchPulls, type PullTally, type WatchOptions } from './feeds/pulls';
+export {
+  lateWatchDays,
+  PullWatch,
+  watchPulls,
+  type LateAnnounce,
+  type PullTally,
+  type WatchOptions,
+} from './feeds/pulls';
 export { watchTroubleSignal, type WatchFailure } from './feeds/faults';
 export {
   DeployHeard,

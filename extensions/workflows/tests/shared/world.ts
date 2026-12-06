@@ -1,3 +1,4 @@
+import { Announcement } from '../../src/card/announce';
 import {
   err,
   callKey,
@@ -33,6 +34,7 @@ import {
   cardMove,
   deploySignal,
   Jump,
+  type LocalContext,
   type QueuedNotice,
   type Step,
   type Workflow,
@@ -106,6 +108,19 @@ const database = new Kysely<Tables>({
     createQueryCompiler: () => new PostgresQueryCompiler(),
   },
 });
+
+/**
+ * Runs a body as one of the run's local steps does, in a transaction of the database that never connects.
+ * @param step The step's name.
+ * @param body The body.
+ * @returns What the body returns.
+ */
+export async function locally<T>(
+  step: string,
+  body: (context: LocalContext) => Promise<T>,
+): Promise<T> {
+  return database.transaction().execute((transaction) => body({ runId: run, step, transaction }));
+}
 
 /** Everything the fakes answer with and record; a test changes what it cares about. */
 export interface World {
@@ -653,9 +668,16 @@ export function ports(state: World): CardPorts {
       if (state.closable) state.silenced.push(decision);
       return state.closable;
     },
-    notify: async (_context, notice, key) => {
-      state.notified.push({ key, notice });
+    notify: async (_context, sent, key) => {
+      const notice = sent instanceof Announcement ? sent.words?.notice : sent;
+      if (notice !== undefined) state.notified.push({ key, notice });
     },
+    toldReady: async () =>
+      state.notified.some(
+        (entry) =>
+          entry.key === 'pulls_ready' &&
+          !(entry.notice.kind === 'pulls_ready' && entry.notice.draft === true),
+      ),
     unfinished: async (_context, reason) => {
       state.unfinished.push(reason);
     },
