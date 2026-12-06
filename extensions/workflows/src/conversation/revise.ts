@@ -63,7 +63,7 @@ import {
 import { busyWait } from '../card/checks';
 import { teamOnly } from '../card/guards';
 import { moved } from '../card/tracker';
-import { restingStage } from '../card/announce';
+import { Announcement } from '../card/announce';
 import { carried, Reply, reread } from '../shared/reply';
 import { fencedComment, replyTo, ThreadInput, type ThreadPorts } from './thread';
 import { runChecks } from '../verdicts/verify';
@@ -842,21 +842,22 @@ function replyOf(vetting: z.infer<typeof Vetting>): z.infer<typeof VetReply> {
 const ToldParent = z.object({ unannounced: z.literal(true).exactOptional() });
 
 /**
- * The stage the card goes back to after the revision's question: review once the revised run's pull request was announced, working while it is a draft nobody was told of, as `restingStage` decides.
+ * Where the card goes back to after the revision's question: review once the revised run's pull request was announced, as `Announcement.resting` says, and working while it is a draft nobody was told of.
  * @param ports The ports.
  * @param context The step's context.
- * @returns The stage, or the failure of a read.
+ * @returns The announcement that moves it to review, or working, or the failure of a read.
  */
 async function stageOf(
   ports: RevisePorts,
   context: LocalContext,
-): Promise<Result<'review' | 'working', CallFailure>> {
+): Promise<Result<Announcement | 'working', CallFailure>> {
   const taken = await carried(ports, context, 'slot', Taken);
   if (!taken.ok) return taken;
   const parent = await ports.parent(context, taken.value.input.runId);
   if (!parent.ok) return parent;
   const read = ToldParent.safeParse(parent.value);
-  return ok(restingStage(read.success ? read.data : {}));
+  const announced = !read.success || read.data.unannounced !== true;
+  return ok(Announcement.resting(announced) ?? 'working');
 }
 
 /**

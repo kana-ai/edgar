@@ -1,6 +1,7 @@
 import { operationId, type Problem, type Slot } from '@edgar/core';
 import { Jump, type CardAssignee, type CardStage, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
+import { Announcement } from './announce';
 import type { CardPorts } from '../shared/ports';
 import type { Halt, RunInput } from '../shared/state';
 
@@ -28,24 +29,68 @@ export function commentSlot(event: string, run: string): Slot {
   return `comment:${event}:${run}`;
 }
 
+/** An event any comment may name: every one but `opened`, which only an announcement posts. */
+type Unannounced<E extends string> = E extends 'opened' ? never : E;
+
 /**
- * Owes one comment for an event on the card and on each other card its batch carries; the event names the slot and the write's operation, so a replay posts it once.
+ * Owes one comment for an event on the card and on each other card its batch carries; the event names the slot and the write's operation, so a replay posts it once. The `opened` comment is posted only by `announced`.
  * @param ports The ports.
  * @param context The step's context, whose transaction the write joins.
  * @param state Any state with the run input.
- * @param event The event, such as opened or declined.
+ * @param event The event, such as declined; never opened.
  * @param text What the comment says.
  * @param to With `source`, the comment goes on the item the run came from, on its feed's own mount, such as a pull request under review, in place of the tracker the run's feed names.
  * @returns Nothing.
  */
-export async function comment(
-  ports: CardPorts,
+export async function comment<E extends string>(
+  ports: Pick<CardPorts, 'owe' | 'now'>,
   context: LocalContext,
   state: { readonly input: RunInput },
-  event: string,
+  event: E & Unannounced<E>,
   text: string,
   to?: 'source',
 ): Promise<void> {
+  await owedComment(ports, context, state, { event, text }, to);
+}
+
+/**
+ * Tells everyone of a pull request as its announcement says: the first time, the card's comment that it is open and the ready notice for the channel and the person who asked, and every time, the card's move to review.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the writes join.
+ * @param state Any state with the run input.
+ * @param announcement The decision's announcement.
+ * @returns Nothing.
+ */
+export async function announced(
+  ports: Pick<CardPorts, 'owe' | 'now' | 'notify'>,
+  context: LocalContext,
+  state: { readonly input: RunInput },
+  announcement: Announcement,
+): Promise<void> {
+  const { words } = announcement;
+  if (words !== undefined)
+    await owedComment(ports, context, state, { event: 'opened', text: words.opened });
+  await moved(ports, context, state, announcement);
+  if (words !== undefined) await ports.notify(context, announcement, 'pulls_ready');
+}
+
+/**
+ * Owes one comment for an event on the card and on each other card its batch carries.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the write joins.
+ * @param state Any state with the run input.
+ * @param said The event and what the comment says.
+ * @param to With `source`, the comment goes on the item the run came from.
+ * @returns Nothing.
+ */
+async function owedComment(
+  ports: Pick<CardPorts, 'owe' | 'now'>,
+  context: LocalContext,
+  state: { readonly input: RunInput },
+  said: { readonly event: string; readonly text: string },
+  to?: 'source',
+): Promise<void> {
+  const { event, text } = said;
   for (const card of cardsOf(state.input)) {
     const write = {
       operationId: operationId(`${context.runId}:comment:${event}${card.suffix}`, 0),
@@ -63,7 +108,7 @@ export async function comment(
  * @param ports The ports.
  * @param context The step's context, whose transaction the write joins.
  * @param state Any state with the run input.
- * @param stage The stage the card moves to.
+ * @param to The stage the card moves to, or the announcement that alone moves it to review.
  * @param assignee Who the card goes to with the move; none leaves its assignee alone.
  * @returns Nothing.
  */
@@ -71,10 +116,11 @@ export async function moved(
   ports: Pick<CardPorts, 'owe' | 'now'>,
   context: LocalContext,
   state: { readonly input: RunInput },
-  stage: CardStage,
+  to: Exclude<CardStage, 'review'> | Announcement,
   assignee?: CardAssignee,
 ): Promise<void> {
   if (state.input.trust !== 'team') return;
+  const stage: CardStage = to instanceof Announcement ? 'review' : to;
   const desired = assignee === undefined ? stage : JSON.stringify({ stage, assignee });
   for (const card of cardsOf(state.input)) {
     const write = {

@@ -12,6 +12,9 @@ import type { QuestionOption } from './ports';
 import type { EvidenceEntry, RunInput } from './state';
 import { advisoryText, failsOnBaseText } from '../verdicts/verify';
 
+/** Every notice but the ready notice, which only an announcement carries. */
+type OtherNotice = Exclude<QueuedNotice, { readonly kind: 'pulls_ready' }>;
+
 /**
  * Adds sentences to a question, just before where to answer.
  * @param prompt The question.
@@ -844,18 +847,16 @@ function cardOf(item: NoticeItem): NoticeCard {
  * @param plan The plan, for the kind of change, the title and the risk.
  * @param pull The ready pull request.
  * @param notices The project's notices whose paths the change touches.
- * @param draft Whether the pull request stays a draft, when that is known.
- * @returns The notice.
+ * @returns The notice, which says the pull request is ready, never a draft.
  */
 export function pullsReady(
   input: RunInput,
   plan: Plan,
   pull: NoticePull,
   notices: readonly string[],
-  draft?: boolean,
-): QueuedNotice {
+): Extract<QueuedNotice, { readonly kind: 'pulls_ready' }> {
   return {
-    ...(draft === undefined ? {} : { draft }),
+    draft: false,
     kind: 'pulls_ready',
     card: cardOf(input.item),
     change: changes[plan.type],
@@ -888,7 +889,7 @@ export function reviewDoneSummary(notDone: readonly string[], held: HeldFor): st
  * @param summary What was done, which every caller writes, so a notice never claims more than was done.
  * @returns The notice.
  */
-export function reviewDone(input: RunInput, pull: NoticePull, summary: string): QueuedNotice {
+export function reviewDone(input: RunInput, pull: NoticePull, summary: string): OtherNotice {
   return {
     kind: 'review_done',
     card: cardOf(input.item),
@@ -916,7 +917,7 @@ function behalfOf(input: RunInput): NoticePerson | undefined {
  * @param ask What the person must do in one sentence, when triage said it; else a reason too long for the brief is told by its last sentence, which says what to do.
  * @returns The notice.
  */
-export function declinedNotice(input: RunInput, reason: string, ask?: string): QueuedNotice {
+export function declinedNotice(input: RunInput, reason: string, ask?: string): OtherNotice {
   const brief = briefOf(
     'A person needs to take it from here.',
     ...(ask === undefined ? [] : [ask]),
@@ -968,9 +969,9 @@ export function questionNotice(
   count: number,
   question: Asking & { readonly personal?: boolean },
   pulls: readonly NoticePull[] = [],
-): { readonly notice: QueuedNotice; readonly key: string } {
+): { readonly notice: OtherNotice; readonly key: string } {
   const first = `question:${waitStep}`;
-  const notice: QueuedNotice = {
+  const notice: OtherNotice = {
     kind: 'question',
     card: cardOf(item),
     question: question.prompt,

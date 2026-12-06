@@ -1,5 +1,6 @@
 import { gatesFor } from '@edgar/agents';
 import {
+  Announcement,
   cardWorkflow,
   ChangedLines,
   knobsOf,
@@ -761,11 +762,13 @@ export function handOverOf(): CardPorts['handOver'] {
 }
 
 /**
- * Builds the port that queues a notice for people in the step's own transaction, keyed by run so a replayed step queues it once, where the engine's reporting table routes it; a later question of the run goes into the thread its first opened.
+ * Builds the port that queues a notice for people in the step's own transaction, keyed by run so a replayed step queues it once, where the engine's reporting table routes it; a ready notice comes inside an announcement, and one with no first words queues nothing; a later question of the run goes into the thread its first opened.
  * @returns The port.
  */
 export function notifyOf(): CardPorts['notify'] {
-  return async (context, notice, key) => {
+  return async (context, sent, key) => {
+    const notice = sent instanceof Announcement ? sent.words?.notice : sent;
+    if (notice === undefined) return;
     const queued = { runId: context.runId, dedupeKey: `${context.runId}:${key}` };
     if (notice.kind === 'question')
       return enqueueQuestion(context.transaction, { ...queued, notice });

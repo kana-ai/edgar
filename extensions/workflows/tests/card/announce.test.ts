@@ -1,44 +1,59 @@
 import { describe, expect, test } from 'bun:test';
-import { announcing, restingStage } from '../../src/card/announce';
+import { Announcement, type FirstWords } from '../../src/card/announce';
 
-/** The workflows' source folder, which the guard reads. */
-const source = new URL('../../src/', import.meta.url).pathname;
+/** The first announcement's words a test builds, counting each build. */
+function counted(): { readonly builds: number[]; readonly words: () => FirstWords } {
+  const builds: number[] = [];
+  const notice: FirstWords['notice'] = {
+    kind: 'pulls_ready',
+    draft: false,
+    card: undefined,
+    change: undefined,
+    summary: 'Fix the button',
+    source: undefined,
+    behalf: undefined,
+    pulls: [],
+    risk: undefined,
+  };
+  return {
+    builds,
+    words: () => {
+      builds.push(1);
+      return { opened: 'I opened a pull request for this.', notice };
+    },
+  };
+}
 
-/** Each call that tells people of a pull request: the opened comment's words, the ready notice, its queueing, and the card's move to review. */
-const announcers: readonly RegExp[] = [
-  /(?<!function )\bopenedText\(/,
-  /(?<!function )\bpullsReady\(/,
-  /notify\([^;]*'pulls_ready'/,
-  /moved\([^;]*'review'/,
-];
+describe('Announcement.decided', () => {
+  test('a draft is never announced, and its words are never built', () => {
+    const first = counted();
+    expect([
+      Announcement.decided(true, 'draft', first.words),
+      Announcement.decided(false, 'draft', first.words),
+    ]).toEqual([undefined, undefined]);
+    expect(first.builds).toEqual([]);
+  });
 
-describe('announcing', () => {
-  test.each([
-    ['a draft nobody was told of', { unannounced: true }, 'draft', false],
-    ['a ready pull request nobody was told of', { unannounced: true }, 'ready', true],
-    ['a ready pull request announced before', {}, 'ready', false],
-    ['a draft announced before', {}, 'draft', false],
-  ] as const)('announces %s: %p', (_name, state, now, expected) => {
-    expect(announcing(state, now)).toBe(expected);
+  test('a ready pull request nobody was told of carries the first words, built once', () => {
+    const first = counted();
+    const announcement = Announcement.decided(true, 'ready', first.words);
+    expect(announcement?.words?.opened).toBe('I opened a pull request for this.');
+    expect(announcement?.words?.notice.draft).toBe(false);
+    expect(first.builds).toEqual([1]);
+  });
+
+  test('a ready pull request announced before carries no words, so it only rests in review', () => {
+    const again = counted();
+    const announcement = Announcement.decided(false, 'ready', again.words);
+    expect(announcement).toBeInstanceOf(Announcement);
+    expect(announcement?.words).toBeUndefined();
+    expect(again.builds).toEqual([]);
   });
 });
 
-describe('restingStage', () => {
+describe('Announcement.resting', () => {
   test('a card rests in review only once its pull request was announced', () => {
-    expect([restingStage({ unannounced: true }), restingStage({})]).toEqual(['working', 'review']);
-  });
-});
-
-describe('the guard on every path that announces', () => {
-  test('only announce.ts writes the opened comment, queues the ready notice or moves a card to review', async () => {
-    const skipped: string[] = [];
-    for await (const path of new Bun.Glob('**/*.ts').scan(source)) {
-      if (path === 'card/announce.ts') continue;
-      const text = await Bun.file(`${source}${path}`).text();
-      skipped.push(
-        ...announcers.filter((call) => call.test(text)).map((call) => `${path}: ${call.source}`),
-      );
-    }
-    expect(skipped).toEqual([]);
+    expect(Announcement.resting(false)).toBeUndefined();
+    expect(Announcement.resting(true)?.words).toBeUndefined();
   });
 });

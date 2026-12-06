@@ -1,111 +1,52 @@
-import { protectedPaths } from '@edgar/core';
-import type { LocalContext } from '@edgar/engine';
-import type { z } from 'zod';
-import { pullTitle } from './body';
-import { comment, moved } from './tracker';
-import { openedText, pullLink, pullsReady, ranOf } from '../shared/messages';
-import type { CardPorts } from '../shared/ports';
-import type { Drafted } from '../shared/state';
-
-type DraftedState = z.infer<typeof Drafted>;
+import type { QueuedNotice } from '@edgar/engine';
 
 /** What a pull request is on the forge: a draft, or ready for review. */
 type Mark = 'draft' | 'ready';
 
-/**
- * The one decision every path takes before it tells anyone of a pull request: announce it only once it is ready for review, and only the first time. A draft is never announced, and one announced before is never announced again, whatever it is now.
- * @param state Whether nobody was told of the pull request yet.
- * @param now What the pull request is now.
- * @returns True when the announcement goes out now.
- */
-export function announcing(state: { readonly unannounced?: true }, now: Mark): boolean {
-  return now === 'ready' && state.unannounced === true;
+/** What the first announcement of a pull request says: the card's comment that it is open, and the ready notice for the channel and the person who asked. */
+export interface FirstWords {
+  readonly opened: string;
+  readonly notice: Extract<QueuedNotice, { readonly kind: 'pulls_ready' }>;
 }
 
-/**
- * The stage a card rests in while its run waits on its pull request: review once the pull request was announced, working before, since nothing asks for a review of a draft.
- * @param state Whether nobody was told of the pull request yet.
- * @returns The stage.
- */
-export function restingStage(state: { readonly unannounced?: true }): 'review' | 'working' {
-  return state.unannounced === true ? 'working' : 'review';
-}
+/** Proof that a pull request may be announced: the card's move to review, its opened comment and the ready notice each take one, and only `decided` and `resting` make one, so a path that skips the decision does not compile. */
+export class Announcement {
+  readonly #words: FirstWords | undefined;
 
-/**
- * Tells everyone of a pull request once it is ready for review, and never while it is a draft: the card's comment that it is open and needs a review and a merge, the card's move to review, and the ready notice for the channel and the person who asked. Each happens once a run; a pull request announced before only has its card moved to review again, where a CI repair or an answer may have moved it from.
- * @param ports The ports.
- * @param context The step's context, whose transaction the writes join.
- * @param state The drafted state.
- * @param now What the pull request is now.
- * @returns The state, rid of `unannounced` once announced.
- */
-export async function announce(
-  ports: CardPorts,
-  context: LocalContext,
-  state: DraftedState,
-  now: Mark,
-): Promise<DraftedState> {
-  if (now !== 'ready') return state;
-  const first = announcing(state, now);
-  if (first) await comment(ports, context, state, 'opened', openedOf(state));
-  await moved(ports, context, state, 'review');
-  if (!first) return state;
-  const pull = {
-    repository: state.project.repository,
-    number: state.pull.number,
-    url: state.pull.url,
-    title: pullTitle(state.plan),
-  };
-  const ready = pullsReady(state.input, state.plan, pull, touchedNotices(state), false);
-  await ports.notify(context, ready, 'pulls_ready');
-  const { unannounced: _unannounced, ...announced } = state;
-  return announced;
-}
+  /**
+   * Keeps what the first announcement says, none when it was announced before.
+   * @param words The first announcement's words, or undefined.
+   */
+  private constructor(words: FirstWords | undefined) {
+    this.#words = words;
+  }
 
-/**
- * The card's comment that the pull request is open, in words that fit what checked it, what CI said and how many images of the change it shows.
- * @param state The drafted state.
- * @returns The comment.
- */
-function openedOf(state: DraftedState): string {
-  const link = pullLink(state.project.repository, state.pull);
-  const behalf = state.input.item.requestedBy?.name;
-  const images = (state.evidence ?? []).reduce(
-    (count, entry) => count + ('images' in entry ? Object.keys(entry.images ?? {}).length : 0),
-    0,
-  );
-  return openedText(link, ranOf(state), ciOf(state), behalf, images);
-}
+  /**
+   * The one decision every path takes before it tells anyone of a pull request: none for a draft, the first announcement's words the first time it is ready for review, and no words when it was announced before, which only lets its card rest in review again.
+   * @param first Whether nobody was told of the pull request yet.
+   * @param now What the pull request is now.
+   * @param words Builds the first announcement's words, called only the first time.
+   * @returns The announcement, or undefined for a draft.
+   */
+  static decided(first: boolean, now: Mark, words: () => FirstWords): Announcement | undefined {
+    if (now !== 'ready') return undefined;
+    return new Announcement(first ? words() : undefined);
+  }
 
-/**
- * What CI said of the head, as the announcement words it: passed when every check passed with none excused or missing, none for a repository with no CI, and otherwise shown on the pull request.
- * @param state The drafted state.
- * @returns Passed, shown or none.
- */
-function ciOf(state: DraftedState): 'passed' | 'shown' | 'none' {
-  const { ready, stopped } = state.ci;
-  const noCi =
-    state.project.ci === 'none' ||
-    ready?.basis === 'edgar_verify' ||
-    stopped?.reason === 'unverified';
-  if (noCi) return 'none';
-  const clean =
-    ready !== null &&
-    stopped === null &&
-    ready.flaky.length === 0 &&
-    ready.baseFailing.length === 0 &&
-    (ready.unreported ?? []).length === 0;
-  return clean ? 'passed' : 'shown';
-}
+  /**
+   * Lets a card rest in review while its run waits on its pull request, only once the pull request was announced; nothing asks for a review of a draft.
+   * @param announced Whether the pull request was announced.
+   * @returns The announcement, with no words, or undefined.
+   */
+  static resting(announced: boolean): Announcement | undefined {
+    return announced ? new Announcement(undefined) : undefined;
+  }
 
-/**
- * The project's notices whose paths the change touched in any review round.
- * @param state The drafted state.
- * @returns Each notice's text, in the project's order.
- */
-function touchedNotices(state: DraftedState): readonly string[] {
-  const changed = [...new Set(state.rounds.flatMap((round) => round.changedPaths))];
-  return state.project.notices
-    .filter((notice) => protectedPaths(state.slot.path, notice.paths, changed).length > 0)
-    .map((notice) => notice.text);
+  /**
+   * What the first announcement says, undefined when it was announced before.
+   * @returns The words, or undefined.
+   */
+  get words(): FirstWords | undefined {
+    return this.#words;
+  }
 }

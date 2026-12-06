@@ -14,6 +14,7 @@ import type {
   SilenceReason,
 } from '@edgar/core';
 import type { LocalContext, QueuedNotice, StepContext } from '@edgar/engine';
+import type { Announcement } from '../card/announce';
 import type { OpenIncident, WindowFinding, WindowInput } from '../investigate/evidence';
 import type { Fingerprint } from '../verdicts/review';
 import type { ChangedLines, OtherCard, ProjectFacts, PullPushed, RunInput } from './state';
@@ -133,8 +134,12 @@ export interface CardPorts {
   readonly closable: (context: LocalContext) => Promise<boolean>;
   /** Owes closing the item the run came from in its scanner, with a person's decision, in the step's own transaction and once per run, as the item was when the run started, so a scanner leaves open what it found since, which nobody judged; false when its mount cannot close findings, so nothing was owed. */
   readonly close: (context: LocalContext, decision: CloseDecision) => Promise<boolean>;
-  /** Queues a notice for people, such as a Slack post, in the step's own transaction; a repeat of the same key in the run is kept once. */
-  readonly notify: (context: LocalContext, notice: QueuedNotice, key: string) => Promise<void>;
+  /** Queues a notice for people, such as a Slack post, in the step's own transaction; a repeat of the same key in the run is kept once. A ready notice comes only inside an announcement, whose first words carry it, so nothing else can queue one. */
+  readonly notify: (
+    context: LocalContext,
+    notice: Exclude<QueuedNotice, { readonly kind: 'pulls_ready' }> | Announcement,
+    key: string,
+  ) => Promise<void>;
   /** Tells the person who asked for the run, in the step's own transaction, that it stopped before its work was done and why, in place of the plain ending; a run nobody asked for tells nobody. */
   readonly unfinished: (context: LocalContext, reason: string) => Promise<void>;
   /** The forges by mount id. */

@@ -3,6 +3,7 @@ import {
   ok,
   operationId,
   problem,
+  protectedPaths,
   type CallFailure,
   type CallKey,
   type CheckRun,
@@ -21,8 +22,8 @@ import {
 } from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '../error';
-import type { CiState } from './body';
-import { announce } from './announce';
+import { pullTitle, type CiState } from './body';
+import { Announcement, type FirstWords } from './announce';
 import { decideCi, type CiAction, type CiInput } from '../verdicts/ci';
 import { unjudged } from './revet';
 import { deployWatchOf } from './deploy';
@@ -31,14 +32,16 @@ import {
   closedText,
   heldText,
   overrodeText,
+  openedText,
   pullLink,
+  pullsReady,
   ranOf,
 } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { forgeOf, fresh, textOf } from './push';
 import { verified } from './checks';
 import { current, teamOnly } from './guards';
-import { comment, halted, moved } from './tracker';
+import { announced, comment, halted, moved } from './tracker';
 import { carried } from '../shared/reply';
 import {
   Drafted,
@@ -643,7 +646,87 @@ function watchOf(state: DraftedState): z.infer<typeof PullWatch> {
 }
 
 /**
- * After the ready step: a pull request CI stopped tells the card why and ends the run, unless no check ran on it, neither Edgar's nor a CI's; a draft no check ran on or the verifier held tells the card in one line why it stays a draft, once for the change and once for each push a revision handed over, and nothing else; the card hears in one line when the decision on a new head changed a draft or ready a person had set; a ready one is announced as `announce` decides, once; then the merge wait gets its watch, so a person reviews and merges it, comments still revise it, and a person marking ready a draft nobody was told of announces it.
+ * Tells everyone of a pull request once it is ready for review, and never while it is a draft, as `Announcement.decided` says: the first time, the card's opened comment, its move to review and the ready notice, each once a run; later, only the card's move to review again, where a CI repair or an answer may have moved it from.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the writes join.
+ * @param state The drafted state.
+ * @param now What the pull request is now.
+ * @returns The state, rid of `unannounced` once announced.
+ */
+async function announce(
+  ports: CardPorts,
+  context: LocalContext,
+  state: DraftedState,
+  now: Marked,
+): Promise<DraftedState> {
+  const first = state.unannounced === true;
+  const announcement = Announcement.decided(first, now, () => firstWords(state));
+  if (announcement === undefined) return state;
+  await announced(ports, context, state, announcement);
+  if (!first) return state;
+  const { unannounced: _unannounced, ...told } = state;
+  return told;
+}
+
+/**
+ * What the first announcement says: the card's comment that the pull request is open, in words that fit what checked it, what CI said and how many images of the change it shows, and the ready notice with the project's notices whose paths the change touched.
+ * @param state The drafted state.
+ * @returns The words.
+ */
+function firstWords(state: DraftedState): FirstWords {
+  const link = pullLink(state.project.repository, state.pull);
+  const behalf = state.input.item.requestedBy?.name;
+  const images = (state.evidence ?? []).reduce(
+    (count, entry) => count + ('images' in entry ? Object.keys(entry.images ?? {}).length : 0),
+    0,
+  );
+  const pull = {
+    repository: state.project.repository,
+    number: state.pull.number,
+    url: state.pull.url,
+    title: pullTitle(state.plan),
+  };
+  return {
+    opened: openedText(link, ranOf(state), ciWord(state), behalf, images),
+    notice: pullsReady(state.input, state.plan, pull, touchedNotices(state)),
+  };
+}
+
+/**
+ * What CI said of the head, as the announcement words it: passed when every check passed with none excused or missing, none for a repository with no CI, and otherwise shown on the pull request.
+ * @param state The drafted state.
+ * @returns Passed, shown or none.
+ */
+function ciWord(state: DraftedState): 'passed' | 'shown' | 'none' {
+  const { ready, stopped } = state.ci;
+  const noCi =
+    state.project.ci === 'none' ||
+    ready?.basis === 'edgar_verify' ||
+    stopped?.reason === 'unverified';
+  if (noCi) return 'none';
+  const clean =
+    ready !== null &&
+    stopped === null &&
+    ready.flaky.length === 0 &&
+    ready.baseFailing.length === 0 &&
+    (ready.unreported ?? []).length === 0;
+  return clean ? 'passed' : 'shown';
+}
+
+/**
+ * The project's notices whose paths the change touched in any review round.
+ * @param state The drafted state.
+ * @returns Each notice's text, in the project's order.
+ */
+function touchedNotices(state: DraftedState): readonly string[] {
+  const changed = [...new Set(state.rounds.flatMap((round) => round.changedPaths))];
+  return state.project.notices
+    .filter((notice) => protectedPaths(state.slot.path, notice.paths, changed).length > 0)
+    .map((notice) => notice.text);
+}
+
+/**
+ * After the ready step: a pull request CI stopped tells the card why and ends the run, unless no check ran on it, neither Edgar's nor a CI's; a draft no check ran on or the verifier held tells the card in one line why it stays a draft, once for the change and once for each push a revision handed over, and nothing else; the card hears in one line when the decision on a new head changed a draft or ready a person had set; a ready one is announced as `Announcement.decided` says, once; then the merge wait gets its watch, so a person reviews and merges it, comments still revise it, and a person marking ready a draft nobody was told of announces it.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or notice joins.
  * @param state The drafted state after the ready step.
@@ -717,7 +800,7 @@ async function resting(
 }
 
 /**
- * Follows a word that leaves the pull request open: a push handed over for its pull request goes to a checkout of the branch's head, CI and a fresh decision on it, unless Edgar already decided on that head and the push's verdict adds no hold, and one for another pull request goes back to the wait; a conflict with its base goes to the catch-up, counted in the state; a person marking ready a draft nobody was told of announces it, as `announce` decides, and goes back to the wait.
+ * Follows a word that leaves the pull request open: a push handed over for its pull request goes to a checkout of the branch's head, CI and a fresh decision on it, unless Edgar already decided on that head and the push's verdict adds no hold, and one for another pull request goes back to the wait; a conflict with its base goes to the catch-up, counted in the state; a person marking ready a draft nobody was told of announces it, as `Announcement.decided` says, and goes back to the wait.
  * @param ports The ports.
  * @param context The step's context, whose transaction the announcement joins.
  * @param state The state the wait rests on.

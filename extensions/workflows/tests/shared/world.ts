@@ -1,3 +1,4 @@
+import { Announcement } from '../../src/card/announce';
 import {
   err,
   callKey,
@@ -623,8 +624,9 @@ export function ports(state: World): CardPorts {
       if (state.closable) state.silenced.push(decision);
       return state.closable;
     },
-    notify: async (_context, notice, key) => {
-      state.notified.push({ key, notice });
+    notify: async (_context, sent, key) => {
+      const notice = sent instanceof Announcement ? sent.words?.notice : sent;
+      if (notice !== undefined) state.notified.push({ key, notice });
     },
     unfinished: async (_context, reason) => {
       state.unfinished.push(reason);
