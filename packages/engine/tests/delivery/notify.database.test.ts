@@ -22,6 +22,7 @@ import {
   enqueueNotice,
   extraNotifierSubscriber,
   notifierSubscriber,
+  postedQuestion,
   type AskedNotice,
   type QueuedNotice,
 } from '../../src/delivery/notify';
@@ -219,6 +220,7 @@ describe('the notifier subscriber', () => {
           url: 'https://tracker.example.com/issue/ENG-700',
           title: 'Old lodash',
           source: 'scanner',
+          finding: 'https://scanner.example.com/findings/41',
         },
         source: 'scanner',
       },
@@ -525,14 +527,12 @@ describe('notifier mounts after the first', () => {
 
   test("get no copy of a reply to one person's own request, which the first notifier skips too, so it never reaches a channel or a list", async () => {
     const done: QueuedNotice = {
-      kind: 'review_done',
-      card: undefined,
-      summary: 'Applied the changes asked for in review.',
-      behalf: undefined,
-      pulls: [],
-      risk: undefined,
+      kind: 'ended',
+      outcome: 'finished',
+      card: { id: undefined, url: undefined, title: 'Fix the login', source: undefined },
+      text: 'It finished. Its page shows what it did.',
     };
-    const key = `review_done:${crypto.randomUUID()}`;
+    const key = `requester-ended:${crypto.randomUUID()}`;
     await queue([
       [key, done],
       ['question-1', question],
@@ -688,5 +688,46 @@ describe('a question asked again', () => {
         thread: 'thread-1',
       },
     ]);
+  });
+});
+
+describe("a moved card's family", () => {
+  test('finds the question its card posted in the project it came from, for a run moved to a project that reads no feed of its mount', async () => {
+    const home = await seedProject(database());
+    await database()
+      .insertInto('feeds')
+      .values({
+        project_id: home,
+        extension: 'acme-scanner',
+        name: 'findings',
+        settings: jsonb({ workflow: 'card.to-pr', tracker: 'none' }),
+        poll_seconds: 60,
+      })
+      .execute();
+    const settings = { mode: 'feeder_team', feed: 'findings', tracker: 'none' };
+    const first = await seedRun(database(), home);
+    const moved = await seedRun(database(), await seedProject(database()));
+    await database()
+      .updateTable('runs')
+      .set({ ticket: 'finding-1', settings: jsonb(settings) })
+      .where('id', '=', first)
+      .execute();
+    await database()
+      .updateTable('runs')
+      .set({ ticket: 'finding-1', settings: jsonb({ ...settings, feed_project: home }) })
+      .where('id', '=', moved)
+      .execute();
+    await transaction(database(), async (open) => {
+      await enqueueNotice(open, { runId: first, dedupeKey: 'question-1', notice: question });
+      return ok(undefined);
+    });
+    await database()
+      .updateTable('outbox')
+      .set({ status: 'delivered', delivered_at: new Date(), thread: 'thread-1' })
+      .execute();
+    const found = await transaction(database(), async (open) =>
+      ok(await postedQuestion(open, moved)),
+    );
+    expect(found).toEqual(ok('question-1'));
   });
 });

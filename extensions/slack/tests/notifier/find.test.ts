@@ -143,6 +143,24 @@ describe('find', () => {
     );
   });
 
+  test("finds a retried review done among its announcement's replies, answering with that thread", async () => {
+    const done: Notice = {
+      kind: 'review_done',
+      card: undefined,
+      summary: 'Performed the requested review and fixes.',
+      behalf: undefined,
+      pulls: [],
+      risk: undefined,
+      thread: 'C0123456789:1795794471.929239',
+    };
+    const replies = page([message('1795809999.000001', { ...own, op: 'op-1' })]);
+    const { result, sent } = await find(done, [await fixture('identity'), replies]);
+    expect(result).toEqual({ ok: true, value: { thread: 'C0123456789:1795794471.929239' } });
+    expect(sent[1]?.url).toBe(
+      'https://slack.com/api/conversations.replies?channel=C0123456789&ts=1795794471.929239&limit=200&include_all_metadata=true',
+    );
+  });
+
   test('stops after five pages and says it could not read everything back', async () => {
     const pages = Array.from({ length: 5 }, (_, index) => page([], `next-${index}`));
     const { result, sent } = await find(ready, [await fixture('identity'), ...pages]);

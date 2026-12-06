@@ -80,6 +80,37 @@ describe('announcement of pulls ready (A7)', () => {
     );
   });
 
+  test('links the source to the original finding, and leaves a finding-less source plain', () => {
+    const base = { ...ready, behalf: undefined, risk: undefined, pulls: [] };
+    const found = {
+      ...base,
+      card: { ...card, finding: 'https://scanner.example.com/findings/41' },
+    };
+    expect(announcement(found, undefined)).toBe(
+      '<https://tracker.example.com/issue/ENG-695|ENG-695> - Security-fix: Check the payload length before slicing it (<https://scanner.example.com/findings/41|audit>)',
+    );
+    expect(announcement(base, undefined)).toEndWith('slicing it (audit)');
+  });
+
+  test('a card with no key shows the summary alone, with a linked source and no card link', () => {
+    const unfiled: Announced = {
+      ...ready,
+      card: {
+        id: undefined,
+        url: undefined,
+        title: 'x',
+        source: 'audit',
+        finding: 'https://scanner.example.com/findings/41',
+      },
+      behalf: undefined,
+      risk: undefined,
+      pulls: [],
+    };
+    expect(announcement(unfiled, undefined)).toBe(
+      'Security-fix: Check the payload length before slicing it (<https://scanner.example.com/findings/41|audit>)',
+    );
+  });
+
   test('says who asked, the card and the change, every pull request, and the merge risk', () => {
     expect(announcement(ready, 'U0123ABCD')).toBe(
       [
@@ -234,35 +265,67 @@ describe('merge risk block', () => {
 });
 
 describe('announcement of a review done (A8)', () => {
-  test('leads with the card and the summary, with no change kind or source', () => {
+  const titled: NoticePull = { ...pull('octo/example', 7), title: 'Check the payload length' };
+
+  test('wears the headline of its announcement, then the pull request, the risk and what the review did last', () => {
     const done: Announced = {
       kind: 'review_done',
       card: { ...card, id: 'ENG-12', url: 'https://tracker.example.com/issue/ENG-12' },
-      summary: 'Reviewed it and pushed 10 fixes.',
+      change: 'security_fix',
+      source: 'audit',
+      summary: 'Performed the requested review and fixes.',
       behalf: { name: 'Ada Lovelace', email: 'ada@example.com' },
-      pulls: [pull('octo/example', 7)],
-      risk: undefined,
+      pulls: [titled],
+      risk: moderate,
     };
     expect(announcement(done, 'U0123ABCD')).toBe(
       [
         '_On behalf of <@U0123ABCD>:_',
-        '<https://tracker.example.com/issue/ENG-12|ENG-12> - Reviewed it and pushed 10 fixes.',
+        '<https://tracker.example.com/issue/ENG-12|ENG-12> - Security-fix: Check the payload length (audit)',
         '• <https://github.com/octo/example/pull/7|PR example/pull/7>',
+        'Merge risk - Moderate:',
+        '• Developers might actually want X instead of Y',
+        '• Frontend affected',
+        'Performed the requested review and fixes.',
       ].join('\n'),
     );
   });
 
-  test('says the summary alone when there is no card', () => {
+  test('a notice stored before kinds and sources were kept leads with its pull request title and still says what the review did', () => {
+    const done: Announced = {
+      kind: 'review_done',
+      card: {
+        ...card,
+        id: 'ENG-12',
+        url: 'https://tracker.example.com/issue/ENG-12',
+        source: undefined,
+      },
+      summary:
+        'Applied part of the changes asked for in review. Not done: Rename it: it breaks callers.',
+      behalf: undefined,
+      pulls: [titled],
+      risk: undefined,
+    };
+    expect(announcement(done, undefined)).toBe(
+      [
+        '<https://tracker.example.com/issue/ENG-12|ENG-12> - Check the payload length',
+        '• <https://github.com/octo/example/pull/7|PR example/pull/7>',
+        'Applied part of the changes asked for in review. Not done: Rename it: it breaks callers.',
+      ].join('\n'),
+    );
+  });
+
+  test('with no card and no pull request, says the risk and then what the review did, escaped', () => {
     const done: Announced = {
       kind: 'review_done',
       card: undefined,
-      summary: '  Changed it as asked and pushed it. ',
+      summary: '  Changed it as asked & pushed it. ',
       behalf: undefined,
       pulls: [],
       risk: { level: 'moderate', reasons: ['Touches billing'], notices: [] },
     };
     expect(announcement(done, undefined)).toBe(
-      'Changed it as asked and pushed it.\nMerge risk - Moderate:\n• Touches billing',
+      'Merge risk - Moderate:\n• Touches billing\nChanged it as asked &amp; pushed it.',
     );
   });
 });

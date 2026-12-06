@@ -16,6 +16,85 @@ const pull: NoticePull = {
 };
 const run = 'https://edgar.example.com/runs/run-1';
 
+describe('mailOf headlines', () => {
+  const ready: Notice = {
+    kind: 'pulls_ready',
+    card: { ...card, source: 'Scanner', finding: 'https://scanner.example.com/findings/41' },
+    change: 'security_fix',
+    summary: 'Update lodash',
+    source: 'Scanner',
+    behalf: undefined,
+    pulls: [],
+    risk: undefined,
+  };
+
+  test('a ready pull request is the key, the type, the summary and the lower-case source, with the finding linked below', () => {
+    const mail = mailOf(ready);
+    expect(mail.subject).toBe('Ready for review: ENG-1 - Security-fix: Update lodash (scanner)');
+    expect(mail.text).toContain('Original finding: https://scanner.example.com/findings/41');
+    expect(mail.text).not.toContain('EDGAR:');
+  });
+
+  test('a review done wears the same headline, from its pull request, and ends with what the review did', () => {
+    const mail = mailOf({
+      kind: 'review_done',
+      card: { ...card, source: 'Scanner', finding: 'https://scanner.example.com/findings/41' },
+      change: 'security_fix',
+      source: 'Scanner',
+      summary:
+        'Applied part of the changes asked for in review. Not done: Rename it: it breaks callers.',
+      behalf: undefined,
+      pulls: [{ ...pull, title: 'Update lodash' }],
+      risk: undefined,
+    });
+    expect(mail.subject).toBe('Review done: ENG-1 - Security-fix: Update lodash (scanner)');
+    expect(mail.text).toStartWith(
+      'ENG-1 - Security-fix: Update lodash (scanner)\n\nApplied part of the changes asked for in review. Not done: Rename it: it breaks callers.\n\n',
+    );
+    expect(mail.text).toContain(
+      'acme/web#13: Update lodash: https://forge.example.com/acme/web/pull/13',
+    );
+    expect(mail.text).not.toContain('Original finding');
+  });
+
+  test('a review done shows its merge risk before what the review did, and a low one with no notice not at all', () => {
+    const done: Notice = {
+      kind: 'review_done',
+      card,
+      summary: 'Performed the requested review and fixes.',
+      behalf: undefined,
+      pulls: [pull],
+      risk: { level: 'moderate', reasons: ['Touches billing'], notices: ['Frontend affected'] },
+    };
+    expect(mailOf(done).text).toStartWith(
+      'ENG-1 - Stop the crash\n\nMerge risk - Moderate:\n- Touches billing\n- Frontend affected\n\nPerformed the requested review and fixes.\n\n',
+    );
+    const low = mailOf({ ...done, risk: { level: 'low', reasons: ['Tiny'], notices: [] } });
+    expect(low.text).not.toContain('Merge risk');
+    expect(mailOf({ ...ready, risk: done.risk }).text).not.toContain('Merge risk');
+  });
+
+  test('with no card the summary stands alone', () => {
+    expect(
+      mailOf({ ...ready, card: undefined, change: undefined, source: undefined }).subject,
+    ).toBe('Ready for review: Update lodash');
+  });
+
+  test('a notice stored before findings and sources existed still renders', () => {
+    const old: Notice = { kind: 'question', card, question: 'Keep it?' };
+    expect(mailOf(old).subject).toBe('Question: ENG-1 - Fix the login');
+  });
+
+  test('a question names the title with its source, and a card with no key shows the title alone', () => {
+    const asked: Notice = {
+      kind: 'question',
+      card: { id: undefined, url: undefined, title: 'Old lodash', source: 'Scanner' },
+      question: 'Keep it?',
+    };
+    expect(mailOf(asked).subject).toBe('Question: Old lodash (scanner)');
+  });
+});
+
 describe('mailOf', () => {
   test('writes pulls ready with the card, the summary, each pull request once and the run page', () => {
     const notice: Notice = {
@@ -30,11 +109,10 @@ describe('mailOf', () => {
       context: { run, pulls: [pull] },
     };
     const mail = mailOf(notice);
-    expect(mail.subject).toBe('Ready for review: ENG-1 - Fix the login');
+    expect(mail.subject).toBe('Ready for review: ENG-1 - Bug-fix: Stop the crash on sign in');
     expect(mail.text).toBe(
       [
-        'ENG-1 - Fix the login',
-        'Stop the crash on sign in',
+        'ENG-1 - Bug-fix: Stop the crash on sign in',
         [
           `ENG-1 - Fix the login: ${card.url}`,
           `acme/web#13: Stop the crash: ${pull.url}`,
@@ -83,7 +161,9 @@ describe('mailOf', () => {
           ? { kind, ...shared, change: undefined, source: undefined }
           : { kind, ...shared };
       expect(mailOf(notice).text).toStartWith(
-        'ENG-1 - Fix the login\n\nOn behalf of ada.\n\nStop the crash\n\n',
+        kind === 'pulls_ready'
+          ? 'ENG-1 - Stop the crash\n\nOn behalf of ada.\n\n'
+          : 'ENG-1 - Fix the login\n\nOn behalf of ada.\n\nStop the crash\n\n',
       );
     },
   );

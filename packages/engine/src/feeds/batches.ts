@@ -3,19 +3,22 @@ import { jsonb, type DatabaseTransaction, type JsonValue } from '@edgar/database
 import { sql } from 'kysely';
 import { runMoves } from '../machine/run';
 import { leftSince, stale } from './family';
+import { feedHome } from './moves';
 import type { FeedBatch, FeedSettings } from './sync';
+import { sameText } from './text';
 
 /** The batch a finding goes into: its kind and the feed's batch settings. */
 export interface Batching extends FeedBatch {
   readonly kind: string;
 }
 
-/** Where a finding's batch is looked for: the feed that stored it and its id there, and the project and feed whose runs it may join. */
+/** Where a finding's batch is looked for: the feed that stored it and its id there, the project whose runs it may join, and the feed they run under with the project that owns it. */
 export interface BatchPlace {
   readonly storedBy: string;
   readonly upstreamId: string;
   readonly projectId: string;
   readonly feed: string;
+  readonly home: string;
 }
 
 /**
@@ -76,7 +79,7 @@ async function takes(
     .where('upstream_id', '=', place.upstreamId)
     .where('run_id', 'is not', null)
     .execute();
-  const same = versions.filter((each) => each.title === item.title && each.body === item.body);
+  const same = versions.filter((each) => sameText(each, item));
   if (!versions.some((each) => each.run_id === run && same.includes(each))) return false;
   if (await leftSince(open, place.storedBy, item, { id: run, created_at: row.created_at }))
     return false;
@@ -127,8 +130,9 @@ export async function joinBatch(
     return { kind: 'joined', run: runId.parse(before) };
   const fixes = fixesAll(finding.item.targets);
   const waiting = await sql<{ readonly id: string }>`
-    SELECT id FROM runs
-    WHERE project_id = ${place.projectId} AND status = 'pending' AND ready_at > now()
+    SELECT id FROM runs AS runs
+    WHERE project_id = ${place.projectId} AND ${feedHome('runs')} = ${place.home}::uuid
+      AND status = 'pending' AND ready_at > now()
       AND cancel_requested_at IS NULL AND epoch = 0
       AND settings->>'feed' = ${place.feed} AND settings ? 'batch'
       AND (settings->>'batch' = ${batching.kind} OR ${fixes ?? sql`false`})

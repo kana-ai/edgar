@@ -1375,6 +1375,136 @@ describe('pollFeed on a mount several projects share', () => {
   });
 });
 
+/**
+ * Starts a card's run in a project's feed, ends it as a move ends it, and copies it into a new project that reads no feed of the mount, as a move there starts it: under the first project's feed, which it names as `feed_project`.
+ * @returns The project that owns the feed, and the moved run.
+ */
+async function movedAway(): Promise<{ readonly home: ProjectId; readonly moved: string }> {
+  const home = await oneFeed();
+  await pollOnce(home, [card('c-1')]);
+  await finish(home, 'succeeded');
+  const first = await database()
+    .selectFrom('runs')
+    .selectAll()
+    .where('project_id', '=', home)
+    .executeTakeFirstOrThrow();
+  const elsewhere = await seedProject(database());
+  const { id } = await database()
+    .insertInto('runs')
+    .values({
+      project_id: elsewhere,
+      workflow: first.workflow,
+      workflow_fingerprint: first.workflow_fingerprint,
+      release: first.release,
+      trigger_key: first.trigger_key,
+      title: first.title,
+      ticket: first.ticket,
+      budget_micro_usd: first.budget_micro_usd,
+      deadline_at: first.deadline_at,
+      settings: jsonb({ mode: 'feeder_team', feed: 'cards', feed_project: home, tracker: 'none' }),
+      input: jsonb({}),
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return { home, moved: id };
+}
+
+describe('pollFeed on a card moved to a project that reads no feed of its mount', () => {
+  test('gives a later version to the moved run', async () => {
+    const { home, moved } = await movedAway();
+    await pollOnce(home, [card('c-1', { version: day(2), labels: ['bug', 'later'] })]);
+    const item = await database()
+      .selectFrom('feed_items')
+      .innerJoin('feeds', 'feeds.id', 'feed_items.feed_id')
+      .select('feed_items.run_id')
+      .where('feeds.project_id', '=', home)
+      .where('feed_items.upstream_version', '=', day(2))
+      .executeTakeFirstOrThrow();
+    expect(item.run_id).toBe(moved);
+  });
+
+  test('starts the next run of a later version in the project the card moved to, under the feed that owns it, once the moved run ended', async () => {
+    const { home, moved } = await movedAway();
+    await placeRun(database(), runId.parse(moved), 'running');
+    await database()
+      .updateTable('runs')
+      .set({ status: 'succeeded', finished_at: sql<Date>`now()` })
+      .where('id', '=', moved)
+      .execute();
+    const edited = card('c-1', { version: day(2), title: untrusted('Fix the footer') });
+    await pollOnce(home, [edited]);
+    const movedTo = await database()
+      .selectFrom('runs')
+      .select('project_id')
+      .where('id', '=', moved)
+      .executeTakeFirstOrThrow();
+    const next = await database()
+      .selectFrom('runs')
+      .select(['project_id', 'settings'])
+      .where('trigger_key', '=', 'cards:c-1:recurrence:1')
+      .where('project_id', '=', movedTo.project_id)
+      .executeTakeFirstOrThrow();
+    expect(next.settings).toMatchObject({ feed: 'cards', feed_project: home });
+  });
+
+  test('ends the moved run that waits on a person when a new request comes', async () => {
+    const home = await oneFeed();
+    await pollOnce(home, [card('c-1', { request: 'head-a' })]);
+    const away = await seedProject(database());
+    const run = await database()
+      .updateTable('runs')
+      .set((row) => ({
+        project_id: away,
+        settings: sql`${row.ref('settings')} || ${jsonb({ feed_project: home })}`,
+      }))
+      .where('project_id', '=', home)
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    await waitOnPerson(away);
+    await pollOnce(home, [card('c-1', { version: day(2), request: 'head-b' })]);
+    const ended = await database()
+      .selectFrom('runs')
+      .select('status')
+      .where('id', '=', run.id)
+      .executeTakeFirstOrThrow();
+    expect(ended.status).toBe('cancelled');
+  });
+
+  test('reads a feed_project that is not a uuid as no move, and the poll goes on', async () => {
+    const home = await oneFeed();
+    await pollOnce(home, [card('c-1')]);
+    const away = await seedProject(database());
+    const run = await database()
+      .updateTable('runs')
+      .set((row) => ({
+        project_id: away,
+        settings: sql`${row.ref('settings')} || ${jsonb({ feed_project: 'not-a-uuid' })}`,
+      }))
+      .where('project_id', '=', home)
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    const later = card('c-1', { version: day(2), state: 'closed' });
+    expect(await pollOnce(home, [later, card('c-2')])).toBe(1);
+    const kept = await database()
+      .selectFrom('runs')
+      .select('status')
+      .where('id', '=', run.id)
+      .executeTakeFirstOrThrow();
+    expect(kept.status).toBe('pending');
+  });
+
+  test('cancels the moved run when the card is closed upstream', async () => {
+    const { home, moved } = await movedAway();
+    await pollOnce(home, [card('c-1', { version: day(2), state: 'closed' })]);
+    const run = await database()
+      .selectFrom('runs')
+      .select('status')
+      .where('id', '=', moved)
+      .executeTakeFirstOrThrow();
+    expect(run.status).toBe('cancelled');
+  });
+});
+
 const carried = z.object({
   riders: z.array(z.object({ upstreamId: z.string() })).default([]),
 });
@@ -1475,6 +1605,69 @@ describe('pollFeed on a feed that batches findings', () => {
       ['cards:d-1', [], false],
       ['cards:d-2', [], true],
     ]);
+  });
+
+  /**
+   * Seeds a batch run waiting to fill in a project, under a feed named `cards`, owned by another project when one is named.
+   * @param project The project.
+   * @param key The run's trigger key, of the mount its feed reads.
+   * @param home The project that owns the feed, if not this one.
+   * @returns The run.
+   */
+  async function waitingBatch(project: ProjectId, key: string, home?: ProjectId): Promise<string> {
+    const run = await seedRun(database(), project, key);
+    const owner = home === undefined ? {} : { feed_project: home };
+    const settings = { mode: 'feeder_team', feed: 'cards', tracker: 'none', batch: 'dependencies' };
+    await database()
+      .updateTable('runs')
+      .set({
+        settings: jsonb({ ...settings, ...owner }),
+        input: jsonb({ riders: [] }),
+        ready_at: sql<Date>`now() + interval '15 minutes'`,
+      })
+      .where('id', '=', run)
+      .execute();
+    return run;
+  }
+
+  /**
+   * Reads the cards a run carries besides its own.
+   * @param run The run.
+   * @returns Their upstream ids.
+   */
+  async function ridersOf(run: string): Promise<readonly string[]> {
+    const row = await database()
+      .selectFrom('runs')
+      .select('input')
+      .where('id', '=', run)
+      .executeTakeFirstOrThrow();
+    return carried.parse(row.input).riders.map((rider) => rider.upstreamId);
+  }
+
+  test("never puts a project's own finding into a batch there that runs under another project's feed of the same name", async () => {
+    const project = await oneFeed({ batch });
+    const other = await waitingBatch(project, 'acme-scanner:x-1', await seedProject(database()));
+    await pollOnce(project, [finding('e-1')]);
+    expect(await ridersOf(other)).toEqual([]);
+  });
+
+  test("never puts a moved finding into a batch of the project it moved to that runs under that project's own feed of the same name", async () => {
+    const home = await oneFeed({ batch });
+    await pollOnce(home, [finding('d-1')]);
+    const away = await seedProject(database());
+    await database()
+      .updateTable('runs')
+      .set((row) => ({
+        project_id: away,
+        status: 'cancelled',
+        finished_at: sql<Date>`now()`,
+        settings: sql`${row.ref('settings')} || ${jsonb({ feed_project: home })}`,
+      }))
+      .where('project_id', '=', home)
+      .execute();
+    const own = await waitingBatch(away, 'acme-other:y-1');
+    await pollOnce(home, [finding('d-1', { version: day(2), body: untrusted('Bump it.') })]);
+    expect(await ridersOf(own)).toEqual([]);
   });
 
   test('starts a new batch when the waiting run was claimed and requeued, so a run that began carries no new card', async () => {
@@ -2324,6 +2517,47 @@ async function askedBy(project: ProjectId): Promise<string> {
 }
 
 const day = (n: number) => `2099-01-0${n}T00:00:00.000Z`;
+
+const jsonTitle = '{"code":7,"message":"Disk is almost full"}';
+
+/**
+ * Puts back the text a run and its stored versions kept before EDGAR made JSON titles readable: the raw title, and the body without it.
+ * @param project The project.
+ * @param raw The raw title.
+ * @param body The raw body.
+ * @returns Once rewritten.
+ */
+async function storeRaw(project: ProjectId, raw: string, body: string): Promise<void> {
+  await sql`UPDATE runs SET input = jsonb_set(jsonb_set(input, '{item,title}', to_jsonb(${raw}::text)), '{item,body}', to_jsonb(${body}::text)) WHERE project_id = ${project}`.execute(
+    database(),
+  );
+  await sql`UPDATE feed_items SET title = ${raw}, body = ${body} WHERE feed_id IN (SELECT id FROM feeds WHERE project_id = ${project})`.execute(
+    database(),
+  );
+}
+
+describe('pollFeed on a card whose title EDGAR made readable since its run', () => {
+  test('starts nothing for a version whose run stored the raw JSON title, and starts the next run once a person edits the title', async () => {
+    const project = await oneFeed();
+    const titled = (version: string, title: string) =>
+      card('c-1', { version, title: untrusted(title) });
+    await pollOnce(project, [titled(day(1), jsonTitle)]);
+    await finish(project, 'failed');
+    await storeRaw(project, jsonTitle, 'Please fix it.');
+    expect(await pollOnce(project, [{ ...titled(day(2), jsonTitle), labels: ['done'] }])).toBe(0);
+    expect(await pollOnce(project, [titled(day(3), '{"message":"Another problem"}')])).toBe(1);
+  });
+
+  test('starts no batch for a carried finding whose stored version kept the raw JSON title', async () => {
+    const project = await oneFeed({ batch: { max: 2, wait_minutes: 15 } });
+    const finding = (version: string) =>
+      card('d-1', { version, batch: 'dependencies', title: untrusted(jsonTitle) });
+    await pollOnce(project, [finding(day(1))]);
+    await finish(project, 'succeeded');
+    await storeRaw(project, jsonTitle, 'Please fix it.');
+    expect(await pollOnce(project, [finding(day(2))])).toBe(0);
+  });
+});
 
 describe('pollFeed on a card whose run finished', () => {
   test('starts the next run of a card reopened after its run ended, numbered after the first', async () => {

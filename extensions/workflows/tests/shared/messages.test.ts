@@ -323,10 +323,10 @@ describe('reviewDoneSummary', () => {
       'Applied part of the changes asked for in review. Not done: Rename the module: it breaks callers. It is held for a person to check before the merge, since my review still upholds: Double submit (a.ts). My verifier also held it, since nothing proved this: The new constant.',
     );
     expect(reviewDoneSummary([], { upheld: [], untested: [], stopped: false })).toBe(
-      'Applied the changes asked for in review.',
+      'Performed the requested review and fixes.',
     );
     expect(reviewDoneSummary([], { upheld: [], untested: [], stopped: true })).toBe(
-      'Applied the changes asked for in review. It is held for a person to check before the merge, since my review stopped short of clean.',
+      'Performed the requested review and fixes. It is held for a person to check before the merge, since my review stopped short of clean.',
     );
   });
 });

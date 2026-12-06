@@ -22,19 +22,21 @@ export interface Reporting {
 }
 
 /**
- * Queues a direct message to the person who asked for a run, when they hear the event in chat and linked an account there; nobody, or a person who hears it only by email, gets nothing.
+ * Queues a direct message to the person who asked for a run, when they hear the event in chat and linked an account there, or, when the route allows email, an email when their choices or a missing chat account send it there; nobody gets nothing, and neither does a person who hears it only by email when the route does not allow it.
  * @param open The caller's transaction.
  * @param reported The run, its dedupe key and the notice.
- * @param event The event whose choices the message follows.
+ * @param route The channel route, with the event whose choices the message follows.
  * @returns Once queued or skipped.
  */
 async function messageAsker(
   open: DatabaseTransaction,
   reported: Reporting,
-  event: NotifyEvent,
+  route: Extract<Route, { readonly to: 'channel' }>,
 ): Promise<void> {
+  if (route.asker === undefined) return;
+  const event = route.asker;
   const to = await personalRoute(open, reported.runId, event);
-  if (to?.channel !== 'chat') return;
+  if (to === undefined || (to.channel === 'email' && route.email !== true)) return;
   const { runId, dedupeKey, notice } = reported;
   await enqueuePersonal(open, {
     runId,
@@ -42,7 +44,7 @@ async function messageAsker(
     notice,
     event,
     people: [to.member],
-    channel: 'chat',
+    channel: to.channel,
   });
 }
 
@@ -111,7 +113,7 @@ export async function report(open: DatabaseTransaction, reported: Reporting): Pr
       return;
     case 'channel':
       await enqueueNotice(open, { runId, dedupeKey, notice });
-      return route.asker === undefined ? undefined : messageAsker(open, reported, route.asker);
+      return messageAsker(open, reported, route);
     case 'thread':
     case 'admins':
       return enqueueNotice(open, { runId, dedupeKey, notice });

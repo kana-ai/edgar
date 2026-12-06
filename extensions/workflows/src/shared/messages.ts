@@ -912,8 +912,11 @@ export function pullsReady(
   };
 }
 
+/** What a review done says when every point of the review was done, as earlier versions said. */
+export const performedText = 'Performed the requested review and fixes.';
+
 /**
- * The review notice's summary: the changes applied, or, when any point was not done, that only part was, with each point not done and its reason, so a point left undone is never folded into the changes applied; then why the push is held for a person, in the words of where the hold came from.
+ * The review notice's summary: that the requested review and fixes were performed, or, when any point was not done, that only part was, with each point not done and its reason, so a point left undone is never folded into the changes applied; then why the push is held for a person, in the words of where the hold came from.
  * @param notDone Each point not done, with its reason.
  * @param held What the review still upholds and what the verifier held; empty lists when nothing holds the push.
  * @returns The summary.
@@ -921,26 +924,43 @@ export function pullsReady(
 export function reviewDoneSummary(notDone: readonly string[], held: HeldFor): string {
   const done =
     notDone.length === 0
-      ? 'Applied the changes asked for in review.'
+      ? performedText
       : `Applied part of the changes asked for in review. Not done: ${notDone.map(sentence).join(' ')}`;
   return [done, ...heldSentences(held)].join(' ');
 }
 
+/** What a run judged of a change it made: the plan's kind of change, and the latest risk and its reason. */
+export interface Judged {
+  readonly type: Plan['type'];
+  readonly risk: Plan['risk'];
+  readonly riskReason: string;
+}
+
 /**
- * The Slack notice that a review of a pull request was acted on and the change pushed, as earlier versions said, on behalf of whoever the card is a request of.
+ * The Slack notice that a review of a pull request was acted on and the change pushed, as earlier versions said, on behalf of whoever the card is a request of, with the kind of change and the merge risk when the run judged them, as the pull request's announcement has them.
  * @param input The revised run's input, whose item is the card.
  * @param pull The pull request the change was pushed to.
  * @param summary What was done, which every caller writes, so a notice never claims more than was done.
+ * @param judged The kind of change and the risk, when the run judged them; a person's pull request has neither.
  * @returns The notice.
  */
-export function reviewDone(input: RunInput, pull: NoticePull, summary: string): OtherNotice {
+export function reviewDone(
+  input: RunInput,
+  pull: NoticePull,
+  summary: string,
+  judged?: Judged,
+): OtherNotice {
   return {
     kind: 'review_done',
     card: cardOf(input.item),
     summary,
     behalf: behalfOf(input),
     pulls: [pull],
-    risk: undefined,
+    risk:
+      judged === undefined
+        ? undefined
+        : { level: levels[judged.risk], reasons: [judged.riskReason], notices: [] },
+    ...(judged === undefined ? {} : { change: changes[judged.type] }),
   };
 }
 

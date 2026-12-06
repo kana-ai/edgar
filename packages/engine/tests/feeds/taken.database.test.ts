@@ -452,3 +452,73 @@ describe('pollFeed on cards a person took', () => {
     expect(await takenOf(project)).toEqual([]);
   });
 });
+
+/**
+ * Moves a project's run of a card to a new project that reads no feed of the mount, as a move there leaves it: under the same feed, which `feed_project` names with its project.
+ * @param project The project that owns the feed.
+ * @param card The card.
+ * @returns The run's id.
+ */
+async function movedOut(project: ProjectId, card: string): Promise<string> {
+  const away = await seedProject(database());
+  const run = await database()
+    .updateTable('runs')
+    .set((row) => ({
+      project_id: away,
+      settings: sql`${row.ref('settings')} || ${jsonb({ feed_project: project })}`,
+    }))
+    .where('project_id', '=', project)
+    .where('ticket', '=', card)
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return run.id;
+}
+
+/**
+ * Reads a run's status.
+ * @param run The run.
+ * @returns Its status.
+ */
+async function statusOf(run: string): Promise<string> {
+  const row = await database()
+    .selectFrom('runs')
+    .select('status')
+    .where('id', '=', run)
+    .executeTakeFirstOrThrow();
+  return row.status;
+}
+
+describe('pollFeed on a card moved to a project that reads no feed of its mount', () => {
+  test('cancels the moved run once a person takes the card', async () => {
+    const source = feeder(['m-1'], [ok(new Map([[upstreamId.parse('m-1'), lead]]))]);
+    const project = await waitingOnPeople(source.feeder);
+    const moved = await movedOut(project, 'm-1');
+    await pollFeed(database(), options(source.feeder));
+    expect(await statusOf(moved)).toBe('cancelled');
+  });
+
+  test('keeps reading the moved card by id once it leaves the filter, so its close is seen', async () => {
+    const source = feeder(['m-2'], [ok(new Map())]);
+    const closing: Feeder = {
+      ...source.feeder,
+      poll: async (position, signal, cards = []) => {
+        if (position === null) return source.feeder.poll(position, signal, cards);
+        const closed = cards.map((id) => ({
+          upstreamId: upstreamId.parse(id),
+          version: '2099-01-02T00:00:00.000Z',
+          author: { id: 'author-team', email: 'team@example.com' },
+          title: untrusted(`Card ${id}`),
+          body: untrusted('Please fix it.'),
+          labels: [],
+          url: `https://tracker.example.com/${id}`,
+          state: 'closed' as const,
+        }));
+        return ok({ items: closed, next: feedPosition.parse('q'), complete: true });
+      },
+    };
+    const project = await waitingOnPeople(closing);
+    const moved = await movedOut(project, 'm-2');
+    await pollFeed(database(), options(closing));
+    expect(await statusOf(moved)).toBe('cancelled');
+  });
+});

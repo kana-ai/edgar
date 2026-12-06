@@ -6,12 +6,21 @@ import type { RepositoryName } from './forge';
 /** What kind of change a card asks for, as its headline names it. */
 export type ChangeKind = 'bug_fix' | 'improvement' | 'security_fix' | 'performance_fix';
 
-/** The card a notice is about: the short key people know it by, such as ENG-412, when it has one, its link when it has one, its title, and where it came from, such as a feeder's label. */
+/** The words a headline uses for a kind of change. */
+export const changeWords = {
+  bug_fix: 'Bug-fix',
+  improvement: 'Improvement',
+  security_fix: 'Security-fix',
+  performance_fix: 'Performance-fix',
+} as const satisfies Record<ChangeKind, string>;
+
+/** The card a notice is about: the short key people know it by, such as ENG-412, when it has one, its link when it has one, its title, where it came from, such as a feeder's label, and the link to the original finding when a feeder wrote one; a notice queued before the finding was kept has none. */
 export interface NoticeCard {
   readonly id: string | undefined;
   readonly url: string | undefined;
   readonly title: string;
   readonly source: string | undefined;
+  readonly finding?: string | undefined;
 }
 
 /** A person a notice names: the extension turns the email into a mention when it can, and shows the name otherwise. */
@@ -119,10 +128,17 @@ export type Notice = { readonly context?: NoticeContext } & (
   | {
       readonly kind: 'review_done';
       readonly card: NoticeCard | undefined;
+      /** What the review did, the last line or lines of its message: never more than was done. */
       readonly summary: string;
       readonly behalf: NoticePerson | undefined;
       readonly pulls: readonly NoticePull[];
       readonly risk: MergeRisk | undefined;
+      /** The kind of change the pull request makes, for the same headline as its announcement; a notice stored before this existed, or of a person's pull request, has none. */
+      readonly change?: ChangeKind | undefined;
+      /** Where the card came from, as for a ready pull request; a notice stored before this existed has none. */
+      readonly source?: string | undefined;
+      /** The thread of this notifier's announcement or earlier review done of the pull request, its latest announcement first, which the engine finds when it sends the notice, so it replies there; none when there is no such post, so it is posted on its own. */
+      readonly thread?: string | undefined;
     }
   | {
       readonly kind: 'question';
