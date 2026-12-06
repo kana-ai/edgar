@@ -1,4 +1,12 @@
-import { ok, operationId, problem, type CallFailure, type Result } from '@edgar/core';
+import {
+  ok,
+  operationId,
+  problem,
+  upstreamId,
+  type CallFailure,
+  type Result,
+  type UpstreamId,
+} from '@edgar/core';
 import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import { z } from 'zod';
 import type { FactRef } from '@edgar/agents';
@@ -12,9 +20,9 @@ import {
   stoppedText,
 } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
-import { closable, closeOffered, closed } from './close';
+import { closable, closedInPart, closeOffered, closed } from './close';
 import { handedOver } from './move';
-import { closeUnproven, disproof } from './proof';
+import { closeChecked, closeFields, disproof } from './proof';
 import { forgeOf } from './push';
 import {
   Asking,
@@ -37,11 +45,12 @@ import {
   type TriageVerdict,
 } from '../verdicts/triage';
 
-/** A triage reply, with each commit a decline cites that Edgar could not confirm on the project's default branch, a reply stored before the check read as none, for a review, the link of the pull request Edgar asked to review with its address, which a reply stored before it lacks, or why it could not ask, for a move, why its proof did not hold, absent when it held, could not be checked or was never checked, and, for a proposed close, whether every proof line held and every commit it cites is on the default branch, absent when not or for a reply stored before the check, with why not. */
+/** A triage reply, with each commit a decline cites that Edgar could not confirm on the project's default branch, a reply stored before the check read as none, for a review, the link of the pull request Edgar asked to review with its address, which a reply stored before it lacks, or why it could not ask, for a move, why its proof did not hold, absent when it held, could not be checked or was never checked, and, for a proposed close, whether every proof line held and every commit it cites is on the default branch and its lines quote every finding's own places, absent when not or for a reply stored before the check, the findings it quotes when it quotes only some, and why not. */
 export const Confirmed = Reply.extend({
   unconfirmed: z.array(z.string().min(1).max(300)).max(20).default([]),
   disproved: z.string().min(1).max(300).optional(),
   proven: z.boolean().optional(),
+  quoted: z.array(upstreamId).max(20).optional(),
   unproven: z.string().min(1).max(300).optional(),
   review: z
     .union([
@@ -240,15 +249,13 @@ export async function confirmed(
   if (!failed.ok) return failed;
   const unconfirmed = [...unchecked, ...failed.value];
   if (!closing || verdict.close === undefined) return ok({ text: reply.text, unconfirmed });
-  const why =
-    failed.value.length > 0
-      ? `A commit it cites could not be confirmed: ${failed.value.join('; ')}`.slice(0, 300)
-      : await closeUnproven(ports, stored.value, verdict.close, signal);
-  return ok({
-    text: reply.text,
-    unconfirmed,
-    ...(why === undefined ? { proven: true } : { unproven: why }),
-  });
+  if (failed.value.length > 0) {
+    const why = `A commit it cites could not be confirmed: ${failed.value.join('; ')}`;
+    return ok({ text: reply.text, unconfirmed, unproven: why.slice(0, 300) });
+  }
+  const checked = await closeChecked(ports, stored.value, verdict.close, signal);
+  if (!checked.ok) return checked;
+  return ok({ text: reply.text, unconfirmed, ...closeFields(stored.value.input, checked.value) });
 }
 
 /**
@@ -409,6 +416,7 @@ const holdRule =
 interface PersonCheck {
   readonly back?: readonly string[];
   readonly work?: string;
+  readonly part?: readonly UpstreamId[];
 }
 
 /**
@@ -455,6 +463,8 @@ async function personChecked(
   const canClose = await ports.closable(context, 'inaccurate');
   const holds =
     verdict.needs === 'risk' && (canClose || items.some((item) => item.fixable === true));
+  if (close !== undefined && canClose && reply.quoted !== undefined && reply.quoted.length > 0)
+    return { part: reply.quoted };
   const refused =
     close !== undefined && canClose
       ? await closeRefused(ports, context, seen, reply, close)
@@ -616,8 +626,13 @@ export async function triaged(
   const { reason, facts } = verdict;
   const check = await personChecked(ports, context, seen, reply, verdict);
   if (check?.back !== undefined) return ok(retriage(reply, seen, check.back));
+  const part =
+    check?.part === undefined || verdict.close === undefined
+      ? undefined
+      : await closedInPart(ports, context, seen, verdict.close, check.part);
+  const note = check?.work ?? part;
   const work: Ruling | undefined =
-    check?.work === undefined ? undefined : { acted: 'work', why: `${reason}\n\n${check.work}` };
+    note === undefined ? undefined : { acted: 'work', why: `${reason}\n\n${note}` };
   const { acted, why } = work ?? ruling(verdict, reply, seen);
   switch (acted) {
     case 'work':

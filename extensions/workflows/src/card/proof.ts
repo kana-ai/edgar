@@ -1,10 +1,13 @@
 import {
+  err,
   ok,
+  upstreamId,
   type CallFailure,
   type Forge,
   type ProviderError,
   type RepositoryName,
   type Result,
+  type UpstreamId,
 } from '@edgar/core';
 import type { StepContext } from '@edgar/engine';
 import { z } from 'zod';
@@ -15,10 +18,12 @@ import type { MoveProof, ProposedClose } from '../verdicts/triage';
 import { PlanDecline, PlanMove } from './plan';
 import { forgeOf } from './push';
 
-/** A planner's reply, with why the proof of the move it answered did not hold, absent when it held, could not be checked, was no move, or was stored before the check, and, for a decline that proposes a close, whether the close's proof held, absent when it did not or the reply was stored before the check. */
+/** A planner's reply, with why the proof of the move it answered did not hold, absent when it held, could not be checked, was no move, or was stored before the check, and, for a decline that proposes a close, whether the close's proof held for every finding, absent when it did not or the reply was stored before the check, the findings whose places it quotes when it held for some, and why it did not hold. */
 export const PlanChecked = Reply.extend({
   disproved: z.string().min(1).max(300).optional(),
   proven: z.boolean().optional(),
+  quoted: z.array(upstreamId).max(20).optional(),
+  unproven: z.string().min(1).max(300).optional(),
 });
 
 /** What a move's proof is checked against: the run's project, whose forge reads the file, and the projects the card can go to. */
@@ -79,8 +84,8 @@ function repositoriesOf(facts: ProofFacts, target: string): readonly RepositoryN
   return entry === undefined ? [] : (entry.repositories ?? [entry.repository]);
 }
 
-/** What reading a proof's file found: the quoted line, an outage that left it unknown, or why it does not show the code. */
-type QuoteRead = 'held' | 'out' | { readonly why: string };
+/** What reading a proof's file found: the quoted line, an outage that left it unknown, a failure that may pass, or why it does not show the code. */
+type QuoteRead = 'held' | 'out' | { readonly failure: ProviderError } | { readonly why: string };
 
 /**
  * Reads the proof's file through the forge and says whether it holds the quoted line: held, out when the forge is down, or why not: missing, a folder, too large, refused, or without the line.
@@ -103,6 +108,7 @@ async function quoteRead(
       why: `The quote is too short to prove anything: quote one whole, distinctive line of at least ${quoteMinimum} characters besides spaces.`,
     };
   const read = await reader(repository, path, signal);
+  if (!read.ok && read.error.retry === 'temporary') return { failure: read.error };
   if (!read.ok)
     return outage(read.error) ? 'out' : { why: `Edgar could not read ${path} in ${repository}.` };
   if (read.value === undefined)
@@ -146,7 +152,7 @@ export async function disproof(
   const reader = forge.ok ? forge.value.fileText : undefined;
   if (reader === undefined) return undefined;
   const read = await quoteRead(reader, repository, proof, signal);
-  return typeof read === 'string' ? undefined : read.why.slice(0, reasonLimit);
+  return typeof read === 'string' || 'failure' in read ? undefined : read.why.slice(0, reasonLimit);
 }
 
 /** Why Edgar takes no close of a finding with a fixed version. */
@@ -171,41 +177,115 @@ function closeRefusal(input: RunInput, close: ProposedClose): string | undefined
   return undefined;
 }
 
+/** What checking a close found: the findings whose own places a proof line quotes, at least one, or why none is closed. */
+export type CloseCheck = { readonly quoted: readonly UpstreamId[] } | { readonly why: string };
+
 /**
- * Checks the proof of a close, by triage or the planner: it names from 1 to `closeProofLimit` lines, each in the run's own repository, and the file of each holds its line on the default branch, read through the forge; no close is proven when a finding has a fixed version, and a risk to tolerate is not when one has no word on a fix. Unlike a move, a check that cannot be made fails the close: no proof, a forge that cannot read files, one that is out, or a file it refuses, since closing a finding on a reading nothing proved could hide a real one.
+ * Tells whether a proof line is in a place a finding names: the file itself, or a file in its folder, so a manifest at the root names the whole repository.
+ * @param place The path the finding names.
+ * @param path The proof line's path.
+ * @returns True when the line is there.
+ */
+function inPlace(place: string, path: string): boolean {
+  const named = rootPath(place);
+  const folder = named.includes('/') ? named.slice(0, named.lastIndexOf('/')) : '';
+  return path === named || folder === '' || path.startsWith(`${folder}/`);
+}
+
+/**
+ * Checks each proof line of a close against the forge: it is in the run's own repository, and its file holds its line on the default branch.
+ * @param reader The forge's file reader.
+ * @param project The run's project.
+ * @param proof The proof lines, at least one.
+ * @param signal Stops the forge calls.
+ * @returns Why a line did not hold, undefined when all held, or a failure that may pass, so the step is tried again.
+ */
+async function linesHeld(
+  reader: NonNullable<Forge['fileText']>,
+  project: ProjectFacts,
+  proof: readonly MoveProof[],
+  signal: AbortSignal,
+): Promise<Result<string | undefined, CallFailure>> {
+  for (const line of proof) {
+    if (line.repository.toLowerCase() !== project.repository.toLowerCase())
+      return ok(
+        `A proof line names ${line.repository}, not this project's repository ${project.repository}.`.slice(
+          0,
+          reasonLimit,
+        ),
+      );
+    const read = await quoteRead(reader, project.repository, line, signal);
+    if (typeof read !== 'string' && 'failure' in read) return err(read.failure);
+    if (read === 'out')
+      return ok('The forge could not be reached, so the proof lines could not be checked.');
+    if (read !== 'held') return ok(read.why.slice(0, reasonLimit));
+  }
+  return ok(undefined);
+}
+
+/**
+ * Checks the proof of a close, by triage or the planner: it names from 1 to `closeProofLimit` lines, each in the run's own repository, and the file of each holds its line on the default branch, read through the forge; a finding is closed only when a line is in a place it names itself, so a batch closes only the findings its lines quote; no close is proven when a finding has a fixed version, and a risk to tolerate is not when one has no word on a fix. Unlike a move, a check that cannot be made fails the close: no proof, a forge that cannot read files, or a file it refuses, since closing a finding on a reading nothing proved could hide a real one; a forge failure that may pass is returned, so the step is tried again instead.
  * @param ports The ports, for the forge.
  * @param state The run's project and input.
  * @param close The close proposed.
  * @param signal Stops the forge calls.
- * @returns Why the close is not proven, in one sentence, or undefined when it is.
+ * @returns The findings the close covers, why it covers none, or a failure that may pass.
  */
-export async function closeUnproven(
+export async function closeChecked(
   ports: Pick<CardPorts, 'forges'>,
   state: { readonly project: ProjectFacts; readonly input: RunInput },
   close: ProposedClose,
   signal: AbortSignal,
-): Promise<string | undefined> {
+): Promise<Result<CloseCheck, CallFailure>> {
   const refusal = closeRefusal(state.input, close);
-  if (refusal !== undefined) return refusal;
-  const { project } = state;
+  if (refusal !== undefined) return ok({ why: refusal });
   if (close.proof.length === 0)
-    return 'The close names no proof lines: quote the lines of code you checked.';
-  const forge = forgeOf(ports, project.mount);
+    return ok({ why: 'The close names no proof lines: quote the lines of code you checked.' });
+  const forge = forgeOf(ports, state.project.mount);
   const reader = forge.ok ? forge.value.fileText : undefined;
   if (reader === undefined)
-    return "This project's forge cannot read files, so no proof can be checked.";
-  for (const line of close.proof) {
-    if (line.repository.toLowerCase() !== project.repository.toLowerCase())
-      return `A proof line names ${line.repository}, not this project's repository ${project.repository}.`.slice(
-        0,
-        reasonLimit,
-      );
-    const read = await quoteRead(reader, project.repository, line, signal);
-    if (read === 'out')
-      return 'The forge could not be reached, so the proof lines could not be checked.';
-    if (read !== 'held') return read.why.slice(0, reasonLimit);
-  }
-  return undefined;
+    return ok({ why: "This project's forge cannot read files, so no proof can be checked." });
+  const held = await linesHeld(reader, state.project, close.proof, signal);
+  if (!held.ok) return held;
+  if (held.value !== undefined) return ok({ why: held.value });
+  const paths = close.proof.map((line) => rootPath(line.path));
+  const quoted = [state.input.item, ...state.input.riders].flatMap((item) =>
+    (item.places ?? []).some((place) => paths.some((path) => inPlace(place, path)))
+      ? [item.upstreamId]
+      : [],
+  );
+  if (quoted.length > 0) return ok({ quoted });
+  const places = [state.input.item, ...state.input.riders].flatMap((item) => item.places ?? []);
+  return ok({
+    why: (places.length === 0
+      ? 'The finding names no file Edgar can check a close against, so Edgar does not close it.'
+      : `No proof line is in a place the finding names: quote code in ${places.slice(0, 5).join(', ')}.`
+    ).slice(0, reasonLimit),
+  });
+}
+
+/**
+ * Puts what a close check found in the fields a checked reply keeps: proven for every finding, the findings it covers for some, or why it covers none.
+ * @param input The run input.
+ * @param checked What the check found.
+ * @returns The fields.
+ */
+export function closeFields(
+  input: RunInput,
+  checked: CloseCheck,
+): { readonly proven?: true; readonly quoted?: UpstreamId[]; readonly unproven?: string } {
+  if ('why' in checked) return { unproven: checked.why.slice(0, 300) };
+  return coversAll(input, checked.quoted) ? { proven: true } : { quoted: [...checked.quoted] };
+}
+
+/**
+ * Tells whether a close covers every finding the run carries.
+ * @param input The run input.
+ * @param quoted The findings the close covers.
+ * @returns True when it covers them all.
+ */
+export function coversAll(input: RunInput, quoted: readonly string[]): boolean {
+  return [input.item, ...input.riders].every((item) => quoted.includes(item.upstreamId));
 }
 
 /**
@@ -215,7 +295,7 @@ export async function closeUnproven(
  * @param context The step's context.
  * @param reply The planner's reply.
  * @param signal Stops the forge calls.
- * @returns The reply with why its move's proof did not hold or whether its close's proof held, or the failure to read the stored state.
+ * @returns The reply with why its move's proof did not hold or what its close's proof covers, or the failure to read the stored state or a forge failure that may pass.
  */
 export async function checkedPlan(
   ports: CardPorts,
@@ -231,14 +311,13 @@ export async function checkedPlan(
   if (!moving.success && close === undefined) return ok(reply);
   const stored = await carried(ports, context, 'plan', Triaged);
   if (!stored.ok) return stored;
-  if (!moving.success)
-    return ok({
-      ...reply,
-      proven:
-        close !== undefined &&
-        (await closeUnproven(ports, stored.value, close, signal)) === undefined,
-    });
-  const { project, proof } = moving.data.move;
-  const why = await disproof(ports, stored.value, project, proof, signal);
-  return ok(why === undefined ? reply : { ...reply, disproved: why });
+  if (moving.success) {
+    const { project, proof } = moving.data.move;
+    const why = await disproof(ports, stored.value, project, proof, signal);
+    return ok(why === undefined ? reply : { ...reply, disproved: why });
+  }
+  if (close === undefined) return ok(reply);
+  const checked = await closeChecked(ports, stored.value, close, signal);
+  if (!checked.ok) return checked;
+  return ok({ ...reply, ...closeFields(stored.value.input, checked.value) });
 }

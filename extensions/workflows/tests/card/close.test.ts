@@ -22,6 +22,7 @@ function findingItem(id: string) {
     url: `https://example.com/${id}`,
     state: 'open',
     findings: [`scanner/${id}`],
+    places: ['src/build/go.mod'],
   };
 }
 
@@ -139,13 +140,27 @@ describe("triage's close", () => {
   });
 
   test.each([
-    ['the forge is out', err({ ...unexpected, kind: 'unavailable', retry: 'temporary' } as const)],
+    ['the forge is down for good', err({ ...unexpected, kind: 'unavailable' } as const)],
     ['the forge refuses the file', err({ ...unexpected, kind: 'rejected' } as const)],
     ['the file is missing', ok(undefined)],
   ])('closes nothing when %s, failing closed', async (_case, read) => {
     const state = proposing();
     state.fileRead = read;
     expectWorked(state, await drive(flow(state), state, finding));
+  });
+
+  test("tries triage's check again when the forge may come back, never sending triage back for an outage", async () => {
+    const state = proposing();
+    state.fileOutages = 1;
+    const driven = await drive(flow(state), state, finding);
+    expect(driven.cancelled?.code).toBe('error_flow_decided');
+    expect(state.log.filter((entry) => entry === 'agent:triage')).toHaveLength(1);
+    const out = proposing();
+    out.fileOutages = 10;
+    const failed = await drive(flow(out), out, finding);
+    expect(failed.failure?.retry).toBe('temporary');
+    expect(out.log.filter((entry) => entry === 'agent:triage')).toHaveLength(1);
+    expect(out.silenced).toEqual([]);
   });
 
   test('closes nothing when the forge cannot read files', async () => {
@@ -261,11 +276,20 @@ describe("the planner's close", () => {
     }
   });
 
-  test('closes nothing when the forge is out', async () => {
+  test('tries the step again when the forge may come back, and closes once it reads', async () => {
     const state = declining(close);
-    state.fileRead = err({ ...unexpected, kind: 'unavailable', retry: 'temporary' } as const);
+    state.fileOutages = 1;
     const driven = await drive(flow(state), state, finding);
-    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(driven.cancelled?.code).toBe('error_flow_decided');
+    expect(state.silenced).toEqual([{ note, reason: 'inaccurate' }]);
+  });
+
+  test('fails the step for a retry, closing and declining nothing, while the forge stays out', async () => {
+    const state = declining(close);
+    state.fileOutages = 10;
+    const driven = await drive(flow(state), state, finding);
+    expect(driven.failure?.retry).toBe('temporary');
+    expect(driven.cancelled).toBeUndefined();
     expect(state.silenced).toEqual([]);
   });
 
@@ -278,6 +302,53 @@ describe("the planner's close", () => {
       told.prompts.find((prompt) => prompt.includes('{"decline": string, "close"')),
     ).toBeDefined();
     expect(plain.prompts.some((prompt) => prompt.includes('"close": {'))).toBe(false);
+  });
+});
+
+describe('the places a finding names', () => {
+  test('says on the card which lines the close rests on', async () => {
+    const state = proposing();
+    await drive(flow(state), state, finding);
+    const said = state.owed.filter((write) => write.desired.includes('I asked the scanner'));
+    expect(said.at(-1)?.desired).toContain('src/build/image.go');
+    expect(said.at(-1)?.desired).toContain('return push(image)');
+  });
+
+  test('closes nothing when no proof line is in a place the finding names: triage hears where once, then the card is worked', async () => {
+    const state = proposing();
+    const input = { ...finding, item: { ...finding.item, places: ['web/package.json'] } };
+    expectWorked(state, await drive(flow(state), state, input));
+    expect(state.prompts[1]).toContain('quote code in web/package.json');
+  });
+
+  test('closes nothing for a finding that names no place, as one stored before places were kept', async () => {
+    const { places: _places, ...bare } = finding.item;
+    const state = proposing();
+    expectWorked(state, await drive(flow(state), state, { ...finding, item: bare }));
+    expect(state.prompts[1]).toContain('names no file Edgar can check');
+  });
+
+  test('closes only the findings of a batch whose own places its lines quote, says so on the card, and works the others', async () => {
+    const state = proposing();
+    const rider = { ...findingItem('octo/example#13'), places: ['web/package.json'] };
+    const driven = await drive(flow(state), state, { ...finding, riders: [rider] });
+    expect(state.silenced.map((entry) => entry.only?.map(String))).toEqual([['octo/example#12']]);
+    expect(driven.reached).toContain('plan');
+    expect(state.log.filter((entry) => entry === 'agent:triage')).toHaveLength(1);
+    expect(
+      state.owed.some((write) => write.desired.includes('I am working on the other findings')),
+    ).toBe(true);
+    expect(
+      state.prompts.find((prompt) => prompt.includes('Edgar closed octo/example#12')),
+    ).toBeDefined();
+  });
+
+  test("closes every finding of a batch whose lines quote each one's own places", async () => {
+    const state = proposing();
+    const rider = findingItem('octo/example#13');
+    const driven = await drive(flow(state), state, { ...finding, riders: [rider] });
+    expect(driven.cancelled?.code).toBe('error_flow_decided');
+    expect(state.silenced).toEqual([{ note, reason: 'inaccurate' }]);
   });
 });
 

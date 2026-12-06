@@ -1,13 +1,13 @@
-import { problem, type SilenceReason } from '@edgar/core';
+import { problem, type SilenceReason, type UpstreamId } from '@edgar/core';
 import type { Jump, LocalContext } from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '../error';
-import { closeQuestion, cutAtWord, silencedText } from '../shared/messages';
+import { closedPartText, closeQuestion, cutAtWord, silencedText } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { AskOption, type Asking, type Halt, type RunInput, type Seen } from '../shared/state';
 import type { CloseReason, ProposedClose } from '../verdicts/triage';
 import { optionsOf, raise } from './questions';
-import { halted } from './tracker';
+import { comment, halted } from './tracker';
 
 /** The longest note a scanner is given. */
 const longestNote = 2000;
@@ -87,7 +87,7 @@ export async function closed(
   if (!(await ports.close(context, { note, reason: scannerReasons[close.reason] })))
     return undefined;
   const found = problem(errors, 'error_flow_decided', { reason: note });
-  return halted(ports, context, seen, silencedText(note), found);
+  return halted(ports, context, seen, silencedText(note, close.proof), found);
 }
 
 /**
@@ -109,4 +109,27 @@ export async function closedAtOnce(
   if (!proven || close === undefined || !(await closable(ports, context, seen.input, close.reason)))
     return undefined;
   return closed(ports, context, seen, close, undefined);
+}
+
+/**
+ * Closes in their scanner only the findings of a batch whose own places the close's proof quotes, says on the card which ones and on what lines, and leaves the others to be worked.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the close and comment join.
+ * @param seen The run's state.
+ * @param close The close proposed, its proof checked.
+ * @param quoted The findings it covers.
+ * @returns What the planner is told of the findings closed, or undefined when the mount took no close.
+ */
+export async function closedInPart(
+  ports: CardPorts,
+  context: LocalContext,
+  seen: { readonly input: RunInput },
+  close: ProposedClose,
+  quoted: readonly UpstreamId[],
+): Promise<string | undefined> {
+  const decision = { note: close.note, reason: scannerReasons[close.reason], only: quoted };
+  if (!(await closable(ports, context, seen.input, close.reason))) return undefined;
+  if (!(await ports.close(context, decision))) return undefined;
+  await comment(ports, context, seen, 'closed', closedPartText(close.note, close.proof, quoted));
+  return `Edgar closed ${quoted.join(', ')} in the scanner on its proof: ${close.note} Plan the change for the other findings this card carries.`;
 }

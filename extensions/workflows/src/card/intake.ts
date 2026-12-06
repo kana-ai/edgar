@@ -10,7 +10,7 @@ import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
 import { declinedText, plain, sentence, settledText } from '../shared/messages';
-import { closedAtOnce } from './close';
+import { closedAtOnce, closedInPart } from './close';
 import { moveNamed, movedTo } from './move';
 import { freeze, type PlanAsk, type PlanDecline, type PlanMove } from './plan';
 import type { PlanChecked } from './proof';
@@ -158,6 +158,8 @@ async function movedOrDeclined(
   }
   const closed = await closedAtOnce(ports, context, state, plan.close, reply.proven === true);
   if (closed !== undefined) return ok(closed);
+  if (plan.close !== undefined && reply.quoted !== undefined && reply.quoted.length > 0)
+    await closedInPart(ports, context, state, plan.close, reply.quoted);
   if (plan.elsewhere !== true || state.movable.length === 0)
     return ok(
       await declined(

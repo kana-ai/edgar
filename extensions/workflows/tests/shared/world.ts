@@ -190,6 +190,7 @@ export interface World {
   reviewAsked: Result<void, ProviderError>;
   /** What the forge answers when asked for a file's text on a default branch. */
   fileRead: Result<string | undefined, ProviderError>;
+  fileOutages: number;
   readonly prompts: string[];
   parent: unknown;
   /** The pushes a revision or a review handed over to the run that opened the pull request, in order. */
@@ -361,6 +362,7 @@ export function world(): World {
     reviewsAsked: [],
     reviewAsked: ok(undefined),
     fileRead: ok('func buildImage() {\n  return push(image)\n}\n'),
+    fileOutages: 0,
     prompts: [],
     parent: undefined,
     handed: [],
@@ -551,7 +553,9 @@ function forge(state: World): Forge {
     },
     fileText: async (repository, path) => {
       state.log.push(`forge:fileText:${repository}:${path}`);
-      return state.fileRead;
+      if (state.fileOutages === 0) return state.fileRead;
+      state.fileOutages -= 1;
+      return err({ ...unexpected, kind: 'unavailable', retry: 'temporary' });
     },
     review: async (request) => {
       state.log.push('forge:review');
@@ -623,9 +627,8 @@ export function ports(state: World): CardPorts {
     replay: async () => ok(state.replay),
     closable: async (_context, reason) => takes(state, reason),
     close: async (_context, decision) => {
-      const taken = takes(state, decision.reason);
-      if (taken) state.silenced.push(decision);
-      return taken;
+      if (state.closable) state.silenced.push(decision);
+      return state.closable;
     },
     notify: async (_context, notice, key) => {
       state.notified.push({ key, notice });

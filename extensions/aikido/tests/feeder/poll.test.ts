@@ -237,6 +237,28 @@ describe('aikidoFeeder', () => {
     expect(JSON.parse(result.value.next)).toEqual({ open: [24], split: ['24:api', '24:web'] });
   });
 
+  test("names its issues' files as an item's places, and none on a group's item whose ignore would reach other projects' issues", async () => {
+    const { result } = await poll(
+      [
+        [
+          issue({ affected_file: 'api/package-lock.json' }),
+          issue({ id: 1002, code_repo_name: 'acme/web', affected_file: 'web/package-lock.json' }),
+          issue({ id: 1003, code_repo_name: null, affected_file: 'tools/package-lock.json' }),
+          issue({ id: 1004, group_id: 25, affected_file: null }),
+        ],
+      ],
+      JSON.stringify({ open: [24, 25] }),
+      { placement: { places: {}, defaultProject: 'api' } },
+    );
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.items.map((item) => [String(item.upstreamId), item.places])).toEqual([
+      ['24:api', ['api/package-lock.json']],
+      ['24:web', ['web/package-lock.json']],
+      ['24', undefined],
+      ['25', undefined],
+    ]);
+  });
+
   test('closes the item of a project that drops out of a group, and every item of a group that is gone', async () => {
     const { result } = await poll(
       [[issue()]],
