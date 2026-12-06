@@ -286,7 +286,7 @@ export function closeFields(
  * @param quoted The findings the close covers.
  * @returns True when it covers them all.
  */
-export function coversAll(input: RunInput, quoted: readonly string[]): boolean {
+function coversAll(input: RunInput, quoted: readonly string[]): boolean {
   return [input.item, ...input.riders].every((item) => quoted.includes(item.upstreamId));
 }
 

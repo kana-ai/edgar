@@ -46,6 +46,8 @@ export const PersonNeeds = z.enum([
   'risk',
   'irreversible',
 ]);
+/** What an act only a person can do takes. */
+export type PersonNeeds = z.infer<typeof PersonNeeds>;
 
 /** A flag the model sets, or undefined for any other value, so it never sinks the decision. */
 const Flag = z.union([z.boolean(), z.unknown().transform(() => undefined)]);

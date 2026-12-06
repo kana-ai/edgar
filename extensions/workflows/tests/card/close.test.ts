@@ -394,6 +394,30 @@ describe('the places a finding names', () => {
   });
 });
 
+describe('what triage and the planner are told of a scanner finding', () => {
+  test('never to record a justification or accept its risk, and how to fix a bundled copy or wait for a merged fix', async () => {
+    const state = declining();
+    await drive(flow(state), state, finding);
+    const [triage = '', plan = ''] = state.prompts;
+    expect(triage).not.toContain('recording a justification');
+    expect(plan).not.toContain('a risk only a person may accept');
+    for (const prompt of [triage, plan]) {
+      expect(prompt).toContain('take a build-only tool out of the runtime artifact');
+      expect(prompt).toContain('cite its commit and wait for the build or deploy that carries it');
+    }
+  });
+
+  test('keeps the words it had for a card that is no finding', async () => {
+    const state = world();
+    state.replies.plan = JSON.stringify({ decline: 'No change is needed.' });
+    await drive(flow(state), state, { ...finding, item: { ...finding.item, findings: [] } });
+    const [triage = '', plan = ''] = state.prompts;
+    expect(triage).toContain('recording a justification');
+    expect(plan).toContain('a risk only a person may accept');
+    expect(triage).not.toContain('take a build-only tool out of the runtime artifact');
+  });
+});
+
 describe('a risk to tolerate', () => {
   const tolerable = {
     note: 'The vulnerable parser is never loaded',
@@ -558,10 +582,10 @@ describe('a "person" on a scanner finding', () => {
     expect(state.silenced).toEqual([{ note, reason: 'inaccurate' }]);
   });
 
-  test('an act only a person can do, given twice, still goes to a person as before', async () => {
+  test('an act only a person can do goes to a person at once, never sent back to triage', async () => {
     const state = replying(setting, setting);
     const driven = await drive(flow(state), state, finding);
-    expect(triages(state)).toBe(2);
+    expect(triages(state)).toBe(1);
     expect(driven.cancelled?.code).toBe('error_flow_declined');
     expect(state.notified.map((entry) => entry.key)).toEqual(['declined']);
     expect(moves(state).at(-1)).toBe('waiting:requester');
@@ -577,6 +601,25 @@ describe('a "person" on a scanner finding', () => {
     expect(state.prompts[1]).toContain('A recorded hold or risk acceptance never ends the work');
     expect(driven.reached).toContain('plan');
     expect(state.notified.some((entry) => entry.key === 'declined')).toBe(false);
+  });
+
+  test.each(['money', 'production', 'irreversible'] as const)(
+    'a "person" that needs %s goes to a person at once, even with a close that did not hold',
+    async (needs) => {
+      const state = replying({ ...bareClose, ask: 'Approve it.', needs });
+      const driven = await drive(flow(state), state, finding);
+      expect(triages(state)).toBe(1);
+      expect(driven.cancelled?.code).toBe('error_flow_declined');
+    },
+  );
+
+  test('a risk to accept on a finding with no fix and a scanner that cannot close is worked, so the planner mitigates in code', async () => {
+    const state = replying(risk, risk);
+    state.closable = false;
+    const input = { ...finding, item: { ...finding.item, fixable: false } };
+    const driven = await drive(flow(state), state, input);
+    expect(triages(state)).toBe(2);
+    expect(driven.reached).toContain('plan');
   });
 
   test('a risk on a finding with a fix is worked even when its scanner cannot close findings', async () => {

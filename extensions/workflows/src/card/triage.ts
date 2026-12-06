@@ -41,6 +41,7 @@ import {
   parseTriage,
   TriageAnswer,
   waitable,
+  type PersonNeeds,
   type TriageVerdict,
 } from '../verdicts/triage';
 
@@ -335,6 +336,14 @@ const personRules = [
 const holdRule =
   "Follow the finding's ticket and fix it: upgrade to the fixed release and move every consumer to it (override or pin, patch to its API, test). A recorded hold or risk acceptance never ends the work.";
 
+/** What a "person" may need that only a person holds, so triage is never sent back for it: access such as a credential or an admin or console setting, money, production, or an act that cannot be undone. */
+const personOnly: ReadonlySet<PersonNeeds> = new Set([
+  'access',
+  'money',
+  'production',
+  'irreversible',
+]);
+
 /** What becomes of a "person" on a team's scanner finding: sent back to triage once with what to change, worked, or left as it is. */
 interface PersonCheck {
   readonly back?: readonly string[];
@@ -364,7 +373,7 @@ async function closeRefused(
 }
 
 /**
- * Checks a "person" on a team's scanner finding, since Edgar asks a person only for an act nothing else can do: a close that cannot be taken, a "person" with no close on a finding its scanner can close, and a "person" to accept or record a risk on a finding that has a fix or can be closed each go back to triage once a run; a second time, the close and the risk are worked, and a "person" with no close is handed on as before. A card whose scanner cannot close findings and asks no risk is left as it is.
+ * Checks a "person" on a team's scanner finding, since Edgar asks a person only for an act nothing else can do: a close that cannot be taken, a "person" with no close on a finding its scanner can close, and a "person" to accept or record a risk each go back to triage once a run; a second time, the close and the risk are worked, and a "person" with no close is handed on as before. A "person" for an act only a person can do, such as access, money, production or an act that cannot be undone, is handed on at once, and a card whose scanner cannot close findings and asks no risk is left as it is.
  * @param ports The ports.
  * @param context The step's context.
  * @param seen The state, with how many times triage was sent back.
@@ -381,11 +390,10 @@ async function personChecked(
 ): Promise<PersonCheck | undefined> {
   if (verdict.decision !== 'person' || seen.input.trust !== 'team' || !isFinding(seen))
     return undefined;
+  if (verdict.needs !== undefined && personOnly.has(verdict.needs)) return undefined;
   const { close } = verdict;
-  const items = [seen.input.item, ...seen.input.riders];
   const canClose = await ports.closable(context, 'inaccurate');
-  const holds =
-    verdict.needs === 'risk' && (canClose || items.some((item) => item.fixable === true));
+  const holds = verdict.needs === 'risk';
   if (close !== undefined && canClose && reply.quoted !== undefined && reply.quoted.length > 0)
     return { part: reply.quoted };
   const refused =

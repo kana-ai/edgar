@@ -366,7 +366,7 @@ function recurrenceNote(input: z.infer<typeof Seen>['input']): readonly string[]
 export function triagePrompt(state: z.infer<typeof Seen>): string {
   return [
     ...recurrenceNote(state.input),
-    'This card was assigned to Edgar, so Edgar works on it: "work" is the default, and no person is asked first. Decide "nothing" only when the card asks for no code change at all, and "person" when no code change can resolve it and a person must act instead, such as recording a justification or changing a setting outside the code. Say why, and for "person" say what the person must do. Decide "review" only when the card asks for nothing but a review of one existing pull request in a repository of this workspace, not for a change: Edgar then asks for that review on the pull request and ends the run. When the card asks for a review but names no pull request, only another card, decide "person" and ask in the reason for the pull request\'s link on the card.',
+    `This card was assigned to Edgar, so Edgar works on it: "work" is the default, and no person is asked first. Decide "nothing" only when the card asks for no code change at all, and "person" when no code change can resolve it and a person must act instead, such as ${personExample(state.input)}. Say why, and for "person" say what the person must do. Decide "review" only when the card asks for nothing but a review of one existing pull request in a repository of this workspace, not for a change: Edgar then asks for that review on the pull request and ends the run. When the card asks for a review but names no pull request, only another card, decide "person" and ask in the reason for the pull request's link on the card.`,
     bigFix,
     voice,
     'Reply with one JSON object: {"decision": "work" | "nothing" | "person" | "review", "reason": string, "facts": []}, for "person" also "ask": one sentence of at most 180 characters with what the person must do, written to them, which is all a chat channel shows of your answer, so name the thing to act on and never end it in "?", and "needs": what that act takes that only a person holds, "access" (a credential, or an admin or console setting), "money", "production", "risk" (accepting or recording a risk), "irreversible" or "input"; and for "review" also "pull": {"repository": "owner/name", "number": number}, the pull request to review; a "review" without it counts as "person". When you decide "nothing" because the change is already made, list in "facts" each commit that made it, as {"kind": "commit", "repository": "owner/name", "sha": its full 40-character id}. Only commits can be checked here: Edgar checks that each is on the default branch, and works the card when one is not, or when a decline rests on any other fact, which it cannot check. A scanner finding is declined only with such a commit: a "nothing" for a finding that cites none is worked, so read the code and decide "work", or "person" with the one act only a person can do. A finding the code shows is wrong is closed with "close" and its proof lines, when the card allows it, as said below. A reply that cannot be read counts as "person".',
@@ -425,6 +425,32 @@ function closeShape(tolerable: boolean): string {
 /** What triage and the planner are told about which closes Edgar takes and how it checks them. */
 const closeLimits = `Each proof line is from this project's own repository and quotes the code you checked, such as the only callers or the import that shows the named package is never loaded. Edgar reads each file on the default branch, and closes the finding in its scanner itself with your note, along with every other finding this card carries, only when every line is there; when one is not, or the file cannot be read, nothing is closed. Leave "close" out when any part of the finding is true, when someone would have to accept a risk, and when only the text of the finding says it is wrong.`;
 
+/** What triage and the planner are told about fixing a scanner finding whose package is hard to reach, and one whose fix is merged but not yet in what the scanner reads. */
+const fixOrder =
+  "When the vulnerable package is a copy bundled inside a tool or an image, fix it in this order: patch or override it through the package manager, with a test; take a build-only tool out of the runtime artifact; replace the bundled copy at build time; and only when none of these is possible, a pull request that names the exact blocker. A fix already on the default branch that the scanned artifact does not have yet is never a reason to ask anyone: cite its commit and wait for the build or deploy that carries it, reading the repository's CI files to name that build. A recorded hold or an accepted risk never ends the work.";
+
+/**
+ * Names what a person may have to do instead of a code change: for a scanner finding, only an act Edgar cannot do, never recording a justification or accepting its risk.
+ * @param input The run input.
+ * @returns The example.
+ */
+function personExample(input: RunInput): string {
+  return (input.item.findings ?? []).length > 0
+    ? "changing a setting in a console, a credential or another team's system that Edgar cannot reach"
+    : 'recording a justification or changing a setting outside the code';
+}
+
+/**
+ * Names what a person may decide before the plan: for a scanner finding, never accepting its risk.
+ * @param input The run input.
+ * @returns The example.
+ */
+function decisionExample(input: RunInput): string {
+  return (input.item.findings ?? []).length > 0
+    ? 'a trade-off or a choice between valid options, never accepting the risk of this finding, which Edgar fixes'
+    : 'a trade-off, a risk only a person may accept, or a choice between valid options';
+}
+
 /** What triage is told about deciding "person" on a scanner finding. */
 const findingRules =
   'Decide "person" on a finding only for an act Edgar cannot do, such as a setting in a console, a credential, money or another team\'s system. A finding you judged wrong or unused carries "close" with its proof lines, and a finding that is real is "work": follow its ticket and fix it, upgrading to the fixed release and moving every consumer to it (override or pin, patch to its API, test). A recorded hold or risk acceptance never ends the work. Edgar never asks a person about a close: a close it cannot prove goes back to you once, and the card is then worked.';
@@ -454,7 +480,7 @@ function closeNote(input: RunInput, step: 'triage' | 'plan'): string[] {
   const { findings = [] } = input.item;
   if (findings.length === 0 || input.trust !== 'team') return [];
   if ([input.item, ...input.riders].some((item) => item.fixable === true))
-    return [fixedNote, ...(step === 'triage' ? [findingRules] : [])];
+    return [fixedNote, fixOrder, ...(step === 'triage' ? [findingRules] : [])];
   const tolerable = tolerableNote(input);
   const shape = closeShape(tolerable !== undefined);
   const how =
@@ -471,6 +497,7 @@ function closeNote(input: RunInput, step: 'triage' | 'plan'): string[] {
     `This card is a finding of a scanner. When you checked in the code that the whole finding is wrong ("inaccurate"), or that the code does not use what it names ("unused"), ${how}. ${closeLimits}`,
     ...(tolerable === undefined ? [] : [tolerable]),
     ...declines,
+    fixOrder,
     ...(step === 'triage' ? [findingRules] : []),
   ];
 }
@@ -647,7 +674,7 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
     'Plan the change. The title is imperative, at most 72 characters, with no type prefix. riskReason says in one sentence why the risk is what it is. Set breaking to true only when people who use the project must change what they do, and then say in migration what they change.',
     voice,
     'Reply with one JSON object: {"title": string, "type": "bug-fix" | "improvement" | "security-fix" | "performance-fix", "paths": [repository paths], "tests": [tests to add], "risk": "low" | "medium" | "high", "riskReason": string, "summary": string, "breaking": boolean, "migration"?: string}. If the card should get no code change after all, reply {"decline": string} with the reason instead.',
-    'When a person must decide before you can plan, such as a trade-off, a risk only a person may accept, or a choice between valid options, reply {"ask": string, "options": [{"id": string, "label": string, "needs": "nothing" | "input" | "money" | "access" | "production" | "risk" | "irreversible"}], "recommended": string} instead: the question in plain words, 2 to 6 options, each id lowercase letters, digits and dashes, each label a short choice a person picks, and in recommended the id of the option you recommend. needs says what carrying an option out takes beyond your own work: "nothing" when Edgar can do it in this change with no further fact, "input" when a person must type, name or choose a value, or the one authority only a person holds: spending money, granting access, changing production, accepting a risk, or an act that cannot be undone. Edgar never asks a person: it takes the option you recommend when it needs "nothing", else another option that needs "nothing", and you plan with it; when no option needs "nothing", the run ends without a change. So weigh every option, including a smaller change that still fixes the card, and recommend the wisest one Edgar can carry out itself. Avoid "input" options: look a value such as a version or a tag up with your tools, or plan without it. Say which option you recommend in the question by its label, never by its place, such as "the first", since chat shows the question without the list. Do not say where or how to answer; Edgar says that. Use "decline" only when the card needs no code change at all, never to ask a question.',
+    `When a person must decide before you can plan, such as ${decisionExample(state.input)}, reply {"ask": string, "options": [{"id": string, "label": string, "needs": "nothing" | "input" | "money" | "access" | "production" | "risk" | "irreversible"}], "recommended": string} instead: the question in plain words, 2 to 6 options, each id lowercase letters, digits and dashes, each label a short choice a person picks, and in recommended the id of the option you recommend. needs says what carrying an option out takes beyond your own work: "nothing" when Edgar can do it in this change with no further fact, "input" when a person must type, name or choose a value, or the one authority only a person holds: spending money, granting access, changing production, accepting a risk, or an act that cannot be undone. Edgar never asks a person: it takes the option you recommend when it needs "nothing", else another option that needs "nothing", and you plan with it; when no option needs "nothing", the run ends without a change. So weigh every option, including a smaller change that still fixes the card, and recommend the wisest one Edgar can carry out itself. Avoid "input" options: look a value such as a version or a tag up with your tools, or plan without it. Say which option you recommend in the question by its label, never by its place, such as "the first", since chat shows the question without the list. Do not say where or how to answer; Edgar says that. Use "decline" only when the card needs no code change at all, never to ask a question.`,
     ...closeNote(state.input, 'plan'),
     ...declineNote(state),
     ...planMoveNote(state),
