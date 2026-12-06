@@ -12,7 +12,15 @@ import { errors } from '../error';
 import { declinedText, plain, sentence, settledText } from '../shared/messages';
 import { closedAtOnce, closedInPart } from './close';
 import { moveNamed, movedTo } from './move';
-import { freeze, type PlanAsk, type PlanDecline, type PlanMove } from './plan';
+import {
+  freeze,
+  planWaitDays,
+  planWaitLimit,
+  type PlanAsk,
+  type PlanDecline,
+  type PlanMove,
+  type PlanWait,
+} from './plan';
 import { isFinding, type PlanChecked } from './proof';
 import { partPlanned, planReply, startParts } from './parts';
 import type { CardPorts } from '../shared/ports';
@@ -28,6 +36,7 @@ import {
   Seen,
   Triaged,
   type RunInput,
+  PlanWaiting,
 } from '../shared/state';
 import { seenWrite } from '../verdicts/triage';
 import { cardsOf, commentSlot, halted, moved, type CardEnd } from './tracker';
@@ -328,7 +337,7 @@ async function answeredReadOnly(
 }
 
 /**
- * Saves the plan and freezes the input and non-secret configuration; an outside author's card gets the plan, or the planner's question, as a read-only answer and the run ends declined there, before any person is asked; a planner's question on a team card is settled as a senior engineer would, by Edgar's own recommendation when it needs nothing from a person, and waits for a person's decision otherwise; a planner that moves the card to another project of the workspace with a proof that held has the card moved there, and one whose move's proof did not hold, or that declines naming exactly one project the card can go to, goes back once to move with a proof or plan here; a planner that declines otherwise tells the card why and ends the run, and a reply that does not match goes back to the planner once.
+ * Saves the plan and freezes the input and non-secret configuration; a planner blocked only by time waits for it and plans again, or ends the run declined when the time is more than `planWaitDays` days after its first wait; an outside author's card gets the plan, or the planner's question, as a read-only answer and the run ends declined there, before any person is asked; a planner's question on a team card is settled as a senior engineer would, by Edgar's own recommendation when it needs nothing from a person, and waits for a person's decision otherwise; a planner that moves the card to another project of the workspace with a proof that held has the card moved there, and one whose move's proof did not hold, or that declines naming exactly one project the card can go to, goes back once to move with a proof or plan here; a planner that declines otherwise tells the card why and ends the run, and a reply that does not match goes back to the planner once.
  * @param ports The ports.
  * @param context The step's context, whose transaction the answer joins.
  * @param reply The planner's reply.
@@ -342,11 +351,12 @@ export async function planned(
   Result<
     | z.infer<typeof Planned>
     | Jump<
-        'plan' | 'ended',
+        'plan' | 'ended' | 'plan-wait',
         | z.infer<typeof Planned>
         | z.infer<typeof Triaged>
         | z.infer<typeof Halt>
         | z.infer<typeof Moved>
+        | z.infer<typeof PlanWaiting>
       >,
     CallFailure
   >
@@ -363,6 +373,7 @@ export async function planned(
     if (outside) return ok(await answeredReadOnly(ports, context, target, plain(plan.ask)));
     return considered(ports, context, await placed(ports, context, state), plan);
   }
+  if ('wait' in plan) return waited(ports, context, state, plan, reply);
   if ('move' in plan || 'decline' in plan)
     return movedOrDeclined(ports, context, await placed(ports, context, state), plan, reply);
   if (outside) return ok(await answeredReadOnly(ports, context, target, plan.summary));
@@ -370,6 +381,64 @@ export async function planned(
   const planned = { ...state, plan, frozen };
   const started = await startParts(ports, context, planned);
   return started.ok ? ok(planned) : started;
+}
+
+/** The milliseconds of one day. */
+const dayMilliseconds = 86_400_000;
+
+/**
+ * Follows a planner blocked only by time: a time at most `planWaitDays` days after the run's first wait decision takes the timed wait, which tells nobody and moves no card, then plans again; a time already passed plans again at once, counted as a wait; a later time, or a wait past `planWaitLimit` waits a run, ends the run declined as a decline does, with why.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the decline joins.
+ * @param state The triaged state.
+ * @param plan The planner's wait.
+ * @param reply The planner's reply.
+ * @returns The jump to the wait, the jump back to the planner, or the jump that ends the run.
+ */
+async function waited(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Triaged>,
+  plan: PlanWait,
+  reply: z.infer<typeof PlanChecked>,
+): Promise<Result<Relocated | Jump<'plan-wait', z.infer<typeof PlanWaiting>>, CallFailure>> {
+  const waits = (state.planWaits ?? 0) + 1;
+  const now = ports.now();
+  const from = state.planWaitFrom ?? now.toISOString();
+  const until = Date.parse(plan.until);
+  const far = until > Date.parse(from) + planWaitDays * dayMilliseconds;
+  if (!far && waits <= planWaitLimit) {
+    const counted = { ...state, planWaits: waits, planWaitFrom: from };
+    if (until > now.getTime()) return ok(new Jump('plan-wait', { ...counted, until: plan.until }));
+    return ok(new Jump('plan', counted));
+  }
+  const why = far
+    ? `Waiting until ${plan.until} would exceed ${planWaitDays} days.`
+    : `The run already waited ${planWaitLimit} times for a time to pass.`;
+  const decline = `${sentence(plan.wait)} ${why}`;
+  return movedOrDeclined(ports, context, state, { decline }, reply);
+}
+
+/**
+ * After a timed wait for the time the planner named: waits again while that time is still ahead, and then goes back to the planner, telling nobody.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @returns The jump back to the wait or to the planner, or the failure.
+ */
+export async function replanned(
+  ports: CardPorts,
+  context: LocalContext,
+): Promise<
+  Result<
+    Jump<'plan' | 'plan-wait', z.infer<typeof Triaged> | z.infer<typeof PlanWaiting>>,
+    CallFailure
+  >
+> {
+  const stored = await carried(ports, context, 'plan-wait', PlanWaiting);
+  if (!stored.ok) return stored;
+  const { until, ...state } = stored.value;
+  if (Date.parse(until) > ports.now().getTime()) return ok(new Jump('plan-wait', stored.value));
+  return ok(new Jump('plan', state));
 }
 
 /** What the planner is told when a person picked an option that needed a typed value and typed none. */

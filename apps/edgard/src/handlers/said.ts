@@ -21,6 +21,8 @@ const Failure = z.object({ code: z.string(), message: z.string() });
 
 const PlanDecline = z.strictObject({ decline: z.string() });
 
+const PlanWait = z.strictObject({ wait: z.string(), until: z.string() });
+
 const ImplementAnswer = z.union([
   z.strictObject({ test: z.strictObject({ name: z.string(), run: z.string() }).nullable() }),
   z.strictObject({ replan: z.string() }),
@@ -119,11 +121,13 @@ function triageSaid(answer: unknown): Summary | undefined {
 /**
  * Reads the planner's answer.
  * @param answer The decoded reply.
- * @returns The title, type and risk, with the paths and tests as items; the reason of a decline; or undefined for another shape.
+ * @returns The title, type and risk, with the paths and tests as items; the reason of a decline; the time and reason of a wait; or undefined for another shape.
  */
 function planSaid(answer: unknown): Summary | undefined {
   const declined = PlanDecline.safeParse(answer);
   if (declined.success) return said(['Declined to plan it.', declined.data.decline]);
+  const waiting = PlanWait.safeParse(answer);
+  if (waiting.success) return said([`Waits until ${waiting.data.until}: ${waiting.data.wait}`]);
   const plan = Plan.safeParse(answer);
   if (!plan.success) return undefined;
   const { title, type, risk, riskReason, paths, tests } = plan.data;

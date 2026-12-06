@@ -91,6 +91,13 @@ describe('summaryOf', () => {
     ]);
   });
 
+  test('a planner wait says until when and why, in one line', () => {
+    const wait = { wait: 'The fixed release is not a day old yet.', until: '2026-01-03T04:00:00Z' };
+    expect(summaryOf(agent('plan', wait))?.lines).toEqual([
+      'Waits until 2026-01-03T04:00:00Z: The fixed release is not a day old yet.',
+    ]);
+  });
+
   test('implement names its test and the command that runs it', () => {
     const named = { test: { name: 'TestHeaderTimeout', run: 'go test ./sidecar' } };
     expect(summaryOf(agent('implement', named))?.lines).toEqual([

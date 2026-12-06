@@ -11,6 +11,7 @@ const signalWaits: ReadonlyMap<string, string> = new Map([
   ['merge', 'Waiting for a merge'],
   ['deploy', 'Waiting for the deploy'],
   ['pace-wait', 'Waiting under the pull request limit'],
+  ['plan-wait', 'Waiting for the time the plan needs'],
 ]);
 
 /**
