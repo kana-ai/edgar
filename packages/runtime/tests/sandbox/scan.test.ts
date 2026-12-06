@@ -89,6 +89,22 @@ describe('scanDiff', () => {
     },
   );
 
+  test.each([
+    ['a non-ASCII name', 'caf\\303\\251.ts', 'café.ts'],
+    ['a name with a tab', 'one\\ttwo.ts', 'one\ttwo.ts'],
+  ])(
+    'names the file of a finding by its real name when git quotes %s',
+    async (_case, quoted, file) => {
+      const diff = diffAdding([`const key = "${shapes.github}";`])
+        .replaceAll('a/src/app.ts', `"a/${quoted}"`)
+        .replaceAll('b/src/app.ts', `"b/${quoted}"`);
+      expect(await scanDiff(chunks(diff), [], patient())).toEqual({
+        ok: false,
+        error: { reason: 'secrets', findings: [{ file, line: 11, rule: 'github' }] },
+      });
+    },
+  );
+
   test("finds a service account's private_key value with its key block", async () => {
     const line = `  "private_key": "-----BEGIN ${'PRIVATE'} KEY-----\\nMIIEvQ${'Ef'.repeat(30)}\\n",`;
     expect(await scanDiff(chunks(diffAdding([line])), [], patient())).toEqual({

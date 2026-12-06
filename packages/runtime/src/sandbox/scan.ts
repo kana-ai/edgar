@@ -1,4 +1,4 @@
-import { err, fromPromise, ok, type Result } from '@edgar/core';
+import { diffHeaderPath, err, fromPromise, ok, type Result } from '@edgar/core';
 import { keyShapes, type KeyRule } from '../transcript/redact';
 
 const keyRules = Object.keys(keyShapes).filter((rule): rule is KeyRule =>
@@ -38,16 +38,6 @@ interface Position {
 const hunkHeader = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 const storedMinimum = 8;
 const defaultLimit = 16 * 1024 * 1024;
-
-/**
- * Reads the new file's path from a `+++` header.
- * @param header The header, without `+++ `.
- * @returns The path, without its `b/` prefix, quotes or timestamp.
- */
-function pathOf(header: string): string {
-  const name = (header.split('\t')[0] ?? '').replace(/^"(.*)"$/, '$1');
-  return name.startsWith('b/') ? name.slice(2) : name;
-}
 
 /**
  * Lists the rules one added line breaks.
@@ -111,7 +101,7 @@ function readLine(
   position.oldLeft = 0;
   position.newLeft = 0;
   if (text.startsWith('+++ ')) {
-    position.file = pathOf(text.slice(4));
+    position.file = diffHeaderPath(text) ?? '';
     return;
   }
   const hunk = hunkHeader.exec(text);

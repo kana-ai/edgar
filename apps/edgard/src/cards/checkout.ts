@@ -1,6 +1,7 @@
 import { changeHash, type CardPorts, type SlotFacts } from '@edgar/extension-workflows';
 import {
   describeThrown,
+  diffHeaderPath,
   err,
   fromPromise,
   fromThrowing,
@@ -107,50 +108,6 @@ const Recorded = z.object({ files: z.array(z.object({ path: z.string().min(1) })
 /** A hunk header, with the first old and new line numbers. */
 const hunkHeader = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 
-/** The escapes git uses in a quoted path, besides octal bytes. */
-const escapes: Readonly<Record<string, string>> = {
-  n: '\n',
-  t: '\t',
-  r: '\r',
-  a: '\x07',
-  b: '\b',
-  f: '\f',
-  v: '\v',
-};
-
-/**
- * Decodes the body of a quoted path: C escapes and octal bytes, read as UTF-8.
- * @param body The path between its quotes.
- * @returns The path.
- */
-function unquoted(body: string): string {
-  const bytes: number[] = [];
-  const encoder = new TextEncoder();
-  for (let index = 0; index < body.length; index += 1) {
-    const char = body.charAt(index);
-    const octal = char === '\\' ? /^[0-7]{3}/.exec(body.slice(index + 1)) : null;
-    const next = body.charAt(index + 1);
-    if (octal !== null) bytes.push(Number.parseInt(octal[0], 8));
-    else if (char === '\\') bytes.push(...encoder.encode(escapes[next] ?? next));
-    else bytes.push(...encoder.encode(char));
-    if (octal !== null) index += 3;
-    else if (char === '\\') index += 1;
-  }
-  return new TextDecoder().decode(new Uint8Array(bytes));
-}
-
-/**
- * Reads a path from a diff header the way git wrote it: quoted when it holds unusual bytes, followed by a tab when it holds a space, prefixed a/ or b/.
- * @param header The header's path part.
- * @returns The path.
- */
-function pathOf(header: string): string {
-  const name = header.split('\t')[0] ?? '';
-  const quoted = name.length > 1 && name.startsWith('"') && name.endsWith('"');
-  const path = quoted ? unquoted(name.slice(1, -1)) : name;
-  return /^[ab]\//.test(path) ? path.slice(2) : path;
-}
-
 /**
  * Reads one line of a file's header, which names the file; the new name wins, the old one names a deletion, and either side missing marks the file added or deleted whole.
  * @param file The file being read; updated.
@@ -158,8 +115,8 @@ function pathOf(header: string): string {
  */
 function headerLine(file: ChangedFile, line: string): void {
   if (line === '--- /dev/null' || line === '+++ /dev/null') file.whole = true;
-  if (line.startsWith('--- ') && line !== '--- /dev/null') file.path = pathOf(line.slice(4));
-  if (line.startsWith('+++ ') && line !== '+++ /dev/null') file.path = pathOf(line.slice(4));
+  const path = diffHeaderPath(line);
+  if (path !== undefined) file.path = path;
 }
 
 /**

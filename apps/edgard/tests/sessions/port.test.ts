@@ -115,6 +115,11 @@ const triage = agent('triage', [
   'model: opus',
   'tools: [fs.read, fs.search, shell]',
 ]);
+const bouncer = agent('bouncer', [
+  'runtime: claude-code',
+  'model: opus',
+  'tools: [fs.read, fs.search, shell.scratch]',
+]);
 const planner = agent('planner', ['runtime: claude-code', 'model: opus', 'tools: [fs.read]']);
 const builtIn = agent('helper', ['runtime: edgar', 'model: sonnet', 'tools: [fs.read]']);
 const lonely = agent('lonely', ['runtime: codex', 'model: sonnet']);
@@ -386,6 +391,7 @@ function portWith(
         watcher,
         looker,
         grounded,
+        bouncer,
       ],
       skills: [
         {
@@ -637,6 +643,18 @@ describe('createAgentPort open', () => {
       undefined,
       20_000,
     ]);
+  });
+
+  test('passes the output cap to a read-only session that holds a scratch shell, as the bounce step opens one', async () => {
+    const { sessions, trace } = portWith(() => ({
+      agents: { skillsOnDemand: false, toolOutputCap: 15_000 },
+    }));
+    await sessions.port.open(requestFor('bouncer'), signal);
+    expect(trace.specs[0]).toMatchObject({
+      access: 'read-only',
+      tools: ['fs.read', 'fs.search', 'shell.scratch'],
+      toolOutputCap: 15_000,
+    });
   });
 
   test("passes the agent's effort to the runtime, and none for an agent that sets none", async () => {

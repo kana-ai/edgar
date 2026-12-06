@@ -2160,7 +2160,7 @@ describe('a check only a person can run', () => {
     await drive(flow(state), state, team);
     const review = state.prompts.find((prompt) => prompt.startsWith('Review the change')) ?? '';
     const bounce =
-      state.prompts.find((prompt) => prompt.includes('Name every finding above')) ?? '';
+      state.prompts.find((prompt) => prompt.startsWith('Reproduce each finding')) ?? '';
     for (const prompt of [review, bounce]) {
       expect(prompt).toContain(
         'no network, no containers, and no external services or real databases',

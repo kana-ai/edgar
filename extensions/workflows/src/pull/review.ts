@@ -1,4 +1,5 @@
 import {
+  diffHeaderPath,
   err,
   ok,
   operationId,
@@ -31,7 +32,7 @@ interface Span {
 const hunkHeader = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
 
 /**
- * Reads the new side of each hunk of a diff as git prints it, by the path the change leaves; a path git quotes, and a deleted file, have none, so no finding on them becomes a note.
+ * Reads the new side of each hunk of a diff as git prints it, by the path the change leaves, decoded when git quoted it; a deleted file has none, so no finding on it becomes a note.
  * @param text The diff.
  * @returns The new side's line spans of each path's hunks.
  */
@@ -44,8 +45,7 @@ function hunksOf(text: string): ReadonlyMap<string, readonly Span[]> {
       path = undefined;
       header = true;
     } else if (header && line.startsWith('+++ ')) {
-      const named = line.slice(4).replace(/\t$/, '');
-      path = named.startsWith('b/') ? named.slice(2) : undefined;
+      path = diffHeaderPath(line);
       header = false;
     } else if (path !== undefined && line.startsWith('@@ ')) {
       const [, first = '0', count = '1'] = hunkHeader.exec(line) ?? [];

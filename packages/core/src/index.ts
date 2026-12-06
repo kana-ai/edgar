@@ -83,6 +83,7 @@ export {
   retryAtOf,
   unansweredError,
 } from './errors/provider';
+export { diffGitPath, diffHeaderPath } from './git/diff';
 export { inside, normalised } from './git/inside';
 export { protectedPaths, recordedPaths, type RecordedPaths } from './git/paths';
 export type { Brand } from './ids/brand';

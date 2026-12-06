@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   changedLines,
   diffStat,
+  statPathLimit,
   isTestFile,
   nextRound,
   parkReason,
@@ -303,7 +304,7 @@ describe('changedLines', () => {
 });
 
 describe('diffStat', () => {
-  test('counts the files by their headers and the added and removed lines, never the file headers', () => {
+  test('counts the files by their headers and names them, and the added and removed lines, never the file headers', () => {
     const text = [
       'diff --git a/src/a.ts b/src/a.ts',
       '--- a/src/a.ts',
@@ -318,7 +319,13 @@ describe('diffStat', () => {
       '@@ -1,1 +0,0 @@',
       '-gone',
     ].join('\n');
-    expect(diffStat({ text, cut: true })).toEqual({ files: 2, added: 2, removed: 2, cut: true });
+    expect(diffStat({ text, cut: true })).toEqual({
+      files: 2,
+      added: 2,
+      removed: 2,
+      cut: true,
+      paths: ['src/a.ts', 'src/b.ts'],
+    });
   });
 
   test('counts a removed line that starts with two dashes and an added line that starts with two pluses', () => {
@@ -330,6 +337,63 @@ describe('diffStat', () => {
       '--- an old comment',
       '+++ x',
     ].join('\n');
-    expect(diffStat({ text, cut: false })).toEqual({ files: 1, added: 1, removed: 1, cut: false });
+    expect(diffStat({ text, cut: false })).toEqual({
+      files: 1,
+      added: 1,
+      removed: 1,
+      cut: false,
+      paths: ['q.sql'],
+    });
+  });
+
+  test.each([
+    ['a non-ASCII name', 'caf\\303\\251.ts', 'café.ts'],
+    ['a name with a tab', 'one\\ttwo.ts', 'one\ttwo.ts'],
+  ])(
+    'counts and names a file git quotes for %s, and never counts its header lines',
+    (_case, quoted, path) => {
+      const text = [
+        'diff --git a/src/a.ts b/src/a.ts',
+        '--- a/src/a.ts',
+        '+++ b/src/a.ts',
+        '@@ -1 +1 @@',
+        '-old',
+        '+new',
+        `diff --git "a/${quoted}" "b/${quoted}"`,
+        `--- "a/${quoted}"`,
+        `+++ "b/${quoted}"`,
+        '@@ -1 +1,2 @@',
+        '-x',
+        '+y',
+        '+z',
+      ].join('\n');
+      expect(diffStat({ text, cut: false })).toEqual({
+        files: 2,
+        added: 3,
+        removed: 2,
+        cut: false,
+        paths: ['src/a.ts', path],
+      });
+    },
+  );
+
+  test('names a deleted file by its old path', () => {
+    const text = 'diff --git a/gone.ts b/gone.ts\n--- a/gone.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-x';
+    expect(diffStat({ text, cut: false }).paths).toEqual(['gone.ts']);
+  });
+
+  test('names a renamed file by its new path, and lists at most the path limit while counting every file', () => {
+    const renamed =
+      'diff --git a/old name.ts b/new name.ts\n--- a/old name.ts\t\n+++ b/new name.ts\t';
+    expect(diffStat({ text: renamed, cut: false }).paths).toEqual(['new name.ts']);
+    const many = Array.from({ length: statPathLimit + 5 }, (_, index) => {
+      return `diff --git a/f${index}.ts b/f${index}.ts\n--- a/f${index}.ts\n+++ b/f${index}.ts`;
+    }).join('\n');
+    const stat = diffStat({ text: many, cut: false });
+    expect([stat.files, stat.paths?.length, stat.paths?.at(-1)]).toEqual([
+      statPathLimit + 5,
+      statPathLimit,
+      `f${statPathLimit - 1}.ts`,
+    ]);
   });
 });
