@@ -294,21 +294,20 @@ function sweepsOf(position: FeedPosition | null, watched: readonly string[]) {
 /**
  * Keeps the issues of a page the mount feeds on: none assigned to an excluded email, and, on a mount that takes only the cards assigned to the API key's user, only those assigned to that user or one of the cards EDGAR runs still work on or wait on, whatever Linear's own filter answered.
  * @param nodes The issues Linear answered.
- * @param options The feeder options.
+ * @param excludes The assignee emails whose issues the mount skips.
+ * @param assigned Whether the mount takes only the cards assigned to the API key's user.
  * @param viewer The API key's user.
  * @param watched The ids of the cards EDGAR runs still work on or wait on.
  * @returns The issues the mount feeds on.
  */
 function fedIssues(
   nodes: readonly Issue[],
-  options: LinearFeedContext['options'],
+  excludes: readonly string[] | undefined,
+  assigned: boolean,
   viewer: Viewer,
   watched: ReadonlySet<string>,
 ): readonly Issue[] {
-  const excluded = new Set(
-    (options.excludeAssigneeEmails ?? []).map((email) => email.toLowerCase()),
-  );
-  const assigned = options.assigned === 'me';
+  const excluded = new Set((excludes ?? []).map((email) => email.toLowerCase()));
   return nodes.filter(
     (issue) =>
       !excluded.has(issue.assignee?.email.toLowerCase() ?? '') &&
@@ -344,7 +343,7 @@ async function pollPage(
   const viewer = answer.data.viewer;
   const assigned = context.options.assigned === 'me';
   const heard = new Set(watched);
-  const open = fedIssues(nodes, context.options, viewer, heard);
+  const open = fedIssues(nodes, context.options.excludeAssigneeEmails, assigned, viewer, heard);
   const step = advance(
     at,
     nodes.map((issue) => issue.updatedAt),
