@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { incidentMarker, sourceMarker, type ProjectId, type RunId } from '@edgar/core';
+import { fingerprint, incidentMarker, sourceMarker, type ProjectId, type RunId } from '@edgar/core';
 import { jsonb } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
@@ -248,6 +248,42 @@ describe('failureLog', () => {
     const since = '2000-01-01T00:00:00.000Z';
     const read = await source.read({ since, limit: 100, maxBytes: 1024, signal });
     expect(read.ok && read.value.entries.map((entry) => entry.labels['run'])).toEqual([other]);
+  });
+
+  test("labels a line with the keys of the tickets the mount's findings filed for its incident, so a register of known decisions can name one by its key", async () => {
+    const project = await seedProject(database());
+    await failedRun(project, { code: 'error_workflow_bug', ago: 300 });
+    const source = failureLog(database(), 'edgar-self');
+    const query = { since: '2000-01-01T00:00:00.000Z', limit: 100, maxBytes: 1024, signal };
+    const first = await source.read(query);
+    if (!first.ok || first.value.entries[0] === undefined) throw new Error('no line was read');
+    const print = fingerprint(first.value.entries[0]);
+    await database()
+      .insertInto('filed_cards')
+      .values([
+        {
+          tracker: 'linear',
+          card: 'card-1',
+          source: 'edgar-self',
+          fingerprint: print,
+          key: 'ENG-7',
+        },
+        {
+          tracker: 'linear',
+          card: 'card-2',
+          source: 'edgar-self',
+          fingerprint: print,
+          key: 'ENG-12',
+        },
+        { tracker: 'linear', card: 'card-3', source: 'logs', fingerprint: print, key: 'ENG-30' },
+        { tracker: 'linear', card: 'card-4', source: 'edgar-self', fingerprint: print },
+      ])
+      .execute();
+    const again = await source.read(query);
+    expect(first.value.entries[0].labels['cards']).toBeUndefined();
+    expect(
+      again.ok && again.value.entries.map((entry) => entry.labels['cards']?.split(' ').toSorted()),
+    ).toEqual([['ENG-12', 'ENG-7']]);
   });
 
   test("never reads the mount's own window runs, so a tracker that cannot file never files about itself", async () => {

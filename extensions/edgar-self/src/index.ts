@@ -22,14 +22,19 @@ const Options = z
   .prefault({});
 
 /**
- * Tells whether a failure is a known decision, not a defect: the register names its error code, the first line of its text, or its incident fingerprint.
+ * Tells whether a failure is a known decision, not a defect: the register names its error code, the first line of its text, its incident fingerprint, or the key of a ticket Edgar filed for its incident, such as ENG-412, which the host labels the line with as `cards`.
  * @param entry The failure's log line.
  * @param known The register of known decisions.
  * @returns True when the register names it.
  */
 function knownDecision(entry: LogEntry, known: readonly string[]): boolean {
   const code = entry.text.split('\n', 1)[0] ?? '';
-  return known.includes(code) || known.includes(fingerprint(entry));
+  const cards = entry.labels['cards']?.split(' ') ?? [];
+  return (
+    known.includes(code) ||
+    known.includes(fingerprint(entry)) ||
+    cards.some((card) => known.includes(card))
+  );
 }
 
 /**
