@@ -495,12 +495,11 @@ function retriage(
   seen: z.infer<typeof Seen>,
   problems: readonly string[],
 ): Jump<'triage', z.infer<typeof Seen>> {
-  const reask = {
-    step: 'triage',
+  const retold = {
     problems: problems.map((problem) => problem.slice(0, 300)),
     reply: reply.text.slice(0, reaskReplyLimit),
   };
-  return new Jump('triage', { ...seen, retriaged: 1, reask });
+  return new Jump('triage', { ...seen, retriaged: 1, retriage: retold });
 }
 
 /**
@@ -553,7 +552,7 @@ export async function triaged(
   const verdict = parseTriage(json.ok ? json.value : undefined);
   const back = sentBack(reply, stored.value, verdict);
   if (back !== undefined) return ok(back);
-  const { reask: _reask, ...seen } = stored.value;
+  const { reask: _reask, retriage: _retriage, ...seen } = stored.value;
   const { reason, facts } = verdict;
   const check = await personChecked(ports, context, seen, reply, verdict);
   if (check?.back !== undefined) return ok(retriage(reply, seen, check.back));

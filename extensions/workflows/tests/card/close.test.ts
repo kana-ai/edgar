@@ -697,6 +697,29 @@ describe('a "person" on a scanner finding', () => {
     expect(state.silenced).toEqual([]);
   });
 
+  test('leaves the elsewhere send-back its own once: an elsewhere decline after a send-back about the finding still goes back', async () => {
+    const elsewhere = {
+      decision: 'nothing',
+      reason: 'The code is not in this repository.',
+      facts: [],
+      elsewhere: true,
+    };
+    const state = replying(prose, elsewhere, { decision: 'work', reason, facts: [] });
+    state.movable = ['api'];
+    const driven = await drive(flow(state), state, finding);
+    expect(triages(state)).toBe(3);
+    expect(state.prompts[1]).toContain('Edgar did not take your last answer about this finding');
+    expect(state.prompts[2]).toContain(
+      'a decline because the code is in another project is not allowed',
+    );
+    expect(driven.reached).toContain('plan');
+    const first = replying(elsewhere, prose, { decision: 'work', reason, facts: [] });
+    first.movable = ['api'];
+    await drive(flow(first), first, finding);
+    expect(triages(first)).toBe(3);
+    expect(first.prompts[2]).toContain('Edgar did not take your last answer about this finding');
+  });
+
   test('never applies to an outside author\'s card, a "nothing" or a move', async () => {
     const outside = replying(bareClose);
     await drive(flow(outside), outside, { ...finding, trust: 'outside' });

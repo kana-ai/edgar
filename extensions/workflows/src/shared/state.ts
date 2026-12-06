@@ -206,7 +206,7 @@ const OtherCard = z.strictObject({
 /** Another open card of the project that Edgar has a run for. */
 export type OtherCard = z.infer<typeof OtherCard>;
 
-/** After the card was marked seen: the run input, the project, and the project's other open cards Edgar has runs for, so triage can spot a duplicate, and the other projects a finding can be moved to; a state stored before either was read has none. `waits` counts the times triage waited for an earlier run to plan, absent before the first, and `retriaged` is set once triage was sent back about a scanner finding's close or a "person" Edgar should not hand on, absent before, so it is sent back at most once a run. */
+/** After the card was marked seen: the run input, the project, and the project's other open cards Edgar has runs for, so triage can spot a duplicate, and the other projects a finding can be moved to; a state stored before either was read has none. `waits` counts the times triage waited for an earlier run to plan, absent before the first, and `retriaged` is set once triage was sent back about a scanner finding's close or a "person" Edgar should not hand on, absent before, so it is sent back at most once a run, with `retriage` holding what triage hears that time, apart from `reask`, so the format and elsewhere send-backs keep their own once. */
 export const Seen = z.strictObject({
   input: RunInput,
   project: ProjectFacts,
@@ -214,6 +214,7 @@ export const Seen = z.strictObject({
   movable: z.array(z.string().min(1)).max(50).default([]),
   waits: z.int().min(1).max(waitLimit).exactOptional(),
   retriaged: z.int().min(1).max(1).exactOptional(),
+  retriage: Reask.omit({ step: true }).exactOptional(),
   reask,
 });
 

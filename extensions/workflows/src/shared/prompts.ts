@@ -324,6 +324,23 @@ function history(rounds: readonly RoundFacts[]): string[] {
 }
 
 /**
+ * Tells triage why Edgar did not take its last answer about a scanner finding, once a run.
+ * @param state The seen state.
+ * @returns The note, or nothing when triage was not sent back for it.
+ */
+function retriageNote({ retriage }: z.infer<typeof Seen>): string[] {
+  if (retriage === undefined) return [];
+  return [
+    'Edgar did not take your last answer about this finding. These are the reasons:',
+    fence(untrusted(retriage.problems.map((entry) => `- ${entry}`).join('\n')), 'the reasons'),
+    'Reply again with the whole answer, as one JSON object in the same format. Your last answer, for reference:',
+    fence(untrusted(retriage.reply || 'The reply was empty.'), 'your last answer', {
+      maxBytes: reaskReplyLimit * 3,
+    }),
+  ];
+}
+
+/**
  * Adds to an agent step's prompt what was wrong with its last reply, when that reply was sent back to this step.
  * @param step The agent step.
  * @param reask The reply sent back, if any.
@@ -371,6 +388,7 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     voice,
     'Reply with one JSON object: {"decision": "work" | "nothing" | "person" | "review", "reason": string, "facts": []}, for "person" also "ask": one sentence of at most 180 characters with what the person must do, written to them, which is all a chat channel shows of your answer, so name the thing to act on and never end it in "?", and "needs": what that act takes that only a person holds, "access" (a credential, or an admin or console setting), "money", "production", "risk" (accepting or recording a risk), "irreversible" or "input"; and for "review" also "pull": {"repository": "owner/name", "number": number}, the pull request to review; a "review" without it counts as "person". When you decide "nothing" because the change is already made, list in "facts" each commit that made it, as {"kind": "commit", "repository": "owner/name", "sha": its full 40-character id}. Only commits can be checked here: Edgar checks that each is on the default branch, and works the card when one is not, or when a decline rests on any other fact, which it cannot check. A scanner finding is declined only with such a commit: a "nothing" for a finding that cites none is worked, so read the code and decide "work", or "person" with the one act only a person can do. A finding the code shows is wrong is closed with "close" and its proof lines, when the card allows it, as said below. A reply that cannot be read counts as "person".',
     ...closeNote(state.input, 'triage'),
+    ...retriageNote(state),
     ...moveNote(state),
     ...protectedNote(
       state,
