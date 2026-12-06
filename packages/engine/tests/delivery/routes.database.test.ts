@@ -353,14 +353,17 @@ describe('the reporting table', () => {
     expect(mounted.mailed).toEqual([]);
   });
 
-  test('a review done goes to its asker only', async () => {
+  test('a review done goes to the requests channel and to its asker by direct message, never to a mail list', async () => {
     const { run, who } = await askedRun();
     const mounted = notifiers();
     await queue(run, done);
     await deliver(mounted);
-    expect(await queued()).toEqual([`person:${who}:chat`]);
-    expect([mounted.chatted, mounted.mailed]).toEqual([[], []]);
+    expect(await queued()).toEqual(['notifier', 'notifier:mail', `person:${who}:chat`]);
+    expect(mounted.chatted.map(({ notice, to }) => [notice.kind, to])).toEqual([
+      ['review_done', undefined],
+    ]);
     expect(mounted.direct.map(({ notice }) => notice.kind)).toEqual(['review_done']);
+    expect(mounted.mailed).toEqual([]);
   });
 
   test('a request done goes to its asker only', async () => {
@@ -417,7 +420,7 @@ describe('the reporting table', () => {
     expect([mounted.direct, mounted.mailed]).toEqual([[], []]);
   });
 
-  test("a pull request review's question and its result go to the pull request's author by direct message", async () => {
+  test("a pull request review's question goes to the pull request's author by direct message, and its result to the channel and the author", async () => {
     const { run } = await askedRun();
     const mounted = notifiers();
     await queue(run, { ...question, personal: true });
@@ -426,6 +429,7 @@ describe('the reporting table', () => {
     await deliver(mounted);
     expect(mounted.chatted.map(({ notice, to }) => [notice.kind, to])).toEqual([
       ['question', { email: 'ada@example.com', chatUser: 'U0ADA00001' }],
+      ['review_done', undefined],
     ]);
     expect(mounted.direct.map(({ notice }) => notice.kind)).toEqual(['review_done']);
     expect(mounted.mailed).toEqual([]);
@@ -505,6 +509,214 @@ describe('the reporting table', () => {
       { dedupe_key: 'stop', status: 'skipped' },
       { dedupe_key: 'unlisted', status: 'dead' },
     ]);
+  });
+});
+
+/**
+ * Reads the review done the chat notifier posted, as it was handed over.
+ * @param mounted The notifiers.
+ * @returns The notice, or undefined when none was posted.
+ */
+function postedDone(mounted: ReturnType<typeof notifiers>) {
+  return mounted.chatted.find(({ notice }) => notice.kind === 'review_done')?.notice;
+}
+
+/**
+ * Delivers every queued row with a mail list as the only notifier, as an email-only workspace does.
+ * @param mounted The notifiers, of which only the mail list is mounted.
+ * @returns Once drained.
+ */
+async function deliverByMail(mounted: ReturnType<typeof notifiers>): Promise<void> {
+  const lane = outboxLane(
+    (message, signal) =>
+      personOf(message.subscriber) === undefined
+        ? deliverNotice(database(), mounted.mail, message, signal)
+        : deliverPersonal(database(), [mounted.mail.personal], message, signal),
+    release,
+    outwardRedactor([]),
+  );
+  await drain(database(), lane, {
+    batch: 20,
+    maxBatches: 8,
+    signal: new AbortController().signal,
+    log: () => undefined,
+  });
+}
+
+/**
+ * Seeds another run the same person asked for, such as a retry or a revision.
+ * @param who The person.
+ * @returns The run.
+ */
+async function askedAgain(who: MemberId): Promise<RunId> {
+  const run = await seedRun(database(), await seedProject(database()));
+  await database().updateTable('runs').set({ requested_by: who }).where('id', '=', run).execute();
+  return run;
+}
+
+describe('a review done and the announcement of its pull request', () => {
+  const other: NoticePull = {
+    ...pull,
+    number: 8,
+    url: 'https://forge.example.com/acme/web/pull/8',
+  };
+
+  test('replies in the thread of the announcement, from another run, and its asker hears it by direct message', async () => {
+    const { run: opened, who } = await askedRun();
+    const mounted = notifiers();
+    await queue(opened, ready, 'ready');
+    await deliver(mounted);
+    const revised = await askedAgain(who);
+    await queue(revised, done, 'done');
+    await deliver(mounted);
+    expect(postedDone(mounted)).toMatchObject({ thread: 'channel-1' });
+    expect(mounted.direct.map(({ notice }) => notice.kind)).toEqual(['pulls_ready', 'review_done']);
+    expect(mounted.direct.at(-1)?.notice).not.toHaveProperty('thread');
+    expect(mounted.mailed).toEqual([]);
+  });
+
+  test('is posted on its own, also in the shape stored before threads, when its pull request was never announced', async () => {
+    const { run } = await askedRun();
+    const mounted = notifiers();
+    await queue(run, done);
+    await deliver(mounted);
+    expect(postedDone(mounted)).toMatchObject({ kind: 'review_done' });
+    expect(postedDone(mounted)).not.toHaveProperty('thread');
+  });
+
+  test('replies under the latest announcement of its pull request', async () => {
+    const mounted = notifiers();
+    const { run: first, who } = await askedRun();
+    await queue(first, ready, 'ready');
+    await deliver(mounted);
+    const retried = await askedAgain(who);
+    await queue(retried, ready, 'ready-again');
+    await deliver(mounted);
+    await queue(retried, done, 'done');
+    await deliver(mounted);
+    expect(postedDone(mounted)).toMatchObject({ thread: 'channel-2' });
+  });
+
+  test('finds an announcement that lists its pull request among others', async () => {
+    const { run } = await askedRun();
+    const mounted = notifiers();
+    await queue(run, { ...ready, pulls: [other, pull] }, 'ready');
+    await deliver(mounted);
+    await queue(run, done, 'done');
+    await deliver(mounted);
+    expect(postedDone(mounted)).toMatchObject({ thread: 'channel-1' });
+  });
+
+  test('never replies under an announcement of another pull request, or one another mount posted', async () => {
+    const { run } = await askedRun();
+    const mounted = notifiers();
+    await queue(run, { ...ready, pulls: [other] }, 'ready');
+    await deliver(mounted);
+    await database()
+      .insertInto('outbox')
+      .values({
+        subscriber: 'notifier:other',
+        run_id: run,
+        dedupe_key: 'elsewhere',
+        payload: jsonb({
+          kind: 'pulls_ready',
+          card: { id: 'ACME-7', title: 'Fix the login' },
+          summary: 'Fix the login',
+          pulls: [{ repository: 'acme/web', number: 7, url: pull.url, title: 'Fix the login' }],
+        }),
+        status: 'delivered',
+        thread: 'other-1',
+        max_attempts: 1,
+      })
+      .execute();
+    await queue(run, done, 'done');
+    await deliver(mounted);
+    expect(postedDone(mounted)).not.toHaveProperty('thread');
+  });
+
+  test('waits while the announcement still waits to post, then replies under it', async () => {
+    const { run: opened, who } = await askedRun();
+    const mounted = notifiers();
+    await queue(opened, ready, 'ready');
+    const revised = await askedAgain(who);
+    await queue(revised, done, 'done');
+    const row = await database()
+      .selectFrom('outbox')
+      .select(['id', 'payload'])
+      .where('subscriber', '=', notifierSubscriber)
+      .where('dedupe_key', '=', 'done')
+      .executeTakeFirstOrThrow();
+    const message = {
+      id: row.id,
+      subscriber: notifierSubscriber,
+      runId: revised,
+      dedupeKey: 'done',
+      payload: row.payload,
+      attempts: 1,
+      maxAttempts: 5,
+      lease: { epoch: 1, tokenHash: Buffer.from('lease') },
+    };
+    const sent = await deliverNotice(
+      database(),
+      mounted.chat,
+      message,
+      new AbortController().signal,
+    );
+    expect(sent).toMatchObject({
+      ok: false,
+      error: { code: 'error_notice_announcement_pending', retry: 'temporary' },
+    });
+    expect(mounted.chatted).toEqual([]);
+    await deliver(mounted);
+    await database()
+      .updateTable('outbox')
+      .set({ ready_at: new Date(0) })
+      .execute();
+    await deliver(mounted);
+    expect(mounted.chatted.map(({ notice }) => notice.kind)).toEqual([
+      'pulls_ready',
+      'review_done',
+    ]);
+    expect(postedDone(mounted)).toMatchObject({ thread: 'channel-1' });
+  });
+
+  test('is posted on its own when the announcement it replies under is gone', async () => {
+    const { run } = await askedRun();
+    const mounted = notifiers('channel-1');
+    await queue(run, ready, 'ready');
+    await deliver(mounted);
+    await queue(run, done, 'done');
+    await deliver(mounted);
+    expect(mounted.chatted.map(({ notice }) => notice.kind)).toEqual([
+      'pulls_ready',
+      'review_done',
+    ]);
+    expect(postedDone(mounted)).toMatchObject({ thread: undefined });
+  });
+
+  test('reaches an asker with no chat account by email, and is still posted in the channel', async () => {
+    const { run, who } = await askedRun({ linked: false });
+    const mounted = notifiers();
+    await queue(run, done);
+    await deliver(mounted);
+    expect(await queued()).toEqual(['notifier', 'notifier:mail', `person:${who}:email`]);
+    expect(mounted.chatted.map(({ notice }) => notice.kind)).toEqual(['review_done']);
+    expect(mounted.direct.map(({ notice }) => notice.kind)).toEqual(['review_done']);
+  });
+
+  test('in an email-only workspace is never mailed to the list, and reaches its asker by email', async () => {
+    const { run } = await askedRun({ linked: false });
+    const mounted = notifiers();
+    await queue(run, done);
+    await deliverByMail(mounted);
+    expect([mounted.chatted, mounted.mailed]).toEqual([[], []]);
+    expect(mounted.direct.map(({ notice }) => notice.kind)).toEqual(['review_done']);
+    const skipped = await database()
+      .selectFrom('outbox')
+      .select('status')
+      .where('subscriber', '=', notifierSubscriber)
+      .execute();
+    expect(skipped).toEqual([{ status: 'skipped' }]);
   });
 });
 

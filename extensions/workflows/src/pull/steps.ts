@@ -32,7 +32,7 @@ import { comment, halted } from '../card/tracker';
 import { FixAnswer } from '../card/loop';
 import { unjudged } from '../card/revet';
 import { carried, reread, type Reply } from '../shared/reply';
-import { plain, reviewDone } from '../shared/messages';
+import { performedText, plain, reviewDone } from '../shared/messages';
 import type { CardPorts, MergeFacts, SlotFacts, TreeFacts, WriterClaim } from '../shared/ports';
 import {
   conversationLimits,
@@ -1070,6 +1070,19 @@ function summaryOf(state: Posted): readonly string[] {
 }
 
 /**
+ * Says the requested review and fixes were performed, only when the review applied every finding, at least one in a commit, with no answer missed and every newer commit reviewed, so a review done never claims more than was done.
+ * @param state The posted state.
+ * @returns The sentence, or none.
+ */
+function performedOf(state: Posted): readonly string[] {
+  const { review } = state;
+  const whole =
+    review.stopped === undefined && review.lapsed !== true && review.reviewed === undefined;
+  const fixed = (review.done ?? []).some((each) => each.commit !== undefined);
+  return whole && fixed && openIds(review).length === 0 ? [performedText] : [];
+}
+
+/**
  * After a fix round that left findings to ask about, goes back to read the author's answers written since before the fix, so the review stays open; otherwise owes the summary of the review on the pull request, escaped, with how to go on once it ended, and queues the review_done notice with it, or, for a review that stopped, tells only whoever asked for it why. A review with no finding, and a review posted after its fix that asked nothing since, said all on the pull request already. A push the branch's move refused goes back to catch up with the new head; one that moved more often than the run catches up is given up.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment and the notice join.
@@ -1108,7 +1121,7 @@ export async function replied(
   };
   const unread = (state.rounds.at(-1)?.unreviewed ?? null) !== null;
   const none = unread ? 'Could not review it.' : 'Reviewed it and found nothing to change.';
-  const said = lines.join(' ') || none;
+  const said = [...lines, ...performedOf(state)].join(' ') || none;
   if (review.stopped === undefined)
     await ports.notify(
       context,

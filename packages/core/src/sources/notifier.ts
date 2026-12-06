@@ -128,10 +128,17 @@ export type Notice = { readonly context?: NoticeContext } & (
   | {
       readonly kind: 'review_done';
       readonly card: NoticeCard | undefined;
+      /** What the review did, the last line or lines of its message: never more than was done. */
       readonly summary: string;
       readonly behalf: NoticePerson | undefined;
       readonly pulls: readonly NoticePull[];
       readonly risk: MergeRisk | undefined;
+      /** The kind of change the pull request makes, for the same headline as its announcement; a notice stored before this existed, or of a person's pull request, has none. */
+      readonly change?: ChangeKind | undefined;
+      /** Where the card came from, as for a ready pull request; a notice stored before this existed has none. */
+      readonly source?: string | undefined;
+      /** The thread of the pull request's announcement this notifier posted, which the engine finds when it sends the notice, so it replies there; none when that pull request was never announced. */
+      readonly thread?: string | undefined;
     }
   | {
       readonly kind: 'question';

@@ -233,7 +233,7 @@ describe('notices for the person who started a run', () => {
 const reviewDone: QueuedNotice = {
   kind: 'review_done',
   card: undefined,
-  summary: 'Applied the changes asked for in review.',
+  summary: 'Performed the requested review and fixes.',
   behalf: undefined,
   pulls: [
     {
@@ -302,6 +302,14 @@ async function routed(run: RunId, notice: QueuedNotice) {
   return rows.map((row) => row.subscriber);
 }
 
+/** A request done, the finish a run's person hears as the result of their request. */
+const requestDone: QueuedNotice = {
+  kind: 'ended',
+  outcome: 'finished',
+  card: { id: undefined, url: undefined, title: 'Fix the login page', source: undefined },
+  text: 'It finished. Its page shows what it did.',
+};
+
 describe("a reply to one person's own request", () => {
   test.each([
     ['in chat when they linked an account', { linked: true }, 'chat'],
@@ -313,7 +321,7 @@ describe("a reply to one person's own request", () => {
     async (_case, asker, channel) => {
       const person = await askerOf(asker);
       const run = await runOf(person);
-      expect(await routed(run, reviewDone)).toEqual(
+      expect(await routed(run, requestDone)).toEqual(
         channel === undefined ? ['notifier'] : [`person:${person}:${channel}`],
       );
     },
@@ -321,8 +329,8 @@ describe("a reply to one person's own request", () => {
 
   test('is kept as a notifier row, which delivery skips, when nobody asked for the run or they left', async () => {
     const left = await askerOf({ linked: true, left: true });
-    expect(await routed(await runOf(null), reviewDone)).toEqual(['notifier']);
-    expect(await routed(await runOf(left), reviewDone)).toEqual(['notifier']);
+    expect(await routed(await runOf(null), requestDone)).toEqual(['notifier']);
+    expect(await routed(await runOf(left), requestDone)).toEqual(['notifier']);
   });
 
   test('leaves an announcement where the notifier posts, and tells the person who asked in chat', async () => {
@@ -334,6 +342,49 @@ describe("a reply to one person's own request", () => {
       source: undefined,
     };
     expect((await routed(await runOf(person), ready)).toSorted()).toEqual([
+      'notifier',
+      `person:${person}:chat`,
+    ]);
+  });
+});
+
+describe('a review done', () => {
+  test.each([
+    ['in chat when they linked an account', { linked: true }, 'chat'],
+    ['by email when they linked no chat account', { linked: false }, 'email'],
+    ['by email when they turned chat off', { linked: true, chat: false, email: true }, 'email'],
+    ['to nobody when they turned both off', { linked: true, chat: false, email: false }, undefined],
+  ] as const)(
+    'is queued for the channel, and for the person who asked %s',
+    async (_case, asker, channel) => {
+      const person = await askerOf(asker);
+      const run = await runOf(person);
+      expect((await routed(run, reviewDone)).toSorted()).toEqual(
+        channel === undefined ? ['notifier'] : ['notifier', `person:${person}:${channel}`],
+      );
+    },
+  );
+
+  test('is queued for the channel alone when nobody asked for the run or they left', async () => {
+    const left = await askerOf({ linked: true, left: true });
+    expect(await routed(await runOf(null), reviewDone)).toEqual(['notifier']);
+    expect(await routed(await runOf(left), reviewDone)).toEqual(['notifier']);
+  });
+
+  test('is queued once for the channel and once for its person when a step queues it again', async () => {
+    const person = await askerOf({ linked: true });
+    const run = await runOf(person);
+    for (const _attempt of [1, 2])
+      await transaction(fresh.database, async (open) => {
+        await report(open, { runId: run, dedupeKey: `${run}:review_done:c1`, notice: reviewDone });
+        return ok(undefined);
+      });
+    const rows = await fresh.database
+      .selectFrom('outbox')
+      .select('subscriber')
+      .where('run_id', '=', run)
+      .execute();
+    expect(rows.map((row) => row.subscriber).toSorted()).toEqual([
       'notifier',
       `person:${person}:chat`,
     ]);

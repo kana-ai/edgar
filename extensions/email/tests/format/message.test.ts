@@ -35,6 +35,28 @@ describe('mailOf headlines', () => {
     expect(mail.text).not.toContain('EDGAR:');
   });
 
+  test('a review done wears the same headline, from its pull request, and ends with what the review did', () => {
+    const mail = mailOf({
+      kind: 'review_done',
+      card: { ...card, source: 'Scanner', finding: 'https://scanner.example.com/findings/41' },
+      change: 'security_fix',
+      source: 'Scanner',
+      summary:
+        'Applied part of the changes asked for in review. Not done: Rename it: it breaks callers.',
+      behalf: undefined,
+      pulls: [{ ...pull, title: 'Update lodash' }],
+      risk: undefined,
+    });
+    expect(mail.subject).toBe('Review done: ENG-1 - Security-fix: Update lodash (scanner)');
+    expect(mail.text).toStartWith(
+      'ENG-1 - Security-fix: Update lodash (scanner)\n\nApplied part of the changes asked for in review. Not done: Rename it: it breaks callers.\n\n',
+    );
+    expect(mail.text).toContain(
+      'acme/web#13: Update lodash: https://forge.example.com/acme/web/pull/13',
+    );
+    expect(mail.text).not.toContain('Original finding');
+  });
+
   test('with no card the summary stands alone', () => {
     expect(
       mailOf({ ...ready, card: undefined, change: undefined, source: undefined }).subject,

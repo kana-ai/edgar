@@ -80,13 +80,19 @@ function titled(card: NoticeCard): string {
 }
 
 /**
- * The first line of a ready pull request: the kind of change and its summary, then where it came from, as `Bug-fix: summary (source)`.
- * @param notice The pulls ready notice.
+ * The first line of a ready pull request or a review done: the kind of change and its summary, then where it came from, as `Bug-fix: summary (source)`; a review done is summed up by the title of its first pull request, as its announcement was, or by its card's title when it lists none.
+ * @param notice The pulls ready or review done notice.
  * @returns The words.
  */
-function readyWords(notice: Extract<Notice, { readonly kind: 'pulls_ready' }>): string {
+function readyWords(
+  notice: Extract<Notice, { readonly kind: 'pulls_ready' | 'review_done' }>,
+): string {
   const kind = notice.change === undefined ? '' : changeWords[notice.change];
-  const said = notice.summary.trim();
+  const summary =
+    notice.kind === 'pulls_ready'
+      ? notice.summary
+      : (notice.pulls[0]?.title ?? notice.card?.title ?? '');
+  const said = summary.trim();
   const what = kind !== '' && said !== '' ? `${kind}: ${said}` : kind || said;
   return `${what}${fromWords(notice.source ?? notice.card?.source)}`.trim();
 }
@@ -125,7 +131,7 @@ function updateLine(update: QuestionUpdate): string {
 }
 
 /**
- * Picks a mail's subject and paragraphs for each kind of notice; a ready pull request or a done review says on whose behalf, by name, and a pull request that stays a draft says so.
+ * Picks a mail's subject and paragraphs for each kind of notice; a ready pull request or a done review leads with the same headline, says on whose behalf, by name, and a pull request that stays a draft says so, and a done review ends with what the review did.
  * @param notice The notice.
  * @returns The subject and paragraphs.
  */
@@ -139,7 +145,7 @@ function contentOf(notice: Notice): Content {
       return { subject: `${head}: ${name}`, paragraphs: [name, behalf] };
     }
     case 'review_done': {
-      const name = cardName(notice.card);
+      const name = headline(notice.card, readyWords(notice));
       const asker = notice.behalf === undefined ? 'somebody' : personName(notice.behalf);
       const behalf = asker === 'somebody' ? '' : `On behalf of ${asker}.`;
       return {
