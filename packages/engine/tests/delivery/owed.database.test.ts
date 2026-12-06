@@ -247,8 +247,9 @@ describe('owed writes', () => {
     const system: OwedTarget = {
       find: async () => ok('absent'),
       own: (write) =>
-        write.slot.startsWith('comment:') ? { comment: chosen, tracker: 'linear' } : undefined,
-      write: async () => {
+        write.target === target ? { comment: chosen, tracker: 'linear' } : undefined,
+      write: async (write) => {
+        if (write.target !== target) return ok(undefined);
         seen.push((await keptComments([chosen])).map((row) => row.tracker));
         return lostAnswer;
       },
