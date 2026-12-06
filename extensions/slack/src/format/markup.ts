@@ -23,13 +23,15 @@ export function shortened(text: string, longest: number): string {
 }
 
 /**
- * Builds a Slack link, or the bare text when there is nowhere to point it or the address holds `<`, `>` or `|`, which would break the markup.
+ * Builds a Slack link, or the bare text when there is nowhere to point it with `<`, `>` and `|` in the address percent-encoded, which would break the markup otherwise.
  * @param url Where it points, if anywhere.
  * @param text The text shown, already escaped.
  * @returns The link markup or the text.
  */
 export function link(url: string | undefined, text: string): string {
-  return url === undefined || url === '' || /[<>|]/.test(url) ? text : `<${url}|${text}>`;
+  if (url === undefined || url === '') return text;
+  const safe = url.replaceAll('|', '%7C').replaceAll('<', '%3C').replaceAll('>', '%3E');
+  return `<${safe}|${text}>`;
 }
 
 /**

@@ -36,8 +36,7 @@ function headline(card: NoticeCard): string {
   const named = source === '' || name.toLowerCase().endsWith(`(${source})`);
   const where = card.finding ?? (card.id === undefined ? card.url : undefined);
   const from = named ? '' : fromSource(source, where);
-  if (card.id === undefined)
-    return source === '' ? link(where, escaped(name)) : `${escaped(name)}${from}`;
+  if (card.id === undefined) return named ? link(where, escaped(name)) : `${escaped(name)}${from}`;
   return `${link(card.url, escaped(card.id))} - ${escaped(name)}${from}`;
 }
 

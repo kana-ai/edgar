@@ -6,10 +6,9 @@ describe('link', () => {
     expect(link('https://example.com/a?b=1', 'text')).toBe('<https://example.com/a?b=1|text>');
   });
 
-  test.each(['https://example.com/a>b', 'https://example.com/<b', 'https://example.com/a|b'])(
-    'shows only the text when the address %s would break the markup',
-    (url) => {
-      expect(link(url, 'text')).toBe('text');
-    },
-  );
+  test('keeps the link and percent-encodes `<`, `>` and `|` in the address, so it cannot break the markup', () => {
+    expect(link('https://example.com/a?b=x|y<z>', 'text')).toBe(
+      '<https://example.com/a?b=x%7Cy%3Cz%3E|text>',
+    );
+  });
 });

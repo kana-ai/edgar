@@ -68,6 +68,19 @@ describe('questionText, as earlier versions asked the channel', () => {
     expect(questionText(renamed, 'Ok?', '').split('\n')[0]).toEndWith('tidy the export (scanner)');
   });
 
+  test('links the title of a card with no key whose title already ends with its source, to the finding', () => {
+    const named = {
+      id: undefined,
+      url: undefined,
+      title: 'Old lodash (scanner)',
+      source: 'scanner',
+      finding: 'https://scanner.example.com/findings/41',
+    };
+    expect(questionText(named, 'Ok?', '')).toBe(
+      '<https://scanner.example.com/findings/41|Old lodash (scanner)>\nRequires a human: Ok?',
+    );
+  });
+
   test('a card with no key and no card shows the title with its linked source and no EDGAR suffix', () => {
     const unfiled = {
       id: undefined,
