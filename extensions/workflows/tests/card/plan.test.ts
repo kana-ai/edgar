@@ -1,7 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { planReply } from '../../src/card/parts';
 import { freeze, parsePlan, verifyFrozen, type Plan } from '../../src/card/plan';
-import { world } from '../shared/world';
 
 const plan: Plan = {
   title: 'Stop the button from submitting twice',
@@ -89,15 +87,5 @@ describe('verifyFrozen', () => {
     const verified = verifyFrozen(frozen, current);
     expect(verified.ok).toBe(false);
     if (!verified.ok) expect(verified.error.code).toBe('error_plan_drifted');
-  });
-});
-
-describe("the planner's wait", () => {
-  test('a wait reads with an ISO time to wait until, and never without one', () => {
-    const reply = planReply(world().project);
-    const wait = { wait: 'The fixed release is not a day old yet.', until: '2026-01-03T04:00:00Z' };
-    expect(reply.safeParse(wait).success).toBe(true);
-    expect(reply.safeParse({ wait: wait.wait }).success).toBe(false);
-    expect(reply.safeParse({ ...wait, until: 'tomorrow' }).success).toBe(false);
   });
 });

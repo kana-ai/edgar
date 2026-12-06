@@ -659,7 +659,7 @@ describe('a planner blocked only by time waits for it, never declines', () => {
     expect(ended).toContain('would exceed 3 days');
   });
 
-  test('the wait is one timed wait the engine moves the deadline for once, on entry', async () => {
+  test('a 50 minute wait moves the deadline once, by one hour: one timed wait the engine moves it for on entry, which never outlives it', async () => {
     const state = timeBlocked(50);
     const built = flow(state);
     const wait = built.steps.find((step) => step.name === 'plan-wait');
@@ -669,7 +669,9 @@ describe('a planner blocked only by time waits for it, never declines', () => {
     expect(wait.stage).toBe(1);
     expect(wait.outlivesDeadline).toBeUndefined();
     const driven = await drive(built, state, team);
-    expect(driven.reached.filter((step) => step === 'plan-wait')).toHaveLength(1);
+    const entries = driven.reached.filter((step) => step === 'plan-wait').length;
+    expect(entries).toBe(1);
+    expect(entries * (wait.timeoutSeconds ?? 0)).toBe(3600);
   });
 
   test('the wait sends no chat message or email and moves no card status', async () => {
@@ -680,5 +682,80 @@ describe('a planner blocked only by time waits for it, never declines', () => {
     await drive(flow(straight), straight, team);
     expect(told(waited)).toEqual(told(straight));
     expect(moves(waited)).toEqual(moves(straight));
+  });
+});
+
+/**
+ * A world whose planner answers a wait for a time that many minutes past its clock each time it is asked, never a plan.
+ * @param minutes How far past the clock, at each answer, the wait's time is.
+ * @returns The world.
+ */
+function alwaysWaiting(minutes: number): World {
+  const state = timeBlocked(minutes);
+  state.effects.plan = Array.from({ length: 10 }, () => (next: World) => {
+    const until = new Date(next.now.getTime() + minutes * 60_000).toISOString();
+    next.replies.plan = JSON.stringify({ wait: 'The fixed release is too new.', until });
+  });
+  return state;
+}
+
+describe("the planner's wait limits", () => {
+  test('a planner that keeps answering a time ahead waits three times, then the fourth answer ends the run declined', async () => {
+    const state = alwaysWaiting(30);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.reached.filter((step) => step === 'plan-wait')).toHaveLength(3);
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(4);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    const ended = state.owed.find((write) => write.slot === `comment:ended:${run}`)?.desired;
+    expect(ended).toContain('already waited 3 times');
+  });
+
+  test('a time exactly now plans again at once, with no timed wait', async () => {
+    const state = timeBlocked(0);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.reached).not.toContain('plan-wait');
+    expect(driven.reached).toContain('verify');
+  });
+
+  test('a wake exactly at the time plans again, without a second wait', async () => {
+    const state = timeBlocked(60);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.reached.filter((step) => step === 'plan-wait')).toHaveLength(1);
+    expect(driven.reached).toContain('verify');
+  });
+
+  test('a time exactly three days ahead is waited for, never declined', async () => {
+    const state = timeBlocked(3 * 24 * 60);
+    state.effects['plan-wait'] = [
+      (next) => {
+        next.now = new Date(next.now.getTime() + 3 * 86_400_000);
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.reached.filter((step) => step === 'plan-wait')).toHaveLength(1);
+    expect(driven.cancelled).toBeUndefined();
+  });
+
+  test('the three days count from the first wait: a second wait past them ends the run declined', async () => {
+    const state = alwaysWaiting(2 * 24 * 60);
+    state.effects['plan-wait'] = [
+      (next) => {
+        next.now = new Date(next.now.getTime() + 2 * 86_400_000);
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.reached.filter((step) => step === 'plan-wait')).toHaveLength(1);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    const ended = state.owed.find((write) => write.slot === `comment:ended:${run}`)?.desired;
+    expect(ended).toContain('would exceed 3 days');
+  });
+
+  test('the planner waits only for a clock time, never for an event, and triage works a card blocked only by time', async () => {
+    const state = world();
+    await drive(flow(state), state, team);
+    const plan = state.prompts.find((prompt) => prompt.includes('Plan the change.'));
+    expect(plan).toContain('never for an event, such as a build, a deploy, a merge or a person');
+    const triage = state.prompts[0];
+    expect(triage).toContain('A card blocked only by time');
   });
 });
