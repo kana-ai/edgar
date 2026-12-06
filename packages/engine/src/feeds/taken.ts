@@ -15,6 +15,8 @@ import { read, transaction, type Database, type DatabaseFailure } from '@edgar/d
 import { followThread } from '../delivery/notify';
 import { stopKey } from '../delivery/turn';
 import { cancelRun } from '../store/cancel';
+import { sql } from 'kysely';
+import type { RunStatus } from '../machine/run';
 import { ofCards } from './family';
 
 /** What the journal keeps as the reason a run was cancelled when a person took its card. */
@@ -63,6 +65,41 @@ async function waitingRuns(
       .limit(waitingLimit)
       .execute(),
   );
+}
+
+/** The run statuses that end a run, whose card no longer needs watching. */
+const endedStatuses: readonly RunStatus[] = ['succeeded', 'failed', 'cancelled'];
+
+/**
+ * The most cards one poll reads by id besides the feed's filters.
+ * shortcut: any 200 of a mount's watched cards; order them by the run's last change if a mount ever has more unended runs at once.
+ */
+const watchedLimit = 200;
+
+/**
+ * Reads the cards of the mount that unended EDGAR runs work on or wait on: the cards the mount's runs and their retries were started by, in every project with a feed on it, and the cards runs filed on it as a tracker; each poll reads them by id, so a card handed to a person, or filed without the feed's label, stays heard while its run lives.
+ * @param database The typed database.
+ * @param extension The polled feed's mount.
+ * @returns The cards' ids, or the database failure.
+ */
+export async function watchedCards(
+  database: Database,
+  extension: string,
+): Promise<Result<readonly UpstreamId[], DatabaseFailure>> {
+  const started = sql<boolean>`(${ofCards(extension)} AND runs.project_id IN (SELECT project_id FROM feeds WHERE extension = ${extension} AND archived_at IS NULL))`;
+  const filed = sql<boolean>`(runs.settings->>'tracker' = ${extension} AND runs.settings->>'card' IS NOT NULL)`;
+  const rows = await read(database, (open) =>
+    open
+      .selectFrom('runs')
+      .select(sql<string>`CASE WHEN ${started} THEN runs.ticket ELSE runs.settings->>'card' END`.as('card'))
+      .distinct()
+      .where('status', 'not in', endedStatuses)
+      .where(sql<boolean>`(${started} OR ${filed})`)
+      .limit(watchedLimit)
+      .execute(),
+  );
+  if (!rows.ok) return rows;
+  return ok(rows.value.flatMap((row) => (row.card === null ? [] : [upstreamId.parse(row.card)])));
 }
 
 /**

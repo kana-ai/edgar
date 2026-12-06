@@ -7,11 +7,12 @@ import {
   type FeedPosition,
   type PollPage,
   type Result,
+  type UpstreamId,
 } from '@edgar/core';
 import { parseRow, transaction, type Database, type DatabaseFailure } from '@edgar/database';
 import { noAnswer } from '../delivery/drain';
 import type { RouteNote } from './routes';
-import { endTakenRuns } from './taken';
+import { endTakenRuns, watchedCards } from './taken';
 import { fileOpenRuns } from './start';
 import { sightingsOf, type Sighting } from './recurrence';
 import { claimFeed, failed, leaseSeconds } from './claim';
@@ -32,18 +33,20 @@ import {
  * @param feeder The feeder.
  * @param position Where to resume.
  * @param options The timeout and the stop signal.
+ * @param watched The cards of the mount's unended runs, which the feeder reads whatever its filters say.
  * @returns The page, or the failure.
  */
 async function fetchPage(
   feeder: Feeder,
   position: FeedPosition | null,
   options: PollOptions,
+  watched: readonly UpstreamId[],
 ): Promise<Result<PollPage, CallFailure>> {
   const signal = inBackground(options.signal, AbortSignal.timeout(options.timeoutSeconds * 1000));
   const stopped = new Promise<Result<PollPage, CallFailure>>((resolve) => {
     signal.addEventListener('abort', () => resolve(err(noAnswer)), { once: true });
   });
-  return Promise.race([feeder.poll(position, signal), stopped]);
+  return Promise.race([feeder.poll(position, signal, watched), stopped]);
 }
 
 /**
@@ -131,9 +134,11 @@ async function pages(
     ...(untold.length === 0 ? {} : { untold }),
     ...(renewed.length === 0 ? {} : { renewed }),
   });
+  const watched = await watchedCards(database, feed.extension);
+  if (!watched.ok) return watched;
   let current: PolledFeed = { ...feed, kind: mounted.kind };
   while (tally.pages < options.maxPages && !options.signal.aborted) {
-    const page = await fetchPage(mounted.feeder, current.position, options);
+    const page = await fetchPage(mounted.feeder, current.position, options, watched.value);
     if (!page.ok) return failed(database, current, page.error, summary());
     const sightings = await sightingsFor(database, current, page.value, options);
     if (!sightings.ok) return failed(database, current, sightings.error, summary());

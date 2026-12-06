@@ -311,6 +311,27 @@ describe('pollFeed on cards a person took', () => {
     ]);
   });
 
+  test("gives the feeder the cards of the mount's unended runs on each poll, so a card handed to a person is still read, and never an ended run's card", async () => {
+    const source = feeder(['v-1', 'v-2'], [ok(new Map())]);
+    const watched: (readonly string[])[] = [];
+    const recording: Feeder = {
+      ...source.feeder,
+      poll: async (position, signal, cards = []) => {
+        watched.push([...cards]);
+        return source.feeder.poll(position, signal, cards);
+      },
+    };
+    const project = await waitingOnPeople(recording);
+    const [ended] = await runsOf(project);
+    await database()
+      .updateTable('runs')
+      .set({ status: 'cancelled', waiting_on: null, finished_at: new Date() })
+      .where('id', '=', ended?.id ?? '')
+      .execute();
+    await pollFeed(database(), options(recording));
+    expect(watched.map((cards) => [...cards].sort())).toEqual([[], ['v-2']]);
+  });
+
   test('tells the thread once that a person took the card of a run that was sent back', async () => {
     const source = feeder(
       ['c-1'],

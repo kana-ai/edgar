@@ -769,12 +769,14 @@ function node(id: string, body: string, assignee: string | null) {
  * @param nodes The comment nodes.
  * @param assigned Whether the mount sets assigned to me.
  * @param seenBy The API key's user Linear answers with.
+ * @param watched The cards EDGAR runs still work on or wait on.
  * @returns The poll result and what was sent.
  */
 async function pollWith(
   nodes: readonly unknown[],
   assigned: boolean = true,
   seenBy: typeof edgarViewer = edgarViewer,
+  watched: readonly string[] = [],
 ) {
   const data = {
     viewer: seenBy,
@@ -787,7 +789,7 @@ async function pollWith(
     environment: { LINEAR_API_KEY: new Secret('lin_api_key') },
     fetch: fake.fetch,
   });
-  return { result: await feeder.poll(null, signal), sent: fake.sent };
+  return { result: await feeder.poll(null, signal, watched), sent: fake.sent };
 }
 
 describe('linearFeeder on a mount that takes the cards assigned to its user', () => {
@@ -838,6 +840,80 @@ describe('linearFeeder on a mount that takes the cards assigned to its user', ()
     expect(comments.map((comment) => [comment.commentId, comment.adopt])).toEqual([
       ['c-1', undefined],
     ]);
+  });
+});
+
+/** A card Edgar handed to a person, as the feed reads it. */
+const handedIssue = {
+  id: 'issue-7',
+  identifier: 'ENG-7',
+  title: 'Approve the payment change',
+  description: null,
+  url: 'https://linear.app/acme/issue/ENG-7/title',
+  updatedAt: '2026-11-20T11:00:00.000Z',
+  state: { type: 'started' },
+  creator: { id: 'ana-1', email: 'ana@acme.dev' },
+  assignee: { id: 'ana-1', email: 'ana@acme.dev' },
+  labels: { nodes: [] },
+};
+
+describe('linearFeeder on the cards EDGAR runs still work on or wait on', () => {
+  test('asks Linear for those cards and their comments by id, besides the mount filter, in the same page', async () => {
+    const { sent } = await pollWith([], true, edgarViewer, ['issue-7', 'issue-9']);
+    const watched = { id: { in: ['issue-7', 'issue-9'] } };
+    expect(sent[0]?.body).toMatchObject({
+      variables: {
+        filter: { or: [{ assignee: { isMe: { eq: true } } }, watched] },
+        comments: { issue: { or: [{}, watched] } },
+      },
+    });
+  });
+
+  test("hears an approval answered on a card handed to a person, on a mount that takes only its user's cards", async () => {
+    const { result } = await pollWith(
+      [node('c-1', 'approve', 'ana-1')],
+      true,
+      edgarViewer,
+      ['issue-7'],
+    );
+    const comments = result.ok ? (result.value.comments ?? []) : [];
+    expect(comments.map((comment) => [comment.commentId, comment.on, comment.adopt])).toEqual([
+      ['c-1', 'issue-7', undefined],
+    ]);
+  });
+
+  test('hears a close of a card handed to a person', async () => {
+    const closed = { ...handedIssue, state: { type: 'completed' } };
+    const data = {
+      viewer: edgarViewer,
+      issues: { nodes: [closed], pageInfo: { hasNextPage: false, endCursor: null } },
+      comments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+    };
+    const fake = replay([answer(200, { data })]);
+    const feeder = linearFeeder({
+      options: { assigned: 'me' },
+      environment: { LINEAR_API_KEY: new Secret('lin_api_key') },
+      fetch: fake.fetch,
+    });
+    const result = await feeder.poll(null, signal, [upstreamId.parse('issue-7')]);
+    const items = result.ok ? result.value.items : [];
+    expect(items.map((item) => [item.upstreamId, item.state])).toEqual([['issue-7', 'closed']]);
+    expect(fake.sent[0]?.body).toMatchObject({
+      variables: { filter: { or: [{ assignee: { isMe: { eq: true } } }, { id: { in: ['issue-7'] } }] } },
+    });
+  });
+
+  test('still leaves out a comment on a card handed to a person when no EDGAR run works on it', async () => {
+    const { result, sent } = await pollWith(
+      [node('c-1', 'approve', 'ana-1')],
+      true,
+      edgarViewer,
+      ['issue-9'],
+    );
+    expect(result.ok ? result.value.comments : undefined).toEqual([]);
+    const { sent: plain } = await pollWith([]);
+    expect(JSON.stringify(plain[0]?.body)).not.toContain('"in"');
+    expect(sent).toHaveLength(1);
   });
 });
 
