@@ -399,7 +399,7 @@ describe('pollFeed', () => {
       .parse(JSON.parse(z.string().parse(filed.find((row) => row.target === id)?.desired)));
     expect(desired).toMatchObject({ key: `${project}:cards:f-1`, title: 'Old lodash' });
     expect(desired.body).toContain('https://tracker.example.com/f-1');
-    expect(desired.body).toContain('<!-- edgar:');
+    expect(desired.body).not.toContain('<!-- edgar:');
     expect(desired.body).not.toContain('Please fix it.');
   });
 
@@ -2654,6 +2654,47 @@ describe('pollFeed on a card whose run finished', () => {
       [day(2), 'cards:c-1'],
       [day(3), 'cards:c-1:recurrence:1'],
     ]);
+  });
+
+  test.each(['cancelled', 'succeeded'] as const)(
+    'starts the next run of a card a person handed back to Edgar after its %s run ended, though the mount never read the card while the person held it',
+    async (ended) => {
+      const project = await oneFeed();
+      await pollOnce(project, [card('c-1', { assignedToEdgar: true })]);
+      await finish(project, ended);
+      const back = card('c-1', { assignedToEdgar: true, version: day(2), handedAt: day(2) });
+      expect(await pollOnce(project, [back])).toBe(1);
+      expect((await familyOf(project)).runs).toEqual([
+        ['cards:c-1', ended],
+        ['cards:c-1:recurrence:1', 'pending'],
+      ]);
+    },
+  );
+
+  test('starts nothing for a card handed to Edgar after its run ended and then to a person, read while the person holds it', async () => {
+    const project = await oneFeed();
+    await pollOnce(project, [card('c-1', { assignedToEdgar: true })]);
+    await finish(project, 'succeeded');
+    const held = card('c-1', {
+      version: day(2),
+      handedAt: day(2),
+      assigneeEmail: 'bo@example.com',
+    });
+    expect(await pollOnce(project, [held])).toBe(0);
+    expect((await familyOf(project)).runs).toEqual([['cards:c-1', 'succeeded']]);
+  });
+
+  test('starts nothing for a later version of a card a person handed to Edgar before its run ended', async () => {
+    const project = await oneFeed();
+    await pollOnce(project, [card('c-1', { assignedToEdgar: true })]);
+    await finish(project, 'succeeded');
+    const later = card('c-1', {
+      assignedToEdgar: true,
+      version: day(2),
+      handedAt: '2020-01-01T00:00:00.000Z',
+    });
+    expect(await pollOnce(project, [later])).toBe(0);
+    expect((await familyOf(project)).runs).toEqual([['cards:c-1', 'succeeded']]);
   });
 
   test('starts nothing for a later version of a card its run handed to the person who asked and got back while it worked, once that run ended', async () => {

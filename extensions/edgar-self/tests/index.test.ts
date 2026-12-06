@@ -99,6 +99,22 @@ describe('edgarSelf', () => {
     ]);
   });
 
+  test('leaves out a fault whose incident has a filed ticket the register names by its key, and keeps one whose tickets it does not name', async () => {
+    const named = {
+      ...failure('card.to-pr/open', 'error_known_quirk', 2),
+      labels: { run: 'run-2', cards: 'ENG-7 ENG-12' },
+    };
+    const other = {
+      ...failure('card.to-pr/verify', 'error_github_unexpected', 1),
+      labels: { run: 'run-1', cards: 'ENG-9' },
+    };
+    const { context } = hostWith([named, other]);
+    const built = edgarSelf({ knownDecisions: ['ENG-12'] }).logs?.(context);
+    if (built?.ok !== true) throw new Error('the logs source was not built');
+    const read = await built.value.read({ limit: 10, maxBytes: 1024, signal });
+    expect(read.ok && read.value.entries).toEqual([other]);
+  });
+
   test('says its tickets go to the team, assignee and label of its options, ten a day by default', () => {
     const { context } = hostWith([]);
     const plain = edgarSelf().logs?.(context);

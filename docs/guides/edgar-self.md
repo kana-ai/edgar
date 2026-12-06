@@ -20,16 +20,16 @@ The `edgar-self` extension turns EDGAR's own faults into incidents or tracker ti
 
 ### It never feeds on itself
 
-A run that a feed of this mount started never counts, nor its retries, nor the runs that revise it. A run that works on a ticket this mount filed never counts either: EDGAR records each ticket it files, with the mount that found it, so a fault while EDGAR works on its own fault ticket files nothing, even when a person handed that ticket to EDGAR. A ticket filed before EDGAR recorded its tickets is known by the hidden marker that names the mount, and only its latest version counts, so a person who removes that marker makes its runs count again. A window run that reads this mount and fails, such as when the tracker cannot file, never counts either.
+A run that a feed of this mount started never counts, nor its retries, nor the runs that revise it. A run that works on a ticket this mount filed never counts either: EDGAR records each ticket it files, with the mount that found it, so a fault while EDGAR works on its own fault ticket files nothing, even when a person handed that ticket to EDGAR. A ticket's text carries no hidden marker. A ticket filed before EDGAR recorded its tickets is known by the hidden marker it still carries, which names the mount, and only its latest version counts, so a person who removes that marker makes its runs count again. A window run that reads this mount and fails, such as when the tracker cannot file, never counts either.
 
 A ticket EDGAR filed never starts a run of its own, on any mount that reads it. To have EDGAR work one, a person assigns it to EDGAR's account; the tracker then names who handed it over, and EDGAR takes it as the team's. On a Linear feeder that reads only cards assigned to EDGAR (`assigned = "me"`), a comment asking EDGAR to take the ticket works too; on any other feeder, assign it. Deleting the ticket's hidden marker does not hand it over. Only a ticket filed so long ago that EDGAR no longer holds its filing is taken once its marker is deleted.
 
 ### Known decisions
 
-Some faults are known and are not defects. List them in `knownDecisions`, by error code or by incident fingerprint (the 16 hex characters in the ticket's hidden `edgar:incident` marker). A listed fault is left out of the lines, so it files no ticket and raises no incident:
+Some faults are known and are not defects. List them in `knownDecisions`, by error code, by the key of a ticket EDGAR filed for the fault, such as `ENG-412`, or by incident fingerprint. A key names the incident of the ticket EDGAR filed under it, and of every other ticket it filed for that incident; it works for tickets whose key EDGAR recorded when it filed them. A listed fault is left out of the lines, so it files no ticket and raises no incident:
 
 ```ts
-edgarSelf({ knownDecisions: ['error_runtime_timed_out', '0123456789abcdef'] });
+edgarSelf({ knownDecisions: ['error_runtime_timed_out', 'ENG-412', '0123456789abcdef'] });
 ```
 
 ### Crash breaker
@@ -105,13 +105,13 @@ See [`[[investigate]]`](../reference/configuration.md#investigate).
 
 ## Options
 
-| Option           | Type     | Default | Allowed values                          | What it does                                              |
-| ---------------- | -------- | ------- | --------------------------------------- | --------------------------------------------------------- |
-| `dailyCap`       | number   | `10`    | A whole number from 1 to 1000           | The most new incidents, and the most new tickets, a day.  |
-| `knownDecisions` | string[] | `[]`    | Up to 200 error codes or fingerprints   | Faults that are known and not defects. They file nothing. |
-| `team`           | string   | none    | A tracker team key, 1 to 100 characters | The team a ticket goes to. Without it, the tracker picks. |
-| `assignee`       | string   | none    | An email address                        | The person a ticket is assigned to. Without it, nobody.   |
-| `label`          | string   | none    | 1 to 200 characters                     | One more label a ticket wears, beside `incident`.         |
+| Option           | Type     | Default | Allowed values                                     | What it does                                              |
+| ---------------- | -------- | ------- | -------------------------------------------------- | --------------------------------------------------------- |
+| `dailyCap`       | number   | `10`    | A whole number from 1 to 1000                      | The most new incidents, and the most new tickets, a day.  |
+| `knownDecisions` | string[] | `[]`    | Up to 200 error codes, ticket keys or fingerprints | Faults that are known and not defects. They file nothing. |
+| `team`           | string   | none    | A tracker team key, 1 to 100 characters            | The team a ticket goes to. Without it, the tracker picks. |
+| `assignee`       | string   | none    | An email address                                   | The person a ticket is assigned to. Without it, nobody.   |
+| `label`          | string   | none    | 1 to 200 characters                                | One more label a ticket wears, beside `incident`.         |
 
 ## Environment variables
 
