@@ -72,7 +72,7 @@ const endedStatuses: readonly RunStatus[] = ['succeeded', 'failed', 'cancelled']
 
 /**
  * The most cards one poll reads by id besides the feed's filters.
- * shortcut: past 200 unended runs on one mount, the cards of the runs changed longest ago are not read by id; page the ids if a mount ever holds more at once.
+ * shortcut: past 200 unended runs on one mount, the cards of the oldest runs are not read by id; page the ids if a mount ever holds more at once. The newest runs come first, an order a run's progress never changes, so the set, and the cursor keyed by it, stays put between polls.
  */
 const watchedLimit = 200;
 
@@ -96,7 +96,8 @@ export async function watchedCards(
       .where('status', 'not in', endedStatuses)
       .where(sql<boolean>`(${started} OR ${filed})`)
       .groupBy(sql`1`)
-      .orderBy(sql`max(runs.updated_at)`, 'desc')
+      .orderBy(sql`max(runs.created_at)`, 'desc')
+      .orderBy(sql`1`)
       .limit(watchedLimit)
       .execute(),
   );
