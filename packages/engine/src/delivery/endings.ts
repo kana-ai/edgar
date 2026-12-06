@@ -5,9 +5,6 @@ import { z } from 'zod';
 import { followThread, type RunPage } from './notify';
 import { owe } from './owe';
 import { cancelledOf } from './cancelled';
-import { report } from './report';
-import { runCardOf } from './requester';
-import { routeOf } from './routes';
 import { stopKey, turnOf } from './turn';
 import { trackerCard } from '../feeds/mirror';
 
@@ -223,7 +220,7 @@ async function tellCard(open: DatabaseTransaction, run: RunId, text: string): Pr
 }
 
 /**
- * Tells why the engine ended a run, once, in the transaction that ends it, where the reporting table routes a stopped run: on its card, today, and anywhere else the table names instead; a second pass tells nothing more until a person sends the run back.
+ * Tells a run's card, once, why the engine ended it, in the transaction that ends it, and nobody else: the reporting table tells a stopped run on its card only, never a channel, a thread or a mail; a second pass owes nothing more until a person sends the run back.
  * shortcut: only the run's own card is told, not the other cards its batch carries; tell those too once batched runs end this way often.
  * @param open The transaction that ends the run.
  * @param run The run.
@@ -240,38 +237,18 @@ export async function tellEnded(
   const stopped = await stoppedOf(open, run);
   const text = stoppedText(ending, stopped);
   const url = page(run);
-  if (routeOf('run_stopped').to === 'card')
-    return tellCard(
-      open,
-      run,
-      url === undefined ? text : `${text}\n\n[${linkName(stopped)}](${url})`,
-    );
-  const named = await runCardOf(open, run);
-  if (named === undefined) return;
-  await report(open, {
-    runId: run,
-    dedupeKey: await stopKey(open, run, 'ended'),
-    notice: { kind: 'ended', outcome: 'stopped', card: named.card, text, link: linkName(stopped) },
-  });
+  await tellCard(open, run, url === undefined ? text : `${text}\n\n[${linkName(stopped)}](${url})`);
 }
 
 /**
- * Tells of a cancelled run once, unless the cancel was quiet: its question thread hears that it is no longer needed when the card was closed where it came from, and the cancel itself goes where the reporting table routes a cancelled run, which today is nowhere; a run with no question thread, such as one that only announced its pull request, has no thread to tell; a second pass tells nothing until a person sends the run back.
+ * Tells a cancelled run's question thread, once, that it is no longer needed when the card was closed where it came from, and nobody else: the reporting table tells a cancelled run nowhere, so a member's cancel, a step's decline and a quiet cancel say nothing, and a run with no question thread, such as one that only announced its pull request, is told nothing; a second pass tells nothing until a person sends the run back.
  * @param open The transaction that cancels the run.
  * @param run The run.
  * @returns Once the update is queued or skipped.
  */
 export async function tellCancelled(open: DatabaseTransaction, run: RunId): Promise<void> {
   const why = await cancelledOf(open, run);
-  if (why.quiet) return;
+  if (why.quiet || !why.closed) return;
   const dedupeKey = await stopKey(open, run, 'ended');
-  if (why.closed) await followThread(open, run, dedupeKey, { kind: 'ended', outcome: 'cancelled' });
-  if (routeOf('run_cancelled').to === 'none') return;
-  const named = await runCardOf(open, run);
-  if (named === undefined) return;
-  await report(open, {
-    runId: run,
-    dedupeKey: `${dedupeKey}:cancelled`,
-    notice: { kind: 'ended', outcome: 'cancelled', card: named.card, text: 'It was cancelled.' },
-  });
+  await followThread(open, run, dedupeKey, { kind: 'ended', outcome: 'cancelled' });
 }

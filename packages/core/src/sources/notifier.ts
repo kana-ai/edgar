@@ -234,6 +234,8 @@ export interface Notifier {
   readonly personal?: PersonalSender;
   /** The topics the mount's options name that send nothing any more, which the doctor warns about. */
   readonly retired?: readonly string[];
+  /** The channel options the mount needs to post that are unset, which the doctor warns about. */
+  readonly unset?: readonly string[];
   readonly post: (
     delivery: NoticeDelivery,
     signal: AbortSignal,

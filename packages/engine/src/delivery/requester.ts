@@ -1,5 +1,5 @@
 import { sql } from 'kysely';
-import type { Notice, NoticeCard, RunId } from '@edgar/core';
+import type { Notice, RunId } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { z } from 'zod';
 import { report } from './report';
@@ -43,32 +43,6 @@ async function toldDone(open: DatabaseTransaction, run: RunId): Promise<boolean>
 }
 
 /**
- * Names a run's card as its notices do, by the key and link its input gives and its title, with the person who asked for the run.
- * @param open The caller's transaction.
- * @param run The run.
- * @returns The card and who asked, null for nobody, or undefined when the run is gone.
- */
-export async function runCardOf(
-  open: DatabaseTransaction,
-  run: RunId,
-): Promise<{ readonly card: NoticeCard; readonly asker: string | null } | undefined> {
-  const row = await open
-    .selectFrom('runs')
-    .select(['title', 'input', 'requested_by'])
-    .where('id', '=', run)
-    .executeTakeFirst();
-  if (row === undefined) return undefined;
-  const key = RunKey.safeParse(row.input);
-  const card = {
-    id: key.success ? key.data.item.key : undefined,
-    url: key.success ? key.data.item.url : undefined,
-    title: row.title.trim(),
-    source: undefined,
-  };
-  return { card, asker: row.requested_by };
-}
-
-/**
  * Tells the person who started a run, once and once more after each time it was sent back, that it finished or left its work unfinished, as the result of their request, on the one channel their choices allow, except a finish a review done already told them, naming its card by its key and title, and why when the caller knows; a run nobody started tells nobody.
  * @param open The transaction that ends the run, or that of the step that left its work unfinished.
  * @param run The run.
@@ -82,9 +56,19 @@ export async function tellRequesterEnded(
   to: keyof typeof endedText,
   why?: { readonly text: string },
 ): Promise<void> {
-  const named = await runCardOf(open, run);
-  if (named === undefined || named.asker === null) return;
-  const { card } = named;
+  const row = await open
+    .selectFrom('runs')
+    .select(['title', 'input', 'requested_by'])
+    .where('id', '=', run)
+    .executeTakeFirst();
+  if (row === undefined || row.requested_by === null) return;
+  const key = RunKey.safeParse(row.input);
+  const card = {
+    id: key.success ? key.data.item.key : undefined,
+    url: key.success ? key.data.item.url : undefined,
+    title: row.title.trim(),
+    source: undefined,
+  };
   if (to === 'succeeded' && (await toldDone(open, run))) return;
   const { outcome, text } = endedText[to];
   await report(open, {

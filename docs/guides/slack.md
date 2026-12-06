@@ -104,14 +104,14 @@ Every mount with a notifier posts every notice. Only the first one, in mount ord
 
 ## Options
 
-| Option          | Type            | Default  | Allowed values         | What it does                                    |
-| --------------- | --------------- | -------- | ---------------------- | ----------------------------------------------- |
-| `requests`      | string          | required | a channel id           | Where pull requests ready for review go.        |
-| `questions`     | string          | required | a channel id           | Where questions, approvals and other asks go.   |
-| `domains`       | list of strings | `[]`     | up to 50 email domains | The email domains of your team.                 |
-| `reminderHours` | integer         | `8`      | 1 to 168               | Hours an open question waits before a reminder. |
+| Option          | Type            | Default | Allowed values         | What it does                                    |
+| --------------- | --------------- | ------- | ---------------------- | ----------------------------------------------- |
+| `requests`      | string          | none    | a channel id           | Where pull requests ready for review go.        |
+| `questions`     | string          | none    | a channel id           | Where questions, approvals and other asks go.   |
+| `domains`       | list of strings | `[]`    | up to 50 email domains | The email domains of your team.                 |
+| `reminderHours` | integer         | `8`     | 1 to 168               | Hours an open question waits before a reminder. |
 
-- A channel id starts with `C` or `G`. Both channels are required: a mount without one does not load, so no question or ready pull request is lost to a channel left unset.
+- A channel id starts with `C` or `G`. Set both: a mount without one still loads, but a notice for a channel you left unset fails with `error_slack_channel_unset` and reaches nobody, and `edgar doctor` warns about it.
 - The `questions` channel gets questions, approvals and cards only a person can resolve. A `pr.review` question goes to the pull request's author instead, as in [Direct messages for one person](#direct-messages-for-one-person).
 - Everyone whose email domain is not in `domains` is outside the team. With none, everyone is outside.
 

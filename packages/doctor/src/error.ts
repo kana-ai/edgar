@@ -108,6 +108,12 @@ export const errors = {
       'The #{mount} mount lists #{topics}, which it no longer sends: chat channels or one person get them.',
     fix: 'Remove #{topics} from the options of the #{mount} mount.',
   },
+  error_notifier_channel_unset: {
+    kind: 'invalid',
+    description:
+      'The #{mount} mount sets no #{option} channel, so the notices for it fail with error_slack_channel_unset and reach nobody.',
+    fix: 'Set #{option} in the options of the #{mount} mount to a channel id.',
+  },
   error_notifier_no_chat: {
     kind: 'invalid',
     description:

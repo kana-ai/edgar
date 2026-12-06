@@ -4,6 +4,7 @@ import { z } from 'zod';
 import {
   enqueueNotice,
   notifierSubscriber,
+  holdCard,
   postedQuestion,
   type AskedNotice,
   type QueuedNotice,
@@ -153,7 +154,7 @@ async function lastAnswerer(
 }
 
 /**
- * Queues a run's question where the reporting table routes it: the first is posted on its own, and every later one goes into the thread the first opened, as an update held for the ask of its wait, which asks again there in one message, naming whoever answered last when someone did, as earlier versions did, so a card has one post, across its runs.
+ * Queues a run's question where the reporting table routes it, holding its card family meanwhile: the first is posted on its own, and every later one goes into the thread the first opened, as an update held for the ask of its wait, which asks again there in one message once that post lands, naming whoever answered last when someone did, as earlier versions did, so a card has one post, across its runs.
  * @param open The caller's transaction.
  * @param queued The run, the question's dedupe key and the question.
  * @returns Once the question is queued or skipped.
@@ -162,7 +163,8 @@ export async function enqueueQuestion(
   open: DatabaseTransaction,
   queued: { readonly runId: RunId; readonly dedupeKey: string; readonly notice: AskedNotice },
 ): Promise<void> {
-  const thread = await postedQuestion(open, queued.runId);
+  await holdCard(open, queued.runId);
+  const thread = await postedQuestion(open, queued.runId, true);
   if (thread === undefined) return report(open, queued);
   const by = await lastAnswerer(open, queued.runId);
   const { context, question, brief } = queued.notice;

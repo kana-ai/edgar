@@ -22,11 +22,10 @@ describe('builtInExtensions', () => {
     expect(found).toEqual(entries.map(() => true));
   });
 
-  test('every extension but google-cloud-logging, email and slack mounts with no options', () => {
+  test('every extension but google-cloud-logging and email mounts with no options', () => {
     const needy = new Set<BuiltInExtension>([
       builtInExtensions['google-cloud-logging'],
       builtInExtensions.email,
-      builtInExtensions.slack,
     ]);
     const plain = entries.filter((entry) => !needy.has(entry));
     expect(plain.map((entry) => entry.definition.options.safeParse(undefined).success)).toEqual(
@@ -38,14 +37,6 @@ describe('builtInExtensions', () => {
     const options = builtInExtensions['google-cloud-logging'].definition.options;
     expect(options.safeParse(undefined).success).toBe(false);
     expect(options.safeParse({ projectId: 'demo-project' }).success).toBe(true);
-  });
-
-  test('slack needs the channels its questions and its ready pull requests post in', () => {
-    const options = builtInExtensions.slack.definition.options;
-    expect(options.safeParse(undefined).success).toBe(false);
-    expect(options.safeParse({ requests: 'C0123456789', questions: 'C0QUESTION1' }).success).toBe(
-      true,
-    );
   });
 
   test('email needs the addresses it sends to', () => {

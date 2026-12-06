@@ -29,6 +29,7 @@ import { outwardRedactor } from '../../src/delivery/owe';
 import { deliverPersonal, personOf } from '../../src/delivery/personal';
 import { enqueueQuestion, report } from '../../src/delivery/report';
 import { tellRequesterEnded } from '../../src/delivery/requester';
+import { routeOf } from '../../src/delivery/routes';
 import { errors } from '../../src/error';
 import { cancelRun } from '../../src/store/cancel';
 import { release, seedCardThread, seedProject, seedRun, sendBack } from '../seed';
@@ -162,23 +163,51 @@ async function askAt(run: RunId, labels: readonly string[] = ['Yes']): Promise<v
 }
 
 /**
- * Seeds a run on the card of an earlier run, as a retry of it or a run of the same card in another project.
- * @param earlier The earlier run.
- * @param retry Whether the new run is a retry of it.
- * @returns The new run.
+ * Gives a run the card ACME-7 of a mount, read by a feed of that mount in the run's project, as intake does.
+ * @param run The run.
+ * @param mount The mount the card came from.
+ * @param retry The run it retries, if any.
+ * @returns Once stored.
  */
-async function sameCard(earlier: RunId, retry: boolean): Promise<RunId> {
-  const run = await seedRun(database(), await seedProject(database()));
+async function carded(run: RunId, mount: string, retry?: RunId): Promise<void> {
+  const row = await database()
+    .selectFrom('runs')
+    .select('project_id')
+    .where('id', '=', run)
+    .executeTakeFirstOrThrow();
   await database()
-    .updateTable('runs')
-    .set({ ticket: 'ACME-7' })
-    .where('id', '=', earlier)
+    .insertInto('feeds')
+    .values({
+      project_id: row.project_id,
+      extension: mount,
+      name: 'acme-feed',
+      settings: jsonb({}),
+      poll_seconds: 60,
+    })
     .execute();
   await database()
     .updateTable('runs')
-    .set({ ticket: 'ACME-7', retry_of: retry ? earlier : null, retry_from_stage: retry ? 0 : null })
+    .set({
+      ticket: 'ACME-7',
+      settings: jsonb({ feed: 'acme-feed' }),
+      retry_of: retry ?? null,
+      retry_from_stage: retry === undefined ? null : 0,
+    })
     .where('id', '=', run)
     .execute();
+}
+
+/**
+ * Seeds a run on the card of an earlier run, as a retry of it or a run of the same card in another project, or a run of a card with the same id from another mount.
+ * @param earlier The earlier run.
+ * @param retry Whether the new run is a retry of it.
+ * @param mount The mount the new run's card came from; the earlier one's is acme-tracker.
+ * @returns The new run.
+ */
+async function sameCard(earlier: RunId, retry: boolean, mount = 'acme-tracker'): Promise<RunId> {
+  const run = await seedRun(database(), await seedProject(database()));
+  await carded(earlier, 'acme-tracker');
+  await carded(run, mount, retry ? earlier : undefined);
   return run;
 }
 
@@ -603,6 +632,15 @@ describe("a pull request author's question", () => {
   });
 });
 
+describe('the rows of a run that ended', () => {
+  test('a stopped run is told on its card, and a cancelled one nowhere', () => {
+    expect([routeOf('run_stopped'), routeOf('run_cancelled')]).toEqual([
+      { to: 'card' },
+      { to: 'none' },
+    ]);
+  });
+});
+
 describe('one post per card', () => {
   test.each([
     ['a retry', true],
@@ -622,6 +660,41 @@ describe('one post per card', () => {
       expect(mounted.chatted[1]?.notice).toMatchObject({ thread: 'channel-1' });
     },
   );
+
+  test('a card with the same id from another mount gets its own post', async () => {
+    const { run: first } = await askedRun();
+    const mounted = notifiers();
+    await queue(first, question, 'q');
+    await deliver(mounted);
+    const second = await sameCard(first, false, 'acme-scanner');
+    await queue(second, { ...question, question: 'Ship it today?' }, 'q-2');
+    await deliver(mounted);
+    expect(mounted.chatted.map(({ notice }) => notice.kind)).toEqual(['question', 'question']);
+    expect(mounted.chatted[1]?.notice).toMatchObject({ question: 'Ship it today?' });
+  });
+
+  test('two runs of one card that ask at once share one post', async () => {
+    const { run: first } = await askedRun();
+    const second = await sameCard(first, false);
+    const mounted = notifiers();
+    let asked = (): void => undefined;
+    const firstAsked = new Promise<void>((resolve) => {
+      asked = resolve;
+    });
+    const asking = transaction(database(), async (open) => {
+      await enqueueQuestion(open, { runId: first, dedupeKey: 'q', notice: question });
+      asked();
+      await Bun.sleep(300);
+      return ok(undefined);
+    });
+    await firstAsked;
+    await queue(second, { ...question, question: 'Ship it today?' }, 'q-2');
+    await asking;
+    await askAt(second);
+    await deliver(mounted);
+    expect(mounted.chatted.map(({ notice }) => notice.kind)).toEqual(['question', 'ask']);
+    expect(mounted.chatted[1]?.notice).toMatchObject({ thread: 'channel-1' });
+  });
 
   test('a card whose earlier post is gone asks in a new post of its own', async () => {
     const { run: first } = await askedRun();

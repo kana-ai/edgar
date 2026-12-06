@@ -7,18 +7,21 @@ import { checkNotifiers } from '../../src/checks/notifiers';
  * @param mountId The mount's id.
  * @param list Whether it is a mail list.
  * @param retired The topics its options name that send nothing any more.
+ * @param unset The channels its options leave unset.
  * @returns The mount.
  */
 function mounted(
   mountId: string,
   list: boolean,
   retired: readonly string[] = [],
+  unset: readonly string[] = [],
 ): Pick<ExtensionMount, 'mountId' | 'notifier'> {
   const send = async () => ok(undefined);
   const notifier: Notifier = {
     post: async () => ok({ thread: 'thread' }),
     find: async () => ok('absent'),
     retired,
+    unset,
     ...(list ? { personal: { channel: 'email', service: 'Mail', send } } : {}),
   };
   return { mountId, notifier: () => ok(notifier) };
@@ -50,6 +53,26 @@ describe('checkNotifiers', () => {
       code: 'error_notifier_topics_retired',
       mount: 'mail',
     });
+  });
+
+  test('warns when the chat that posts threads leaves a channel unset, and passes over a later chat', () => {
+    const checks = checkNotifiers(
+      [
+        mounted('team-chat', false, [], ['requests']),
+        mounted('other-chat', false, [], ['questions']),
+      ],
+      {},
+    );
+    expect(checks).toContainEqual({
+      name: 'notifier',
+      status: 'warn',
+      detail:
+        'The team-chat mount sets no requests channel, so the notices for it fail with error_slack_channel_unset and reach nobody.',
+      fix: 'Set requests in the options of the team-chat mount to a channel id.',
+      code: 'error_notifier_channel_unset',
+      mount: 'team-chat',
+    });
+    expect(checks.filter((check) => check.status === 'warn')).toHaveLength(1);
   });
 
   test('warns that questions reach nobody when only mail lists are mounted', () => {

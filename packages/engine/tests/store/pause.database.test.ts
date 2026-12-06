@@ -323,5 +323,8 @@ describe('breakOnCrashes', () => {
     await transaction(crashDatabase(), (open) => resumeWork(open, null));
     expect(await breakOnCrashes(crashDatabase())).toEqual(ok({ checked: 0 }));
     expect((await pauseState(crashDatabase())).open).toBeUndefined();
+    for (const worker of ['worker-5', 'worker-6', 'worker-7', 'worker-8']) await crash(worker, 0);
+    expect(await breakOnCrashes(crashDatabase())).toEqual(ok({ checked: 1 }));
+    expect(await notices()).toHaveLength(2);
   });
 });

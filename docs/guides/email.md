@@ -30,7 +30,7 @@ When each is sent:
 
   - The workspace reached its [`daily_usd` or `monthly_usd`](../reference/configuration.md#limits) money cap, once for that day or month.
   - A folder of a worker fell below [`min_free_disk_gb`](../reference/configuration.md#limits), once a day for each folder.
-  - EDGAR paused new work because worker processes crashed again and again, once a day.
+  - EDGAR paused new work because worker processes crashed again and again, once for each such pause.
 
   The mail names the feed, its project and the last failure's code or the days it stayed silent, or says what the problem is and what still runs.
 

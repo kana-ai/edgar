@@ -18,7 +18,7 @@ import {
   type StepId,
 } from '@edgar/core';
 import { read, transaction, type Database, type DatabaseTransaction } from '@edgar/database';
-import { sql } from 'kysely';
+import { sql, type RawBuilder } from 'kysely';
 import { z } from 'zod';
 import { deliveryRetryPolicy } from '../budget/budget';
 import { errors } from '../error';
@@ -232,25 +232,49 @@ export async function enqueueHealth(
 }
 
 /**
- * Finds the latest question, decline or ask of the run's card that opened or joined a thread, by its dedupe key, across the card's runs: the run's own, its retries, its revisions and a run of the same card in another project, which share its ticket; an announcement's thread, such as a ready pull request's, is never followed.
- * shortcut: two trackers that give the same ticket id share threads; scope by tracker once ticket ids collide.
- * shortcut: a notice still waiting to post has no thread yet and is not followed up; follow it once updates come before their first post lands.
+ * Names a run's card family: the mount its card came from, which the feed named in its settings reads, and the card's id there; a run with no feed or no card, such as a pull request review, is a family of its own.
+ * @param run The run.
+ * @returns The family's name, as SQL.
+ */
+function familyOf(run: RunId): RawBuilder<string> {
+  return sql<string>`COALESCE((SELECT 'card:' || feed.extension || ':' || own.ticket FROM runs own JOIN feeds feed ON feed.project_id = own.project_id AND feed.name = own.settings->>'feed' WHERE own.id = ${run} ORDER BY feed.archived_at DESC NULLS FIRST LIMIT 1), 'run:' || ${run}::text)`;
+}
+
+/**
+ * Holds a run's card family until the caller's transaction ends, so two runs of one card find or queue its question post one after the other.
  * @param open The caller's transaction.
  * @param run The run.
- * @returns The notice's dedupe key, or undefined when the run never posted one.
+ * @returns Once held.
+ */
+export async function holdCard(open: DatabaseTransaction, run: RunId): Promise<void> {
+  await sql`SELECT pg_advisory_xact_lock(hashtextextended(${familyOf(run)}, 0))`.execute(open);
+}
+
+/**
+ * Finds the latest question, decline or ask of the run's card that opened or joined a thread, by its dedupe key, across the card's family: the run's own, its retries, its revisions and a run of the same card in another project, which share its mount and its ticket, never a card with the same id from another mount; an announcement's thread, such as a ready pull request's, is never followed.
+ * shortcut: an update or a close finds only a posted notice; follow one still waiting to post once updates come before their first post lands.
+ * @param open The caller's transaction.
+ * @param run The run.
+ * @param waiting Whether a notice still waiting to post counts, as for a question that will join its thread.
+ * @returns The notice's dedupe key, or undefined when the run's card never posted one.
  */
 export async function postedQuestion(
   open: DatabaseTransaction,
   run: RunId,
+  waiting = false,
 ): Promise<string | undefined> {
   const posted = await open
     .selectFrom('outbox')
     .select('dedupe_key')
     .where('subscriber', '=', notifierSubscriber)
     .where(
-      sql<boolean>`(run_id = ${run} OR run_id IN (SELECT card.id FROM runs card JOIN runs own ON card.ticket = own.ticket WHERE own.id = ${run}))`,
+      sql<boolean>`(run_id = ${run} OR run_id IN (SELECT card.id FROM runs card JOIN feeds feed ON feed.project_id = card.project_id AND feed.name = card.settings->>'feed' WHERE ${sql<string>`'card:' || feed.extension || ':' || card.ticket`} = ${familyOf(run)}))`,
     )
-    .where('thread', 'is not', null)
+    .where(
+      waiting
+        ? sql<boolean>`(thread IS NOT NULL OR status IN ('pending', 'sending'))`
+        : sql<boolean>`thread IS NOT NULL`,
+    )
     .where(sql<boolean>`payload->>'kind' in ('question', 'declined', 'ask')`)
     .orderBy('created_at', 'desc')
     .orderBy('id', 'desc')
@@ -596,7 +620,7 @@ async function personOf(
 }
 
 /**
- * Says whether an ask may be posted: only once the question it follows posted and opened a thread, which it joins; while that question still waits to post, the ask waits too, and an ask whose question was never posted, or reached nobody, is skipped, so an ask never posts on its own.
+ * Says whether an ask or an update may be posted: only once the question it follows posted and opened a thread, which it joins; while that question still waits to post, it waits too, as a question of a second run of the card does, and one whose question was never posted, or reached nobody, is skipped, so neither posts on its own.
  * @param database The typed database.
  * @param queued The queued notice.
  * @returns True to post, false to skip, a temporary failure to wait, or the database failure.
@@ -605,20 +629,26 @@ async function joinable(
   database: Database,
   queued: QueuedNotice,
 ): Promise<Result<boolean, CallFailure>> {
-  if (queued.kind !== 'ask') return ok(true);
+  const follows =
+    queued.kind === 'ask'
+      ? queued.follows
+      : queued.kind === 'question_update'
+        ? queued.question
+        : undefined;
+  if (follows === undefined) return ok(true);
   const found = await read(database, (reader) =>
     reader
       .selectFrom('outbox')
       .select(['thread', 'status'])
       .where('subscriber', '=', notifierSubscriber)
-      .where('dedupe_key', '=', queued.follows)
+      .where('dedupe_key', '=', follows)
       .executeTakeFirst(),
   );
   if (!found.ok) return found;
   const row = found.value;
   if (row !== undefined && row.thread !== null) return ok(true);
   if (row?.status !== 'pending' && row?.status !== 'sending') return ok(false);
-  const waiting = problem(errors, 'error_notice_thread_missing', { question: queued.follows });
+  const waiting = problem(errors, 'error_notice_thread_missing', { question: follows });
   return err({ ...waiting, retry: 'temporary', progress: 'not_sent' });
 }
 

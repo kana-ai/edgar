@@ -4,10 +4,9 @@ import { slack } from '../src/index';
 describe('slack extension', () => {
   const { options, environment, hosts } = slack.definition;
 
-  test('takes channel ids only, both required, since the notifier posts to both, and nothing else', () => {
-    expect(options.safeParse(undefined).success).toBe(false);
-    expect(options.safeParse({ requests: 'C0123456789' }).success).toBe(false);
-    expect(options.safeParse({ questions: 'C0123456789' }).success).toBe(false);
+  test('takes channel ids only, both optional so a mount missing one still loads, and nothing else', () => {
+    expect(options.safeParse(undefined).success).toBe(true);
+    expect(options.safeParse({ questions: 'C0123456789' }).success).toBe(true);
     expect(options.safeParse({ requests: 'C0123456789', questions: 'G0123456789' }).success).toBe(
       true,
     );
@@ -43,6 +42,19 @@ describe('slack extension', () => {
     });
     const heard = build({ SLACK_BOT_TOKEN: 'xoxb-1', SLACK_APP_TOKEN: 'xapp-1' });
     expect(heard?.ok === true && heard.value !== undefined).toBe(true);
+  });
+
+  test('mounts a notifier that names the channels it was not given, for the doctor', () => {
+    const build = (given: { readonly requests?: string; readonly questions?: string }) => {
+      const built = slack(given).notifier?.({
+        environment: { SLACK_BOT_TOKEN: 'xoxb-1' },
+        fetch: async () => new Response(null),
+      });
+      return built?.ok === true ? built.value.unset : undefined;
+    };
+    expect(build({ questions: 'C0123456789' })).toEqual(['requests']);
+    expect(build({})).toEqual(['requests', 'questions']);
+    expect(build({ requests: 'C0123456789', questions: 'C0QUESTION1' })).toEqual([]);
   });
 
   test('mounts a notifier', () => {

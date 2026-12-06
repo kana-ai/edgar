@@ -59,25 +59,26 @@ const crashMinutes = 30;
  * @param open The action's transaction.
  * @param member Who pauses, or null for the server's own command line.
  * @param reason Why, in their words.
- * @returns Nothing, or error_work_paused when new work is paused already.
+ * @returns The pause's id, or error_work_paused when new work is paused already.
  */
 export async function pauseWork(
   open: DatabaseTransaction,
   member: MemberId | null,
   reason: string,
-): Promise<Result<void, Problem>> {
+): Promise<Result<string, Problem>> {
   const inserted = await sql<{ id: string }>`
     INSERT INTO pauses (paused_by, reason) VALUES (${member}, ${reason})
     ON CONFLICT ((true)) WHERE resumed_at IS NULL DO NOTHING
     RETURNING id`.execute(open);
-  if (inserted.rows.length === 0) return err(problem(errors, 'error_work_paused'));
+  const [row] = inserted.rows;
+  if (row === undefined) return err(problem(errors, 'error_work_paused'));
   await recordAudit(open, {
     actor: member,
     action: 'work.paused',
     target: 'workspace',
     detail: { reason },
   });
-  return ok(undefined);
+  return ok(row.id);
 }
 
 /**
@@ -343,7 +344,7 @@ export async function pauseState(database: Database): Promise<PauseState> {
 }
 
 /**
- * Pauses new work once worker processes crashed as often as the crash limit within the crash window since the last resume. A crash is a worker that marked the run it held crashed as its process ended on a bug, counted once per worker, so a run that failed is never one. The pause is the server's, and one paused health notice a day tells the admins.
+ * Pauses new work once worker processes crashed as often as the crash limit within the crash window since the last resume. A crash is a worker that marked the run it held crashed as its process ended on a bug, counted once per worker, so a run that failed is never one. The pause is the server's, and one paused health notice for each such pause tells the admins.
  * @param database The worker's database.
  * @returns 1 as `checked` when it paused new work, else 0, or the database failure.
  */
@@ -364,7 +365,7 @@ export async function breakOnCrashes(
     if (!paused.ok) return ok({ checked: 0 });
     await enqueueHealth(open, {
       runId: null,
-      dedupeKey: `health:paused:crashes:${new Date().toISOString().slice(0, 10)}`,
+      dedupeKey: `health:paused:crashes:${paused.value}`,
       event: 'admin_problem',
       state: 'paused',
       summary: `New work is paused: ${reason}. Runs under way carry on.`,

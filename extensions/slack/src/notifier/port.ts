@@ -80,11 +80,15 @@ async function recorded(
 /**
  * Builds the Slack notifier of one mount; who is who is looked up once and kept for as long as the mount lives.
  * @param context The bot token, the host's fetcher, the mount's channels and, for asks, its state.
- * @returns The notifier; a posted or found ask is remembered so its answers and reminders find it, and an update that says its run stopped waiting closes it; a person's notice goes to them as a direct message, and a person is found by their sign-in address to link their account.
+ * @returns The notifier, naming the channel options left unset; a posted or found ask is remembered so its answers and reminders find it, and an update that says its run stopped waiting closes it; a person's notice goes to them as a direct message, and a person is found by their sign-in address to link their account.
  */
 export function slackNotifier(context: NotifierContext): Notifier {
   const people = accounts(context);
+  const { requests, questions } = context.options;
   return {
+    unset: Object.entries({ requests, questions }).flatMap(([option, channel]) =>
+      channel === undefined ? [option] : [],
+    ),
     personal: {
       channel: 'chat',
       service: 'Slack',
