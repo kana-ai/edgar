@@ -3,6 +3,7 @@ import { upstreamId, type NoticePull } from '@edgar/core';
 import {
   briefOf,
   catchUpQuestion,
+  ciStoppedText,
   declinedNotice,
   declinedText,
   heldBecause,
@@ -165,13 +166,23 @@ describe('openedText', () => {
   });
 
   test('points to the images of the change at the top of the pull request when the run kept some', () => {
-    expect(openedText('link', ran, 'expected', undefined, 2)).toBe(
-      'I opened a pull request for this: link. My checks ran on this change: unit passed. CI is running. It shows 2 images of the change at the top. It needs a review and a merge.',
+    expect(openedText('link', ran, 'passed', undefined, 2)).toBe(
+      'I opened a pull request for this: link. My checks ran on this change: unit passed. CI passed. It shows 2 images of the change at the top. It needs a review and a merge.',
     );
-    expect(openedText('link', ran, 'expected', undefined, 1)).toContain(
+    expect(openedText('link', ran, 'passed', undefined, 1)).toContain(
       'It shows 1 image of the change at the top.',
     );
-    expect(openedText('link', ran, 'expected', undefined, 0)).not.toContain('image');
+    expect(openedText('link', ran, 'passed', undefined, 0)).not.toContain('image');
+  });
+
+  test('says what CI said once it decided, never that it is still running', () => {
+    expect(openedText('link', ran, 'passed', undefined)).toContain('CI passed.');
+    expect(openedText('link', ran, 'shown', undefined)).toContain(
+      'The pull request shows where its CI stands.',
+    );
+    expect(
+      (['passed', 'shown', 'none'] as const).map((ci) => openedText('link', ran, ci, undefined)),
+    ).not.toContainEqual(expect.stringContaining('CI is running'));
   });
 });
 
@@ -327,6 +338,28 @@ describe('heldText', () => {
     ['ready', 'My pull request the link should be a draft because'],
   ] as const)('says how a held pull request stands: %s', (how, start) => {
     expect(heldText('the link', 'No check ran', undefined, how)).toStartWith(start);
+  });
+
+  test('says plainly that a draft is not ready for review, after what to check', () => {
+    expect(heldText('the link', 'No check ran', 'Is the retry safe?', 'opened')).toBe(
+      'I opened my pull request the link as a draft because no check ran. What to check: Is the retry safe? It is a draft, not ready for review.',
+    );
+    expect(heldText('the link', 'No check ran', undefined, 'kept')).toEndWith(
+      'It is a draft, not ready for review.',
+    );
+  });
+});
+
+describe('ciStoppedText', () => {
+  test('says plainly that a draft CI could not vouch for is not ready for review', () => {
+    const unverified = { reason: 'unverified', checks: [] } as const;
+    const timedOut = { reason: 'timed_out', checks: ['build'] } as const;
+    expect(ciStoppedText('the link', unverified, 'No check of mine ran.')).toBe(
+      'I left my pull request the link as a draft: this repository has no CI, so nothing has tested it. No check of mine ran. It is a draft, not ready for review.',
+    );
+    expect(ciStoppedText('the link', timedOut, '')).toEndWith(
+      '(still waiting on build). It is a draft, not ready for review.',
+    );
   });
 });
 

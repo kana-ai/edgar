@@ -30,6 +30,26 @@ describe('wordOf', () => {
     expect(moved?.dedupeKey).toBe(`7:conflicting:${'b'.repeat(40)}`);
   });
 
+  test('wakes the merge wait once when a person marks ready a pull request nobody was told of yet', () => {
+    expect(wordOf(open, true)).toEqual({
+      dedupeKey: '7:ready',
+      payload: { number: 7, state: 'ready', url: open.url, head: 'a'.repeat(40) },
+    });
+  });
+
+  test('keeps waiting on a draft nobody was told of, and on a ready pull request already announced', () => {
+    expect([wordOf({ ...open, draft: true }, true), wordOf(open, false)]).toEqual([
+      undefined,
+      undefined,
+    ]);
+  });
+
+  test('a conflict wins over a person marking ready, so the catch-up decides first', () => {
+    expect(wordOf({ ...open, mergeable: 'conflicting' }, true)?.dedupeKey).toBe(
+      `7:conflicting:${'a'.repeat(40)}`,
+    );
+  });
+
   test('ends the wait on a merge, with the merge commit, or on a close, whatever the mergeable state', () => {
     const mergeCommit = 'c'.repeat(40);
     expect(wordOf({ ...open, state: 'merged', mergeCommit, mergeable: 'conflicting' })).toEqual({

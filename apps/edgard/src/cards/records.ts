@@ -26,6 +26,7 @@ import {
   type Problem,
   type Result,
   type Retry,
+  type RunId,
 } from '@edgar/core';
 import {
   jsonb,
@@ -231,7 +232,7 @@ export function replayOf(database: Database): CardPorts['replay'] {
 }
 
 /**
- * Builds the port that reads the input the revised run's `opened` step was stored with, the same read as `storedOf` on another run, with the verdict the run keeps now, from its newest step that holds one, so what a later revision's review left open counts.
+ * Builds the port that reads the input the revised run's `opened` step was stored with, the same read as `storedOf` on another run, with the verdict the run keeps now, from its newest step that holds one, so what a later revision's review left open counts, and `unannounced` while nobody was told of its pull request yet.
  * @param database The worker's database.
  * @returns The port.
  */
@@ -253,8 +254,41 @@ export function parentOf(database: Database): RevisePorts['parent'] {
         .executeTakeFirst(),
     );
     if (!newest.ok) return newest;
-    return newest.value === undefined ? opened : ok({ ...state, vetting: newest.value.vetting });
+    const told = await unannouncedOf(database, context, runId.parse(run));
+    if (!told.ok) return told;
+    const vetting = newest.value === undefined ? {} : { vetting: newest.value.vetting };
+    return ok({ ...state, ...vetting, ...(told.value ? { unannounced: true } : {}) });
   };
+}
+
+/**
+ * Tells whether nobody was told of a card run's pull request yet: its newest merge wait still asks to hear a person mark it ready, or a state stored after that keeps it unannounced; a run from before this was kept was announced when its pull request opened.
+ * @param database The worker's database.
+ * @param context The step's context.
+ * @param run The card run.
+ * @returns True while it is unannounced, or the failure.
+ */
+async function unannouncedOf(
+  database: Database,
+  context: StepContext,
+  run: RunId,
+): Promise<Result<boolean, CallFailure>> {
+  const row = await reading(database, context, (open) =>
+    open
+      .selectFrom('steps')
+      .select(['name', sql<JsonValue>`input -> 'announce'`.as('announce')])
+      .where('run_id', '=', run)
+      .where((where) =>
+        where.or([where('name', '=', 'merge'), sql<boolean>`input -> 'unannounced' is not null`]),
+      )
+      .orderBy('iteration', 'desc')
+      .orderBy('seq', 'desc')
+      .limit(1)
+      .executeTakeFirst(),
+  );
+  if (!row.ok) return row;
+  if (row.value === undefined) return ok(false);
+  return ok(row.value.name !== 'merge' || row.value.announce === true);
 }
 
 /**

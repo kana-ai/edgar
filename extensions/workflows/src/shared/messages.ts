@@ -270,10 +270,10 @@ export function ranOf(facts: RanFacts): { readonly text: string; readonly any: b
 }
 
 /**
- * The comment a card gets when its pull request opens: what Edgar's checks ran, in the words the body and the verifier read, then the CI, naming the images it shows at the top, on behalf of whoever the card is a request of, by name and never by address, since a card comment cannot tag a chat user.
+ * The comment a card gets once its pull request is ready for review, never while it is a draft: what Edgar's checks ran, in the words the body and the verifier read, then what CI said, naming the images it shows at the top, on behalf of whoever the card is a request of, by name and never by address, since a card comment cannot tag a chat user.
  * @param link The pull request's link.
  * @param ran What Edgar's checks ran, from `ranOf`.
- * @param ci Whether the repository runs CI.
+ * @param ci What CI said: passed, shown on the pull request, or none for a repository with no CI.
  * @param behalf The name of whoever the card is a request of, when the feeder named one.
  * @param images How many images the run kept, such as screenshots, which the pull request shows at the top.
  * @returns The comment.
@@ -281,16 +281,18 @@ export function ranOf(facts: RanFacts): { readonly text: string; readonly any: b
 export function openedText(
   link: string,
   ran: { readonly text: string; readonly any: boolean },
-  ci: 'expected' | 'none',
+  ci: 'passed' | 'shown' | 'none',
   behalf: string | undefined,
   images = 0,
 ): string {
   const after =
-    ci === 'expected'
-      ? 'CI is running.'
-      : ran.any
-        ? 'This repository has no CI.'
-        : 'This repository has no CI, so nothing has tested it.';
+    ci === 'passed'
+      ? 'CI passed.'
+      : ci === 'shown'
+        ? 'The pull request shows where its CI stands.'
+        : ran.any
+          ? 'This repository has no CI.'
+          : 'This repository has no CI, so nothing has tested it.';
   const shown = behalf?.split('@')[0]?.trim() ?? '';
   const forWhom = shown === '' ? '' : ` on behalf of ${shown}`;
   const shows =
@@ -299,6 +301,9 @@ export function openedText(
       : ` It shows ${images} ${images === 1 ? 'image' : 'images'} of the change at the top.`;
   return `I opened a pull request for this${forWhom}: ${link}. ${ran.text} ${after}${shows} It needs a review and a merge.`;
 }
+
+/** What a hold says of a pull request kept a draft, so nobody reads it as asking for a review. */
+const notReady = 'It is a draft, not ready for review.';
 
 /**
  * The comment a card gets when CI stopped its pull request, which stays a draft.
@@ -316,14 +321,14 @@ export function ciStoppedText(
   ran: string,
 ): string {
   if (stopped.reason === 'unverified')
-    return `I left my pull request ${link} as a draft: this repository has no CI, so nothing has tested it. ${ran}`;
+    return `I left my pull request ${link} as a draft: this repository has no CI, so nothing has tested it. ${ran} ${notReady}`;
   if (stopped.reason === 'timed_out')
-    return `I left my pull request ${link} as a draft: its CI did not finish within the time this workspace allows${stopped.checks.length === 0 ? '' : ` (still waiting on ${stopped.checks.join(', ')})`}.`;
+    return `I left my pull request ${link} as a draft: its CI did not finish within the time this workspace allows${stopped.checks.length === 0 ? '' : ` (still waiting on ${stopped.checks.join(', ')})`}. ${notReady}`;
   return `CI failed on my pull request ${link}: ${stopped.checks.join(', ')}. It stays a draft until those checks pass.`;
 }
 
 /**
- * The comment a card gets when the verifier held the change, so its pull request stays a draft for a person to review.
+ * The comment a card gets when the verifier held the change, so its pull request stays a draft for a person to decide on: the only words about a draft, which say it is not ready for review.
  * @param link The pull request's link.
  * @param riskReason The verifier's reason for the risk.
  * @param question What the verifier said a person must judge, when it said.
@@ -339,9 +344,9 @@ export function heldText(
   const because = heldBecause(riskReason, question);
   switch (how) {
     case 'opened':
-      return `I opened my pull request ${link} as a draft ${because}`;
+      return `I opened my pull request ${link} as a draft ${because} ${notReady}`;
     case 'kept':
-      return `My pull request ${link} stays a draft after the latest push ${because}`;
+      return `My pull request ${link} stays a draft after the latest push ${because} ${notReady}`;
     case 'ready':
       return `My pull request ${link} should be a draft ${because} This forge cannot turn it back into one, so it stays ready for review.`;
     default:

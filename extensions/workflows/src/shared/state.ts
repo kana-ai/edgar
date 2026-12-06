@@ -665,7 +665,7 @@ const CatchUp = z
   })
   .default(noCatchUp);
 
-/** After the draft pull request was opened, whether the forge said its repository is private, false for a state stored before it did, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, its catch-ups with the base, the head the verifier judged again with CI's result, absent before it did, how many pushes revisions handed over, absent before the first, whether the last push handed over came with no check of Edgar's run on it, whether Edgar last left the pull request a draft or ready and the head it decided on, absent before it first decided, so a person's later choice holds on that head and every new head gets a fresh decision, and the choice a person had made that the last decision overrode, which the card hears, and what CI reported on the head the verifier's second look read, absent before it read any. */
+/** After the draft pull request was opened, whether the forge said its repository is private, false for a state stored before it did, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, its catch-ups with the base, the head the verifier judged again with CI's result, absent before it did, how many pushes revisions handed over, absent before the first, whether the last push handed over came with no check of Edgar's run on it, whether Edgar last left the pull request a draft or ready and the head it decided on, absent before it first decided, so a person's later choice holds on that head and every new head gets a fresh decision, and the choice a person had made that the last decision overrode, which the card hears, what CI reported on the head the verifier's second look read, absent before it read any, and whether nobody was told of the pull request yet, set when it opens as a draft and dropped once it is announced ready for review, absent for a state stored before this was kept, whose pull request was announced when it opened. */
 export const Drafted = Committed.extend({
   pull: z.strictObject({
     number: z.int().min(1),
@@ -682,6 +682,7 @@ export const Drafted = Committed.extend({
   markedAt: commitId.exactOptional(),
   overrode: z.enum(['draft', 'ready']).exactOptional(),
   reports: CiEvidence.exactOptional(),
+  unannounced: z.literal(true).exactOptional(),
 });
 
 /** A person's instruction for the next round, given beside an option or alone. */
@@ -783,6 +784,14 @@ export const PullClosed = z.object({
     .string()
     .regex(/^[0-9a-f]{40}$/)
     .optional(),
+});
+
+/** What the merge wait ends with when a person marked ready for review a pull request nobody was told of yet: its number, link and the head the forge read. */
+export const PullReadied = z.strictObject({
+  number: z.int(),
+  state: z.literal('ready'),
+  url: z.string(),
+  head: commitId,
 });
 
 /** What the merge wait ends with when the pull request conflicts with its base: its number, link and the head the forge read. */

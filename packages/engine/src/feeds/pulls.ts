@@ -34,13 +34,14 @@ import { writerUnderWay } from './revisions';
 
 const repositoryPattern = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9_.-]{1,100}$/;
 
-/** The input of a step that waits on `pull.closed`: which forge mount, repository and pull request to watch. */
+/** The input of a step that waits on `pull.closed`: which forge mount, repository and pull request to watch, and with `announce`, that nobody was told of the pull request yet, so the wait also ends once a person marks it ready for review. */
 export const PullWatch = z.strictObject({
   mount: z.string().min(1).max(63),
   repository: z.custom<RepositoryName>(
     (value) => typeof value === 'string' && repositoryPattern.test(value),
   ),
   number: z.int().min(1),
+  announce: z.literal(true).exactOptional(),
 });
 
 /** What one watch pass did: pull requests read, runs signalled on a merge, a close or a conflict, and the runs whose read or send failed, with why. */
@@ -120,19 +121,26 @@ export function waitingRuns(database: Database, signal: string, bounds: ClaimBou
 }
 
 /**
- * What the forge's word on a watched pull request tells its run: merged or closed ends the wait; an open one that conflicts with its base wakes it to catch up, once per head; an open one that merges, or whose mergeable state is unknown, as while the forge works it out, waits for the next pass.
+ * What the forge's word on a watched pull request tells its run: merged or closed ends the wait; an open one that conflicts with its base wakes it to catch up, once per head; an open one nobody was told of yet that a person marked ready for review wakes it to announce it, once; any other open one, as one whose mergeable state is unknown while the forge works it out, waits for the next pass.
  * @param pull The pull request as the forge reports it.
+ * @param announce Whether nobody was told of the pull request yet, as its watch says.
  * @returns The signal's dedupe key and payload, or undefined while the run keeps waiting.
  */
 export function wordOf(
   pull: PullRequest,
+  announce = false,
 ): { readonly dedupeKey: string; readonly payload: JsonValue } | undefined {
   const { number, state, url } = pull;
+  if (state === 'open' && pull.mergeable === 'conflicting')
+    return {
+      dedupeKey: `${number}:conflicting:${pull.headSha}`,
+      payload: { number, state: 'conflicting', url, head: pull.headSha },
+    };
   if (state === 'open')
-    return pull.mergeable === 'conflicting'
+    return announce && !pull.draft
       ? {
-          dedupeKey: `${number}:conflicting:${pull.headSha}`,
-          payload: { number, state: 'conflicting', url, head: pull.headSha },
+          dedupeKey: `${number}:ready`,
+          payload: { number, state: 'ready', url, head: pull.headSha },
         }
       : undefined;
   return {
@@ -276,7 +284,7 @@ async function taken(
 }
 
 /**
- * Reads one watched pull request and signals its run once the forge says it was merged, closed or conflicts with its base.
+ * Reads one watched pull request and signals its run once the forge says it was merged, closed, conflicts with its base, or, for one nobody was told of yet, is ready for review.
  * @param database The typed database.
  * @param row The waiting run and its step input.
  * @param options The forges, release and stop signal.
@@ -293,7 +301,7 @@ async function watchOne(
   if (forge === undefined) return faultOf('forge_unmounted');
   const pull = await forge.pull(watch.data.repository, watch.data.number, options.signal);
   if (!pull.ok) return faultOf('pull', pull.error);
-  const word = wordOf(pull.value);
+  const word = wordOf(pull.value, watch.data.announce === true);
   if (word === undefined)
     return (
       (await toldClosed(database, row, watch.data)) ??
@@ -321,7 +329,7 @@ async function watchOne(
 }
 
 /**
- * One watch pass, whose forge calls are background work: first, once per interval across every worker, the comments kept for busy runs that nothing else will take are acted on, as `settleKept` says, each run on its own so one that fails is reported and never stops the pass (when even the claim of the sweep or the list of those runs cannot be read, the claim of waiting runs right after reports the database failure); then each run waiting on `pull.closed` whose check is due is claimed under a lease, so one worker checks it per interval, the pass starting no check that could outlive the lease, and gets the forge's word on its pull request; merged, closed or a conflict sends the signal once, so the run goes on and decides; on one still open, the comments kept for it are taken and the comments written since the wait began go to the comment intake. A run the pass did not check, as when it stopped for its budget or a shutdown, or whose check a shutdown cut off, which counts as no failure, is due again at once.
+ * One watch pass, whose forge calls are background work: first, once per interval across every worker, the comments kept for busy runs that nothing else will take are acted on, as `settleKept` says, each run on its own so one that fails is reported and never stops the pass (when even the claim of the sweep or the list of those runs cannot be read, the claim of waiting runs right after reports the database failure); then each run waiting on `pull.closed` whose check is due is claimed under a lease, so one worker checks it per interval, the pass starting no check that could outlive the lease, and gets the forge's word on its pull request; merged, closed, a conflict, or a person marking ready a pull request nobody was told of yet sends the signal once, so the run goes on and decides; on one still open, the comments kept for it are taken and the comments written since the wait began go to the comment intake. A run the pass did not check, as when it stopped for its budget or a shutdown, or whose check a shutdown cut off, which counts as no failure, is due again at once.
  * @param database The typed database.
  * @param options The forges, release, stop signal, pass size, check interval and check budget.
  * @returns The tally, or the database failure of the claim or of giving unchecked runs back.

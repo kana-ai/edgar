@@ -63,6 +63,7 @@ import {
 import { busyWait } from '../card/checks';
 import { teamOnly } from '../card/guards';
 import { moved } from '../card/tracker';
+import { restingStage } from '../card/announce';
 import { carried, Reply, reread } from '../shared/reply';
 import { fencedComment, replyTo, ThreadInput, type ThreadPorts } from './thread';
 import { runChecks } from '../verdicts/verify';
@@ -837,8 +838,29 @@ function replyOf(vetting: z.infer<typeof Vetting>): z.infer<typeof VetReply> {
   };
 }
 
+/** What card.revise reads of whether anybody was told of the revised run's pull request yet; a run from before this was kept was told when it opened. */
+const ToldParent = z.object({ unannounced: z.literal(true).exactOptional() });
+
 /**
- * Follows a person's answer to the question card.to-pr's clearance asked before the revision's push, first moving the card back to review from the wait the question moved it to, and back to Edgar from the person it was handed to: ship pushes it with the verdict it was asked about; stop pushes nothing and says so in the comment's thread.
+ * The stage the card goes back to after the revision's question: review once the revised run's pull request was announced, working while it is a draft nobody was told of, as `restingStage` decides.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @returns The stage, or the failure of a read.
+ */
+async function stageOf(
+  ports: RevisePorts,
+  context: LocalContext,
+): Promise<Result<'review' | 'working', CallFailure>> {
+  const taken = await carried(ports, context, 'slot', Taken);
+  if (!taken.ok) return taken;
+  const parent = await ports.parent(context, taken.value.input.runId);
+  if (!parent.ok) return parent;
+  const read = ToldParent.safeParse(parent.value);
+  return ok(restingStage(read.success ? read.data : {}));
+}
+
+/**
+ * Follows a person's answer to the question card.to-pr's clearance asked before the revision's push, first moving the card back from the wait the question moved it to, to the stage it rests in while the revised run waits, and back to Edgar from the person it was handed to: ship pushes it with the verdict it was asked about; stop pushes nothing and says so in the comment's thread.
  * @param ports The ports.
  * @param context The step's context.
  * @param answer The person's answer.
@@ -851,8 +873,10 @@ async function releasedRevision(
 ): Promise<Result<Jump<'commit' | 'replied', z.infer<typeof Revised>>, CallFailure>> {
   const state = await carried(ports, context, 'hold', Vetted);
   if (!state.ok) return state;
+  const stage = await stageOf(ports, context);
+  if (!stage.ok) return stage;
   const { vetting, claimed: _claimed, ...reviewed } = state.value;
-  await moved(ports, context, reviewed, 'review', 'edgar');
+  await moved(ports, context, reviewed, stage.value, 'edgar');
   if (answer.answer === 'stop')
     return heldRevision(ports, context, reviewed, problem(errors, 'error_revision_stopped'));
   const revised = await judgedRevision(ports, context, reviewed, vetting);

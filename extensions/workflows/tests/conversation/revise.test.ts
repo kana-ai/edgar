@@ -819,6 +819,16 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(moves(state)).toEqual(['waiting:requester', 'review:edgar']);
   });
 
+  test('the answer moves the card back to working, never to review, while the revised pull request is a draft nobody was told of', async () => {
+    const state = await revisable();
+    state.parent = { ...z.record(z.string(), z.unknown()).parse(state.parent), unannounced: true };
+    state.project = { ...state.project, approvals: ['push_branch'] };
+    await drive(flow(state), state, comment);
+    state.answers.push({ answer: 'ship' });
+    await drive(flow(state), state, state.stored.get('hold'), 'hold');
+    expect(moves(state)).toEqual(['waiting:requester', 'working:edgar']);
+  });
+
   test('a fix that touches a protected path is refused in the thread before the verifier, never at the push', async () => {
     const state = await revisable();
     state.project = { ...state.project, protected: ['src/form.ts'] };

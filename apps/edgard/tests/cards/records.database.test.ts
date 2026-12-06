@@ -1544,6 +1544,40 @@ describe('the parent port', () => {
     });
   });
 
+  test('says nobody was told of the pull request while its newest state or merge wait keeps it unannounced, and no longer once a merge wait stops asking', async () => {
+    const parent = await runOf('revising');
+    const child = await runOf('revising');
+    const read = async () => {
+      const found = await parentOf(fresh.database)({ runId: child, step: 'taken' }, parent);
+      return found.ok ? found.value : found.error.retry;
+    };
+    const watch = { mount: 'github', repository: 'acme/web', number: 7 };
+    await stepOf(parent, { name: 'opened', seq: 12, iteration: 0, input: { branch: 'b' } });
+    const opened = await read();
+    await stepOf(parent, {
+      name: 'ci-1',
+      seq: 14,
+      iteration: 0,
+      input: { branch: 'b', unannounced: true },
+    });
+    const drafted = await read();
+    await stepOf(parent, {
+      name: 'merge',
+      seq: 20,
+      iteration: 0,
+      input: { ...watch, announce: true },
+    });
+    const waiting = await read();
+    await stepOf(parent, { name: 'merge', seq: 31, iteration: 1, input: watch });
+    const announced = await read();
+    expect([opened, drafted, waiting, announced]).toEqual([
+      { branch: 'b' },
+      { branch: 'b', unannounced: true },
+      { branch: 'b', unannounced: true },
+      { branch: 'b' },
+    ]);
+  });
+
   test('refuses a run that never opened a pull request, or is not a run id, for good', async () => {
     const parent = await runOf('revising');
     const child = await runOf('revising');

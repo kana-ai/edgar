@@ -3,7 +3,6 @@ import {
   ok,
   operationId,
   problem,
-  protectedPaths,
   type CallFailure,
   type CallKey,
   type CheckRun,
@@ -15,14 +14,15 @@ import {
 import {
   Cancel,
   Jump,
+  PullWatch,
   type DeployWatch,
   type LocalContext,
-  type PullWatch,
   type StepContext,
 } from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '../error';
-import { pullTitle, type CiState } from './body';
+import type { CiState } from './body';
+import { announce } from './announce';
 import { decideCi, type CiAction, type CiInput } from '../verdicts/ci';
 import { unjudged } from './revet';
 import { deployWatchOf } from './deploy';
@@ -31,9 +31,7 @@ import {
   closedText,
   heldText,
   overrodeText,
-  openedText,
   pullLink,
-  pullsReady,
   ranOf,
 } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
@@ -54,6 +52,7 @@ import {
   type PullClosed,
   type PullConflict,
   type PullPushed,
+  type PullReadied,
   type Vetted,
 } from '../shared/state';
 
@@ -476,26 +475,12 @@ export async function rechecked(
 }
 
 /**
- * Tells the card the pull request is open, in words that fit what checked it and how many images of the change it shows.
- * @param ports The ports.
- * @param context The step's context, whose transaction the comment joins.
+ * Keeps that nobody was told of the pull request yet: it just opened as a draft, and nothing announces it until it is ready for review.
  * @param state The drafted state.
- * @returns The same state.
+ * @returns The state marked unannounced.
  */
-export async function opened(
-  ports: CardPorts,
-  context: LocalContext,
-  state: DraftedState,
-): Promise<Result<DraftedState, CallFailure>> {
-  const link = pullLink(state.project.repository, state.pull);
-  const behalf = state.input.item.requestedBy?.name;
-  const images = (state.evidence ?? []).reduce(
-    (count, entry) => count + ('images' in entry ? Object.keys(entry.images ?? {}).length : 0),
-    0,
-  );
-  const text = openedText(link, ranOf(state), state.project.ci, behalf, images);
-  await comment(ports, context, state, 'opened', text);
-  return ok(state);
+export function opened(state: DraftedState): Result<DraftedState, CallFailure> {
+  return ok({ ...state, unannounced: true });
 }
 
 /**
@@ -644,7 +629,7 @@ async function markedAs(
 }
 
 /**
- * What the merge wait watches: the forge mount, repository and pull request.
+ * What the merge wait watches: the forge mount, repository and pull request, and whether nobody was told of it yet, so the wait also hears a person mark it ready.
  * @param state The ready state.
  * @returns The watch, the input the engine's pull watcher reads.
  */
@@ -653,23 +638,12 @@ function watchOf(state: DraftedState): z.infer<typeof PullWatch> {
     mount: state.project.mount,
     repository: state.project.repository,
     number: state.pull.number,
+    ...(state.unannounced === true ? { announce: true } : {}),
   };
 }
 
 /**
- * The project's notices whose paths the change touched in any review round.
- * @param state The drafted state.
- * @returns Each notice's text, in the project's order.
- */
-function touchedNotices(state: DraftedState): readonly string[] {
-  const changed = [...new Set(state.rounds.flatMap((round) => round.changedPaths))];
-  return state.project.notices
-    .filter((notice) => protectedPaths(state.slot.path, notice.paths, changed).length > 0)
-    .map((notice) => notice.text);
-}
-
-/**
- * After the ready step: a pull request CI stopped tells the card why and ends the run, unless no check ran on it, neither Edgar's nor a CI's; a ready one, and a draft no check ran on or the verifier held, which first tells the card in one line why it stays a draft, once for the change and once for each push a revision handed over, and tell it in one line when the decision on a new head changed a draft or ready a person had set, move the card to review, queue the Slack notice and give the merge wait its watch, so a person reviews and merges it and comments still revise it.
+ * After the ready step: a pull request CI stopped tells the card why and ends the run, unless no check ran on it, neither Edgar's nor a CI's; a draft no check ran on or the verifier held tells the card in one line why it stays a draft, once for the change and once for each push a revision handed over, and nothing else; the card hears in one line when the decision on a new head changed a draft or ready a person had set; a ready one is announced as `announce` decides, once; then the merge wait gets its watch, so a person reviews and merges it, comments still revise it, and a person marking ready a draft nobody was told of announces it.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or notice joins.
  * @param state The drafted state after the ready step.
@@ -709,19 +683,8 @@ export async function watched(
       `overrode-${state.handed ?? 0}`,
       overrodeText(link, state.overrode),
     );
-  const { repository } = state.project;
-  const pull = {
-    repository,
-    number: state.pull.number,
-    url: state.pull.url,
-    title: pullTitle(state.plan),
-  };
-  await moved(ports, context, state, 'review');
-  const notices = touchedNotices(state);
-  const draft = state.marked === undefined ? undefined : state.marked === 'draft';
-  const ready = pullsReady(state.input, state.plan, pull, notices, draft);
-  await ports.notify(context, ready, 'pulls_ready');
-  return ok(watchOf(state));
+  const told = await announce(ports, context, state, state.marked ?? decisionOf(state));
+  return ok(watchOf(told));
 }
 
 /**
@@ -735,16 +698,72 @@ function heldHow(state: DraftedState): 'opened' | 'kept' | 'ready' {
 }
 
 /**
- * Tells the card the forge's word: merged, which moves the card to testing and waits for the fix to run when the project names its releases and the forge named the merge commit, or else moves it to done, since nothing would ever move it on, and goes to the last step; or closed without a merge, which moves the card to waiting, handed to the person who asked for the run, and hands the problem to the last step. A pull request that conflicts with its base goes to the catch-up instead, counted in the state, and a push handed over for its pull request goes to a checkout of the branch's head, CI and a fresh decision on it, unless Edgar already decided on that head and the push's verdict adds no hold; one for another pull request goes back to the wait.
+ * Reads the state the merge wait rests on: the watch step's, rid of `unannounced` once the pull request was announced since, as the wait's watch tells when it no longer asks to hear a person mark it ready, so no later decision announces it again.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @returns The state, or the failure.
+ */
+async function resting(
+  ports: CardPorts,
+  context: LocalContext,
+): Promise<Result<DraftedState, CallFailure>> {
+  const state = await carried(ports, context, 'watch', Drafted);
+  if (!state.ok) return state;
+  const watch = await carried(ports, context, 'merge', PullWatch);
+  if (!watch.ok) return watch;
+  if (watch.value.announce === true) return state;
+  const { unannounced: _unannounced, ...announced } = state.value;
+  return ok(announced);
+}
+
+/**
+ * Follows a word that leaves the pull request open: a push handed over for its pull request goes to a checkout of the branch's head, CI and a fresh decision on it, unless Edgar already decided on that head and the push's verdict adds no hold, and one for another pull request goes back to the wait; a conflict with its base goes to the catch-up, counted in the state; a person marking ready a draft nobody was told of announces it, as `announce` decides, and goes back to the wait.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the announcement joins.
+ * @param state The state the wait rests on.
+ * @param word What the merge wait received.
+ * @returns The jump.
+ */
+async function reopened(
+  ports: CardPorts,
+  context: LocalContext,
+  state: DraftedState,
+  word: z.infer<typeof PullConflict> | z.infer<typeof PullPushed> | z.infer<typeof PullReadied>,
+): Promise<
+  Jump<'catch-up-merge' | 'pushed-slot', DraftedState> | Jump<'merge', z.infer<typeof PullWatch>>
+> {
+  switch (word.state) {
+    case 'pushed':
+      return takes(state, word)
+        ? new Jump('pushed-slot', handedOver(ports, state, word))
+        : new Jump('merge', watchOf(state));
+    case 'conflicting': {
+      const counted = { ...state.catchUp, count: state.catchUp.count + 1 };
+      return new Jump('catch-up-merge', { ...state, catchUp: counted });
+    }
+    case 'ready':
+      return new Jump('merge', watchOf(await announce(ports, context, state, 'ready')));
+    default:
+      word satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
+/**
+ * Tells the card the forge's word: merged, which moves the card to testing and waits for the fix to run when the project names its releases and the forge named the merge commit, or else moves it to done, since nothing would ever move it on, and goes to the last step; or closed without a merge, which moves the card to waiting, handed to the person who asked for the run, and hands the problem to the last step. A word that leaves the pull request open goes on as `reopened` says.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param closed What the merge wait received.
- * @returns The deploy watch, the jump to the last step with the merge or the halt, the jump to the catch-up or to the handed-over push, or the failure.
+ * @returns The deploy watch, the jump to the last step with the merge or the halt, the jump to the catch-up, to the handed-over push or back to the wait, or the failure.
  */
 export async function merged(
   ports: CardPorts,
   context: LocalContext,
-  closed: z.infer<typeof PullClosed> | z.infer<typeof PullConflict> | z.infer<typeof PullPushed>,
+  closed:
+    | z.infer<typeof PullClosed>
+    | z.infer<typeof PullConflict>
+    | z.infer<typeof PullPushed>
+    | z.infer<typeof PullReadied>,
 ): Promise<
   Result<
     | z.infer<typeof DeployWatch>
@@ -754,19 +773,10 @@ export async function merged(
     CallFailure
   >
 > {
-  const state = await carried(ports, context, 'watch', Drafted);
+  const state = await resting(ports, context);
   if (!state.ok) return state;
-  if (closed.state === 'pushed')
-    return ok(
-      takes(state.value, closed)
-        ? new Jump('pushed-slot', handedOver(ports, state.value, closed))
-        : new Jump('merge', watchOf(state.value)),
-    );
-  if (closed.state === 'conflicting') {
-    const { catchUp } = state.value;
-    const counted = { ...catchUp, count: catchUp.count + 1 };
-    return ok(new Jump('catch-up-merge', { ...state.value, catchUp: counted }));
-  }
+  if (closed.state === 'pushed' || closed.state === 'conflicting' || closed.state === 'ready')
+    return ok(await reopened(ports, context, state.value, closed));
   const link = pullLink(state.value.project.repository, closed);
   await comment(ports, context, state.value, closed.state, closedText(link, closed.state));
   if (closed.state !== 'merged') {
