@@ -3779,6 +3779,9 @@ describe('cardToPr limits', () => {
       `comment:ended:${run}`,
       `I left my pull request ${pullLink} as a draft: its CI did not finish within the time this workspace allows. It is a draft, not ready for review.`,
     ]);
+    expect(state.stored.get('ended')).toMatchObject({
+      watch: { mount: 'github', repository: 'octo/example', number: 7, announce: true },
+    });
   });
 
   test('CI still running within ci_wait_minutes keeps waiting', async () => {
