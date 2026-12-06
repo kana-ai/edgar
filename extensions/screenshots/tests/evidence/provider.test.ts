@@ -8,7 +8,8 @@ import {
   SandboxProgram,
   type Sandbox,
 } from '@edgar/core';
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
+import * as files from 'node:fs/promises';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -289,6 +290,21 @@ describe('screenshots', () => {
     const { given, ran } = await ask([left({ 'found.json': { kind: 'none' } })], [path], checkout);
     expect(planIn(ran[0])).toEqual({ task: 'find', changed: [path] });
     expect(given.ok ? given.value.section : '').toContain(`such as \`${path}\``);
+    await rm(checkout, { recursive: true });
+  });
+
+  test('reads the settings of each folder once in a look, however many scripts below it changed', async () => {
+    const checkout = await mkdtemp(join(tmpdir(), 'screenshots-checkout-'));
+    await mkdir(join(checkout, 'src/components'), { recursive: true });
+    await writeFile(join(checkout, 'package.json'), '{"dependencies":{"express":"5.0.0"}}');
+    const reads = spyOn(files, 'readFile');
+    const paths = ['src/components/a.js', 'src/components/b.js', 'src/c.js'];
+    await ask([left({ 'found.json': { kind: 'none' } })], paths, checkout);
+    const settings = reads.mock.calls.filter(
+      ([path]) => typeof path === 'string' && path.endsWith('package.json'),
+    );
+    reads.mockRestore();
+    expect(settings).toHaveLength(1);
     await rm(checkout, { recursive: true });
   });
 

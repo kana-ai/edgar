@@ -935,22 +935,31 @@ export async function reviewRetaken(
   const held = await ports.pullHeld(context, state.pull.url);
   if (!held.ok) return ok({ ...state, evidence: unread(ports, context, held.error), retook: head });
   if (held.value) return ok(state);
-  if (pushed === undefined && !(await unchanged(ports, state, signal)))
-    return ok({ ...state, evidence: unshown(ports, context), retook: head });
+  const missing = pushed === undefined ? await unshownAt(ports, context, state, signal) : [];
+  if (missing.length > 0) return ok({ ...state, evidence: missing, retook: head });
   const evidence = await takenAgain(ports, context, { state, head }, signal, collectSeconds);
   return ok({ ...state, evidence, retook: head });
 }
 
 /**
- * Tells whether the checkout still holds the change the review read, with no fix it did not push.
+ * Tells why the pictures of the head the review read cannot be taken: its checkout cannot be read, or may hold a fix it did not push, which a diff cut to its limit cannot rule out.
  * @param ports The ports.
+ * @param context The step's context.
  * @param state The posted state, with the diff the review read.
  * @param signal Stops the read.
- * @returns True when it does; a checkout that cannot be read does not.
+ * @returns An entry with the code for each provider, none when the checkout holds the change the review read.
  */
-async function unchanged(ports: CardPorts, state: Posted, signal: AbortSignal): Promise<boolean> {
+async function unshownAt(
+  ports: CardPorts,
+  context: StepContext,
+  state: Posted,
+  signal: AbortSignal,
+): Promise<EvidenceEntry[]> {
   const tree = await ports.tree(state.slot, signal);
-  return tree.ok && bounded(tree.value.text).text === state.diff.text;
+  if (!tree.ok) return unread(ports, context, tree.error);
+  const now = bounded(tree.value.text);
+  const same = !now.cut && !state.diff.cut && now.text === state.diff.text;
+  return same ? [] : unshown(ports, context);
 }
 
 /**

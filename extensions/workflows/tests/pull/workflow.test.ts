@@ -19,7 +19,12 @@ import { performedText } from '../../src/shared/messages';
 import { unjudged } from '../../src/card/revet';
 import { pullReview } from '../../src/pull/workflow';
 import type { TreeFacts } from '../../src/shared/ports';
-import { bouncerFindingLimit, reviewerFindingLimit, upheldLimit } from '../../src/shared/state';
+import {
+  bouncerFindingLimit,
+  diffLimit,
+  reviewerFindingLimit,
+  upheldLimit,
+} from '../../src/shared/state';
 import { base, drive, made, ports, run, unexpected, world, type World } from '../shared/world';
 
 /** The head of the pull request under review. */
@@ -664,6 +669,33 @@ describe('pullReview', () => {
     expect(heard).toEqual([]);
     expect(broken.reviews[0]?.body).toContain(
       'The evidence from `screens` could not be collected: `error_evidence_unshown`.',
+    );
+  });
+
+  test('a review that fixes first and pushes nothing takes no pictures it cannot prove show the head it read: a diff cut to its limit, or a checkout it cannot read, says why', async () => {
+    const cut = world();
+    const asked = pictured(cut);
+    reviewing(cut, [onHunk]);
+    cut.tree = { ...cut.tree, text: `${cut.tree.text}${'+  line();\n'.repeat(diffLimit / 10)}` };
+    cut.replies.fix = JSON.stringify({ refusal: 'The edit was refused.' });
+    await drive(fixing(cut), cut, team);
+    expect(asked).toEqual([]);
+    expect(cut.reviews[0]?.body).toContain(
+      'The evidence from `screens` could not be collected: `error_evidence_unshown`.',
+    );
+    const unreadable = world();
+    const heard = pictured(unreadable);
+    reviewing(unreadable, [onHunk]);
+    unreadable.replies.fix = JSON.stringify({ refusal: 'The edit was refused.' });
+    unreadable.effects.fix = [
+      (next) => {
+        next.treeFailures.push(base);
+      },
+    ];
+    await drive(fixing(unreadable), unreadable, team);
+    expect(heard).toEqual([]);
+    expect(unreadable.reviews[0]?.body).toContain(
+      'The evidence from `screens` could not be collected: `error_evidence_unread`.',
     );
   });
 

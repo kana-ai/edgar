@@ -266,23 +266,25 @@ interface Drawing {
   readonly telling: readonly string[];
 }
 
+/** What one look at the changed files read of the checkout so far: the names in each folder, and whether each package's settings name a package pages are drawn with. */
+interface Look {
+  readonly names: Map<string, readonly string[]>;
+  readonly settings: Map<string, boolean>;
+}
+
 /**
  * Reads the names in a folder of the checkout, each folder once.
  * @param checkout The run's checkout.
  * @param folder The folder, `.` for the top.
- * @param read The folders read so far, with their names.
+ * @param look What the look read so far.
  * @returns The names, none when it cannot be read.
  */
-async function namesIn(
-  checkout: string,
-  folder: string,
-  read: Map<string, readonly string[]>,
-): Promise<readonly string[]> {
-  const known = read.get(folder);
+async function namesIn(checkout: string, folder: string, look: Look): Promise<readonly string[]> {
+  const known = look.names.get(folder);
   if (known !== undefined) return known;
   const names = await fromPromise(() => readdir(join(checkout, folder)), describeThrown);
   const found = names.ok ? names.value : [];
-  read.set(folder, found);
+  look.names.set(folder, found);
   return found;
 }
 
@@ -290,32 +292,48 @@ async function namesIn(
  * Says where a script or a picture of the checkout is: below a folder that holds the files of a page, the settings of a framework, or a `package.json` that names one, the top of the repository too, in a package of the workspace that a folder of pages may use, or neither.
  * @param checkout The run's checkout.
  * @param path The file.
- * @param read The folders read so far, with their names.
+ * @param look What the look read so far.
  * @returns Where it is.
  */
 async function placed(
   checkout: string,
   path: string,
-  read: Map<string, readonly string[]>,
+  look: Look,
 ): Promise<'pages' | 'package' | 'neither'> {
   let packaged = false;
   for (const folder of foldersOf(path).reverse()) {
-    const names = await namesIn(checkout, folder, read);
+    const names = await namesIn(checkout, folder, look);
     const settings = names.includes('package.json');
     if (names.some((name) => marks(name))) return 'pages';
-    if (settings && (await drawsPages(checkout, inside(folder, 'package.json')))) return 'pages';
+    if (settings && (await drawsPages(checkout, inside(folder, 'package.json'), look)))
+      return 'pages';
     packaged ||= folder !== '.' && settings;
   }
   return packaged ? 'package' : 'neither';
 }
 
 /**
- * Tells whether the settings of a package name a package that pages are drawn with, such as a framework or its build tool.
+ * Tells whether the settings of a package name a package that pages are drawn with, such as a framework or its build tool, reading each once in a look.
  * @param checkout The run's checkout.
  * @param path The settings.
+ * @param look What the look read so far.
  * @returns True when they do.
  */
-async function drawsPages(checkout: string, path: string): Promise<boolean> {
+async function drawsPages(checkout: string, path: string, look: Look): Promise<boolean> {
+  const known = look.settings.get(path);
+  if (known !== undefined) return known;
+  const draws = await namesDrawing(checkout, path);
+  look.settings.set(path, draws);
+  return draws;
+}
+
+/**
+ * Reads the settings of a package and tells whether they name a package that pages are drawn with.
+ * @param checkout The run's checkout.
+ * @param path The settings.
+ * @returns True when they do; settings that cannot be read do not.
+ */
+async function namesDrawing(checkout: string, path: string): Promise<boolean> {
   const text = await fromPromise(() => readFile(join(checkout, path), 'utf8'), describeThrown);
   const read = text.ok ? fromThrowing((): unknown => JSON.parse(text.value), describeThrown) : text;
   if (!read.ok || !isFields(read.value)) return false;
@@ -330,13 +348,13 @@ async function drawsPages(checkout: string, path: string): Promise<boolean> {
  * Weighs one changed file: whether a collection looks at it, and whether it says why when no picture shows it.
  * @param checkout The run's checkout.
  * @param path The file.
- * @param read The folders read so far, with their names.
+ * @param look What the look read so far.
  * @returns Whether it is looked at and whether it tells.
  */
 async function weighed(
   checkout: string,
   path: string,
-  read: Map<string, readonly string[]>,
+  look: Look,
 ): Promise<{ readonly looked: boolean; readonly tells: boolean }> {
   const weight = weightOf(path);
   switch (weight) {
@@ -344,13 +362,13 @@ async function weighed(
     case 'setting':
       return { looked: true, tells: true };
     case 'package': {
-      const draws = await drawsPages(checkout, path);
+      const draws = await drawsPages(checkout, path, look);
       return { looked: draws, tells: draws };
     }
     case 'compiler':
       return { looked: true, tells: false };
     case 'loose': {
-      const where = await placed(checkout, path, read);
+      const where = await placed(checkout, path, look);
       return { looked: where !== 'neither', tells: where === 'pages' };
     }
     case 'none':
@@ -370,11 +388,11 @@ async function weighed(
 async function drawing(checkout: string, changedPaths: readonly string[]): Promise<Drawing> {
   const files: string[] = [];
   const telling: string[] = [];
-  const read = new Map<string, readonly string[]>();
+  const look: Look = { names: new Map(), settings: new Map() };
   let characters = 0;
   for (const path of changedPaths) {
     if (files.length === planned.files) break;
-    const { looked, tells } = await weighed(checkout, path, read);
+    const { looked, tells } = await weighed(checkout, path, look);
     if (!looked) continue;
     characters += path.length;
     if (characters > planned.characters) break;
