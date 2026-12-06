@@ -1035,7 +1035,7 @@ export function ended(outcome: Done | z.infer<typeof Halt>): Result<Done | Cance
 const risks = ['low', 'medium', 'high'] as const;
 
 /**
- * Joins the verdict the run keeps with a revision's verdict on what it pushed, so neither is lost: a hold from either side holds, with its reason, question and recommendation, the higher risk wins, and what no check proved is listed once from both, the revision's first.
+ * Joins the verdict the run keeps with a revision's verdict on what it pushed, so neither is lost: a hold from either side holds, with its reason, question and recommendation, the higher risk wins, and what no check proved and the checks only a person can run are each listed once from both, the revision's first.
  * @param kept The run's verdict.
  * @param pushed The revision's verdict.
  * @returns The joined verdict.
@@ -1053,6 +1053,8 @@ function joined(
     .slice(0, 50);
   const { question, recommendation } = holding ?? {};
   const leftOpen = pushed.leftOpen ?? kept.leftOpen;
+  const checks = [...(pushed.personChecks ?? []), ...(kept.personChecks ?? [])];
+  const personChecks = [...new Set(checks)].slice(0, 50);
   return {
     untested,
     risk: higher.risk,
@@ -1063,6 +1065,7 @@ function joined(
     ...(recommendation === undefined ? {} : { recommendation }),
     ...(leftOpen === undefined ? {} : { leftOpen }),
     ...(holding?.unjudged === true ? { unjudged: true } : {}),
+    ...(personChecks.length === 0 ? {} : { personChecks }),
   };
 }
 

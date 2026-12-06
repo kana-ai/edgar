@@ -1,0 +1,5 @@
+### Changed
+
+- A review finding whose only demand is a proof the session cannot give, such as a live run against a real database server, no longer blocks a change. The reviewer and the bouncer are told the session has no network, no containers and no external services or real databases, and mark such a finding `"personCheck": true`. A person check never goes to the fixer, never holds the review loop open and never stops a push, in `card.to-pr` and `card.revise` alike. The pull request stays a draft whose question names each person check, and its body lists them under "Checks a person must run". Code defects still block as before.
+- When a review stops a change, the card names each finding the review still upholds on its own line with its file, says the edits were not pushed and lists their files, and says what a person can do next.
+- A card comment that says why a run ended no longer names an internal step, and the run page link reads "Open run ENG-412". A step that reached its stage's time limit names the stage, as the project file does.

@@ -262,7 +262,7 @@ function askedAgain(state: Pick<z.infer<typeof Seen>, 'input'>): string[] {
 }
 
 /**
- * One finding on one line: its id, its path with the lines it is about and how much it matters when the reviewer gave them, and what is wrong, as in `F1 src/a.ts:12-14 [major]: Submits twice.`.
+ * One finding on one line: its id, its path with the lines it is about and how much it matters when the reviewer gave them, whether only a person can check it, and what is wrong, as in `F1 src/a.ts:12-14 [major]: Submits twice.`.
  * @param finding The finding.
  * @returns The line.
  */
@@ -275,8 +275,13 @@ export function findingLine(finding: Finding): string {
         ? `:${line.start}`
         : `:${line.start}-${line.end}`;
   const weight = severity === undefined ? '' : ` [${severity}]`;
-  return `${finding.id} ${finding.path}${span}${weight}: ${finding.summary}`;
+  const person = finding.personCheck === true ? ' [person check]' : '';
+  return `${finding.id} ${finding.path}${span}${weight}${person}: ${finding.summary}`;
 }
+
+/** What the session that makes and checks a change cannot do, which the reviewer and the bouncer read, so a finding that only asks for such a proof goes to a person instead of blocking the change. */
+const sessionLimits =
+  'The session that makes and checks this change has no network, no containers, and no external services or real databases. A finding whose only demand is a proof that needs one of them, such as a live run against a real database server, is not a code defect: mark it "personCheck": true, and a person runs that check before the merge, while the change goes on. Never mark a defect the code or a test in this session can show.';
 
 /** How a reviewer places a finding and says why, which both reviews ask for. */
 const placing =
@@ -324,7 +329,7 @@ function earlierChanges(rounds: readonly RoundFacts[]): string[] {
 }
 
 /**
- * Fences the earlier review rounds with the bouncer's drop reasons, so a dropped finding is not raised again without new evidence.
+ * Fences the earlier review rounds with the bouncer's drop reasons and the checks left for a person, so neither is raised again without new evidence.
  * @param rounds The review rounds so far.
  * @returns The note and the fenced rounds, or nothing before the first round.
  */
@@ -333,12 +338,16 @@ function history(rounds: readonly RoundFacts[]): string[] {
   const lines = rounds.flatMap((round) => [
     `Round ${round.round}:`,
     ...round.upheld.map((finding) => `- upheld ${findingLine(finding)}`),
+    ...(round.personChecks ?? []).map((finding) => `- for a person ${findingLine(finding)}`),
     ...round.dropped.map(
       ({ finding, reason }) => `- dropped ${findingLine(finding)} Why: ${reason}`,
     ),
   ]);
+  const waiting = rounds.some((round) => (round.personChecks ?? []).length > 0)
+    ? ' Findings for a person wait for a person to run them; do not raise them again.'
+    : '';
   return [
-    'Earlier review rounds: upheld findings went to the fixer, and dropped ones could not be reproduced. Do not raise a dropped finding again unless you have new evidence.',
+    `Earlier review rounds: upheld findings went to the fixer, and dropped ones could not be reproduced. Do not raise a dropped finding again unless you have new evidence.${waiting}`,
     fence(untrusted(lines.join('\n')), 'earlier review rounds'),
   ];
 }
@@ -803,7 +812,8 @@ export function reviewPrompt(state: z.infer<typeof Reviewable>): string {
     ...instructed(state.instructions),
     placing,
     `Rate each finding's "severity": ${severityWords}.`,
-    `Reply with one JSON object: {"findings": [{"id": string, "path": string, "line"?: {"start": number, "end": number}, ${severityField}, "summary": string, "why": string}]}. If you could not read the change, reply {"unreviewed": string} saying what stopped you instead; never report that as a finding.`,
+    sessionLimits,
+    `Reply with one JSON object: {"findings": [{"id": string, "path": string, "line"?: {"start": number, "end": number}, ${severityField}, "summary": string, "why": string, ${personField}}]}. If you could not read the change, reply {"unreviewed": string} saying what stopped you instead; never report that as a finding.`,
     card(state),
   ].join('\n\n');
 }
@@ -860,6 +870,9 @@ const severityWords =
 
 /** How a reply rates a finding's severity, as each reviewer's and the bouncer's JSON names it. */
 const severityField = '"severity": "blocker" | "major" | "suggestion"';
+
+/** How a reply marks a finding only a person can check, as card.to-pr's reviewer and the bouncer name it. */
+const personField = '"personCheck"?: true';
 
 /**
  * The review prompt of a person's pull request: its diff, the checks that did not pass, its conversation and the earlier rounds, with the pull request's title and body last, and a reply whose findings each sit on the lines they are about.
@@ -1018,7 +1031,8 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
     'Rate the risk of the change as it will ship once the upheld findings are fixed: how likely merging it gives the people who own the code something they do not want, or breaks something. Say why in riskReason, in one sentence.',
     ...checklist(state.findings),
     ...instructed(state.instructions),
-    `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string}], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, ${severityField}, "summary": string, "evidence": string}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding above in upheld or dropped. ${evidence} Put in "own" each blocking problem you found yourself and reproduced, rated ${severityWords}, or leave it [].`,
+    sessionLimits,
+    `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string, ${personField}}], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, ${severityField}, "summary": string, "evidence": string, ${personField}}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding above in upheld or dropped. ${evidence} Uphold a finding the reviewer marked [person check] with "personCheck": true when it holds, and mark any other finding you uphold whose only demand is such a proof the same way; never drop it only because the session cannot run it. Put in "own" each blocking problem you found yourself and reproduced, rated ${severityWords}, or leave it [].`,
     card(state),
   ].join('\n\n');
 }

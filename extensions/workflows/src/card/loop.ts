@@ -218,7 +218,7 @@ function learnedFrom(state: z.infer<typeof Reviewed>, reason: string): string {
 }
 
 /**
- * Follows a review loop that stopped short of clean: the plan goes back to the planner with what the loop learned, in the same checkout, so implement, verify and review run again on top of the work already done; once the run planned again as often as it may, the run ends declined with the reason on the card, asking nobody.
+ * Follows a review loop that stopped short of clean: the plan goes back to the planner with what the loop learned, in the same checkout, so implement, verify and review run again on top of the work already done; once the run planned again as often as it may, the run ends declined, asking nobody, with the reason, each finding still upheld, the files of the edits not pushed and what a person can do next on the card.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param state The reviewed state.
@@ -234,7 +234,9 @@ async function stuck(
   const again = replanOf(state, learnedFrom(state, reason));
   if (again !== undefined) return new Jump('plan', again);
   const found = problem(errors, 'error_flow_declined', { step: 'review', reason });
-  return halted(ports, context, state, blockedText(reason), found);
+  const last = state.rounds.at(-1);
+  const left = { upheld: last?.upheld ?? [], files: last?.changedPaths ?? [] };
+  return halted(ports, context, state, blockedText(reason, left), found);
 }
 
 /** What a workflow that reviews a change does after a review round or a fixer's reply, decided once for card.to-pr and card.revise: fix, check the change again, go on clean to the verifier, or stop short of clean with why. */

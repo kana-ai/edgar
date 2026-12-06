@@ -539,12 +539,74 @@ export function refusedText(
 }
 
 /**
- * The comment a card gets when the review loop still stopped short of clean after the run planned the change again as often as it may, and the run ends declined.
- * @param reason Why the loop stopped, with the findings left.
+ * The comment a card gets when the review loop still stopped short of clean after the run planned the change again as often as it may, and the run ends declined: why, each finding still upheld, the files of the edits not pushed, and what a person can do next.
+ * @param reason Why the loop stopped.
+ * @param stop The findings still upheld and the files the edits change.
  * @returns The comment.
  */
-export function blockedText(reason: string): string {
-  return `I stopped without a pull request after planning the change again twice, the most a run may. ${sentence(clip(reason, 600))}`;
+export function blockedText(reason: string, stop: ReviewStop): string {
+  const next =
+    'To go on, fix what is listed by hand, or say on this card how to settle it and start a new run.';
+  return [
+    `I stopped without a pull request after planning the change again twice, the most a run may. ${sentence(clip(reason, 600))}`,
+    reviewStopText(stop, next),
+  ].join('\n\n');
+}
+
+/** What a review stop leaves behind: each finding the review still upholds, with the file it is about, and the files the edits change, which were not pushed. */
+interface ReviewStop {
+  readonly upheld: readonly { readonly summary: string; readonly path: string }[];
+  readonly files: readonly string[];
+}
+
+/** The most findings and files an ending names one by one; the rest are counted. */
+const stopNamed = 10;
+
+/**
+ * Names the first items of a list one by one, and counts the rest.
+ * @param items The items.
+ * @param noun What the rest are, in the plural.
+ * @returns The items as shown.
+ */
+function firstOf(items: readonly string[], noun: string): string[] {
+  const rest = items.length - stopNamed;
+  return [...items.slice(0, stopNamed), ...(rest > 0 ? [`${rest} more ${noun}`] : [])];
+}
+
+/**
+ * What an ending a review stopped says after why: each finding the review still upholds on its own plain line, that the edits were not pushed with the files they change, and what a person can do next; it never names a step.
+ * @param stop The findings still upheld, none when the review could not read the change, and the files the edits change.
+ * @param next What a person can do next, as a sentence.
+ * @returns The paragraphs.
+ */
+export function reviewStopText(stop: ReviewStop, next: string): string {
+  const lines = stop.upheld.map(
+    (finding) => `${clip(plain(finding.summary), 200).replace(/[.!?]+$/, '')} (${finding.path})`,
+  );
+  const findings =
+    lines.length === 0
+      ? []
+      : [
+          ['Each finding my review still upholds:', ...firstOf(lines, 'findings')]
+            .map((line, index) => (index === 0 ? line : `- ${line}`))
+            .join('\n'),
+        ];
+  const files = firstOf(stop.files, 'files');
+  const edits =
+    files.length === 0
+      ? 'I pushed nothing.'
+      : `I did not push my edits, which change ${listed(files)}.`;
+  return [...findings, edits, next].join('\n\n');
+}
+
+/**
+ * Joins names as a sentence lists them: a, b and c.
+ * @param names The names, never empty.
+ * @returns The list.
+ */
+function listed(names: readonly string[]): string {
+  const last = names.at(-1) ?? '';
+  return names.length < 2 ? last : `${names.slice(0, -1).join(', ')} and ${last}`;
 }
 
 /**
@@ -729,15 +791,16 @@ export type RevisedOutcome =
     }
   | { readonly kind: 'refused'; readonly reason: string };
 
-/** Why a pushed revision is held for a person, by where the hold came from: what the review still upholds, and what the verifier said no check proved. */
+/** Why a pushed revision is held for a person, by where the hold came from: what the review still upholds, what the verifier said no check proved, and the checks only a person can run, which a hold from before them lacks. */
 export interface HeldFor {
   readonly upheld: readonly string[];
   readonly untested: readonly string[];
   readonly stopped: boolean;
+  readonly personChecks?: readonly string[];
 }
 
 /**
- * Says why a pushed revision is held, each in the words of where its hold came from: the review's upheld findings are never called unproven, and the verifier's list is never called upheld.
+ * Says why a pushed revision is held, each in the words of where its hold came from: the review's upheld findings are never called unproven, the verifier's list is never called upheld, and the checks only a person can run are named as such.
  * @param held What the review upholds and what the verifier held.
  * @returns The sentences, none when nothing holds it.
  */
@@ -753,12 +816,17 @@ function heldSentences(held: HeldFor): string[] {
             'It is held for a person to check before the merge, since my review stopped short of clean.',
           ]
         : [];
-  if (held.untested.length === 0) return upheld;
+  const checks = held.personChecks ?? [];
+  const person =
+    checks.length === 0
+      ? []
+      : [`It is held for a person to run what my session cannot: ${list(checks)}.`];
+  if (held.untested.length === 0) return [...upheld, ...person];
   const verifier =
     upheld.length === 0
       ? 'My verifier held it for a person to check before the merge'
       : 'My verifier also held it';
-  return [...upheld, `${verifier}, since nothing proved this: ${list(held.untested)}.`];
+  return [...upheld, ...person, `${verifier}, since nothing proved this: ${list(held.untested)}.`];
 }
 
 /** What a pushed revision's reply says of a pull request that is a draft: when it can become ready; the checks are CI's, or Edgar's own in a repository with none. */

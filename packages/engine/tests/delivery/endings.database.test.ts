@@ -369,7 +369,7 @@ describe('tellEnded', () => {
     expect(await commentOf(retry.runId)).toEndWith(`[Open run ENG-412](${page(retry.runId)})`);
   });
 
-  test('names the step a failed run stopped at, its cause, and its run page by the card and step, and never says to retry a failure that will not pass', async () => {
+  test('says why a failed run stopped and links its run page by the card, never naming a step, and never says to retry a failure that will not pass', async () => {
     const fence = await stoppedAt('triage', {
       message: 'The program claude could not be checked',
       retry: 'permanent',
@@ -380,9 +380,9 @@ describe('tellEnded', () => {
       return ok(undefined);
     });
     const said =
-      'I stopped at the Triage step. The program claude could not be checked. A person needs to look at it before it is retried.';
+      'I stopped. The program claude could not be checked. A person needs to look at it before it is retried.';
     expect(await commentOf(fence.runId)).toBe(
-      `${said}\n\n[Open run ENG-412 · Triage](${page(fence.runId)})`,
+      `${said}\n\n[Open run ENG-412](${page(fence.runId)})`,
     );
     expect((await toldOf(database(), fence.runId)).notices).toEqual([]);
   });
@@ -425,19 +425,19 @@ describe('tellEnded', () => {
       return ok(undefined);
     });
     expect(await commentOf(fence.runId)).toBe(
-      'I stopped at the Open pull step. GitHub did not answer. If it looks like a one-off, retry the run from its page and I will pick it up again.',
+      'I stopped. GitHub did not answer. If it looks like a one-off, retry the run from its page and I will pick it up again.',
     );
   });
 
-  test('names the step a crashed run broke off at', async () => {
+  test('never names the step a crashed run broke off at, and points to its run page', async () => {
     const fence = await stoppedAt('implement', null);
     await transaction(database(), async (open) => {
       await tellEnded(open, fence.runId, 'crashed');
       return ok(undefined);
     });
-    expect(await commentOf(fence.runId)).toStartWith(
-      'I stopped at the Implement step: the run broke off too many times',
-    );
+    const said = await commentOf(fence.runId);
+    expect(said).toStartWith('I stopped: the run broke off too many times');
+    expect(said).not.toContain('Implement');
   });
 });
 

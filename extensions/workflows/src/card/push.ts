@@ -100,7 +100,7 @@ function leftText(decided: 'draft' | 'ready'): string {
 }
 
 /**
- * The title and body of the run's pull request; what changed is the verifier's account of the diff, or the plan's summary when it gave none; the body gives why it stays a draft when the verifier held it, the analyst's cause, or else triage's reason, the verifier's risk, the CI as it stands, what the verifier found untested, the other pull requests closed or open that make the same change or change some of the same lines, and the card's link when the project says its repository is private and the forge agreed when the pull request opened, so the body opened with has no link and the update after CI adds it.
+ * The title and body of the run's pull request; what changed is the verifier's account of the diff, or the plan's summary when it gave none; the body gives why it stays a draft when the verifier held it, the analyst's cause, or else triage's reason, the verifier's risk, the CI as it stands, what the verifier found untested, the checks only a person can run, the other pull requests closed or open that make the same change or change some of the same lines, and the card's link when the project says its repository is private and the forge agreed when the pull request opened, so the body opened with has no link and the update after CI adds it.
  * @param state A vetted state, with its pull request once one is open.
  * @param ports The run limits, with the diff lines past which the body calls the change large, and the address the body links kept images under.
  * @param ci The CI as the body reports it.
@@ -141,7 +141,7 @@ export function textOf(
     notes: state.work.notes,
     proofSkipped: state.work.proofSkipped,
     cause: state.analysis?.cause ?? state.reason,
-    vetting: { risk: state.vetting.risk, riskReason: state.vetting.riskReason },
+    vetting: state.vetting,
     card: cardReference(state, filed),
     parts: partsOf(state, pulls),
     evidence: state.evidence ?? [],

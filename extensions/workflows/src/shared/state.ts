@@ -348,7 +348,7 @@ const FindingLines = z
   .strictObject({ start: z.int().min(1), end: z.int().min(1) })
   .refine((lines) => lines.end >= lines.start, { message: 'end is before start' });
 
-/** One review finding: its id, the file and what is wrong; a reviewer that places it also gives the lines, how much it matters, why, and the exact text that replaces those lines, an empty one deleting them, and a bouncer that upholds it says how it reproduced it. A finding stored before these existed has none of them. */
+/** One review finding: its id, the file and what is wrong; a reviewer that places it also gives the lines, how much it matters, why, and the exact text that replaces those lines, an empty one deleting them, and a bouncer that upholds it says how it reproduced it. `personCheck` marks a finding whose only demand is a proof the session cannot give, such as a live run against a real database server, so a person runs that check and it never blocks the change. A finding stored before these existed has none of them. */
 export const Finding = z.strictObject({
   id: z.string().min(1).max(100),
   path: z.string().min(1).max(500),
@@ -358,6 +358,7 @@ export const Finding = z.strictObject({
   why: prose(1000).exactOptional(),
   suggestion: z.string().max(20_000).exactOptional(),
   evidence: prose(2000).exactOptional(),
+  personCheck: z.literal(true).exactOptional(),
 });
 
 /** The bouncer's risk of the change as it will ship once the upheld findings are fixed, with its reason. */
@@ -394,7 +395,7 @@ export type ChangedLines = z.infer<typeof ChangedLines>;
 /** One line of a review fix's commit message: the finding fixed, by its id, and what the fix does, in one line. */
 export const FixLine = z.strictObject({ id: z.string().min(1).max(100), message: prose(72) });
 
-/** The recorded facts of one review round: the whole diff against the base after it, the lines it replaces in each file, the tree's fingerprint, the findings upheld and dropped, why the reviewer could not read the change, if it could not, the bouncer's risk, what the fixer said it changed for the round and the line it gave each finding it fixed, which a round stored before them lacks. */
+/** The recorded facts of one review round: the whole diff against the base after it, the lines it replaces in each file, the tree's fingerprint, the findings upheld and dropped, why the reviewer could not read the change, if it could not, the bouncer's risk, what the fixer said it changed for the round and the line it gave each finding it fixed, and the upheld findings only a person can check, which never count as upheld, so they never reach the fixer nor hold the loop open; a round stored before them lacks them. */
 export const RoundFacts = z.strictObject({
   round: z.int().min(1),
   changedPaths: z.array(z.string()),
@@ -411,6 +412,7 @@ export const RoundFacts = z.strictObject({
   changed: prose(roundChangedLimit).exactOptional(),
   fixes: z.array(FixLine).exactOptional(),
   hunks: z.array(ChangedLines).max(changedFilesLimit).exactOptional(),
+  personChecks: z.array(Finding).exactOptional(),
 });
 
 /** A refusal the implementer can act on: the problem's code, its sentence, and for work left undone how many parts were listed, which refusals stored before it was kept lack. */
@@ -539,12 +541,13 @@ export const Findings = Verified.extend({
   diffStat: DiffStat.exactOptional(),
 });
 
-/** After the bouncer upheld the findings it reproduced and dropped the rest, with a reason each, and rated the risk of the change as it will ship; `unreviewed` is why the reviewer could not read the change, which no bouncer sees, drops or rates, and a round stored before the risk has none. */
+/** After the bouncer upheld the findings it reproduced and dropped the rest, with a reason each, and rated the risk of the change as it will ship; `unreviewed` is why the reviewer could not read the change, which no bouncer sees, drops or rates, a round stored before the risk has none, and `personChecks` are the upheld findings only a person can check, kept apart from `upheld`, which a state stored before them lacks. */
 export const Bounced = Findings.extend({
   upheld: z.array(Finding),
   dropped: z.array(z.strictObject({ finding: Finding, reason: z.string().min(1) })),
   unreviewed: z.string().nullable(),
   risk: BouncerRisk.exactOptional(),
+  personChecks: z.array(Finding).max(upheldLimit).exactOptional(),
 });
 
 /** What one evidence provider gave the run, by its mount: the markdown section for the pull request body with the names of its files kept in the run's folder and the public name of each image among them, or the code of the failure that leaves only a note; an entry from before public names has none. */
@@ -575,7 +578,7 @@ const Untested = z.strictObject({ what: prose(300), why: prose(1000) });
 /** One thing a review left open: what and why, as the hold lists it, with the path of the finding it came from, which an entry stored before paths were kept lacks. */
 const LeftOpen = Untested.extend({ path: z.string().min(1).max(500).exactOptional() });
 
-/** What the verifier answers: what no check proved, the risk with its reason, whether the change may go to a ready pull request or must stay a draft, what the diff does in its words, and for a hold what a person reviewing the draft must check, as a question, with the answer it recommends; a reply from before those last fields has none. `unjudged` is never the verifier's either: Edgar sets it on the hold a push nobody judged carries, kept while that hold holds, so a person's mark-ready never lifts it; `leftOpen` is never the verifier's: Edgar sets it on a change pushed with what its review still upholds, which holds the change until a later revision's review clears it, whatever a second look says; an empty list is a revision's review that left nothing open, and none is a verdict that did not review the change; each entry keeps the path of the finding it came from, so a later revision's review finds it again. */
+/** What the verifier answers: what no check proved, the risk with its reason, whether the change may go to a ready pull request or must stay a draft, what the diff does in its words, and for a hold what a person reviewing the draft must check, as a question, with the answer it recommends; a reply from before those last fields has none. `unjudged` is never the verifier's either: Edgar sets it on the hold a push nobody judged carries, kept while that hold holds, so a person's mark-ready never lifts it; `leftOpen` is never the verifier's: Edgar sets it on a change pushed with what its review still upholds, which holds the change until a later revision's review clears it, whatever a second look says; an empty list is a revision's review that left nothing open, and none is a verdict that did not review the change; each entry keeps the path of the finding it came from, so a later revision's review finds it again. `personChecks` is never the verifier's either: Edgar sets it on a change whose review upheld checks only a person can run, each with the path it is about, which holds the change as a draft until a person marks it ready; a verdict from before it, or with none, has none. */
 export const Vetting = z.strictObject({
   untested: z.array(Untested).max(50),
   risk: z.enum(['low', 'medium', 'high']),
@@ -586,6 +589,7 @@ export const Vetting = z.strictObject({
   recommendation: HoldOption.optional(),
   leftOpen: z.array(LeftOpen).max(50).exactOptional(),
   unjudged: z.literal(true).exactOptional(),
+  personChecks: z.array(prose(600)).max(50).exactOptional(),
 });
 
 /** Another change that touches lines the run changes, differently: its title and its pull request's link once it has one. */

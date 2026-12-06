@@ -31,19 +31,18 @@ const endings = {
 export type Ending = keyof typeof endings | { readonly stage: string };
 
 /**
- * What the card is told when the engine ends its run this way: a step that reached its stage's limit ran out of time, and gets more under its stage.
+ * What the card is told when the engine ends its run this way: a step that reached its stage's limit says its stage, as the project file names it, ran out of time, and gets more under that stage.
  * @param ending How the engine ended the run.
  * @returns The comment's text.
  */
 export function endedText(ending: Ending): string {
   if (typeof ending === 'string') return endings[ending];
-  const step = ending.stage;
-  return `I stopped: the ${step} step ran out of time. If it needs longer, raise timeout_minutes under [stages.${step}] in the project's edgar.toml, then retry the run from its page.`;
+  const { stage } = ending;
+  return `I stopped: the ${stage} stage ran out of time. If it needs longer, raise timeout_minutes under [stages.${stage}] in the project's edgar.toml, then retry the run from its page.`;
 }
 
-/** Where a failed or crashed run stopped, read from the run: its last unfinished step, the cause its failure gives, whether a retry may help, and its card's short key, never the tracker's own id, which means nothing to a reader. */
+/** Why a failed or crashed run stopped, read from the run: the cause its failure gives, whether a retry may help, and its card's short key, never the tracker's own id, which means nothing to a reader; never a step's name, which is the workflow's own word. */
 interface Stopped {
-  readonly step: string | undefined;
   readonly cause: string | undefined;
   readonly temporary: boolean;
   readonly key: string | undefined;
@@ -87,10 +86,10 @@ export async function cardNameOf(open: DatabaseTransaction, run: RunId): Promise
 }
 
 /**
- * Reads where a run stopped: its last step that did not finish, the cause and retry state of the run's failure, and its card's short key.
+ * Reads why a run stopped: the cause and retry state of the run's failure, and its card's short key.
  * @param open The transaction that ends the run.
  * @param run The run.
- * @returns Where it stopped; a run with no such step or failure leaves that part unknown.
+ * @returns Why it stopped; a run with no failure leaves that part unknown.
  */
 async function stoppedOf(open: DatabaseTransaction, run: RunId): Promise<Stopped> {
   const row = await open
@@ -98,31 +97,12 @@ async function stoppedOf(open: DatabaseTransaction, run: RunId): Promise<Stopped
     .select('failure')
     .where('id', '=', run)
     .executeTakeFirst();
-  const step = await open
-    .selectFrom('steps')
-    .select('name')
-    .where('run_id', '=', run)
-    .where('status', 'in', ['failed', 'running', 'waiting'])
-    .orderBy('seq', 'desc')
-    .orderBy('iteration', 'desc')
-    .executeTakeFirst();
   const failure = RunFailure.safeParse(row?.failure);
   return {
-    step: step?.name,
     cause: failure.success ? (failure.data.message ?? undefined) : undefined,
     temporary: failure.success && failure.data.retry === 'temporary',
     key: (await cardNameOf(open, run)).key,
   };
-}
-
-/**
- * Names a step as people read it: its first letter upper case, separators as spaces.
- * @param name The step's name.
- * @returns The shown name.
- */
-function shownStep(name: string): string {
-  const words = name.replaceAll(/[_.-]+/g, ' ').trim();
-  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 }
 
 /**
@@ -136,31 +116,26 @@ function sentence(text: string): string {
 }
 
 /**
- * What the card is told: a failed run names the step it stopped at and why, and says to retry only when its failure may pass on its own; a crashed run names its step; any other ending, or a run whose step is unknown, says what it always said.
+ * What the card is told: a failed run says why it stopped, and says to retry only when its failure may pass on its own; any other ending, or a failed run with no cause, says what it always said. No ending names a step, since a step's name is the workflow's own word, which means nothing on a card.
  * @param ending How the engine ended the run.
- * @param stopped Where the run stopped.
+ * @param stopped Why the run stopped.
  * @returns The sentences.
  */
 function stoppedText(ending: Ending, stopped: Stopped): string {
-  const step = stopped.step === undefined ? undefined : shownStep(stopped.step);
-  if (step === undefined || (ending !== 'failed' && ending !== 'crashed')) return endedText(ending);
-  if (ending === 'crashed')
-    return `I stopped at the ${step} step: the run broke off too many times, so a person needs to look at it. This is a fault in me rather than in this card.`;
-  const cause = sentence(stopped.cause ?? 'It failed, and I could not get past it');
+  if (ending !== 'failed' || stopped.cause === undefined) return endedText(ending);
   const next = stopped.temporary
     ? 'If it looks like a one-off, retry the run from its page and I will pick it up again.'
     : 'A person needs to look at it before it is retried.';
-  return `I stopped at the ${step} step. ${cause} ${next}`;
+  return `I stopped. ${sentence(stopped.cause)} ${next}`;
 }
 
 /**
- * Names the link to a run's page by its card's key and the step it stopped at, never by the run's id.
- * @param stopped Where the run stopped.
+ * Names the link to a run's page by its card's key, never by the run's id or a step's name.
+ * @param stopped Why the run stopped.
  * @returns The link's name.
  */
 function linkName(stopped: Stopped): string {
-  const step = stopped.step === undefined ? '' : ` · ${shownStep(stopped.step)}`;
-  return `Open run${stopped.key === undefined ? '' : ` ${stopped.key}`}${step}`;
+  return `Open run${stopped.key === undefined ? '' : ` ${stopped.key}`}`;
 }
 
 /**
@@ -226,7 +201,7 @@ async function tellCard(open: DatabaseTransaction, run: RunId, text: string): Pr
  * @param open The transaction that ends the run.
  * @param run The run.
  * @param ending How the engine ended it.
- * @param page Links the run to its page in the web console; the card's comment links it by the card's key and the step it stopped at, when it is known.
+ * @param page Links the run to its page in the web console; the card's comment links it by the card's key, when it is known.
  * @returns Once the comment is owed or skipped.
  */
 export async function tellEnded(
