@@ -398,6 +398,21 @@ describe('the place port', () => {
 });
 
 describe('the tree port', () => {
+  test('reads the real name of a changed file git quotes for a tab in it', async () => {
+    const tabbed = [
+      'diff --git "a/one\\ttwo.txt" "b/one\\ttwo.txt"',
+      '--- "a/one\\ttwo.txt"',
+      '+++ "b/one\\ttwo.txt"',
+      '@@ -1 +1 @@',
+      '-a',
+      '+b',
+      '',
+    ].join('\n');
+    const at = { path: join(root, 'slots', '0195f0a0-0000-7000-8000-0000000000a9'), base };
+    const tree = await treeOf(contextWith({ git: gitWith({ diff: ok(tabbed) }).git }))(at, signal);
+    expect(tree.ok && tree.value.changed).toEqual(['one\ttwo.txt']);
+  });
+
   test('reads changed paths, diff lines and a fingerprint, with every change recorded before any check', async () => {
     const fresh = { path: join(root, 'slots', '0195f0a0-0000-7000-8000-0000000000a2'), base };
     const answers = gitWith({ diff: ok(diff) });
