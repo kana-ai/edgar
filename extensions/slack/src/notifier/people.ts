@@ -3,6 +3,7 @@ import {
   fanOut,
   ok,
   type Fetcher,
+  type NoticePerson,
   type PersonalAccount,
   type ProviderError,
   type Result,
@@ -128,20 +129,36 @@ export function accounts(access: SlackAccess): Accounts {
 }
 
 /**
- * Looks up several people, at most four at once; once the lookups are cancelled or run out of time, nobody is named.
+ * Finds the Slack account of a person a notice names: the account they linked in EDGAR, else the account their address finds, else nobody.
  * @param people The mount's accounts.
- * @param emails The addresses, in order.
+ * @param person The person, if any.
+ * @param signal Cancels the lookup.
+ * @returns Their Slack user id, `undefined` for nobody, or the lookup that failed.
+ */
+export async function chatAccountOf(
+  people: Accounts,
+  person: NoticePerson | undefined,
+  signal: AbortSignal,
+): Promise<Result<string | undefined, ProviderError>> {
+  if (person?.chatUser !== undefined) return ok(person.chatUser);
+  return people.mention(person?.email, signal);
+}
+
+/**
+ * Finds the Slack accounts of several people, at most four at once; once the lookups are cancelled or run out of time, nobody is named.
+ * @param people The mount's accounts.
+ * @param persons The people, in order.
  * @param signal Cancels the lookups.
  * @returns The Slack user ids in the same order, `undefined` for a person not found, or the first lookup that failed.
  */
 export async function mentions(
   people: Accounts,
-  emails: readonly (string | undefined)[],
+  persons: readonly NoticePerson[],
   signal: AbortSignal,
 ): Promise<Result<readonly (string | undefined)[], ProviderError>> {
   const bounds = { limit: lookupsAtOnce, signal, timeoutMilliseconds: lookupsMilliseconds };
-  const found = await fanOut(emails, bounds, (email, _index, joined) =>
-    people.mention(email, joined),
+  const found = await fanOut(persons, bounds, (person, _index, joined) =>
+    chatAccountOf(people, person, joined),
   );
   if (found.ok) return found;
   return found.error.code === 'failed' ? err(found.error.first) : ok([]);

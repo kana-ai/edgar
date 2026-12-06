@@ -10,6 +10,7 @@ import {
   type Channel,
   type ChannelEvent,
   type ChatActor,
+  type LinkedChatAccounts,
   type LiveQuestions,
   type ProviderError,
   type Result,
@@ -337,6 +338,9 @@ describe('mayAsk', () => {
 /** What the listener tells a channel of its questions. */
 const live: LiveQuestions = async () => ok(new Map());
 
+/** What the listener tells a channel of who linked which chat account. */
+const linked: LinkedChatAccounts = async () => ok(new Map());
+
 /**
  * Builds what the listener is cared for with: its log lines, its state and the pauses it took; a pause aborts the signal once the listener has paused the given number of times.
  * @param controller Stops the listener.
@@ -353,6 +357,7 @@ function care(controller: AbortController, pauses: number) {
     }),
     state,
     live,
+    linked,
     pause: async (milliseconds) => {
       waited.push(milliseconds);
       if (waited.length >= pauses) controller.abort();
@@ -370,16 +375,16 @@ describe('hearReplies', () => {
     expect(state.stopped).toBe(false);
   });
 
-  test('listens until the signal aborts, handing each event to the handler and the channel what tells it which questions still wait', async () => {
+  test('listens until the signal aborts, handing each event to the handler and the channel what tells it which questions still wait and who linked which chat account', async () => {
     const controller = new AbortController();
     const seen: string[] = [];
-    const asked: (LiveQuestions | undefined)[] = [];
+    const asked: (LiveQuestions | LinkedChatAccounts | undefined)[] = [];
     const stopped: boolean[] = [];
     const { cared, waited } = care(controller, 1);
     const channel: Channel = {
       service: 'Slack',
-      listen: async (handler, signal, _connected, given) => {
-        asked.push(given);
+      listen: async (handler, signal, _connected, given, accounts) => {
+        asked.push(given, accounts);
         const ended = new Promise<Result<void, ProviderError>>((resolve) => {
           signal.addEventListener('abort', () => {
             resolve(ok(undefined));
@@ -395,7 +400,7 @@ describe('hearReplies', () => {
     controller.abort();
     await hearing;
     expect([seen, stopped, waited]).toEqual([['accepted'], [false], []]);
-    expect(asked).toEqual([live]);
+    expect(asked).toEqual([live, linked]);
   });
 
   test('listens again after a stop, waiting longer each time, and logs each stop', async () => {
