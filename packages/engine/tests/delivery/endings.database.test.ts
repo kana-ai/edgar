@@ -4,7 +4,7 @@ import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { z } from 'zod';
-import { tellEnded } from '../../src/delivery/endings';
+import { endedText, tellEnded } from '../../src/delivery/endings';
 import { cancelRun } from '../../src/store/cancel';
 import { append } from '../../src/store/guard';
 import type { Fence } from '../../src/store/leases';
@@ -369,7 +369,7 @@ describe('tellEnded', () => {
     expect(await commentOf(retry.runId)).toEndWith(`[Open run ENG-412](${page(retry.runId)})`);
   });
 
-  test('names the step a failed run stopped at, its cause, and its run page by the card and step, and never says to retry a failure that will not pass', async () => {
+  test('says why a failed run stopped and links its run page by the card, never naming a step, and never says to retry a failure that will not pass', async () => {
     const fence = await stoppedAt('triage', {
       message: 'The program claude could not be checked',
       retry: 'permanent',
@@ -380,9 +380,9 @@ describe('tellEnded', () => {
       return ok(undefined);
     });
     const said =
-      'I stopped at the Triage step. The program claude could not be checked. A person needs to look at it before it is retried.';
+      'I stopped. The program claude could not be checked. A person needs to look at it before it is retried.';
     expect(await commentOf(fence.runId)).toBe(
-      `${said}\n\n[Open run ENG-412 · Triage](${page(fence.runId)})`,
+      `${said}\n\n[Open run ENG-412](${page(fence.runId)})`,
     );
     expect((await toldOf(database(), fence.runId)).notices).toEqual([]);
   });
@@ -425,19 +425,49 @@ describe('tellEnded', () => {
       return ok(undefined);
     });
     expect(await commentOf(fence.runId)).toBe(
-      'I stopped at the Open pull step. GitHub did not answer. If it looks like a one-off, retry the run from its page and I will pick it up again.',
+      'I stopped. GitHub did not answer. If it looks like a one-off, retry the run from its page and I will pick it up again.',
     );
   });
 
-  test('names the step a crashed run broke off at', async () => {
+  test("says what a person can do next in the words of the failure's fix, once, in place of the general line", async () => {
+    const fence = await stoppedAt('ended', {
+      message: 'My review still blocks this change.',
+      retry: 'permanent',
+      kind: 'rejected',
+      fix: 'Answer in the thread with how to settle what the review found, or make the change by hand.',
+    });
+    await transaction(database(), async (open) => {
+      await tellEnded(open, fence.runId, 'failed');
+      return ok(undefined);
+    });
+    expect(await commentOf(fence.runId)).toBe(
+      'I stopped. My review still blocks this change. Answer in the thread with how to settle what the review found, or make the change by hand.',
+    );
+  });
+
+  test('a fault in EDGAR itself never quotes its cause or its fix, which name its own steps', async () => {
+    const fence = await stoppedAt('bounced', {
+      message: 'Step bounced returned an output that is not JSON or does not match its schema.',
+      retry: 'permanent',
+      kind: 'internal',
+      fix: 'Fix the step so it returns what its output schema declares.',
+    });
+    await transaction(database(), async (open) => {
+      await tellEnded(open, fence.runId, 'failed');
+      return ok(undefined);
+    });
+    expect(await commentOf(fence.runId)).toBe(endedText('failed'));
+  });
+
+  test('never names the step a crashed run broke off at, and points to its run page', async () => {
     const fence = await stoppedAt('implement', null);
     await transaction(database(), async (open) => {
       await tellEnded(open, fence.runId, 'crashed');
       return ok(undefined);
     });
-    expect(await commentOf(fence.runId)).toStartWith(
-      'I stopped at the Implement step: the run broke off too many times',
-    );
+    const said = await commentOf(fence.runId);
+    expect(said).toStartWith('I stopped: the run broke off too many times');
+    expect(said).not.toContain('Implement');
   });
 });
 
@@ -449,7 +479,12 @@ describe('tellEnded', () => {
  */
 async function stoppedAt(
   step: string,
-  failure: { readonly message: string; readonly retry: string } | null,
+  failure: {
+    readonly message: string;
+    readonly retry: string;
+    readonly kind?: string;
+    readonly fix?: string;
+  } | null,
 ) {
   const fence = await runningRun(database());
   await seedCardThread(database(), fence.runId);

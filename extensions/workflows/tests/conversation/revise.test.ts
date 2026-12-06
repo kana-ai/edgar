@@ -767,8 +767,51 @@ describe("a revision passes the first change's gates, then hands its push to the
       expect(reply).toContain(
         '- Double submit on Enter in src/button.ts, which my review still upholds.',
       );
+      expect(driven.failure?.message).toBe(
+        [
+          'My review still blocks this change.',
+          'Each finding my review still upholds:\n- Double submit on Enter (src/button.ts)',
+          'I did not push my edits, which change src/button.ts and tests/button.test.ts.',
+        ].join('\n\n'),
+      );
+      expect(driven.failure).toMatchObject({
+        fix: 'Answer in the thread with how to settle what the review found, or make the change by hand.',
+      });
     },
   );
+
+  test('a blocker whose only demand is a live run no session can make pushes held for a person, never blocked, and names the check', async () => {
+    const state = await revisable();
+    state.replies.review = JSON.stringify({
+      findings: [
+        {
+          id: 'f1',
+          path: 'src/store.ts',
+          severity: 'blocker',
+          summary: 'No live run against a real database server.',
+        },
+      ],
+    });
+    state.replies.bounce = JSON.stringify({
+      upheld: [{ id: 'f1', evidence: 'The session has no database server.', personCheck: true }],
+      dropped: [],
+      risk: 'low',
+      riskReason: 'Only a constant moved',
+    });
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).not.toContain('agent:fix');
+    expect(state.log).toContain('forge:commit');
+    expect(state.handed[0]?.pushed).toMatchObject({
+      vetting: {
+        verdict: 'hold',
+        personChecks: ['No live run against a real database server (src/store.ts)'],
+      },
+    });
+    expect(replyOf(state)).toContain(
+      'It is held for a person to run what my session cannot: No live run against a real database server (src/store.ts).',
+    );
+  });
 
   test('a review that could not read the change twice pushes nothing, and says it could not read it', async () => {
     const state = await revisable();
@@ -777,6 +820,9 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(state.log.filter((entry) => entry === 'agent:review')).toHaveLength(2);
     expect(state.log).not.toContain('forge:commit');
     expect(driven.failure?.code).toBe('error_review_unread');
+    expect(driven.failure?.message).toBe(
+      'My review could not read the change, so it was not reviewed.\n\nI did not push my edits, which change src/button.ts and tests/button.test.ts.',
+    );
     expect(replyOf(state).split('\n')[0]).toBe(
       'I did not push my edits: My review could not read the change, so it was not reviewed.',
     );

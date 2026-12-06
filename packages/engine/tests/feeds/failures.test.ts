@@ -33,6 +33,11 @@ describe('failureEntry', () => {
     });
   });
 
+  test('reads a failure stored with the fix a person reads, as every failure is stored now', () => {
+    const fixed = { ...run, failure: { ...failure, fix: 'Retry the run from its page.' } };
+    expect(failureEntry('edgar-self', fixed)?.service).toBe('card.to-pr/verify');
+  });
+
   test('names the run itself when no step failed', () => {
     expect(failureEntry('edgar-self', { ...run, step: null })?.service).toBe('card.to-pr/run');
   });

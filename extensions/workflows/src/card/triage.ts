@@ -231,7 +231,7 @@ async function declined(
   reason: string,
   ask?: string,
 ): Promise<Jump<'ended', z.infer<typeof Halt>>> {
-  const found = problem(errors, 'error_flow_declined', { step: 'triage', reason });
+  const found = problem(errors, 'error_flow_declined', { reason });
   if (decision === 'person')
     await ports.notify(context, declinedNotice(seen.input, reason, ask), 'declined');
   const end = decision === 'nothing' ? 'done' : 'person';
@@ -628,6 +628,6 @@ export async function asked(
       answer.text === undefined ? question : `${question}\n\nA person answered: ${answer.text}`;
     return ok(new Jump(afterTriage(seen.project), { ...seen, reason, replan: null }));
   }
-  const found = problem(errors, 'error_flow_stopped', { step: 'the question from triage' });
+  const found = problem(errors, 'error_flow_stopped', { question: 'the question from triage' });
   return ok(await halted(ports, context, seen, stoppedText, found));
 }

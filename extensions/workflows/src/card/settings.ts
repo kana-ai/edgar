@@ -5,6 +5,7 @@ import { errors } from '../error';
 import { ask, heard, optionsOf } from './questions';
 import { afterTriage } from './triage';
 import { cleared, unvetted } from './vetting';
+import { apart } from './review';
 import { approveQuestion, stoppedText, triageOffReason } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import {
@@ -191,7 +192,7 @@ export async function reviewGate(
 }
 
 /**
- * Starts the bouncer, or upholds every finding as the reviewer gave it when the project turns the bouncer off, or when the reviewer raised none and the project's `bounce_without_findings` knob is off, so nothing is judged for nothing.
+ * Starts the bouncer, or upholds every finding as the reviewer gave it, a finding the reviewer marked as one only a person can check kept apart, when the project turns the bouncer off, or when the reviewer raised none and the project's `bounce_without_findings` knob is off, so nothing is judged for nothing.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The state with the reviewer's findings.
@@ -213,7 +214,7 @@ export async function bounceGate(
   const gated = idle ? undefined : await gate(ports, context, 'bounce', state);
   if (gated !== undefined) return ok(gated);
   const { reask: _reask, ...found } = state;
-  const round = { ...found, upheld: found.findings, dropped: [], unreviewed: null };
+  const round = { ...found, ...apart(found.findings), dropped: [], unreviewed: null };
   return ok(new Jump('round', round));
 }
 
@@ -266,6 +267,6 @@ export async function approved<S extends z.infer<typeof Slotted>>(
     await moved(ports, context, state.value, 'working', 'edgar');
     return ok(heard(state.value, answer.text));
   }
-  const found = problem(errors, 'error_flow_stopped', { step: `the approval before ${stage}` });
+  const found = problem(errors, 'error_flow_stopped', { question: `the approval before ${stage}` });
   return ok(await halted(ports, context, state.value, stoppedText, found));
 }
