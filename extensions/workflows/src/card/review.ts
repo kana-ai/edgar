@@ -280,7 +280,7 @@ export function apart(confirmed: readonly z.infer<typeof Finding>[]): {
 }
 
 /**
- * Records the round's facts against the slot's tree as it is now; the local step after it decides.
+ * Records the round's facts against the slot's tree as it is now, with the paths the fix before it changed, which verify read and no later state keeps; the local step after it decides.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The bounced state.
@@ -305,6 +305,7 @@ export async function judged(
     unreviewed,
     risk,
     personChecks,
+    fixedPaths,
     ...rest
   } = state;
   const facts = {
@@ -319,6 +320,7 @@ export async function judged(
     unreviewed,
     ...(risk === undefined ? {} : { risk }),
     ...(personChecks === undefined ? {} : { personChecks }),
+    ...(fixedPaths === undefined ? {} : { fixedPaths }),
   };
   return ok({ ...rest, rounds: [...state.rounds, facts] });
 }
