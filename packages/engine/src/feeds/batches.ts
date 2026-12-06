@@ -78,7 +78,8 @@ async function takes(
     .execute();
   const same = versions.filter((each) => each.title === item.title && each.body === item.body);
   if (!versions.some((each) => each.run_id === run && same.includes(each))) return false;
-  if (await leftSince(open, place.storedBy, item, row.finished_at ?? row.created_at)) return false;
+  if (await leftSince(open, place.storedBy, item, { id: run, created_at: row.created_at }))
+    return false;
   const worked = new Set(same.map((each) => each.run_id)).size;
   return !stale(row.finished_at, worked, new Date());
 }

@@ -132,6 +132,18 @@ describe('linearFeeder', () => {
     expect(flags).toEqual([undefined, undefined]);
   });
 
+  test("names the email of the person an issue is assigned to, and none for the API key's own user", async () => {
+    const { feeder } = feederWith([await pageSeenBy('3e8a1f20-6b4c-4d9e-8f17-2c5a9b0d6e21')]);
+    const others = await feederWith([
+      await pageSeenBy('5f6e7d8c-0000-4000-8000-000000000000'),
+    ]).feeder.poll(null, signal);
+    const result = await feeder.poll(null, signal);
+    const emails = (page: typeof result) =>
+      (page.ok ? page.value.items : []).map((entry) => entry.assigneeEmail);
+    expect(emails(result)[0]).toBeUndefined();
+    expect(emails(others)[0]).toMatch(/@/);
+  });
+
   test('maps the captured page to feed items, skipping excluded assignees', async () => {
     const { feeder } = feederWith([await fixture('feed')]);
     const result = await feeder.poll(null, signal);
@@ -150,6 +162,7 @@ describe('linearFeeder', () => {
         state: 'open',
         priority: 'urgent',
         owner: { name: 'grace@example.com', role: 'assignee' },
+        assigneeEmail: 'grace@example.com',
       },
       expect.objectContaining({
         upstreamId: '5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c02',
