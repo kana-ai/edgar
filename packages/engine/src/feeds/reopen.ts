@@ -64,20 +64,20 @@ function cardInput(stored: unknown): z.infer<typeof jsonObject> | undefined {
 /**
  * Tells whether a run of the card or its item stops the card from starting again: one that still moves, of the item the card was filed for, its later runs and their retries included, or whose settings name the card, such as a revise run, or about the card itself, such as an answer run; or a later run of the item that succeeded after the card's newest run, which filed a card of its own.
  * @param open The page's transaction.
- * @param start The run the next run would start from, with its item's mount.
+ * @param start The run the next run would start from, with its item's mount and the project whose feed speaks for the card, so live runs of the card in every project that feed reaches count, the project it moved to included.
  * @param card The tracker mount, the filed card's id, and when its newest run was created.
  * @returns True when one stops it.
  */
 async function blocked(
   open: DatabaseTransaction,
-  start: Start & { readonly mount: string },
+  start: Start & { readonly mount: string; readonly home: string },
   card: { readonly tracker: string; readonly id: string; readonly since: Date },
 ): Promise<boolean> {
   const { ticket } = start;
   const found = await open
     .selectFrom('runs')
     .select('id')
-    .where('project_id', '=', start.project_id)
+    .where(fedBy('runs', start.home))
     .where(notReplay('runs'))
     .where((where) => {
       const item =
@@ -139,7 +139,8 @@ export async function endedRun(
   if (start === undefined || start.mount === null || workflow === undefined || input === undefined)
     return undefined;
   const card = { tracker, id: comment.on, since: runs[0].created_at };
-  if (await blocked(open, { ...start, mount: start.mount }, card)) return undefined;
+  const home = feed.home ?? feed.project_id;
+  if (await blocked(open, { ...start, mount: start.mount, home }, card)) return undefined;
   const live = { access: options.access, kinds: options.kinds };
   const trusted = await retrust(open, start, input, live);
   const decided = trusted.ok ? cardInput(trusted.value.input) : undefined;

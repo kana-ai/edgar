@@ -24,7 +24,7 @@ import { requesterOf } from '../delivery/people';
 import { errors } from '../error';
 import { createRun, type CreatedRun, type NewRun } from '../store/runs';
 import { againOf, familyRuns, nextNumber, repeatKey } from './family';
-import { feedHome } from './moves';
+import { feedHome, feedNamed } from './moves';
 import { batchingOf, joinBatch, type Batching } from './batches';
 import { clean } from './text';
 import { mirrorOf, type Mirror } from './mirror';
@@ -105,8 +105,7 @@ function runOf(
     deadline: new Date(Date.now() + options.deadlineSeconds * 1000),
     settings: {
       mode: trust === 'team' ? 'feeder_team' : 'feeder_outside',
-      feed: feed.name,
-      ...(feed.home === undefined ? {} : { feed_project: feed.home }),
+      ...feedNamed(feed),
       tracker,
       ...(mirror === undefined ? {} : { card: mirror.id }),
       ...(machineWritten(item) ? { source: feed.settings.label ?? feed.extension } : {}),

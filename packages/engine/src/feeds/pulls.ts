@@ -1,6 +1,7 @@
 import {
   inBackground,
   ok,
+  projectId,
   runId,
   type Forge,
   type Problem,
@@ -176,7 +177,8 @@ async function feedOfRun(
     found === undefined ? undefined : { ...found, project_id: row.projectId, slug: row.project },
   );
   if (!parsed.success) return undefined;
-  return { ...parsed.data, kind, settings: { ...parsed.data.settings, mentions: [] } };
+  const home = row.home === row.projectId ? {} : { home: projectId.parse(row.home) };
+  return { ...parsed.data, ...home, kind, settings: { ...parsed.data.settings, mentions: [] } };
 }
 
 /**

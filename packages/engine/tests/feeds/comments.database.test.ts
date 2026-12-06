@@ -512,6 +512,47 @@ describe('a comment on a card moved to a project that reads no feed of its mount
     ]);
   });
 
+  test('names the feed that owns the moved run on the revise run, so its card still moves by that feed', async () => {
+    const home = await oneFeed();
+    const parent = await readyRun(home);
+    const away = await movedOut(parent, home);
+    await poll(home, [comment('mv3')]);
+    const revise = await database()
+      .selectFrom('runs')
+      .select('settings')
+      .where('project_id', '=', away)
+      .where('trigger_key', '=', 'revise:mv3')
+      .executeTakeFirstOrThrow();
+    expect(revise.settings).toMatchObject({ feed: 'cards', feed_project: home });
+  });
+
+  test('starts the answer run of a mention on the moved card in the project it moved to, under the feed that owns it', async () => {
+    const home = await oneFeed();
+    const run = await seedRun(database(), home, 'cards:CARD-9');
+    await placeRun(database(), run, 'running');
+    await database()
+      .updateTable('runs')
+      .set({ ticket: 'CARD-9', settings: jsonb({ mode: 'feeder_team', feed: 'cards' }) })
+      .where('id', '=', run)
+      .execute();
+    const away = await movedOut(run, home);
+    const asked = comment('mv4', {
+      on: upstreamId.parse('CARD-9'),
+      source: 'card',
+      body: untrusted('@edgar where does this stand?'),
+    });
+    await poll(home, [asked]);
+    const answer = await database()
+      .selectFrom('runs')
+      .select(['project_id', 'settings'])
+      .where('trigger_key', '=', 'answer:mv4')
+      .executeTakeFirstOrThrow();
+    expect(answer).toMatchObject({
+      project_id: away,
+      settings: { feed: 'cards', feed_project: home },
+    });
+  });
+
   test('answers the open question of the moved run', async () => {
     const home = await oneFeed();
     const run = await seedRun(database(), home, 'cards:CARD-1');
@@ -1529,6 +1570,20 @@ describe('a comment on a card Edgar filed for a run', () => {
     expect(await reopened(away)).toMatchObject([
       { trigger_key: 'retry:comment:fmv', retry_of: ended },
     ]);
+  });
+
+  test('starts nothing for a moved card whose failed run left an answer run still going in the project it came from', async () => {
+    const home = await oneFeed();
+    const ended = await filedRun(home, 'filed-bl');
+    const away = await movedOut(ended, home);
+    const answer = await seedRun(database(), home, 'answer:bl');
+    await database()
+      .updateTable('runs')
+      .set({ ticket: 'filed-bl', settings: jsonb({ mode: 'feeder_team', feed: 'cards' }) })
+      .where('id', '=', answer)
+      .execute();
+    await poll(home, [filedOn('filed-bl', 'fbl', { createdAt: soon(60) })]);
+    expect(await reopened(away)).toEqual([]);
   });
 
   test('starts the card once more from a declined run, one run for the comments of one page, keyed on the newest', async () => {

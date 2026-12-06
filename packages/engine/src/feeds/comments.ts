@@ -20,6 +20,7 @@ import {
 import { owe } from '../delivery/owe';
 import { requesterOf } from '../delivery/people';
 import type { Workflow, WorkflowTrigger } from '../steps/define';
+import { notReplay } from '../store/replay';
 import { createRun } from '../store/runs';
 import { heldSignal, sendSignal } from '../store/signals';
 import { z } from 'zod';
@@ -37,6 +38,7 @@ import {
   type Revisable,
   type Revision,
 } from './revisions';
+import { fedBy } from './moves';
 import { leadOf, ownerOf, type ProjectFeed } from './routes';
 import { keep, link, type Kept } from './rows';
 import { answerRun, reopenRun, reviseRun } from './runs';
@@ -680,7 +682,33 @@ async function joinRun(
  * @returns The feed, in that project.
  */
 function homed(feed: CommentFeed, project: string): CommentFeed {
-  return project === feed.project_id ? feed : { ...feed, project_id: projectId.parse(project) };
+  if (project === feed.project_id) return feed;
+  return { ...feed, project_id: projectId.parse(project), home: feed.home ?? feed.project_id };
+}
+
+/**
+ * Finds the project the card's newest run under the feed lives in, so an answer run on a card moved to a project that reads no feed of its mount starts there, beside the run it answers about.
+ * @param open The page's transaction.
+ * @param feed The comment's feed.
+ * @param card The card's id.
+ * @returns The feed, in that project, or as it is when the card has no run under it.
+ */
+async function cardHome(
+  open: DatabaseTransaction,
+  feed: CommentFeed,
+  card: string,
+): Promise<CommentFeed> {
+  const newest = await open
+    .selectFrom('runs')
+    .select('project_id')
+    .where(fedBy('runs', feed.home ?? feed.project_id))
+    .where('ticket', '=', card)
+    .where(sql<boolean>`settings->>'feed' = ${feed.name}`)
+    .where(notReplay('runs'))
+    .orderBy('created_at', 'desc')
+    .limit(1)
+    .executeTakeFirst();
+  return newest === undefined ? feed : homed(feed, newest.project_id);
 }
 
 /**
@@ -725,7 +753,7 @@ async function act(
     return 'stored';
   if (carried(page, comment)) return 'stored';
   if (!(await speaksFor(open, feed, comment.on, options))) return 'stored';
-  const run = answerRun(feed, comment, trust, workflow, options);
+  const run = answerRun(await cardHome(open, feed, comment.on), comment, trust, workflow, options);
   const created = await createRun(open, {
     ...run,
     requestedBy: await askerOf(open, feed, comment, options),

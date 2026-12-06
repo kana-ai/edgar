@@ -3,6 +3,7 @@ import { err, memberId, microUsd, ok, problem, projectId, runId } from '@edgar/c
 import type { DatabaseTransaction } from '@edgar/database';
 import {
   createRun,
+  feedNamed,
   feedProject,
   feedSettings,
   followCard,
@@ -229,7 +230,7 @@ export function moveOf(): CardPorts['move'] {
     const place = places.find((each) => each.project === move.project);
     if (settings === undefined || origin === undefined || place === undefined) return ok(false);
     const { feed_project: _left, ...kept } = settings;
-    const feed = place.home === undefined ? {} : { feed_project: place.home };
+    const feed = feedNamed({ name: place.feed, project_id: place.projectId, home: place.home });
     const run = await createRun(open, {
       projectId: projectId.parse(place.projectId),
       workflow: { name: parent.workflow, fingerprint: parent.workflow_fingerprint },
@@ -240,7 +241,7 @@ export function moveOf(): CardPorts['move'] {
       requestedBy: parent.requested_by === null ? null : memberId.parse(parent.requested_by),
       budget: microUsd.parse(parent.budget_micro_usd),
       deadline: parent.deadline_at,
-      settings: { ...kept, feed: place.feed, ...feed },
+      settings: { ...kept, ...feed },
       input: move.input,
       actor: { kind: 'engine', id: 'move' },
     });

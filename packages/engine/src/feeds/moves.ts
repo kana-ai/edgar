@@ -150,6 +150,23 @@ export function fedBy(alias: string, project: string | RawBuilder<string>): RawB
 }
 
 /**
+ * Names the feed in the settings of every run started for a feed item: its name, and, when the run starts in a project other than the one that owns the feed, that project as `feed_project`, so the run's card, tracker and thread stay the feed's.
+ * @param feed The feed's name, the project the run starts in, and the project that owns the feed, when that differs.
+ * @param feed.name The feed's name.
+ * @param feed.project_id The project the run starts in.
+ * @param feed.home The project that owns the feed, if any.
+ * @returns The settings' feed fields.
+ */
+export function feedNamed(feed: {
+  readonly name: string;
+  readonly project_id: string;
+  readonly home?: string | undefined;
+}): { readonly feed: string; readonly feed_project?: string } {
+  if (feed.home === undefined || feed.home === feed.project_id) return { feed: feed.name };
+  return { feed: feed.name, feed_project: feed.home };
+}
+
+/**
  * Reads the mount and settings of the feed a run came from, by its name in the project that owns it: the run's own project, or the one its settings name when it was moved to a project that reads no feed of its item's mount.
  * @param open The step's transaction.
  * @param run The run's project and settings.

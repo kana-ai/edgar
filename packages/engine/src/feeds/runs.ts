@@ -2,6 +2,7 @@ import { fence, type FeedComment } from '@edgar/core';
 import type { Workflow } from '../steps/define';
 import type { NewRun } from '../store/runs';
 import type { CommentFeed, CommentOptions } from './intake';
+import { feedNamed } from './moves';
 import type { Reopening } from './reopen';
 import type { Revision } from './revisions';
 import { clean, clipBytes, clipUnits, longestInstruction } from './text';
@@ -87,7 +88,7 @@ export function reviseRun(
     ticket: revision.parent.ticket,
     settings: {
       mode: 'feeder_team',
-      feed: feed.name,
+      ...feedNamed(feed),
       tracker: feed.settings.tracker,
       ...revision.parent.filed,
     },
@@ -123,7 +124,7 @@ export function answerRun(
     ticket: comment.on,
     settings: {
       mode: trust === 'team' ? 'feeder_team' : 'feeder_outside',
-      feed: feed.name,
+      ...feedNamed(feed),
       tracker: feed.settings.tracker,
     },
     input: threadInput(feed, comment, trust),

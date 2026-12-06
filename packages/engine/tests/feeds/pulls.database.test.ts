@@ -884,6 +884,13 @@ describe('watchPulls reading comments', () => {
       .execute();
     await watchPulls(database(), reading([review('review:mv', '4242')]));
     expect(await revisions(away)).toEqual(['revise:review:mv']);
+    const revise = await database()
+      .selectFrom('runs')
+      .select('settings')
+      .where('project_id', '=', away)
+      .where('workflow', '=', 'card.revise')
+      .executeTakeFirstOrThrow();
+    expect(revise.settings).toMatchObject({ feed: 'cards', feed_project: project });
   });
 
   test('replies to a review where it was written: the revise run answers on the forge that holds the pull request, not on the card tracker', async () => {
