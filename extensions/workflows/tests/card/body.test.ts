@@ -208,10 +208,10 @@ describe('pullText', () => {
   });
 
   test('lists each check a person must run under its own heading, in the open, after why it stays a draft, and leaves it out when there is none', () => {
-    const personChecks = ['No live run against a real MySQL 8 server (src/store.ts)'];
+    const personChecks = ['No live run against a real database server (src/store.ts)'];
     const { body } = pullText({ ...input, vetting: { ...input.vetting, personChecks } });
     expect(body).toContain(
-      'Stop the button from submitting twice.\n\n**Checks a person must run.**\n\n- No live run against a real MySQL 8 server (src/store.ts)\n\n',
+      'Stop the button from submitting twice.\n\n**Checks a person must run.**\n\n- No live run against a real database server (src/store.ts)\n\n',
     );
     expect(pullText(input).body).not.toContain('Checks a person must run');
   });

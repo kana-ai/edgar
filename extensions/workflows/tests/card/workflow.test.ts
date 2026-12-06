@@ -1959,7 +1959,7 @@ describe('a check only a person can run', () => {
     id: 'f1',
     path: 'src/store.ts',
     severity: 'blocker',
-    summary: 'No live run against a real MySQL 8 server.',
+    summary: 'No live run against a real database server.',
     personCheck: true,
   };
 
@@ -1990,17 +1990,17 @@ describe('a check only a person can run', () => {
     expect(state.log).not.toContain('forge:ready');
     const body = state.drafts[0]?.body ?? '';
     expect(body).toContain(
-      '**Checks a person must run.**\n\n- No live run against a real MySQL 8 server (src/store.ts)',
+      '**Checks a person must run.**\n\n- No live run against a real database server (src/store.ts)',
     );
     expect(body).toContain('I chose to open this as a draft');
     expect(body).toContain(
-      'which my session cannot run: No live run against a real MySQL 8 server',
+      'which my session cannot run: No live run against a real database server',
     );
     expect(state.stored.get('branch')).toMatchObject({
       vetting: {
         verdict: 'hold',
         recommendation: 'stop',
-        personChecks: ['No live run against a real MySQL 8 server (src/store.ts)'],
+        personChecks: ['No live run against a real database server (src/store.ts)'],
       },
     });
   }
@@ -2072,7 +2072,7 @@ describe('a check only a person can run', () => {
       .parse(state.stored.get('branch')).vetting;
     expect(vetting.recommendation).toBe('ship');
     expect(vetting.question).toStartWith('Is the new index right? Can a person run this check');
-    expect(vetting.question).toContain('No live run against a real MySQL 8 server');
+    expect(vetting.question).toContain('No live run against a real database server');
   });
 
   test('a code defect beside it still goes to the fixer alone, and the person check never counts as the same findings again', async () => {
@@ -2087,7 +2087,7 @@ describe('a check only a person can run', () => {
     expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(1);
     const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each upheld')) ?? '';
     expect(fix).toContain('Double submit.');
-    expect(fix).not.toContain('MySQL');
+    expect(fix).not.toContain('database server');
     expect(state.drafts[0]?.body).toContain('**Checks a person must run.**');
   });
 
@@ -2128,7 +2128,7 @@ describe('a check only a person can run', () => {
     expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
     const second = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1] ?? '';
     expect(second).toContain(
-      'These checks only a person can run stay for a person; build no work around them:\n- No live run against a real MySQL 8 server (src/store.ts)',
+      'These checks only a person can run stay for a person; build no work around them:\n- No live run against a real database server (src/store.ts)',
     );
     heldForPerson(state);
   });

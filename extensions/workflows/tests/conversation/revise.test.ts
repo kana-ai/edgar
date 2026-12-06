@@ -788,7 +788,7 @@ describe("a revision passes the first change's gates, then hands its push to the
           id: 'f1',
           path: 'src/store.ts',
           severity: 'blocker',
-          summary: 'No live run against a real MySQL 8 server.',
+          summary: 'No live run against a real database server.',
         },
       ],
     });
@@ -805,11 +805,11 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(state.handed[0]?.pushed).toMatchObject({
       vetting: {
         verdict: 'hold',
-        personChecks: ['No live run against a real MySQL 8 server (src/store.ts)'],
+        personChecks: ['No live run against a real database server (src/store.ts)'],
       },
     });
     expect(replyOf(state)).toContain(
-      'It is held for a person to run what my session cannot: No live run against a real MySQL 8 server (src/store.ts).',
+      'It is held for a person to run what my session cannot: No live run against a real database server (src/store.ts).',
     );
   });
 
