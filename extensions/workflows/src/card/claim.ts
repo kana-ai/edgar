@@ -10,6 +10,7 @@ import {
   changedRangesLimit,
   nearLimit,
   Planned,
+  Reviewable,
   Vetted,
   type LandedPull,
   type ChangedLines,
@@ -126,12 +127,23 @@ export const overlapCheckSeconds = 30 * 60;
 /** How long a run waits in all for those runs before it goes on anyway, in seconds. */
 const overlapWaitSeconds = 3 * 24 * 3600;
 
-/** Where the claim sends the run: the branch, the wait for other open runs, or its end as covered. */
+/** A state either check for another change that already makes the run's change reads: before the first review round, or before the claim. */
+export type Checked = z.infer<typeof Reviewable> | z.infer<typeof Vetted>;
+
+/** Where either check sends a run another change covers: its end as covered, or a fresh checkout of the new base. */
+type Covered = Jump<'ended', z.infer<typeof Halt>> | Jump<'slot', z.infer<typeof Planned>>;
+
+/** Where the claim sends the run: the branch, the wait for other open runs, or where a covered run goes. */
 type ClaimNext =
-  | Jump<'slot', z.infer<typeof Planned>>
+  | Covered
   | Jump<'branch', z.infer<typeof Vetted>>
-  | Jump<'overlap-wait', z.infer<typeof Vetted>>
-  | Jump<'ended', z.infer<typeof Halt>>;
+  | Jump<'overlap-wait', z.infer<typeof Vetted>>;
+
+/** Where the check before review sends the run: on to review, the wait for other open runs, or where a covered run goes. */
+type EarlyNext =
+  | Covered
+  | Jump<'stage-review', z.infer<typeof Reviewable>>
+  | Jump<'early-wait', z.infer<typeof Reviewable>>;
 
 /**
  * Whether a team member asked on the card for a change closed without merging again: in an instruction written after it was closed that names it, by its link or its number.
@@ -139,7 +151,7 @@ type ClaimNext =
  * @param pull The closed pull request.
  * @returns True when they asked.
  */
-function askedAgain(input: z.infer<typeof Vetted>['input'], pull: LandedPull): boolean {
+function askedAgain(input: Checked['input'], pull: LandedPull): boolean {
   const { instruction, instructedAt } = input;
   if (instruction === undefined || instructedAt === undefined) return false;
   if (Date.parse(instructedAt) <= Date.parse(pull.closedAt)) return false;
@@ -152,19 +164,48 @@ function askedAgain(input: z.infer<typeof Vetted>['input'], pull: LandedPull): b
  * Ends the run as covered when the check before the claim found a pull request that provably makes the same change: always for a merged one, and for one closed without merging unless a team member asked for it again, as `askedAgain` says.
  * @param ports The ports.
  * @param context The step's context.
- * @param state The vetted state.
+ * @param state The checked state.
  * @returns The jump that ends the run, or undefined when it goes on.
  */
 async function landedEnd(
   ports: CardPorts,
   context: LocalContext,
-  state: z.infer<typeof Vetted>,
+  state: Checked,
 ): Promise<Jump<'ended', z.infer<typeof Halt>> | undefined> {
   const { landed } = state;
   if (landed === undefined) return undefined;
   if (landed.state === 'closed' && askedAgain(state.input, landed)) return undefined;
   const found = problem(errors, 'error_change_covered', { title: landed.title, pull: landed.url });
   return halted(ports, context, state, landedText(landed), found);
+}
+
+/** When a run began to wait for other open runs that change some of its lines differently, and which they are. */
+type Waiting = NonNullable<Checked['waiting']>;
+
+/**
+ * The wait for the open runs that change some of the run's lines differently, counted from its first; none when no open run does.
+ * @param ports The ports.
+ * @param waiting The wait so far, if any.
+ * @param near The open runs that change some of its lines differently.
+ * @returns The wait, or undefined.
+ */
+function waitOf(
+  ports: CardPorts,
+  waiting: Waiting | undefined,
+  near: readonly z.infer<typeof NearChange>[],
+): Waiting | undefined {
+  if (near.length === 0) return undefined;
+  return { since: waiting?.since ?? ports.now().toISOString(), near: [...near] };
+}
+
+/**
+ * Whether a wait for other open runs is still under its 3 days.
+ * @param ports The ports.
+ * @param waiting The wait.
+ * @returns True while the run still waits.
+ */
+function stillWaits(ports: CardPorts, waiting: Waiting): boolean {
+  return ports.now().getTime() - Date.parse(waiting.since) < overlapWaitSeconds * 1000;
 }
 
 /**
@@ -180,12 +221,33 @@ function onward(
   near: readonly z.infer<typeof NearChange>[],
 ): ClaimNext {
   const { waiting, ...rest } = state;
-  if (near.length === 0) return new Jump('branch', { ...rest, claimed: true as const });
-  const since = waiting?.since ?? ports.now().toISOString();
-  const kept = { ...rest, waiting: { since, near: [...near] } };
-  if (ports.now().getTime() - Date.parse(since) < overlapWaitSeconds * 1000)
-    return new Jump('overlap-wait', kept);
+  const wait = waitOf(ports, waiting, near);
+  if (wait === undefined) return new Jump('branch', { ...rest, claimed: true as const });
+  const kept = { ...rest, waiting: wait };
+  if (stillWaits(ports, wait)) return new Jump('overlap-wait', kept);
   return new Jump('branch', { ...kept, claimed: true as const });
+}
+
+/**
+ * What both checks for another change share, in the step's own transaction: a pull request the read before found to make the same change ends the run as `landedEnd` says; a pull request the run waited for that merged with another change sends it back to a fresh checkout of the new base, once a run and never for a run pinned to a base commit; otherwise the change is compared with the other open runs, as `compared` says.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction holds the claim lock.
+ * @param state The checked state.
+ * @param own The run's changed lines.
+ * @returns Where a covered run goes, or the open runs that change some of its lines differently.
+ */
+async function covering(
+  ports: CardPorts,
+  context: LocalContext,
+  state: Checked,
+  own: readonly ChangedLines[],
+): Promise<Covered | readonly z.infer<typeof NearChange>[]> {
+  const end = await landedEnd(ports, context, state);
+  if (end !== undefined) return end;
+  const { moved, ...rest } = state;
+  if (moved !== undefined && state.rebased === undefined && state.input.base === null)
+    return new Jump('slot', { ...plannedFields.parse(rest), replan: null, rebased: moved });
+  return compared(ports, context, state, own);
 }
 
 /**
@@ -201,12 +263,38 @@ export async function claimed(
   state: z.infer<typeof Vetted>,
 ): Promise<Result<ClaimNext, CallFailure>> {
   if (state.claimed === true) return ok(new Jump('branch', state));
-  const end = await landedEnd(ports, context, state);
-  if (end !== undefined) return ok(end);
-  const { moved, ...rest } = state;
-  if (moved !== undefined && state.rebased === undefined && state.input.base === null)
-    return ok(new Jump('slot', { ...plannedFields.parse(rest), replan: null, rebased: moved }));
-  return ok(await compared(ports, context, rest));
+  const found = await covering(ports, context, state, state.rounds.at(-1)?.hunks ?? []);
+  if (found instanceof Jump) return ok(found);
+  const { moved: _moved, ...rest } = state;
+  return ok(onward(ports, rest, found));
+}
+
+/**
+ * Before the first review round, checks the change as the claim does, with the lines `early-landed` read from the checkout, and claims nothing: a covered run ends, or goes back to a fresh checkout, exactly as at the claim, so no review is paid for a change another already makes; an open run that changes some of the same lines differently makes the run wait silently, checked again every 30 minutes for up to 3 days; any other run, a replay, and a run whose wait ran out go on to review with nothing of the check left on its state but when it began to wait, with no run named, so the check before the claim reads afresh, as after no wait, and the two waits share one 3-day limit.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction holds the claim lock while it reads the claims.
+ * @param state The reviewable state, with the lines `early-landed` read.
+ * @returns The jump on to review, to the wait, to a fresh checkout, or to the end as covered.
+ */
+export async function earlyClaimed(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Reviewable>,
+): Promise<Result<EarlyNext, CallFailure>> {
+  const { hunks, landed: _landed, touched: _touched, moved: _moved, waiting, ...rest } = state;
+  if (hunks === undefined || hunks.length === 0) return ok(new Jump('stage-review', rest));
+  const found = await covering(ports, context, state, hunks);
+  if (found instanceof Jump) return ok(found);
+  const wait = waitOf(ports, waiting, found);
+  if (wait !== undefined && stillWaits(ports, wait))
+    return ok(new Jump('early-wait', { ...rest, waiting: wait }));
+  const since = (wait ?? waiting)?.since;
+  return ok(
+    new Jump(
+      'stage-review',
+      since === undefined ? rest : { ...rest, waiting: { since, near: [] } },
+    ),
+  );
 }
 
 /** The planned state's fields alone: parsing a later stage's state with it drops what the later stages added. */
@@ -216,15 +304,16 @@ const plannedFields = z.object(Planned.shape);
  * Compares the run's change with the other open runs, as `claimed` says.
  * @param ports The ports.
  * @param context The step's context.
- * @param state The vetted state.
- * @returns Where the run goes.
+ * @param state The checked state.
+ * @param own The run's changed lines.
+ * @returns The end of a covered run, or the open runs that change some of its lines differently.
  */
 async function compared(
   ports: CardPorts,
   context: LocalContext,
-  state: z.infer<typeof Vetted>,
-): Promise<ClaimNext> {
-  const own = state.rounds.at(-1)?.hunks ?? [];
+  state: Checked,
+  own: readonly ChangedLines[],
+): Promise<Jump<'ended', z.infer<typeof Halt>> | readonly z.infer<typeof NearChange>[]> {
   const claims = (await ports.claims(context)).map((claim) => ({
     claim,
     likeness: likeness(own, claim.hunks),
@@ -238,26 +327,31 @@ async function compared(
   }
   for (const { claim } of claims.filter((entry) => entry.likeness === 'unknown'))
     ports.unchecked(context, problem(errors, 'error_change_unknown', { title: claim.title }));
-  const near = claims
+  return claims
     .filter((entry) => entry.likeness === 'different')
     .slice(0, nearLimit)
     .map(({ claim }) => ({
       title: claim.title,
       ...(claim.pull === undefined ? {} : { url: claim.pull }),
     }));
-  return onward(ports, state, near);
 }
 
 /**
- * After the wait for other open runs: goes back to the check before the claim with the state the wait kept, so both checks read afresh.
+ * After a wait for other open runs: goes back to the first step of the check before it with the state the wait kept, so both of its steps read afresh.
  * @param ports The ports.
  * @param context The step's context.
+ * @param wait The wait step.
+ * @param schema The state the wait kept.
+ * @param next The check's first step.
  * @returns The jump back, or the failure to read the kept state.
  */
-export async function overlapRechecked(
+export async function overlapRechecked<S, T extends string>(
   ports: CardPorts,
   context: LocalContext,
-): Promise<Result<Jump<'landed', z.infer<typeof Vetted>>, CallFailure>> {
-  const state = await carried(ports, context, 'overlap-wait', Vetted);
-  return state.ok ? ok(new Jump('landed', state.value)) : state;
+  wait: string,
+  schema: z.ZodType<S>,
+  next: T,
+): Promise<Result<Jump<T, S>, CallFailure>> {
+  const state = await carried(ports, context, wait, schema);
+  return state.ok ? ok(new Jump(next, state.value)) : state;
 }

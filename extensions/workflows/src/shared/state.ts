@@ -450,7 +450,22 @@ export const PullContext = z.strictObject({
 /** What a review of a person's pull request reads besides its diff. */
 export type PullContext = z.infer<typeof PullContext>;
 
-/** After the run's checkout was made at its base commit, with the loops' history: the implementer's refusals and the review rounds, and what its last reply said for the commit and the pull request; `context` is what pr.review read of the pull request, which card.to-pr has none of; `basePassed` names the checks that passed on the base commit, which verify does not run there again in the run; `extraRound` is set once a review that could not read the change got its one more round, so the next such review plans the change again; `stopped` is why a revision's review loop stopped short of clean, so its checks run once more on the tree it pushes and it goes straight to the verifier, which a card run never has; `recheck` is what an earlier revision's review left open, which the bouncer of a revision's first review round upholds or drops beside the reviewer's findings. */
+/** Another change that touches lines the run changes, differently: its title and its pull request's link once it has one. */
+export const NearChange = z.strictObject({
+  title: z.string().max(1000),
+  url: z.string().max(2000).exactOptional(),
+});
+
+/** The most other changes a waiting run names. */
+export const nearLimit = 5;
+
+/** When a run began to wait for other open runs that change some of the same lines differently, and which they are. */
+const Waiting = z.strictObject({
+  since: z.iso.datetime(),
+  near: z.array(NearChange).max(nearLimit),
+});
+
+/** After the run's checkout was made at its base commit, with the loops' history: the implementer's refusals and the review rounds, and what its last reply said for the commit and the pull request; `context` is what pr.review read of the pull request, which card.to-pr has none of; `basePassed` names the checks that passed on the base commit, which verify does not run there again in the run; `extraRound` is set once a review that could not read the change got its one more round, so the next such review plans the change again; `stopped` is why a revision's review loop stopped short of clean, so its checks run once more on the tree it pushes and it goes straight to the verifier, which a card run never has; `recheck` is what an earlier revision's review left open, which the bouncer of a revision's first review round upholds or drops beside the reviewer's findings; `waiting` is when the run began to wait for other open runs that change some of the same lines differently and which they are, kept through the review loop once the check before review waited, so the waits before review and before the claim share one 3-day limit, and kept past the wait before the claim only when it ran out, so the pull request names them. */
 export const Slotted = Planned.extend({
   slot: slotFacts,
   failures: z.array(Failure),
@@ -463,6 +478,7 @@ export const Slotted = Planned.extend({
   basePassed: z.array(z.string().min(1)).max(50).exactOptional(),
   stopped: z.string().min(1).max(2000).exactOptional(),
   recheck: z.array(Finding).max(50).exactOptional(),
+  waiting: Waiting.exactOptional(),
 });
 
 /** After the implementer named the test it added, or none. */
@@ -513,10 +529,19 @@ export const diffLimit = 60_000;
 /** A diff for the reviewer, cut at a line within the limit. */
 const ReviewDiff = z.strictObject({ text: z.string().max(diffLimit), cut: z.boolean() });
 
-/** After the checks, with the change's diff against the base for the reviewer, cut at a line within the limit, and, for a round after a fix when the project turns `full_first_review` on, the diff against the commit the last round saved, which a state from before it lacks. */
+/** What a check for another change that already makes the run's change keeps on the state, before the first review round and again before the claim: `landed` is a pull request merged since the run's base, or closed without merging lately, that provably makes the same change, `touched` one closed without merging that changed some of the same lines differently, and `moved` one the run waited for that merged with another change. */
+const covers = {
+  landed: LandedPull.exactOptional(),
+  touched: LandedPull.exactOptional(),
+  moved: LandedPull.exactOptional(),
+};
+
+/** After the checks, with the change's diff against the base for the reviewer, cut at a line within the limit, and, for a round after a fix when the project turns `full_first_review` on, the diff against the commit the last round saved, which a state from before it lacks; before the first review round, `hunks` holds the lines the change replaces, as a round records them, and the check before review keeps what it found, both dropped once the run goes on to review. */
 export const Reviewable = Verified.extend({
   diff: ReviewDiff,
   delta: ReviewDiff.exactOptional(),
+  hunks: z.array(ChangedLines).max(changedFilesLimit).exactOptional(),
+  ...covers,
 });
 
 /** The most findings a reviewer lists in one round. */
@@ -593,24 +618,10 @@ export const Vetting = z.strictObject({
   personChecks: z.array(prose(600)).max(50).exactOptional(),
 });
 
-/** Another change that touches lines the run changes, differently: its title and its pull request's link once it has one. */
-export const NearChange = z.strictObject({
-  title: z.string().max(1000),
-  url: z.string().max(2000).exactOptional(),
-});
-
-/** The most other changes a waiting run names. */
-export const nearLimit = 5;
-
-/** After the verifier read the change; `landed` is a pull request merged since the run's base, or closed without merging lately, that provably makes the same change, `touched` one closed without merging that changed some of the same lines differently, each found before the claim; `waiting` is when the run began to wait for other open runs that change some of the same lines differently and which they are, kept past the wait only when it ran out, so the pull request names them; and `claimed` is set once the run claimed its branch, so no other run's change of the same lines pushes after it. */
+/** After the verifier read the change, with what the check before the claim found, and `claimed`, set once the run claimed its branch, so no other run's change of the same lines pushes after it. */
 export const Vetted = Reviewed.extend({
   vetting: Vetting,
-  landed: LandedPull.exactOptional(),
-  touched: LandedPull.exactOptional(),
-  moved: LandedPull.exactOptional(),
-  waiting: z
-    .strictObject({ since: z.iso.datetime(), near: z.array(NearChange).max(nearLimit) })
-    .exactOptional(),
+  ...covers,
   claimed: z.literal(true).exactOptional(),
 });
 
