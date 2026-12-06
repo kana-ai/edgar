@@ -23,6 +23,7 @@ import {
   type ReviewDismissal,
   type ReviewLevel,
   type ReviewRequest,
+  type SilenceReason,
 } from '@edgar/core';
 import type { Tables } from '@edgar/database';
 import {
@@ -177,6 +178,7 @@ export interface World {
   readonly asked: AskedQuestion[];
   readonly decided: DecidedAnswer[];
   closable: boolean;
+  tolerates: boolean;
   replay: boolean;
   readonly silenced: CloseDecision[];
   readonly notified: { readonly key: string; readonly notice: QueuedNotice }[];
@@ -203,6 +205,7 @@ export interface World {
   reviewAsked: Result<void, ProviderError>;
   /** What the forge answers when asked for a file's text on a default branch. */
   fileRead: Result<string | undefined, ProviderError>;
+  fileOutages: number;
   readonly prompts: string[];
   parent: unknown;
   /** The pushes a revision or a review handed over to the run that opened the pull request, in order. */
@@ -349,6 +352,7 @@ export function world(): World {
     effects: {},
     answers: [],
     closable: false,
+    tolerates: false,
     replay: false,
     silenced: [],
     owed: [],
@@ -373,6 +377,7 @@ export function world(): World {
     reviewsAsked: [],
     reviewAsked: ok(undefined),
     fileRead: ok('func buildImage() {\n  return push(image)\n}\n'),
+    fileOutages: 0,
     prompts: [],
     parent: undefined,
     handed: [],
@@ -563,7 +568,9 @@ function forge(state: World): Forge {
     },
     fileText: async (repository, path) => {
       state.log.push(`forge:fileText:${repository}:${path}`);
-      return state.fileRead;
+      if (state.fileOutages === 0) return state.fileRead;
+      state.fileOutages -= 1;
+      return err({ ...unexpected, kind: 'unavailable', retry: 'temporary' });
     },
     review: async (request) => {
       state.log.push('forge:review');
@@ -633,7 +640,7 @@ export function ports(state: World): CardPorts {
       state.answers.unshift({ answer: decided.optionId });
     },
     replay: async () => ok(state.replay),
-    closable: async () => state.closable,
+    closable: async (_context, reason) => takes(state, reason),
     close: async (_context, decision) => {
       if (state.closable) state.silenced.push(decision);
       return state.closable;
@@ -903,6 +910,16 @@ export function threadPorts(state: World): RevisePorts {
       return state.logTail;
     },
   };
+}
+
+/**
+ * Tells whether the world's mount takes a close for a reason: any reason when it closes findings, and an accepted risk only when its scanner also tolerates risk.
+ * @param state The world.
+ * @param reason Why the close is made.
+ * @returns Whether it takes the close.
+ */
+function takes(state: World, reason: SilenceReason): boolean {
+  return state.closable && (reason !== 'accepted' || state.tolerates);
 }
 
 /**

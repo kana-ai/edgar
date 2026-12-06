@@ -148,4 +148,10 @@ describe('deactivateFailing', () => {
     expect(vantaFeeder(context).silence).toBeUndefined();
     expect(vantaFeeder({ ...context, upstream: true }).silence).toBeFunction();
   });
+
+  test('takes no close Edgar decides itself, so only a person deactivates a resource', () => {
+    const { context } = sessionOf([]);
+    expect(vantaFeeder(context).closesOnProof).toBeUndefined();
+    expect(vantaFeeder({ ...context, upstream: true }).closesOnProof).toBeUndefined();
+  });
 });

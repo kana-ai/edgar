@@ -210,7 +210,7 @@ async function pollOpen(
 }
 
 /**
- * Builds the Aikido feeder: each poll reads the open issues, one machine-written work item per issue group, or per project of a group whose places name several, and archives the items that closed; with upstream set, a person's word ignores a finding in Aikido.
+ * Builds the Aikido feeder: each poll reads the open issues, one machine-written work item per issue group, or per project of a group whose places name several, and archives the items that closed; with upstream set, a person's word ignores a finding in Aikido, and so does Edgar's own close of an issue it proved wrong or unused in the code, never a risk to accept.
  * @param context The session, the web address, the clock and the mount's routing, floor, cap and upstream option.
  * @returns The feeder.
  */
@@ -221,5 +221,6 @@ export function aikidoFeeder(context: AikidoFeedContext): Feeder {
     machine: true,
     poll,
     silence: (silence, signal) => ignoreFinding(context, silence, signal),
+    closesOnProof: ['inaccurate', 'unused'],
   };
 }

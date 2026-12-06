@@ -1014,8 +1014,51 @@ export function closeQuestion(reason: string, note: string): Asking {
  * @param note The note the scanner keeps.
  * @returns The comment.
  */
-export function silencedText(note: string): string {
-  return `I asked the scanner to close this finding, with this note: "${plain(note)}". If the scanner refuses, the finding stays open and this run's page says why.`;
+export function silencedText(note: string, proof: readonly ProofLine[]): string {
+  return [
+    `I asked the scanner to close this finding, with this note: "${plain(note)}". If the scanner refuses, the finding stays open and this run's page says why.`,
+    ...proofLines(proof),
+  ].join('\n');
+}
+
+/** One line of code a close quotes. */
+interface ProofLine {
+  readonly repository: string;
+  readonly path: string;
+  readonly quote: string;
+}
+
+/**
+ * Lists the lines of code a close rests on, so people can check it.
+ * @param proof The lines, none for a close a person decided without them.
+ * @returns The comment's lines, none for no proof.
+ */
+function proofLines(proof: readonly ProofLine[]): readonly string[] {
+  if (proof.length === 0) return [];
+  return [
+    'I checked these lines on the default branch:',
+    ...proof.map(
+      (line) => `- ${plain(line.repository)}, ${plain(line.path)}: ${plain(line.quote)}`,
+    ),
+  ];
+}
+
+/**
+ * The comment on a batch whose close covers only some of its findings: which ones were closed, the note and the lines it rests on, and that the others are worked.
+ * @param note The note the scanner keeps.
+ * @param proof The lines the close rests on.
+ * @param closed The findings closed.
+ * @returns The comment.
+ */
+export function closedPartText(
+  note: string,
+  proof: readonly ProofLine[],
+  closed: readonly string[],
+): string {
+  return [
+    `I asked the scanner to close ${closed.map(plain).join(', ')}, with this note: "${plain(note)}". I am working on the other findings of this card.`,
+    ...proofLines(proof),
+  ].join('\n');
 }
 
 /**
