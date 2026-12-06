@@ -1,5 +1,5 @@
 import type { AnswerPorts, CardPorts, SilenceRequest } from '@edgar/extension-workflows';
-import { upstreamId, type UpstreamId } from '@edgar/core';
+import { upstreamId, type SilenceReason, type UpstreamId } from '@edgar/core';
 import { enqueueSilence, feedHome, runFeedOf, type LocalContext } from '@edgar/engine';
 import { sql } from 'kysely';
 import { z } from 'zod';
@@ -10,6 +10,18 @@ const chatMount = 'ui';
 /** The part of a run's input that holds the stable keys of the findings its item holds. */
 const RunFindings = z.object({
   item: z.object({ findings: z.array(z.string().min(1).max(500)).max(100) }),
+});
+
+/** The part of a run's input that names the other findings its batch carries, with the stable keys each holds. */
+const RunRiders = z.object({
+  riders: z
+    .array(
+      z.object({
+        upstreamId,
+        findings: z.array(z.string().min(1).max(500)).max(100).optional(),
+      }),
+    )
+    .max(19),
 });
 
 /** Where a finding came from: the mount, its upstream id, and the stable keys of the findings it holds, from the run it started. */
@@ -27,6 +39,20 @@ interface Source {
 function findingsOf(input: unknown): readonly string[] {
   const parsed = RunFindings.safeParse(input);
   return parsed.success ? parsed.data.item.findings : [];
+}
+
+/**
+ * Reads the other findings a run's batch carries, each with the stable keys it holds.
+ * @param input The run's input.
+ * @returns The findings, none for a run of one finding or one stored before batches.
+ */
+function ridersOf(input: unknown): readonly Omit<Source, 'mount'>[] {
+  const parsed = RunRiders.safeParse(input);
+  if (!parsed.success) return [];
+  return parsed.data.riders.map((rider) => ({
+    upstreamId: rider.upstreamId,
+    findings: rider.findings ?? [],
+  }));
 }
 
 /**
@@ -80,9 +106,10 @@ async function sourceOf(
   return runSource(context, about);
 }
 
-/** The item a run came from, and when the run started, which is when its item was read. */
+/** The item a run came from, when the run started, which is when its item was read, and the other findings its batch carries. */
 interface RunSource extends Source {
   readonly readAt: Date;
+  readonly riders: readonly Omit<Source, 'mount'>[];
 }
 
 /**
@@ -114,6 +141,7 @@ async function runSource(context: LocalContext, id: string): Promise<RunSource |
     upstreamId: ticket.data,
     findings: findingsOf(run.input),
     readAt: run.created_at,
+    riders: ridersOf(run.input),
   };
 }
 
@@ -156,21 +184,35 @@ export function silenceOf(mounts: ReadonlySet<string>): AnswerPorts['silence'] {
 }
 
 /**
- * Builds the ports that offer and owe closing, in its scanner, the item a run came from, once per run and as it was when the run started, so what the scanner found since stays open.
+ * Builds the ports that offer and owe closing, in its scanner, the item a run came from and each other finding its batch carries, on the run's own mount, one close per item keyed by the run and the item, so a step run again owes each once, and each as it was when the run started, so what the scanner found since stays open. Edgar's own close is offered only for a reason the mount's scanner takes on proof; a close a person decided is owed on any mount that can close findings, for the reason they chose. A close may name the items it covers, so a batch closes only those.
  * @param mounts The mounts whose feeder can close findings: those that set upstream = true.
+ * @param reasons For each of them, the reasons its scanner takes a close Edgar decides itself.
  * @returns The ports.
  */
-export function closingOf(mounts: ReadonlySet<string>): Pick<CardPorts, 'closable' | 'close'> {
+export function closingOf(
+  mounts: ReadonlySet<string>,
+  reasons: ReadonlyMap<string, ReadonlySet<SilenceReason>>,
+): Pick<CardPorts, 'closable' | 'close'> {
   const closableSource = async (context: LocalContext) => {
     const source = await runSource(context, context.runId);
     return source !== undefined && mounts.has(source.mount) ? source : undefined;
   };
   return {
-    closable: async (context) => (await closableSource(context)) !== undefined,
-    close: async (context, decision) => {
+    closable: async (context, reason) => {
+      const source = await closableSource(context);
+      return source !== undefined && (reasons.get(source.mount)?.has(reason) ?? false);
+    },
+    close: async (context, { only, ...decision }) => {
       const source = await closableSource(context);
       if (source === undefined) return false;
-      await owed(context, `silence:${context.runId}`, source, { ...decision, at: source.readAt });
+      const decided = { ...decision, at: source.readAt };
+      const items = [source, ...source.riders].filter(
+        (item) => only === undefined || only.includes(item.upstreamId),
+      );
+      for (const item of items) {
+        const key = `silence:${context.runId}:${item.upstreamId}`;
+        await owed(context, key, { ...item, mount: source.mount }, decided);
+      }
       return true;
     },
   };

@@ -23,7 +23,7 @@ export const commitId = z.string().regex(/^[0-9a-f]{40}$/);
 /** A check's verdict. */
 export const checkVerdict = z.enum(['passed', 'failed', 'pending', 'unavailable']);
 
-/** The card a feeder run carries, as the engine's poll builds it, with where and when it was seen, and what stays the same across its sightings, when it is a sighting.; `comments` are its newest comments, newest first, `links` its attachment and linked-card links, and `findings` the stable keys of the findings a scanner card holds, `owner` the person the card belongs to in its tracker, and `request` what asked for the run, such as a pull request's head commit or the comment that mentioned Edgar, each absent on a card with none and on a run stored before they existed. */
+/** The card a feeder run carries, as the engine's poll builds it, with where and when it was seen, and what stays the same across its sightings, when it is a sighting.; `comments` are its newest comments, newest first, `links` its attachment and linked-card links, and `findings` the stable keys of the findings a scanner card holds, `fixable` whether a fixed version exists for what it names, unknown when absent, `places` the repository paths a scanner finding names, `owner` the person the card belongs to in its tracker, and `request` what asked for the run, such as a pull request's head commit or the comment that mentioned Edgar, each absent on a card with none and on a run stored before they existed. */
 const CardItem = z.strictObject({
   upstreamId,
   key: z.string().min(1).max(100).exactOptional(),
@@ -48,6 +48,8 @@ const CardItem = z.strictObject({
   links: z.array(z.string()).max(50).exactOptional(),
   findings: z.array(z.string().max(500)).max(100).exactOptional(),
   targets: z.array(z.string().max(500)).max(100).exactOptional(),
+  fixable: z.boolean().exactOptional(),
+  places: z.array(z.string().max(500)).max(100).exactOptional(),
   request: z.string().min(1).max(200).exactOptional(),
 });
 
@@ -204,13 +206,15 @@ const OtherCard = z.strictObject({
 /** Another open card of the project that Edgar has a run for. */
 export type OtherCard = z.infer<typeof OtherCard>;
 
-/** After the card was marked seen: the run input, the project, and the project's other open cards Edgar has runs for, so triage can spot a duplicate, and the other projects a finding can be moved to; a state stored before either was read has none. `waits` counts the times triage waited for an earlier run to plan, absent before the first. */
+/** After the card was marked seen: the run input, the project, and the project's other open cards Edgar has runs for, so triage can spot a duplicate, and the other projects a finding can be moved to; a state stored before either was read has none. `waits` counts the times triage waited for an earlier run to plan, absent before the first, and `retriaged` is set once triage was sent back about a scanner finding's close or a "person" Edgar should not hand on, absent before, so it is sent back at most once a run, with `retriage` holding what triage hears that time, apart from `reask`, so the format and elsewhere send-backs keep their own once. */
 export const Seen = z.strictObject({
   input: RunInput,
   project: ProjectFacts,
   others: z.array(OtherCard).max(50).default([]),
   movable: z.array(z.string().min(1)).max(50).default([]),
   waits: z.int().min(1).max(waitLimit).exactOptional(),
+  retriaged: z.int().min(1).max(1).exactOptional(),
+  retriage: Reask.omit({ step: true }).exactOptional(),
   reask,
 });
 
@@ -281,7 +285,7 @@ const Decision = z.strictObject({
   by: z.literal('edgar').exactOptional(),
 });
 
-/** After triage decided to work; `replan` is set once the plan went back to the planner, at most `maxReplans` times a run; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage; `decisions` are what was decided when the planner asked, oldest first, absent before the first; `typedValueRefused` is set once a question was sent back for offering an option that needs a person to type a value; `askLimitReached` once a question was sent back because people had already answered as many as a run may ask; `moveRefused` says why Edgar could not move the card where the planner said, once it sent the planner back for it. */
+/** After triage decided to work; `replan` is set once the plan went back to the planner, at most `maxReplans` times a run; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage; `decisions` are what was decided when the planner asked, oldest first, absent before the first; `typedValueRefused` is set once a question was sent back for offering an option that needs a person to type a value; `askLimitReached` once a question was sent back because people had already answered as many as a run may ask; `moveRefused` says why Edgar could not move the card where the planner said, once it sent the planner back for it; `declineRefused` why Edgar did not take the planner's decline of a scanner finding, once it sent the planner back for it. */
 export const Triaged = Seen.extend({
   reason: z.string(),
   replan: Replan.nullable(),
@@ -291,6 +295,7 @@ export const Triaged = Seen.extend({
   typedValueRefused: z.literal(true).exactOptional(),
   askLimitReached: z.literal(true).exactOptional(),
   moveRefused: z.string().exactOptional(),
+  declineRefused: z.string().exactOptional(),
 });
 
 /** After triage asked a person first: its reason or question, and, when it asks to close the scanner finding the card is, the note and why; a question stored before it could has none. */

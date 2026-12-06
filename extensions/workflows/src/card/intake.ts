@@ -10,9 +10,10 @@ import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
 import { declinedText, plain, sentence, settledText } from '../shared/messages';
+import { closedAtOnce, closedInPart } from './close';
 import { moveNamed, movedTo } from './move';
 import { freeze, type PlanAsk, type PlanDecline, type PlanMove } from './plan';
-import type { PlanChecked } from './proof';
+import { isFinding, type PlanChecked } from './proof';
 import { partPlanned, planReply, startParts } from './parts';
 import type { CardPorts } from '../shared/ports';
 import {
@@ -22,6 +23,7 @@ import {
   type Halt,
   type Moved,
   Planned,
+  maxReplans,
   movesLeft,
   Seen,
   Triaged,
@@ -134,12 +136,12 @@ async function relocated(
 }
 
 /**
- * Follows a planner that moves the card or declines it: a move whose proof held moves the card; a move whose proof did not hold, and a decline with "elsewhere": true, go back to the planner once, the decline even when no project can take the card, so the planner plans it here or declines it as needing no change anywhere; any other decline ends the run declined.
+ * Follows a planner that moves the card or declines it: a move whose proof held moves the card; a move whose proof did not hold, and a decline with "elsewhere": true, go back to the planner once, the decline even when no project can take the card, so the planner plans it here or declines it as needing no change anywhere; a decline that proposes a close whose proof held closes the finding as triage's close does; a team's scanner finding declined with nothing that proves it needs no change goes back once and then ends with what stopped the fix; any other decline ends the run declined.
  * @param ports The ports.
  * @param context The step's context, whose transaction the move or decline joins.
  * @param state The triaged state, with the projects the card can go to.
  * @param plan The planner's move or decline.
- * @param reply The planner's reply, with why its move's proof did not hold.
+ * @param reply The planner's reply, with why its move's proof did not hold, or whether its close's proof held.
  * @returns The jump back to the planner, or the jump that ends the run.
  */
 async function movedOrDeclined(
@@ -155,10 +157,68 @@ async function movedOrDeclined(
     const why = `${sentence(reason)} Its proof did not hold: ${reply.disproved}`;
     return unproved(ports, context, state, why);
   }
-  if (plan.elsewhere !== true)
-    return ok(await declined(ports, context, state, plan.decline, 'done'));
-  const why = `${sentence(plan.decline)} A card goes to another project only by a move with a proof.`;
-  return unproved(ports, context, state, why);
+  if (plan.elsewhere === true) {
+    const why = `${sentence(plan.decline)} A card goes to another project only by a move with a proof.`;
+    return unproved(ports, context, state, why);
+  }
+  const closed = await closedAtOnce(ports, context, state, plan.close, reply.proven === true);
+  if (closed !== undefined) return ok(closed);
+  const part =
+    plan.close !== undefined && reply.quoted !== undefined && reply.quoted.length > 0
+      ? await closedInPart(ports, context, state, plan.close, reply.quoted)
+      : undefined;
+  const blocked = declineBlocked(state, reply, part);
+  if (blocked !== undefined) return ok(await blockedDecline(ports, context, state, plan, blocked));
+  return ok(await declined(ports, context, state, plan.decline, 'done'));
+}
+
+/** Why a decline of a finding that has a fixed version is not taken. */
+const fixedDecline =
+  'A finding of this card has a fixed version, so it is never declined: plan the upgrade to the fixed release and move every consumer to it.';
+
+/** Why a decline of a finding with no proven close and no confirmed commit is not taken. */
+const unprovenDecline =
+  'A scanner finding is declined only with a close whose proof held or a commit on the default branch that already fixed it. Plan the change, cite that commit, or name the exact thing that blocks the fix.';
+
+/**
+ * Tells why a decline of a team's scanner finding is not taken: a commit on the default branch it cites settles it as already fixed, whatever else holds; otherwise a finding has a fixed version, or nothing proves the finding needs no change, neither a close whose proof held nor a commit on the default branch; a decline whose close covered some findings leaves the others to plan for.
+ * @param state The triaged state.
+ * @param reply The planner's reply, with what its close and commits proved.
+ * @param part What the planner is told of the findings a close covered in part, if any.
+ * @returns Why, or undefined when the decline is taken as before.
+ */
+function declineBlocked(
+  state: z.infer<typeof Triaged>,
+  reply: z.infer<typeof PlanChecked>,
+  part: string | undefined,
+): string | undefined {
+  if (state.input.trust !== 'team' || !isFinding(state)) return undefined;
+  const items = [state.input.item, ...state.input.riders];
+  if (reply.confirmed === true) return undefined;
+  if (items.some((item) => item.fixable === true)) return fixedDecline;
+  return part ?? unprovenDecline;
+}
+
+/**
+ * Sends a decline of a scanner finding that nothing proves back to the planner once, while the run may still plan again, and a second time ends the run declined with the blocker the planner named, so the card says what stopped the fix instead of ending done.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the decline joins.
+ * @param state The triaged state.
+ * @param plan The planner's decline.
+ * @param why Why the decline is not taken.
+ * @returns The jump back to the planner, or the jump that ends the run.
+ */
+async function blockedDecline(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Triaged>,
+  plan: z.infer<typeof PlanDecline>,
+  why: string,
+): Promise<Relocated> {
+  if (state.declineRefused === undefined && (state.replan?.count ?? 0) < maxReplans)
+    return new Jump('plan', { ...state, declineRefused: why });
+  const blocker = `I could not fix this finding. What stopped me: ${sentence(plan.decline)}`;
+  return declined(ports, context, state, blocker, 'person');
 }
 
 /**

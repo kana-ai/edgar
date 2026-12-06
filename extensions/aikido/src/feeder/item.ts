@@ -230,18 +230,29 @@ export function placedOf(issue: Issue, places: Placement['places']): Placed {
 }
 
 /**
- * Builds one open work item from issues of a group: its worst issue names it, its newest actionable change versions it, every place listed is fenced as data, a dependency finding may share a change with others and names its fix targets, and its finding is its own id, which the group keeps when it opens again.
+ * Names the files a group's issues are in as the places an item names, so Edgar's own close must quote code in each of them, since ignoring the item ignores every issue it lists.
+ * @param issues The item's issues.
+ * @returns The places, none when some issue names no file, so a close could not cover it.
+ */
+function placesOfFiles(issues: readonly Issue[]): Pick<FeedItem, 'places'> {
+  const files = issues.map((issue) => issue.affected_file?.trim() ?? '');
+  return files.length === 0 || files.includes('') ? {} : { places: [...new Set(files)] };
+}
+
+/**
+ * Builds one open work item from issues of a group: its worst issue names it, its newest actionable change versions it, every place listed is fenced as data, a dependency finding may share a change with others and names its fix targets, an item with an issue Aikido gives a patched version for says a fix exists, and says nothing of one otherwise, and its finding is its own id, which the group keeps when it opens again.
+ * shortcut: an issue whose patched_versions is an empty list says nothing of a fix, since Aikido's export does not tell an empty list from an unknown one; set fixable: false for it once Aikido documents that an empty list means no fix exists.
  * @param upstream The item's upstream id.
  * @param group The issue group id.
  * @param listed The issues, at least one, each with the place to name it by.
- * @param context The web address of the account's region and the item's routing labels.
+ * @param context The web address of the account's region, the item's routing labels, and whether ignoring the item in Aikido reaches only the issues it lists, so it may name their files as its places.
  * @returns The feed item.
  */
 function itemOf(
   upstream: string,
   group: number,
   listed: readonly Listed[],
-  context: { readonly app: string; readonly labels: readonly string[] },
+  context: { readonly app: string; readonly labels: readonly string[]; readonly own: boolean },
 ): FeedItem {
   const issues = listed.map((entry) => entry.issue);
   const worst = issues.reduce((top, issue) =>
@@ -273,13 +284,15 @@ function itemOf(
     state: 'open',
     findings: [upstream],
     ...targetsOf(listed),
+    ...(context.own ? placesOfFiles(issues) : {}),
+    ...(issues.some((issue) => (issue.patched_versions ?? []).length > 0) ? { fixable: true } : {}),
     ...(dependencyTypes.has(worst.type) ? { batch: 'dependencies' } : {}),
     ...(priority === undefined ? {} : { priority }),
   };
 }
 
 /**
- * Builds the work items of one open Aikido issue group: one item, with the group's id, when its places label at most one project and it was never split; else one item per project, with the id <group>:<project>, holding that project's places and only that project's label, and, when some issues name no place, one more item with the group's id that lists them once and routes by their names, so no issue is copied into every project's item.
+ * Builds the work items of one open Aikido issue group: one item, with the group's id, when its places label at most one project and it was never split; else one item per project, with the id <group>:<project>, holding that project's places and only that project's label, and, when some issues name no place, one more item with the group's id that lists them once and routes by their names, so no issue is copied into every project's item. That last item names no places, since ignoring it in Aikido ignores the whole group, every project's issues included, so Edgar never closes it on its own judgment.
  * shortcut: a group splits by the names its places label, so two aliases of one project, or a place that names no project, make items of their own; map such places in `locations` to the project's name, until the feeder can see the workspace's projects.
  * @param group The issue group id.
  * @param issues The group's open issues, at least one.
@@ -296,7 +309,7 @@ export function openItems(
   if (projects.length === 0 || (projects.length === 1 && !context.split)) {
     const listed = placed.map((entry) => ({ issue: entry.issue, place: entry.places[0]?.place }));
     const labels = placeLabels(placesOf(issues), context.placement);
-    return [itemOf(String(group), group, listed, { app: context.app, labels })];
+    return [itemOf(String(group), group, listed, { app: context.app, labels, own: true })];
   }
   const parts = projects.map((project) => {
     const listed = placed.flatMap((entry) => {
@@ -304,13 +317,13 @@ export function openItems(
       return own === undefined ? [] : [{ issue: entry.issue, place: own.place }];
     });
     const labels = [`${projectLabel}${project}`];
-    return itemOf(`${group}:${project}`, group, listed, { app: context.app, labels });
+    return itemOf(`${group}:${project}`, group, listed, { app: context.app, labels, own: true });
   });
   const placeless = placed.filter((entry) => entry.places.length === 0).map((entry) => entry.issue);
   if (placeless.length === 0) return parts;
   const listed = placeless.map((issue) => ({ issue, place: undefined }));
   const labels = placeLabels(placesOf(placeless), context.placement);
-  return [...parts, itemOf(String(group), group, listed, { app: context.app, labels })];
+  return [...parts, itemOf(String(group), group, listed, { app: context.app, labels, own: false })];
 }
 
 /**

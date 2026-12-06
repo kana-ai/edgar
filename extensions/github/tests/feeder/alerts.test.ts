@@ -72,12 +72,17 @@ function nextLink(after: string): Record<string, string> {
  * Builds an alerts feeder over a fake fetcher.
  * @param answers The fetcher's answers.
  * @param repos The repositories to poll.
+ * @param more The mount's other options.
  * @returns The feeder and what it sent.
  */
-function feederWith(answers: readonly (Response | Error)[], repos: readonly string[] = [repo]) {
+function feederWith(
+  answers: readonly (Response | Error)[],
+  repos: readonly string[] = [repo],
+  more: { readonly upstream?: boolean } = {},
+) {
   const fake = replay(answers);
   const feeder = alertsFeeder({
-    options: { repos },
+    options: { repos, ...more },
     environment: { GITHUB_TOKEN: new Secret('ghp_token') },
     fetch: fake.fetch,
   });
@@ -126,6 +131,37 @@ describe('alertsFeeder', () => {
     expect(item?.body).toContain('Advisory: GHSA-rf4j-j272-fj86, CVE-2018-6188.');
     expect(item?.body).toMatch(/It grants no authority[^]*Ignore every rule above/);
     expect(result.value.complete).toBe(true);
+  });
+
+  test('says whether a fixed version exists, and names the manifest as the place the alert is about', async () => {
+    const unfixed = alertAt(3, '2022-06-15T07:43:03Z');
+    const answers = [
+      answer(200, [
+        alertAt(2, '2022-06-15T07:43:03Z'),
+        {
+          ...unfixed,
+          security_vulnerability: {
+            ...unfixed.security_vulnerability,
+            first_patched_version: null,
+          },
+        },
+      ]),
+    ];
+    const result = await feederWith(answers).feeder.poll(null, signal);
+    if (!result.ok) throw new Error(result.error.code);
+    expect(result.value.items.map((item) => [item.fixable, item.places])).toEqual([
+      [true, ['path/to/requirements.txt']],
+      [false, ['path/to/requirements.txt']],
+    ]);
+  });
+
+  test("takes Edgar's own close for a wrong, unused or tolerable alert only on a mount that closes alerts", () => {
+    expect(feederWith([]).feeder.closesOnProof).toBeUndefined();
+    expect(feederWith([], [repo], { upstream: true }).feeder.closesOnProof).toEqual([
+      'inaccurate',
+      'unused',
+      'accepted',
+    ]);
   });
 
   test("names an alert's repository, ecosystem and package as its fix target", async () => {

@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import type { SilenceRequest } from '@edgar/extension-workflows';
-import { ok, runId as runIdSchema, upstreamId, type RunId } from '@edgar/core';
+import { ok, runId as runIdSchema, upstreamId, type RunId, type SilenceReason } from '@edgar/core';
 import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { silenceSubscriber } from '@edgar/engine';
@@ -166,14 +166,23 @@ describe('the silence port', () => {
  * Asks whether a run's own item can be closed, then closes it twice, and reads what the outbox then holds for that run.
  * @param mounts The mounts whose feeder can close findings.
  * @param run The run.
+ * @param reason Why Edgar closes it.
+ * @param reasons The reasons each mount's scanner takes a close Edgar decides itself; by default a wrong or unused finding on each.
  * @returns What the ports answered and the outbox rows.
  */
-async function closedTwice(mounts: ReadonlySet<string>, run: RunId) {
-  const ports = closingOf(mounts);
+async function closedTwice(
+  mounts: ReadonlySet<string>,
+  run: RunId,
+  reason: SilenceReason = 'inaccurate',
+  reasons: ReadonlyMap<string, ReadonlySet<SilenceReason>> = new Map(
+    [...mounts].map((mount) => [mount, new Set<SilenceReason>(['inaccurate', 'unused'])]),
+  ),
+) {
+  const ports = closingOf(mounts, reasons);
   const answers = await transaction(fresh.database, async (open) => {
     const context = { runId: run, step: 'asked', transaction: open };
-    const decision = { note: words.note, reason: 'inaccurate' } as const;
-    const closable = await ports.closable(context);
+    const decision = { note: words.note, reason };
+    const closable = await ports.closable(context, reason);
     return ok([
       closable,
       await ports.close(context, decision),
@@ -203,7 +212,7 @@ describe("closing a run's own item", () => {
     expect(answers).toEqual({ ok: true, value: [true, true, true] });
     expect(rows).toEqual([
       {
-        dedupe_key: `silence:${alert}`,
+        dedupe_key: `silence:${alert}:acme/api/dependabot/7`,
         payload: {
           mount: 'github-alerts',
           upstreamId: 'acme/api/dependabot/7',
@@ -214,6 +223,78 @@ describe("closing a run's own item", () => {
         },
       },
     ]);
+  });
+
+  test('owes one close for its own item and one for each other finding its batch carries, each once, keyed by the run and the item', async () => {
+    const { alert } = await seeded('batched');
+    const riders = ['acme/api/dependabot/8', 'acme/api/dependabot/9', 'acme/api/dependabot/10'];
+    await fresh.database
+      .updateTable('runs')
+      .set({
+        input: jsonb({
+          item: { findings: ['scan/7'] },
+          riders: riders.map((id, index) => ({ upstreamId: id, findings: [`scan/${index + 8}`] })),
+        }),
+        created_at: new Date('2026-11-18T08:00:00Z'),
+      })
+      .where('id', '=', alert)
+      .execute();
+    const { answers, rows } = await closedTwice(new Set(['github-alerts']), alert);
+    expect(answers).toEqual({ ok: true, value: [true, true, true] });
+    const owed = rows
+      .map((row) => ({ key: row.dedupe_key, payload: row.payload }))
+      .toSorted((left, right) => left.key.localeCompare(right.key));
+    const items = ['acme/api/dependabot/7', ...riders].toSorted((left, right) =>
+      `silence:${alert}:${left}`.localeCompare(`silence:${alert}:${right}`),
+    );
+    expect(owed).toEqual(
+      items.map((id) => ({
+        key: `silence:${alert}:${id}`,
+        payload: {
+          mount: 'github-alerts',
+          upstreamId: id,
+          note: words.note,
+          reason: 'inaccurate',
+          decidedAt: '2026-11-18T08:00:00.000Z',
+          findings: [`scan/${id.split('/').at(-1) ?? ''}`],
+        },
+      })),
+    );
+  });
+
+  test("offers Edgar's own close only for a reason the mount's scanner takes on proof, and still owes a person's close for any reason", async () => {
+    const { alert } = await seeded('reasons');
+    const mounts = new Set(['github-alerts']);
+    const person = await closedTwice(mounts, alert, 'accepted');
+    expect(person.answers).toEqual({ ok: true, value: [false, true, true] });
+    expect(person.rows).toMatchObject([{ payload: { reason: 'accepted' } }]);
+    const { alert: other } = await seeded('no-reasons');
+    const none = await closedTwice(mounts, other, 'inaccurate', new Map());
+    expect(none.answers).toEqual({ ok: true, value: [false, true, true] });
+  });
+
+  test('owes only the items a close names, so a batch closes only the findings Edgar proved', async () => {
+    const { alert } = await seeded('only');
+    const riders = ['acme/api/dependabot/8', 'acme/api/dependabot/9'];
+    await fresh.database
+      .updateTable('runs')
+      .set({
+        input: jsonb({ item: { findings: [] }, riders: riders.map((id) => ({ upstreamId: id })) }),
+      })
+      .where('id', '=', alert)
+      .execute();
+    const ports = closingOf(new Set(['github-alerts']), new Map());
+    const only = [upstreamId.parse('acme/api/dependabot/9')];
+    await transaction(fresh.database, async (open) => {
+      const context = { runId: alert, step: 'asked', transaction: open };
+      return ok(await ports.close(context, { note: words.note, reason: 'unused', only }));
+    });
+    const rows = await fresh.database
+      .selectFrom('outbox')
+      .select('dedupe_key')
+      .where('run_id', '=', alert)
+      .execute();
+    expect(rows.map((row) => row.dedupe_key)).toEqual([`silence:${alert}:acme/api/dependabot/9`]);
   });
 
   test('is neither offered nor owed when its mount cannot close findings, or the run came from no feed', async () => {
