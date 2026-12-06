@@ -735,7 +735,7 @@ function heldHow(state: DraftedState): 'opened' | 'kept' | 'ready' {
 }
 
 /**
- * Tells the card the forge's word: merged, which moves the card to testing and waits for the fix to run when the project names its releases and the forge named the merge commit, or else moves it to done, since nothing would ever move it on, and goes to the last step; or closed without a merge, which hands the problem to the last step. A pull request that conflicts with its base goes to the catch-up instead, counted in the state, and a push handed over for its pull request goes to a checkout of the branch's head, CI and a fresh decision on it, unless Edgar already decided on that head and the push's verdict adds no hold; one for another pull request goes back to the wait.
+ * Tells the card the forge's word: merged, which moves the card to testing and waits for the fix to run when the project names its releases and the forge named the merge commit, or else moves it to done, since nothing would ever move it on, and goes to the last step; or closed without a merge, which moves the card to waiting, handed to the person who asked for the run, and hands the problem to the last step. A pull request that conflicts with its base goes to the catch-up instead, counted in the state, and a push handed over for its pull request goes to a checkout of the branch's head, CI and a fresh decision on it, unless Edgar already decided on that head and the push's verdict adds no hold; one for another pull request goes back to the wait.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param closed What the merge wait received.
@@ -769,10 +769,12 @@ export async function merged(
   }
   const link = pullLink(state.value.project.repository, closed);
   await comment(ports, context, state.value, closed.state, closedText(link, closed.state));
-  if (closed.state !== 'merged')
+  if (closed.state !== 'merged') {
+    await moved(ports, context, state.value, 'waiting', 'requester');
     return ok(
       new Jump('ended', { halt: problem(errors, 'error_pull_closed', { number: closed.number }) }),
     );
+  }
   const watch = deployWatchOf(ports, state.value, closed);
   await moved(ports, context, state.value, watch === undefined ? 'done' : 'testing');
   return ok(watch ?? new Jump('ended', closed));

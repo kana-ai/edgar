@@ -386,6 +386,7 @@ describe('work that belongs to another project of the workspace is moved there, 
     const state = movableWorld(JSON.stringify({ move: { project: 'acme-cli', reason, proof } }));
     const driven = await drive(flow(state), state, team);
     expectMoved(state, driven, reason);
+    expect(moves(state)).toEqual(['working:edgar']);
     expect(driven.reached.slice(-2)).toEqual(['planned', 'ended']);
     const plan = state.prompts.find((prompt) => prompt.includes('Plan the change.')) ?? '';
     expect(plan).toContain('{"move": {"project": its name, "reason": string}}');

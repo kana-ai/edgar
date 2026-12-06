@@ -10,23 +10,16 @@ import {
   type OwedWrite as TrackerWrite,
   type Problem,
   type Result,
-  type RunId,
   type Slot,
   type Tracker,
 } from '@edgar/core';
-import {
-  jsonb,
-  transaction,
-  type Database,
-  type DatabaseFailure,
-  type DatabaseTransaction,
-} from '@edgar/database';
+import { jsonb, transaction, type Database, type DatabaseFailure } from '@edgar/database';
 import { sql } from 'kysely';
 import { noAnswer } from '../delivery/drain';
 import type { OwedTarget, OwedWrite } from '../delivery/owed';
-import { append, type CommitRefusal } from '../store/guard';
 import { errors } from '../error';
 import { unroutableWrite } from '../workflows/builtin';
+import { noteSkip } from './moves';
 import type { FeedSettings } from './sync';
 
 /** The tracker a feed names when it writes back nowhere; it is never a mount. */
@@ -164,43 +157,6 @@ export type SkipNote = (
   write: OwedWrite,
   reason: string,
 ) => Promise<Result<void, Problem | DatabaseFailure>>;
-
-/** Where a skip noted on a run's journal happened: the mount, the card, the slot, and why. */
-export interface Skip {
-  readonly mount: string;
-  readonly target: string;
-  readonly slot: string;
-  readonly reason: string;
-}
-
-/**
- * Appends delivery_skipped on a run's own journal: what a write to its card left undone and why, written as the run's own release, so the run shows why its card kept its assignee rather than a server log.
- * @param open The caller's transaction.
- * @param run The run.
- * @param skip The mount, card, slot and reason.
- * @returns Nothing, or error_run_not_found when the run is gone.
- */
-export async function noteSkip(
-  open: DatabaseTransaction,
-  run: RunId,
-  skip: Skip,
-): Promise<Result<void, CommitRefusal>> {
-  const row = await open
-    .selectFrom('runs')
-    .select('release')
-    .where('id', '=', run)
-    .executeTakeFirst();
-  if (row === undefined) return ok(undefined);
-  const data = { mount: skip.mount, target: skip.target, slot: skip.slot, reason: skip.reason };
-  const event = { type: 'delivery_skipped', data } as const;
-  const noted = await append(open, {
-    runId: run,
-    actor: { kind: 'engine', id: 'owed_writes' },
-    release: row.release,
-    event,
-  });
-  return noted.ok ? ok(undefined) : noted;
-}
 
 /**
  * Builds the skip note the owed-write lane gives its trackers: each skip lands on its run's journal in its own transaction.

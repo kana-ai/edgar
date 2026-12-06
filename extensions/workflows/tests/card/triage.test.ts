@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { movesSpentText } from '../../src/card/move';
 import { cardToPr } from '../../src/card/workflow';
 import type { CardPorts } from '../../src/shared/ports';
-import { drive, ports, run, unexpected, world, type World } from '../shared/world';
+import { drive, moves, ports, run, unexpected, world, type World } from '../shared/world';
 
 const team = {
   trust: 'team',
@@ -226,6 +226,7 @@ describe('triaged with a move', () => {
       'I moved this to api, where a new run works on it. The image is built in octo/api.',
     ]);
     expect(state.notified).toEqual([]);
+    expect(moves(state)).toEqual([]);
   });
 
   test.each([

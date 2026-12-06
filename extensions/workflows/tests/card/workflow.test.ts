@@ -1485,11 +1485,11 @@ describe('card status', () => {
     expect(moves(overdue)).toEqual(['working:edgar', 'review', 'testing']);
   });
 
-  test('leaves the card in review for a pull request a person closed without a merge', async () => {
+  test('moves the card to waiting, handed to the person who asked, for a pull request a person closed without a merge', async () => {
     const closed = world();
     closed.closed = { ...closed.closed, state: 'closed' };
     await drive(flow(closed), closed, team);
-    expect(moves(closed)).toEqual(['working:edgar', 'review']);
+    expect(moves(closed)).toEqual(['working:edgar', 'review', 'waiting:requester']);
   });
 
   test('moves the card to waiting, handed to the person who asked, when its attempts run out and a person must act', async () => {

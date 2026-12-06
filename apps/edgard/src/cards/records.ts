@@ -18,19 +18,11 @@ import {
 import {
   defaultReviewLevel,
   err,
-  assigneeOf,
-  fromThrowing,
-  handBackAssignee,
-  personAssignee,
-  findingAuthor,
-  incidentAuthor,
   ok,
   problem,
   runId,
   type CallFailure,
-  type OwedWrite,
   type ReviewLevel,
-  type RunId,
   type Problem,
   type Result,
   type Retry,
@@ -43,26 +35,22 @@ import {
   type JsonValue,
 } from '@edgar/database';
 import {
-  cardMove,
-  cardStage,
   claimWriter,
   releaseWriter,
   report,
   tellRequesterEnded,
   enqueueQuestion,
-  feedStatuses,
   filedCard,
+  feedOf,
   notReplay,
-  noteSkip,
   owe,
+  oweCardMove,
   pullRuns,
   pullSignal,
   PullWatch,
   replaying,
   sendSignal,
   trackerCard,
-  type CardAssignee,
-  type CardStage,
   type LocalContext,
   type StepContext,
 } from '@edgar/engine';
@@ -83,45 +71,6 @@ export interface RecordsContext {
 
 /** The part of a run's settings that names where its write-back goes, and the feed it came from. */
 const RunTracker = z.object({ tracker: z.string().min(1), feed: z.string().min(1).optional() });
-
-/** The part of a feed's settings that names the states it moves its cards to. */
-const FeedMoves = z.object({ statuses: feedStatuses.optional() });
-
-/** The stages a move to each stage never takes a card back from; a waiting card moves on to working or review again when its run resumes. */
-const ahead = {
-  working: ['review', 'testing', 'done'],
-  review: ['testing', 'done'],
-  waiting: ['testing', 'done'],
-  testing: ['done'],
-  done: [],
-} as const satisfies Record<CardStage, readonly CardStage[]>;
-
-/** The stages a move to each stage takes a card on from, even when the tracker counts that state as finished, as a team may count In Testing. */
-const behind = {
-  working: ['waiting'],
-  review: ['working', 'waiting'],
-  waiting: ['working', 'review'],
-  testing: ['working', 'review', 'waiting'],
-  done: ['working', 'review', 'waiting', 'testing'],
-} as const satisfies Record<CardStage, readonly CardStage[]>;
-
-/**
- * Turns a flow's move to a stage into the status its feed owes: the state the feed names for the stage, the states of the stages after it, where a card stays, the states of the stages before it, which a card moves on from, and the stage itself, for a tracker that acts on one, as GitHub closes an issue on done.
- * @param settings The settings of the run's feed.
- * @param desired The stage the flow moves the card to.
- * @returns A JSON object of `state`, `ahead`, `behind` and `stage`, or undefined when the feed sets no state for that stage.
- */
-function statusMove(settings: unknown, desired: string): string | undefined {
-  const feed = FeedMoves.safeParse(settings);
-  const stage = cardStage.safeParse(desired);
-  if (!feed.success || !stage.success) return undefined;
-  const names = feed.data.statuses ?? {};
-  const state = names[stage.data];
-  if (state === undefined) return undefined;
-  const later = ahead[stage.data].flatMap((next) => names[next] ?? []);
-  const earlier = behind[stage.data].flatMap((before) => names[before] ?? []);
-  return JSON.stringify({ state, ahead: later, behind: earlier, stage: stage.data });
-}
 
 /**
  * Marks a problem as a failed call that was never sent, to retry or not.
@@ -799,220 +748,6 @@ export function unfinishedOf(): CardPorts['unfinished'] {
     tellRequesterEnded(context.transaction, context.runId, 'unfinished', { text: reason });
 }
 
-/** The part of a run's settings that names the card Edgar filed for it on its tracker. */
-const RunFiled = z.object({ tracker: z.string().min(1), card: z.string().min(1) });
-
-/**
- * Reads the mount and settings of the project's feed of a name, the run's own feed.
- * @param open The step's transaction.
- * @param project The run's project.
- * @param name The feed's name.
- * @returns The feed's mount and settings, or undefined when the project has none.
- */
-async function feedOf(open: DatabaseTransaction, project: string, name: string) {
-  return open
-    .selectFrom('feeds')
-    .select(['extension', 'settings'])
-    .where('project_id', '=', project)
-    .where('name', '=', name)
-    .orderBy('created_at', 'desc')
-    .executeTakeFirst();
-}
-
-/**
- * Reads the settings of the project's live feed of a mount, whatever its name: one that sets `statuses` first, then the newest.
- * @param open The step's transaction.
- * @param project The run's project.
- * @param mount The mount.
- * @returns The feed's settings, or undefined when the project reads no feed from that mount.
- */
-async function boardOf(open: DatabaseTransaction, project: string, mount: string) {
-  return open
-    .selectFrom('feeds')
-    .select('settings')
-    .where('project_id', '=', project)
-    .where('extension', '=', mount)
-    .where('archived_at', 'is', null)
-    .orderBy(sql`settings ? 'statuses'`, 'desc')
-    .orderBy('created_at', 'desc')
-    .executeTakeFirst();
-}
-
-/** The part of a run's settings that names who wrote its item. */
-const RunAuthor = z.object({ intake: z.object({ author: z.object({ id: z.string() }) }) });
-
-/** One status move a run owes: the card it moves and the settings whose `statuses` name the state. */
-interface Move {
-  readonly card: { readonly extension: string; readonly target: string };
-  readonly settings: unknown;
-}
-
-/**
- * Tells whether a machine wrote a run's item, such as a log incident or a scanner finding, which has no states of its own.
- * @param settings The run's settings.
- * @returns True for a machine's item.
- */
-function machineItem(settings: unknown): boolean {
-  const author = RunAuthor.safeParse(settings).data?.intake.author.id ?? '';
-  return author.startsWith(incidentAuthor) || author.startsWith(findingAuthor);
-}
-
-/**
- * Finds where a status move of a run goes. A run without a filed card moves its item on its feed's mount, by its feed's `statuses`. A run with a card Edgar filed on its tracker moves that card by the project's feeder of the tracker's mount, so it follows the same board as the team's own cards; a machine's item, which has no states of its own, moves it by its own feed's `statuses` when that feeder of the board sets none; a person's item whose feeder sets `statuses` also moves on its own mount, as before it was filed.
- * @param open The step's transaction.
- * @param run The run's project and settings.
- * @param source The run's own feed, if it has one.
- * @param target The item the flow names.
- * @returns The moves, none when no feed names a state.
- */
-async function movesOf(
-  open: DatabaseTransaction,
-  run: { readonly project_id: string; readonly settings: unknown },
-  source: { readonly extension: string; readonly settings: unknown } | undefined,
-  target: string,
-): Promise<readonly Move[]> {
-  const own: Move[] =
-    source === undefined
-      ? []
-      : [{ card: { extension: source.extension, target }, settings: source.settings }];
-  const filed = RunFiled.safeParse(run.settings);
-  if (!filed.success || filed.data.tracker === 'none') return own;
-  const card = { extension: filed.data.tracker, target: filed.data.card };
-  const board = await boardOf(open, run.project_id, filed.data.tracker);
-  const boarded = FeedMoves.safeParse(board?.settings).data?.statuses !== undefined;
-  const owns = FeedMoves.safeParse(source?.settings).data?.statuses !== undefined;
-  if (machineItem(run.settings))
-    return [{ card, settings: boarded ? board?.settings : source?.settings }];
-  return [{ card, settings: board?.settings }, ...(owns ? own : [])];
-}
-
-/**
- * Reads a flow's status write: the bare stage, or a move that also hands the card over, a JSON object of the stage and who the card goes to.
- * @param desired The status write's desired value.
- * @returns The stage, and who the card goes to when the move names one.
- */
-function moveOf(desired: string): { readonly stage: string; readonly assignee?: CardAssignee } {
-  const json = fromThrowing(
-    (): unknown => JSON.parse(desired),
-    () => undefined,
-  );
-  const move = cardMove.safeParse(json.ok ? json.value : undefined);
-  return move.success ? move.data : { stage: desired };
-}
-
-/** The run a move hands a card over for: its id, the member who asked for it, if any, and its settings, which say whether a machine wrote its item. */
-interface HandingRun {
-  readonly id: RunId;
-  readonly requested_by: string | null;
-  readonly settings: unknown;
-}
-
-/**
- * Reads the member an EDGAR run of the card last handed it to, from the card's owed status, which carries the hand-over in the same write.
- * @param open The step's transaction.
- * @param card The card.
- * @returns The member's email, or undefined when no run of the card handed it to a person since.
- */
-async function handedTo(
-  open: DatabaseTransaction,
-  card: Move['card'],
-): Promise<string | undefined> {
-  const owed = await open
-    .selectFrom('owed_writes')
-    .select('desired')
-    .where('extension', '=', card.extension)
-    .where('target', '=', card.target)
-    .where('slot', '=', 'status')
-    .executeTakeFirst();
-  const desired = typeof owed?.desired === 'string' ? owed.desired : '';
-  const json = fromThrowing(
-    (): unknown => JSON.parse(desired),
-    () => undefined,
-  );
-  const handed = OwedHandOver.safeParse(json.ok ? json.value : undefined);
-  const assignee = handed.success ? assigneeOf(handed.data.assignee) : undefined;
-  return assignee?.kind === 'person' ? assignee.email : undefined;
-}
-
-/** The hand-over an owed status carries. */
-const OwedHandOver = z.object({ assignee: z.string() });
-
-/**
- * Gives the assignee a move owes: Edgar's own account again, while the member an EDGAR run of the card handed it to still has it, the member who asked for the run by the email they signed in with, which links their tracker account as it links them as a requester, or, for a stopped run of a person's card with no such member, nobody; a person who left the workspace or never was in it is never named, and a machine finding nobody asked for keeps its assignee.
- * @param open The step's transaction.
- * @param run The run, who asked for it, and its settings.
- * @param card The card the move goes to.
- * @param assignee Who the flow hands the card to.
- * @returns The assignee the move carries, or undefined to leave the assignee alone.
- */
-async function assigneeFor(
-  open: DatabaseTransaction,
-  run: HandingRun,
-  card: Move['card'],
-  assignee: CardAssignee,
-): Promise<string | undefined> {
-  if (assignee === 'edgar') {
-    const email = await handedTo(open, card);
-    return email === undefined ? undefined : handBackAssignee(email);
-  }
-  const member =
-    run.requested_by === null
-      ? undefined
-      : await open
-          .selectFrom('members')
-          .select('email')
-          .where('id', '=', run.requested_by)
-          .where('archived_at', 'is', null)
-          .executeTakeFirst();
-  if (member !== undefined) return personAssignee(member.email);
-  const nobody = assignee === 'requester-or-nobody' && !machineItem(run.settings);
-  return nobody ? 'none' : undefined;
-}
-
-/**
- * Owes a flow's move on each card movesOf finds, by the state its feed names for the stage, and where the move hands the card over, its assignee in the same status write, so a tracker that leaves the card's state alone, such as for a card further along, leaves its assignee alone too; a person the card cannot go to leaves the assignee alone, and the run's own journal says why.
- * @param open The step's transaction.
- * @param run The run, its project, settings and requester.
- * @param source The run's own feed, if it has one.
- * @param write The flow's status write.
- * @returns Nothing.
- */
-async function oweMove(
-  open: DatabaseTransaction,
-  run: HandingRun & { readonly project_id: string },
-  source: { readonly extension: string; readonly settings: unknown } | undefined,
-  write: Pick<OwedWrite, 'target' | 'desired'>,
-): Promise<void> {
-  const move = moveOf(write.desired);
-  for (const { card, settings } of await movesOf(open, run, source, write.target)) {
-    const desired = statusMove(settings, move.stage);
-    if (desired === undefined || card.extension === 'none') continue;
-    const assignee =
-      move.assignee === undefined ? undefined : await assigneeFor(open, run, card, move.assignee);
-    const handing = assignee === undefined ? desired : withAssignee(desired, assignee);
-    await owe(open, { ...card, slot: 'status', desired: handing, runId: run.id });
-    if (assignee === undefined && move.assignee !== undefined && move.assignee !== 'edgar') {
-      const skip = { mount: card.extension, target: card.target, slot: 'status', reason: noMember };
-      const noted = await noteSkip(open, run.id, skip);
-      if (!noted.ok) throw new Error(`run ${run.id} could not note a skipped hand-over`);
-    }
-  }
-}
-
-/** Why a move left the card's assignee alone when no member could take it. */
-const noMember = 'no member to hand the card to';
-
-/**
- * Adds who the card goes to to an owed status.
- * @param desired The owed status, a JSON object.
- * @param assignee Who the card goes to, as an assignee write names them.
- * @returns The owed status that hands the card over.
- */
-function withAssignee(desired: string, assignee: string): string {
-  const move = z.looseObject({}).parse(JSON.parse(desired));
-  return JSON.stringify({ ...move, assignee });
-}
-
 /**
  * Builds the port that owes a tracker write in the step's own transaction, to the tracker the run's feed names, on the card Edgar filed there for the run when it filed one, or for a write to the source, to the mount of the feed the run came from, whatever its tracker; a run whose feed writes back nowhere, or that came from no feed, owes nothing there. A status names a stage, or a move that also hands the card over, and owes as oweMove does. The engine derives the write's operation id from its row and version, so the flow's own id and time are not kept.
  * @returns The port.
@@ -1022,16 +757,16 @@ export function oweOf(): CardPorts['owe'] {
     const open = context.transaction;
     const run = await open
       .selectFrom('runs')
-      .select(['settings', 'project_id', 'requested_by'])
+      .select(['settings', 'project_id'])
       .where('id', '=', context.runId)
       .executeTakeFirst();
     const settings = RunTracker.safeParse(run?.settings);
     if (run === undefined || !settings.success) return;
+    if (to === 'source' && write.slot === 'status')
+      return oweCardMove(open, context.runId, write.target, write.desired);
     const feed = settings.data.feed;
     const source =
       to === 'source' && feed !== undefined ? await feedOf(open, run.project_id, feed) : undefined;
-    if (to === 'source' && write.slot === 'status')
-      return oweMove(open, { ...run, id: context.runId }, source, write);
     const card =
       to === 'source'
         ? source === undefined
