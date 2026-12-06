@@ -569,6 +569,7 @@ describe('linearFeeder', () => {
       ],
       [],
       { name: 'Ada', email: 'ada@example.com' },
+      '2026-11-20T07:00:00.000Z',
     ],
     [
       'the person who asked Edgar for work, when Edgar took the card itself',
@@ -586,49 +587,78 @@ describe('linearFeeder', () => {
         { body: 'Thanks', createdAt: '2026-11-20T09:30:00.000Z', user: ada },
       ],
       { name: 'Bob', email: 'bob@example.com' },
+      '2026-11-20T06:00:00.000Z',
     ],
     [
       'its creator, when Edgar took the card itself and nobody asked',
       [{ createdAt: '2026-11-20T10:00:00.000Z', actor: me, toAssignee: { id: 'me' } }],
       [{ ...asked, user: me }],
       { name: 'Alan', email: 'alan@example.com' },
+      undefined,
+    ],
+    [
+      'the newer of two people who handed it over',
+      [
+        { createdAt: '2026-11-20T07:00:00.000Z', actor: ada, toAssignee: { id: 'me' } },
+        {
+          createdAt: '2026-11-20T09:00:00.000Z',
+          actor: { id: 'bob', email: 'bob@example.com', name: 'Bob' },
+          toAssignee: { id: 'me' },
+        },
+      ],
+      [],
+      { name: 'Bob', email: 'bob@example.com' },
+      '2026-11-20T09:00:00.000Z',
+    ],
+    [
+      'its creator, when an automation with no person behind it assigned it to Edgar',
+      [{ createdAt: '2026-11-20T10:00:00.000Z', actor: null, toAssignee: { id: 'me' } }],
+      [],
+      { name: 'Alan', email: 'alan@example.com' },
+      undefined,
     ],
     [
       'its creator, when nobody handed it over',
       [{ createdAt: '2026-11-20T10:00:00.000Z', actor: null, toAssignee: { id: 'other' } }],
       [],
       { name: 'Alan', email: 'alan@example.com' },
+      undefined,
     ],
-  ])('names as whose request a card is %s', async (_case, history, comments, requestedBy) => {
-    const node = {
-      id: 'issue-1',
-      title: 'Example',
-      description: 'Fix it.',
-      url: 'https://linear.app/example/issue/ENG-1',
-      updatedAt: '2026-11-20T10:00:00.000Z',
-      state: { type: 'started' },
-      creator: { id: 'alan', email: 'alan@example.com', name: 'Alan' },
-      assignee: { id: 'me', email: 'edgar@example.com' },
-      labels: { nodes: [] },
-    };
-    const pageInfo = { hasNextPage: false, endCursor: null };
-    const read = {
-      id: 'issue-1',
-      comments: { nodes: comments },
-      history: { nodes: history },
-      attachments: { nodes: [] },
-      relations: { nodes: [] },
-      inverseRelations: { nodes: [] },
-    };
-    const viewer = { id: 'me', displayName: 'edgar' };
-    const { feeder } = feederWith(
-      [answer(200, { data: { viewer, issues: { nodes: [node], pageInfo } } })],
-      [answer(200, { data: { issues: { nodes: [read] } } })],
-    );
-    const result = await feeder.poll(null, signal);
-    if (!result.ok) throw new Error(result.error.code);
-    expect(result.value.items[0]?.requestedBy).toEqual(requestedBy);
-  });
+  ])(
+    'names as whose request a card is %s, and when a person last handed it over',
+    async (_case, history, comments, requestedBy, handedAt) => {
+      const node = {
+        id: 'issue-1',
+        title: 'Example',
+        description: 'Fix it.',
+        url: 'https://linear.app/example/issue/ENG-1',
+        updatedAt: '2026-11-20T10:00:00.000Z',
+        state: { type: 'started' },
+        creator: { id: 'alan', email: 'alan@example.com', name: 'Alan' },
+        assignee: { id: 'me', email: 'edgar@example.com' },
+        labels: { nodes: [] },
+      };
+      const pageInfo = { hasNextPage: false, endCursor: null };
+      const read = {
+        id: 'issue-1',
+        comments: { nodes: comments },
+        history: { nodes: history },
+        attachments: { nodes: [] },
+        relations: { nodes: [] },
+        inverseRelations: { nodes: [] },
+      };
+      const viewer = { id: 'me', displayName: 'edgar' };
+      const { feeder, contexts } = feederWith(
+        [answer(200, { data: { viewer, issues: { nodes: [node], pageInfo } } })],
+        [answer(200, { data: { issues: { nodes: [read] } } })],
+      );
+      const result = await feeder.poll(null, signal);
+      if (!result.ok) throw new Error(result.error.code);
+      expect(result.value.items[0]?.requestedBy).toEqual(requestedBy);
+      expect(result.value.items[0]?.handedAt).toBe(handedAt);
+      expect(JSON.stringify(contexts[0]?.body)).toContain('history(first: 50)');
+    },
+  );
 
   test('rebuilds a link on linear.app and keeps an issue without a creator as unknown', async () => {
     const body = (await captured('feed')).body;
@@ -911,6 +941,33 @@ describe('linearFeeder on the cards EDGAR runs still work on or wait on', () => 
     });
   });
 
+  test('spells a mount filter of several conditions as an explicit and beside those cards, for issues and for comments', async () => {
+    const fake = replay([
+      answer(200, {
+        data: {
+          viewer: edgarViewer,
+          issues: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+          comments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+        },
+      }),
+    ]);
+    const feeder = linearFeeder({
+      options: { teams: ['ENG'], label: 'edgar', assigned: 'me' },
+      environment: { LINEAR_API_KEY: new Secret('lin_api_key') },
+      fetch: fake.fetch,
+    });
+    await feeder.poll(null, signal, [upstreamId.parse('issue-7')]);
+    const team = { team: { key: { in: ['ENG'] } } };
+    const label = { labels: { some: { name: { eq: 'edgar' } } } };
+    const watched = { id: { in: ['issue-7'] } };
+    expect(fake.sent[0]?.body).toMatchObject({
+      variables: {
+        filter: { or: [{ and: [team, label, { assignee: { isMe: { eq: true } } }] }, watched] },
+        comments: { issue: { or: [{ and: [team, label] }, watched] } },
+      },
+    });
+  });
+
   test("hears an approval answered on a card handed to a person, on a mount that takes only its user's cards", async () => {
     const { result } = await pollWith([node('c-1', 'approve', 'ana-1')], true, edgarViewer, [
       'issue-7',
@@ -944,6 +1001,79 @@ describe('linearFeeder on the cards EDGAR runs still work on or wait on', () => 
         filter: { or: [{ assignee: { isMe: { eq: true } } }, { id: { in: ['issue-7'] } }] },
       },
     });
+  });
+
+  test("takes only its user's cards and the watched ones on a mount that takes its user's cards, whatever else Linear answers", async () => {
+    const card = (
+      id: string,
+      assignee: { readonly id: string; readonly email: string } | null,
+      updatedAt = handedIssue.updatedAt,
+    ) => ({ ...handedIssue, id, identifier: `ENG-${id}`, assignee, updatedAt });
+    const own = card('issue-1', { id: 'me-1', email: 'edgar@acme.dev' });
+    const person = card(
+      'issue-2',
+      { id: 'ana-1', email: 'ana@acme.dev' },
+      '2026-11-20T12:00:00.000Z',
+    );
+    const unassigned = card('issue-3', null);
+    const watchedCard = card('issue-7', { id: 'ana-1', email: 'ana@acme.dev' });
+    const data = {
+      viewer: edgarViewer,
+      issues: {
+        nodes: [own, person, unassigned, watchedCard],
+        pageInfo: { hasNextPage: false, endCursor: null },
+      },
+      comments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+    };
+    const fake = replay([answer(200, { data }), noContext()]);
+    const feeder = linearFeeder({
+      options: { assigned: 'me' },
+      environment: { LINEAR_API_KEY: new Secret('lin_api_key') },
+      fetch: fake.fetch,
+    });
+    const result = await feeder.poll(null, signal, [upstreamId.parse('issue-7')]);
+    const items = result.ok ? result.value.items : [];
+    expect(items.map((item) => [String(item.upstreamId), item.assignedToEdgar])).toEqual([
+      ['issue-1', true],
+      ['issue-7', undefined],
+    ]);
+    expect(result.ok ? result.value.complete : undefined).toBe(true);
+    const bound = new Date(Date.parse(person.updatedAt) - overlapMilliseconds).toISOString();
+    expect(JSON.parse(result.ok ? result.value.next : '{}')).toMatchObject({ updatedAfter: bound });
+  });
+
+  test("leaves out a watched card assigned to an excluded email on a mount that takes its user's cards", async () => {
+    const data = {
+      viewer: edgarViewer,
+      issues: { nodes: [handedIssue], pageInfo: { hasNextPage: false, endCursor: null } },
+      comments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+    };
+    const fake = replay([answer(200, { data })]);
+    const feeder = linearFeeder({
+      options: { assigned: 'me', excludeAssigneeEmails: [handedIssue.assignee.email] },
+      environment: { LINEAR_API_KEY: new Secret('lin_api_key') },
+      fetch: fake.fetch,
+    });
+    const result = await feeder.poll(null, signal, [upstreamId.parse(handedIssue.id)]);
+    expect(result.ok ? result.value.items : undefined).toEqual([]);
+  });
+
+  test('keeps every card Linear answers on a mount that selects by team or label, whoever it is assigned to', async () => {
+    const person = { ...handedIssue, id: 'issue-2', identifier: 'ENG-2' };
+    const data = {
+      viewer: edgarViewer,
+      issues: { nodes: [person], pageInfo: { hasNextPage: false, endCursor: null } },
+      comments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+    };
+    const fake = replay([answer(200, { data }), noContext()]);
+    const feeder = linearFeeder({
+      options: { teams: ['ENG'] },
+      environment: { LINEAR_API_KEY: new Secret('lin_api_key') },
+      fetch: fake.fetch,
+    });
+    const result = await feeder.poll(null, signal, []);
+    const items = result.ok ? result.value.items : [];
+    expect(items.map((item) => String(item.upstreamId))).toEqual(['issue-2']);
   });
 
   test('still leaves out a comment on a card handed to a person when no EDGAR run works on it', async () => {

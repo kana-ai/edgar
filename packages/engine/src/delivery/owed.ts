@@ -193,7 +193,7 @@ async function claim(
 
 /**
  * Sends one owed write; one that may have landed before is looked up first, and sent again only when absent.
- * shortcut: a comment read back by a tracker that finds it only by its marker, as GitHub does, comes back with no id, so it is known as Edgar's own by its marker alone; answer with the id there too if such a tracker ever drops its marker.
+ * shortcut: a comment read back by a tracker that finds it only by its marker comes back with no id, so it is known as Edgar's own by its marker alone; answer with the id there too if such a tracker ever drops its marker.
  * @param target The outside system.
  * @param write The claimed write.
  * @param signal Stops the send.

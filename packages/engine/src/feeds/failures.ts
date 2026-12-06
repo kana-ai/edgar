@@ -1,5 +1,6 @@
 import {
   err,
+  fingerprint,
   logCursor,
   ok,
   problem,
@@ -197,6 +198,71 @@ function readFailed(failure: DatabaseFailure, mountId: string): ProviderError {
 }
 
 /**
+ * Turns failed runs into log lines, each run whose failure cannot be read into a gap.
+ * @param mountId The edgar-self mount.
+ * @param runs The failed runs.
+ * @returns The lines and the gaps.
+ */
+function linesOf(
+  mountId: string,
+  runs: readonly FailedRun[],
+): { readonly entries: readonly LogEntry[]; readonly gaps: readonly Gap[] } {
+  const entries: LogEntry[] = [];
+  const gaps: Gap[] = [];
+  for (const run of runs) {
+    const entry = failureEntry(mountId, run);
+    if (entry === undefined) gaps.push({ where: `run ${run.id}`, reason: 'unreadable' });
+    else entries.push(entry);
+  }
+  return { entries, gaps };
+}
+
+/**
+ * Reads the short keys of the cards this mount's findings filed for each incident, so a register of known decisions can name an incident by a card people know, such as ENG-412.
+ * @param open The read's transaction.
+ * @param mountId The edgar-self mount.
+ * @param prints The incidents' fingerprints.
+ * @returns The card keys of each incident, by fingerprint.
+ */
+async function filedKeys(
+  open: DatabaseTransaction,
+  mountId: string,
+  prints: readonly string[],
+): Promise<ReadonlyMap<string, readonly string[]>> {
+  if (prints.length === 0) return new Map();
+  const rows = await open
+    .selectFrom('filed_cards')
+    .select(['fingerprint', 'key'])
+    .where('source', '=', mountId)
+    .where('fingerprint', 'in', prints)
+    .where('key', 'is not', null)
+    .orderBy('filed_at')
+    .execute();
+  const keys = new Map<string, string[]>();
+  for (const { fingerprint: print, key } of rows)
+    if (print !== null && key !== null) keys.set(print, [...(keys.get(print) ?? []), key]);
+  return keys;
+}
+
+/**
+ * Labels each line with the keys of the cards filed for its incident, as `cards`, space separated; a line whose incident has no filed card is left as it is.
+ * @param entries The lines.
+ * @param keys The card keys of each incident, by fingerprint.
+ * @returns The lines.
+ */
+function withCards(
+  entries: readonly LogEntry[],
+  keys: ReadonlyMap<string, readonly string[]>,
+): LogEntry[] {
+  return entries.map((entry) => {
+    const cards = keys.get(fingerprint(entry));
+    return cards === undefined
+      ? entry
+      : { ...entry, labels: { ...entry.labels, cards: cards.join(' ') } };
+  });
+}
+
+/**
  * Reads one page of failed runs as log lines.
  * @param database The worker's database.
  * @param mountId The edgar-self mount.
@@ -225,18 +291,17 @@ async function readFailures(
   const until = query.until ?? null;
   const read = await transaction(
     database,
-    async (open) => ok(await failedRuns(open, mountId, start, { until, limit })),
+    async (open) => {
+      const runs = await failedRuns(open, mountId, start, { until, limit });
+      const lines = linesOf(mountId, runs);
+      const keys = await filedKeys(open, mountId, lines.entries.map(fingerprint));
+      return ok({ runs, gaps: lines.gaps, entries: withCards(lines.entries, keys) });
+    },
     { signal: query.signal },
   );
   if (!read.ok) return err(readFailed(read.error, mountId));
-  const entries: LogEntry[] = [];
-  const gaps: Gap[] = [];
-  for (const run of read.value) {
-    const entry = failureEntry(mountId, run);
-    if (entry === undefined) gaps.push({ where: `run ${run.id}`, reason: 'unreadable' });
-    else entries.push(entry);
-  }
-  const last = read.value.at(-1);
+  const { runs, gaps, entries } = read.value;
+  const last = runs.at(-1);
   const next = last === undefined ? start : { at: last.finishedAt.toISOString(), id: last.id };
   const bytes = entries.reduce((sum, entry) => sum + Buffer.byteLength(entry.text, 'utf8'), 0);
   const cursor = logCursor.parse(`${next.at} ${next.id}`);
@@ -245,7 +310,7 @@ async function readFailures(
     cursor,
     gaps,
     bytes: Math.max(bytes, gaps.length),
-    complete: read.value.length < limit,
+    complete: runs.length < limit,
   });
 }
 

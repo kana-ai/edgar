@@ -112,7 +112,7 @@ const Answer = z.object({
 const call: Call = { operation: 'issues.list', target: undefined, read: true };
 
 /**
- * Widens an issue filter to the cards EDGAR runs still work on or wait on, by id, so their assignee or labels never hide them; with none it is the filter as it was.
+ * Widens an issue filter to the cards EDGAR runs still work on or wait on, by id, so their assignee or labels never hide them; with none it is the filter as it was. A branch of several conditions is spelled as an explicit `and`: Linear matched more than the conditions together when they sat side by side in an `or` branch, such as cards of the team assigned to another person.
  * @param filter The mount's issue filter.
  * @param watched The cards' ids.
  * @returns The filter.
@@ -121,7 +121,10 @@ function orWatched(
   filter: Record<string, unknown>,
   watched: readonly string[],
 ): Record<string, unknown> {
-  return watched.length === 0 ? filter : { or: [filter, { id: { in: watched } }] };
+  if (watched.length === 0) return filter;
+  const conditions = Object.entries(filter).map(([field, condition]) => ({ [field]: condition }));
+  const mount = conditions.length > 1 ? { and: conditions } : filter;
+  return { or: [mount, { id: { in: watched } }] };
 }
 
 /**
@@ -292,7 +295,31 @@ function sweepsOf(position: FeedPosition | null, watched: readonly string[]) {
 }
 
 /**
- * Reads one page of issues with the context of its open ones, and one page of comments on those issues, after the saved position; the cards EDGAR runs still work on or wait on are read by id in the same page, whatever the mount's filters say, so a card handed to a person or without the label is still heard. The poll is complete once both sweeps are.
+ * Keeps the issues of a page the mount feeds on: none assigned to an excluded email, and, on a mount that takes only the cards assigned to the API key's user, only those assigned to that user or one of the cards EDGAR runs still work on or wait on, whatever Linear's own filter answered.
+ * @param nodes The issues Linear answered.
+ * @param excludes The assignee emails whose issues the mount skips.
+ * @param assigned Whether the mount takes only the cards assigned to the API key's user.
+ * @param viewer The API key's user.
+ * @param watched The ids of the cards EDGAR runs still work on or wait on.
+ * @returns The issues the mount feeds on.
+ */
+function fedIssues(
+  nodes: readonly Issue[],
+  excludes: readonly string[] | undefined,
+  assigned: boolean,
+  viewer: Viewer,
+  watched: ReadonlySet<string>,
+): readonly Issue[] {
+  const excluded = new Set((excludes ?? []).map((email) => email.toLowerCase()));
+  return nodes.filter(
+    (issue) =>
+      !excluded.has(issue.assignee?.email.toLowerCase() ?? '') &&
+      (!assigned || issue.assignee?.id === viewer.id || watched.has(issue.id)),
+  );
+}
+
+/**
+ * Reads one page of issues with the context of its open ones, and one page of comments on those issues, after the saved position; the cards EDGAR runs still work on or wait on are read by id in the same page, whatever the mount's filters say, so a card handed to a person or without the label is still heard. On a mount that takes only the cards assigned to the API key's user, an issue Linear answers that is neither assigned to that user nor one of those cards is left out, so another person's card never starts a run, whatever Linear's own filter matched. The poll is complete once both sweeps are.
  * @param context The options, the key and the fetcher.
  * @param position Where the last page ended.
  * @param signal Cancels the call.
@@ -316,10 +343,10 @@ async function pollPage(
   const answer = Answer.safeParse(data.value);
   if (!answer.success) return err(badAnswer(call, answer.error.issues));
   const { nodes, pageInfo } = answer.data.issues;
-  const excluded = new Set(
-    (context.options.excludeAssigneeEmails ?? []).map((email) => email.toLowerCase()),
-  );
-  const open = nodes.filter((issue) => !excluded.has(issue.assignee?.email.toLowerCase() ?? ''));
+  const viewer = answer.data.viewer;
+  const assigned = context.options.assigned === 'me';
+  const heard = new Set(watched);
+  const open = fedIssues(nodes, context.options.excludeAssigneeEmails, assigned, viewer, heard);
   const step = advance(
     at,
     nodes.map((issue) => issue.updatedAt),
@@ -334,9 +361,6 @@ async function pollPage(
     read.nodes.map((comment) => comment.updatedAt),
     read.pageInfo,
   );
-  const viewer = answer.data.viewer;
-  const assigned = context.options.assigned === 'me';
-  const heard = new Set(watched);
   const items = await itemsOf(context, open, viewer, signal);
   if (!items.ok) return items;
   return ok({

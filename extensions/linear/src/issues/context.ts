@@ -9,7 +9,7 @@ const contextQuery = `query Context($ids: [ID!]!, $first: Int!) {
     nodes {
       id
       comments(first: 50) { nodes { body createdAt user { id email name } } }
-      history(last: 50) { nodes { createdAt actor { id email name } toAssignee { id } } }
+      history(first: 50) { nodes { createdAt actor { id email name } toAssignee { id } } }
       attachments(first: 10) { nodes { url } }
       relations(first: 10) { nodes { relatedIssue { url } } }
       inverseRelations(first: 10) { nodes { issue { url } } }

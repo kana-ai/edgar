@@ -10,12 +10,10 @@ import { repositoryPrivate, type Project } from '@edgar/configuration';
 import {
   codeBlock,
   err,
-  incidentMarker,
   markedIncident,
   ok,
   problem,
   projectId,
-  sourceMarker,
   type CallFailure,
   type Filing as SourceFiling,
   type LogSource,
@@ -326,7 +324,7 @@ async function filedOnDay(
 }
 
 /**
- * Writes the card a new finding files: its key, the same for its source, day and incident, so the tracker files it once; its title; its text with the source's marker and the incident's marker last; the incident label and the source's own label; and the source's team and assignee, assigned to nobody when it names no one.
+ * Writes the card a new finding files: its key, the same for its source, day and incident, so the tracker files it once; its title; its text, with no hidden marker, since its filing records its source and incident; the incident label and the source's own label; and the source's team and assignee, assigned to nobody when it names no one.
  * @param where The filing.
  * @param finding The finding.
  * @param key The card's key.
@@ -334,11 +332,10 @@ async function filedOnDay(
  */
 function cardOf(where: Filing, finding: WindowFinding, key: string): string {
   const { filing } = where;
-  const markers = [sourceMarker(where.source), incidentMarker(finding.fingerprint)];
   return JSON.stringify({
     key,
     title: finding.title,
-    body: `${findingText(finding, where.facts)}\n\n${markers.join('\n')}`,
+    body: findingText(finding, where.facts),
     labels: filing?.label === undefined ? [incidentLabel] : [incidentLabel, filing.label],
     ...(filing?.team === undefined ? {} : { team: filing.team }),
     ...(filing?.assignee === undefined ? { assign: false } : { assignee: filing.assignee }),

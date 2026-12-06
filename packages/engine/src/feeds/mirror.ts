@@ -1,6 +1,5 @@
 import { cardIdOf, type Notice, type NoticeCard, type UpstreamId } from '@edgar/core';
 import { z } from 'zod';
-import { lineageMarker } from './trust';
 
 /** A run's settings as far as its tracker card goes: the tracker mount, and the card Edgar filed there for an item that is no card on it, if it did. */
 const RunCard = z.object({ tracker: z.string().min(1), card: z.string().min(1).optional() });
@@ -62,7 +61,7 @@ function filesCard(feed: FilingFeed, machine: boolean): boolean {
 }
 
 /**
- * Plans the card a run files on its feed's tracker when its item is no card there, as filesCard decides: a scanner finding, a log incident, an issue or a report from an application, as earlier versions filed each finding; the card carries the item's title and link, never its body, wears the feeder's label, and its hidden marker keeps it from waking a run of its own.
+ * Plans the card a run files on its feed's tracker when its item is no card there, as filesCard decides: a scanner finding, a log incident, an issue or a report from an application, as earlier versions filed each finding; the card carries the item's title and link, never its body, and wears the feeder's label; its filing records it, which keeps it from waking a run of its own, so its text carries no hidden marker.
  * @param feed The feed.
  * @param item The item's title, link and whether a machine wrote it.
  * @param key The card's key: the run's project and trigger key.
@@ -75,7 +74,7 @@ export function mirrorOf(
 ): Mirror | undefined {
   if (!filesCard(feed, item.machine)) return undefined;
   const title = item.title.trim().slice(0, titleLength) || `An item from ${feed.mount}`;
-  const body = `EDGAR is working on this item from ${feed.mount}: ${item.url}\n\n${lineageMarker}card -->`;
+  const body = `EDGAR is working on this item from ${feed.mount}: ${item.url}`;
   const labels = feed.label === undefined ? {} : { labels: [feed.label] };
   return {
     tracker: feed.tracker,
