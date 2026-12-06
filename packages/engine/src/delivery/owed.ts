@@ -45,7 +45,7 @@ export interface OwedWrite {
 }
 
 /** A comment Edgar wrote: its id, and the extension of the tracker that holds it, which scopes the id, so the same id on another extension is not Edgar's. */
-export interface OwnComment {
+interface OwnComment {
   readonly comment: string;
   readonly tracker: string;
 }
