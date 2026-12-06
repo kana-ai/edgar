@@ -530,22 +530,24 @@ function decided(state: z.infer<typeof Triaged>): string[] {
 }
 
 /**
- * Tells the planner to move a card whose work belongs to another project of the workspace, never to decline it, why Edgar could not move it where the planner said, and, once Edgar moved it here, that it moves again only with proof, or stays once it made every move it may make.
+ * Tells the planner to move a card whose work belongs to another project of the workspace, never to decline it, why Edgar could not move it where the planner said, or that no project can take it, and, once Edgar moved it here, that it moves again only with proof, or stays once it made every move it may make.
  * @param state The triaged state.
- * @returns The note, or nothing for a card that cannot be moved and was not.
+ * @returns The note, or nothing for a card that cannot be moved, was not, and was not sent back.
  */
 function planMoveNote(state: z.infer<typeof Triaged>): string[] {
   const { input, movable, moveRefused } = state;
   const from = `Edgar moved this card here from ${input.moved?.repository ?? ''}.`;
-  if (input.moved !== undefined && movable.length === 0)
-    return [`${from} It cannot be moved again, so plan the change in this repository.`];
+  const stays = movable.length === 0;
+  const where = stays
+    ? 'No other project of this workspace can take it: plan the change here, or decline without "elsewhere" only when no change is needed anywhere. Another decline because the work is elsewhere ends the run without a change.'
+    : 'Plan the change here, or move it only to a project listed below. Another move Edgar cannot carry out ends the run without a change.';
   const refused =
     moveRefused === undefined
       ? []
-      : [
-          `Edgar could not move this card where you said: ${moveRefused} Plan the change here, or move it only to a project listed below. Another move Edgar cannot carry out ends the run without a change.`,
-        ];
-  if (movable.length === 0) return refused;
+      : [`Edgar could not move this card where you said: ${moveRefused} ${where}`];
+  if (input.moved !== undefined && stays)
+    return [...refused, `${from} It cannot be moved again, so plan the change in this repository.`];
+  if (stays) return refused;
   const again =
     input.moved === undefined
       ? []

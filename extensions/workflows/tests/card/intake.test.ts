@@ -329,6 +329,7 @@ const proof = { repository: 'octo/acme-cli', path: 'cmd/up.go', quote: 'return p
 function movableWorld(...replies: readonly string[]): World {
   const state = world();
   state.movable = ['acme-cli'];
+  state.project.neighbours = [{ project: 'acme-cli', repository: 'octo/acme-cli' }];
   state.effects.plan = replies.map((reply) => (next: World) => {
     next.replies.plan = reply;
   });
@@ -390,7 +391,7 @@ describe('work that belongs to another project of the workspace is moved there, 
     expect(driven.reached.slice(-2)).toEqual(['planned', 'ended']);
     const plan = state.prompts.find((prompt) => prompt.includes('Plan the change.')) ?? '';
     expect(plan).toContain('{"move": {"project": its name, "reason": string}}');
-    expect(plan).toContain('- acme-cli: repository not listed');
+    expect(plan).toContain('- acme-cli: octo/acme-cli');
   });
 
   test('a move to a project the card cannot go to sends the planner back once with where it can go, and the plan it gives then is built', async () => {
@@ -432,6 +433,18 @@ describe('work that belongs to another project of the workspace is moved there, 
     const driven = await drive(flow(state), state, team);
     expect(driven.cancelled?.code).toBe('error_flow_declined');
     expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
+    expect(state.moves).toEqual([]);
+  });
+
+  test('a decline with "elsewhere" goes back once even when no project can take the card, and the planner is told to plan here', async () => {
+    const decline = JSON.stringify({ decline: elsewhere, elsewhere: true });
+    const state = movableWorld(decline, world().replies.plan ?? '');
+    state.movable = [];
+    const driven = await drive(flow(state), state, team);
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
+    const again = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1] ?? '';
+    expect(again).toContain('No other project of this workspace can take it');
+    expect(driven.reached).toContain('verify');
     expect(state.moves).toEqual([]);
   });
 

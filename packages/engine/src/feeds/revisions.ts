@@ -5,6 +5,7 @@ import { cardNameOf } from '../delivery/endings';
 import type { RunStatus } from '../machine/run';
 import { pullSignal, sendSignal, writerSignal } from '../store/signals';
 import { filedCard, ofCards } from './family';
+import { fedBy } from './moves';
 import type { CommentFeed } from './intake';
 
 /** The run states a run ends in: no comment revises it and no push is handed to it. */
@@ -24,7 +25,7 @@ export function pullRuns(open: DatabaseTransaction, project: string, url?: strin
   return open
     .selectFrom('runs')
     .innerJoin('steps', 'steps.run_id', 'runs.id')
-    .where('runs.project_id', '=', project)
+    .where(fedBy('runs', project))
     .where(pullUrl, 'is not', null)
     .$if(url !== undefined, (query) => query.where(pullUrl, '=', url ?? ''))
     .where('runs.status', 'not in', endedStatuses)
@@ -32,9 +33,10 @@ export function pullRuns(open: DatabaseTransaction, project: string, url?: strin
     .orderBy('steps.seq', 'desc');
 }
 
-/** A run a comment may revise: unfinished, holding the pull request it opened, whether it rests so a revision may start now, its card's short key when its feeder gave one, and the card Edgar filed for it on its tracker, which the revision writes to as well. */
+/** A run a comment may revise: unfinished, its project, holding the pull request it opened, whether it rests so a revision may start now, its card's short key when its feeder gave one, and the card Edgar filed for it on its tracker, which the revision writes to as well. */
 export interface Revisable {
   readonly id: string;
+  readonly project_id: string;
   readonly resting: boolean;
   readonly title: string;
   readonly ticket: string | null;
@@ -43,7 +45,7 @@ export interface Revisable {
 }
 
 /**
- * Finds the run a comment can revise: in the feed's project, not ended, whatever it is doing, so a comment written while it decides again after a push is never dropped, with whether it rests so a revision may start now, holding a step output with the pull request it opened, and either started from the card the comment is on, or a retry of such a run, or the run whose card Edgar filed and the comment is on, or owning the pull request it is on; revise and answer runs never count.
+ * Finds the run a comment can revise: one the feed's project speaks for, its own or one moved out under its feed, not ended, whatever it is doing, so a comment written while it decides again after a push is never dropped, with whether it rests so a revision may start now, holding a step output with the pull request it opened, and either started from the card the comment is on, or a retry of such a run, or the run whose card Edgar filed and the comment is on, or owning the pull request it is on; revise and answer runs never count.
  * @param open The page's transaction.
  * @param feed The comment's feed.
  * @param comment The comment.
@@ -59,6 +61,7 @@ export async function revisableRun(
   const row = await pullRuns(open, feed.project_id)
     .select([
       'runs.id',
+      'runs.project_id',
       'runs.title',
       'runs.ticket',
       sql<string | null>`runs.settings->>'tracker'`.as('tracker'),
@@ -87,6 +90,7 @@ async function revisableOf(
   open: DatabaseTransaction,
   row: {
     readonly id: string;
+    readonly project_id: string;
     readonly title: string;
     readonly ticket: string | null;
     readonly tracker: string | null;
@@ -214,6 +218,7 @@ export async function revisableById(
     .innerJoin('steps', 'steps.run_id', 'runs.id')
     .select([
       'runs.id',
+      'runs.project_id',
       'runs.title',
       'runs.ticket',
       sql<string | null>`runs.settings->>'tracker'`.as('tracker'),

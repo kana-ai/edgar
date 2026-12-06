@@ -11,7 +11,7 @@ import {
   type RunId,
 } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
-import { sql } from 'kysely';
+import { sql, type RawBuilder } from 'kysely';
 import { z } from 'zod';
 import { owe } from '../delivery/owe';
 import { append, type CommitRefusal } from '../store/guard';
@@ -104,7 +104,7 @@ const RunFiled = z.object({ tracker: z.string().min(1), card: z.string().min(1) 
  * @param name The feed's name.
  * @returns The feed's mount and settings, or undefined when the project has none.
  */
-export async function feedOf(open: DatabaseTransaction, project: string, name: string) {
+async function feedOf(open: DatabaseTransaction, project: string, name: string) {
   return open
     .selectFrom('feeds')
     .select(['extension', 'settings'])
@@ -112,6 +112,73 @@ export async function feedOf(open: DatabaseTransaction, project: string, name: s
     .where('name', '=', name)
     .orderBy('created_at', 'desc')
     .executeTakeFirst();
+}
+
+/** The project a run's settings name as the owner of its feed, read as none when it is not a uuid, so a bad value is never a move. */
+export const feedProject = z.uuid().optional().catch(undefined);
+
+/** The part of a run's settings that names the feed it came from, and the project that owns that feed when the run was moved to a project that reads no feed of its mount. */
+const RunSource = z.object({
+  feed: z.string().min(1).optional(),
+  feed_project: feedProject,
+});
+
+/** A uuid, in the form Postgres writes one, so a value that is not one is read as no move rather than cast. */
+const uuidPattern = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
+
+/**
+ * Names the project whose feed a run came from, in SQL: the run's own project, or, for a run moved to a project that reads no feed of its item's mount, the project whose feed it still runs under; a `feed_project` that is not a uuid counts as no move.
+ * @param alias The runs table's alias in the query, such as `runs`.
+ * @returns The project's id.
+ */
+export function feedHome(alias: string): RawBuilder<string> {
+  const named = sql`${sql.ref(`${alias}.settings`)}->>'feed_project'`;
+  return sql<string>`coalesce(CASE WHEN ${named} ~* ${uuidPattern} THEN (${named})::uuid END, ${sql.ref(`${alias}.project_id`)})`;
+}
+
+/**
+ * Tells, in SQL, whether a run is one a project's feeds speak for: a run of the project, or a run moved out of it to a project that reads no feed of its mount, which still runs under the project's feed. Every lookup from a feed or an item to its runs goes through it.
+ * @param alias The runs table's alias in the query, such as `runs`.
+ * @param project The project's id, or a query that lists projects.
+ * @returns The condition.
+ */
+export function fedBy(alias: string, project: string | RawBuilder<string>): RawBuilder<boolean> {
+  const own = sql.ref(`${alias}.project_id`);
+  if (typeof project === 'string')
+    return sql<boolean>`(${own} = ${project}::uuid OR ${feedHome(alias)} = ${project}::uuid)`;
+  return sql<boolean>`(${own} IN (${project}) OR ${feedHome(alias)} IN (${project}))`;
+}
+
+/**
+ * Names the feed in the settings of every run started for a feed item: its name, and, when the run starts in a project other than the one that owns the feed, that project as `feed_project`, so the run's card, tracker and thread stay the feed's.
+ * @param feed The feed's name, the project the run starts in, and the project that owns the feed, when that differs.
+ * @param feed.name The feed's name.
+ * @param feed.project_id The project the run starts in.
+ * @param feed.home The project that owns the feed, if any.
+ * @returns The settings' feed fields.
+ */
+export function feedNamed(feed: {
+  readonly name: string;
+  readonly project_id: string;
+  readonly home?: string | undefined;
+}): { readonly feed: string; readonly feed_project?: string } {
+  if (feed.home === undefined || feed.home === feed.project_id) return { feed: feed.name };
+  return { feed: feed.name, feed_project: feed.home };
+}
+
+/**
+ * Reads the mount and settings of the feed a run came from, by its name in the project that owns it: the run's own project, or the one its settings name when it was moved to a project that reads no feed of its item's mount.
+ * @param open The step's transaction.
+ * @param run The run's project and settings.
+ * @returns The feed's mount and settings, or undefined when the run came from no feed or its feed is gone.
+ */
+export async function runFeedOf(
+  open: DatabaseTransaction,
+  run: { readonly project_id: string; readonly settings: unknown },
+) {
+  const source = RunSource.safeParse(run.settings);
+  if (!source.success || source.data.feed === undefined) return undefined;
+  return feedOf(open, source.data.feed_project ?? run.project_id, source.data.feed);
 }
 
 /**
@@ -335,9 +402,6 @@ function withAssignee(desired: string, assignee: string): string {
   return JSON.stringify({ ...move, assignee });
 }
 
-/** The part of a run's settings that names the feed it came from. */
-const RunSource = z.object({ feed: z.string().min(1).optional() });
-
 /**
  * Owes a run's move of its card, as a flow's status write names it, the one path every move takes, a flow's step's or the engine's own when it ends the run: the state each card's feed names for the stage, and who the card goes to in the same write.
  * @param open The transaction the move joins.
@@ -358,7 +422,6 @@ export async function oweCardMove(
     .where('id', '=', run)
     .executeTakeFirst();
   if (row === undefined) return;
-  const feed = RunSource.safeParse(row.settings).data?.feed;
-  const source = feed === undefined ? undefined : await feedOf(open, row.project_id, feed);
+  const source = await runFeedOf(open, row);
   await oweMove(open, { ...row, id: run }, source, { target, desired });
 }

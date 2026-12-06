@@ -14,10 +14,10 @@ import { read, transaction, type Database, type DatabaseFailure } from '@edgar/d
 import { followThread } from '../delivery/notify';
 import { stopKey } from '../delivery/turn';
 import { cancelRun } from '../store/cancel';
-import { sql } from 'kysely';
+import { sql, type RawBuilder } from 'kysely';
 import type { RunStatus } from '../machine/run';
 import { ofCards } from './family';
-import { handOverOf } from './moves';
+import { fedBy, handOverOf } from './moves';
 
 /** What the journal keeps as the reason a run was cancelled when a person took its card. */
 const takenReason = 'A person took the card.';
@@ -35,7 +35,7 @@ interface CheckedFeed {
 }
 
 /**
- * Reads the unfinished runs that wait on a person for a card of the mount, in every project with a feed on it: the runs the card started and the retries of a run of the card, never a retry of a ticket the mount did not start, which its feeder would not know.
+ * Reads the unfinished runs that wait on a person for a card of the mount, in every project with a feed on it and every project a card was moved to under one of those feeds: the runs the card started and the retries of a run of the card, never a retry of a ticket the mount did not start, which its feeder would not know.
  * @param database The typed database.
  * @param feed The polled feed.
  * @returns Each run with its card, or the database failure.
@@ -53,18 +53,21 @@ async function waitingRuns(
       .where('status', '=', 'waiting')
       .where('waiting_on', '=', 'person')
       .where('ticket', 'is not', null)
-      .where('project_id', 'in', (feeds) =>
-        feeds
-          .selectFrom('feeds')
-          .select('project_id')
-          .where('extension', '=', feed.extension)
-          .where('archived_at', 'is', null),
-      )
+      .where(fedBy('runs', mountProjects(feed.extension)))
       .where(ofCards(feed.extension))
       .orderBy('id')
       .limit(waitingLimit)
       .execute(),
   );
+}
+
+/**
+ * Lists, in SQL, the projects with a live feed on a mount.
+ * @param extension The mount.
+ * @returns The query.
+ */
+function mountProjects(extension: string): RawBuilder<string> {
+  return sql<string>`SELECT project_id FROM feeds WHERE extension = ${extension} AND archived_at IS NULL`;
 }
 
 /** The run statuses that end a run, whose card no longer needs watching. */
@@ -77,7 +80,7 @@ const endedStatuses: readonly RunStatus[] = ['succeeded', 'failed', 'cancelled']
 const watchedLimit = 200;
 
 /**
- * Reads the cards of the mount that unended EDGAR runs work on or wait on: the cards the mount's runs and their retries were started by, in every project with a feed on it, and the cards runs filed on it as a tracker; each poll reads them by id, so a card handed to a person, or filed without the feed's label, stays heard while its run lives.
+ * Reads the cards of the mount that unended EDGAR runs work on or wait on: the cards the mount's runs and their retries were started by, in every project with a feed on it and every project a card was moved to under one of those feeds, and the cards runs filed on it as a tracker; each poll reads them by id, so a card handed to a person, or filed without the feed's label, stays heard while its run lives.
  * @param database The typed database.
  * @param extension The polled feed's mount.
  * @returns The cards' ids, or the database failure.
@@ -86,7 +89,7 @@ export async function watchedCards(
   database: Database,
   extension: string,
 ): Promise<Result<readonly UpstreamId[], DatabaseFailure>> {
-  const started = sql<boolean>`(${ofCards(extension)} AND runs.project_id IN (SELECT project_id FROM feeds WHERE extension = ${extension} AND archived_at IS NULL))`;
+  const started = sql<boolean>`(${ofCards(extension)} AND ${fedBy('runs', mountProjects(extension))})`;
   const filed = sql<boolean>`(runs.settings->>'tracker' = ${extension} AND runs.settings->>'card' IS NOT NULL)`;
   const card = sql<string>`CASE WHEN ${started} THEN runs.ticket ELSE runs.settings->>'card' END`;
   const rows = await read(database, (open) =>

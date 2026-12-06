@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { budgetSignal } from '../steps/budget';
 import { sendSignal } from '../store/signals';
 import { filedCard, startedBy } from './family';
+import { fedBy } from './moves';
 import type { CommentFeed, CommentOptions } from './intake';
 import { threadInput } from './runs';
 import { clipUnits, longestInstruction } from './text';
@@ -91,7 +92,7 @@ export async function askingRun(
         .onRef('questions.wait_step', '=', 'steps.name'),
     )
     .select(['runs.id', 'runs.wait_signal', 'steps.id as questionId', 'questions.options'])
-    .where('runs.project_id', '=', feed.project_id)
+    .where(fedBy('runs', feed.project_id))
     .where('runs.status', '=', 'waiting')
     .where('runs.waiting_on', '=', 'person')
     .where('runs.wait_signal', '<>', budgetSignal)
