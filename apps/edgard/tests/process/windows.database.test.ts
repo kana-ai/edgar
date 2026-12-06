@@ -7,12 +7,10 @@ import {
 import { ProjectFile, type Project } from '@edgar/configuration';
 import {
   incidentMarker,
-  markedIncident,
   microUsd,
   cardIdOf,
   cardRequestOf,
   ok,
-  sourceMarker,
   type LogSource,
   projectId,
   runId,
@@ -535,7 +533,7 @@ describe('windowPorts', () => {
       labels: ['incident'],
       assign: false,
     });
-    expect(card.desired).toContain(incidentMarker(print));
+    expect(card.desired).not.toContain('<!-- edgar:');
     const delivery = trackerTarget(new Map([['cards', tracker]]));
     const write = {
       id: card.id,
@@ -589,7 +587,7 @@ describe('windowPorts', () => {
       expect(text.includes('Log lines:')).toBe(hidden);
       expect(text.includes('\n````\n2026-11-28T05:01:00.000Z to')).toBe(hidden);
     }
-    expect(body).toContain(incidentMarker(print));
+    expect(body).not.toContain('<!-- edgar:');
   });
 
   test('files a new card as its source says, and counts the cards the source filed on the window day, its collector included', async () => {
@@ -635,8 +633,14 @@ describe('windowPorts', () => {
       assignee: 'dana@acme.example',
     });
     expect(card?.assign).toBeUndefined();
-    expect(card?.body).toContain(sourceMarker('logs'));
-    expect(markedIncident(card?.body ?? '')).toBe(print);
+    expect(card?.body).not.toContain('<!-- edgar:');
+    const recorded = await current()
+      .database.selectFrom('filed_cards')
+      .select(['source', 'fingerprint'])
+      .where('tracker', '=', 'cards')
+      .where('card', '=', cardIdOf(`logs:2026-11-28:${print}`))
+      .execute();
+    expect(recorded).toEqual([{ source: 'logs', fingerprint: print }]);
   });
 
   test('refuses to list or file on a tracker that cannot file or list cards', async () => {

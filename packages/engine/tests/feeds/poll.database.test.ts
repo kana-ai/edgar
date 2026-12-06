@@ -399,7 +399,7 @@ describe('pollFeed', () => {
       .parse(JSON.parse(z.string().parse(filed.find((row) => row.target === id)?.desired)));
     expect(desired).toMatchObject({ key: `${project}:cards:f-1`, title: 'Old lodash' });
     expect(desired.body).toContain('https://tracker.example.com/f-1');
-    expect(desired.body).toContain('<!-- edgar:');
+    expect(desired.body).not.toContain('<!-- edgar:');
     expect(desired.body).not.toContain('Please fix it.');
   });
 
