@@ -8,11 +8,11 @@ The `edgar-self` extension turns EDGAR's own faults into incidents or tracker ti
   - its failure kind is `internal`: a bug in EDGAR or in an extension, such as an answer EDGAR cannot read or a status no mapping table knows;
   - a step could not read the input EDGAR stored for it (`error_step_input_invalid`);
   - an agent's reply could not be read, even after EDGAR asked it again (`error_flow_answer_invalid`);
-  - the agent runtime failed (an `error_runtime_*` code), unless it refused the key, refused access, or hit a rate limit or a money cap;
+  - the agent runtime failed (an `error_runtime_*` code), unless it refused the key, refused access, or hit a money cap; a runtime rate limit counts once its retries ran out, as below;
   - an outside call failed after its retries ran out (retry state `exhausted`).
 - A failure a retry may still clear (retry state `temporary`) never counts. A rate limit that later cleared failed no run, so it never counts either. Expected failures, such as a refused token, never count.
 - It writes one line per failed run: the workflow and its last failed step, such as `card.to-pr/verify`, then the error code and the message. The message is fenced as untrusted, since it can quote a vendor's answer.
-- Lines with the same workflow, step and code are one incident, whatever their messages say. The incident counts them. Codes name their extension, such as `error_github_*`, so one extension's fault is never another's incident.
+- Lines with the same workflow, step and code are one incident, whatever their messages say. The incident counts them. Most codes name their extension, such as `error_github_*`, but the stored failure does not, as [Limits](#limits) says.
 - A fault the [register of known decisions](#known-decisions) names counts nowhere.
 - An own fault is never posted to chat. It becomes a ticket or an incident, as below.
 
@@ -20,7 +20,7 @@ The `edgar-self` extension turns EDGAR's own faults into incidents or tracker ti
 
 ### It never feeds on itself
 
-A run that a feed of this mount started never counts, nor its retries, nor the runs that revise it. A run that works on a ticket this mount filed never counts either: every such ticket carries a hidden marker that names the mount, so a fault while EDGAR works on its own fault ticket files nothing.
+A run that a feed of this mount started never counts, nor its retries, nor the runs that revise it. A run that works on a ticket this mount filed never counts either: every such ticket carries a hidden marker that names the mount, so a fault while EDGAR works on its own fault ticket files nothing. Only the ticket's latest version counts, so a person who removes the marker makes its runs count again. A window run that reads this mount and fails, such as when the tracker cannot file, never counts either.
 
 ### Known decisions
 
@@ -32,7 +32,7 @@ edgarSelf({ knownDecisions: ['error_runtime_timed_out', '0123456789abcdef'] });
 
 ### Crash breaker
 
-Separately from this extension, every `edgard` worker counts its own process crashes: a worker that hit a bug marks the run it held as crashed before its process ends. When 4 worker processes crashed within 30 minutes, EDGAR pauses new work as `the server`, as `edgar pause` does. The admins hear of it once, through the paused health notice. Runs under way carry on, and `edgar resume` starts new work again. Crashes from before a resume are not counted again. A failed run is not a crash.
+Separately from this extension, every `edgard` worker counts its own process crashes: a worker that hit a bug marks the run it held as crashed before its process ends. When 4 worker processes crashed within 30 minutes, EDGAR pauses new work as `the server`, as `edgar pause` does. The admins hear of it once, through the paused health notice. Runs under way carry on, and `edgar resume` starts new work again. Crashes from before a resume are not counted again. A failed run is not a crash. One bad run that crashes every worker that takes it can trip the breaker on its own and pause all work in production; find it in the worker logs, cancel it, then run `edgar resume`.
 
 ## Before you start
 
@@ -86,7 +86,7 @@ every_minutes = 360
 agent = false
 ```
 
-Each kind of fault gets one ticket with the `incident` label. A fault seen again while its ticket is open becomes a comment on it, so 900 runs that failed the same way make one ticket and its comments. No run works on the ticket and no agent reads it.
+Each kind of fault gets one ticket with the `incident` label. A fault seen again while its ticket is open is counted, and the ticket gets at most one comment a day, saying how often it was seen since the last comment; later windows of that day only add to the count, which the next day's comment carries. So 900 runs that failed the same way make one ticket and one comment a day. Windows that file at the same moment file one at a time, so a fault never gets two tickets in a day. No run works on the ticket and no agent reads it.
 
 The extension's options say where the tickets go:
 
@@ -97,7 +97,7 @@ edgarSelf({ dailyCap: 10, team: 'OPS', assignee: 'oncall@acme.example', label: '
 - `team` names the tracker team. Without it, the tracker picks; on Linear, that is the mount's first team.
 - `assignee` names the person by email. Without it, a ticket is assigned to nobody.
 - `label` adds one label beside `incident`.
-- `dailyCap` is the most new tickets a day, by the window's day in UTC. Comments on open tickets do not count. Past the cap, every new fault of that day goes onto one collector ticket instead, titled `edgar-self is unhealthy: more faults than the daily cap on <day>`, which lists each fault and how often it was seen. A later window of the same day adds a comment to that ticket.
+- `dailyCap` is the most new tickets a day, by the window's day in UTC, for each tracker the source files on. Every project's `[[investigate]]` entry of the same source and tracker shares it. Comments on open tickets do not count. Past the cap, every new fault of that day goes onto one collector ticket instead, titled `edgar-self is unhealthy: more faults than the daily cap on <day>`, which lists each fault and how often it was seen. A later window of the same day only adds to its count, and the collector gets at most one comment a day, like any ticket.
 
 See [`[[investigate]]`](../reference/configuration.md#investigate).
 
@@ -126,6 +126,7 @@ None. The extension reaches no network.
 - A new feed starts at the newest failure and raises none from before.
 - Past `dailyCap` new incidents in a day, the feeder logs the rest as dropped. Past `dailyCap` new tickets in a day, the rest go onto the day's collector ticket.
 - A ticket is counted against the cap once it is queued, before the tracker files it.
+- A count that came after the last comment of a fault's last day is never told, since no later comment carries it. A comment carries counts from at most 30 days back.
 - The fingerprint holds the source mount, the workflow and step, and the code. A run's stored failure does not name the extension that raised it, so two extensions that share a code share an incident.
 - The crash breaker counts only workers that marked their crash. A process killed from outside, such as by the system running out of memory, marks nothing and is not counted.
 - Name the feeder in one project only. Each feed raises the same incidents.

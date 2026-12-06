@@ -35,7 +35,7 @@ export function collectorPrint(source: string, day: string): string {
  * @param open The incidents still open.
  * @returns The collector's finding, which names each finding it gathers and how often it was seen.
  */
-function collectorOf(
+export function collectorFinding(
   over: readonly WindowFinding[],
   input: Investigated['input'],
   open: readonly OpenIncident[],
@@ -82,7 +82,7 @@ export function capped(
     if (finding.status === 'new') room -= 1;
   }
   if (over.length === 0) return found;
-  return { ...found, findings: [...kept, collectorOf(over, found.input, evidence.open)] };
+  return { ...found, findings: [...kept, collectorFinding(over, found.input, evidence.open)] };
 }
 
 /**

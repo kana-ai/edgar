@@ -24,7 +24,8 @@ import {
 import { transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { trackerTarget } from '@edgar/engine';
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { sql } from 'kysely';
 import {
   filingTrackers,
   startProjectWindows,
@@ -49,6 +50,12 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await fresh.current?.drop();
+});
+
+/** Every test files on the same tracker, source and day, so each starts with no card owed and an empty day ledger. */
+beforeEach(async () => {
+  await sql`DELETE FROM owed_writes`.execute(current().database);
+  await sql`DELETE FROM incident_days`.execute(current().database);
 });
 
 const signal = new AbortController().signal;
@@ -284,9 +291,10 @@ describe('startProjectWindows', () => {
 /**
  * Starts one window run to hang owed writes on.
  * @param slug The project's slug.
+ * @param now When the window starts, so the window ends at the quarter hour before.
  * @returns The run id.
  */
-async function windowRunOf(slug: string): Promise<RunId> {
+async function windowRunOf(slug: string, now = '2026-11-28T05:07:00.000Z'): Promise<RunId> {
   const id = await seedProject(slug);
   const trackers = new Map([['cards', filingTracker().tracker]]);
   const pass = {
@@ -294,7 +302,7 @@ async function windowRunOf(slug: string): Promise<RunId> {
     release: 'test-release',
     budget: microUsd.parse(Number.MAX_SAFE_INTEGER),
     filing: filingTrackers(trackers),
-    now: new Date('2026-11-28T05:07:00.000Z'),
+    now: new Date(now),
   };
   await startProjectWindows(current().database, [investigating(slug)], pass);
   const row = await current()
@@ -304,6 +312,133 @@ async function windowRunOf(slug: string): Promise<RunId> {
     .executeTakeFirstOrThrow();
   return runId.parse(row.id);
 }
+
+/**
+ * Builds a log source that reads nothing and files with a daily cap.
+ * @param dailyCap The most new cards a day.
+ * @returns The source.
+ */
+function cappedSource(dailyCap: number): LogSource {
+  return {
+    read: async () => ok({ entries: [], cursor: null, gaps: [], bytes: 0, complete: true }),
+    filing: { dailyCap },
+  };
+}
+
+/**
+ * Reads the writes some runs owe, by slot, with their desired values.
+ * @param runs The runs.
+ * @returns Each write's slot, target and desired value, ordered by slot and target.
+ */
+async function owedOf(runs: readonly RunId[]) {
+  const rows = await current()
+    .database.selectFrom('owed_writes')
+    .select(['slot', 'target', 'desired'])
+    .where('run_id', 'in', runs)
+    .orderBy('slot')
+    .orderBy('target')
+    .execute();
+  return rows.map((row) => ({
+    slot: row.slot,
+    target: row.target,
+    desired: typeof row.desired === 'string' ? row.desired : '',
+  }));
+}
+
+/**
+ * Waits until another session of the test database waits on a lock, polling every 10 ms for up to a second, and goes on either way.
+ * @returns Whether a session waited.
+ */
+async function lockWaited(): Promise<boolean> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const waiting = await sql<{ readonly n: number }>`
+      SELECT count(*)::int AS n FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock'`.execute(current().database);
+    if ((waiting.rows[0]?.n ?? 0) > 0) return true;
+    await Bun.sleep(10);
+  }
+  return false;
+}
+
+describe('windowPorts under one writer a day', () => {
+  const other = { ...finding('new'), fingerprint: 'fedcba9876543210', title: 'Queue stalls' };
+
+  test('two windows filing at the same moment file one card per fingerprint and one collector, within the cap', async () => {
+    const [first, second] = [await windowRunOf('race-a'), await windowRunOf('race-b')];
+    const projects = [investigating('race-a'), investigating('race-b')];
+    const trackers = new Map([['cards', filingTracker().tracker]]);
+    const ports = windowPorts(
+      current().database,
+      new Map([['logs', cappedSource(1)]]),
+      trackers,
+      projects,
+    );
+    const filedFirst = Promise.withResolvers<undefined>();
+    const held = Promise.withResolvers<undefined>();
+    const racing = transaction(current().database, async (open) => {
+      await ports.file({ runId: first, step: 'filed', transaction: open }, 'cards', finding('new'));
+      filedFirst.resolve(undefined);
+      await held.promise;
+      return ok(undefined);
+    });
+    await filedFirst.promise;
+    const late = transaction(current().database, async (open) => {
+      const context = { runId: second, step: 'filed', transaction: open };
+      await ports.file(context, 'cards', other);
+      await ports.file(context, 'cards', finding('new'));
+      return ok(undefined);
+    });
+    await lockWaited();
+    held.resolve(undefined);
+    expect([await racing, await late]).toEqual([ok(undefined), ok(undefined)]);
+    const cards = (await owedOf([first, second])).filter((write) => write.slot === 'file');
+    expect(cards.map((card) => cardRequestOf(card.desired, 'key')?.title)).toEqual([
+      'Database timeouts',
+      'logs is unhealthy: more faults than the daily cap on 2026-11-28',
+    ]);
+  });
+
+  test('files one collector a day, however many windows gather faults onto it', async () => {
+    const [first, second] = [await windowRunOf('gather-a'), await windowRunOf('gather-b')];
+    const projects = [investigating('gather-a'), investigating('gather-b')];
+    const trackers = new Map([['cards', filingTracker().tracker]]);
+    const ports = windowPorts(
+      current().database,
+      new Map([['logs', cappedSource(1)]]),
+      trackers,
+      projects,
+    );
+    const collector = { ...other, fingerprint: collectorPrint('logs', '2026-11-28') };
+    for (const run of [first, second])
+      await transaction(current().database, async (open) => {
+        await ports.file({ runId: run, step: 'filed', transaction: open }, 'cards', collector);
+        return ok(undefined);
+      });
+    const cards = (await owedOf([first, second])).filter((write) => write.slot === 'file');
+    expect(cards).toHaveLength(1);
+  });
+
+  test('notes an open incident once a day, and carries what came after the note to the next day', async () => {
+    const [first, second] = [await windowRunOf('noted-a'), await windowRunOf('noted-b')];
+    const next = await windowRunOf('noted-c', '2026-11-29T05:07:00.000Z');
+    const projects = ['noted-a', 'noted-b', 'noted-c'].map((slug) => investigating(slug));
+    const trackers = new Map([['cards', filingTracker().tracker]]);
+    const ports = windowPorts(current().database, new Map(), trackers, projects);
+    for (const run of [first, second, next])
+      await transaction(current().database, async (open) => {
+        const context = { runId: run, step: 'filed', transaction: open };
+        await ports.file(context, 'cards', finding('seen_again', 'card-7'));
+        return ok(undefined);
+      });
+    const notes = (await owedOf([first, second, next])).filter(
+      (write) => write.target === 'card-7',
+    );
+    expect(notes.map((note) => note.desired.split('.')[0])).toEqual([
+      'Seen again 3 times since the last note',
+      'Seen again 6 times since the last note',
+    ]);
+  });
+});
 
 describe('windowPorts', () => {
   test('lists the open incidents the tracker marks, page by page, and leaves out a card that names none', async () => {
@@ -343,8 +478,8 @@ describe('windowPorts', () => {
       .orderBy('slot')
       .execute();
     expect(rows.map((row) => [row.slot, row.target, row.version])).toEqual([
-      [`comment:window-${run}`, 'card-7', 1],
-      ['file', `${run}:${print}`, 1],
+      ['comment:incident-2026-11-28', 'card-7', 1],
+      ['file', `logs:2026-11-28:${print}`, 1],
     ]);
     const [, card] = rows;
     if (card === undefined || typeof card.desired !== 'string') throw new Error('no card was owed');
@@ -410,7 +545,7 @@ describe('windowPorts', () => {
     expect(body).toContain(incidentMarker(print));
   });
 
-  test('files a new card as its source says, and counts the cards the source filed on the window day, the collector left out', async () => {
+  test('files a new card as its source says, and counts the cards the source filed on the window day, its collector included', async () => {
     const run = await windowRunOf('routed');
     const quiet: LogSource = {
       read: async () => ok({ entries: [], cursor: null, gaps: [], bytes: 0, complete: true }),
@@ -437,13 +572,13 @@ describe('windowPorts', () => {
       await ports.file(context, 'cards', collector);
       return ok(undefined);
     });
-    expect(await ports.filedToday(asking, input, signal)).toEqual(ok(1));
+    expect(await ports.filedToday(asking, input, signal)).toEqual(ok(2));
     const nextDay = { ...input, until: '2026-11-29T00:15:00.000Z' };
     expect(await ports.filedToday(asking, nextDay, signal)).toEqual(ok(0));
     const row = await current()
       .database.selectFrom('owed_writes')
       .select('desired')
-      .where('target', '=', `${run}:${print}`)
+      .where('target', '=', `logs:2026-11-28:${print}`)
       .executeTakeFirstOrThrow();
     const desired = typeof row.desired === 'string' ? row.desired : '';
     const card = cardRequestOf(desired, 'key');

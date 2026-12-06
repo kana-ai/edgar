@@ -223,6 +223,50 @@ describe('failureLog', () => {
     expect(read.ok && read.value.entries.map((entry) => entry.labels['run'])).toEqual([other]);
   });
 
+  test("never reads the mount's own window runs, so a tracker that cannot file never files about itself", async () => {
+    const project = await seedProject(database());
+    const own = await failedRun(project, { code: 'error_workflow_bug', ago: 300 });
+    const window = { tracker: 'cards', since: '2026-11-28T04:45:00.000Z' };
+    await database()
+      .updateTable('runs')
+      .set({ input: jsonb({ source: 'edgar-self', ...window, until: '2026-11-28T05:00:00.000Z' }) })
+      .where('id', '=', own)
+      .execute();
+    const other = await failedRun(project, { code: 'error_workflow_bug', ago: 200 });
+    const source = failureLog(database(), 'edgar-self');
+    const since = '2000-01-01T00:00:00.000Z';
+    const read = await source.read({ since, limit: 100, maxBytes: 1024, signal });
+    expect(read.ok && read.value.entries.map((entry) => entry.labels['run'])).toEqual([other]);
+  });
+
+  test("reads a run's fault again once its card's latest version no longer carries the marker", async () => {
+    const project = await seedProject(database());
+    const edited = await failedRun(project, { ticket: 'card-edited', code: 'error_bug', ago: 300 });
+    await feedItem(project, 'linear', 'card-edited', sourceMarker('edgar-self'));
+    const first = await database()
+      .selectFrom('feed_items')
+      .select('feed_id')
+      .where('upstream_id', '=', 'card-edited')
+      .executeTakeFirstOrThrow();
+    await database()
+      .insertInto('feed_items')
+      .values({
+        feed_id: first.feed_id,
+        upstream_id: 'card-edited',
+        upstream_version: '2026-11-28T06:00:00.000Z',
+        author_id: 'person',
+        trust: 'team',
+        title: 'incident',
+        body: 'A person rewrote this card.',
+        received_at: sql<Date>`now() + interval '1 minute'`,
+      })
+      .execute();
+    const source = failureLog(database(), 'edgar-self');
+    const since = '2000-01-01T00:00:00.000Z';
+    const read = await source.read({ since, limit: 100, maxBytes: 1024, signal });
+    expect(read.ok && read.value.entries.map((entry) => entry.labels['run'])).toEqual([edited]);
+  });
+
   test('reads a vendor fault once its retries ran out, never while a retry may clear it', async () => {
     const project = await seedProject(database());
     const fault = { code: 'error_github_unavailable', kind: 'unavailable' };

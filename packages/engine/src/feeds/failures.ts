@@ -122,7 +122,7 @@ function startOf(query: LogQuery): Cursor | undefined {
 }
 
 /**
- * Reads the failed runs after a cursor whose failure is Edgar's own fault, oldest first: it settled, it is no replay, no feed of this mount started it, its ticket being one a feed item of this mount holds, which covers the item's own run, its retries and its revisions, and its card is not one this mount's findings filed, whose body carries the mount's source marker, so a run working on Edgar's own fault ticket never files another.
+ * Reads the failed runs after a cursor whose failure is Edgar's own fault, oldest first: it settled, it is no replay, no feed of this mount started it, its ticket being one a feed item of this mount holds, which covers the item's own run, its retries and its revisions, its card is not one this mount's findings filed, whose latest version in a tracker's feed carries the mount's source marker, so a run working on Edgar's own fault ticket never files another, and it is no window run of this mount, so filing that fails never files about itself.
  * shortcut: no index covers failed runs by end time, so each read scans the failed runs; add a partial index if a workspace keeps very many.
  * @param open The read's transaction.
  * @param mountId The edgar-self mount, whose own runs never count.
@@ -158,8 +158,9 @@ async function failedRuns(
     .where(
       sql<boolean>`NOT EXISTS (SELECT 1 FROM feed_items i JOIN feeds f ON f.id = i.feed_id WHERE f.extension = ${mountId} AND i.upstream_id = r.ticket)`,
     )
+    .where(sql<boolean>`r.input->>'source' IS DISTINCT FROM ${mountId}`)
     .where(
-      sql<boolean>`NOT EXISTS (SELECT 1 FROM feeds f JOIN feed_items i ON i.feed_id = f.id AND i.upstream_id = r.ticket WHERE strpos(i.body, ${sourceMarker(mountId)}) > 0)`,
+      sql<boolean>`NOT EXISTS (SELECT 1 FROM feeds f CROSS JOIN LATERAL (SELECT i.body FROM feed_items i WHERE i.feed_id = f.id AND i.upstream_id = r.ticket ORDER BY i.received_at DESC LIMIT 1) latest WHERE f.extension <> ${mountId} AND strpos(latest.body, ${sourceMarker(mountId)}) > 0)`,
     )
     .orderBy('r.finished_at')
     .orderBy('r.id')
