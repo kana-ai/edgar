@@ -4,7 +4,7 @@ import type { z } from 'zod';
 import { planReply } from '../../src/card/parts';
 import { cardToPr } from '../../src/card/workflow';
 import type { HeardPart, PartEnded } from '../../src/shared/ports';
-import type { Halt as HaltState } from '../../src/shared/state';
+import { Drafted, type Halt as HaltState, type Vetting } from '../../src/shared/state';
 import { base, drive, made, ports, run, world, type World } from '../shared/world';
 
 /** A halt a run ends with. */
@@ -456,7 +456,7 @@ describe('a part that ends without a pull request', () => {
     expect(state.edits.at(-1)?.body).toContain('is this pull request still needed?');
   });
 
-  test('a CI repair after the pull request opened is not paid for once a part declined: the run stops on the failing check and the pull request stays a draft', async () => {
+  test('a run held for a declined part still repairs a real CI failure, then rests on its draft with the part question in the merge wait', async () => {
     const state = twoProjects();
     state.replies.plan = planWith(state, [{ project: 'api' }]);
     const failed = { id: '1', name: 'build', verdict: 'failed' } as const;
@@ -468,10 +468,15 @@ describe('a part that ends without a pull request', () => {
         next.partPulls = [declinedApi];
       },
     ];
+    state.effects['ci-fix'] = [
+      (next) => {
+        next.checks = [[passed]];
+      },
+    ];
     const driven = await drive(flow(state), state, team);
-    expect(driven.failure?.code).toBe('error_ci_stopped');
-    expect(driven.failure?.message).toContain('real_failures (build)');
-    expect(state.log).not.toContain('agent:ci-fix');
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:ci-fix')).toHaveLength(1);
+    expect(driven.reached).toContain('merge');
     expect(state.log).not.toContain('forge:ready');
     expect(state.edits.at(-1)?.body).toContain('is this pull request still needed?');
   });
@@ -537,6 +542,28 @@ function spentWorld(): World {
 }
 
 describe('the hearing of part endings', () => {
+  test.each<[string, Partial<z.infer<typeof Vetting>>]>([
+    ['what review left open', { leftOpen: [{ what: 'Double submit', why: 'Still upheld.' }] }],
+    ['a check only a person can run', { personChecks: ['No live run (src/store.ts)'] }],
+    ['a declined part', { partEndings: [`octo/api: declined: ${heard.reason}`] }],
+  ])(
+    'a change held for %s still goes on to the CI repair and the catch-up',
+    async (_name, hold) => {
+      const state = twoProjects();
+      state.replies.plan = planWith(state, [{ project: 'api' }]);
+      const workflow = flow(state);
+      await drive(workflow, state, team);
+      const ready = Drafted.parse(state.stored.get('ready'));
+      const held = { ...ready, vetting: { ...ready.vetting, verdict: 'hold', ...hold } };
+      state.heardParts = [heard];
+      state.partPulls = [declinedApi];
+      for (const agent of ['ci-fix', 'catch-up']) {
+        const driven = await drive(workflow, state, held, `hear-${agent}`);
+        expect(driven.reached.slice(0, 2)).toEqual([`hear-${agent}`, agent]);
+      }
+    },
+  );
+
   test('every agent step a run that planned a change can reach after its plan is heard first, and nothing jumps past its hearing', () => {
     const steps = flow(world()).steps;
     const before = new Set(['triage', 'analyze', 'plan']);

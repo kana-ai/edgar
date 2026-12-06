@@ -35,7 +35,7 @@ const heardAgents = [
 type HeardAgent = (typeof heardAgents)[number];
 
 /** The steps a hearing may send the run to. */
-const heardJumps = ['plan', 'round', 'collect', 'ended', 'ready'] as const;
+const heardJumps = ['plan', 'round', 'collect', 'ended'] as const;
 
 /** Where a hearing sends the run: on to its agent step, or to a step it may jump to. */
 type Hearing = Result<unknown, CallFailure>;
@@ -110,7 +110,7 @@ function hearingOf(
 }
 
 /**
- * Hears what the run's parts told it before an agent step: before the verifier, a part declined or covered sends the plan back to the planner, or, with no replan left, ends the work loop, as each case says; the verifier takes every ending and reads how each part stands, so a part declined or covered holds the change and is judged once; after the pull request opens, the change is held by the parts and no repair is paid for.
+ * Hears what the run's parts told it before an agent step: before the verifier, a part declined or covered sends the plan back to the planner, or, with no replan left, ends the work loop, as each case says; the verifier takes every ending and reads how each part stands, so a part declined or covered holds the change and is judged once; after the pull request opens, the change is held by the parts, and the repair, the catch-up and the second look go on.
  * @param ports The ports.
  * @param context The hearing's context, whose transaction takes the endings.
  * @param agent The agent step it comes before.
@@ -148,7 +148,7 @@ async function hearing(
     case 'ci-fix':
     case 'catch-up':
     case 'revet':
-      return ok(await afterDraft(ports, context, agent, Drafted.parse(state)));
+      return ok(await afterDraft(ports, context, Drafted.parse(state)));
     default:
       agent satisfies never;
       throw new Error('unreachable');
@@ -229,27 +229,18 @@ function droppedRound(state: z.infer<typeof Findings>, heard: readonly HeardPart
 }
 
 /**
- * Hears what the run's parts told it after its pull request opened: the change is held for any part declined or covered, as partHeld says, and a held change pays for no CI repair or catch-up, but goes to ready, which keeps the pull request a draft; the verifier's second look goes on, with how every part stands.
+ * Hears what the run's parts told it after its pull request opened: the change is held for any part declined or covered, as partHeld says, which decides only draft or ready and the question a person reads; the CI repair, the catch-up and the second look go on as before, so the run still reaches its merge wait.
  * @param ports The ports.
  * @param context The hearing's context, whose transaction takes the endings.
- * @param agent The agent step it comes before.
  * @param state The drafted state.
- * @returns The state for the agent step, or the jump to ready.
+ * @returns The state for the agent step.
  */
 async function afterDraft(
   ports: CardPorts,
   context: LocalContext,
-  agent: 'ci-fix' | 'catch-up' | 'revet',
   state: z.infer<typeof Drafted>,
-): Promise<z.infer<typeof Drafted> | Jump<'ready', z.infer<typeof Drafted>>> {
+): Promise<z.infer<typeof Drafted>> {
   const heard = await ports.hearParts(context);
   const read = heard.length === 0 ? state : await withOutcomes(ports, context, state);
-  const next = { ...read, vetting: partHeld(read.vetting, read) };
-  if (agent === 'revet' || next.vetting.partEndings === undefined) return next;
-  const { ci } = next;
-  const reason = ci.failing === null ? 'unverified' : 'real_failures';
-  const checks = ci.failing === null ? [] : [ci.failing.check];
-  const stopped =
-    ci.stopped ?? (ci.ready === null || ci.failing !== null ? { reason, checks } : null);
-  return new Jump('ready', { ...next, ci: { ...ci, failing: null, stopped } });
+  return { ...read, vetting: partHeld(read.vetting, read) };
 }
