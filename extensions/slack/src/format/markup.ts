@@ -23,13 +23,13 @@ export function shortened(text: string, longest: number): string {
 }
 
 /**
- * Builds a Slack link, or the bare text when there is nowhere to point it.
+ * Builds a Slack link, or the bare text when there is nowhere to point it or the address holds `<`, `>` or `|`, which would break the markup.
  * @param url Where it points, if anywhere.
  * @param text The text shown, already escaped.
  * @returns The link markup or the text.
  */
 export function link(url: string | undefined, text: string): string {
-  return url === undefined || url === '' ? text : `<${url}|${text}>`;
+  return url === undefined || url === '' || /[<>|]/.test(url) ? text : `<${url}|${text}>`;
 }
 
 /**

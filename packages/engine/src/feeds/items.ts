@@ -2,12 +2,10 @@ import { problem, type FeedItem, type Trust } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { errors } from '../error';
 import type { FailureFacts } from '../store/guard';
-import { clean, clipBytes, readableTitle } from './text';
+import { clean, cleanedText, clipBytes } from './text';
 import { seenOf, sightingOf } from './recurrence';
 import type { ClaimedFeed, PolledFeed, StoredItem } from './types';
 
-const titleBytes = 4096;
-const bodyBytes = 65_536;
 const commentBytes = 8192;
 const linkBytes = 2048;
 const findingBytes = 500;
@@ -188,13 +186,11 @@ export function itemInput(item: StoredItem) {
  */
 export function cleanedOf(raw: FeedItem): StoredItem {
   const { request, ...rest } = raw;
-  const title = clean(raw.title);
-  const readable = readableTitle(title);
-  const body = readable === title ? raw.body : `${title}\n\n${raw.body}`;
+  const text = cleanedText(raw.title, raw.body);
   return {
     ...rest,
-    title: clipBytes(readable, titleBytes),
-    body: clipBytes(clean(body), bodyBytes),
+    title: text.title,
+    body: text.body,
     labels: raw.labels.map(clean),
     findings: findingsOf(raw),
     targets: targetsOf(raw),

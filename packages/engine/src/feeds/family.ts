@@ -4,6 +4,7 @@ import { sql, type RawBuilder } from 'kysely';
 import { runMoves } from '../machine/run';
 import { cancelRun, type Canceller } from '../store/cancel';
 import { notReplay } from '../store/replay';
+import { sameText } from './text';
 import { machineWritten } from './trust';
 
 /** The runs a family holds: those its card started, by the card's trigger key and its numbered runs, or, for a sighting with a fingerprint, those of the mount whose item had that fingerprint. */
@@ -173,7 +174,7 @@ export function workedText(
     (run) =>
       run.retry_of === null &&
       !run.trigger_key.startsWith('retry:') &&
-      (text === undefined || (run.title === text.title && run.body === text.body)),
+      (text === undefined || sameText(run, text)),
   ).length;
 }
 
@@ -217,7 +218,7 @@ export async function againOf(
   const again: Again = { kind: 'again', n: nextNumber(runs) };
   const worked = firstOf(runs, newest);
   if (item.request !== undefined) return worked.request === item.request ? stays : again;
-  const edited = worked.title !== item.title || worked.body !== item.body;
+  const edited = !sameText(worked, item);
   if (edited || (await leftSince(open, feed.storedBy, item, newest.created_at))) return again;
   if (!machineWritten(item)) return stays;
   return stale(newest.finished_at, workedText(runs, item), new Date()) ? again : stays;

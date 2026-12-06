@@ -26,7 +26,7 @@ function decided(brief: string | undefined, text: string): string {
 }
 
 /**
- * Writes a card's headline: its short key linked, then its title, which is plain text, and where it came from in plain words, linked to the finding when there is one; a card with no short key shows its title alone.
+ * Writes a card's headline: its short key linked, then its title, which is plain text, and where it came from in plain words, linked to the finding when there is one; a card with no short key shows its title alone, linked to the card only when nothing else can carry a link.
  * @param card The card.
  * @returns The headline.
  */
@@ -34,12 +34,11 @@ function headline(card: NoticeCard): string {
   const name = card.title.trim();
   const source = card.source?.trim().toLowerCase() ?? '';
   const named = source === '' || name.toLowerCase().endsWith(`(${source})`);
-  const from = named ? '' : fromSource(source, card.finding);
-  const head =
-    card.id === undefined
-      ? escaped(name)
-      : `${link(card.url, escaped(card.id))} - ${escaped(name)}`;
-  return `${head}${from}`;
+  const where = card.finding ?? (card.id === undefined ? card.url : undefined);
+  const from = named ? '' : fromSource(source, where);
+  if (card.id === undefined)
+    return source === '' ? link(where, escaped(name)) : `${escaped(name)}${from}`;
+  return `${link(card.url, escaped(card.id))} - ${escaped(name)}${from}`;
 }
 
 /** How a message names what it is: only a question a person is asked says it requires a human; a decline says a person must act, and an ending says how the run ended. */

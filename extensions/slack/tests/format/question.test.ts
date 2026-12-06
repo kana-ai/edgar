@@ -35,14 +35,28 @@ describe('questionText, as earlier versions asked the channel', () => {
     );
   });
 
-  test('shows the title of a card with no short key as plain text, never linked, never a tracker id', () => {
+  test('links the title of a card with no short key and no source, since nothing else can carry the link, never a tracker id', () => {
     const finding = {
       id: undefined,
       url: 'https://app.example.com/tests/code-review',
       title: 'Code changes approved',
       source: undefined,
     };
-    expect(questionText(finding, 'Ok?', '')).toBe('Code changes approved\nRequires a human: Ok?');
+    expect(questionText(finding, 'Ok?', '')).toBe(
+      '<https://app.example.com/tests/code-review|Code changes approved>\nRequires a human: Ok?',
+    );
+  });
+
+  test('shows the title of a card with no key as plain text when a source carries the link to the card', () => {
+    const named = {
+      id: undefined,
+      url: 'https://app.example.com/f/1',
+      title: 'Old lodash',
+      source: 'scanner',
+    };
+    expect(questionText(named, 'Ok?', '')).toBe(
+      'Old lodash (<https://app.example.com/f/1|scanner>)\nRequires a human: Ok?',
+    );
   });
 
   test('links the source to the original finding when there is one, and leaves it plain otherwise', () => {
