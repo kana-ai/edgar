@@ -33,6 +33,7 @@ import {
 import { cardAnswers } from '../../src/card/catalog';
 import { cardToPr } from '../../src/card/workflow';
 import { announceEnded } from '../../src/card/cycle';
+import { unjudged } from '../../src/card/revet';
 import { checksSeconds } from '../../src/shared/define';
 import type { TreeFacts } from '../../src/shared/ports';
 import {
@@ -6583,6 +6584,96 @@ describe('what a comment asked Edgar to do itself, the run does once its gates p
     );
     expect(state.log.filter((entry) => entry === 'forge:requestReview')).toHaveLength(1);
     expect(moves(state)).toContain('waiting');
+  });
+
+  test("a person's ask holds only on the head it was made on: a catch-up's new head is decided without it", async () => {
+    const state = world();
+    state.replies.vet = JSON.stringify(held);
+    state.conflicts = [];
+    state.replies['catch-up'] = resolved;
+    state.pulls = [
+      {
+        repository: 'octo/example',
+        number: 7,
+        state: 'pushed',
+        url: pullUrl,
+        head: made,
+        vetting: untouched,
+        asks: { mark: 'ready' },
+      },
+      { number: 7, state: 'conflicting', url: pullUrl, head: made },
+    ];
+    state.effects.merge = [
+      (next) => {
+        next.replies.revet = JSON.stringify(held);
+      },
+      (next) => {
+        next.heads.set('main', moved);
+        next.commit = ok({ sha: 'e'.repeat(40) });
+      },
+    ];
+    expect((await drive(flow(state), state, team)).failure).toBeUndefined();
+    expect(state.log).toContain(`merge:${made}:${moved}`);
+    const ready = state.log.indexOf('forge:ready');
+    expect(ready).toBeGreaterThan(-1);
+    expect(state.log.indexOf('forge:toDraft')).toBeGreaterThan(ready);
+  });
+
+  test("a person's ask to mark ready never lifts the hold of a push nobody judged, even once Edgar's checks passed on it", async () => {
+    const state = world();
+    state.replies.vet = JSON.stringify(held);
+    state.pulls = [
+      {
+        repository: 'octo/example',
+        number: 7,
+        state: 'pushed',
+        url: pullUrl,
+        head: made,
+        vetting: unjudged,
+        asks: { mark: 'ready' },
+      },
+    ];
+    state.effects.merge = [
+      (next) => {
+        next.replies.revet = 'not a verdict';
+      },
+    ];
+    expect((await drive(flow(state), state, team)).failure).toBeUndefined();
+    expect(state.checkout).toContain('checks');
+    expect(state.log).not.toContain('forge:ready');
+  });
+
+  test('an ask is not kept through a later hand-over that asks nothing', async () => {
+    const state = world();
+    state.replies.vet = JSON.stringify(held);
+    state.pulls = [
+      {
+        repository: 'octo/example',
+        number: 7,
+        state: 'pushed',
+        url: pullUrl,
+        head: made,
+        vetting: untouched,
+        asks: { mark: 'ready' },
+      },
+      {
+        repository: 'octo/example',
+        number: 7,
+        state: 'pushed',
+        url: pullUrl,
+        head: made,
+        vetting: held,
+      },
+    ];
+    state.effects.merge = [
+      (next) => {
+        next.replies.revet = JSON.stringify(held);
+      },
+    ];
+    expect((await drive(flow(state), state, team)).failure).toBeUndefined();
+    const ready = state.log.indexOf('forge:ready');
+    expect(ready).toBeGreaterThan(-1);
+    expect(state.log.indexOf('forge:toDraft')).toBeGreaterThan(ready);
   });
 
   test('an ask for a review of a pull request that stays a draft asks nobody', async () => {

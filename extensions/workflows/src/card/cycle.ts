@@ -531,11 +531,21 @@ type Marked = NonNullable<DraftedState['marked']>;
  * @returns The decision.
  */
 function decisionOf(state: DraftedState): Marked {
-  const { asks, vetting } = state;
+  const { vetting } = state;
+  const asks = askedOn(state);
   if (state.ci.stopped !== null || asks?.mark === 'draft') return 'draft';
   if (vetting.verdict !== 'hold') return 'ready';
-  const proofOnly = (vetting.leftOpen ?? []).length === 0 && state.unchecked !== true;
+  const proofOnly = (vetting.leftOpen ?? []).length === 0 && vetting.unjudged !== true;
   return asks?.mark === 'ready' && proofOnly ? 'ready' : 'draft';
+}
+
+/**
+ * What a person's comment asked Edgar to do on the head Edgar decides on now: an ask holds only on the head it was handed over at, so a catch-up, a repair or anyone's later push drops it.
+ * @param state The drafted state.
+ * @returns The asks, or undefined.
+ */
+function askedOn(state: DraftedState): DraftedState['asks'] {
+  return state.asks?.head === state.head ? state.asks : undefined;
 }
 
 /**
@@ -613,7 +623,7 @@ async function reviewAsked(
   signal: AbortSignal,
 ): Promise<Result<void, CallFailure>> {
   const request = forge.requestReview;
-  if (state.asks?.review !== true || marked !== 'ready' || request === undefined)
+  if (askedOn(state)?.review !== true || marked !== 'ready' || request === undefined)
     return ok(undefined);
   const operation = operationId(`${context.runId}:review-request:${state.handed ?? 0}`, 0);
   const asked = await request(state.project.repository, state.pull.number, operation, signal);
@@ -631,7 +641,10 @@ function marksOf(state: DraftedState, pull: PullRequest): Marks {
   const now: Marked = pull.draft ? 'draft' : 'ready';
   const changed = state.marked !== undefined && now !== state.marked;
   const held =
-    changed && pull.headSha === state.markedAt && now !== decided && state.asks?.mark === undefined;
+    changed &&
+    pull.headSha === state.markedAt &&
+    now !== decided &&
+    askedOn(state)?.mark === undefined;
   return { decided, now, changed, left: held ? decided : undefined };
 }
 
@@ -814,9 +827,10 @@ export async function watched(
   if (stopped !== null && stopped.reason !== 'unverified' && state.handed === undefined) {
     const checks = stopped.checks.join(', ') || 'none';
     const found = problem(errors, 'error_ci_stopped', { reason: stopped.reason, checks });
-    return ok(
-      await halted(ports, context, state, ciStoppedText(link, stopped, ranOf(state).text), found),
-    );
+    const text = ciStoppedText(link, stopped, ranOf(state).text);
+    const ended = await halted(ports, context, state, text, found);
+    const watch = state.unannounced === true ? { watch: watchOf(state) } : {};
+    return ok(new Jump('ended', { ...ended.output, ...watch }));
   }
   const { vetting } = state;
   const event = state.handed === undefined ? 'draft' : (`draft-${state.handed}` as const);
@@ -840,7 +854,8 @@ export async function watched(
     );
   const kept = await adopted(ports, context, state, undefined);
   const told = await announce(ports, context, kept, kept.marked ?? decisionOf(kept));
-  if (told.asks?.stage !== undefined) await moved(ports, context, told, told.asks.stage);
+  const stage = askedOn(told)?.stage;
+  if (stage !== undefined) await moved(ports, context, told, stage);
   return ok(watchOf(told));
 }
 
@@ -1047,6 +1062,7 @@ function joined(
     ...(question === undefined ? {} : { question }),
     ...(recommendation === undefined ? {} : { recommendation }),
     ...(leftOpen === undefined ? {} : { leftOpen }),
+    ...(holding?.unjudged === true ? { unjudged: true } : {}),
   };
 }
 
@@ -1084,7 +1100,7 @@ function handedOver(
   } = state;
   return {
     ...kept,
-    ...(pushed.asks === undefined ? {} : { asks: pushed.asks }),
+    ...(pushed.asks === undefined ? {} : { asks: { ...pushed.asks, head: pushed.head } }),
     head: pushed.head,
     ci: fresh(ports, state.ci),
     vetting: joined(state.vetting, pushed.vetting),
