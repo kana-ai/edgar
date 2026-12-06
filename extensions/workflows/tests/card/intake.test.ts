@@ -629,6 +629,27 @@ describe('a planner blocked only by time waits for it, never declines', () => {
     expect(driven.reached).toContain('verify');
   });
 
+  test('a time already passed when the planner answers plans again at once, with no timed wait', async () => {
+    const state = timeBlocked(-5);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.reached).not.toContain('plan-wait');
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
+    expect(driven.reached).toContain('verify');
+  });
+
+  test('a planner that keeps answering a time already passed ends declined after three waits', async () => {
+    const state = timeBlocked(-5);
+    state.effects.plan = [];
+    state.replies.plan = JSON.stringify({
+      wait: 'The fixed release is not a day old yet.',
+      until: new Date(state.now.getTime() - 60_000).toISOString(),
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(driven.reached).not.toContain('plan-wait');
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(4);
+  });
+
   test('a wait past three days ends the run declined, saying the wait would exceed 3 days', async () => {
     const state = timeBlocked(3 * 24 * 60 + 1);
     const driven = await drive(flow(state), state, team);

@@ -387,7 +387,7 @@ export async function planned(
 const dayMilliseconds = 86_400_000;
 
 /**
- * Follows a planner blocked only by time: a time at most `planWaitDays` days ahead takes the timed wait, which tells nobody and moves no card, then plans again; a later time, or a wait past `planWaitLimit` waits a run, ends the run declined as a decline does, with why.
+ * Follows a planner blocked only by time: a time at most `planWaitDays` days ahead takes the timed wait, which tells nobody and moves no card, then plans again; a time already passed plans again at once, counted as a wait; a later time, or a wait past `planWaitLimit` waits a run, ends the run declined as a decline does, with why.
  * @param ports The ports.
  * @param context The step's context, whose transaction the decline joins.
  * @param state The triaged state.
@@ -403,9 +403,11 @@ async function waited(
   reply: z.infer<typeof PlanChecked>,
 ): Promise<Result<Relocated | Jump<'plan-wait', z.infer<typeof Waiting>>, CallFailure>> {
   const waits = (state.planWaits ?? 0) + 1;
-  const far = Date.parse(plan.until) > ports.now().getTime() + planWaitDays * dayMilliseconds;
-  if (!far && waits <= planWaitLimit)
+  const now = ports.now().getTime();
+  const far = Date.parse(plan.until) > now + planWaitDays * dayMilliseconds;
+  if (!far && waits <= planWaitLimit && Date.parse(plan.until) > now)
     return ok(new Jump('plan-wait', { ...state, until: plan.until, planWaits: waits }));
+  if (!far && waits <= planWaitLimit) return ok(new Jump('plan', { ...state, planWaits: waits }));
   const why = far
     ? `Waiting until ${plan.until} would exceed ${planWaitDays} days.`
     : `The run already waited ${planWaitLimit} times for a time to pass.`;
