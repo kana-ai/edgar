@@ -278,12 +278,21 @@ async function deliver(
 }
 
 /**
- * Builds the GitHub tracker: comments, the status label of a stage, open or closed, labels, groups of Edgar's own labels and the "seen" reaction, each read back on a lost answer.
+ * Declares no key prefix: GitHub names an issue or a pull request owner/name#12, never by a key of its own, so text posted elsewhere has no GitHub key to drop; its links are dropped by the mount's declared hosts instead.
+ * @returns No prefix.
+ */
+async function noKeys(): Promise<Result<readonly string[], ProviderError>> {
+  return ok([]);
+}
+
+/**
+ * Builds the GitHub tracker: comments, the status label of a stage, open or closed, labels, groups of Edgar's own labels and the "seen" reaction, each read back on a lost answer, and no key prefix, since its cards take none.
  * @param context The token and the host's fetcher.
  * @returns The tracker.
  */
 export function githubTracker(context: GithubTrackerContext): Tracker {
   return {
+    keyPrefixes: noKeys,
     write: (write, signal) => deliver(context, write, signal),
     find: (write, signal) =>
       write.slot.startsWith('labels:')

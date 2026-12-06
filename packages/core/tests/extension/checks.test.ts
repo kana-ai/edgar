@@ -142,6 +142,7 @@ const feeder: Feeder = {
 };
 
 const tracker: Tracker = {
+  keyPrefixes: async () => ok([]),
   write: async () => ok({ remoteId: 'one' }),
   find: async () => ok('absent'),
 };

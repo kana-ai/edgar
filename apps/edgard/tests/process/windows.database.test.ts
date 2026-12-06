@@ -99,6 +99,7 @@ function investigating(name: string, tracker = 'cards', hidden = false, agent = 
 function filingTracker() {
   const opened = new Map<string, CardRequest>();
   const tracker: Tracker = {
+    keyPrefixes: async () => ok([]),
     write: async () => ok({ remoteId: 'comment-1' }),
     find: async () => ok('absent'),
     file: async (card) => {
@@ -134,6 +135,7 @@ function filingTracker() {
 
 /** A tracker that only comments, as one with neither file nor incidents. */
 const talking: Tracker = {
+  keyPrefixes: async () => ok([]),
   write: async () => ok({ remoteId: 'comment-1' }),
   find: async () => ok('absent'),
 };

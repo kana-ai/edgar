@@ -56,6 +56,7 @@ describe('checkMounts', () => {
 
   test('refuses a declared capability that does not match its port, and accepts a missing one', () => {
     const tracker: Tracker = {
+      keyPrefixes: async () => ({ ok: true, value: [] }),
       write: async () => ({ ok: true, value: { remoteId: 'one' } }),
       find: async () => ({ ok: true, value: 'absent' }),
     };

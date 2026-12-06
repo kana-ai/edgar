@@ -55,6 +55,7 @@ function scripted(
 ): { readonly tracker: Tracker; readonly calls: string[] } {
   const calls: string[] = [];
   const tracker: Tracker = {
+    keyPrefixes: async () => ok([]),
     find: async (write) => {
       if (write.target === card) calls.push(`find ${write.operationId}`);
       return ok(answers.find);

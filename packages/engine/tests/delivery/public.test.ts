@@ -375,6 +375,14 @@ describe('the key prefixes of the other trackers', () => {
   const draft = { repository: repositories.open, head: 'b', base: 'main', body: '' } as const;
   const sentence = 'ABC-123 and OPS-9: use AES-256';
 
+  test('drops no key when every other tracker declares an empty list, as one whose cards take no key does', async () => {
+    sent.length = 0;
+    const none: KeySource = async () => ok([]);
+    const forge = publicForge(recorded, scrubberOf(recorded, hosts, [none]));
+    await forge.openDraft({ ...draft, title: sentence }, signal);
+    expect(sent).toEqual([expect.objectContaining({ title: sentence })]);
+  });
+
   test('drops only the keys of the prefixes another tracker declares', async () => {
     sent.length = 0;
     const fromSettings: KeySource = async () => ok(['OPS']);
@@ -461,6 +469,7 @@ describe('the age of the prefixes read from a tracker', () => {
 
 describe('publicTracker', () => {
   const tracker: Tracker = {
+    keyPrefixes: async () => ok([]),
     write: async (write) => {
       sent.push(write.desired);
       return ok({ remoteId: 'c' });

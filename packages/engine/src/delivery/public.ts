@@ -186,7 +186,7 @@ async function privateRepository(
 }
 
 /** How a workspace's other trackers tell the key prefixes of their cards, each asked once its answer is needed. */
-export type KeySource = NonNullable<Tracker['keyPrefixes']>;
+export type KeySource = Tracker['keyPrefixes'];
 
 /** A tracker's last good list of key prefixes, and when it was read. */
 interface Prefixes {

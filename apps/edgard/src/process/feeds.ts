@@ -495,8 +495,7 @@ function keySources(
   return mounts.flatMap((mount) => {
     if (mount.mountId === to) return [];
     const tracker = mount.tracker?.(context);
-    const prefixes = tracker?.ok === true ? tracker.value.keyPrefixes : undefined;
-    return prefixes === undefined ? [] : [prefixes];
+    return tracker?.ok === true ? [tracker.value.keyPrefixes] : [];
   });
 }
 

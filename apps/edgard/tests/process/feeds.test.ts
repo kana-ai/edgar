@@ -43,6 +43,7 @@ const feeder: Feeder = {
  */
 function trackerOf(mount: string): Tracker {
   return {
+    keyPrefixes: async () => ok([]),
     write: async () => {
       calls.push(`write ${mount}`);
       return ok({ remoteId: 'comment-1' });
@@ -620,6 +621,7 @@ const kept = 'Fixed as  asked, see  and acme/app#7 at https://code.example.com/a
  */
 function postingTracker(): Tracker {
   return {
+    keyPrefixes: async () => ok([]),
     write: async (write) => {
       posted.push(write.desired);
       return ok({ remoteId: 'comment-1' });

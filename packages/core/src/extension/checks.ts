@@ -160,7 +160,7 @@ export function checkDefinition(definition: Partial<Record<DefinitionRule, unkno
 const ports = {
   authentication: callable,
   feeder: z.object({ poll: callable }),
-  tracker: z.object({ write: callable, find: callable }),
+  tracker: z.object({ write: callable, find: callable, keyPrefixes: callable }),
   forge: z.object({
     head: callable,
     branch: callable,
