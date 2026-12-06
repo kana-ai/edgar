@@ -112,7 +112,7 @@ describe('the naming port', () => {
     const filed = { key: 'ABC-7', url: 'https://tracker.example.com/ABC-7' };
     await fresh.database
       .updateTable('runs')
-      .set({ settings: jsonb({ tracker: 'linear', source: 'scanner', filed }) })
+      .set({ settings: jsonb({ tracker: 'board', source: 'scanner', filed }) })
       .where('id', '=', run)
       .execute();
     expect(await read({ runId: run, step: 'draft' })).toEqual({

@@ -431,7 +431,7 @@ export function declinedText(step: 'triage' | 'plan', reason: string): string {
 }
 
 /**
- * The comment a card gets when another open run already changes the same lines, so this run pushes nothing; the other run's card is named by its title, then its key and link as the engine's `namedCard` gave them, each when it may be shown.
+ * The comment a card gets when another open run already changes the same lines, so this run pushes nothing; the other run's card is named by its title, then its key and link as the engine's `namedCard` gave them, each when it may be shown, kept whole since the comment goes to a card and never to a pull request.
  * @param other The other run's card title, key and link, and its pull request address, when it has one.
  * @returns The comment.
  */
@@ -442,7 +442,7 @@ export function coveredText(other: {
   readonly pull?: string;
 }): string {
   const { title, key, url, pull } = other;
-  const named = [key, url].filter((part) => part !== undefined).map(scrub);
+  const named = [key, url].filter((part) => part !== undefined);
   const card = named.length === 0 ? '' : ` (${named.join(', ')})`;
   const where =
     pull === undefined ? 'Its pull request is not open yet.' : `Its pull request is ${pull}.`;
