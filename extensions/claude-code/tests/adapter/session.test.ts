@@ -191,6 +191,20 @@ describe('the Claude Code session', () => {
     expect(settingsOf(specFor('/s.sock'))).not.toHaveProperty('env');
   });
 
+  test('sets the Bash output cap for a read-only session with a scratch shell, whose shell calls the guard admits as shell.scratch', () => {
+    const spec: SessionSpec = {
+      ...specFor('/s.sock'),
+      access: 'read-only',
+      tools: ['fs.read', 'fs.search', 'shell.scratch'],
+      toolOutputCap: 15_000,
+    };
+    const argv = claudeCodeArgv(optionsFor([]), spec, false, 'Go.');
+    const settings: unknown = JSON.parse(argv[argv.indexOf('--settings') + 1] ?? '{}');
+    expect(settings).toMatchObject({ env: { BASH_MAX_OUTPUT_LENGTH: '15000' } });
+    expect(JSON.stringify(settings)).toContain("'--shell' 'shell.scratch'");
+    expect(argv[argv.indexOf('--tools') + 1]).toBe('Bash,Glob,Grep,Read');
+  });
+
   test("appends the prefix to Claude Code's own system prompt and never replaces it", () => {
     const spec = specFor('/s.sock');
     const argv = claudeCodeArgv(optionsFor([]), spec, true, 'Go.');

@@ -33,23 +33,29 @@ export function changedLines(diff: string): number {
     .length;
 }
 
+/** The most changed files whose paths the size of a change names; it counts every file past them. */
+export const statPathLimit = 100;
+
 /**
- * Measures the change's whole diff against the base: the files it changes, by their headers, and the lines its hunks add and remove, so a file's own `---` and `+++` header lines never count and a hunk line that starts with them does.
+ * Measures the change's whole diff against the base: the files it changes, by their headers, each named by the path the change leaves it at, up to the limit, and the lines its hunks add and remove, so a file's own `---` and `+++` header lines never count and a hunk line that starts with them does.
  * @param diff The diff against the base.
  * @returns The size, cut when the diff was.
  */
 export function diffStat(diff: { readonly text: string; readonly cut: boolean }): DiffStat {
   const stat = { files: 0, added: 0, removed: 0, cut: diff.cut };
+  const paths: string[] = [];
   let inHunk = false;
   for (const line of diff.text.split('\n')) {
-    if (line.startsWith('diff --git ')) {
+    const header = /^diff --git a\/.* b\/(.+)$/.exec(line);
+    if (header !== null) {
       stat.files += 1;
+      if (paths.length < statPathLimit && header[1] !== undefined) paths.push(header[1]);
       inHunk = false;
     } else if (line.startsWith('@@')) inHunk = true;
     else if (inHunk && line.startsWith('+')) stat.added += 1;
     else if (inHunk && line.startsWith('-')) stat.removed += 1;
   }
-  return stat;
+  return { ...stat, paths };
 }
 
 /**

@@ -1014,28 +1014,63 @@ function checklist(findings: z.infer<typeof Findings>['findings']): string[] {
 }
 
 /**
- * Opens the bounce prompt: reproduce every finding, or, when the project turns `bounce_reads_first` on, decide each by reading first, with the base to read the change against and the size of the change's whole diff, when it was kept.
+ * Opens the bounce prompt: reproduce every finding, or, when the project turns `bounce_reads_first` on, decide each by reading first.
  * @param state The state with the reviewer's findings.
- * @returns The opening paragraphs.
+ * @returns The opening paragraph.
  */
-function bounceOpening(state: z.infer<typeof Findings>): string[] {
-  if (!state.project.knobs.bounceReadsFirst)
-    return [
-      'Reproduce each finding in a throwaway copy before you uphold it. Do not edit the checkout.',
-    ];
+function bounceOpening(state: z.infer<typeof Findings>): string {
+  return state.project.knobs.bounceReadsFirst
+    ? 'Decide each finding by reading the code and the diff first, and reproduce it in a throwaway copy only when reading cannot decide it. Do not edit the checkout.'
+    : 'Reproduce each finding in a throwaway copy before you uphold it. Do not edit the checkout.';
+}
+
+/** How the bouncer works through the findings it reproduces: one copy and one install for all of them, the narrowest command for each, and long output filtered. */
+const bounceWork =
+  'For the findings you reproduce, make one throwaway copy of the checkout for all of them and install its dependencies there once, then reproduce each finding in it with the narrowest command that shows it, such as one test file rather than the whole suite. Filter long output: keep its end, or search it for the failing test, rather than printing all of it. Never read your own session transcript or log files.';
+
+/**
+ * Sums up the change for the bouncer: the base to read it against and, when the size of its whole diff was kept, the files it changes and their lines, with the changed paths fenced since the repository names them.
+ * @param state The state with the reviewer's findings.
+ * @returns The paragraphs.
+ */
+function changeSummary(state: z.infer<typeof Findings>): string[] {
+  const read = `The change is the checkout against its base commit; read it with \`git diff ${state.slot.base}\` instead of building it again.`;
   const stat = state.diffStat;
-  const size =
-    stat === undefined
-      ? ''
-      : ` Files changed: ${stat.files}. Lines added: ${stat.added}. Lines removed: ${stat.removed}.${stat.cut ? ' The diff was cut, so these count only its first part.' : ''}`;
+  if (stat === undefined) return [read];
+  const cut = stat.cut ? ' The diff was cut, so these count only its first part.' : '';
+  const size = ` Files changed: ${stat.files}. Lines added: ${stat.added}. Lines removed: ${stat.removed}.${cut}`;
+  const paths = (stat.paths ?? []).map((path) => `- ${path}`);
+  if (paths.length === 0) return [read + size];
+  const more = stat.files > paths.length ? [`- and ${stat.files - paths.length} more files`] : [];
+  return [read + size, fence(untrusted([...paths, ...more].join('\n')), 'the changed files')];
+}
+
+/**
+ * Lists the project's checks for the bouncer, each with its command, the folder it runs in, and how it did on this exact tree, so the bouncer neither looks for them nor runs them only to learn that.
+ * @param state The state with the reviewer's findings.
+ * @returns The note with one line per check, or nothing for a project with none.
+ */
+function bounceChecks(state: z.infer<typeof Findings>): string[] {
+  const results = new Map(state.verify.checks.map((check) => [check.name, check]));
+  const lines = state.project.checks.map((check) => {
+    const result = results.get(check.name);
+    const verdict =
+      result === undefined
+        ? 'not run on this change'
+        : `${result.verdict}${onBase(result)}${result.advisory === true ? `, ${advisoryText}` : ''}`;
+    return `- ${check.name}: \`${check.run}\`${check.cwd === undefined ? '' : ` in ${check.cwd}`}: ${verdict}`;
+  });
+  if (lines.length === 0) return [];
   return [
-    'Decide each finding by reading the code and the diff first, and reproduce it in a throwaway copy only when reading cannot decide it. Do not edit the checkout.',
-    `The change is the checkout against its base commit; read it with \`git diff ${state.slot.base}\` instead of building it again.${size}`,
+    [
+      "The project's checks, with how each did on this exact tree, so you need not look for them or run them to learn that. Run one again only to reproduce a finding, narrowed to what the finding is about:",
+      ...lines,
+    ].join('\n'),
   ];
 }
 
 /**
- * The bounce prompt, with the card, the plan, the reviewer's findings and the earlier rounds.
+ * The bounce prompt: what stays the same from round to round first, so it reads the same each time, the opening, the card, the plan, the change with its files and size, the checks with their verdicts on this tree, the limits and the reply; then what each round changes, the reviewer's findings, the earlier rounds and what the fixer changed.
  * @param state The state with the reviewer's findings.
  * @returns The prompt.
  */
@@ -1046,17 +1081,20 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
     ? '"evidence" says what decided it: the file and lines you read, or the command you ran and what it showed, so the fixer starts from it. Give it for every finding you uphold.'
     : '"evidence" says how you reproduced it and what you saw, so the fixer starts from it.';
   return [
-    ...bounceOpening(state),
+    bounceOpening(state),
+    bounceWork,
+    card(state),
     planned(state),
+    ...instructed(state.instructions),
+    ...changeSummary(state),
+    ...bounceChecks(state),
+    'Rate the risk of the change as it will ship once the upheld findings are fixed: how likely merging it gives the people who own the code something they do not want, or breaks something. Say why in riskReason, in one sentence.',
+    sessionLimits,
+    `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string, ${personField}}], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, ${severityField}, "summary": string, "evidence": string, ${personField}}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding the reviewer listed below in upheld or dropped. ${evidence} Uphold a finding the reviewer marked [person check] with "personCheck": true when it holds, and mark any other finding you uphold whose only demand is such a proof the same way; never drop it only because the session cannot run it. Put in "own" each blocking problem you found yourself and reproduced, rated ${severityWords}, or leave it [].`,
     fence(untrusted(findings.join('\n') || 'No findings.'), 'the reviewer'),
+    ...checklist(state.findings),
     ...history(state.rounds),
     ...earlierChanges(state.rounds),
-    'Rate the risk of the change as it will ship once the upheld findings are fixed: how likely merging it gives the people who own the code something they do not want, or breaks something. Say why in riskReason, in one sentence.',
-    ...checklist(state.findings),
-    ...instructed(state.instructions),
-    sessionLimits,
-    `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string, ${personField}}], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, ${severityField}, "summary": string, "evidence": string, ${personField}}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding above in upheld or dropped. ${evidence} Uphold a finding the reviewer marked [person check] with "personCheck": true when it holds, and mark any other finding you uphold whose only demand is such a proof the same way; never drop it only because the session cannot run it. Put in "own" each blocking problem you found yourself and reproduced, rated ${severityWords}, or leave it [].`,
-    card(state),
   ].join('\n\n');
 }
 
