@@ -13,7 +13,7 @@ import { declinedText, plain, sentence, settledText } from '../shared/messages';
 import { closedAtOnce, closedInPart } from './close';
 import { moveNamed, movedTo } from './move';
 import { freeze, type PlanAsk, type PlanDecline, type PlanMove } from './plan';
-import type { PlanChecked } from './proof';
+import { isFinding, type PlanChecked } from './proof';
 import { partPlanned, planReply, startParts } from './parts';
 import type { CardPorts } from '../shared/ports';
 import {
@@ -23,6 +23,7 @@ import {
   type Halt,
   type Moved,
   Planned,
+  maxReplans,
   movesLeft,
   Seen,
   Triaged,
@@ -158,8 +159,12 @@ async function movedOrDeclined(
   }
   const closed = await closedAtOnce(ports, context, state, plan.close, reply.proven === true);
   if (closed !== undefined) return ok(closed);
-  if (plan.close !== undefined && reply.quoted !== undefined && reply.quoted.length > 0)
-    await closedInPart(ports, context, state, plan.close, reply.quoted);
+  const part =
+    plan.close !== undefined && reply.quoted !== undefined && reply.quoted.length > 0
+      ? await closedInPart(ports, context, state, plan.close, reply.quoted)
+      : undefined;
+  const blocked = declineBlocked(state, reply, part);
+  if (blocked !== undefined) return ok(await blockedDecline(ports, context, state, plan, blocked));
   if (plan.elsewhere !== true || state.movable.length === 0)
     return ok(
       await declined(
@@ -172,6 +177,55 @@ async function movedOrDeclined(
     );
   const why = `${sentence(plan.decline)} A card goes to another project only by a move with a proof.`;
   return unproved(ports, context, state, why);
+}
+
+/** Why a decline of a finding that has a fixed version is not taken. */
+const fixedDecline =
+  'A finding of this card has a fixed version, so it is never declined: plan the upgrade to the fixed release and move every consumer to it.';
+
+/** Why a decline of a finding with no proven close and no confirmed commit is not taken. */
+const unprovenDecline =
+  'A scanner finding is declined only with a close whose proof held or a commit on the default branch that already fixed it. Plan the change, cite that commit, or name the exact thing that blocks the fix.';
+
+/**
+ * Tells why a decline of a team's scanner finding is not taken: a finding has a fixed version, or nothing proves the finding needs no change, neither a close whose proof held nor a commit on the default branch; a decline whose close covered some findings leaves the others to plan for.
+ * @param state The triaged state.
+ * @param reply The planner's reply, with what its close and commits proved.
+ * @param part What the planner is told of the findings a close covered in part, if any.
+ * @returns Why, or undefined when the decline is taken as before.
+ */
+function declineBlocked(
+  state: z.infer<typeof Triaged>,
+  reply: z.infer<typeof PlanChecked>,
+  part: string | undefined,
+): string | undefined {
+  if (state.input.trust !== 'team' || !isFinding(state)) return undefined;
+  const items = [state.input.item, ...state.input.riders];
+  if (items.some((item) => item.fixable === true)) return fixedDecline;
+  if (part !== undefined) return part;
+  return reply.confirmed === true ? undefined : unprovenDecline;
+}
+
+/**
+ * Sends a decline of a scanner finding that nothing proves back to the planner once, while the run may still plan again, and a second time ends the run declined with the blocker the planner named, so the card says what stopped the fix instead of ending done.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the decline joins.
+ * @param state The triaged state.
+ * @param plan The planner's decline.
+ * @param why Why the decline is not taken.
+ * @returns The jump back to the planner, or the jump that ends the run.
+ */
+async function blockedDecline(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Triaged>,
+  plan: z.infer<typeof PlanDecline>,
+  why: string,
+): Promise<Relocated> {
+  if (state.declineRefused === undefined && (state.replan?.count ?? 0) < maxReplans)
+    return new Jump('plan', { ...state, declineRefused: why });
+  const blocker = `I could not fix this finding. What stopped me: ${sentence(plan.decline)}`;
+  return declined(ports, context, state, blocker, 'person');
 }
 
 /**

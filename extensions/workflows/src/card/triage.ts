@@ -9,7 +9,6 @@ import {
 } from '@edgar/core';
 import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import { z } from 'zod';
-import type { FactRef } from '@edgar/agents';
 import { errors } from '../error';
 import {
   declinedNotice,
@@ -22,7 +21,7 @@ import {
 import type { CardPorts } from '../shared/ports';
 import { closable, closedInPart, closeOffered, closed } from './close';
 import { handedOver } from './move';
-import { closeChecked, closeFields, disproof } from './proof';
+import { closeChecked, closeFields, disproof, isFinding, unconfirmedCommits } from './proof';
 import { forgeOf } from './push';
 import {
   Asking,
@@ -150,73 +149,6 @@ function unreadableFacts(count: number): string {
 }
 
 /**
- * Reads the commit a decline's commits must be on: for a replay, the base it was pinned to, so it judges the tree its run read; otherwise the default branch's head now.
- * @param ports The ports.
- * @param context The step's context.
- * @param seen The run's state at triage.
- * @param signal Stops the forge call.
- * @returns The commit, undefined when the head could not be read, or a temporary failure.
- */
-async function tipOf(
-  ports: CardPorts,
-  context: StepContext,
-  seen: z.infer<typeof Seen>,
-  signal: AbortSignal,
-): Promise<Result<string | undefined, CallFailure>> {
-  const replay = await ports.replay(context);
-  if (!replay.ok) return replay;
-  if (replay.value && seen.input.base !== null) return ok(seen.input.base);
-  const forge = forgeOf(ports, seen.project.mount);
-  if (!forge.ok) return forge;
-  const { repository, defaultBranch } = seen.project;
-  const head = await forge.value.head(repository, defaultBranch, signal);
-  if (!head.ok && head.error.retry === 'temporary') return head;
-  return ok(head.ok ? head.value : undefined);
-}
-
-/**
- * Lists each commit a decline or a close cites that Edgar could not confirm: it must be in the project's repository and on its default branch, read through the forge, or for a replay on the base it was pinned to. A temporary forge failure is returned, so the step is tried again.
- * @param ports The ports.
- * @param context The step's context.
- * @param seen The run's state at triage.
- * @param commits The commits cited.
- * @param signal Stops the forge calls.
- * @returns Why each commit that could not be confirmed was not, or a temporary failure.
- */
-async function unconfirmedCommits(
-  ports: CardPorts,
-  context: StepContext,
-  seen: z.infer<typeof Seen>,
-  commits: readonly Extract<FactRef, { kind: 'commit' }>[],
-  signal: AbortSignal,
-): Promise<Result<readonly string[], CallFailure>> {
-  if (commits.length === 0) return ok([]);
-  const { project } = seen;
-  const forge = forgeOf(ports, project.mount);
-  if (!forge.ok) return forge;
-  const tip = await tipOf(ports, context, seen, signal);
-  if (!tip.ok) return tip;
-  const failed: string[] = [];
-  for (const fact of commits) {
-    const short = fact.sha.slice(0, 12);
-    const compare = forge.value.contains;
-    if (fact.repository.toLowerCase() !== project.repository.toLowerCase()) {
-      failed.push(`${short} is in ${fact.repository}, not in ${project.repository}`);
-      continue;
-    }
-    if (tip.value === undefined || compare === undefined) {
-      failed.push(`${short} could not be compared with ${project.defaultBranch}`);
-      continue;
-    }
-    const held = await compare(project.repository, fact.sha, tip.value, signal);
-    if (!held.ok && held.error.retry === 'temporary') return held;
-    if (!held.ok) failed.push(`${short} could not be found in ${project.repository}`);
-    else if (!held.value) failed.push(`${short} is not on ${project.defaultBranch}`);
-  }
-  return ok(failed);
-}
-
-/**
  * Asks for the review a "review" decision names, checks the file a "move" names as its proof, and checks a "nothing" decline or a proposed close before the run acts on it. Each commit either cites must be confirmed; any other fact a decline cites cannot be checked here, so it is listed, as is a fact that could not be read. A close is proven only when every line of its proof holds on the default branch and every commit it cites is confirmed, since its proof lines, not its other facts, show the code. Every other decision passes as it is. A temporary forge failure is returned, so the step is tried again.
  * @param ports The ports.
  * @param context The step's context.
@@ -270,15 +202,6 @@ export function afterTriage(project: ProjectFacts): 'analyze' | 'plan' {
 /** What the planner hears when triage declined a scanner finding with no fact Edgar could check. */
 const unprovenNote =
   'Triage declined this scanner finding without a fact Edgar could check, so the card is worked. Read the code: decline in the plan only with the evidence you find there.';
-
-/**
- * Tells whether the run's card is a scanner finding, which a "nothing" may end only with a commit Edgar confirmed.
- * @param seen The seen state.
- * @returns True for a card that holds findings.
- */
-function isFinding(seen: z.infer<typeof Seen>): boolean {
-  return (seen.input.item.findings ?? []).length > 0;
-}
 
 /** Why a card is worked when triage asked to wait for a run it may not wait for. */
 const unwaitedNote =

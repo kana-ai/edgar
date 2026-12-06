@@ -255,12 +255,54 @@ describe("the planner's close", () => {
       { ...close, proof: [{ ...line, quote: 'x'.repeat(20) }] },
     ],
     ['a risk someone must accept', { ...close, reason: 'accepted' }],
-  ])('a decline with %s ends declined as before and closes nothing', async (_case, proposed) => {
-    const state = declining(proposed);
-    const driven = await drive(flow(state), state, finding);
+  ])(
+    'a decline with %s goes back to the planner once, and a second ends declined with the blocker it named, never done',
+    async (_case, proposed) => {
+      const state = declining(proposed);
+      const driven = await drive(flow(state), state, finding);
+      expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
+      expect(state.prompts.at(-1)).toContain('Edgar did not take your decline');
+      expect(driven.cancelled?.code).toBe('error_flow_declined');
+      expect(state.silenced).toEqual([]);
+      expect(moves(state).at(-1)).toBe('waiting:requester');
+      const said = state.owed.map((write) => write.desired).join('\n');
+      expect(said).toContain('What stopped me: No code change is needed');
+    },
+  );
+
+  test('a decline of a finding with a fixed version goes back to the planner with the upgrade to plan', async () => {
+    const state = declining();
+    const input = { ...finding, item: { ...finding.item, fixable: true } };
+    await drive(flow(state), state, input);
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
+    expect(state.prompts.at(-1)).toContain('plan the upgrade to the fixed release');
+  });
+
+  test('a decline that cites a commit on the default branch ends done as before, and one not there goes back', async () => {
+    const sha = 'd'.repeat(40);
+    const fact = { kind: 'commit', repository: 'octo/example', sha };
+    const fixed = world();
+    fixed.onMain.add(sha);
+    fixed.replies.plan = JSON.stringify({ decline: 'Already fixed.', facts: [fact] });
+    const driven = await drive(flow(fixed), fixed, finding);
+    expect(fixed.log.filter((entry) => entry === 'agent:plan')).toHaveLength(1);
     expect(driven.cancelled?.code).toBe('error_flow_declined');
-    expect(state.silenced).toEqual([]);
-    expect(moves(state).at(-1)).toBe('done');
+    expect(moves(fixed).at(-1)).toBe('done');
+    const unfixed = world();
+    unfixed.replies.plan = JSON.stringify({ decline: 'Already fixed.', facts: [fact] });
+    await drive(flow(unfixed), unfixed, finding);
+    expect(unfixed.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
+  });
+
+  test("a decline of a card that is no finding, or an outside author's finding, ends done as before", async () => {
+    for (const input of [
+      { ...finding, item: { ...finding.item, findings: [] } },
+      { ...finding, trust: 'outside' },
+    ]) {
+      const state = declining();
+      await drive(flow(state), state, input);
+      expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(1);
+    }
   });
 
   test("closes nothing on an outside author's card or from a mount that cannot close findings", async () => {
@@ -573,7 +615,7 @@ describe('a "person" on a scanner finding', () => {
     expect(state.silenced).toEqual([]);
   });
 
-  test('never cycles: a card worked after an unproven close whose planner declines with an unproven close ends declined', async () => {
+  test('never cycles: a card worked after an unproven close whose planner twice declines with an unproven close ends declined', async () => {
     const state = replying(bareClose, bareClose);
     state.replies.plan = JSON.stringify({
       decline: 'No change is needed.',
@@ -581,7 +623,7 @@ describe('a "person" on a scanner finding', () => {
     });
     const driven = await drive(flow(state), state, finding);
     expect(triages(state)).toBe(2);
-    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(1);
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
     expect(driven.cancelled?.code).toBe('error_flow_declined');
     expect(state.silenced).toEqual([]);
   });

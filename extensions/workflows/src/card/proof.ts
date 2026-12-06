@@ -10,20 +10,22 @@ import {
   type UpstreamId,
 } from '@edgar/core';
 import type { StepContext } from '@edgar/engine';
+import type { FactRef } from '@edgar/agents';
 import { z } from 'zod';
 import type { CardPorts } from '../shared/ports';
 import { carried, Reply, replyJson } from '../shared/reply';
-import { Triaged, type ProjectFacts, type RunInput } from '../shared/state';
+import { Triaged, type ProjectFacts, type RunInput, type Seen } from '../shared/state';
 import type { MoveProof, ProposedClose } from '../verdicts/triage';
 import { PlanDecline, PlanMove } from './plan';
 import { forgeOf } from './push';
 
-/** A planner's reply, with why the proof of the move it answered did not hold, absent when it held, could not be checked, was no move, or was stored before the check, and, for a decline that proposes a close, whether the close's proof held for every finding, absent when it did not or the reply was stored before the check, the findings whose places it quotes when it held for some, and why it did not hold. */
+/** A planner's reply, with why the proof of the move it answered did not hold, absent when it held, could not be checked, was no move, or was stored before the check, and, for a decline that proposes a close, whether the close's proof held for every finding, absent when it did not or the reply was stored before the check, the findings whose places it quotes when it held for some, and why it did not hold; and, for a decline that cites commits, whether every one is on the default branch. */
 export const PlanChecked = Reply.extend({
   disproved: z.string().min(1).max(300).optional(),
   proven: z.boolean().optional(),
   quoted: z.array(upstreamId).max(20).optional(),
   unproven: z.string().min(1).max(300).optional(),
+  confirmed: z.boolean().optional(),
 });
 
 /** What a move's proof is checked against: the run's project, whose forge reads the file, and the projects the card can go to. */
@@ -308,7 +310,8 @@ export async function checkedPlan(
   const moving = PlanMove.safeParse(value);
   const declining = PlanDecline.safeParse(value);
   const close = declining.success ? declining.data.close : undefined;
-  if (!moving.success && close === undefined) return ok(reply);
+  const cites = declining.success && (declining.data.facts ?? []).length > 0;
+  if (!moving.success && close === undefined && !cites) return ok(reply);
   const stored = await carried(ports, context, 'plan', Triaged);
   if (!stored.ok) return stored;
   if (moving.success) {
@@ -316,8 +319,99 @@ export async function checkedPlan(
     const why = await disproof(ports, stored.value, project, proof, signal);
     return ok(why === undefined ? reply : { ...reply, disproved: why });
   }
-  if (close === undefined) return ok(reply);
+  const commits = declining.success ? commitsOf(declining.data.facts ?? []) : [];
+  const failed = await unconfirmedCommits(ports, context, stored.value, commits, signal);
+  if (!failed.ok) return failed;
+  const confirmed = commits.length > 0 && failed.value.length === 0 ? { confirmed: true } : {};
+  if (close === undefined) return ok({ ...reply, ...confirmed });
   const checked = await closeChecked(ports, stored.value, close, signal);
   if (!checked.ok) return checked;
-  return ok({ ...reply, ...closeFields(stored.value.input, checked.value) });
+  return ok({ ...reply, ...confirmed, ...closeFields(stored.value.input, checked.value) });
+}
+
+/**
+ * Picks the commits among the facts a reply cites.
+ * @param facts The facts, a fact that could not be read left out.
+ * @returns The commits.
+ */
+function commitsOf(
+  facts: readonly (FactRef | undefined)[],
+): readonly Extract<FactRef, { kind: 'commit' }>[] {
+  return facts.flatMap((fact) => (fact?.kind === 'commit' ? [fact] : []));
+}
+
+/**
+ * Reads the commit a decline's commits must be on: for a replay, the base it was pinned to, so it judges the tree its run read; otherwise the default branch's head now.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param seen The run's state at triage.
+ * @param signal Stops the forge call.
+ * @returns The commit, undefined when the head could not be read, or a temporary failure.
+ */
+async function tipOf(
+  ports: CardPorts,
+  context: StepContext,
+  seen: z.infer<typeof Seen>,
+  signal: AbortSignal,
+): Promise<Result<string | undefined, CallFailure>> {
+  const replay = await ports.replay(context);
+  if (!replay.ok) return replay;
+  if (replay.value && seen.input.base !== null) return ok(seen.input.base);
+  const forge = forgeOf(ports, seen.project.mount);
+  if (!forge.ok) return forge;
+  const { repository, defaultBranch } = seen.project;
+  const head = await forge.value.head(repository, defaultBranch, signal);
+  if (!head.ok && head.error.retry === 'temporary') return head;
+  return ok(head.ok ? head.value : undefined);
+}
+
+/**
+ * Lists each commit a decline or a close cites that Edgar could not confirm: it must be in the project's repository and on its default branch, read through the forge, or for a replay on the base it was pinned to. A temporary forge failure is returned, so the step is tried again.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param seen The run's state at triage.
+ * @param commits The commits cited.
+ * @param signal Stops the forge calls.
+ * @returns Why each commit that could not be confirmed was not, or a temporary failure.
+ */
+export async function unconfirmedCommits(
+  ports: CardPorts,
+  context: StepContext,
+  seen: z.infer<typeof Seen>,
+  commits: readonly Extract<FactRef, { kind: 'commit' }>[],
+  signal: AbortSignal,
+): Promise<Result<readonly string[], CallFailure>> {
+  if (commits.length === 0) return ok([]);
+  const { project } = seen;
+  const forge = forgeOf(ports, project.mount);
+  if (!forge.ok) return forge;
+  const tip = await tipOf(ports, context, seen, signal);
+  if (!tip.ok) return tip;
+  const failed: string[] = [];
+  for (const fact of commits) {
+    const short = fact.sha.slice(0, 12);
+    const compare = forge.value.contains;
+    if (fact.repository.toLowerCase() !== project.repository.toLowerCase()) {
+      failed.push(`${short} is in ${fact.repository}, not in ${project.repository}`);
+      continue;
+    }
+    if (tip.value === undefined || compare === undefined) {
+      failed.push(`${short} could not be compared with ${project.defaultBranch}`);
+      continue;
+    }
+    const held = await compare(project.repository, fact.sha, tip.value, signal);
+    if (!held.ok && held.error.retry === 'temporary') return held;
+    if (!held.ok) failed.push(`${short} could not be found in ${project.repository}`);
+    else if (!held.value) failed.push(`${short} is not on ${project.defaultBranch}`);
+  }
+  return ok(failed);
+}
+
+/**
+ * Tells whether the run's card is a scanner finding, which a "nothing" may end only with a commit Edgar confirmed.
+ * @param seen The seen state.
+ * @returns True for a card that holds findings.
+ */
+export function isFinding(seen: z.infer<typeof Seen>): boolean {
+  return (seen.input.item.findings ?? []).length > 0;
 }

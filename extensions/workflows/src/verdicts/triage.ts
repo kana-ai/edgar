@@ -6,7 +6,7 @@ import { prose } from '../shared/messages';
 import type { OtherCard } from '../shared/state';
 
 /** A fact triage cites, or undefined for one that does not match any kind of fact, so one bad fact never sinks the decision. */
-const CitedFact = z.union([FactRef, z.unknown().transform(() => undefined)]);
+export const CitedFact = z.union([FactRef, z.unknown().transform(() => undefined)]);
 
 /** The pull request a "review" decision names: its repository and number. */
 const ReviewedPull = PullWatch.pick({ repository: true, number: true });
