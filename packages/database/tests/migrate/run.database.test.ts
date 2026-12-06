@@ -103,7 +103,14 @@ describe('the migrations', () => {
         has_table_privilege('edgar_application', tablename::regclass, 'UPDATE') AS updates
       FROM pg_tables WHERE schemaname = 'public' AND NOT starts_with(tablename, 'kysely_')
       ORDER BY tablename`.execute(database);
+    const filed = await sql<{ column: string }>`
+      SELECT attname AS column FROM pg_attribute
+      WHERE attrelid = 'filed_cards'::regclass AND attnum > 0 AND NOT attisdropped
+        AND has_column_privilege('edgar_application', 'filed_cards', attname, 'UPDATE')`.execute(
+      database,
+    );
     await database.destroy();
+    expect(filed.rows).toEqual([{ column: 'key' }]);
     expect({
       migrated: migrated.ok,
       deletes: rights.rows.filter((row) => row.deletes).map((row) => row.name),

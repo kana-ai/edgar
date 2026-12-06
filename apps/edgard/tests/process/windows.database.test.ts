@@ -458,11 +458,11 @@ describe('windowPorts', () => {
     );
   });
 
-  test('lists an open card with no marker as the incident Edgar recorded when it filed the card, so a window counts it and files no new card', async () => {
+  test('lists an open card with no marker as the incident Edgar recorded when it filed the card, through a mount since renamed too, so a window counts it and files no new card', async () => {
     const recorded = 'fedcba9876543210';
     await current()
       .database.insertInto('filed_cards')
-      .values({ tracker: 'board', card: 'card-8', source: 'logs', fingerprint: recorded })
+      .values({ tracker: 'old-board', card: 'card-8', source: 'logs', fingerprint: recorded })
       .execute();
     const ports = windowPorts(
       current().database,

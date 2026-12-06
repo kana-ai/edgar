@@ -21,7 +21,8 @@ function lastMarked(pattern: string): RawBuilder<string | null> {
 }
 
 /**
- * Adds filed_cards: each card Edgar files on a tracker, recorded when its filing is owed, with the log source and incident it tracks, and the short key the tracker gave it once filed. Feeds skip a recorded card by its id on any mount, windows read an open card's incident from it, and the failures of runs on Edgar's own fault tickets are known by it, with no hidden marker in the card's text. It holds no run, so it outlives retention; only the key is ever updated. The cards whose filing is still on record are recorded now, with their markers' source and incident and the key their run kept.
+ * Adds filed_cards: each card Edgar files on a tracker, recorded when its filing is owed, with the log source and incident it tracks, and the short key the tracker gave it once filed. Feeds skip a recorded card by its id on any mount, windows read an open card's incident from it, and the failures of runs on Edgar's own fault tickets are known by it, with no hidden marker in the card's text. It holds no run, so it outlives retention; only the key is ever updated. The cards whose filing is still on record are recorded now, with their markers' source and incident and the key their run kept; a filing whose text holds an escaped NUL, which jsonb cannot hold, is left out, and its card stays known by its markers.
+ * shortcut: nothing deletes its rows, since a card outlives its run and its record is what keeps it from waking a run; delete rows for cards the tracker deleted if it ever grows large.
  * @param database The migration connection.
  * @returns Nothing.
  */
@@ -47,7 +48,8 @@ export async function up(database: Kysely<unknown>): Promise<void> {
       ${lastMarked('<!-- edgar:incident=([0-9a-f]{16}) -->')}, f.key
     FROM (
       SELECT w.extension, w.id,
-        CASE WHEN (w.desired #>> '{}') IS JSON OBJECT THEN (w.desired #>> '{}')::jsonb END AS request,
+        CASE WHEN (w.desired #>> '{}') IS JSON OBJECT AND strpos(w.desired #>> '{}', '\\u0000') = 0
+          THEN (w.desired #>> '{}')::jsonb END AS request,
         r.settings #>> '{filed,key}' AS key
       FROM owed_writes w
       LEFT JOIN runs r ON r.id = w.run_id AND r.settings->>'card' = w.target

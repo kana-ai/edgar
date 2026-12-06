@@ -24,6 +24,7 @@ The tracker can file a new card, and list the open cards that wear a label.
 - A card goes to the team its request names, such as the `team` option of [`edgar-self`](edgar-self.md#only-open-tickets), else to the mount's first team in `teams`. With neither, it cannot file, and answers `error_linear_team_unknown`.
 - A card whose request names a person by email is assigned to the Linear user with that email. A workspace with no such user answers `error_linear_assignee_unknown`, and nothing is filed.
 - A card is created under an id made from its key, so a retry finds it and never files a second one.
+- EDGAR records each card it files, so no Linear mount, whatever its key, starts a run from it. To have EDGAR work an incident card it filed, assign the card to EDGAR's user. With `assigned: 'me'`, a comment asking EDGAR to take it works too; on a feed without it, assign the card. Deleting a card's hidden marker does not hand it over.
 - A team member's reply on a card EDGAR filed for a run reaches that run, as [Configuration](../reference/configuration.md#feeders) says, only when the project has a feeder of this mount that reads the card: the card is in the mount's first team and assigned to EDGAR's user, so the mount needs that team in `teams` and either `assigned: 'me'` or no `label`. A mount that reads only a label the filed card does not wear never sees the reply.
 - A card wears the labels it asked for. The team's own label is used before the workspace's, and a label the team lacks is created on the team.
 

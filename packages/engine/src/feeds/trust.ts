@@ -156,12 +156,18 @@ export interface FiledRecord {
 }
 
 /**
- * Tells whether a person handed an item to Edgar: the tracker assigned it to Edgar's own account and names who asked, such as whoever assigned it or asked in a comment for Edgar to take it.
+ * Tells whether a person handed an item to Edgar: the tracker assigned it to Edgar's own account and names who asked, such as whoever assigned it or asked in a comment for Edgar to take it, by an address that is neither the card's author, which is Edgar's account on the mount that filed it, nor one of Edgar's own accounts; a tracker that names the card's creator when nobody handed it over, read through another mount, so names no person.
  * @param item The item.
+ * @param rules Edgar's own accounts.
  * @returns True for a card a person handed over.
  */
-function handedOver(item: Pick<FeedItem, 'assignedToEdgar' | 'requestedBy'>): boolean {
-  return item.assignedToEdgar === true && item.requestedBy !== undefined;
+function handedOver(
+  item: Pick<FeedItem, 'assignedToEdgar' | 'requestedBy' | 'author'>,
+  rules: TrustRules,
+): boolean {
+  const email = item.requestedBy?.email?.toLowerCase();
+  if (item.assignedToEdgar !== true || email === undefined) return false;
+  return email !== item.author.email?.toLowerCase() && !ownAuthor({ id: email, email }, rules);
 }
 
 /**
@@ -174,7 +180,7 @@ function handedOver(item: Pick<FeedItem, 'assignedToEdgar' | 'requestedBy'>): bo
 export function intake(item: FeedItem, rules: TrustRules, filed?: FiledRecord): Intake {
   if (ownAuthor(item.author, rules)) return 'dropped';
   if (filed !== undefined)
-    return filed.incident && handedOver(item) ? trustOf(item, rules) : 'dropped';
+    return filed.incident && handedOver(item, rules) ? trustOf(item, rules) : 'dropped';
   if (item.body.includes(lineageMarker)) return 'dropped';
   return trustOf(item, rules);
 }

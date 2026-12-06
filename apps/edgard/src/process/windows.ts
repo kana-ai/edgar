@@ -105,15 +105,13 @@ export function unfiledWindows(
 }
 
 /**
- * Reads the incidents Edgar recorded for cards it filed on a tracker.
+ * Reads the incidents Edgar recorded for cards it filed, by card id alone, as intake and the own-fault reader match them, so a card filed through a mount since renamed is still known.
  * @param database The worker's database.
- * @param tracker The tracker's mount id.
  * @param cards The cards' ids.
  * @returns Each recorded card's incident fingerprint, by card id, or the database failure.
  */
 async function recordedIncidents(
   database: Database,
-  tracker: string,
   cards: readonly string[],
 ): Promise<Result<ReadonlyMap<string, string>, DatabaseFailure>> {
   if (cards.length === 0) return ok(new Map());
@@ -122,7 +120,6 @@ async function recordedIncidents(
       await open
         .selectFrom('filed_cards')
         .select(['card', 'fingerprint'])
-        .where('tracker', '=', tracker)
         .where('card', 'in', cards)
         .where('fingerprint', 'is not', null)
         .execute(),
@@ -139,13 +136,13 @@ async function recordedIncidents(
 /**
  * Reads the incidents a tracker still has open: its open cards that wear the incident label and track an incident, as Edgar recorded when it filed them or, for a card filed before cards were recorded, as its body's marker names, page by page, up to the cap.
  * @param database The worker's database.
- * @param tracker The tracker, and its mount id.
+ * @param tracker The tracker.
  * @param signal Cancels the reads.
  * @returns The open incidents, or the tracker's or the database's failure.
  */
 async function openIncidents(
   database: Database,
-  tracker: Required<Pick<Tracker, 'incidents'>> & { readonly mount: string },
+  tracker: Required<Pick<Tracker, 'incidents'>>,
   signal: AbortSignal,
 ): Promise<Result<readonly OpenIncident[], CallFailure>> {
   const found: OpenIncident[] = [];
@@ -155,7 +152,7 @@ async function openIncidents(
     const listed = await tracker.incidents(query, signal);
     if (!listed.ok) return listed;
     const ids = listed.value.cards.map((card) => card.id);
-    const recorded = await recordedIncidents(database, tracker.mount, ids);
+    const recorded = await recordedIncidents(database, ids);
     if (!recorded.ok) return recorded;
     for (const card of listed.value.cards) {
       const fingerprint = recorded.value.get(card.id) ?? markedIncident(card.body);
@@ -498,7 +495,7 @@ export function windowPorts(
       const incidents = trackers.get(tracker)?.incidents;
       return incidents === undefined
         ? unsupported(tracker)
-        : openIncidents(database, { incidents, mount: tracker }, signal);
+        : openIncidents(database, { incidents }, signal);
     },
     filedToday: async (_context, input) => filedOn(database, input),
     file: async (context, tracker, finding) => {

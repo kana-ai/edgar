@@ -44,7 +44,7 @@ async function owed(write: {
   );
 }
 
-test("records the cards whose filing is still on record, with their markers' last source and incident and the key their run kept, under the id the tracker gave them", async () => {
+test("records the cards whose filing is still on record, with their markers' last source and incident and the key their run kept, under the id the tracker gave them, and skips a filing jsonb cannot hold", async () => {
   expect(await revertThrough(owner, '0073_filed_cards')).toBe(true);
   const project = await sql<{ id: string }>`
     INSERT INTO projects (slug, name, path, config_digest) VALUES ('acme', 'Acme', 'acme', 'd')
@@ -79,6 +79,16 @@ test("records the cards whose filing is still on record, with their markers' las
     run: null,
   });
   await owed({ target: 'logs:bad', slot: 'file', desired: 'not a card', run: null });
+  await owed({
+    target: 'logs:nul',
+    slot: 'file',
+    desired: JSON.stringify({
+      key: 'logs:nul',
+      title: 'Binary',
+      body: 'A log line with \u0000 in it.',
+    }),
+    run: null,
+  });
   await owed({ target: mirror, slot: 'status', desired: 'Done', run: null });
   expect((await migrateToLatest(owner)).ok).toBe(true);
   const recorded = await sql<{ card: string }>`

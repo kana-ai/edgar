@@ -104,6 +104,24 @@ describe('a card Edgar filed', () => {
     ]).toEqual(['team', 'team']);
   });
 
+  test("is dropped when the one the tracker names as asking is the card's author, Edgar's account on the mount that filed it, or another of Edgar's accounts, or has no address", () => {
+    const filer = { id: 'u-edgar-a', email: 'Edgar-A@example.com' };
+    const handed: FeedItem = { ...item(filer), assignedToEdgar: true };
+    const own = { ...rules, bots: ['edgar-b@example.com'] };
+    expect([
+      intake({ ...handed, requestedBy: { name: 'EDGAR', email: 'edgar-a@example.com' } }, rules, {
+        incident: true,
+      }),
+      intake({ ...handed, requestedBy: { name: 'EDGAR B', email: 'edgar-b@example.com' } }, own, {
+        incident: true,
+      }),
+      intake({ ...handed, requestedBy: { name: 'Lead', email: undefined } }, rules, {
+        incident: true,
+      }),
+      intake({ ...handed, requestedBy: asker }, own, { incident: true }),
+    ]).toEqual(['dropped', 'dropped', 'dropped', 'team']);
+  });
+
   test('is still dropped by its marker when no record names it, while an unrecorded card a person asked for in chat starts', () => {
     const marked = item(edgar, `EDGAR is working on this item.\n\n${lineageMarker}card -->`);
     const asked: FeedItem = { ...item(edgar, 'Fix the login page.'), assignedToEdgar: true };
