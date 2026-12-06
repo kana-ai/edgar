@@ -248,7 +248,7 @@ export async function givenUp(
       ...state,
       review: { ...review, stopped: why.text.slice(0, 1000) },
     });
-  const found = problem(errors, 'error_flow_declined', { step: why.step, reason: why.reason });
+  const found = problem(errors, 'error_flow_declined', { reason: why.reason });
   const text = [why.text, ...unreadText(state)].join(' ');
   return halted(ports, context, state, text, found, 'source');
 }
@@ -727,7 +727,7 @@ async function exchanged(
   const exchanges = state.review.exchanges + 1;
   if (exchanges <= exchangeLimit) return { ...state, review: { ...state.review, exchanges } };
   const reason = `the discussion reached ${exchangeLimit} exchanges`;
-  const found = problem(errors, 'error_flow_declined', { step: 'apply', reason });
+  const found = problem(errors, 'error_flow_declined', { reason });
   return halted(ports, context, state, cappedText, found, 'source');
 }
 

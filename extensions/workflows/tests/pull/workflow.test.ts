@@ -562,6 +562,22 @@ describe('pullReview', () => {
     expect(state.unfinished).toEqual([]);
   });
 
+  test('a finding only a person can check is posted open beside the others and never sent to the fixer', async () => {
+    const state = world();
+    reviewing(state, [onHunk, offHunk]);
+    const person = { id: offHunk.id, evidence: 'The session has no database.', personCheck: true };
+    state.replies.bounce = JSON.stringify({ upheld: [onHunk.id, person], dropped: [], ...rated });
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(fixing(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(subjects(state)).toEqual(['Apply the review suggestions F1']);
+    const [review] = state.reviews;
+    const fixed = `Fixed in ${made.slice(0, 7)}.`;
+    expect(review?.body).toContain(`\`src/button.ts:11\` Double submit on Enter. ${fixed}`);
+    expect(review?.body).toContain('`src/button.ts:40-42` Double submit on Enter.');
+    expect(review?.body).not.toContain(`\`src/button.ts:40-42\` Double submit on Enter. ${fixed}`);
+  });
+
   test('a fix that puts a file the pull request changed back as the base has it pushes that file too', async () => {
     const state = world();
     reviewing(state, [onHunk]);

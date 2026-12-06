@@ -300,7 +300,7 @@ export function windowPrompt(evidence: Evidence): string {
  * @returns The stop.
  */
 function refused(where: string, reason: string): Stop {
-  return stop(problem(errors, 'error_flow_answer_invalid', { step: 'investigate', where, reason }));
+  return stop(problem(errors, 'error_flow_answer_invalid', { where, reason }));
 }
 
 /**

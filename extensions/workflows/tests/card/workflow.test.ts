@@ -563,7 +563,7 @@ describe('cardToPr', () => {
     expect(driven.reached.slice(-3)).toEqual(['confirmed', 'triaged', 'ended']);
     expect(driven.failure).toBeUndefined();
     expect(driven.cancelled?.code).toBe('error_flow_declined');
-    expect(driven.cancelled?.message).toBe(`Edgar declined the card at triage: ${reason}`);
+    expect(driven.cancelled?.message).toBe(`Edgar declined the card: ${reason}`);
     expect(state.log).toEqual([
       'owe:reaction:seen',
       'agent:triage',
@@ -1916,7 +1916,7 @@ describe('review loop', () => {
     expect(state.asked).toEqual([]);
     expect(comments(state).at(-1)).toEqual([
       `comment:ended:${run}`,
-      "I stopped without a pull request after planning the change again twice, the most a run may. I couldn't review my change, so nobody has checked it. The read-only shell failed to start.",
+      "I stopped without a pull request after planning the change again twice, the most a run may. I couldn't review my change, so nobody has checked it. The read-only shell failed to start.\n\nI did not push my edits, which change src/button.ts and tests/button.test.ts.\n\nTo go on, fix what is listed by hand, or say on this card how to settle it and start a new run.",
     ]);
   });
 
@@ -1952,6 +1952,201 @@ describe('review loop', () => {
     expect(state.stored.get('branch')).toMatchObject({
       rounds: [{ dropped: [{ finding: { id: 'f1' }, reason: 'Could not reproduce.' }] }],
     });
+  });
+});
+
+describe('a check only a person can run', () => {
+  /** A finding whose only demand is a proof no session can give, as the reviewer marks it. */
+  const liveRun = {
+    id: 'f1',
+    path: 'src/store.ts',
+    severity: 'blocker',
+    summary: 'No live run against a real database server.',
+    personCheck: true,
+  };
+
+  /** A code defect beside it. */
+  const defect = {
+    id: 'f2',
+    path: 'src/button.ts',
+    severity: 'blocker',
+    summary: 'Double submit.',
+  };
+
+  /** The bouncer's verdict on f1 as a check only a person can run, and on f2 as a defect. */
+  const live = { id: 'f1', evidence: 'The session has no database server.', personCheck: true };
+  const twice = { id: 'f2', evidence: 'Pressing Enter twice sent two requests.' };
+
+  /** The bouncer upholding f1 as a check only a person can run. */
+  const personUpheld = JSON.stringify({ upheld: [live], dropped: [], ...rated });
+
+  /** The planner's reply for the world's card, as the second plan gives it. */
+  const replanned = planReply({ type: 'bug-fix' });
+
+  /**
+   * Asserts the run opened a draft that names the person check, with nothing sent to the fixer or judged again.
+   * @param state The world after the run.
+   */
+  function heldForPerson(state: World): void {
+    expect(state.log).not.toContain('agent:revet');
+    expect(state.log).not.toContain('forge:ready');
+    const body = state.drafts[0]?.body ?? '';
+    expect(body).toContain(
+      '**Checks a person must run.**\n\n- No live run against a real database server (src/store.ts)',
+    );
+    expect(body).toContain('I chose to open this as a draft');
+    expect(body).toContain(
+      'which my session cannot run: No live run against a real database server',
+    );
+    expect(state.stored.get('branch')).toMatchObject({
+      vetting: {
+        verdict: 'hold',
+        recommendation: 'stop',
+        personChecks: ['No live run against a real database server (src/store.ts)'],
+      },
+    });
+  }
+
+  test('one the reviewer and the bouncer both mark never reaches the fixer, and opens a draft whose body lists it and whose question names it', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({ findings: [liveRun] });
+    state.replies.bounce = personUpheld;
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.log).not.toContain('agent:fix');
+    heldForPerson(state);
+  });
+
+  test('one only the reviewer marks, which the bouncer upholds without the mark, is an ordinary finding for the fixer', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({ findings: [liveRun] });
+    state.replies.bounce = JSON.stringify({
+      upheld: [{ id: 'f1', evidence: 'Read it.' }],
+      dropped: [],
+      ...rated,
+    });
+    state.effects.fix = [fixTo('tree-2', clean)];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(1);
+    expect(state.drafts[0]?.body ?? '').not.toContain('Checks a person must run');
+  });
+
+  test('one only the bouncer marks is held for a person the same way', async () => {
+    const state = world();
+    const { personCheck: _personCheck, ...unmarked } = liveRun;
+    state.replies.review = JSON.stringify({ findings: [unmarked] });
+    state.replies.bounce = personUpheld;
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).not.toContain('agent:fix');
+    heldForPerson(state);
+  });
+
+  test("with the bouncer off, the reviewer's mark counts, and the check never reaches the fixer", async () => {
+    const state = world();
+    state.project = { ...state.project, stages: { bounce: { approval: 'none', enabled: false } } };
+    state.replies.review = JSON.stringify({ findings: [liveRun] });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).not.toContain('agent:bounce');
+    expect(state.log).not.toContain('agent:fix');
+    heldForPerson(state);
+  });
+
+  test("a check rated major recommends shipping, and the verifier's own hold question comes first", async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({ findings: [{ ...liveRun, severity: 'major' }] });
+    state.replies.bounce = personUpheld;
+    state.replies.vet = JSON.stringify({
+      untested: [],
+      risk: 'medium',
+      riskReason: 'The store query changed',
+      verdict: 'hold',
+      question: 'Is the new index right',
+      recommendation: 'ship',
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const vetting = z
+      .object({ vetting: z.object({ recommendation: z.string(), question: z.string() }) })
+      .parse(state.stored.get('branch')).vetting;
+    expect(vetting.recommendation).toBe('ship');
+    expect(vetting.question).toStartWith('Is the new index right? Can a person run this check');
+    expect(vetting.question).toContain('No live run against a real database server');
+  });
+
+  test('a code defect beside it still goes to the fixer alone, and the person check never counts as the same findings again', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({ findings: [liveRun, defect] });
+    state.replies.bounce = JSON.stringify({ upheld: [live, twice], dropped: [], ...rated });
+    const fixedOne = { upheld: [live], dropped: [{ id: 'f2', reason: 'Fixed.' }], ...rated };
+    state.effects.fix = [fixTo('tree-2', JSON.stringify(fixedOne))];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(1);
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(1);
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each upheld')) ?? '';
+    expect(fix).toContain('Double submit.');
+    expect(fix).not.toContain('database server');
+    expect(state.drafts[0]?.body).toContain('**Checks a person must run.**');
+  });
+
+  test('a check upheld in an earlier round stays named after a later round that does not raise it', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({ findings: [liveRun, defect] });
+    state.replies.bounce = JSON.stringify({ upheld: [live, twice], dropped: [], ...rated });
+    state.effects.fix = [
+      (fixing) => {
+        const fixedTwice = { upheld: [], dropped: [{ id: 'f2', reason: 'Fixed.' }], ...rated };
+        fixTo('tree-2', JSON.stringify(fixedTwice))(fixing);
+        fixing.replies.review = JSON.stringify({ findings: [defect] });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    heldForPerson(state);
+  });
+
+  test('a check upheld beside a defect that sends the plan back is still held and named after the new plan', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({ findings: [liveRun, defect] });
+    state.replies.bounce = JSON.stringify({ upheld: [live, twice], dropped: [], ...rated });
+    state.replies.fix = JSON.stringify({
+      refusal: 'f2 needs src/form.ts, a file outside the plan.',
+    });
+    state.effects.plan = [
+      () => undefined,
+      (planning) => {
+        planning.replies.plan = replanned;
+        planning.replies.review = JSON.stringify({ findings: [] });
+        planning.tree = { ...planning.tree, fingerprint: { kind: 'computed', value: 'tree-9' } };
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
+    const second = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1] ?? '';
+    expect(second).toContain(
+      'These checks only a person can run stay for a person; build no work around them:\n- No live run against a real database server (src/store.ts)',
+    );
+    heldForPerson(state);
+  });
+
+  test('the reviewer and the bouncer are told what the session cannot do, and how to mark such a finding', async () => {
+    const state = world();
+    await drive(flow(state), state, team);
+    const review = state.prompts.find((prompt) => prompt.startsWith('Review the change')) ?? '';
+    const bounce =
+      state.prompts.find((prompt) => prompt.includes('Name every finding above')) ?? '';
+    for (const prompt of [review, bounce]) {
+      expect(prompt).toContain(
+        'no network, no containers, and no external services or real databases',
+      );
+      expect(prompt).toContain('"personCheck": true');
+    }
   });
 });
 
@@ -2563,7 +2758,7 @@ describe('agents can say no', () => {
     expect(driven.failure).toBeUndefined();
     expect(driven.cancelled?.code).toBe('error_flow_declined');
     expect(driven.cancelled?.message).toBe(
-      'Edgar declined the card at plan: The change belongs in another repository',
+      'Edgar declined the card: The change belongs in another repository',
     );
     expect(comments(state)).toEqual([
       [
@@ -4296,7 +4491,7 @@ describe('no question after implementation', () => {
     expect(state.log).not.toContain('forge:branch');
     expect(comments(state).at(-1)).toEqual([
       `comment:ended:${run}`,
-      'I stopped without a pull request after planning the change again twice, the most a run may. My last fix brought the code back to an earlier version, and one review finding is still open: Double submit on Enter.',
+      'I stopped without a pull request after planning the change again twice, the most a run may. My last fix brought the code back to an earlier version, and one review finding is still open: Double submit on Enter.\n\nEach finding my review still upholds:\n- Double submit on Enter (src/button.ts)\n\nI did not push my edits, which change src/button.ts and tests/button.test.ts.\n\nTo go on, fix what is listed by hand, or say on this card how to settle it and start a new run.',
     ]);
   });
 
@@ -4669,7 +4864,7 @@ describe('every obstacle in the review loop leads on', () => {
     expect(state.log.filter((entry) => entry.startsWith('slot:'))).toEqual([`slot:${base}`]);
     expect(comments(state).at(-1)).toEqual([
       `comment:ended:${run}`,
-      'I stopped without a pull request after planning the change again twice, the most a run may. My fixer could not fix every finding: f4 needs src/managed.ts, a file outside the plan.',
+      'I stopped without a pull request after planning the change again twice, the most a run may. My fixer could not fix every finding: f4 needs src/managed.ts, a file outside the plan.\n\nEach finding my review still upholds:\n- Double submit on Enter (src/button.ts)\n\nI did not push my edits, which change src/button.ts and tests/button.test.ts.\n\nTo go on, fix what is listed by hand, or say on this card how to settle it and start a new run.',
     ]);
   });
 

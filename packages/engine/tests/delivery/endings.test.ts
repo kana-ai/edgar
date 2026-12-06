@@ -38,7 +38,7 @@ describe('endedText', () => {
   });
 
   test('says a step that reached its stage limit ran out of time, never that it was a fault in EDGAR', () => {
-    expect(endedText({ stage: 'plan' })).toStartWith('I stopped: the plan step ran out of time.');
+    expect(endedText({ stage: 'plan' })).toStartWith('I stopped: the plan stage ran out of time.');
     expect(endedText({ stage: 'plan' })).not.toContain('fault');
   });
 });

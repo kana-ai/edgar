@@ -95,7 +95,7 @@ async function declined(
   end: CardEnd,
 ): Promise<Jump<'ended', z.infer<typeof Halt>>> {
   if (!(state.decisions ?? []).some((decision) => decision.by === undefined)) {
-    const found = problem(errors, 'error_flow_declined', { step: 'plan', reason });
+    const found = problem(errors, 'error_flow_declined', { reason });
     return halted(ports, context, state, declinedText('plan', reason), found, undefined, end);
   }
   const found = problem(errors, 'error_flow_decided', { reason });
