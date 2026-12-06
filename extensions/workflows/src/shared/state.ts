@@ -596,10 +596,27 @@ export const EvidenceEntry = z.union([
 /** What one evidence provider gave the run. */
 export type EvidenceEntry = z.infer<typeof EvidenceEntry>;
 
-/** After a review round was recorded, with what the evidence providers gave once it was collected; a state from before that, or a workspace that mounts no provider, has none. */
+/** The most characters of why another part of a change ended that a run keeps. */
+export const partReasonLimit = 2000;
+
+/** How another part of a change across repositories ended without a pull request to merge: declined, covered by another change, or failed, with why. */
+const PartEnding = z.strictObject({
+  ending: z.enum(['declined', 'covered', 'failed']),
+  reason: z.string().max(partReasonLimit),
+});
+
+/** Another part of a change across repositories as the verifier reads it: its repository, the pull request it opened, and how it ended without one. */
+export const PartOutcome = z.strictObject({
+  repository: PullWatch.shape.repository,
+  url: z.string().min(1).nullable(),
+  ending: PartEnding.nullable(),
+});
+
+/** After a review round was recorded, with what the evidence providers gave once it was collected, and how the other parts of a change across repositories stood when the verifier was started; a state from before either, a workspace that mounts no provider, or a change in one repository, has none. */
 export const Reviewed = Verified.extend({
   rounds: z.array(RoundFacts).min(1),
   evidence: z.array(EvidenceEntry).max(32).exactOptional(),
+  partOutcomes: z.array(PartOutcome).max(3).exactOptional(),
 });
 
 /** The options of a change that waits for a person before the branch, for a protected path or an approval: open the pull request, or stop. */
@@ -611,7 +628,7 @@ const Untested = z.strictObject({ what: prose(300), why: prose(1000) });
 /** One thing a review left open: what and why, as the hold lists it, with the path of the finding it came from, which an entry stored before paths were kept lacks. */
 const LeftOpen = Untested.extend({ path: z.string().min(1).max(500).exactOptional() });
 
-/** What the verifier answers: what no check proved, the risk with its reason, whether the change may go to a ready pull request or must stay a draft, what the diff does in its words, and for a hold what a person reviewing the draft must check, as a question, with the answer it recommends; a reply from before those last fields has none. `unjudged` is never the verifier's either: Edgar sets it on the hold a push nobody judged carries, kept while that hold holds, so a person's mark-ready never lifts it; `leftOpen` is never the verifier's: Edgar sets it on a change pushed with what its review still upholds, which holds the change until a later revision's review clears it, whatever a second look says; an empty list is a revision's review that left nothing open, and none is a verdict that did not review the change; each entry keeps the path of the finding it came from, so a later revision's review finds it again. `personChecks` is never the verifier's either: Edgar sets it on a change whose review upheld checks only a person can run, each with the path it is about, which holds the change as a draft until a person marks it ready; a verdict from before it, or with none, has none. */
+/** What the verifier answers: what no check proved, the risk with its reason, whether the change may go to a ready pull request or must stay a draft, what the diff does in its words, and for a hold what a person reviewing the draft must check, as a question, with the answer it recommends; a reply from before those last fields has none. `unjudged` is never the verifier's either: Edgar sets it on the hold a push nobody judged carries, kept while that hold holds, so a person's mark-ready never lifts it; `leftOpen` is never the verifier's: Edgar sets it on a change pushed with what its review still upholds, which holds the change until a later revision's review clears it, whatever a second look says; an empty list is a revision's review that left nothing open, and none is a verdict that did not review the change; each entry keeps the path of the finding it came from, so a later revision's review finds it again. `personChecks` is never the verifier's either: Edgar sets it on a change whose review upheld checks only a person can run, each with the path it is about, which holds the change as a draft until a person marks it ready; a verdict from before it, or with none, has none. `partEndings` is never the verifier's either: Edgar sets it on a change another part of whose change across repositories was declined, each with its repository and reason, which holds the change as a draft whatever a second look says, until a person marks it ready. */
 export const Vetting = z.strictObject({
   untested: z.array(Untested).max(50),
   risk: z.enum(['low', 'medium', 'high']),
@@ -623,6 +640,7 @@ export const Vetting = z.strictObject({
   leftOpen: z.array(LeftOpen).max(50).exactOptional(),
   unjudged: z.literal(true).exactOptional(),
   personChecks: z.array(prose(600)).max(50).exactOptional(),
+  partEndings: z.array(prose(600)).max(3).exactOptional(),
 });
 
 /** After the verifier read the change, with what the check before the claim found, and `claimed`, set once the run claimed its branch, so no other run's change of the same lines pushes after it. */
@@ -864,6 +882,15 @@ export const PullReadied = z.strictObject({
   state: z.literal('ready'),
   url: z.string(),
   head: commitId,
+});
+
+/** What the merge wait ends with when another member of the change told the run that it ended declined or covered while the pull request stays open: its number, link, the head the forge read and whether it was a draft, absent from a word sent before the watch said. */
+export const PullPartEnded = z.strictObject({
+  number: z.int(),
+  state: z.literal('part_ended'),
+  url: z.string(),
+  head: commitId,
+  draft: z.boolean().exactOptional(),
 });
 
 /** What the merge wait ends with when the pull request conflicts with its base: its number, link and the head the forge read. */

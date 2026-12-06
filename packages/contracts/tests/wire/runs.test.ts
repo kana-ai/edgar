@@ -109,10 +109,11 @@ describe('declinedRun', () => {
   it('reads a run as declined only when it was cancelled because Edgar declined or only answered its card', () => {
     expect([
       declinedRun('cancelled', 'error_flow_declined'),
+      declinedRun('cancelled', 'error_flow_followed'),
       declinedRun('cancelled', 'error_flow_read_only'),
       declinedRun('failed', 'error_flow_read_only'),
       declinedRun('cancelled', 'error_run_cancelled'),
       declinedRun('cancelled', undefined),
-    ]).toEqual([true, true, false, false, false]);
+    ]).toEqual([true, true, true, false, false, false]);
   });
 });

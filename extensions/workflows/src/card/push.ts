@@ -676,7 +676,7 @@ export async function drafted(
               state,
               ports,
               state.project.ci === 'none' ? { kind: 'none' } : { kind: 'running' },
-              [],
+              state.partOutcomes ?? [],
               naming.value,
             ),
           },
