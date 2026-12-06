@@ -608,6 +608,29 @@ export function othersOf(): CardPorts['others'] {
   };
 }
 
+/** The most pull request links of a card's own runs the family port reads. */
+const familyLimit = 100;
+
+/**
+ * Builds the port that lists the links of the pull requests the runs of this run's card opened in its project, from each run's newest step that names one, this run's retries and earlier runs included, in a local step's own transaction or else in one of its own.
+ * @param database The worker's database.
+ * @returns The port.
+ */
+export function familyOf(database: Database): CardPorts['family'] {
+  return (context) =>
+    reading(database, context, async (open) => {
+      const rows = await sql<{ readonly url: string }>`
+        SELECT DISTINCT s.output->'pull'->>'url' AS url
+        FROM runs r JOIN runs own ON own.id = ${context.runId}
+          JOIN steps s ON s.run_id = r.id
+        WHERE r.project_id = own.project_id AND r.workflow = ${cardWorkflow}
+          AND r.ticket IS NOT NULL AND r.ticket = own.ticket
+          AND s.output->'pull'->>'url' IS NOT NULL
+        LIMIT ${familyLimit}`.execute(open);
+      return rows.rows.map((row) => row.url);
+    });
+}
+
 /** The changed lines of a claimed run's latest round, as its step output stores them. */
 const ClaimedLines = z.array(ChangedLines);
 

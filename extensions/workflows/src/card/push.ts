@@ -100,7 +100,7 @@ function leftText(decided: 'draft' | 'ready'): string {
 }
 
 /**
- * The title and body of the run's pull request; what changed is the verifier's account of the diff, or the plan's summary when it gave none; the body gives why it stays a draft when the verifier held it, the analyst's cause, or else triage's reason, the verifier's risk, the CI as it stands, what the verifier found untested, and the card's link when the project says its repository is private and the forge agreed when the pull request opened, so the body opened with has no link and the update after CI adds it.
+ * The title and body of the run's pull request; what changed is the verifier's account of the diff, or the plan's summary when it gave none; the body gives why it stays a draft when the verifier held it, the analyst's cause, or else triage's reason, the verifier's risk, the CI as it stands, what the verifier found untested, the other pull requests closed or open that make the same change or change some of the same lines, and the card's link when the project says its repository is private and the forge agreed when the pull request opened, so the body opened with has no link and the update after CI adds it.
  * @param state A vetted state, with its pull request once one is open.
  * @param ports The run limits, with the diff lines past which the body calls the change large, and the address the body links kept images under.
  * @param ci The CI as the body reports it.
@@ -149,6 +149,12 @@ export function textOf(
     reviewOff: state.project.stages.review?.enabled === false,
     decisions: state.decisions ?? [],
     left: left === undefined ? null : leftText(left),
+    ...(state.landed?.state === 'closed' ? { reopens: state.landed.url } : {}),
+    ...(state.touched === undefined ? {} : { touched: state.touched.url }),
+    ...(state.rebased === undefined ? {} : { rebased: state.rebased.url }),
+    near: (state.waiting?.near ?? []).flatMap((change) =>
+      change.url === undefined ? [] : [{ title: untrusted(change.title), url: change.url }],
+    ),
     held:
       state.vetting.verdict === 'hold'
         ? `I chose to open this as a draft ${heldBecause(state.vetting.riskReason, state.vetting.question)}`

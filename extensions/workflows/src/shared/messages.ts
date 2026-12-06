@@ -9,7 +9,7 @@ import type { QueuedNotice } from '@edgar/engine';
 import { z } from 'zod';
 import type { Plan } from '../card/plan';
 import type { QuestionOption } from './ports';
-import type { EvidenceEntry, RunInput } from './state';
+import type { EvidenceEntry, LandedPull, RunInput } from './state';
 import { advisoryText, failsOnBaseText } from '../verdicts/verify';
 
 /** Every notice but the ready notice, which only an announcement carries. */
@@ -440,6 +440,19 @@ export function coveredText(title: string, pull: string | undefined): string {
   const where =
     pull === undefined ? 'Its pull request is not open yet.' : `Its pull request is ${pull}.`;
   return `I stopped before pushing anything: the run for "${plain(title)}" already changes the same lines of the same files, so a second pull request would only repeat it. ${where} Once it merges, start a new run from this card if anything is left to do.`;
+}
+
+/**
+ * The comment a card gets when a pull request merged since the run's base, or closed without merging lately, already makes the same change, so this run pushes nothing: merged names it, closed names it and who closed it, and says that a reply naming it asks for the change again.
+ * @param pull The pull request.
+ * @returns The comment.
+ */
+export function landedText(pull: LandedPull): string {
+  const title = plain(pull.title);
+  if (pull.state === 'merged')
+    return `I stopped before pushing anything: this change is already merged in ${pull.url} ("${title}"), so a new pull request would only repeat it. If anything is left to do, ask again on this card and say what.`;
+  const by = pull.closedBy === undefined ? '' : ` by \`${pull.closedBy}\``;
+  return `I stopped before pushing anything: the same change was closed without merging${by} in ${pull.url} ("${title}"). If it is still needed, reply on this card naming that pull request, by its link or its number, and say why, and I will open it again.`;
 }
 
 /**

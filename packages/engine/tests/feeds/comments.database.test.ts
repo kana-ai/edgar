@@ -1577,6 +1577,7 @@ describe('a comment on a card Edgar filed for a run', () => {
             trust: 'team',
             item: { upstreamId: `ALERT-filed-${status}`, comments: ['old'] },
             instruction: said,
+            instructedAt: new Date(once.createdAt).toISOString(),
           },
         },
       ]);

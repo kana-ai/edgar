@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Workflow } from '@edgar/engine';
-import { bounded, overlapping } from '../../src/card/claim';
+import { bounded, likeness } from '../../src/card/claim';
 import { cardToPr } from '../../src/card/workflow';
 import type { ClaimedChange } from '../../src/shared/ports';
 import { changedFilesLimit, changedRangesLimit, Vetted } from '../../src/shared/state';
@@ -25,6 +25,12 @@ const team = {
 const minimatch = [
   { path: 'package.json', ranges: [{ start: 42, count: 1, added: '1a1a1a1a1a1a1a1a' }] },
   { path: 'yarn.lock', ranges: [{ start: 1201, count: 4, added: '2b2b2b2b2b2b2b2b' }] },
+];
+
+/** An upgrade of the same package to another version: the same lines, other content. */
+const otherMinimatch = [
+  { path: 'package.json', ranges: [{ start: 42, count: 1, added: '9e9e9e9e9e9e9e9e' }] },
+  { path: 'yarn.lock', ranges: [{ start: 1201, count: 4, added: '8f8f8f8f8f8f8f8f' }] },
 ];
 
 /** The lines an upgrade of another package replaces in the same two files. */
@@ -76,35 +82,131 @@ function flow(state: World, hunks: ClaimedChange['hunks']): Workflow {
   return built.value;
 }
 
-describe('overlapping', () => {
-  test('two packages upgraded in one package.json and one yarn.lock change different lines', () => {
-    expect(overlapping(minimatch, semver)).toBe(false);
+/**
+ * Moves every range of a change down by some lines, as a commit above it does.
+ * @param hunks The change.
+ * @param lines How many lines.
+ * @returns The moved change.
+ */
+function shifted(hunks: ClaimedChange['hunks'], lines: number): ClaimedChange['hunks'] {
+  return hunks.map(({ path, ranges }) => ({
+    path,
+    ranges: ranges.map((range) => ({ ...range, start: range.start + lines })),
+  }));
+}
+
+/** A yarn resolution of a transitive package with its patch file: an entry added to the resolutions block, lockfile entries rewritten, and a new patch file. */
+const resolution = [
+  { path: 'package.json', ranges: [{ start: 61, count: 0, added: '7a7a7a7a7a7a7a7a' }] },
+  { path: 'yarn.lock', ranges: [{ start: 2140, count: 6, added: '7b7b7b7b7b7b7b7b' }] },
+  {
+    path: '.yarn/patches/acme-transitive.patch',
+    ranges: [{ start: 0, count: 0, added: '7c7c7c7c7c7c7c7c' }],
+  },
+];
+
+/** Eight other packages upgraded in the same two files, one of them on the line right before the resolutions entry and another on the lockfile entry right after the rewritten one. */
+const eightUpgrades = [
+  {
+    path: 'package.json',
+    ranges: [
+      { start: 12, count: 4, added: '8a8a8a8a8a8a8a8a' },
+      { start: 20, count: 4, added: '8b8b8b8b8b8b8b8b' },
+      { start: 61, count: 1, added: '8c8c8c8c8c8c8c8c' },
+    ],
+  },
+  {
+    path: 'yarn.lock',
+    ranges: [
+      { start: 300, count: 30, added: '8d8d8d8d8d8d8d8d' },
+      { start: 2146, count: 5, added: '8e8e8e8e8e8e8e8e' },
+    ],
+  },
+];
+
+describe('likeness', () => {
+  test('two packages upgraded in one package.json and one yarn.lock are apart', () => {
+    expect(likeness(minimatch, semver)).toBe('apart');
   });
 
-  test('two upgrades of the same package change the same lines', () => {
-    expect(overlapping(minimatch, minimatch)).toBe(true);
+  test('the very same change is the same, also when a commit above it moved its lines', () => {
+    expect(likeness(minimatch, minimatch)).toBe('same');
+    expect(likeness(minimatch, shifted(minimatch, 5))).toBe('same');
   });
 
-  test('a line inserted inside a changed range overlaps it, and one inserted after the line before it does not', () => {
+  test('other added lines on the same lines are different, never the same, wherever they sit', () => {
+    expect(likeness(minimatch, otherMinimatch)).toBe('different');
+    expect(likeness(minimatch, shifted(otherMinimatch, 5))).toBe('apart');
+  });
+
+  test('a range with no name, of only blank, brace or punctuation lines, is never the same', () => {
+    const braces = [{ path: 'yarn.lock', ranges: [{ start: 10, count: 3, added: '' }] }];
+    expect(likeness(braces, braces)).toBe('different');
+    expect(likeness(braces, shifted(braces, 5))).toBe('apart');
+  });
+
+  test('ranges each found in the other change but moved by different offsets are never the same', () => {
+    const uneven = [
+      { path: 'package.json', ranges: [{ start: 47, count: 1, added: '1a1a1a1a1a1a1a1a' }] },
+      { path: 'yarn.lock', ranges: [{ start: 1211, count: 4, added: '2b2b2b2b2b2b2b2b' }] },
+    ];
+    expect(likeness(minimatch, uneven)).toBe('same');
+    const twoRanges = [
+      {
+        path: 'yarn.lock',
+        ranges: [
+          { start: 100, count: 1, added: '1a1a1a1a1a1a1a1a' },
+          { start: 200, count: 1, added: '2b2b2b2b2b2b2b2b' },
+        ],
+      },
+    ];
+    const skewed = [
+      {
+        path: 'yarn.lock',
+        ranges: [
+          { start: 105, count: 1, added: '1a1a1a1a1a1a1a1a' },
+          { start: 210, count: 1, added: '2b2b2b2b2b2b2b2b' },
+        ],
+      },
+    ];
+    expect(likeness(twoRanges, shifted(twoRanges, 5))).toBe('same');
+    expect(likeness(twoRanges, skewed)).not.toBe('same');
+  });
+
+  test('a run whose new file the other change never has is never held', () => {
+    const withTest = [...minimatch, { path: 'tests/minimatch.test.ts', ranges: [] }];
+    expect(likeness(withTest, minimatch)).toBe('different');
+  });
+
+  test('a change that misses one of the files the run changes is never the same', () => {
+    expect(likeness(minimatch, minimatch.slice(0, 1))).toBe('different');
+  });
+
+  test('a line inserted inside or right next to a changed range is different, and one further off is apart', () => {
     const range = [{ path: 'yarn.lock', ranges: [{ start: 10, count: 3, added: tarLine }] }];
     const inserted = (line: number) => [
       { path: 'yarn.lock', ranges: [{ start: line, count: 0, added: zlibLine }] },
     ];
-    expect(overlapping(range, inserted(10))).toBe(true);
-    expect(overlapping(inserted(12), range)).toBe(true);
-    expect(overlapping(range, inserted(9))).toBe(false);
-    expect(overlapping(range, inserted(13))).toBe(false);
+    expect(likeness(range, inserted(10))).toBe('different');
+    expect(likeness(inserted(13), range)).toBe('different');
+    expect(likeness(range, inserted(8))).toBe('apart');
+    expect(likeness(range, inserted(14))).toBe('apart');
   });
 
-  test('two insertions after the same line overlap only when they insert the same lines', () => {
-    expect(overlapping(appended(tarLine), appended(zlibLine))).toBe(false);
-    expect(overlapping(appended(tarLine), appended(tarLine))).toBe(true);
+  test('two different insertions at one spot are different, and the same insertion is the same', () => {
+    expect(likeness(appended(tarLine), appended(zlibLine))).toBe('different');
+    expect(likeness(appended(tarLine), appended(tarLine))).toBe('same');
   });
 
-  test('the same lines of another file never overlap, and a file kept whole overlaps any change to it', () => {
+  test('a resolution with its patch beside eight other upgrades in the neighbouring lines is different, never the same', () => {
+    expect(likeness(resolution, eightUpgrades)).toBe('different');
+  });
+
+  test('the same lines of another file are apart, and a file kept whole is unknown, never the same', () => {
     const other = [{ path: 'README.md', ranges: [{ start: 42, count: 1, added: tarLine }] }];
-    expect(overlapping(minimatch, other)).toBe(false);
-    expect(overlapping([{ path: 'yarn.lock', ranges: [] }], semver)).toBe(true);
+    expect(likeness(minimatch, other)).toBe('apart');
+    expect(likeness([{ path: 'yarn.lock', ranges: [] }], semver)).toBe('unknown');
+    expect(likeness(minimatch, [{ path: 'yarn.lock', ranges: [] }])).toBe('unknown');
   });
 });
 
@@ -166,13 +268,39 @@ describe('the claim before the branch', () => {
     expect(moves(state).at(-1)).toBe('done');
   });
 
-  test('pushes a change that inserts other lines at the same spot another claimed run inserts at', async () => {
+  test('waits for another claimed run that inserts other lines at the same spot, then pushes once it is gone', async () => {
     const state = world();
     state.claims = [claimant(appended(tarLine))];
+    state.effects['overlap-wait'] = [
+      (now) => {
+        now.claims = [];
+      },
+    ];
     const driven = await drive(flow(state, appended(zlibLine)), state, team);
     expect(driven.cancelled).toBeUndefined();
-    expect(state.log).toContain('forge:branch');
+    expect(driven.reached).toContain('overlap-wait');
     expect(state.drafts).toHaveLength(1);
+  });
+
+  test('never ends a yarn resolution as covered by an open run that upgrades eight other packages in the neighbouring lines', async () => {
+    const state = world();
+    state.claims = [{ title: 'Upgrade eight packages', pull: otherPull, hunks: eightUpgrades }];
+    state.effects['overlap-wait'] = [
+      (now) => {
+        now.claims = [];
+      },
+    ];
+    const driven = await drive(flow(state, resolution), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached).toContain('overlap-wait');
+    expect(state.log).toContain('forge:branch');
+  });
+
+  test('ends a change another claimed run makes on lines a commit above moved as covered', async () => {
+    const state = world();
+    state.claims = [claimant(shifted(minimatch, 5))];
+    const driven = await drive(flow(state, minimatch), state, team);
+    expect(driven.cancelled?.code).toBe('error_change_covered');
   });
 
   test('ends a change that inserts the very lines another claimed run inserts at the same spot as covered', async () => {
@@ -193,5 +321,44 @@ describe('the claim before the branch', () => {
     const driven = await drive(flow(again, minimatch), again, claimed, 'claim');
     expect(driven.cancelled).toBeUndefined();
     expect(again.log).toContain('forge:branch');
+  });
+
+  test('waits silently for another open run that changes the same lines differently, and goes on once it is gone', async () => {
+    const state = world();
+    state.claims = [claimant(otherMinimatch)];
+    state.effects['overlap-wait'] = [
+      (now) => {
+        now.claims = [];
+      },
+    ];
+    const driven = await drive(flow(state, minimatch), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    const waited = driven.reached.indexOf('overlap-wait');
+    expect(driven.reached.slice(waited - 2, waited + 5)).toEqual([
+      'landed',
+      'claim',
+      'overlap-wait',
+      'overlap-again',
+      'landed',
+      'claim',
+      'branch',
+    ]);
+    expect(state.notified.map((entry) => entry.key)).toEqual(['pulls_ready']);
+    expect(state.drafts).toHaveLength(1);
+    expect(state.drafts[0]?.body).not.toContain(otherPull);
+  });
+
+  test('goes on after waiting 3 days for a run that still changes the same lines differently, naming its pull request', async () => {
+    const state = world();
+    state.claims = [claimant(otherMinimatch)];
+    state.effects['overlap-wait'] = [
+      (now) => {
+        now.now = new Date(now.now.getTime() + 3 * 24 * 3600 * 1000);
+      },
+    ];
+    const driven = await drive(flow(state, minimatch), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'overlap-wait')).toHaveLength(1);
+    expect(state.drafts[0]?.body).toContain(otherPull);
   });
 });

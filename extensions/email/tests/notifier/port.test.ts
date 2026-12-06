@@ -28,7 +28,7 @@ function contextOf(
   log: EmailContext['log'] = quiet,
 ): EmailContext {
   return {
-    options: { to: ['team@example.com', 'lead@example.com'], on: ['question'] },
+    options: { to: ['team@example.com', 'lead@example.com'], on: ['question'], personal: 'list' },
     environment: {
       SENDGRID_API_KEY: new Secret('SG.key'),
       EDGAR_EMAIL_FROM: 'edgar@example.com',
@@ -49,7 +49,11 @@ describe('emailNotifier and on', () => {
     const context = contextOf(fake.fetch, memoryState().state);
     const notifier = emailNotifier({
       ...context,
-      options: { to: ['team@example.com'], on: ['pulls_ready', 'question', 'declined'] },
+      options: {
+        to: ['team@example.com'],
+        on: ['pulls_ready', 'question', 'declined'],
+        personal: 'list',
+      },
     });
     const feed: Notice = { kind: 'health', state: 'unhealthy', summary: 'The acme feed failed.' };
     await notifier.post({ operationId: 'op-s1', notice: feed }, signal);
@@ -61,13 +65,18 @@ describe('emailNotifier and on', () => {
     const old = {
       to: ['team@example.com'],
       on: ['pulls_ready', 'question', 'declined', 'health'] as const,
+      personal: 'list' as const,
     };
     expect(emailNotifier({ ...context, options: old }).retired).toEqual([
       'pulls_ready',
       'question',
       'declined',
     ]);
-    const current = { to: ['team@example.com'], on: ['health'] as const };
+    const current = {
+      to: ['team@example.com'],
+      on: ['health'] as const,
+      personal: 'list' as const,
+    };
     expect(emailNotifier({ ...context, options: current }).retired).toEqual([]);
   });
 });
@@ -225,9 +234,37 @@ describe('emailNotifier', () => {
 });
 
 describe('emailNotifier personal sender', () => {
-  test("sends a person's notice to their own address only, whatever the mount's on list says, and finds it after", async () => {
+  test("mails a person's notice only to the list, naming the person, never to their own address, and finds it after", async () => {
     const fake = replay([answer(202, null)]);
     const notifier = emailNotifier(contextOf(fake.fetch, memoryState().state));
+    const notice: Notice = {
+      kind: 'health',
+      state: 'unhealthy',
+      summary: 'A run spent its budget.',
+    };
+    const delivery = { operationId: 'op-p0', notice };
+    const to = { chatUser: undefined, email: 'ada@example.com' };
+    expect(await notifier.personal?.send(delivery, to, signal)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(fake.sent).toHaveLength(1);
+    const body = fake.sent[0]?.body;
+    expect(body).toMatchObject({
+      personalizations: [{ to: [{ email: 'team@example.com' }, { email: 'lead@example.com' }] }],
+    });
+    expect(JSON.stringify(body)).not.toContain('{"email":"ada@example.com"}');
+    expect(JSON.stringify(body)).toContain('"subject":"For ada@example.com: ');
+    expect(await notifier.personal?.find?.(delivery, signal)).toEqual({ ok: true, value: true });
+  });
+
+  test("sends a person's notice to their own address only under personal self, whatever the mount's on list says, and finds it after", async () => {
+    const fake = replay([answer(202, null)]);
+    const context = contextOf(fake.fetch, memoryState().state);
+    const notifier = emailNotifier({
+      ...context,
+      options: { ...context.options, personal: 'self' },
+    });
     const notice: Notice = {
       kind: 'health',
       state: 'unhealthy',

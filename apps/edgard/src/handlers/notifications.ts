@@ -29,7 +29,7 @@ type Shown = OutputOf<'accountNotifications'>;
 
 /** The text of the test email. */
 const testSummary =
-  'This is a test from EDGAR. The notices you choose in Settings › Notifications reach this address.';
+  'This is a test from EDGAR. The email notices you choose in Settings › Notifications go where this test arrived.';
 
 /** The direct message that confirms a chat link. */
 const linkedSummary =
@@ -283,10 +283,10 @@ export function createAccountChatUnlink(
 }
 
 /**
- * Builds the handler that sends the caller a test email at the address they signed in with, straight through the email sender and not through the outbox, so it is sent once or refused now.
+ * Builds the handler that sends the caller a test email where their own email notices go, the email extension's list or the address they signed in with, straight through the email sender and not through the outbox, so it is sent once or refused now.
  * shortcut: only the member rate limit bounds how often a person mails themselves; add a cooldown if anyone abuses it.
  * @param dependencies The database and the personal senders.
- * @returns The handler; no email sender, or a send it refused, is unavailable.
+ * @returns The handler, which answers where the mail went; no email sender, or a send it refused, is unavailable.
  */
 export function createAccountNotificationsTest(
   dependencies: NotificationsDependencies,
@@ -307,6 +307,6 @@ export function createAccountNotificationsTest(
     const sent = await sender.send(delivery, { chatUser: undefined, email }, context.signal);
     if (!sent.ok)
       return err(problem(errors, 'error_email_unavailable', { reason: sent.error.code }));
-    return ok({ sentTo: email });
+    return ok({ sentTo: sender.listed?.join(', ') ?? email });
   };
 }

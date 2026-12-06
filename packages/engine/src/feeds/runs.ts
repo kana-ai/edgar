@@ -132,7 +132,7 @@ export function answerRun(
 }
 
 /**
- * The run a page's team comments on a card Edgar filed start when its run ended without a merged change: a retry of that run from its start, keyed on the newest comment's id, with its settings, so it writes to the same filed card, and with the comments, oldest first and clipped, as its `instruction` when they hold any text, in place of any instruction the retried run carried, which triage and the plan read as the team's instruction.
+ * The run a page's team comments on a card Edgar filed start when its run ended without a merged change: a retry of that run from its start, keyed on the newest comment's id, with its settings, so it writes to the same filed card, and with the comments, oldest first and clipped, as its `instruction` when they hold any text, with the time of the newest as its `instructedAt`, in place of any instruction and time the retried run carried, which triage and the plan read as the team's instruction.
  * @param reopening The ended run, its project's feed and the page's comments on its card.
  * @param options The release, budget and deadline.
  * @returns The new run, or undefined for a reopening with no comment.
@@ -146,7 +146,11 @@ export function reopenRun(reopening: Reopening, options: CommentOptions): NewRun
   if (newest === undefined) return undefined;
   const joined = ordered.map((comment) => comment.body.trim()).join('\n\n');
   const said = clipUnits(joined, longestInstruction).trim();
-  const kept = Object.entries(ended.input).filter(([key]) => key !== 'instruction');
+  const kept = Object.entries(ended.input).filter(
+    ([key]) => key !== 'instruction' && key !== 'instructedAt',
+  );
+  const written = Date.parse(newest.createdAt);
+  const at = Number.isNaN(written) ? {} : { instructedAt: new Date(written).toISOString() };
   return {
     ...baseRun(feed, options),
     workflow: ended.workflow,
@@ -154,7 +158,7 @@ export function reopenRun(reopening: Reopening, options: CommentOptions): NewRun
     title: ended.title,
     ticket: ended.ticket,
     settings: ended.settings,
-    input: { ...Object.fromEntries(kept), ...(said === '' ? {} : { instruction: said }) },
+    input: { ...Object.fromEntries(kept), ...(said === '' ? {} : { instruction: said, ...at }) },
     retry: { of: ended.id, fromStage: 0 },
   };
 }

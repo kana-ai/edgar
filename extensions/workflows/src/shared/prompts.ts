@@ -117,6 +117,26 @@ function otherCards(state: Pick<z.infer<typeof Seen>, 'input' | 'others'>, ask: 
 }
 
 /**
+ * Fences the project's pull requests merged or closed lately that touch what the card fixes, each with its state, who closed it and its files, so a change already merged, or one a person closed, is not made again.
+ * @param state Any state with the pull requests read.
+ * @param ask What the step does with a card one of them already answers.
+ * @returns The note and the fenced pull requests, or nothing when there are none.
+ */
+function landedPulls(state: Pick<z.infer<typeof Seen>, 'recent'>, ask: string): string[] {
+  if (state.recent.length === 0) return [];
+  const lines = state.recent.map(
+    ({ title, url, state: closed, closedBy, paths }) =>
+      `- ${title} (${url}); ${closed === 'merged' ? 'merged' : 'closed without merging'}${closedBy === undefined ? '' : ` by ${closedBy}`}; files: ${paths.join(', ') || 'not listed'}`,
+  );
+  return [
+    `Pull requests of this project's repository merged in the last 7 days or closed without merging in the last 30 days that touch what this card fixes (${state.recent.length}). ${ask}`,
+    fence(untrusted(lines.join('\n')), 'the pull requests merged or closed lately', {
+      maxBytes: 16_384,
+    }),
+  ];
+}
+
+/**
  * Fences what the analyst found, for the agents after it.
  * @param state A triaged state.
  * @returns The note and the fenced analysis, or nothing when no analyst ran.
@@ -400,6 +420,10 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     ...otherCards(
       state,
       'When this card asks for the same change as one of them, its run already fixes every package this card fixes to a version that also ends the findings of this card, or the pull request Edgar opened for one of them already makes it, decide "nothing" and name that card and its link in the reason.',
+    ),
+    ...landedPulls(
+      state,
+      'When a merged one already makes the change this card asks for, decide "nothing" and name it and its link in the reason. When a person closed one that makes the same change without merging it, decide "nothing" and name it, unless the card says to make that change again.',
     ),
     ...waitNote(state),
   ].join('\n\n');
@@ -709,6 +733,10 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
     ...otherCards(
       state,
       'Plan only what this card needs beyond them, and decline when one of them already makes the change.',
+    ),
+    ...landedPulls(
+      state,
+      'Plan only what this card needs beyond a merged one, and decline when a merged one already makes the change.',
     ),
   ].join('\n\n');
 }

@@ -246,9 +246,12 @@ function linksOf(notice: Notice): readonly MailLink[] {
 /**
  * Writes the mail of a notice: a short subject, the card, what happened or what is asked, the pull requests and the run's page.
  * @param notice The notice.
+ * @param forPerson The address of the person whose own notice a list gets instead of them, which leads the subject, if any.
  * @returns The subject, the plain text and the html, every value escaped in the html.
  */
-export function mailOf(notice: Notice): Mail {
+export function mailOf(notice: Notice, forPerson?: string): Mail {
   const content = contentOf(notice);
-  return rendered(content.subject, content.paragraphs, linksOf(notice));
+  const subject =
+    forPerson === undefined ? content.subject : `For ${forPerson}: ${content.subject}`;
+  return rendered(subject, content.paragraphs, linksOf(notice));
 }
