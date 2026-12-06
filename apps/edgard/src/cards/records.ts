@@ -808,17 +808,22 @@ async function openerIn(open: DatabaseTransaction, sender: string, url: string) 
 }
 
 /**
- * Builds the port that tells whether an unfinished card run holds a pull request, read in the step's own transaction when it has one.
+ * Builds the port that tells whether an unfinished card run holds a pull request and will take its pictures, read in the step's own transaction when it has one: a parked run, whose outcome is unknown, does not.
  * @param database The worker's database.
  * @returns The port.
  */
 export function pullHeldOf(database: Database): CardPorts['pullHeld'] {
   return (context, url) =>
-    reading(
-      database,
-      context,
-      async (open) => (await openerIn(open, context.runId, url)).target !== undefined,
-    );
+    reading(database, context, async (open) => {
+      const { target } = await openerIn(open, context.runId, url);
+      if (target === undefined) return false;
+      const run = await open
+        .selectFrom('runs')
+        .select('status')
+        .where('id', '=', target)
+        .executeTakeFirst();
+      return run !== undefined && run.status !== 'parked';
+    });
 }
 
 /**

@@ -1,5 +1,7 @@
 import {
   describeThrown,
+  diffGitPath,
+  diffHeaderPath,
   err,
   fromPromise,
   keyedCall,
@@ -20,6 +22,12 @@ import { errors } from '../error';
 import type { CardPorts, TreeFacts } from '../shared/ports';
 import { seenLimit, type EvidenceEntry, type Drafted, type Reviewed } from '../shared/state';
 import { collectSeconds } from './catalog';
+
+/** How long a provider may take to tell whether it draws with the paths a push changed, at most. */
+const drawsMilliseconds = 5_000;
+
+/** The longest changed path whose digest is kept. */
+const seenPathLimit = 1000;
 
 /** Why a provider's evidence is missing. */
 type Missing = Pick<Problem, 'code' | 'message'>;
@@ -199,7 +207,7 @@ export async function collected<State extends z.infer<typeof Reviewed>>(
  * @param failure Why it could not be read.
  * @returns An entry with the code for each provider.
  */
-function unread(
+export function unread(
   ports: Pick<CardPorts, 'evidence' | 'missed'>,
   context: StepContext,
   failure: CallFailure,
@@ -222,22 +230,42 @@ export function stale(state: z.infer<typeof Drafted>): boolean {
 }
 
 /**
+ * Names the path one section of a git diff is about: from its `diff --git` line when both sides agree, else from its `+++` or `---` line, quoted or not.
+ * @param section The section, from its `diff --git` line to the next.
+ * @returns The path, or undefined when the section names none for sure.
+ */
+function sectionPath(section: string): string | undefined {
+  const lines = section.split('\n');
+  const hunk = lines.findIndex((line) => line.startsWith('@@'));
+  const header = hunk === -1 ? lines : lines.slice(0, hunk);
+  const named = (mark: string) => header.find((line) => line.startsWith(mark));
+  return (
+    diffGitPath(lines[0] ?? '') ??
+    diffHeaderPath(named('+++ ') ?? '') ??
+    diffHeaderPath(named('--- ') ?? '')
+  );
+}
+
+/**
  * Digests what the change does to each changed path against its base, so a later digest tells which paths the pushes between changed; a new base, as a catch-up merges, changes every digest, since the base can change what any page shows.
  * @param tree The tree against its base.
  * @param base The base commit.
- * @returns Each changed path's digest, or undefined when it changes more paths than are kept.
+ * @returns Each changed path's digest, or undefined when one cannot be proven: a path with no section of its own, one too long to keep, or more paths than are kept.
  */
 export function seenOf(tree: TreeFacts, base: string): Record<string, string> | undefined {
   if (tree.changed.length > seenLimit) return undefined;
-  const sections = tree.text.split(/^(?=diff --git )/m);
-  const digest = (path: string): string => {
-    const own = sections.find((section) => section.split('\n', 1)[0]?.endsWith(` b/${path}`));
-    return createHash('sha256')
-      .update(`${base}\n${own ?? ''}`)
-      .digest('hex')
-      .slice(0, 16);
-  };
-  return Object.fromEntries(tree.changed.map((path) => [path, digest(path)]));
+  const sections = new Map<string, string>();
+  for (const section of tree.text.split(/^(?=diff --git )/m)) {
+    const path = sectionPath(section);
+    if (path !== undefined) sections.set(path, section);
+  }
+  const digests: Record<string, string> = {};
+  for (const path of tree.changed) {
+    const own = sections.get(path);
+    if (own === undefined || path.length > seenPathLimit) return undefined;
+    digests[path] = createHash('sha256').update(`${base}\n${own}`).digest('hex').slice(0, 16);
+  }
+  return digests;
 }
 
 /**
@@ -257,19 +285,41 @@ function touched(
 /**
  * Tells whether any provider may draw with one of the paths; a provider that cannot tell may.
  * @param ports The ports.
- * @param checkout The checkout.
- * @param paths The paths.
+ * @param change The checkout and the paths.
+ * @param milliseconds How long each provider may take to tell.
  * @returns True when one may.
  */
 async function drawnWith(
   ports: Pick<CardPorts, 'evidence'>,
-  checkout: string,
-  paths: readonly string[],
+  change: { readonly checkout: string; readonly paths: readonly string[] },
+  milliseconds: number,
 ): Promise<boolean> {
-  if (paths.length === 0) return false;
+  if (change.paths.length === 0) return false;
   for (const provider of ports.evidence.values())
-    if (provider.draws === undefined || (await provider.draws({ checkout, paths }))) return true;
+    if (await mayDraw(provider, change, milliseconds)) return true;
   return false;
+}
+
+/**
+ * Asks one provider whether it may draw with the paths, within its time; a provider that cannot tell, throws or answers too late may.
+ * @param provider The provider.
+ * @param change The checkout and the paths.
+ * @param milliseconds How long it may take.
+ * @returns True when it may.
+ */
+async function mayDraw(
+  provider: EvidenceProvider,
+  change: { readonly checkout: string; readonly paths: readonly string[] },
+  milliseconds: number,
+): Promise<boolean> {
+  const { draws } = provider;
+  if (draws === undefined) return true;
+  const late = AbortSignal.timeout(milliseconds);
+  const timedOut = new Promise<undefined>((resolve) => {
+    late.addEventListener('abort', () => resolve(undefined), { once: true });
+  });
+  const told = await Promise.race([fromPromise(() => draws(change), describeThrown), timedOut]);
+  return told === undefined || !told.ok || told.value;
 }
 
 /**
@@ -297,7 +347,7 @@ export async function firstShown(
  * @param context The step's context.
  * @param state The drafted state; one whose evidence shows its head is left as it is.
  * @param signal Stops the providers.
- * @param seconds How long the providers may take together.
+ * @param seconds How long the providers may take together, which bounds how long each may take to tell whether it draws with the paths pushed too.
  * @returns The state with each provider's new entry, or the state as it was; a change that cannot be read leaves each provider's code, never an older image.
  */
 export async function retaken(
@@ -316,7 +366,9 @@ export async function retaken(
   const kept = seen === undefined ? rest : { ...rest, seen };
   const pushed =
     state.seen === undefined || seen === undefined ? undefined : touched(state.seen, seen);
-  if (pushed !== undefined && !(await drawnWith(ports, state.slot.path, pushed)))
+  const change = { checkout: state.slot.path, paths: pushed ?? [] };
+  const telling = Math.min(drawsMilliseconds, seconds * 1000);
+  if (pushed !== undefined && !(await drawnWith(ports, change, telling)))
     return ok({ ...kept, shown: head });
   const asked = { state, changedPaths: tree.value.changed, take: head };
   const evidence = await askedAll(ports, context, asked, signal, seconds);

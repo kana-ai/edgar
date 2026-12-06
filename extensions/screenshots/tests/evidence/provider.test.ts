@@ -281,6 +281,17 @@ describe('screenshots', () => {
     await rm(checkout, { recursive: true });
   });
 
+  test('counts a script of an app whose package names a framework as drawing a page, at the top of the repository too', async () => {
+    const checkout = await mkdtemp(join(tmpdir(), 'screenshots-checkout-'));
+    await mkdir(join(checkout, 'src/components'), { recursive: true });
+    await writeFile(join(checkout, 'package.json'), '{"dependencies":{"react":"19.0.0"}}');
+    const path = 'src/components/Button.js';
+    const { given, ran } = await ask([left({ 'found.json': { kind: 'none' } })], [path], checkout);
+    expect(planIn(ran[0])).toEqual({ task: 'find', changed: [path] });
+    expect(given.ok ? given.value.section : '').toContain(`such as \`${path}\``);
+    await rm(checkout, { recursive: true });
+  });
+
   test('looks quietly at a script of a package of the workspace, which a folder of pages may use', async () => {
     const checkout = await mkdtemp(join(tmpdir(), 'screenshots-checkout-'));
     await mkdir(join(checkout, 'packages/format/src'), { recursive: true });

@@ -20,6 +20,7 @@ import {
   type LocalContext,
   type StepContext,
 } from '@edgar/engine';
+import { createHash } from 'node:crypto';
 import type { z } from 'zod';
 import { errors } from '../error';
 import { pullTitle, reviewComment, type CiState } from './body';
@@ -521,14 +522,24 @@ async function described(
       repository: state.project.repository,
       pull: state.pull.number,
       body,
-      operationId: operationId(`${context.runId}:body:${state.head}`, 0),
+      operationId: operationId(`${context.runId}:body:${state.head}${picturesKey(state)}`, 0),
     },
     signal,
   );
 }
 
 /**
- * Takes the evidence again of a head pushed since the pictures the body shows, and, for a stopped CI repair the run ends on, writes it into the body with CI stopped, since the run still holds the branch and no later step writes the body.
+ * Names the pictures a body shows, so a body written again at the same head with other pictures is not taken for the one written before.
+ * @param state The drafted state.
+ * @returns The suffix of the body's operation, none for a state with no evidence.
+ */
+function picturesKey(state: DraftedState): string {
+  if (state.evidence === undefined) return '';
+  return `:${createHash('sha256').update(JSON.stringify(state.evidence)).digest('hex').slice(0, 16)}`;
+}
+
+/**
+ * Takes the evidence again of a head pushed since the pictures the body shows, and, for a stopped CI repair the run ends on, writes it into the body with CI stopped, since the run still holds the branch and no later step writes the body; a body that cannot be written is noted on the run's log and never stops the run from ending as it should.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The drafted state.
@@ -544,20 +555,18 @@ export async function retook(
   const taken = await retaken(ports, context, state, signal);
   if (!taken.ok || taken.value.stopping !== true) return taken;
   const { stopped } = taken.value.ci;
-  const forge = forgeOf(ports, state.project.mount);
-  if (!forge.ok) return forge;
   if (stopped === null) return taken;
+  const forge = forgeOf(ports, state.project.mount);
   const outcome: CiState = { kind: 'stopped', reason: stopped.reason, checks: stopped.checks };
-  const written = await described(
-    ports,
-    context,
-    forge.value,
-    taken.value,
-    outcome,
-    signal,
-    undefined,
-  );
-  return written.ok ? taken : written;
+  const written = forge.ok
+    ? await described(ports, context, forge.value, taken.value, outcome, signal, undefined)
+    : forge;
+  if (!written.ok)
+    ports.unposted(
+      context,
+      problem(errors, 'error_body_unwritten', { reason: written.error.kind }),
+    );
+  return taken;
 }
 
 /**

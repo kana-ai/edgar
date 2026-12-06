@@ -11,7 +11,7 @@ import { collectSeconds, evidenceSeconds } from '../../src/card/catalog';
 import { collected, retaken, seenOf } from '../../src/card/collect';
 import { cardToPr } from '../../src/card/workflow';
 import { Drafted, Vetted } from '../../src/shared/state';
-import { base, drive, made, ports, run, world } from '../shared/world';
+import { base, drive, made, ports, run, wholeDiff, world } from '../shared/world';
 
 const team = {
   trust: 'team',
@@ -121,15 +121,17 @@ describe('retaken', () => {
     readonly shown?: string;
     readonly unreadable?: boolean;
     readonly seen?: Readonly<Record<string, string>>;
-    readonly draws?: boolean;
+    readonly draws?: boolean | 'throws' | 'hangs';
+    readonly seconds?: number;
   }) {
     const state = world();
     const flow = cardToPr(ports(state));
     if (!flow.ok) throw new Error(flow.error.code);
     state.evidence.set('plain', plain);
+    state.tree = { ...state.tree, text: wholeDiff };
     await drive(flow.value, state, team);
     const { seen: _seen, ...ready } = Drafted.parse(state.stored.get('ready'));
-    const { unreadable = false, draws, ...facts } = change;
+    const { unreadable = false, draws, seconds = collectSeconds, ...facts } = change;
     const asked: string[] = [];
     const provider: EvidenceProvider = {
       collect: async () => {
@@ -141,7 +143,9 @@ describe('retaken', () => {
         : {
             draws: async ({ paths }) => {
               asked.push(`draws ${paths.join(' ')}`);
-              return draws;
+              if (draws === 'throws') throw new Error('broken');
+              if (draws === 'hangs') await new Promise(() => undefined);
+              return draws === true;
             },
           }),
     };
@@ -153,6 +157,7 @@ describe('retaken', () => {
       { runId: run, step: 'retake' },
       { ...ready, ...facts },
       new AbortController().signal,
+      seconds,
     );
     return { answer, asked, missed: state.log.filter((entry) => entry.startsWith('missed:')) };
   }
@@ -174,7 +179,7 @@ describe('retaken', () => {
   });
 
   test('asks again only when a push since the pictures changed a file a provider draws with, and else marks the head as showing them', async () => {
-    const now = seenOf(world().tree, base) ?? {};
+    const now = seenOf({ ...world().tree, text: wholeDiff }, base) ?? {};
     const before = { ...now, 'src/button.ts': '0'.repeat(16) };
     const same = await again({ repairs: 1, shown: base, seen: now, draws: true });
     expect([same.asked, same.answer]).toMatchObject([
@@ -188,6 +193,17 @@ describe('retaken', () => {
     ]);
     const drawing = await again({ repairs: 1, shown: base, seen: before, draws: true });
     expect(drawing.asked).toEqual(['draws src/button.ts', 'asked']);
+  });
+
+  test('a provider that cannot tell what it draws, by a throw or no answer in time, is asked again', async () => {
+    const before = {
+      ...seenOf({ ...world().tree, text: wholeDiff }, base),
+      'src/button.ts': '0'.repeat(16),
+    };
+    const broken = await again({ repairs: 1, shown: base, seen: before, draws: 'throws' });
+    expect(broken.asked).toEqual(['draws src/button.ts', 'asked']);
+    const late = await again({ repairs: 1, shown: base, seen: before, draws: 'hangs', seconds: 1 });
+    expect(late.asked).toEqual(['draws src/button.ts', 'asked']);
   });
 
   test('a change that cannot be read asks no provider and leaves its code in place of an older image', async () => {
@@ -376,5 +392,45 @@ describe('collected', () => {
 
   test('the providers end before the step does, so the step always answers', () => {
     expect([collectSeconds, evidenceSeconds]).toEqual([20 * 60, 25 * 60]);
+  });
+});
+
+describe('seenOf', () => {
+  /**
+   * A tree whose diff holds a section for each path, as git writes it.
+   * @param sections The diff's sections.
+   * @param changed The changed paths.
+   * @returns The tree.
+   */
+  const tree = (sections: readonly string[], changed: readonly string[]) => ({
+    ...world().tree,
+    changed,
+    text: sections.join(''),
+  });
+
+  test('finds the section of a quoted path and of a path that holds " b/"', () => {
+    const quoted = 'src/caf\u00e9.ts';
+    const spaced = 'a b/c.ts';
+    const seen = seenOf(
+      tree(
+        [
+          'diff --git "a/src/caf\\303\\251.ts" "b/src/caf\\303\\251.ts"\n+one\n',
+          'diff --git a/a b/c.ts b/a b/c.ts\n--- a/a b/c.ts\n+++ b/a b/c.ts\n+two\n',
+        ],
+        [quoted, spaced],
+      ),
+      base,
+    );
+    expect(Object.keys(seen ?? {})).toEqual([quoted, spaced]);
+    expect(seen?.[quoted]).not.toBe(seen?.[spaced]);
+  });
+
+  test('keeps no digest it cannot prove: a path with no section, a path too long to keep, or too many paths', () => {
+    expect(seenOf(tree([], ['src/a.ts']), base)).toBeUndefined();
+    const long = `${'a'.repeat(1001)}.ts`;
+    expect(seenOf(tree([`diff --git a/${long} b/${long}\n+x\n`], [long]), base)).toBeUndefined();
+    const many = Array.from({ length: 201 }, (_, index) => `f${index}.ts`);
+    const sections = many.map((path) => `diff --git a/${path} b/${path}\n+x\n`);
+    expect(seenOf(tree(sections, many), base)).toBeUndefined();
   });
 });

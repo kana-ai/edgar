@@ -642,6 +642,58 @@ describe('pullReview', () => {
     },
   );
 
+  test('a review that fixes first and pushes nothing shows the pictures of the head it read, or says why when its checkout holds the unpushed fix', async () => {
+    const refused = world();
+    const asked = pictured(refused);
+    reviewing(refused, [onHunk]);
+    refused.replies.fix = JSON.stringify({ refusal: 'The edit was refused.' });
+    await drive(fixing(refused), refused, team);
+    expect(asked).toHaveLength(1);
+    expect(refused.reviews[0]?.body).toContain(`![desktop](${picture(1)})`);
+    expect(refused.reviews[0]?.body).toContain(`Taken at \`${head.slice(0, 7)}\`.`);
+    const broken = world();
+    const heard = pictured(broken);
+    reviewing(broken, [onHunk]);
+    broken.effects.fix = [
+      (next) => {
+        brokenFix(next);
+        next.tree = { ...next.tree, text: `${next.tree.text}+  edited();\n` };
+      },
+    ];
+    await drive(fixing(broken), broken, team);
+    expect(heard).toEqual([]);
+    expect(broken.reviews[0]?.body).toContain(
+      'The evidence from `screens` could not be collected: `error_evidence_unshown`.',
+    );
+  });
+
+  test('a review whose check of the run holding the pull request fails posts without pictures and says why', async () => {
+    const state = world();
+    const asked = pictured(state);
+    state.held = 'unread';
+    reviewing(state, [onHunk]);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(asked).toEqual([]);
+    expect(state.reviews[0]?.body).toContain(
+      'The evidence from `screens` could not be collected: `error_evidence_unread`.',
+    );
+  });
+
+  test("reads the level of the pull request's author once, for the pictures and the plan", async () => {
+    const state = world();
+    pictured(state);
+    let reads = 0;
+    const read = state.levels.get.bind(state.levels);
+    state.levels.get = (account) => {
+      reads += 1;
+      return read(account);
+    };
+    reviewing(state, [onHunk]);
+    await drive(flow(state), state, team);
+    expect(reads).toBe(1);
+  });
+
   test('a review posted before the fix shows the first pictures, and its summary the pictures of the push', async () => {
     const state = world();
     const asked = pictured(state);
@@ -1519,7 +1571,7 @@ describe('pullReview', () => {
     expectStopped(state, movedText);
   });
 
-  test('a finding the newer commits already fixed is applied with nothing to change: no commit is pushed, also when the tree the fixer left is not the one the review read, and a review that fixed first and pushed nothing takes no pictures', async () => {
+  test('a finding the newer commits already fixed is applied with nothing to change: no commit is pushed, also when the tree the fixer left is not the one the review read, and a review that fixed first and pushed nothing shows the pictures of the newest head', async () => {
     const chosen = world();
     reviewing(chosen, [onHunk]);
     chosen.answers.push(byAuthor('apply_all'));
@@ -1536,7 +1588,7 @@ describe('pullReview', () => {
     await drive(fixing(first), first, team);
     expect(first.commits).toEqual([]);
     expect(first.reviews).toHaveLength(1);
-    expect(first.reviews[0]?.body).not.toContain('![desktop]');
+    expect(first.reviews[0]?.body).toContain(`Taken at \`${newer.slice(0, 7)}\`.`);
     expect(first.reviews[0]?.body).toContain('Nothing left to change on the newer commits.');
     expect(first.reviews[0]?.verdict).toBe('comment');
   });

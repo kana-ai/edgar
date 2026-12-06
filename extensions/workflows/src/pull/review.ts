@@ -6,6 +6,7 @@ import {
   problem,
   type CallFailure,
   type ReviewNote,
+  type ReviewLevel,
   type ReviewRequest,
   type Result,
 } from '@edgar/core';
@@ -16,7 +17,7 @@ import { bounded } from '../card/checks';
 import { evidenceLines } from '../card/body';
 import { forgeOf } from '../card/push';
 import { collectSeconds } from '../card/catalog';
-import { collected } from '../card/collect';
+import { collected, unread } from '../card/collect';
 import { carried } from '../shared/reply';
 import { code, plain } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
@@ -400,7 +401,7 @@ async function planned(
   const last = state.rounds.at(-1);
   const upheld = [...(last?.upheld ?? []), ...(last?.personChecks ?? [])];
   const all = upheld.map((finding, index) => ({ ...finding, id: `F${index + 1}` }));
-  const level = await ports.reviewLevel(context, state.input.item.authorId);
+  const level = await levelOf(ports, context, state);
   if (!level.ok) return level;
   const rails = { root: state.slot.path, protected: state.project.protected };
   const fixable = all.filter((finding) => finding.personCheck !== true);
@@ -426,15 +427,35 @@ export async function reviewCollected(
   if (!opened.ok) return opened;
   const { pull } = opened.value;
   const held = await ports.pullHeld(context, pull.url);
-  if (!held.ok || held.value) return held.ok ? ok(state) : held;
-  const made = await planned(ports, context, state);
+  if (!held.ok) return ok({ ...state, evidence: unread(ports, context, held.error) });
+  if (held.value) return ok(state);
+  const level = await levelOf(ports, context, state);
+  if (!level.ok) return level;
+  const read = { ...state, reviewLevel: level.value };
+  const made = await planned(ports, context, read);
   if (!made.ok) return made;
-  if (made.value.plan.fix.length > 0) return ok(state);
-  return collected(ports, context, state, signal, collectSeconds, pull.head);
+  if (made.value.plan.fix.length > 0) return ok(read);
+  return collected(ports, context, read, signal, collectSeconds, pull.head);
 }
 
 /**
- * Plans the review once per run: the last round's upheld findings, those only a person can check last, numbered F1, F2 and on, which are posted open and never fixed or asked about, the rest split by the level the pull request's author picked, read now, and the rails into those it fixes at once and those it asks about. With a finding to fix, nothing is posted yet: the fix runs first, and the review is posted after it with what it fixed. With none, the review is posted now, every finding open; a review with no finding only comments. It never approves. A forge that cannot post a review stops the run before any fix.
+ * Reads the review level of the pull request's author once: the one the state kept, else the member's own now.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The reviewed state.
+ * @returns The level, or the failure.
+ */
+async function levelOf(
+  ports: CardPorts,
+  context: StepContext,
+  state: z.infer<typeof Reviewed>,
+): Promise<Result<ReviewLevel, CallFailure>> {
+  if (state.reviewLevel !== undefined) return ok(state.reviewLevel);
+  return ports.reviewLevel(context, state.input.item.authorId);
+}
+
+/**
+ * Plans the review once per run: the last round's upheld findings, those only a person can check last, numbered F1, F2 and on, which are posted open and never fixed or asked about, the rest split by the level the pull request's author picked, read once, and the rails into those it fixes at once and those it asks about. With a finding to fix, nothing is posted yet: the fix runs first, and the review is posted after it with what it fixed. With none, the review is posted now, every finding open; a review with no finding only comments. It never approves. A forge that cannot post a review stops the run before any fix.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The reviewed state.

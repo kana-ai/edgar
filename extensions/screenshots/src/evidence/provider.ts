@@ -20,7 +20,16 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { errors } from '../error';
 import type { Built, Lines, Plan, Source } from '../program/shapes';
-import { drawsWith, foldersOf, isFields, marks, needing, weightOf, within } from '../program/site';
+import {
+  drawsWith,
+  foldersOf,
+  inside,
+  isFields,
+  marks,
+  needing,
+  weightOf,
+  within,
+} from '../program/site';
 import { addressOf } from '../program/walk';
 import { programSources } from '../source/files';
 import { builtOf, foundOf, lookOf } from './answer';
@@ -278,7 +287,7 @@ async function namesIn(
 }
 
 /**
- * Says where a script or a picture of the checkout is: below a folder that holds the files of a page or the settings of a framework, in a package of the workspace that a folder of pages may use, or neither.
+ * Says where a script or a picture of the checkout is: below a folder that holds the files of a page, the settings of a framework, or a `package.json` that names one, the top of the repository too, in a package of the workspace that a folder of pages may use, or neither.
  * @param checkout The run's checkout.
  * @param path The file.
  * @param read The folders read so far, with their names.
@@ -292,8 +301,10 @@ async function placed(
   let packaged = false;
   for (const folder of foldersOf(path).reverse()) {
     const names = await namesIn(checkout, folder, read);
+    const settings = names.includes('package.json');
     if (names.some((name) => marks(name))) return 'pages';
-    packaged ||= folder !== '.' && names.includes('package.json');
+    if (settings && (await drawsPages(checkout, inside(folder, 'package.json')))) return 'pages';
+    packaged ||= folder !== '.' && settings;
   }
   return packaged ? 'package' : 'neither';
 }

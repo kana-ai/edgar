@@ -43,6 +43,7 @@ import {
   drive,
   locally,
   made,
+  wholeDiff,
   moves,
   ports,
   run,
@@ -4631,6 +4632,7 @@ describe('evidence', () => {
     expect(state.edits[0]?.body).not.toContain(names[0]);
     expect(state.log.lastIndexOf('keep:screens')).toBeLessThan(state.log.indexOf('forge:editBody'));
     expect(state.stored.get('ready')).toMatchObject({ shown: pushed });
+    expect(state.edits[0]?.operationId).not.toBe(operationId(`${run}:body:${pushed}`, 0));
   });
 
   test('a catch-up with the base takes the evidence again, of the merged change against the new base', async () => {
@@ -4676,11 +4678,12 @@ describe('evidence', () => {
       },
     });
     state.checks = failingCi();
+    state.tree = { ...state.tree, text: wholeDiff };
     state.effects['ci-fix'] = [
       (next) => {
         next.checks = [[{ ...failedBuild, verdict: 'passed' }]];
         next.commit = ok({ sha: 'f'.repeat(40) });
-        const text = `${next.tree.text}diff --git a/tests/button.test.ts b/tests/button.test.ts\n+ more\n`;
+        const text = `${next.tree.text}+ more\n`;
         next.tree = { ...next.tree, text };
       },
     ];
@@ -4721,6 +4724,22 @@ describe('evidence', () => {
     expect(state.log.lastIndexOf('forge:editBody')).toBeLessThan(
       state.log.lastIndexOf(`owe:comment:ended:${run}`),
     );
+    const failing = world();
+    showing(failing, []);
+    failing.limits = state.limits;
+    failing.checks = failingCi();
+    failing.effects['ci-fix'] = [
+      (next) => {
+        next.checks = failingCi();
+        next.commit = ok({ sha: 'f'.repeat(40) });
+        next.tree = { ...next.tree, text: `${next.tree.text}+  if (busy) return false;\n` };
+      },
+    ];
+    failing.editFailure = unreadable;
+    const stopped = await drive(flow(failing), failing, team);
+    expect(stopped.failure?.code).toBe('error_flow_stopped');
+    expect(failing.log).toContain('unposted:error_body_unwritten');
+    expect(comments(failing).at(-1)?.[0]).toBe(`comment:ended:${run}`);
     expect(comments(state).at(-1)).toEqual([
       `comment:ended:${run}`,
       `Stopped. My pull request ${pullLink} stays a draft.`,

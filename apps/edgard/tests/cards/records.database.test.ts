@@ -29,6 +29,7 @@ import {
   paceOf,
   parentOf,
   projectOf,
+  pullHeldOf,
   reviewedOf,
   reviewLevelOf,
   storedOf,
@@ -624,7 +625,10 @@ describe('the hand-over port', () => {
    */
   async function holding(
     slug: string,
-    columns: { readonly workflow: string; readonly status: 'waiting' | 'running' | 'succeeded' },
+    columns: {
+      readonly workflow: string;
+      readonly status: 'waiting' | 'running' | 'succeeded' | 'parked';
+    },
     held: string,
   ): Promise<RunId> {
     const project = projects.get(slug) ?? seedProject(fresh.database, slug);
@@ -634,7 +638,9 @@ describe('the hand-over port', () => {
         ? { waiting_on: 'signal', wake_at: new Date(Date.now() + 86_400_000) }
         : columns.status === 'succeeded'
           ? { finished_at: new Date() }
-          : {};
+          : columns.status === 'parked'
+            ? { park_reason: 'crashed too often' }
+            : {};
     const run = runIdSchema.parse(
       await seedRun(fresh.database, await project, { ...columns, ...shape }),
     );
@@ -756,6 +762,22 @@ describe('the hand-over port', () => {
       url,
     );
     expect(await claim(person)).toBe('free');
+  });
+
+  test('tells a pull request held for pictures by an unfinished card run, never by a parked one whose outcome is unknown', async () => {
+    const held = async (review: RunId) => {
+      const read = await pullHeldOf(fresh.database)({ runId: review, step: 'collect' }, url);
+      if (!read.ok) throw new Error('the holder could not be read');
+      return read.value;
+    };
+    await holding('held-waiting', { workflow: cardWorkflow, status: 'waiting' }, url);
+    expect(
+      await held(await holding('held-waiting', { workflow: 'pr.review', status: 'running' }, url)),
+    ).toBe(true);
+    await holding('held-parked', { workflow: cardWorkflow, status: 'parked' }, url);
+    expect(
+      await held(await holding('held-parked', { workflow: 'pr.review', status: 'running' }, url)),
+    ).toBe(false);
   });
 
   test('keeps nothing on a card run of another project that holds a pull request at the same link', async () => {

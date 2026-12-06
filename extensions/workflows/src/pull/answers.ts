@@ -241,10 +241,10 @@ export async function givenUp(
   context: LocalContext,
   state: Posted,
   why: { readonly step: string; readonly reason: string; readonly text: string },
-): Promise<Jump<'threaded' | 'ended', Posted | z.infer<typeof Halt>>> {
+): Promise<Jump<'retake' | 'ended', Posted | z.infer<typeof Halt>>> {
   const { moved: _moved, ...review } = state.review;
   if (review.id === undefined)
-    return new Jump('threaded', {
+    return new Jump('retake', {
       ...state,
       review: { ...review, stopped: why.text.slice(0, 1000) },
     });
@@ -515,8 +515,7 @@ async function followed(
   state: Posted,
   chosen: readonly string[],
 ): Promise<
-  | Posted
-  | Jump<'replied' | 'catch-up' | 'fix' | 'ended' | 'threaded', Posted | z.infer<typeof Halt>>
+  Posted | Jump<'replied' | 'catch-up' | 'fix' | 'ended' | 'retake', Posted | z.infer<typeof Halt>>
 > {
   if (chosen.length === 0) return new Jump('replied', state);
   const done = state.review.done ?? [];
@@ -553,7 +552,7 @@ export async function offered(
 ): Promise<
   Result<
     | Posted
-    | Jump<'replied' | 'catch-up' | 'fix' | 'ended' | 'threaded', Posted | z.infer<typeof Halt>>,
+    | Jump<'replied' | 'catch-up' | 'fix' | 'ended' | 'retake', Posted | z.infer<typeof Halt>>,
     CallFailure
   >
 > {

@@ -619,11 +619,14 @@ export const PartOutcome = z.strictObject({
   ending: PartEnding.nullable(),
 });
 
-/** After a review round was recorded, with what the evidence providers gave once it was collected, and how the other parts of a change across repositories stood when the verifier was started; a state from before either, a workspace that mounts no provider, or a change in one repository, has none. */
+/** After a review round was recorded, with what the evidence providers gave once it was collected, how the other parts of a change across repositories stood when the verifier was started, and, for a review of a pull request, the level of its author as read once for its pictures and its plan; a state from before either, a workspace that mounts no provider, or a change in one repository, has none. */
 export const Reviewed = Verified.extend({
   rounds: z.array(RoundFacts).min(1),
   evidence: z.array(EvidenceEntry).max(32).exactOptional(),
   partOutcomes: z.array(PartOutcome).max(3).exactOptional(),
+  reviewLevel: z
+    .enum(['just_fix_it', 'ask_blockers', 'ask_everything', 'review_only'])
+    .exactOptional(),
 });
 
 /** The options of a change that waits for a person before the branch, for a protected path or an approval: open the pull request, or stop. */
@@ -762,7 +765,7 @@ export const Asks = z.strictObject({
 });
 
 /** The most changed paths whose digests a drafted state keeps to tell what a later push changed. */
-export const seenLimit = 500;
+export const seenLimit = 200;
 
 /** After the draft pull request was opened, whether the forge said its repository is private, false for a state stored before it did, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, its catch-ups with the base, the head the verifier judged again with CI's result, absent before it did, how many pushes revisions handed over, absent before the first, whether the last push handed over came with no check of Edgar's run on it, whether Edgar last left the pull request a draft or ready and the head it decided on, absent before it first decided, so a person's later choice holds on that head and every new head gets a fresh decision, and the choice a person had made that the last decision overrode, which the card hears, what CI reported on the head the verifier's second look read, absent before it read any, whether nobody was told of the pull request yet, true when it opens as a draft and false once it is announced ready for review, absent for a state stored before this was kept, which is settled once from what was sent and decided, and what the comment of the last push handed over asked Edgar to do itself, on the head it was handed over at, which holds only while that head stands; the newest head whose pictures the body shows are known to still show, as taken there or checked against what later pushes changed, absent for a state stored before this was kept, the head the first pictures were taken at, a digest of what the change does to each path at the head last checked, absent when it changes too many, and whether the run ends once it took the pictures of a stopped repair again. */
 export const Drafted = Committed.extend({

@@ -120,7 +120,7 @@ Nothing itself. EDGAR puts the section on the pull request and keeps the picture
 
 ## Limits
 
-- A review shows the pictures of the pull request it reviews when it posts at once; a review that fixes first takes them once, after its push. A review of a pull request a card run holds takes none, since that run shows its own. A review that fixes first and pushes nothing shows none.
+- A review shows the pictures of the pull request it reviews when it posts at once; a review that fixes first takes them once, after its push. A review of a pull request a card run holds takes none, since that run shows its own. A review that fixes first and pushes nothing shows the pictures of the commit it read, or says why when its checkout still holds the fix it did not push. A script of an app whose `package.json` names a framework, such as `src/components/Button.js` in an app with only `react` in its dependencies, counts as drawing a page, at the top of the repository too.
 - The pictures are taken again when EDGAR pushes a CI fix, catches the pull request up with its base, or a revision or a review hands its push to the run that opened the pull request, unless the push changed no file the extension looks at: then the pictures stay, and each names the commit it was taken at. After a person's own push, they are those of the commit before it.
 - One window, 1280 by 800, in light colours. A picture is the whole page, up to 4000 pixels tall.
 - At most 40 pages are looked at, 30 seconds each and 200 seconds for one look, and at most 10 are shown.

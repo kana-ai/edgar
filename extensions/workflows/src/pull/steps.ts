@@ -33,7 +33,7 @@ import { FixAnswer } from '../card/loop';
 import { unjudged } from '../card/revet';
 import { evidenceLines } from '../card/body';
 import { collectSeconds } from '../card/catalog';
-import { takenAgain } from '../card/collect';
+import { takenAgain, unread } from '../card/collect';
 import { carried, reread, type Reply } from '../shared/reply';
 import { performedText, plain, reviewDone } from '../shared/messages';
 import type { CardPorts, MergeFacts, SlotFacts, TreeFacts, WriterClaim } from '../shared/ports';
@@ -41,6 +41,7 @@ import {
   conversationLimits,
   noWork,
   stop,
+  type EvidenceEntry,
   type Halt,
   type ProjectFacts,
   type Proved,
@@ -392,7 +393,7 @@ export async function restarted(
   state: z.infer<typeof Opened> | z.infer<typeof Unreviewable>,
 ): Promise<
   Result<
-    Jump<'verify' | 'threaded' | 'ended', z.infer<typeof Proved> | Posted | z.infer<typeof Halt>>,
+    Jump<'verify' | 'retake' | 'ended', z.infer<typeof Proved> | Posted | z.infer<typeof Halt>>,
     CallFailure
   >
 > {
@@ -591,7 +592,7 @@ export async function passed(
 ): Promise<
   Result<
     | z.infer<typeof Reviewable>
-    | Jump<'ended' | 'fix' | 'writer' | 'threaded', z.infer<typeof Halt> | Posted>,
+    | Jump<'ended' | 'fix' | 'writer' | 'retake', z.infer<typeof Halt> | Posted>,
     CallFailure
   >
 > {
@@ -606,7 +607,7 @@ export async function passed(
   if (review.id !== undefined)
     return refusedChecks(ports, context, state, unreadText(posted.value));
   const stopped = unpushedText(state, review.chosen ?? []).slice(0, 1000);
-  return ok(new Jump('threaded', { ...posted.value, review: { ...review, stopped } }));
+  return ok(new Jump('retake', { ...posted.value, review: { ...review, stopped } }));
 }
 
 /**
@@ -620,7 +621,7 @@ async function refixed(
   ports: CardPorts,
   context: LocalContext,
   state: z.infer<typeof Reviewable> | z.infer<typeof Refused>,
-): Promise<Result<Jump<'ended' | 'fix' | 'threaded', z.infer<typeof Halt> | Posted>, CallFailure>> {
+): Promise<Result<Jump<'ended' | 'fix' | 'retake', z.infer<typeof Halt> | Posted>, CallFailure>> {
   const stored = await carried(ports, context, 'catch-up', Posted);
   if (!stored.ok) return stored;
   const {
@@ -635,7 +636,7 @@ async function refixed(
       return refusedChecks(ports, context, state, unreadText(stored.value));
     const said = `I could not run the checks on the newer commits, so I fixed nothing: ${state.refusal.message}`;
     const stopped = said.slice(0, 1000);
-    return ok(new Jump('threaded', { ...stored.value, review: { ...review, stopped } }));
+    return ok(new Jump('retake', { ...stored.value, review: { ...review, stopped } }));
   }
   const opened = await carried(ports, context, 'caught-up', Opened);
   if (!opened.ok) return opened;
@@ -703,7 +704,7 @@ export async function applied(
 ): Promise<
   Result<
     Jump<
-      'verify' | 'fix' | 'ended' | 'threaded',
+      'verify' | 'fix' | 'ended' | 'retake',
       z.infer<typeof Proved> | Posted | z.infer<typeof Halt>
     >,
     CallFailure
@@ -718,7 +719,7 @@ export async function applied(
   if ('refusal' in said && state.review.id === undefined) {
     const refused = `I did not fix ${listed(state.review.chosen ?? [])}: ${plain(said.refusal)} I pushed nothing.`;
     const stopped = refused.slice(0, 1000);
-    return ok(new Jump('threaded', { ...state, review: { ...state.review, stopped } }));
+    return ok(new Jump('retake', { ...state, review: { ...state.review, stopped } }));
   }
   if ('refusal' in said) {
     const found = problem(errors, 'error_flow_declined', { reason: said.refusal });
@@ -727,7 +728,7 @@ export async function applied(
     return ok(await halted(ports, context, state, text, found, 'source'));
   }
   const { verify: _verify, pull: _pull, diff: _diff, review: _review, ...rest } = state;
-  const { evidence: _evidence, retook: _retook, ...proved } = rest;
+  const { evidence: _evidence, retook: _retook, reviewLevel: _level, ...proved } = rest;
   return ok(new Jump('verify', proved));
 }
 
@@ -852,7 +853,7 @@ export async function writable(
   state: Posted,
 ): Promise<
   Result<
-    Jump<'push' | 'writer-wait' | 'threaded' | 'ended', Posted | z.infer<typeof Halt>>,
+    Jump<'push' | 'writer-wait' | 'retake' | 'ended', Posted | z.infer<typeof Halt>>,
     CallFailure
   >
 > {
@@ -878,7 +879,7 @@ export async function writableAgain(
   context: LocalContext,
 ): Promise<
   Result<
-    Jump<'push' | 'writer-wait' | 'threaded' | 'ended', Posted | z.infer<typeof Halt>>,
+    Jump<'push' | 'writer-wait' | 'retake' | 'ended', Posted | z.infer<typeof Halt>>,
     CallFailure
   >
 > {
@@ -914,7 +915,7 @@ export async function handedFixes(
 }
 
 /**
- * Takes the evidence, such as screenshots, of the fixes the review pushed, once per pushed commit, so what it posts shows that commit; a pull request a run of a card holds takes none, since that run shows its own, and a round that pushed nothing takes none.
+ * Takes the evidence, such as screenshots, of the fixes the review pushed, once per pushed commit, so what it posts shows that commit, or, for a review that fixed first and pushed nothing, of the head it read, unless its checkout holds a fix it did not push, which it says instead. A pull request a run of a card holds takes none, since that run shows its own; one whose holder cannot be read says why.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The posted state after the push.
@@ -927,14 +928,43 @@ export async function reviewRetaken(
   state: Posted,
   signal: AbortSignal,
 ): Promise<Result<Posted, CallFailure>> {
-  const { pushed } = state.review;
-  if (ports.evidence.size === 0 || pushed === undefined || state.retook === pushed)
-    return ok(state);
+  const { pushed, id } = state.review;
+  const unposted = id === undefined && state.evidence === undefined;
+  const head = pushed ?? (unposted ? state.pull.head : undefined);
+  if (ports.evidence.size === 0 || head === undefined || state.retook === head) return ok(state);
   const held = await ports.pullHeld(context, state.pull.url);
-  if (!held.ok || held.value) return held.ok ? ok(state) : held;
-  const at = { state, head: pushed };
-  const evidence = await takenAgain(ports, context, at, signal, collectSeconds);
-  return ok({ ...state, evidence, retook: pushed });
+  if (!held.ok) return ok({ ...state, evidence: unread(ports, context, held.error), retook: head });
+  if (held.value) return ok(state);
+  if (pushed === undefined && !(await unchanged(ports, state, signal)))
+    return ok({ ...state, evidence: unshown(ports, context), retook: head });
+  const evidence = await takenAgain(ports, context, { state, head }, signal, collectSeconds);
+  return ok({ ...state, evidence, retook: head });
+}
+
+/**
+ * Tells whether the checkout still holds the change the review read, with no fix it did not push.
+ * @param ports The ports.
+ * @param state The posted state, with the diff the review read.
+ * @param signal Stops the read.
+ * @returns True when it does; a checkout that cannot be read does not.
+ */
+async function unchanged(ports: CardPorts, state: Posted, signal: AbortSignal): Promise<boolean> {
+  const tree = await ports.tree(state.slot, signal);
+  return tree.ok && bounded(tree.value.text).text === state.diff.text;
+}
+
+/**
+ * Tells the host that no provider was asked to show the pull request, since its checkout held a fix that was not pushed.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @returns An entry with the code for each provider.
+ */
+function unshown(ports: CardPorts, context: StepContext): EvidenceEntry[] {
+  return [...ports.evidence.keys()].map((mount) => {
+    const found = problem(errors, 'error_evidence_unshown', { mount });
+    ports.missed(context, mount, found);
+    return { mount, failure: found.code };
+  });
 }
 
 /**
@@ -1128,7 +1158,7 @@ export async function replied(
   state: Posted,
 ): Promise<
   Result<
-    Posted | Jump<'ended' | 'noted' | 'catch-up' | 'threaded', Posted | z.infer<typeof Halt>>,
+    Posted | Jump<'ended' | 'noted' | 'catch-up' | 'retake', Posted | z.infer<typeof Halt>>,
     CallFailure
   >
 > {
