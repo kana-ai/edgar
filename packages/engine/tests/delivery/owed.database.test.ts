@@ -203,7 +203,7 @@ describe('owed writes', () => {
     const system: OwedTarget = {
       find: async () => ok('absent'),
       write: async (write) => {
-        if (write.slot === 'comment:landed') return ok({ comment: landed });
+        if (write.slot === 'comment:landed') return ok({ comment: landed, tracker: 'linear' });
         if (write.slot === 'comment:refused') return { ok: false, error: refused };
         return ok(undefined);
       },
@@ -213,7 +213,7 @@ describe('owed writes', () => {
     await oweSlot(`${target}-c`, 'Done', 'status');
     await drainNow(target, system);
     await drainNow(`${target}-b`, system);
-    expect(await keptComments([landed, failed])).toEqual([{ comment: landed, tracker: 'tracker' }]);
+    expect(await keptComments([landed, failed])).toEqual([{ comment: landed, tracker: 'linear' }]);
     expect((await slotOf(`${target}-b`)).status).toBe('failed');
   });
 
@@ -222,7 +222,7 @@ describe('owed writes', () => {
     const target = `issue-${crypto.randomUUID()}`;
     const writes: string[] = [];
     const system: OwedTarget = {
-      find: async () => ok({ comment: found }),
+      find: async () => ok({ comment: found, tracker: 'linear' }),
       write: async (write) => {
         writes.push(write.target);
         return ok(undefined);
@@ -235,9 +235,34 @@ describe('owed writes', () => {
       .where('target', '=', target)
       .execute();
     await drainNow(target, system);
-    expect(await keptComments([found])).toEqual([{ comment: found, tracker: 'tracker' }]);
+    expect(await keptComments([found])).toEqual([{ comment: found, tracker: 'linear' }]);
     expect(writes.filter((each) => each === target)).toEqual([]);
     expect((await slotOf(target)).status).toBe('settled');
+  });
+
+  test('keeps the comment a write will create under an id Edgar chooses before it is sent, and keeps it when the answer is lost and the write dies', async () => {
+    const target = `issue-${crypto.randomUUID()}`;
+    const chosen = `c-${crypto.randomUUID()}`;
+    const seen: string[][] = [];
+    const system: OwedTarget = {
+      find: async () => ok('absent'),
+      own: (write) =>
+        write.slot.startsWith('comment:') ? { comment: chosen, tracker: 'linear' } : undefined,
+      write: async () => {
+        seen.push((await keptComments([chosen])).map((row) => row.tracker));
+        return lostAnswer;
+      },
+    };
+    await oweSlot(target, 'Done.', 'comment:summary');
+    await database()
+      .updateTable('owed_writes')
+      .set({ attempts: 99 })
+      .where('target', '=', target)
+      .execute();
+    await drainNow(target, system);
+    expect(seen).toEqual([['linear']]);
+    expect(await keptComments([chosen])).toEqual([{ comment: chosen, tracker: 'linear' }]);
+    expect((await slotOf(target)).status).toBe('failed');
   });
 
   test("owes nothing for a replay, so its card never hears of it, while the card's real run still owes", async () => {

@@ -581,12 +581,15 @@ describe('a comment on a card moved to a project that reads no feed of its mount
 });
 
 describe('comments', () => {
-  test("skips a comment Edgar wrote by the id its write got back, written through another mount's key, while a person's reply that quotes it starts its revise run", async () => {
+  test("skips a comment Edgar wrote by the id its write got back, written through another mount's key, while a person's reply that quotes it starts its revise run, though another extension holds Edgar's comment of the same id", async () => {
     const project = await oneFeed();
     await readyRun(project);
     await database()
       .insertInto('own_comments')
-      .values({ comment: 'c-own-1', tracker: 'other-cards' })
+      .values([
+        { comment: 'c-own-1', tracker: 'cards' },
+        { comment: 'c-quote-1', tracker: 'other-extension' },
+      ])
       .execute();
     const own = comment('c-own-1', { body: untrusted('Done. @edgar can rename the flag.') });
     const quoted = comment('c-quote-1', {

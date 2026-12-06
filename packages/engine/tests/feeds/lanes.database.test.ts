@@ -163,6 +163,42 @@ describe('owed writes through a tracker', () => {
   });
 });
 
+describe('comments under an id Edgar chooses', () => {
+  test("keep the comment as Edgar's own, by its mount's extension, before a send whose answer is lost, through the target the worker drains", async () => {
+    const card = `card-${crypto.randomUUID()}`;
+    const id = await oweComment(card);
+    const lost = scripted(card, { find: 'absent', writes: [false] });
+    const chooser: Tracker = {
+      ...lost.tracker,
+      commentId: (write) => `chosen-${write.operationId}`,
+    };
+    const target = keptFiled(
+      trackerTarget(new Map([['cards', chooser]]), undefined, new Map([['cards', 'board']])),
+      database(),
+    );
+    await database()
+      .updateTable('owed_writes')
+      .set({ ready_at: new Date(Date.now() - 1000) })
+      .where('target', '=', card)
+      .execute();
+    await drain(database(), owedLane(target, release, outwardRedactor([])), {
+      batch: 50,
+      maxBatches: 1,
+      signal,
+      log: () => undefined,
+    });
+    const kept = await database()
+      .selectFrom('own_comments')
+      .select(['tracker', 'comment'])
+      .where('comment', '=', `chosen-${operationId(id, 1)}`)
+      .execute();
+    expect({ kept, row: await rowOf(card) }).toEqual({
+      kept: [{ tracker: 'board', comment: `chosen-${operationId(id, 1)}` }],
+      row: { status: 'owed', delivered_version: 0, possibly_sent: true },
+    });
+  });
+});
+
 describe('keptFiled', () => {
   /**
    * Files one card for a new run whose own card is `card-<run>`, through a tracker that files it as ENG-700.

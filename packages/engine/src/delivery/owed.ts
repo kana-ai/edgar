@@ -5,7 +5,6 @@ import {
   runId,
   type CallFailure,
   type FiledCard,
-  type FoundComment,
   type Problem,
   type Result,
   type RunId,
@@ -45,16 +44,23 @@ export interface OwedWrite {
   readonly lease: DeliveryLease;
 }
 
-/** What a write that landed answered: the card a `file` write filed, the id the tracker gave a comment, or nothing. */
-export type Landed = FiledCard | FoundComment | undefined;
+/** A comment Edgar wrote: its id, and the extension of the tracker that holds it, which scopes the id, so the same id on another extension is not Edgar's. */
+export interface OwnComment {
+  readonly comment: string;
+  readonly tracker: string;
+}
 
-/** The outside system an owed write lands in: `find` says whether this version already landed, with a comment's id when it knows it, `write` sends it once and answers with what landed. */
+/** What a write that landed answered: the card a `file` write filed, the comment Edgar wrote, or nothing. */
+export type Landed = FiledCard | OwnComment | undefined;
+
+/** The outside system an owed write lands in: `find` says whether this version already landed, with the comment when it knows its id, `write` sends it once and answers with what landed, and `own`, when the system lets Edgar choose a comment's id, names the comment a write will create, before it is sent. */
 export interface OwedTarget {
   find(
     write: OwedWrite,
     signal: AbortSignal,
-  ): Promise<Result<'present' | 'absent' | FoundComment, CallFailure>>;
+  ): Promise<Result<'present' | 'absent' | OwnComment, CallFailure>>;
   write(write: OwedWrite, signal: AbortSignal): Promise<Result<Landed, CallFailure>>;
+  readonly own?: (write: OwedWrite) => OwnComment | undefined;
 }
 
 /** The row status each settlement leaves when no newer version was owed during the send. */
@@ -110,19 +116,43 @@ async function lapsedDead(open: DatabaseTransaction, release: string): Promise<r
 }
 
 /**
- * Claims ready owed writes and any whose sender's lease lapsed, spending one attempt each; only the oldest unsettled write of each target is eligible (ids are time-ordered), so writes to one target land in order while targets run in parallel. The send marks each possibly sent when it renews the lease.
+ * Keeps the comment each claimed write will create, for a system that lets Edgar choose its id, in the claim's transaction, so it is known as Edgar's own before it is sent, and stays known when the answer is lost or the write dies after a send that may have landed.
+ * @param open The claim's transaction.
+ * @param target The outside system.
+ * @param writes The claimed writes.
+ * @returns Once kept.
+ */
+async function keepChosen(
+  open: DatabaseTransaction,
+  target: OwedTarget,
+  writes: readonly OwedWrite[],
+): Promise<void> {
+  const chosen = writes.flatMap((write) => target.own?.(write) ?? []);
+  if (chosen.length === 0) return;
+  await open
+    .insertInto('own_comments')
+    .values(chosen.map(({ comment, tracker }) => ({ comment, tracker })))
+    .onConflict((conflict) => conflict.columns(['tracker', 'comment']).doNothing())
+    .execute();
+}
+
+/**
+ * Claims ready owed writes and any whose sender's lease lapsed, spending one attempt each; only the oldest unsettled write of each target is eligible (ids are time-ordered), so writes to one target land in order while targets run in parallel. The send marks each possibly sent when it renews the lease. The comment a claimed write will create under an id Edgar chooses is kept as Edgar's own before it is sent.
  * @param open The claim's transaction.
  * @param limit How many writes to claim.
  * @param hash The hash of this claim's lease token.
- * @param release The release writing.
+ * @param context The release writing, and the outside system.
+ * @param context.release The release writing.
+ * @param context.target The outside system.
  * @returns The claimed writes, with whether an earlier send may have landed, and the ones that ran out of attempts.
  */
 async function claim(
   open: DatabaseTransaction,
   limit: number,
   hash: Buffer,
-  release: string,
+  context: { readonly release: string; readonly target: OwedTarget },
 ): Promise<Claimed<OwedWrite>> {
+  const { release, target } = context;
   const dead = await lapsedDead(open, release);
   const claimed = await sql<OwedRow>`
     UPDATE owed_writes o
@@ -157,6 +187,7 @@ async function claim(
     possiblySent: row.possibly_sent,
     lease: { epoch: row.lease_epoch, tokenHash: hash },
   }));
+  await keepChosen(open, target, rows);
   return { rows, dead };
 }
 
@@ -182,22 +213,17 @@ async function send(
 }
 
 /**
- * Keeps the id of a comment Edgar wrote, so every feed, on any mount and with any key, skips it as Edgar's own.
+ * Keeps the id of a comment Edgar wrote, so every feed of its tracker's extension, on any mount and with any key, skips it as Edgar's own.
  * @param open The settle's transaction.
- * @param write The sent write.
  * @param landed What the send answered.
  * @returns Once kept, or at once when no comment id came back.
  */
-async function keepComment(
-  open: DatabaseTransaction,
-  write: OwedWrite,
-  landed: Landed,
-): Promise<void> {
+async function keepComment(open: DatabaseTransaction, landed: Landed): Promise<void> {
   if (landed === undefined || !('comment' in landed)) return;
   await open
     .insertInto('own_comments')
-    .values({ comment: landed.comment, tracker: write.extension })
-    .onConflict((conflict) => conflict.column('comment').doNothing())
+    .values({ comment: landed.comment, tracker: landed.tracker })
+    .onConflict((conflict) => conflict.columns(['tracker', 'comment']).doNothing())
     .execute();
 }
 
@@ -213,7 +239,7 @@ async function settle(
   write: OwedWrite,
   outcome: Result<Landed, CallFailure>,
 ): Promise<Result<Settlement, Problem>> {
-  if (outcome.ok) await keepComment(open, write, outcome.value);
+  if (outcome.ok) await keepComment(open, outcome.value);
   const settlement = settlementOf(outcome, write.attempts, deliveryRetryPolicy.attempts);
   const spent = settlement === 'dead' && !outcome.ok && outcome.error.retry === 'temporary';
   const failure = outcome.ok
@@ -299,7 +325,7 @@ export function owedLane(
   return {
     name: 'owed_writes',
     release,
-    claim: (open, limit, hash) => claim(open, limit, hash, release),
+    claim: (open, limit, hash) => claim(open, limit, hash, { release, target }),
     send: (write, signal) =>
       send(target, { ...write, desired: z.json().parse(redact(write.desired)) }, signal),
     settle,

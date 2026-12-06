@@ -2,11 +2,22 @@ import { describe, expect, test } from 'bun:test';
 import { marker, operationId, Secret } from '@edgar/core';
 import { recordId, skewMilliseconds } from '../../src/issues/find';
 import { linearTracker } from '../../src/issues/write';
-import { answer, fixture, owed, replay } from '../fixtures/replay';
+import { z } from 'zod';
+import { answer, captured, fixture, owed, replay } from '../fixtures/replay';
 
 const signal = new AbortController().signal;
 
 const operation = operationId('row-1', 1);
+
+const CommentsAnswer = z.object({
+  data: z.object({
+    issue: z.object({
+      comments: z.object({
+        nodes: z.tuple([z.object({ id: z.string(), body: z.string(), user: z.unknown() })]),
+      }),
+    }),
+  }),
+});
 
 /**
  * Builds a tracker over a fake fetcher.
@@ -23,6 +34,13 @@ function trackerWith(answers: readonly (Response | Error)[]) {
     sent: fake.sent,
   };
 }
+
+describe('commentId', () => {
+  test('names the id a comment write is created under before it is sent, the one its read-back finds', () => {
+    const { tracker } = trackerWith([]);
+    expect(tracker.commentId?.(owed(`comment:${operation}`, 'Done.'))).toBe(recordId(operation));
+  });
+});
 
 describe('recordId', () => {
   test('derives the same version 4 UUID from the same operation id', () => {
@@ -62,11 +80,10 @@ describe('linearTracker.find', () => {
   });
 
   test('says a comment is present when one has the derived record id, and answers with that id', async () => {
-    const found = answer(200, {
-      data: {
-        issue: { comments: { nodes: [{ id: recordId(operation), body: 'Done.', user: null }] } },
-      },
-    });
+    const shape = await captured('comments');
+    const node = CommentsAnswer.parse(shape.body).data.issue.comments.nodes[0];
+    const nodes = [{ ...node, id: recordId(operation) }];
+    const found = answer(shape.status, { data: { issue: { comments: { nodes } } } }, shape.headers);
     const { tracker } = trackerWith([found]);
     expect(await tracker.find(owed(`comment:${operation}`, 'x'), signal)).toEqual({
       ok: true,

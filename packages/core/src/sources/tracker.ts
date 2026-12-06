@@ -177,6 +177,8 @@ export interface Tracker {
     write: OwedWrite,
     signal: AbortSignal,
   ) => Promise<Result<'present' | 'absent' | FoundComment, ProviderError>>;
+  /** Answers the id a comment write will be created under, for a tracker that lets Edgar choose a comment's id, so Edgar knows the comment as its own before it is sent, even when the answer is lost; a tracker that cannot choose ids leaves it out. */
+  readonly commentId?: (write: OwedWrite) => string;
   /** Files a card once per request key, with its labels, assigned to Edgar's own account unless the request says not to; a tracker that files no cards leaves it out. */
   readonly file?: (
     card: CardRequest,

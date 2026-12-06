@@ -13,15 +13,21 @@ export interface Kept {
 }
 
 /**
- * Tells whether Edgar wrote a comment, by the id its tracker gave it when the write landed, whichever mount or key wrote it.
+ * Tells whether Edgar wrote a comment, by the id its tracker has for it, whichever mount of the tracker's extension or key wrote it.
  * @param open The page's transaction.
+ * @param tracker The extension of the feed's mount, which scopes the id.
  * @param comment The comment's id.
  * @returns True for a comment Edgar wrote.
  */
-async function ownComment(open: DatabaseTransaction, comment: string): Promise<boolean> {
+async function ownComment(
+  open: DatabaseTransaction,
+  tracker: string,
+  comment: string,
+): Promise<boolean> {
   const found = await open
     .selectFrom('own_comments')
     .select('comment')
+    .where('tracker', '=', tracker)
     .where('comment', '=', comment)
     .executeTakeFirst();
   return found !== undefined;
@@ -29,7 +35,7 @@ async function ownComment(open: DatabaseTransaction, comment: string): Promise<b
 
 /**
  * Stores one comment once per comment id; Edgar's own comments, by author, marker or the id its write got back, and ones whose id cannot be stored are skipped.
- * shortcut: a comment a feed reads between the moment its write lands and the moment that write settles is not yet known by its id, and counts as its author's; on a mount whose key wrote it the feeder skips it by author, and only another mount's feed can read it so early.
+ * shortcut: on a tracker that cannot let Edgar choose a comment's id, a comment a feed reads between the moment its write lands and the moment that write settles, or one whose answer was lost and never read back, is not known by its id, and counts as its author's; on a mount whose key wrote it the feeder skips it by author, and only another mount's feed can read it; give such a tracker `commentId` once it lets Edgar choose ids.
  * @param open The page's transaction.
  * @param feed The comment's feed.
  * @param raw The comment as the feeder read it.
@@ -45,7 +51,7 @@ export async function keep(
   const trust = commentIntake(raw, { ...options.access, project: feed.slug, kind: feed.kind });
   const id = Array.from(raw.commentId).length;
   if (trust === 'dropped' || id < 1 || id > 290 || raw.commentId.includes(nul)) return undefined;
-  if (await ownComment(open, raw.commentId)) return undefined;
+  if (await ownComment(open, feed.kind, raw.commentId)) return undefined;
   const comment = { ...raw, body: untrusted(clipBytes(clean(raw.body), 65_536)) };
   const inserted = await open
     .insertInto('feed_items')
