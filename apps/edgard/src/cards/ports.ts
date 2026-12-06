@@ -272,6 +272,23 @@ function missedOf(logger: CardContext['logger']): CardPorts['missed'] {
 }
 
 /**
+ * Builds the port that logs, as a warning with the run and why, that the forge could not be read for the pull requests merged or closed lately, so the run went on without that check.
+ * @param logger The worker's logger.
+ * @returns The port.
+ */
+function uncheckedOf(logger: CardContext['logger']): CardPorts['unchecked'] {
+  return (step, failure) => {
+    const fields = {
+      run: step.runId,
+      step: step.step,
+      code: failure.code,
+      reason: failure.message,
+    };
+    logger.log('warn', 'closed pull requests unread', fields);
+  };
+}
+
+/**
  * Builds every outside effect of card.to-pr from the worker's real effects.
  * @param context What the worker holds.
  * @returns The ports.
@@ -321,6 +338,7 @@ export function cardPorts(context: CardContext): CardPorts {
     sandbox: sandboxOf(checks),
     keep: keepOf(settings.runsRoot, recordOf(database)),
     missed: missedOf(context.logger),
+    unchecked: uncheckedOf(context.logger),
     publicAddress: context.publicAddress ?? null,
     now: () => new Date(),
     admin: adminOf(database, workspace.file.access),

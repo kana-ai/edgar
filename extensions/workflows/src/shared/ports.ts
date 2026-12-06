@@ -147,6 +147,8 @@ export interface CardPorts {
   readonly others: (context: LocalContext) => Promise<readonly OtherCard[]>;
   /** Takes the project's branch claim lock until the step's transaction ends, then lists the changes of the project's other open runs that claimed their branch or pushed one, whatever their start, never a replay's. */
   readonly claims: (context: LocalContext) => Promise<readonly ClaimedChange[]>;
+  /** Hears why the forge could not be read for the pull requests merged or closed lately, so the run went on without that check; it never stops the run. */
+  readonly unchecked: (context: StepContext, failure: Pick<Problem, 'code' | 'message'>) => void;
   /** Starts the run of one part of a change across repositories, on the same card in another project of the workspace, in the step's own transaction; a repeat for the same part finds the run the first made. */
   readonly startPart: (
     context: LocalContext,

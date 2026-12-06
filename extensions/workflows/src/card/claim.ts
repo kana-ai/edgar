@@ -2,7 +2,7 @@ import { ok, problem, type CallFailure, type Result } from '@edgar/core';
 import type { Jump, LocalContext } from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '../error';
-import { coveredText } from '../shared/messages';
+import { coveredText, landedText } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import {
   changedFilesLimit,
@@ -63,7 +63,7 @@ export function overlapping(own: readonly ChangedLines[], other: readonly Change
 }
 
 /**
- * Claims the run's branch before anything is pushed, under the project's claim lock and in the step's own transaction: a change whose lines another open run already claimed or pushed ends the run declined as covered: its card and the person who started it hear which run and pull request make that change, its thread, when it posted one, hears that it was cancelled, and no other channel is told; any other change records the claim, so the run that claims first pushes and a run that claimed already is never stopped here.
+ * Claims the run's branch before anything is pushed, under the project's claim lock and in the step's own transaction: a change a pull request merged since the run's base already makes, or one closed without merging lately makes, unless a person asked again on the card, ends the run declined as covered, with the card told which pull request and, for a closed one, who closed it; a change whose lines another open run already claimed or pushed ends the run declined as covered: its card and the person who started it hear which run and pull request make that change, its thread, when it posted one, hears that it was cancelled, and no other channel is told; any other change records the claim, so the run that claims first pushes and a run that claimed already is never stopped here.
  * @param ports The ports.
  * @param context The step's context, whose transaction holds the lock and stores the claim.
  * @param state The vetted state.
@@ -75,6 +75,17 @@ export async function claimed(
   state: z.infer<typeof Vetted>,
 ): Promise<Result<z.infer<typeof Vetted> | Jump<'ended', z.infer<typeof Halt>>, CallFailure>> {
   if (state.claimed === true) return ok(state);
+  const { landed } = state;
+  if (
+    landed !== undefined &&
+    (landed.state === 'merged' || state.input.instruction === undefined)
+  ) {
+    const found = problem(errors, 'error_change_covered', {
+      title: landed.title,
+      pull: landed.url,
+    });
+    return ok(await halted(ports, context, state, landedText(landed), found));
+  }
   const own = state.rounds.at(-1)?.hunks ?? [];
   const claims = await ports.claims(context);
   const covering = claims.find((claim) => overlapping(own, claim.hunks));

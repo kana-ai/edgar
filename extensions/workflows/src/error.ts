@@ -31,8 +31,8 @@ export const errors = {
   error_change_covered: {
     kind: 'conflict',
     description:
-      'The run for "#{title}" already changes the same lines of the same files (#{pull}), so this run pushed nothing.',
-    fix: 'Nothing to do; review that pull request. Start a new run from the card if anything is left once it merges.',
+      '"#{title}" already makes the same change to the same lines (#{pull}): an open run or a pull request merged or closed lately. Nothing was pushed.',
+    fix: 'Nothing to do; read that pull request. If the change is still needed after it merged or closed, ask again on the card and say why.',
   },
   error_flow_read_only: {
     kind: 'denied',

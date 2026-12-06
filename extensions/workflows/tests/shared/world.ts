@@ -3,15 +3,18 @@ import {
   callKey,
   defaultReviewLevel,
   fromThrowing,
+  isBackground,
   ok,
   runId,
   type BodyEdit,
   type CallFailure,
   type CheckEvidence,
   type CheckRun,
+  type ClosedPull,
   type CommitRequest,
   type DraftRequest,
   type EvidenceProvider,
+  type FilePatch,
   type Forge,
   type OwedWrite,
   type Problem,
@@ -206,6 +209,14 @@ export interface World {
   paces: PullPace[];
   others: OtherCard[];
   claims: ClaimedChange[];
+  /** What the forge answers when asked for the pull requests merged or closed lately. */
+  closedPulls: Result<readonly ClosedPull[], ProviderError>;
+  /** Whether each time the forge was asked for them was background work, kept apart from the log, which the other tests read whole. */
+  readonly closedReads: boolean[];
+  /** What the forge answers when asked for a pull request's patches, when set, in place of the files kept for it. */
+  patchFailure: ProviderError | undefined;
+  /** The files of each closed pull request, with their patches, by number. */
+  readonly patches: Map<number, readonly FilePatch[]>;
   readonly started: { readonly project: string; readonly input: RunInput }[];
   readonly moves: { readonly project: string; readonly input: RunInput }[];
   movable: readonly string[];
@@ -385,6 +396,10 @@ export function world(): World {
     paces: [{ lastHour: 0, lastDay: 0, deadline: new Date('2026-01-03T03:04:05Z') }],
     others: [],
     claims: [],
+    closedPulls: ok([]),
+    closedReads: [],
+    patchFailure: undefined,
+    patches: new Map(),
     started: [],
     moves: [],
     movable: [],
@@ -489,6 +504,14 @@ function forge(state: World): Forge {
       return answer;
     },
     pull: async () => state.pullRead ?? ok(livePull(state)),
+    closedPulls: async (_repository, _since, signal) => {
+      state.closedReads.push(isBackground(signal));
+      return state.closedPulls;
+    },
+    patches: async (_repository, number) =>
+      state.patchFailure === undefined
+        ? logged(state, `forge:patches:${number}`, state.patches.get(number) ?? [])
+        : err(state.patchFailure),
     findPull: async () => logged(state, 'forge:findPull', state.open),
     openDraft: async (request) => {
       state.drafts.push(request);
@@ -722,6 +745,9 @@ export function ports(state: World): CardPorts {
     },
     missed: (_context, mount, failure) => {
       state.log.push(`missed:${mount}:${failure.code}`);
+    },
+    unchecked: (_context, failure) => {
+      state.log.push(`unchecked:${failure.code}`);
     },
     publicAddress: state.publicAddress,
     now: () => state.now,

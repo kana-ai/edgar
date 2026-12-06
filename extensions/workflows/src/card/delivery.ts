@@ -15,6 +15,7 @@ import {
 import { z } from 'zod';
 import { cardAgents, cardAnswers, deployWaitSeconds, mergeWaitSeconds } from './catalog';
 import { claimed } from './claim';
+import { landedChecked } from './landed';
 import {
   behind,
   cycled,
@@ -98,7 +99,23 @@ function paceSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The claim of the branch, which ends a change another open run already makes before anything is pushed.
+ * The check against the pull requests merged since the run's base or closed lately, then the claim of the branch, which ends a change one of them or another open run already makes before anything is pushed.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function claimSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  const landed = idempotent(
+    'landed',
+    6,
+    { input: Vetted, output: Vetted },
+    (state) => state.project.repository,
+    (context, state, signal) => landedChecked(ports, context, state, signal),
+  );
+  return [landed, claimStep(ports)];
+}
+
+/**
+ * The claim of the branch, which ends a change a closed pull request or another open run already makes before anything is pushed.
  * @param ports The ports.
  * @returns The step.
  */
@@ -115,14 +132,14 @@ function claimStep(ports: CardPorts): Step<unknown, unknown> {
 }
 
 /**
- * The claim of the branch, then branch, commit and draft, each journaled before the call that makes it final and looked up after a lost answer; before the draft, a run over the pull request limit waits and counts again.
+ * The check against closed pull requests and the claim of the branch, then branch, commit and draft, each journaled before the call that makes it final and looked up after a lost answer; before the draft, a run over the pull request limit waits and counts again.
  * @param ports The ports.
  * @returns The steps.
  */
 export function draftSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   const lookup = { kind: 'remote', delivery: 'lookup', retry: defaultRetryPolicy } as const;
   return [
-    claimStep(ports),
+    ...claimSteps(ports),
     defineRemoteStep({
       ...lookup,
       name: 'branch',

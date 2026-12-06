@@ -639,8 +639,9 @@ describe('cardToPr', () => {
       });
       const driven = await drive(flow(state), state, team);
       expect(driven.cancelled).toBeUndefined();
-      expect(driven.reached.slice(0, 6)).toEqual([
+      expect(driven.reached.slice(0, 7)).toEqual([
         'seen',
+        'recent',
         'stage-triage',
         'triage',
         'confirmed',
@@ -660,8 +661,9 @@ describe('cardToPr', () => {
     });
     const driven = await drive(flow(state), state, team);
     expect(driven.cancelled).toBeUndefined();
-    expect(driven.reached.slice(0, 6)).toEqual([
+    expect(driven.reached.slice(0, 7)).toEqual([
       'seen',
+      'recent',
       'stage-triage',
       'triage',
       'confirmed',
@@ -762,8 +764,9 @@ describe('cardToPr', () => {
     state.replies.triage = `\`\`\`json\n${reply}\n\`\`\``;
     const driven = await drive(flow(state), state, team);
     expect(driven.cancelled).toBeUndefined();
-    expect(driven.reached.slice(0, 6)).toEqual([
+    expect(driven.reached.slice(0, 7)).toEqual([
       'seen',
+      'recent',
       'stage-triage',
       'triage',
       'confirmed',
@@ -784,8 +787,9 @@ describe('cardToPr', () => {
       state.replies.triage = reply;
       const driven = await drive(flow(state), state, team);
       expect(driven.waiting).toBeUndefined();
-      expect(driven.reached.slice(0, 9)).toEqual([
+      expect(driven.reached.slice(0, 10)).toEqual([
         'seen',
+        'recent',
         'stage-triage',
         'triage',
         'confirmed',
@@ -813,8 +817,9 @@ describe('cardToPr', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(0, 9)).toEqual([
+    expect(driven.reached.slice(0, 10)).toEqual([
       'seen',
+      'recent',
       'stage-triage',
       'triage',
       'confirmed',
@@ -844,7 +849,7 @@ describe('cardToPr', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(5, 12)).toEqual([
+    expect(driven.reached.slice(6, 13)).toEqual([
       'plan',
       'plan-confirmed',
       'planned',
@@ -870,7 +875,7 @@ describe('cardToPr', () => {
       title: 't'.repeat(201),
     });
     const driven = await drive(flow(state), state, team);
-    expect(driven.reached.slice(5)).toEqual([
+    expect(driven.reached.slice(6)).toEqual([
       'plan',
       'plan-confirmed',
       'planned',
@@ -1188,6 +1193,7 @@ describe('the analyst', () => {
     expect(driven.failure).toBeUndefined();
     expect(driven.reached.slice(0, driven.reached.indexOf('plan') + 1)).toEqual([
       'seen',
+      'recent',
       'stage-triage',
       'triage',
       'confirmed',
@@ -1658,6 +1664,8 @@ describe('who may push', () => {
       'idempotent',
       'idempotent',
       'idempotent',
+      'idempotent',
+      'idempotent',
       'lookup',
       'lookup',
       'lookup',
@@ -1702,7 +1710,7 @@ describe('review loop', () => {
     const state = world();
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(fromReview(driven.reached).slice(0, 14)).toEqual([
+    expect(fromReview(driven.reached).slice(0, 15)).toEqual([
       'review',
       'reviewed',
       'stage-bounce',
@@ -1715,6 +1723,7 @@ describe('review loop', () => {
       'vet',
       'vetted',
       'evidence',
+      'landed',
       'claim',
       'branch',
     ]);
@@ -2370,7 +2379,7 @@ describe('implementer retry', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(10, 19)).toEqual([
+    expect(driven.reached.slice(11, 20)).toEqual([
       'implement',
       'implemented',
       'base',
@@ -4115,9 +4124,10 @@ describe('evidence', () => {
     state.evidence.set('screens', { collect: async () => ok({ section, files: [shot] }) });
     const driven = await drive(flow(state), state, team);
     const released = driven.reached.indexOf('released');
-    expect(driven.reached.slice(released, released + 4)).toEqual([
+    expect(driven.reached.slice(released, released + 5)).toEqual([
       'released',
       'evidence',
+      'landed',
       'claim',
       'branch',
     ]);

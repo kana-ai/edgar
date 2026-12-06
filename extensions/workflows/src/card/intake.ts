@@ -51,7 +51,10 @@ export async function seen(
     return ok(
       new Jump(
         'slot',
-        partPlanned({ input, project: project.value, others: [], movable: [] }, input.part),
+        partPlanned(
+          { input, project: project.value, others: [], recent: [], movable: [] },
+          input.part,
+        ),
       ),
     );
   for (const card of cardsOf(input)) {
@@ -63,7 +66,7 @@ export async function seen(
   }
   const others = [...(await ports.others(context))];
   const movable = movesLeft(input) ? [...(await ports.movable(context))] : [];
-  return ok({ input, project: project.value, others, movable });
+  return ok({ input, project: project.value, others, recent: [], movable });
 }
 
 /**

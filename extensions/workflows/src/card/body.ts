@@ -17,7 +17,7 @@ export type CiState =
       readonly checks: readonly string[];
     };
 
-/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the sentence that says what Edgar's checks ran, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, why no test fails on the base commit, or null, triage's reason as the cause, the verifier's risk, the card the title and the first line name, when the repository is private, the other parts of a change across repositories, what the evidence providers gave, and the address their kept images are linked under, or null, whether the project turns review off, the decisions before the plan, and why the pull request stays a draft and what to check when the verifier held it, or null. */
+/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the sentence that says what Edgar's checks ran, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, why no test fails on the base commit, or null, triage's reason as the cause, the verifier's risk, the card the title and the first line name, when the repository is private, the other parts of a change across repositories, what the evidence providers gave, and the address their kept images are linked under, or null, whether the project turns review off, the decisions before the plan, why the pull request stays a draft and what to check when the verifier held it, or null, and the pull request closed without merging that made the same change, when a person asked for it again. */
 export interface BodyInput {
   readonly plan: Plan;
   readonly cardTitle: UntrustedText;
@@ -47,6 +47,7 @@ export interface BodyInput {
   }[];
   readonly held: string | null;
   readonly left: string | null;
+  readonly reopens?: string;
 }
 
 const typePrefix =
@@ -562,7 +563,7 @@ function detailLines(input: BodyInput, rest: readonly string[]): string[] {
 }
 
 /**
- * Builds a pull request's title and body as reviewers read them: the card and the kind of change, the gist of what changed, why it stays a draft when the verifier held it, the issue it closes, the other parts of a change across repositories and the evidence, such as screenshots, then a fold of the code review whose summary says what it did, a fold of what was verified, a fold of what was not, and a fold with the rest.
+ * Builds a pull request's title and body as reviewers read them: the card and the kind of change, the gist of what changed, why it stays a draft when the verifier held it, the issue it closes, the closed pull request it makes again, the other parts of a change across repositories and the evidence, such as screenshots, then a fold of the code review whose summary says what it did, a fold of what was verified, a fold of what was not, and a fold with the rest.
  * @param input The plan, the card, the card's title, verify's outcome, the CI state, the base proof, the rounds, the untested list and the issue it closes.
  * @returns The title, at most 72 characters after the card's key, and the markdown body.
  */
@@ -576,6 +577,12 @@ export function pullText(input: BodyInput): { readonly title: string; readonly b
     ...(input.held === null ? [] : [input.held, '']),
     ...(input.left === null ? [] : [input.left, '']),
     ...(input.closes === null ? [] : [`Closes #${input.closes}.`, '']),
+    ...(input.reopens === undefined
+      ? []
+      : [
+          `A person asked for this change again on the card; the same change was closed without merging in ${scrub(input.reopens)}.`,
+          '',
+        ]),
     ...partLines(input.parts),
     ...evidenceLines(input.evidence, input.publicAddress),
     ...reviewFold(input),

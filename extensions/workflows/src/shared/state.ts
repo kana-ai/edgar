@@ -206,11 +206,26 @@ const OtherCard = z.strictObject({
 /** Another open card of the project that Edgar has a run for. */
 export type OtherCard = z.infer<typeof OtherCard>;
 
-/** After the card was marked seen: the run input, the project, and the project's other open cards Edgar has runs for, so triage can spot a duplicate, and the other projects a finding can be moved to; a state stored before either was read has none. `waits` counts the times triage waited for an earlier run to plan, absent before the first, and `retriaged` is set once triage was sent back about a scanner finding's close or a "person" Edgar should not hand on, absent before, so it is sent back at most once a run, with `retriage` holding what triage hears that time, apart from `reask`, so the format and elsewhere send-backs keep their own once. */
+/** The most pull requests merged or closed lately that triage reads. */
+export const landedLimit = 10;
+
+/** A pull request of the project's repository merged, or closed without merging, lately: its title, untrusted, its link, whether it merged, the account that merged or closed it, when the forge names one, and up to 20 of the files it changes. */
+export const LandedPull = z.strictObject({
+  title: z.string().max(1000),
+  url: z.string().max(2000),
+  state: z.enum(['merged', 'closed']),
+  closedBy: z.string().max(100).exactOptional(),
+  paths: z.array(z.string().max(1000)).max(20),
+});
+/** A pull request of the project's repository merged or closed lately. */
+export type LandedPull = z.infer<typeof LandedPull>;
+
+/** After the card was marked seen: the run input, the project, and the project's other open cards Edgar has runs for, so triage can spot a duplicate, the project's pull requests merged or closed lately that touch what the card fixes, read after it, and the other projects a finding can be moved to; a state stored before any was read has none. `waits` counts the times triage waited for an earlier run to plan, absent before the first, and `retriaged` is set once triage was sent back about a scanner finding's close or a "person" Edgar should not hand on, absent before, so it is sent back at most once a run, with `retriage` holding what triage hears that time, apart from `reask`, so the format and elsewhere send-backs keep their own once. */
 export const Seen = z.strictObject({
   input: RunInput,
   project: ProjectFacts,
   others: z.array(OtherCard).max(50).default([]),
+  recent: z.array(LandedPull).max(landedLimit).default([]),
   movable: z.array(z.string().min(1)).max(50).default([]),
   waits: z.int().min(1).max(waitLimit).exactOptional(),
   retriaged: z.int().min(1).max(1).exactOptional(),
@@ -568,9 +583,10 @@ export const Vetting = z.strictObject({
   leftOpen: z.array(LeftOpen).max(50).exactOptional(),
 });
 
-/** After the verifier read the change; `claimed` is set once the run claimed its branch, so no other run's change of the same lines pushes after it. */
+/** After the verifier read the change; `landed` is a pull request merged since the run's base, or closed without merging lately, that already makes the same change, found before the claim, and `claimed` is set once the run claimed its branch, so no other run's change of the same lines pushes after it. */
 export const Vetted = Reviewed.extend({
   vetting: Vetting,
+  landed: LandedPull.exactOptional(),
   claimed: z.literal(true).exactOptional(),
 });
 

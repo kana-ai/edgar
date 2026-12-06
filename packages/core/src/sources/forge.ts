@@ -42,6 +42,24 @@ export interface PullRequest {
   readonly private?: boolean;
 }
 
+/** A pull request that left the open state: merged, or closed without merging; `closedBy` names the account that merged or closed it and `mergeCommit` the commit a merge put on the base branch, each absent when the forge does not say; `paths` are the files it changes, as many as the forge lists. */
+export interface ClosedPull {
+  readonly number: number;
+  readonly url: string;
+  readonly title: string;
+  readonly state: 'merged' | 'closed';
+  readonly closedAt: Date;
+  readonly closedBy?: string;
+  readonly mergeCommit?: string;
+  readonly paths: readonly string[];
+}
+
+/** One file a pull request changes: its path and its hunks in unified diff form against the pull request's base, absent when the forge sends none, such as for a binary or very large file. */
+export interface FilePatch {
+  readonly path: string;
+  readonly patch?: string;
+}
+
 /** What Edgar asks the forge to open: always a draft, from a branch Edgar pushed, into the base branch. */
 export interface DraftRequest {
   readonly repository: RepositoryName;
@@ -208,6 +226,18 @@ export interface Forge {
     since: Date,
     signal: AbortSignal,
   ) => Promise<Result<readonly FeedComment[], ProviderError>>;
+  /** The repository's pull requests merged or closed since a time, newest first, as many as the forge lists in one read; optional, since not every forge can list them. */
+  readonly closedPulls?: (
+    repository: RepositoryName,
+    since: Date,
+    signal: AbortSignal,
+  ) => Promise<Result<readonly ClosedPull[], ProviderError>>;
+  /** The files a pull request changes, each with its patch; optional, since not every forge serves patches. */
+  readonly patches?: (
+    repository: RepositoryName,
+    pull: number,
+    signal: AbortSignal,
+  ) => Promise<Result<readonly FilePatch[], ProviderError>>;
   /** The open pull request from a head branch, so a retry after a crash opens no second one. */
   readonly findPull: (
     repository: RepositoryName,
