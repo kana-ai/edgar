@@ -1,6 +1,7 @@
 import type { OutputOf } from '@edgar/contracts';
 import {
   err,
+  memberId,
   ok,
   problem,
   type MemberId,
@@ -11,7 +12,7 @@ import {
   type Result,
 } from '@edgar/core';
 import { read, transaction, type Database } from '@edgar/database';
-import { choicesOf } from '@edgar/engine';
+import { choicesOf, recordAudit } from '@edgar/engine';
 import { sql } from 'kysely';
 import { errors } from '../error';
 import type { Handler, HandlerContext } from '../http/pipeline';
@@ -156,53 +157,105 @@ export function createAccountReviewLevel(
   };
 }
 
+/** A chat link to make: the member, the address they signed in with, the address the chat service is asked about, and who links them, null for the server's own command line. */
+interface ChatLinkRequest {
+  readonly member: MemberId;
+  readonly email: string;
+  readonly chatEmail: string;
+  readonly actor: MemberId | null;
+}
+
 /**
- * Builds the handler that links the caller's chat account: the chat extension looks up the address they signed in with, the account it finds gets one direct message straight through the chat sender, not through the outbox, and only once the chat service took it is the account kept on their member row only.
+ * Links a member's chat account: the chat extension looks up the address it is given, the account it finds gets one direct message straight through the chat sender, not through the outbox, and only once the chat service took it is the account kept on their member row, with an audit entry.
+ * @param dependencies The database and the personal senders.
+ * @param request The member, their addresses and who links them.
+ * @param signal Cancels the lookup and the message.
+ * @returns The handle they are known by; no chat account with that address is not found, and no chat sender, a failed lookup or a refused message is unavailable.
+ */
+async function linkChat(
+  dependencies: NotificationsDependencies,
+  request: ChatLinkRequest,
+  signal: AbortSignal,
+): Promise<Result<string, Problem>> {
+  const sender = senderOf(dependencies.senders, 'chat');
+  const service = sender?.service ?? 'Chat';
+  const unavailable = (reason: string) =>
+    err(problem(errors, 'error_notifier_unavailable', { service, reason }));
+  const lookup = sender?.lookup;
+  if (sender === undefined || lookup === undefined)
+    return unavailable('no chat extension is mounted');
+  const found = await lookup(request.chatEmail, signal);
+  if (!found.ok) return unavailable(found.error.code);
+  if (found.value === undefined)
+    return err(problem(errors, 'error_chat_user_not_found', { service, email: request.chatEmail }));
+  const account = found.value;
+  const notice: Notice = { kind: 'health', state: 'test', summary: linkedSummary };
+  const delivery = { operationId: `link:${request.member}:${crypto.randomUUID()}`, notice };
+  const to = { chatUser: account.user, email: request.email };
+  const sent = await sender.send(delivery, to, signal);
+  if (!sent.ok) return unavailable(sent.error.code);
+  return transaction(dependencies.database, async (open) => {
+    await open
+      .updateTable('members')
+      .set({ chat_user: account.user, chat_handle: account.handle })
+      .where('id', '=', request.member)
+      .execute();
+    await recordAudit(open, {
+      actor: request.actor,
+      action: 'member.chat_linked',
+      target: request.email,
+      detail: { handle: account.handle },
+    });
+    return ok(account.handle);
+  });
+}
+
+/**
+ * Builds the handler that links the caller's chat account by the address they signed in with, or by the address the chat service knows them by when they give it, then answers their notifications.
  * @param dependencies The database and the personal senders.
  * @returns The handler; no chat account with that address is not found, and no chat sender, a failed lookup or a refused message is unavailable.
  */
 export function createAccountChatLink(
   dependencies: NotificationsDependencies,
 ): Handler<'accountChatLink'> {
-  const { database } = dependencies;
-  const sender = senderOf(dependencies.senders, 'chat');
-  const service = sender?.service ?? 'Chat';
-  const lookup = sender?.lookup;
-  return async (_input, context) => {
+  return async (input, context) => {
     const member = askerOf(context);
     if (!member.ok) return member;
-    if (sender === undefined || lookup === undefined) {
-      const reason = 'no chat extension is mounted';
-      return err(problem(errors, 'error_notifier_unavailable', { service, reason }));
-    }
     const shown = await shownOf(dependencies, member.value);
     if (!shown.ok) return shown;
-    const email = shown.value.email;
-    const found = await lookup(email, context.signal);
-    if (!found.ok)
-      return err(
-        problem(errors, 'error_notifier_unavailable', { service, reason: found.error.code }),
-      );
-    if (found.value === undefined)
-      return err(problem(errors, 'error_chat_user_not_found', { service, email }));
-    const account = found.value;
-    const notice: Notice = { kind: 'health', state: 'test', summary: linkedSummary };
-    const delivery = { operationId: `link:${member.value}:${crypto.randomUUID()}`, notice };
-    const to = { chatUser: account.user, email };
-    const sent = await sender.send(delivery, to, context.signal);
-    if (!sent.ok)
-      return err(
-        problem(errors, 'error_notifier_unavailable', { service, reason: sent.error.code }),
-      );
-    const linked = await transaction(database, async (open) => {
-      await open
-        .updateTable('members')
-        .set({ chat_user: account.user, chat_handle: account.handle })
-        .where('id', '=', member.value)
-        .execute();
-      return ok(undefined);
-    });
+    const { email } = shown.value;
+    const chatEmail = input.chatEmail ?? email;
+    const request = { member: member.value, email, chatEmail, actor: member.value };
+    const linked = await linkChat(dependencies, request, context.signal);
     return linked.ok ? shownOf(dependencies, member.value) : linked;
+  };
+}
+
+/**
+ * Builds the handler with which an Admin links a member's chat account by the address the chat service knows them by, for a person whose chat address is not the one they signed in with.
+ * @param dependencies The database and the personal senders.
+ * @returns The handler; a member nobody signed in as, or no chat account with that address, is not found, and no chat sender, a failed lookup or a refused message is unavailable.
+ */
+export function createMemberChatLink(
+  dependencies: NotificationsDependencies,
+): Handler<'memberChatLink'> {
+  return async (input, context) => {
+    const found = await read(dependencies.database, (reader) =>
+      reader
+        .selectFrom('members')
+        .select('id')
+        .where('email', '=', input.email)
+        .where('archived_at', 'is', null)
+        .executeTakeFirst(),
+    );
+    if (!found.ok) return found;
+    const member = memberId.safeParse(found.value?.id);
+    if (!member.success)
+      return err(problem(errors, 'error_member_not_found', { email: input.email }));
+    const actor = memberOf(context.scope) ?? null;
+    const request = { member: member.data, email: input.email, chatEmail: input.chatEmail, actor };
+    const linked = await linkChat(dependencies, request, context.signal);
+    return linked.ok ? ok({ email: input.email, handle: linked.value }) : linked;
   };
 }
 

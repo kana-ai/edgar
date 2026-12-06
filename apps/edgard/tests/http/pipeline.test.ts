@@ -148,6 +148,7 @@ describe('the API pipeline', () => {
       'invitationRevoke',
       'memberRole',
       'memberRemove',
+      'memberChatLink',
     ] as const satisfies readonly RouteName[];
     const ran: string[] = [];
     const unused: Problem = { code: 'error_test_unused', kind: 'internal', message: 'm', fix: 'f' };

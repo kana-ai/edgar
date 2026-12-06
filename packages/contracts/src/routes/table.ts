@@ -29,6 +29,7 @@ import {
   NotifyChoice,
   NotifyTestSent,
   ReviewLevelChoice,
+  ChatLinkInput,
 } from '../wire/notifications';
 import { Releases, ReleasesQuery } from '../wire/releases';
 import { Events, EventsQuery } from '../wire/events';
@@ -71,6 +72,8 @@ import {
   Member,
   MemberRemoved,
   MemberRoleInput,
+  MemberChatLinkInput,
+  MemberChatLinked,
   Members,
   MemberTarget,
   PageQuery,
@@ -170,7 +173,7 @@ export const routes = {
     method: 'POST',
     path: '/v1/account/notifications/chat',
     role: 'viewer',
-    input: nothing,
+    input: ChatLinkInput,
     output: Notifications,
     refusals: findRefusals,
     mcp: false,
@@ -434,6 +437,16 @@ export const routes = {
     refusals: [...findRefusals, 'conflict'],
     mcp: false,
     cli: { command: ['members', 'role'] },
+  },
+  memberChatLink: {
+    method: 'POST',
+    path: '/v1/members/chat',
+    role: 'admin',
+    input: MemberChatLinkInput,
+    output: MemberChatLinked,
+    refusals: findRefusals,
+    mcp: false,
+    cli: { command: ['members', 'chat'] },
   },
   memberRemove: {
     method: 'DELETE',

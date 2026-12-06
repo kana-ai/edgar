@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { Secret, type Notice } from '@edgar/core';
 import { slackNotifier } from '../../src/notifier/port';
-import { answer, replay } from '../fixtures/replay';
+import { answer, fixture, replay } from '../fixtures/replay';
 
 const signal = new AbortController().signal;
 
@@ -45,10 +45,43 @@ describe('a direct message', () => {
     });
   });
 
-  test('is not sent to a person who linked no Slack account', async () => {
-    const { result, sent } = await sendTo(daily, undefined, []);
+  test('goes to the account their address finds when they linked no Slack account', async () => {
+    const { result, sent } = await sendTo(daily, undefined, [
+      await fixture('lookup'),
+      answer(200, { ok: true, channel: 'D0ADA00001', ts: '1795794471.929239' }),
+    ]);
     expect(result).toEqual({ ok: true, value: undefined });
-    expect(sent).toEqual([]);
+    expect(sent.map((request) => request.url)).toEqual([
+      'https://slack.com/api/users.lookupByEmail?email=ada%40example.com',
+      'https://slack.com/api/chat.postMessage',
+    ]);
+    expect(sent[1]?.body).toMatchObject({ channel: 'U0ADA00001' });
+  });
+
+  test('is not sent to a person Slack knows by neither a linked account nor their address', async () => {
+    const { result, sent } = await sendTo(daily, undefined, [await fixture('nobody')]);
+    expect(result).toEqual({ ok: true, value: undefined });
+    expect(sent).toHaveLength(1);
+  });
+
+  test('mentions whoever a pull request is on behalf of by the account they linked, looking nobody up', async () => {
+    const ready: Notice = {
+      kind: 'pulls_ready',
+      card: undefined,
+      change: 'bug_fix',
+      summary: 'Stop the crash',
+      source: undefined,
+      behalf: { name: 'Grace', email: 'grace@example.com', chatUser: 'U0GRACE001' },
+      pulls: [],
+      risk: undefined,
+    };
+    const { sent } = await sendTo(ready, 'U0ADA00001', [
+      answer(200, { ok: true, channel: 'D0ADA00001', ts: '1795794471.929239' }),
+    ]);
+    expect(sent.map((request) => request.url)).toEqual(['https://slack.com/api/chat.postMessage']);
+    expect(sent[0]?.body).toMatchObject({
+      text: '_On behalf of <@U0GRACE001>:_\nBug-fix: Stop the crash',
+    });
   });
 
   test("fails with Slack's code when Slack refuses it", async () => {

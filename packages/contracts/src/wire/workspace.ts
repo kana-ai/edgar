@@ -78,6 +78,21 @@ export const MemberRoleInput = z.strictObject({
   role: z.enum(['viewer', 'operator', 'admin']),
 });
 
+/** The address a chat service knows a person by, when it is not the one they signed in with. */
+export const ChatEmail = z.string().trim().toLowerCase().max(320).pipe(z.email());
+
+/** Which member an Admin links to a chat account, and the address the chat service knows them by. */
+export const MemberChatLinkInput = z.strictObject({
+  ...MemberTarget.shape,
+  chatEmail: ChatEmail,
+});
+
+/** The member whose chat account an Admin linked, and the handle direct messages now go to; never its user id. */
+export const MemberChatLinked = z.strictObject({
+  email: z.email().max(320),
+  handle: z.string().min(1).max(120),
+});
+
 /** An invitation waiting for someone to sign in with its email: the role it gives, who sent it (null for the server's command line), and whether it expired. */
 export const Invitation = z.strictObject({
   email: z.email().max(320),

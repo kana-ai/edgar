@@ -609,7 +609,7 @@ export const errors = {
   error_chat_user_not_found: {
     kind: 'not_found',
     description: 'No #{service} account uses #{email}.',
-    fix: 'Use #{email} as your address in #{service}, or sign in to EDGAR with your #{service} address, then link again.',
+    fix: 'Link again with the address #{service} knows the person by as the chat email, or ask an admin to link it with edgar members chat.',
   },
   error_notifier_unavailable: {
     kind: 'unavailable',

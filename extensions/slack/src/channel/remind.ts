@@ -36,8 +36,8 @@ async function reminderText(
   people: Accounts,
   signal: AbortSignal,
 ): Promise<Result<string, ProviderError>> {
-  const emails = ask.people.map((person) => person.email ?? undefined);
-  const ids = await mentions(people, emails, signal);
+  const persons = ask.people.map((person) => ({ ...person, email: person.email ?? undefined }));
+  const ids = await mentions(people, persons, signal);
   if (!ids.ok) return ids;
   const names = ask.people.map((person, index) => {
     const id = ids.value[index];
