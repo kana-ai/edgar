@@ -137,7 +137,7 @@ export type Notice = { readonly context?: NoticeContext } & (
       readonly change?: ChangeKind | undefined;
       /** Where the card came from, as for a ready pull request; a notice stored before this existed has none. */
       readonly source?: string | undefined;
-      /** The thread of the pull request's announcement this notifier posted, which the engine finds when it sends the notice, so it replies there; none when that pull request was never announced. */
+      /** The thread of this notifier's channel post about the pull request, its announcement first, which the engine finds when it sends the notice, so it replies there; none when there is no such post, so it is posted on its own. */
       readonly thread?: string | undefined;
     }
   | {

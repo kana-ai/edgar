@@ -423,7 +423,7 @@ describe('the reporting table', () => {
   test("a pull request review's question goes to the pull request's author by direct message, and its result to the channel and the author", async () => {
     const { run } = await askedRun();
     const mounted = notifiers();
-    await queue(run, { ...question, personal: true });
+    await queue(run, { ...question, personal: true, context: { pulls: [pull] } });
     await deliver(mounted);
     await queue(run, done, 'done');
     await deliver(mounted);
@@ -431,6 +431,7 @@ describe('the reporting table', () => {
       ['question', { email: 'ada@example.com', chatUser: 'U0ADA00001' }],
       ['review_done', undefined],
     ]);
+    expect(postedDone(mounted)).not.toHaveProperty('thread');
     expect(mounted.direct.map(({ notice }) => notice.kind)).toEqual(['review_done']);
     expect(mounted.mailed).toEqual([]);
   });
@@ -582,6 +583,33 @@ describe('a review done and the announcement of its pull request', () => {
     await deliver(mounted);
     expect(postedDone(mounted)).toMatchObject({ kind: 'review_done' });
     expect(postedDone(mounted)).not.toHaveProperty('thread');
+  });
+
+  test('replies under the earliest other channel post about its pull request when it was never announced', async () => {
+    const { run } = await askedRun();
+    const mounted = notifiers();
+    await queue(run, { ...question, context: { pulls: [pull] } }, 'q');
+    await queue(run, { ...declined, context: { pulls: [pull] } }, 'q-2');
+    await deliver(mounted);
+    await queue(run, done, 'done');
+    await deliver(mounted);
+    expect(postedDone(mounted)).toMatchObject({ thread: 'channel-1' });
+    expect(mounted.direct.map(({ notice }) => notice.kind)).toEqual(['review_done']);
+  });
+
+  test('with no post about its pull request is posted on its own, and a later review done replies under it', async () => {
+    const { run } = await askedRun();
+    const mounted = notifiers();
+    await queue(run, done, 'done');
+    await deliver(mounted);
+    await queue(run, done, 'done-2');
+    await deliver(mounted);
+    const posted = mounted.chatted.filter(({ notice }) => notice.kind === 'review_done');
+    expect(posted.map(({ notice }) => ('thread' in notice ? notice.thread : 'none'))).toEqual([
+      'none',
+      'channel-1',
+    ]);
+    expect(mounted.direct.map(({ notice }) => notice.kind)).toEqual(['review_done', 'review_done']);
   });
 
   test('replies under the latest announcement of its pull request', async () => {

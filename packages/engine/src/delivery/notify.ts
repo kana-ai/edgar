@@ -10,6 +10,7 @@ import {
   type NoticeContext,
   type NoticeDelivery,
   type NoticePerson,
+  type NoticePull,
   type NoticeRecipient,
   type Notifier,
   type QuestionUpdate,
@@ -560,42 +561,111 @@ export async function deliveryFrom(
 }
 
 /**
- * Finds the thread of the latest announcement of a review done's pull request that the row's own notifier mount posted, so the review done replies under it: any of its pull requests matches, and a later announcement, such as a retry's, wins; while that announcement still waits to post, the review done waits too, and a pull request never announced, or announced only by another mount, has none, so the review done is posted on its own.
- * shortcut: reads the mount's announcements by their payload, which no index covers; index the pull request's link if this read grows slow on a large outbox.
+ * Selects the rows that list any of some pull requests by link, as their own pull requests or as their run's open ones.
+ * @param pulls The pull requests, at least one.
+ * @returns The condition, as SQL.
+ */
+function listing(pulls: readonly NoticePull[]): RawBuilder<boolean> {
+  const lists = pulls.flatMap((pull) => {
+    const one = jsonb([{ url: pull.url }]);
+    return [
+      sql<boolean>`payload->'pulls' @> ${one}`,
+      sql<boolean>`payload->'context'->'pulls' @> ${one}`,
+    ];
+  });
+  return sql<boolean>`(${sql.join(lists, sql` OR `)})`;
+}
+
+/**
+ * Finds the thread of the latest announcement of some pull requests that a notifier mount was given: a later one, such as a retry's, wins, and one still waiting to post counts with no thread yet.
  * @param database The typed database.
+ * @param subscriber The mount's outbox subscriber.
+ * @param pulls The pull requests, at least one.
+ * @returns The thread, null while the announcement waits to post, undefined for none, or the database failure.
+ */
+async function announcedThread(
+  database: Database,
+  subscriber: string,
+  pulls: readonly NoticePull[],
+): Promise<Result<string | null | undefined, CallFailure>> {
+  const found = await read(database, (reader) =>
+    reader
+      .selectFrom('outbox')
+      .select('thread')
+      .where('subscriber', '=', subscriber)
+      .where(sql<boolean>`payload->>'kind' = 'pulls_ready'`)
+      .where(sql<boolean>`(thread IS NOT NULL OR status IN ('pending', 'sending'))`)
+      .where(listing(pulls))
+      .orderBy('created_at', 'desc')
+      .orderBy('id', 'desc')
+      .executeTakeFirst(),
+  );
+  return found.ok ? ok(found.value?.thread) : found;
+}
+
+/**
+ * Finds the thread of the earliest other post a notifier mount made about some pull requests in a channel, such as a question about one, or an earlier review done that opened its own thread; a post in a direct conversation never counts.
+ * shortcut: reads the first 50 such posts; read further if a pull request ever gathers more direct conversations than that before its first channel post.
+ * @param database The typed database.
+ * @param notifier The mount's notifier, which tells a direct conversation.
+ * @param subscriber The mount's outbox subscriber.
+ * @param pulls The pull requests, at least one.
+ * @returns The thread, undefined for none, or the database failure.
+ */
+async function earliestThread(
+  database: Database,
+  notifier: Notifier,
+  subscriber: string,
+  pulls: readonly NoticePull[],
+): Promise<Result<string | undefined, CallFailure>> {
+  const found = await read(database, (reader) =>
+    reader
+      .selectFrom('outbox')
+      .select('thread')
+      .where('subscriber', '=', subscriber)
+      .where('thread', 'is not', null)
+      .where(listing(pulls))
+      .orderBy('created_at', 'asc')
+      .orderBy('id', 'asc')
+      .limit(50)
+      .execute(),
+  );
+  if (!found.ok) return found;
+  const threads = found.value.flatMap((row) => (row.thread === null ? [] : [row.thread]));
+  return ok(threads.find((thread) => notifier.personal?.holds?.(thread) !== true));
+}
+
+/**
+ * Finds the channel thread a review done replies under: the latest announcement of its pull request that the row's own notifier mount was given, waiting while it still waits to post, else the earliest other channel post that mount made about the pull request; with neither, it is posted on its own, and that post is the thread a later review done replies under.
+ * shortcut: reads the mount's posts by their payload, which no index covers; index the pull request's link if this read grows slow on a large outbox.
+ * @param database The typed database.
+ * @param notifier The row's notifier.
  * @param message The claimed row of the notice, whose subscriber names the mount.
  * @param delivery What the notifier is handed for the row.
- * @returns The delivery, with the thread for a review done whose pull request was announced, `error_notice_announcement_pending` to wait, or the database failure.
+ * @returns The delivery, with the thread when one is found, `error_notice_announcement_pending` to wait, or the database failure.
  */
 async function underAnnouncement(
   database: Database,
+  notifier: Notifier,
   message: OutboxMessage,
   delivery: NoticeDelivery,
 ): Promise<Result<NoticeDelivery, CallFailure>> {
   const { notice } = delivery;
   if (notice.kind !== 'review_done' || notice.pulls.length === 0) return ok(delivery);
-  const lists = notice.pulls.map(
-    (pull) => sql<boolean>`payload->'pulls' @> ${jsonb([{ url: pull.url }])}`,
-  );
-  const found = await read(database, (reader) =>
-    reader
-      .selectFrom('outbox')
-      .select('thread')
-      .where('subscriber', '=', message.subscriber)
-      .where(sql<boolean>`payload->>'kind' = 'pulls_ready'`)
-      .where(sql<boolean>`(thread IS NOT NULL OR status IN ('pending', 'sending'))`)
-      .where(sql<boolean>`(${sql.join(lists, sql` OR `)})`)
-      .orderBy('created_at', 'desc')
-      .orderBy('id', 'desc')
-      .executeTakeFirst(),
-  );
-  if (!found.ok) return found;
-  const thread = found.value?.thread;
-  if (thread === undefined) return ok(delivery);
-  if (thread !== null) return ok({ ...delivery, notice: { ...notice, thread } });
-  const pull = notice.pulls[0]?.url ?? '';
-  const waiting = problem(errors, 'error_notice_announcement_pending', { pull });
-  return err({ ...waiting, retry: 'temporary', progress: 'not_sent' });
+  const announced = await announcedThread(database, message.subscriber, notice.pulls);
+  if (!announced.ok) return announced;
+  if (announced.value === null) {
+    const pull = notice.pulls[0]?.url ?? '';
+    const waiting = problem(errors, 'error_notice_announcement_pending', { pull });
+    return err({ ...waiting, retry: 'temporary', progress: 'not_sent' });
+  }
+  const earliest =
+    announced.value === undefined
+      ? await earliestThread(database, notifier, message.subscriber, notice.pulls)
+      : ok(announced.value);
+  if (!earliest.ok) return earliest;
+  const thread = earliest.value;
+  return ok(thread === undefined ? delivery : { ...delivery, notice: { ...notice, thread } });
 }
 
 /**
@@ -725,7 +795,7 @@ async function postOnce(
 }
 
 /**
- * Delivers one notice once, where the reporting table routes its kind of message: with no notifier, or on a mount that does not carry it, it is skipped, so a mail list never gets a channel post and a chat never gets a mail for the admins; a held update is never posted, as the ask after it says it, and settles in its question's thread; a first notifier's row is first copied to every other notifier mount, on each attempt, so its failure never stops theirs; a retried row first asks the notifier whether its operation id was already posted, so a crash between the post and the settle never posts twice; an ask waits for the question it follows and never posts on its own; a review done replies under the announcement of its pull request that the same mount posted, waiting while that announcement still waits to post; a message for one person goes to them in chat, and when they cannot be reached there it fails for good, so the run's journal notes it, never to a channel.
+ * Delivers one notice once, where the reporting table routes its kind of message: with no notifier, or on a mount that does not carry it, it is skipped, so a mail list never gets a channel post and a chat never gets a mail for the admins; a held update is never posted, as the ask after it says it, and settles in its question's thread; a first notifier's row is first copied to every other notifier mount, on each attempt, so its failure never stops theirs; a retried row first asks the notifier whether its operation id was already posted, so a crash between the post and the settle never posts twice; an ask waits for the question it follows and never posts on its own; a review done replies in a channel thread about its pull request, under its latest announcement by the same mount, waiting while that announcement still waits to post, else under that mount's earliest other channel post about it, and is posted on its own only when there is none; a message for one person goes to them in chat, and when they cannot be reached there it fails for good, so the run's journal notes it, never to a channel.
  * @param database The typed database.
  * @param notifier The notifier extension of the row's mount, or undefined when none is mounted.
  * @param message The claimed outbox message, whose id is the operation id.
@@ -754,7 +824,7 @@ export async function deliverNotice(
   if (!posting.value) return ok('skipped');
   const built = await deliveryFrom(database, message, queued.data, runPage);
   if (!built.ok) return built;
-  const placed = await underAnnouncement(database, message, built.value);
+  const placed = await underAnnouncement(database, notifier, message, built.value);
   if (!placed.ok) return placed;
   const { notice } = placed.value;
   const held = queued.data.kind === 'question_update' && queued.data.held === true;
