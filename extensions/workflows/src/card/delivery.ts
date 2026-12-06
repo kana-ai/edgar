@@ -349,7 +349,7 @@ function parkSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 7,
       kind: 'local',
       show: true,
-      jumps: ['ci-fix', 'ready', 'ended'],
+      jumps: ['ci-fix', 'retake', 'ended'],
       input: cardAnswers['ci-park'],
       output: z.union([Drafted, Halt]),
       run: (context, answer) => unparked(ports, context, answer),

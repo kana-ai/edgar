@@ -465,7 +465,10 @@ function linked(
  * @param publicAddress The address kept images are linked under, or null.
  * @returns The lines, each section and note followed by a blank line, or none when no provider gave one.
  */
-function evidenceLines(evidence: BodyInput['evidence'], publicAddress: string | null): string[] {
+export function evidenceLines(
+  evidence: BodyInput['evidence'],
+  publicAddress: string | null,
+): string[] {
   return evidence.flatMap((entry) => {
     if ('failure' in entry)
       return [

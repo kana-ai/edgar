@@ -114,8 +114,8 @@ async function entryOf(
 }
 
 /** What the providers are asked to show: the state whose checkout holds the change, the paths it touched, and the head it is taken again at, if it is not the first time. */
-interface Shown<State> {
-  readonly state: State;
+interface Shown {
+  readonly state: Pick<z.infer<typeof Reviewed>, 'project' | 'slot'>;
   readonly changedPaths: readonly string[];
   readonly take?: string;
 }
@@ -133,7 +133,7 @@ interface Shown<State> {
 async function askedAll(
   ports: Pick<CardPorts, 'evidence' | 'keep' | 'missed' | 'sandbox'>,
   context: StepContext,
-  { state, changedPaths, take }: Shown<z.infer<typeof Reviewed>>,
+  { state, changedPaths, take }: Shown,
   signal: AbortSignal,
   seconds: number,
 ): Promise<EvidenceEntry[]> {
@@ -219,9 +219,28 @@ export async function retaken(
   const { head } = state;
   const untouched = state.repairs === 0 && state.catchUp.count === 0 && state.handed === undefined;
   if (ports.evidence.size === 0 || untouched || state.shown === head) return ok(state);
-  const tree = await ports.tree(state.slot, signal);
-  if (!tree.ok) return ok({ ...state, evidence: unread(ports, context, tree.error), shown: head });
-  const asked = { state, changedPaths: tree.value.changed, take: head };
-  const evidence = await askedAll(ports, context, asked, signal, seconds);
+  const evidence = await takenAgain(ports, context, { state, head }, signal, seconds);
   return ok({ ...state, evidence, shown: head });
+}
+
+/**
+ * Asks every provider again what the checkout shows at a head pushed after the first collection, with the paths the checkout then changes; a checkout that cannot be read leaves each provider's code, never an older image.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param at The state whose checkout holds the head, and the head.
+ * @param signal Stops the providers.
+ * @param seconds How long the providers may take together.
+ * @returns Each provider's entry, which names the head.
+ */
+export async function takenAgain(
+  ports: Pick<CardPorts, 'evidence' | 'keep' | 'missed' | 'sandbox' | 'tree'>,
+  context: StepContext,
+  { state, head }: { readonly state: Shown['state']; readonly head: string },
+  signal: AbortSignal,
+  seconds: number,
+): Promise<EvidenceEntry[]> {
+  const tree = await ports.tree(state.slot, signal);
+  if (!tree.ok) return unread(ports, context, tree.error);
+  const asked = { state, changedPaths: tree.value.changed, take: head };
+  return askedAll(ports, context, asked, signal, seconds);
 }

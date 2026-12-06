@@ -88,7 +88,7 @@ export async function repaired(
 }
 
 /**
- * Follows a person's answer to a parked CI repair: one more round goes back to the fixer with the person's instruction kept; stop tells the card the pull request stays a draft and ends the run, unless a revision handed over the push CI failed on: then the pull request is marked a draft with CI stopped, and the run goes back to the merge wait, so a later comment can still revise it.
+ * Follows a person's answer to a parked CI repair: one more round goes back to the fixer with the person's instruction kept; stop tells the card the pull request stays a draft and ends the run, unless a revision handed over the push CI failed on: then the evidence is taken again of that push, the pull request is marked a draft with CI stopped, and the run goes back to the merge wait, so a later comment can still revise it.
  * @param ports The ports.
  * @param context The step's context.
  * @param answer The person's answer.
@@ -100,7 +100,7 @@ export async function unparked(
   answer: z.infer<typeof RetryAnswer>,
 ): Promise<
   Result<
-    Jump<'ci-fix' | 'ready' | 'ended', z.infer<typeof Drafted> | z.infer<typeof Halt>>,
+    Jump<'ci-fix' | 'retake' | 'ended', z.infer<typeof Drafted> | z.infer<typeof Halt>>,
     CallFailure
   >
 > {
@@ -116,7 +116,7 @@ export async function unparked(
       reason: 'real_failures',
       checks: [ci.failing?.check ?? 'CI'],
     };
-    return ok(new Jump('ready', { ...state.value, ci: { ...ci, failing: null, stopped } }));
+    return ok(new Jump('retake', { ...state.value, ci: { ...ci, failing: null, stopped } }));
   }
   const found = problem(errors, 'error_flow_stopped', {
     question: 'the question about failing CI',

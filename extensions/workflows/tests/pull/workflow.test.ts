@@ -5,6 +5,7 @@ import {
   untrusted,
   upstreamId,
   type FeedComment,
+  type EvidenceRequest,
   type Forge,
   type Problem,
   type PullRequest,
@@ -560,6 +561,77 @@ describe('pullReview', () => {
       notice: { summary: `I applied F1 and F2 in ${made.slice(0, 7)}. ${performedText}` },
     });
     expect(state.unfinished).toEqual([]);
+  });
+
+  /**
+   * Mounts a provider that shows one image, named anew each time it is asked.
+   * @param state The world.
+   * @returns The requests it heard.
+   */
+  function pictured(state: World): EvidenceRequest[] {
+    const asked: EvidenceRequest[] = [];
+    const shot = { name: 'desktop-light.png', contents: new Uint8Array([137, 80, 78, 71]) };
+    state.publicAddress = 'https://edgar.example.com';
+    state.evidence.set('screens', {
+      collect: async (request) => {
+        asked.push(request);
+        state.keep = ok({ 'desktop-light.png': `${String(asked.length).repeat(32)}.png` });
+        return ok({ section: '![desktop](evidence:desktop-light.png)', files: [shot] });
+      },
+    });
+    return asked;
+  }
+
+  const picture = (time: number): string =>
+    `https://edgar.example.com/pub/${String(time).repeat(32)}.png`;
+
+  test("takes the pictures of the pull request it reviews, and again of the fixes it pushes to a person's branch, which the one review shows", async () => {
+    const state = world();
+    const asked = pictured(state);
+    reviewing(state, [onHunk]);
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(fixing(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(asked).toHaveLength(2);
+    expect(state.kept.at(-1)).toEqual({
+      mount: 'screens',
+      names: ['desktop-light.png'],
+      take: made,
+    });
+    const [review] = state.reviews;
+    expect(review?.body).toContain(`![desktop](${picture(2)})`);
+    expect(review?.body).toContain(`Taken at \`${made.slice(0, 7)}\`.`);
+    expect(review?.body).not.toContain(picture(1));
+  });
+
+  test('takes no pictures of its own push to a branch the run that opened the pull request holds, which takes them itself', async () => {
+    const state = world();
+    const asked = pictured(state);
+    reviewing(state, [onHunk]);
+    state.effects.fix = [fixTo('tree-2')];
+    state.writers = ['claimed'];
+    const driven = await drive(fixing(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(asked).toHaveLength(1);
+    expect(state.handed).toHaveLength(1);
+    expect(state.reviews[0]?.body).toContain(`![desktop](${picture(1)})`);
+  });
+
+  test('a review posted before the fix shows the first pictures, and its summary the pictures of the push', async () => {
+    const state = world();
+    const asked = pictured(state);
+    state.replies.bounce = upheld;
+    state.answers.push(byAuthor('apply_all'));
+    state.effects.fix = [fixTo('tree-2')];
+    state.onMain.add(base);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(asked).toHaveLength(2);
+    expect(state.reviews[0]?.body).toContain(`![desktop](${picture(1)})`);
+    expect(state.owed.at(-1)?.desired).toStartWith(
+      `I applied F1 in ${made.slice(0, 7)}. ${doneText}\n\n`,
+    );
+    expect(state.owed.at(-1)?.desired).toContain(`![desktop](${picture(2)})`);
   });
 
   test('a finding only a person can check is posted open beside the others and never sent to the fixer', async () => {
@@ -1283,6 +1355,7 @@ describe('pullReview', () => {
       'writer',
       'push',
       'handed',
+      'retake',
       'threaded',
       'replied',
       'ended',
@@ -1420,7 +1493,7 @@ describe('pullReview', () => {
     expectStopped(state, movedText);
   });
 
-  test('a finding the newer commits already fixed is applied with nothing to change: no commit is pushed, also when the tree the fixer left is not the one the review read', async () => {
+  test('a finding the newer commits already fixed is applied with nothing to change: no commit is pushed, also when the tree the fixer left is not the one the review read, and the review keeps its pictures', async () => {
     const chosen = world();
     reviewing(chosen, [onHunk]);
     chosen.answers.push(byAuthor('apply_all'));
@@ -1431,11 +1504,13 @@ describe('pullReview', () => {
       `I found nothing to change for F1. ${unread(newer)} ${doneText}`,
     );
     const first = world();
+    pictured(first);
     reviewing(first, [{ ...onHunk, severity: 'blocker' }]);
     first.effects.bounce = [authorPush(newer)];
     await drive(fixing(first), first, team);
     expect(first.commits).toEqual([]);
     expect(first.reviews).toHaveLength(1);
+    expect(first.reviews[0]?.body).toContain(`![desktop](${picture(1)})`);
     expect(first.reviews[0]?.body).toContain('Nothing left to change on the newer commits.');
     expect(first.reviews[0]?.verdict).toBe('comment');
   });
@@ -2579,6 +2654,7 @@ describe('pullReview', () => {
     expect(names.filter((name) => ['decided', 'park', 'answered'].includes(name))).toEqual([]);
     expect(names.slice(names.indexOf('round'))).toEqual([
       'round',
+      'collect',
       'posted',
       'noted',
       'offered',
@@ -2595,6 +2671,7 @@ describe('pullReview', () => {
       'writer-again',
       'push',
       'handed',
+      'retake',
       'threaded',
       'replied',
       'ended',

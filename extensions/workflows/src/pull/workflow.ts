@@ -20,7 +20,8 @@ import {
   RunInput,
 } from '../shared/state';
 import { roundSteps, verifyStep } from '../card/workflow';
-import { cardAgents } from '../card/catalog';
+import { cardAgents, evidenceSeconds } from '../card/catalog';
+import { collected } from '../card/collect';
 import { agentStep, checksSeconds, idempotent } from '../shared/define';
 import { applyPrompt, discussPrompt, pullReviewPrompt } from '../shared/prompts';
 import { Reply } from '../shared/reply';
@@ -39,6 +40,7 @@ import {
   pushedFixes,
   replied,
   restarted,
+  reviewRetaken,
   started,
   threaded,
   writable,
@@ -92,6 +94,39 @@ function openSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       output: z.union([Reviewable, Halt, Posted]),
       run: (context, state) => passed(ports, context, state),
     }),
+  ];
+}
+
+/**
+ * The evidence, such as screenshots, of the pull request after its review, which the review shows, or of the fixes it pushed to a branch no run holds, which its summary shows.
+ * @param ports The ports.
+ * @param when After the review, or after the push.
+ * @returns The step.
+ */
+function pictureSteps(
+  ports: CardPorts,
+  when: 'collect' | 'retake',
+): readonly Step<unknown, unknown>[] {
+  if (when === 'collect')
+    return [
+      idempotent(
+        'collect',
+        5,
+        { input: Reviewed, output: Reviewed },
+        (state) => state.slot.path,
+        (context, state, signal) => collected(ports, context, state, signal),
+        evidenceSeconds,
+      ),
+    ];
+  return [
+    idempotent(
+      'retake',
+      6,
+      { input: Posted, output: Posted },
+      (state) => state.review.pushed ?? state.pull.head,
+      (context, state, signal) => reviewRetaken(ports, context, state, signal),
+      evidenceSeconds,
+    ),
   ];
 }
 
@@ -269,6 +304,7 @@ function replySteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       output: Posted,
       run: (context, state) => handedFixes(ports, context, state),
     }),
+    ...pictureSteps(ports, 'retake'),
     idempotent(
       'threaded',
       6,
@@ -310,6 +346,7 @@ export function pullReview(ports: CardPorts): Result<Workflow, Problem> {
     steps: [
       ...openSteps(ports),
       ...roundSteps(ports, pullReviewPrompt),
+      ...pictureSteps(ports, 'collect'),
       ...postSteps(ports),
       ...talkSteps(ports),
       ...replySteps(ports),

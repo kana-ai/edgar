@@ -6066,7 +6066,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     expect(Drafted.parse(state.stored.get('ready')).vetting.verdict).toBe('ship');
   });
 
-  test('stopping a CI repair after a push was handed over drafts the pull request and waits for the merge again', async () => {
+  test('stopping a CI repair after a push was handed over takes its pictures again, drafts the pull request and waits for the merge again', async () => {
     const state = pushedTo(shipVetting);
     state.effects.merge = [
       (next) => {
@@ -6083,6 +6083,8 @@ describe('every push to its own pull request ends with one fresh decision on tha
     expect(driven.reached.slice(driven.reached.indexOf('ci-park'))).toEqual([
       'ci-park',
       'ci-answered',
+      'retake',
+      'revet-gate',
       'ready',
       'ready-next',
       'watch',

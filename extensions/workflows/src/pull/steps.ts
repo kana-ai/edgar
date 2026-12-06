@@ -31,6 +31,9 @@ import { bounded, verified } from '../card/checks';
 import { comment, halted } from '../card/tracker';
 import { FixAnswer } from '../card/loop';
 import { unjudged } from '../card/revet';
+import { evidenceLines } from '../card/body';
+import { collectSeconds } from '../card/catalog';
+import { takenAgain } from '../card/collect';
 import { carried, reread, type Reply } from '../shared/reply';
 import { performedText, plain, reviewDone } from '../shared/messages';
 import type { CardPorts, MergeFacts, SlotFacts, TreeFacts, WriterClaim } from '../shared/ports';
@@ -607,7 +610,7 @@ export async function passed(
 }
 
 /**
- * Goes on to the fix of the same findings on the head the run caught up with, keeping the review and the person's words, with the new checkout, the checks that ran there and the tree they left as what the fix is judged against. When the checks could not run there, a review not posted yet goes on to be posted saying so, and otherwise the pull request is told and the run ends.
+ * Goes on to the fix of the same findings on the head the run caught up with, keeping the review, its evidence and the person's words, with the new checkout, the checks that ran there and the tree they left as what the fix is judged against. When the checks could not run there, a review not posted yet goes on to be posted saying so, and otherwise the pull request is told and the run ends.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param state The verified or refused state of the new head.
@@ -637,7 +640,8 @@ async function refixed(
   const opened = await carried(ports, context, 'caught-up', Opened);
   if (!opened.ok) return opened;
   const { baseline = '', ...read } = state.context ?? { checks: [], conversation: [], failing: [] };
-  const { rounds, asked, instructions, pull } = stored.value;
+  const { rounds, asked, instructions, pull, evidence } = stored.value;
+  const shown = evidence === undefined ? {} : { evidence };
   const reviewed = review.reviewed ?? pull.head;
   const catchUps = (review.catchUps ?? 0) + 1;
   const tree = baseline === '' ? {} : { tree: baseline };
@@ -649,6 +653,7 @@ async function refixed(
       asked,
       instructions,
       pull: opened.value.pull,
+      ...shown,
       review: { ...review, ...tree, reviewed, catchUps },
     }),
   );
@@ -685,7 +690,7 @@ async function refusedChecks(
 }
 
 /**
- * Reads the fixer's reply: a change goes back to the checks before any push; a refusal pushes nothing, and a review not posted yet goes on to be posted saying why, while otherwise the pull request is told why and the run ends declined.
+ * Reads the fixer's reply: a change goes back to the checks before any push, which read neither the review nor its evidence, kept in the fix step's state; a refusal pushes nothing, and a review not posted yet goes on to be posted saying why, while otherwise the pull request is told why and the run ends declined.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param reply The fixer's reply.
@@ -721,7 +726,8 @@ export async function applied(
     const text = [why, ...unreadText(state)].join(' ');
     return ok(await halted(ports, context, state, text, found, 'source'));
   }
-  const { verify: _verify, pull: _pull, diff: _diff, review: _review, ...proved } = state;
+  const { verify: _verify, pull: _pull, diff: _diff, review: _review, ...rest } = state;
+  const { evidence: _evidence, retook: _retook, ...proved } = rest;
   return ok(new Jump('verify', proved));
 }
 
@@ -834,7 +840,7 @@ const keptOff = {
 } satisfies Record<Exclude<WriterClaim, 'free' | 'claimed'>, string>;
 
 /**
- * Claims the pull request's branch before the push, so only one run writes to it: a person's pull request is free, and one Edgar opened is the review's only while the run that opened it rests with no revision or other review of it under way; while one keeps the push off, the review waits five minutes at a time, an hour at most, and then gives the fixes up, naming what kept them off.
+ * Claims the pull request's branch before the push, so only one run writes to it: a person's pull request is free, which the review keeps so it takes the pictures of its own push, and one Edgar opened is the review's only while the run that opened it rests with no revision or other review of it under way; while one keeps the push off, the review waits five minutes at a time, an hour at most, and then gives the fixes up, naming what kept them off.
  * @param ports The ports.
  * @param context The step's context, whose transaction the claim joins.
  * @param state The posted state, about to push.
@@ -851,8 +857,10 @@ export async function writable(
   >
 > {
   const claim = await ports.claimWriter(context, state.pull.url);
-  const { waits: _waits, ...review } = state.review;
-  if (claim === 'free' || claim === 'claimed') return ok(new Jump('push', { ...state, review }));
+  const { waits: _waits, free: _free, ...review } = state.review;
+  if (claim === 'free')
+    return ok(new Jump('push', { ...state, review: { ...review, free: true } }));
+  if (claim === 'claimed') return ok(new Jump('push', { ...state, review }));
   const waits = (state.review.waits ?? 0) + 1;
   if (waits <= writerWaitLimit)
     return ok(new Jump('writer-wait', { ...state, review: { ...review, waits } }));
@@ -905,6 +913,28 @@ export async function handedFixes(
     vetting: unjudged,
   });
   return ok(state);
+}
+
+/**
+ * Takes the evidence, such as screenshots, again of the fixes the review pushed to a branch no other run holds, such as a person's pull request, so what it posts shows the pushed commit; a pull request whose own run took the push over takes them itself, and a round that pushed nothing takes none.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The posted state after the push.
+ * @param signal Stops the providers.
+ * @returns The state with each provider's new entry and the commit they show, or the state as it was.
+ */
+export async function reviewRetaken(
+  ports: CardPorts,
+  context: StepContext,
+  state: Posted,
+  signal: AbortSignal,
+): Promise<Result<Posted, CallFailure>> {
+  const { pushed, free } = state.review;
+  if (ports.evidence.size === 0 || pushed === undefined || free !== true) return ok(state);
+  if (state.retook === pushed) return ok(state);
+  const at = { state, head: pushed };
+  const evidence = await takenAgain(ports, context, at, signal, collectSeconds);
+  return ok({ ...state, evidence, retook: pushed });
 }
 
 /**
@@ -1040,7 +1070,10 @@ export async function threaded(
   signal: AbortSignal,
 ): Promise<Result<Posted, CallFailure>> {
   if (state.review.moved === true) return ok(state);
-  if (state.review.id === undefined) return summarized(ports, context, state, signal);
+  if (state.review.id === undefined) {
+    const { retook: _retook, ...unposted } = state;
+    return summarized(ports, context, unposted, signal);
+  }
   const forge = forgeOf(ports, state.project.mount);
   if (!forge.ok) return forge;
   const sent = await noteReplies(forge.value, state, appliedReplies(context, state.review), signal);
@@ -1108,7 +1141,8 @@ export async function replied(
   if (review.stopped === undefined && chosen.length > 0 && askIds(review).length > 0)
     return ok(new Jump('noted', { ...state, review }));
   const lines = summaryOf(state);
-  const ended = [...lines, doneText].join(' ');
+  const pictures = state.retook === undefined ? [] : retakenLines(ports, state);
+  const ended = [[...lines, doneText].join(' '), ...pictures].join('\n\n');
   const summed = review.asks !== undefined && !state.asked.includes('apply');
   if (lines.length > 0 && !summed)
     await comment(ports, context, state, 'reviewed', ended, 'source');
@@ -1130,6 +1164,16 @@ export async function replied(
     );
   else await ports.unfinished(context, said);
   return ok(state);
+}
+
+/**
+ * The evidence taken again of the review's push, for its summary, since the review it posted before the push shows the older commit's.
+ * @param ports The ports, with the address kept images are linked under.
+ * @param state The posted state.
+ * @returns The sections, none when no provider gave one.
+ */
+function retakenLines(ports: Pick<CardPorts, 'publicAddress'>, state: Posted): string[] {
+  return evidenceLines(state.evidence ?? [], ports.publicAddress).filter((line) => line !== '');
 }
 
 /** The halts that end a review declined, not failed: one a person or Edgar decided to stop, and an outside author's pull request. */

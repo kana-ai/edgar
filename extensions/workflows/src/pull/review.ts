@@ -13,6 +13,7 @@ import type { StepContext } from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '../error';
 import { bounded } from '../card/checks';
+import { evidenceLines } from '../card/body';
 import { forgeOf } from '../card/push';
 import { carried } from '../shared/reply';
 import { code, plain } from '../shared/messages';
@@ -167,8 +168,9 @@ function failingLine(state: z.infer<typeof Reviewed>): string[] {
   ];
 }
 
-/** What a review says besides its findings: the mark after each finding once a fix ran, the sentences after the list, whether a question about the open findings follows it, and the commit it read, when that is no longer the head it is posted on. */
+/** What a review says besides its findings: the address its kept images are linked under, the mark after each finding once a fix ran, the sentences after the list, whether a question about the open findings follows it, and the commit it read, when that is no longer the head it is posted on. */
 interface Said {
+  readonly publicAddress?: string | null;
   readonly marks?: ReadonlyMap<string, string>;
   readonly lines: readonly string[];
   readonly asking: boolean;
@@ -196,6 +198,9 @@ function reviewBody(
   findings: readonly Entry[],
   said: Said,
 ): string {
+  const pictures = evidenceLines(state.evidence ?? [], said.publicAddress ?? null).filter(
+    (line) => line !== '',
+  );
   const unread = state.rounds.at(-1)?.unreviewed ?? null;
   if (unread !== null)
     return [`I could not review ${head.slice(0, 7)}: ${plain(unread)}`, ...failingLine(state)].join(
@@ -217,6 +222,7 @@ function reviewBody(
     ...(listed.length === 0 ? [] : [listed.join('\n')]),
     ...said.lines,
     ...failingLine(state),
+    ...pictures,
     ...ending,
   ].join('\n\n');
 }
@@ -345,7 +351,10 @@ async function sent(
     const open = findings.open.has(finding.id);
     return { finding, open, note: open && onLines(finding, read.value.hunks, read.value.moved) };
   });
-  const request = requestOf(state, pull.head, entries, said);
+  const request = requestOf(state, pull.head, entries, {
+    ...said,
+    publicAddress: ports.publicAddress,
+  });
   const operation = operationId(`${context.runId}:review`, 0);
   const review = await forge.value.review(
     { ...request, repository, pull: pull.number, operationId: operation },

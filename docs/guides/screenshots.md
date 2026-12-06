@@ -120,6 +120,7 @@ Nothing itself. EDGAR puts the section on the pull request and keeps the picture
 
 ## Limits
 
+- A review of a person's pull request shows its pictures too, and takes them again after it pushes a fix.
 - The pictures are taken again when EDGAR pushes a CI fix, catches the pull request up with its base, or a revision or a review hands its push to the run that opened the pull request. After a person's own push, they are those of the commit before it.
 - One window, 1280 by 800, in light colours. A picture is the whole page, up to 4000 pixels tall.
 - At most 40 pages are looked at, 30 seconds each and 200 seconds for one look, and at most 10 are shown.
