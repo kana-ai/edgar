@@ -286,29 +286,49 @@ function unreadLines(rounds: readonly RoundFacts[]): string[] {
   ];
 }
 
+/** What the review rounds did, as the review fold tells it. */
+interface ReviewFacts {
+  readonly fixed: readonly Finding[];
+  readonly open: readonly Finding[];
+  readonly dropped: readonly Finding[];
+  readonly unread: readonly string[];
+  readonly read: number;
+}
+
+/**
+ * Reads what the review rounds did: the findings fixed, the ones still open, the ones a second reading set aside, the line for a review that did not read the final version, and how many rounds read the change.
+ * @param rounds The review rounds, oldest first; every round but the last had its upheld findings fixed.
+ * @returns The facts.
+ */
+function reviewFacts(rounds: readonly RoundFacts[]): ReviewFacts {
+  return {
+    fixed: rounds.slice(0, -1).flatMap((round) => round.upheld),
+    open: rounds.at(-1)?.upheld ?? [],
+    dropped: rounds.flatMap((round) => round.dropped.map((entry) => entry.finding)),
+    unread: unreadLines(rounds),
+    read: rounds.filter((round) => round.unreviewed === null).length,
+  };
+}
+
 /**
  * Sums up the review rounds, or says review is turned off: how many read the change with the findings upheld, fixed and dropped, then the findings fixed, the ones still open when a person shipped as it is, and each one a second reading set aside; "found nothing" only when the last review read the change and raised nothing at all.
- * @param rounds The review rounds, oldest first; every round but the last had its upheld findings fixed.
+ * @param facts What the rounds did.
  * @param off Whether the project turns review off, so no reviewer read the change.
- * @returns The lines of the section.
+ * @returns The lines of the fold.
  */
-function reviewLines(rounds: readonly RoundFacts[], off: boolean): string[] {
+function reviewLines(facts: ReviewFacts, off: boolean): string[] {
   if (off) return ['Review is turned off for this project, so no reviewer read this change.'];
-  const fixed = rounds.slice(0, -1).flatMap((round) => round.upheld);
-  const open = rounds.at(-1)?.upheld ?? [];
-  const dropped = rounds.flatMap((round) => round.dropped.map((entry) => entry.finding));
-  const unread = unreadLines(rounds);
-  const quiet = fixed.length === 0 && open.length === 0 && unread.length === 0;
-  const read = rounds.filter((round) => round.unreviewed === null).length;
-  const upheld = fixed.length + open.length;
+  const { fixed, open, dropped, unread, read } = facts;
+  const quiet = read > 0 && fixed.length === 0 && open.length === 0 && unread.length === 0;
   return [
     ...(read === 0
       ? []
       : [
-          `${counted(read, 'review round')}: ${counted(upheld, 'finding')} upheld, ${fixed.length} fixed, ${dropped.length} dropped.`,
+          `${counted(read, 'review round')}: ${counted(fixed.length + open.length, 'finding')} upheld, ${fixed.length} fixed, ${dropped.length} dropped.`,
           '',
         ]),
     ...unread,
+    ...(read === 0 && unread.length === 0 ? ['No review round ran on this change.'] : []),
     ...(quiet && dropped.length === 0 ? ['The review found nothing to fix.'] : []),
     ...(quiet && dropped.length > 0 ? ['Nothing was fixed after review.'] : []),
     ...(fixed.length === 0 ? [] : ['Fixed after review:', ...listed(fixed)]),
@@ -319,6 +339,41 @@ function reviewLines(rounds: readonly RoundFacts[], off: boolean): string[] {
       ? []
       : ['', 'Set aside by a second reading, not fixed:', ...listed(dropped)]),
   ].filter((line, index) => index > 0 || line !== '');
+}
+
+/**
+ * Says in a few words what the review did, for the fold's summary a reviewer sees without opening it.
+ * @param facts What the rounds did.
+ * @param off Whether the project turns review off.
+ * @returns The summary after "Code review - ".
+ */
+function reviewSummary(facts: ReviewFacts, off: boolean): string {
+  if (off) return 'turned off for this project';
+  const { fixed, open, dropped, unread, read } = facts;
+  if (read === 0) return 'no review read this change';
+  const rounds = counted(read, 'round');
+  if (fixed.length + open.length + dropped.length + unread.length === 0)
+    return `${rounds}, nothing to fix`;
+  const parts = [
+    `${fixed.length} fixed`,
+    ...(open.length === 0 ? [] : [`${open.length} still open`]),
+    ...(dropped.length === 0 ? [] : [`${dropped.length} set aside`]),
+    ...(unread.length === 0 ? [] : ['the final version not reviewed']),
+  ];
+  return `${rounds}: ${parts.join(', ')}`;
+}
+
+/**
+ * The review's own fold, first among the folds, so a reviewer sees from its summary alone that the review ran and what it did.
+ * @param input The rounds and whether review is off.
+ * @returns The fold's lines.
+ */
+function reviewFold(input: Pick<BodyInput, 'rounds' | 'reviewOff'>): string[] {
+  const facts = reviewFacts(input.rounds);
+  return fold(
+    `Code review - ${reviewSummary(facts, input.reviewOff)}`,
+    reviewLines(facts, input.reviewOff),
+  );
 }
 
 /**
@@ -476,7 +531,7 @@ function decisionLines(decisions: BodyInput['decisions']): string[] {
 }
 
 /**
- * The folded details: why, the cause, the decisions taken before the plan, the other cards it fixes, a notice when the change is large, the rest of what changed and the files, how it was checked, the review, the implementer's notes, the risk and the new tests a reviewer should read.
+ * The folded details: why, the cause, the decisions taken before the plan, the other cards it fixes, a notice when the change is large, the rest of what changed and the files, how it was checked, the implementer's notes, the risk and the new tests a reviewer should read.
  * @param input The body input.
  * @param rest The paragraphs of what changed after the first.
  * @returns The lines inside the fold.
@@ -497,7 +552,6 @@ function detailLines(input: BodyInput, rest: readonly string[]): string[] {
     ...section('Large change', largeLines(input, changed.length)),
     ...section('What changed', [...rest.flatMap((line) => [line, '']), ...files]),
     ...section('How it was checked', checkedLines(input)),
-    ...section('Code review', reviewLines(input.rounds, input.reviewOff)),
     ...section('Notes from the implementer', input.notes === null ? [] : [paragraphs(input.notes)]),
     ...section('Risk', riskLines(input)),
     ...section(
@@ -508,7 +562,7 @@ function detailLines(input: BodyInput, rest: readonly string[]): string[] {
 }
 
 /**
- * Builds a pull request's title and body as reviewers read them: the card and the kind of change, the gist of what changed, why it stays a draft when the verifier held it, the issue it closes, the other parts of a change across repositories and the evidence, such as screenshots, then a fold of what was verified, a fold of what was not, and a fold with the rest.
+ * Builds a pull request's title and body as reviewers read them: the card and the kind of change, the gist of what changed, why it stays a draft when the verifier held it, the issue it closes, the other parts of a change across repositories and the evidence, such as screenshots, then a fold of the code review whose summary says what it did, a fold of what was verified, a fold of what was not, and a fold with the rest.
  * @param input The plan, the card, the card's title, verify's outcome, the CI state, the base proof, the rounds, the untested list and the issue it closes.
  * @returns The title, at most 72 characters after the card's key, and the markdown body.
  */
@@ -524,6 +578,7 @@ export function pullText(input: BodyInput): { readonly title: string; readonly b
     ...(input.closes === null ? [] : [`Closes #${input.closes}.`, '']),
     ...partLines(input.parts),
     ...evidenceLines(input.evidence, input.publicAddress),
+    ...reviewFold(input),
     ...countedFold('Verified', verifiedItems(input)),
     ...countedFold('Not verified', gapItems(input)),
     ...fold('More details', detailLines(input, rest)),
