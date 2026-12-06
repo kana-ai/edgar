@@ -35,5 +35,5 @@ export const NotifyChoice = z.strictObject({
 /** Picks your review level. */
 export const ReviewLevelChoice = z.strictObject({ level: ReviewLevel });
 
-/** Where the test email went: the address you signed in with. */
-export const NotifyTestSent = z.strictObject({ sentTo: z.string().min(1).max(320) });
+/** Where the test email went: the email extension's addresses, or the address you signed in with. */
+export const NotifyTestSent = z.strictObject({ sentTo: z.string().min(1).max(6_500) });

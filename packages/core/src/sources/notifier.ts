@@ -191,7 +191,7 @@ export const notifyEvents = [
   'dailySummary',
 ] as const satisfies readonly NotifyEvent[];
 
-/** Where a person hears about an event: a direct message from the chat extension, or an email to the address they signed in with. */
+/** Where a person hears about an event: a direct message from the chat extension, or an email, which the email extension sends to its own list unless it is set to mail the address they signed in with. */
 export type NotifyChannel = 'chat' | 'email';
 
 /** Every channel, in the order Settings lists them. */
@@ -227,10 +227,11 @@ export interface PersonalAccount {
   readonly handle: string;
 }
 
-/** Sends a notice to one person on the channel it serves, under the service name people know it by (such as the chat product's name); `find` says whether a send whose answer was lost went out, when the channel can tell; `lookup` finds a person's account on the channel by their sign-in address, when the channel can; `holds` says whether a thread is a conversation with one person, on a notifier that can post a notice to one person and follow it in that thread. */
+/** Sends a notice to one person on the channel it serves, under the service name people know it by (such as the chat product's name); `find` says whether a send whose answer was lost went out, when the channel can tell; `lookup` finds a person's account on the channel by their sign-in address, when the channel can; `holds` says whether a thread is a conversation with one person, on a notifier that can post a notice to one person and follow it in that thread; `listed` names the fixed addresses every personal notice goes to instead of the person, on a sender that never sends to anyone else. */
 export interface PersonalSender {
   readonly channel: NotifyChannel;
   readonly service: string;
+  readonly listed?: readonly string[];
   readonly send: (
     delivery: NoticeDelivery,
     to: NoticeRecipient,
