@@ -100,11 +100,11 @@ async function endTaken(
 }
 
 /**
- * Reads the members Edgar itself handed cards of the mount to while their runs wait on them, by card: each card's owed assignee, when it names a person.
+ * Reads the members Edgar itself handed cards of the mount to, each by the run that handed it over, keyed by that run and the card, so a hand-over an earlier run left never counts for a later one.
  * @param database The typed database.
  * @param feed The polled feed.
  * @param tickets The cards.
- * @returns Each handed card's member email, lowercased, or the database failure.
+ * @returns Each handed card's member email, lowercased, by `run:card`, or the database failure.
  */
 async function handedCards(
   database: Database,
@@ -114,23 +114,25 @@ async function handedCards(
   const rows = await read(database, (open) =>
     open
       .selectFrom('owed_writes')
-      .select(['target', 'desired'])
+      .select(['target', 'desired', 'run_id'])
       .where('extension', '=', feed.extension)
       .where('slot', '=', 'assignee')
       .where('target', 'in', tickets)
+      .where('run_id', 'is not', null)
       .execute(),
   );
   if (!rows.ok) return rows;
   const handed = new Map<string, string>();
   for (const row of rows.value) {
     const assignee = typeof row.desired === 'string' ? assigneeOf(row.desired) : undefined;
-    if (assignee?.kind === 'person') handed.set(row.target, assignee.email.toLowerCase());
+    if (assignee?.kind === 'person')
+      handed.set(`${row.run_id ?? ''}:${row.target}`, assignee.email.toLowerCase());
   }
   return ok(handed);
 }
 
 /**
- * Asks the feeder who has the cards whose runs wait on a person, and ends the runs of the cards a person took; a card still with Edgar, with nobody, with the member Edgar handed it to while its run waits on them, or not found is left alone, and a feeder that cannot tell is not asked.
+ * Asks the feeder who has the cards whose runs wait on a person, and ends the runs of the cards a person took; a card still with Edgar, with nobody, with the member that same waiting run handed it to, or not found is left alone, and a feeder that cannot tell is not asked.
  * @param database The typed database.
  * @param feed The polled feed.
  * @param feeder The feed's feeder.
@@ -163,7 +165,7 @@ export async function endTakenRuns(
   const taken = runs.flatMap((each) => {
     const assignee = assigned.value.get(each.ticket);
     if (assignee?.kind !== 'person') return [];
-    const to = handed.value.get(each.ticket);
+    const to = handed.value.get(`${each.run}:${each.ticket}`);
     const ours = to !== undefined && to === assignee.person.email?.toLowerCase();
     return ours ? [] : [{ run: each.run, by: assignee.person }];
   });

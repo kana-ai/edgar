@@ -286,6 +286,31 @@ describe('pollFeed on cards a person took', () => {
     ]);
   });
 
+  test('cancels the run once a person takes a card an earlier run handed to them, since this run handed it to nobody', async () => {
+    const lead3 = { name: 'Lead', email: 'lead@example.com' };
+    const answers = new Map<UpstreamId, Assignee>([
+      [upstreamId.parse('h-3'), { kind: 'person', person: lead3 }],
+    ]);
+    const source = feeder(['h-3', 'h-4'], [ok(answers)]);
+    const project = await waitingOnPeople(source.feeder);
+    const [waiting, earlier] = await runsOf(project);
+    await database()
+      .insertInto('owed_writes')
+      .values({
+        extension: 'cards',
+        target: waiting?.ticket ?? '',
+        slot: 'assignee',
+        desired: jsonb('person:lead@example.com'),
+        run_id: earlier?.id ?? null,
+      })
+      .execute();
+    await pollFeed(database(), options(source.feeder));
+    expect((await runsOf(project)).map((run) => [run.ticket, run.status])).toEqual([
+      ['h-3', 'cancelled'],
+      ['h-4', 'waiting'],
+    ]);
+  });
+
   test('tells the thread once that a person took the card of a run that was sent back', async () => {
     const source = feeder(
       ['c-1'],
