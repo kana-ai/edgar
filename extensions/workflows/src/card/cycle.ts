@@ -718,6 +718,29 @@ async function adopted(
 }
 
 /**
+ * Announces the pull request of a run that ended with it a draft nobody was told of, such as when CI stopped or the merge wait timed out, once a person marked it ready on the forge: the card's opened comment, its move to review and the ready notice, once, as `Announcement.decided` says; any other state or pull request announces nothing.
+ * @param ports The ports that owe the writes and queue the notice.
+ * @param context The transaction the writes join, as the run's.
+ * @param stored The run's newest stored state.
+ * @param pull The pull request as the forge has it now.
+ * @returns Whether it was announced.
+ */
+export async function announceEnded(
+  ports: Pick<CardPorts, 'owe' | 'now' | 'notify'>,
+  context: LocalContext,
+  stored: unknown,
+  pull: PullRequest,
+): Promise<boolean> {
+  const state = Drafted.safeParse(stored);
+  if (!state.success || state.data.unannounced !== true || pull.state !== 'open') return false;
+  const now = pull.draft ? 'draft' : 'ready';
+  const announcement = Announcement.decided(true, now, () => firstWords(state.data));
+  if (announcement === undefined) return false;
+  await announced(ports, context, state.data, announcement);
+  return true;
+}
+
+/**
  * What the first announcement says: the card's comment that the pull request is open, in words that fit what checked it, what CI said and how many images of the change it shows, and the ready notice with the project's notices whose paths the change touched.
  * @param state The drafted state.
  * @returns The words.

@@ -32,11 +32,13 @@ import {
 } from '../../src/card/catalog';
 import { cardAnswers } from '../../src/card/catalog';
 import { cardToPr } from '../../src/card/workflow';
+import { announceEnded } from '../../src/card/cycle';
 import { checksSeconds } from '../../src/shared/define';
 import type { TreeFacts } from '../../src/shared/ports';
 import {
   base,
   drive,
+  locally,
   made,
   moves,
   ports,
@@ -6586,5 +6588,59 @@ describe('what a comment asked Edgar to do itself, the run does once its gates p
   test('an ask for a review of a pull request that stays a draft asks nobody', async () => {
     const state = await asked(held, { review: true });
     expect(state.log).not.toContain('forge:requestReview');
+  });
+});
+
+describe('a run that ended with a draft nobody was told of', () => {
+  const held = {
+    untested: [{ what: 'TLS on every database', why: 'No check reaches a database' }],
+    risk: 'high',
+    riskReason: 'Every database connection now requires TLS, and no check could test that',
+    verdict: 'hold',
+    question: 'Does every database the service reaches accept TLS',
+    recommendation: 'stop',
+  };
+  const pull = {
+    number: 7,
+    url: pullUrl,
+    head: `edgar/${run}`,
+    headSha: made,
+    draft: false,
+    state: 'open',
+  } as const;
+
+  /**
+   * Drives a held draft to its merge wait and returns the state the run would end with, and a fresh world for what comes after.
+   * @returns The stored state and the world.
+   */
+  async function ended(): Promise<{ readonly stored: unknown; readonly after: World }> {
+    const state = world();
+    state.replies.vet = JSON.stringify(held);
+    await drive(flow(state), state, team);
+    return { stored: state.stored.get('watch'), after: world() };
+  }
+
+  test('is announced once when a person marks its pull request ready on the forge', async () => {
+    const { stored, after } = await ended();
+    const told = await locally('ended', (context) =>
+      announceEnded(ports(after), context, stored, pull),
+    );
+    expect(told).toBe(true);
+    expect(comments(after).map(([slot]) => slot)).toEqual([`comment:opened:${run}`]);
+    expect(moves(after)).toEqual(['review']);
+    expect(after.notified.map((entry) => entry.key)).toEqual(['pulls_ready']);
+  });
+
+  test('announces nothing while its pull request is a draft, closed, or was announced', async () => {
+    const { stored, after } = await ended();
+    const announced = { ...z.object({}).loose().parse(stored), unannounced: false };
+    const told = await locally('ended', async (context) => [
+      await announceEnded(ports(after), context, stored, { ...pull, draft: true }),
+      await announceEnded(ports(after), context, stored, { ...pull, state: 'closed' }),
+      await announceEnded(ports(after), context, announced, pull),
+    ]);
+    expect(told).toEqual([false, false, false]);
+    expect(after.owed).toEqual([]);
+    expect(after.notified).toEqual([]);
   });
 });

@@ -672,7 +672,7 @@ export interface RevisedSaid {
 }
 
 /** A point the reviser left to Edgar, as what it asks Edgar to do: mark ready or back to a draft, ask for a review, run the checks again, or move the card to a stage. */
-export type LeftPoint =
+type LeftPoint =
   | { readonly action: 'ready' | 'draft' | 'review' | 'checks' }
   | { readonly action: 'card'; readonly stage: string };
 

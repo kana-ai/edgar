@@ -1,4 +1,4 @@
-import { err, ok, type Problems, type Result, type Schedule } from '@edgar/core';
+import { err, ok, type Forge, type Problems, type Result, type Schedule } from '@edgar/core';
 import { storedAccess } from '@edgar/access';
 import type { AccessSection } from '@edgar/configuration';
 import { read, type Database, type DatabaseFailure } from '@edgar/database';
@@ -24,6 +24,9 @@ import { releaseSlot } from '../sessions/host';
 import { releaseEnded } from '../stacks/leases';
 import type { Stacks } from '../stacks/provider';
 import { pollBounds, pollLoop, watchLoop } from './feeds';
+import { announceEndedDrafts } from '../cards/ended';
+import { notifyOf, oweOf } from '../cards/records';
+import { announceEnded } from '@edgar/extension-workflows';
 import { spendMilliseconds, watchSpend } from './spend';
 import { watchDigests } from './digest';
 import type { DiskFloor } from './disk';
@@ -263,6 +266,25 @@ function releaseTargets(projects: RunOptions['projects']): ReadonlyMap<string, D
 }
 
 /**
+ * Starts the watch on card runs that ended with a draft nobody was told of, so a person marking it ready on the forge announces it once, as `announceEndedDrafts` says.
+ * @param database The worker's database.
+ * @param forges The mounted forges.
+ * @param signal Stops the loop.
+ * @param logger Where a failed pass is logged.
+ * @returns The loop, done once its signal stops it.
+ */
+function endedLoop(
+  database: Database,
+  forges: ReadonlyMap<string, Forge>,
+  signal: AbortSignal,
+  logger: Logger,
+): Promise<void> {
+  const ports = { owe: oweOf(), notify: notifyOf(), now: () => new Date() };
+  const announce = { forges, signal, announce: announceEnded.bind(undefined, ports) };
+  return watchLoop('ended draft', () => announceEndedDrafts(database, announce), signal, logger);
+}
+
+/**
  * Starts the deploy watch, which judges each run waiting for its merged fix against its project's current releases target.
  * @param database The worker's database.
  * @param watch The releases, forges, compare answers, release, stop signal and pass size.
@@ -315,6 +337,7 @@ export async function run(
     sweepOf(root, database, context, options, signal),
     windowLoop(database, options.projects, { ...feeds, ...sources }, logger),
     spendLoop(database, options.spend, signal, logger),
+    endedLoop(database, sources.forges, signal, logger),
     watchLoop('crash', () => breakOnCrashes(database), signal, logger),
     ...peopleLoops(database, options.reminders, context, signal),
     scheduleLoop(database, sources.schedules, signal, logger),

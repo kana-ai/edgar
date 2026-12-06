@@ -30,6 +30,7 @@ import {
   cardMove,
   deploySignal,
   Jump,
+  type LocalContext,
   type QueuedNotice,
   type Step,
   type Workflow,
@@ -103,6 +104,19 @@ const database = new Kysely<Tables>({
     createQueryCompiler: () => new PostgresQueryCompiler(),
   },
 });
+
+/**
+ * Runs a body as one of the run's local steps does, in a transaction of the database that never connects.
+ * @param step The step's name.
+ * @param body The body.
+ * @returns What the body returns.
+ */
+export async function locally<T>(
+  step: string,
+  body: (context: LocalContext) => Promise<T>,
+): Promise<T> {
+  return database.transaction().execute((transaction) => body({ runId: run, step, transaction }));
+}
 
 /** Everything the fakes answer with and record; a test changes what it cares about. */
 export interface World {
