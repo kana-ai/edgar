@@ -64,6 +64,7 @@ async function stepWith(
  * @param mergedAt When its pull request merged.
  * @param live The commit and deploy time its fix went live with, if it did.
  * @param extra What its plan adds.
+ * @param card The card's key and link, and the run's settings.
  * @returns The run id.
  */
 async function mergedCard(
@@ -72,16 +73,18 @@ async function mergedCard(
   mergedAt: string,
   live: { readonly commit: string; readonly deployedAt: string } | undefined,
   extra: Readonly<Record<string, Json>> = {},
+  card: { readonly item: Json; readonly settings: Json } = {
+    item: { key: 'WEB-1', url: 'https://tracker.example.com/acme/WEB-1' },
+    settings: {},
+  },
 ): Promise<string> {
   const runId = await seedRun(database, project, {
     status: 'succeeded',
     title,
     started_at: new Date(mergedAt),
     finished_at: new Date(mergedAt),
-    input: {
-      trust: 'team',
-      item: { key: 'WEB-1', url: 'https://tracker.example.com/acme/WEB-1' },
-    },
+    input: { trust: 'team', item: card.item },
+    settings: card.settings,
   });
   await database
     .updateTable('runs')
@@ -156,9 +159,38 @@ await mergedCard(beta, 'Hidden card', '2026-03-01T09:00:00Z', {
   deployedAt: '2026-03-01T10:00:00Z',
 });
 
+const gamma = await seedProject(database, 'gamma');
+const query = { key: 'prod:0a1b2c3d4e5f', url: 'https://logs.example.com/query?project=web' };
+const unfiled = await mergedCard(
+  gamma,
+  'Errors on checkout',
+  '2026-03-01T09:00:00Z',
+  {
+    commit: first,
+    deployedAt: '2026-03-01T10:00:00Z',
+  },
+  {},
+  { item: query, settings: { source: 'logs' } },
+);
+const filedCard = { key: 'ABC-123', url: 'https://tracker.example.com/acme/ABC-123' };
+const filedRun = await mergedCard(
+  gamma,
+  'Timeouts on search',
+  '2026-03-01T08:00:00Z',
+  {
+    commit: first,
+    deployedAt: '2026-03-01T10:00:00Z',
+  },
+  {},
+  { item: query, settings: { source: 'logs', filed: filedCard } },
+);
+
 const viewer = await contextOf('viewer@example.com', {
   default_role: 'none',
-  grants: [{ email: 'viewer@example.com', role: 'viewer', project: 'alpha' }],
+  grants: [
+    { email: 'viewer@example.com', role: 'viewer', project: 'alpha' },
+    { email: 'viewer@example.com', role: 'viewer', project: 'gamma' },
+  ],
 });
 const releases = createReleases({ database });
 
@@ -207,6 +239,19 @@ describe('releases', () => {
       migration: 'Rename the submit option to send.',
     });
     expect(answer.value.nextCursor).toBeNull();
+  });
+
+  test("names a machine finding's card by the card filed for it, and never by the finding's own link", async () => {
+    const answer = await releases({ project: 'gamma', limit: 10 }, viewer);
+    if (!answer.ok) throw new Error(`the releases were refused: ${answer.error.code}`);
+    const cards = new Map(
+      answer.value.releases.flatMap((release) =>
+        release.notes.map((note) => [note.runId, note.card]),
+      ),
+    );
+    expect(cards.get(filedRun)).toEqual(filedCard);
+    expect(cards.get(unfiled)).toEqual({ key: null, url: null });
+    expect(JSON.stringify(answer.value)).not.toContain(query.url);
   });
 
   test('pages through the releases, newest first', async () => {

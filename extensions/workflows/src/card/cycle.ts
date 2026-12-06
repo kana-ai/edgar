@@ -511,10 +511,10 @@ async function described(
   left: Marked | undefined,
 ): Promise<Result<void, CallFailure>> {
   if (forge.editBody === undefined) return ok(undefined);
-  const [pulls, filed] = await Promise.all([ports.parts(context), ports.filed(context)]);
+  const [pulls, naming] = await Promise.all([ports.parts(context), ports.naming(context)]);
   if (!pulls.ok) return pulls;
-  if (!filed.ok) return filed;
-  const { body } = textOf(state, ports, ci, pulls.value, filed.value, left);
+  if (!naming.ok) return naming;
+  const { body } = textOf(state, ports, ci, pulls.value, naming.value, left);
   return forge.editBody(
     {
       repository: state.project.repository,

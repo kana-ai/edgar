@@ -9,11 +9,14 @@ export const ReleasesQuery = z.strictObject({
   limit: z.coerce.number<string | number>().int().min(1).max(50).default(10),
 });
 
-/** One card of a release's notes: why it changed (the card's title), what changed, its impact, and whether it breaks existing use with what a user does to move to it. `changed` and `impact` are null when the run kept no plan. */
+/** One card of a release's notes: why it changed (the card's title), what changed, its impact, and whether it breaks existing use with what a user does to move to it. `changed` and `impact` are null when the run kept no plan; the card's `key` and `url` are null when it may show neither, such as a machine finding whose card is not filed yet. */
 export const ReleaseNote = z.strictObject({
   runId: Identifier,
   why: z.string().max(500),
-  card: z.strictObject({ key: z.string().max(100).nullable(), url: z.string().max(2000) }),
+  card: z.strictObject({
+    key: z.string().max(100).nullable(),
+    url: z.string().max(2000).nullable(),
+  }),
   pull: z.strictObject({ number: z.number().int().min(1), url: z.string().max(2000) }),
   mergedAt: Instant,
   changed: z.string().max(4000).nullable(),

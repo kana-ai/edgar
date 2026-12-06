@@ -35,6 +35,7 @@ import {
   cardMove,
   deploySignal,
   Jump,
+  type CardNaming,
   type LocalContext,
   type QueuedNotice,
   type Step,
@@ -53,7 +54,6 @@ import type {
   DecidedAnswer,
   CloseDecision,
   CardPorts,
-  FiledCard,
   HeardPart,
   PartEnded,
   PartPull,
@@ -250,7 +250,7 @@ export interface World {
   partReads: number;
   /** Each ending this run told the run that planned its change. */
   readonly endedParts: PartEnded[];
-  filed: FiledCard | undefined;
+  naming: CardNaming;
   readonly evidence: Map<string, EvidenceProvider>;
   keep: Result<Readonly<Record<string, string>>, Problem>;
   publicAddress: string | null;
@@ -438,7 +438,7 @@ export function world(): World {
     heardParts: [],
     partReads: 0,
     endedParts: [],
-    filed: undefined,
+    naming: { filed: undefined, machine: false, from: 'github', tracker: 'github' },
     evidence: new Map(),
     keep: ok({}),
     publicAddress: null,
@@ -715,7 +715,7 @@ export function ports(state: World): CardPorts {
       state.moves.push(move);
       return ok(state.movable.includes(move.project) && !state.moveTaken);
     },
-    filed: async () => ok(state.filed),
+    naming: async () => ok(state.naming),
     parts: async () => ok(state.partPulls),
     partsNow: async () => {
       state.partReads += 1;

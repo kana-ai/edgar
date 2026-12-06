@@ -172,6 +172,21 @@ describe('listItem', () => {
     expect([scripted?.ticketKey, scripted?.ticketUrl]).toEqual(['EDG-12', undefined]);
   });
 
+  test('never names or links a machine-written item by its own key or page before its card is filed', () => {
+    const item = { key: 'prod:05d61afc65ba', url: 'https://logs.example.com/day' };
+    const row = listItem(
+      {
+        run: runRecord({ input: { item }, settings: { source: 'logs' } }),
+        project: 'web',
+        requester: null,
+        steps,
+      },
+      now,
+      true,
+    );
+    expect([row.ticketKey, row.ticketUrl]).toEqual([undefined, undefined]);
+  });
+
   test('names what started the run by the first word of its trigger key, else nothing', () => {
     const [retry, bare] = ['retry:run-1:4:0', 'no-prefix'].map(
       (trigger_key) =>

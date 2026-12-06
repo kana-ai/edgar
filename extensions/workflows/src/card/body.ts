@@ -31,7 +31,7 @@ export interface BodyInput {
   readonly rounds: readonly RoundFacts[];
   readonly untested: readonly { readonly what: string; readonly why: string }[];
   readonly closes: number | null;
-  readonly alsoFixes: readonly { readonly title: UntrustedText; readonly url: string }[];
+  readonly alsoFixes: readonly { readonly title: UntrustedText; readonly url?: string }[];
   readonly largeDiffLines: number;
   readonly notes: string | null;
   readonly proofSkipped: string | null;
@@ -592,7 +592,10 @@ function detailLines(input: BodyInput, rest: readonly string[]): string[] {
     ...section('Decisions before the plan', decisionLines(input.decisions)),
     ...section(
       'Also fixes',
-      input.alsoFixes.map((other) => `- ${code(other.title)}: ${scrub(other.url)}`),
+      input.alsoFixes.map(
+        (other) =>
+          `- ${code(other.title)}${other.url === undefined ? '' : `: ${scrub(other.url)}`}`,
+      ),
     ),
     ...section('Large change', largeLines(input, changed.length)),
     ...section('What changed', [...rest.flatMap((line) => [line, '']), ...files]),

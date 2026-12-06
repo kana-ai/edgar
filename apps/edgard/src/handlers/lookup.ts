@@ -1,10 +1,10 @@
 import { WebLink } from '@edgar/contracts';
 import { ok, type Result } from '@edgar/core';
 import { read, type Database, type DatabaseFailure, type JsonValue } from '@edgar/database';
-import { pullSignal } from '@edgar/engine';
+import { namedCard, namingOf, pullSignal } from '@edgar/engine';
 import { sql } from 'kysely';
 import type { Visible } from './projects';
-import { cardKey, cardUrl, sourcePattern } from './format';
+import { cardKey, sourcePattern } from './format';
 import { type CardFacts, type PullEnd, PullEndWord, type RunFacts, type RunRecord } from './record';
 import { pullUrlOf } from './view';
 
@@ -17,7 +17,7 @@ interface TicketFacts {
 }
 
 /**
- * Reads what the tickets of some runs share with their other runs: the newest card key and page one of them stored, the place of each revision among its ticket's revisions, and when its newest revision was created.
+ * Reads what the tickets of some runs share with their other runs: the card of the newest one that stored a key, by the key and page `namedCard` lets it show, the place of each revision among its ticket's revisions, and when its newest revision was created.
  * @param reader The typed database.
  * @param runs The runs.
  * @returns The cards and newest revisions by project and ticket, and the revision numbers by run id.
@@ -31,8 +31,11 @@ async function ticketsOf(reader: Database, runs: readonly RunRecord[]): Promise<
     .selectFrom('runs')
     .distinctOn(['project_id', 'ticket'])
     .select(['project_id', 'ticket'])
-    .select(sql<string>`${cardKey}`.as('key'))
-    .select(cardUrl.as('url'))
+    .select([
+      'settings',
+      sql<string | null>`runs.input #>> '{item,key}'`.as('item_key'),
+      sql<string | null>`runs.input #>> '{item,url}'`.as('url'),
+    ])
     .where('project_id', 'in', projects)
     .where('ticket', 'in', tickets)
     .where(sql<boolean>`${cardKey} is not null`)
@@ -55,7 +58,12 @@ async function ticketsOf(reader: Database, runs: readonly RunRecord[]): Promise<
     .orderBy('id')
     .execute();
   return {
-    cards: new Map(cards.map((card) => [`${card.project_id} ${card.ticket}`, cardOf(card)])),
+    cards: new Map(
+      cards.flatMap((card) => {
+        const named = cardOf(card);
+        return named === undefined ? [] : [[`${card.project_id} ${card.ticket}`, named] as const];
+      }),
+    ),
     origins: await originsOf(reader, projects, tickets),
     revisions: new Map(revisions.map((row) => [row.id, row.revision])),
     newest: new Map(revisions.map((row) => [`${row.project_id} ${row.ticket}`, row.created_at])),
@@ -94,13 +102,23 @@ async function originsOf(
 }
 
 /**
- * Builds a card from the key and page a run stored, keeping the page only when it is an https address.
- * @param card The stored key and page.
- * @returns The card.
+ * Builds a card from the key and page `namedCard` lets a run's card show for text kept inside, the filed card's for a machine-written item and none before it is filed, keeping the page only when it is an https address.
+ * @param card The run's settings and its item's own key and page.
+ * @returns The card, or undefined when it may show no key.
  */
-function cardOf(card: { readonly key: string; readonly url: string | null }): CardFacts {
-  const url = WebLink.safeParse(card.url);
-  return url.success ? { key: card.key, url: url.data } : { key: card.key };
+function cardOf(card: {
+  readonly settings: JsonValue;
+  readonly item_key: string | null;
+  readonly url: string | null;
+}): CardFacts | undefined {
+  const named = namedCard(
+    namingOf(card.settings, undefined),
+    { key: card.item_key ?? undefined, url: card.url ?? undefined },
+    'internal',
+  );
+  if (named.key === undefined) return undefined;
+  const url = WebLink.safeParse(named.url);
+  return url.success ? { key: named.key, url: url.data } : { key: named.key };
 }
 
 /** The pull requests some runs opened, and what became of them, by run id. */

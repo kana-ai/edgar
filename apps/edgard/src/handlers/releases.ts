@@ -2,7 +2,7 @@ import { cardWorkflow, Plan } from '@edgar/extension-workflows';
 import type { OutputOf } from '@edgar/contracts';
 import { err, ok, problem, type FleetRelease, type Problem, type Result } from '@edgar/core';
 import { read, type Database, type DatabaseFailure } from '@edgar/database';
-import { DeployHeard, deploySignal } from '@edgar/engine';
+import { DeployHeard, deploySignal, namedCard, namingOf } from '@edgar/engine';
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { errors } from '../error';
@@ -186,8 +186,8 @@ async function plansOf(
 }
 
 /**
- * Builds a merged card's note from its run, its merge and its plan.
- * @param row The run's id, title and input, and the merge wait's output and finish time.
+ * Builds a merged card's note from its run, its merge and its plan; its card is named as `namedCard` names it, so a machine finding shows the card filed for it, and before that neither key nor link.
+ * @param row The run's id, title, input and settings, and the merge wait's output and finish time.
  * @param plan The run's plan, if it kept one.
  * @returns The note, or undefined when the run is not a merged card.
  */
@@ -196,6 +196,7 @@ function noteOf(
     readonly run_id: string;
     readonly title: string;
     readonly input: unknown;
+    readonly settings: unknown;
     readonly output: unknown;
     readonly finished_at: Date | null;
   },
@@ -204,13 +205,11 @@ function noteOf(
   const merge = MergeOutput.safeParse(row.output);
   const card = CardInput.safeParse(row.input);
   if (!merge.success || !card.success || row.finished_at === null) return undefined;
+  const named = namedCard(namingOf(row.settings, undefined), card.data.item, 'internal');
   return {
     runId: row.run_id,
     why: row.title.slice(0, 500),
-    card: {
-      key: card.data.item.key?.slice(0, 100) ?? null,
-      url: card.data.item.url.slice(0, 2000),
-    },
+    card: { key: named.key?.slice(0, 100) ?? null, url: named.url?.slice(0, 2000) ?? null },
     pull: { number: merge.data.number, url: merge.data.url.slice(0, 2000) },
     mergedAt: row.finished_at.toISOString(),
     changed: plan?.summary ?? null,
@@ -234,7 +233,7 @@ async function mergedCards(
     reader
       .selectFrom('steps as s')
       .innerJoin('runs as r', 'r.id', 's.run_id')
-      .select(['s.run_id', 's.output', 's.finished_at', 'r.title', 'r.input'])
+      .select(['s.run_id', 's.output', 's.finished_at', 'r.title', 'r.input', 'r.settings'])
       .where('r.project_id', '=', project)
       .where('r.workflow', '=', cardWorkflow)
       .where('s.name', '=', mergeStep)

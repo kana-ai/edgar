@@ -20,7 +20,7 @@ import {
   familyOf,
   commentOf,
   decideOf,
-  filedOf,
+  cardNamingOf,
   claimWriterOf,
   handOverOf,
   notifyOf,
@@ -101,18 +101,39 @@ async function stepOf(
     .execute();
 }
 
-describe('the filed port', () => {
-  test("reads the card filed for the run's finding from its settings, and none before it is filed", async () => {
+describe('the naming port', () => {
+  test("reads the card filed for the run's finding, whether a machine wrote it, its tracker and the mount of its feed, and no card before it is filed", async () => {
     const run = await runOf('filed');
-    const read = filedOf(fresh.database);
-    expect(await read({ runId: run, step: 'draft' })).toEqual({ ok: true, value: undefined });
+    const read = cardNamingOf(fresh.database);
+    expect(await read({ runId: run, step: 'draft' })).toEqual({
+      ok: true,
+      value: { filed: undefined, machine: false, from: undefined, tracker: undefined },
+    });
     const filed = { key: 'ABC-7', url: 'https://tracker.example.com/ABC-7' };
+    const project = await fresh.database
+      .selectFrom('runs')
+      .select('project_id')
+      .where('id', '=', run)
+      .executeTakeFirstOrThrow();
+    await fresh.database
+      .insertInto('feeds')
+      .values({
+        project_id: project.project_id,
+        extension: 'scanner',
+        name: 'alerts',
+        settings: jsonb({}),
+        poll_seconds: 60,
+      })
+      .execute();
     await fresh.database
       .updateTable('runs')
-      .set({ settings: jsonb({ tracker: 'linear', filed }) })
+      .set({ settings: jsonb({ tracker: 'board', source: 'scanner', feed: 'alerts', filed }) })
       .where('id', '=', run)
       .execute();
-    expect(await read({ runId: run, step: 'draft' })).toEqual({ ok: true, value: filed });
+    expect(await read({ runId: run, step: 'draft' })).toEqual({
+      ok: true,
+      value: { filed, machine: true, from: 'scanner', tracker: 'board' },
+    });
   });
 });
 
@@ -1715,6 +1736,35 @@ describe('the reviewed port', () => {
 
 describe('the others port', () => {
   /**
+   * Seeds a feed of a project once, named after the mount it reads.
+   * @param project The project id.
+   * @param mount The mount, also the feed's name.
+   * @returns Once seeded.
+   */
+  async function feedOn(project: string, mount: string): Promise<void> {
+    const found = await fresh.database
+      .selectFrom('feeds')
+      .select('id')
+      .where('project_id', '=', project)
+      .where('name', '=', mount)
+      .executeTakeFirst();
+    if (found !== undefined) return;
+    await fresh.database
+      .insertInto('feeds')
+      .values({
+        project_id: project,
+        extension: mount,
+        name: mount,
+        settings: jsonb({}),
+        poll_seconds: 60,
+      })
+      .execute();
+  }
+
+  /** The settings of a run whose card came from the `cards` feed and whose comments go back there. */
+  const onCards = { feed: 'cards', tracker: 'cards' };
+
+  /**
    * Seeds a card run of a project.
    * @param project The project id.
    * @param ticket The run's card.
@@ -1729,11 +1779,14 @@ describe('the others port', () => {
       readonly minutes?: number;
       readonly workflow?: string;
       readonly input?: JsonValue;
+      readonly settings?: Readonly<Record<string, JsonValue>>;
     } = {},
   ): Promise<RunId> {
+    await feedOn(project, 'cards');
     const run = await seedRun(fresh.database, project, {
       ticket,
       title: `Card ${ticket}`,
+      settings: { ...onCards, ...columns.settings },
       status: columns.status ?? 'running',
       ...(columns.status === undefined || columns.status === 'running'
         ? {}
@@ -1769,6 +1822,82 @@ describe('the others port', () => {
       ok([
         { title: 'Card c-new', url: 'https://tracker.example.com/c-new' },
         { title: 'Card c-old', url: 'https://tracker.example.com/c-old' },
+      ]),
+    );
+  });
+
+  test("names a machine finding by the card filed for its run, and by its title alone before that, never by the finding's own link", async () => {
+    const project = await seedProject(fresh.database, 'others-filed');
+    const asking = await carded(project, 'n-own');
+    const query = 'https://logs.example.com/query?project=web&q=severity%3DERROR';
+    const filed = { key: 'ABC-123', url: 'https://tracker.example.com/issue/ABC-123' };
+    const machine = { item: { url: query, key: 'LOG-9' } };
+    await carded(project, 'n-filed', {
+      minutes: 1,
+      input: machine,
+      settings: { source: 'logs', filed },
+    });
+    await carded(project, 'n-unfiled', {
+      minutes: 2,
+      input: machine,
+      settings: { source: 'logs' },
+    });
+    const card = { url: 'https://tracker.example.com/issue/ENG-412', key: 'ENG-412' };
+    await carded(project, 'n-person', { minutes: 3, input: { item: card } });
+    const listed = await transaction(fresh.database, async (open) =>
+      ok(await othersOf()({ runId: asking, step: 'seen', transaction: open })),
+    );
+    expect(listed).toEqual(
+      ok([
+        { title: 'Card n-filed', ...filed },
+        { title: 'Card n-unfiled' },
+        { title: 'Card n-person', ...card },
+      ]),
+    );
+    expect(JSON.stringify(listed)).not.toContain(query);
+  });
+
+  test('names another card by its key and link only to a run whose comments go to the mount that card lives on, so a private card never reaches a public issue', async () => {
+    const project = await seedProject(fresh.database, 'others-public');
+    await feedOn(project, 'issues');
+    const filed = { key: 'ENG-5', url: 'https://board.example.com/issue/ENG-5' };
+    const issue = 'https://issues.example.com/octo/web/issues/9';
+    const onIssues = { feed: 'issues', tracker: 'issues' };
+    await carded(project, 'p-private', {
+      minutes: 3,
+      settings: { feed: 'issues', tracker: 'board', filed },
+    });
+    await carded(project, 'p-issue', {
+      minutes: 2,
+      settings: onIssues,
+      input: { item: { url: issue } },
+    });
+    await carded(project, 'p-card', { minutes: 1 });
+    const seen = async (
+      settings: { readonly feed: string; readonly tracker: string },
+      minutes: number,
+    ) => {
+      const asking = await carded(project, `p-own-${settings.tracker}`, {
+        settings,
+        minutes,
+      });
+      return transaction(fresh.database, async (open) =>
+        ok(await othersOf()({ runId: asking, step: 'seen', transaction: open })),
+      );
+    };
+    expect(await seen(onIssues, 0.5)).toEqual(
+      ok([
+        { title: 'Card p-card' },
+        { title: 'Card p-issue', url: issue },
+        { title: 'Card p-private' },
+      ]),
+    );
+    expect(await seen({ feed: 'issues', tracker: 'board' }, 0)).toEqual(
+      ok([
+        { title: 'Card p-own-issues' },
+        { title: 'Card p-card' },
+        { title: 'Card p-issue' },
+        { title: 'Card p-private', ...filed },
       ]),
     );
   });
@@ -1873,6 +2002,7 @@ describe('the others port', () => {
 
   test('lists only the cards whose run started before this one, so two runs of one ask filed twice never both stand down for each other', async () => {
     const project = await seedProject(fresh.database, 'others-twins');
+    await feedOn(project, 'cards');
     const at = new Date(Date.now() - 60_000);
     const twins = [
       await seedRun(fresh.database, project, {
@@ -1880,6 +2010,7 @@ describe('the others port', () => {
         title: 'Card t-a',
         status: 'running',
         created_at: at,
+        settings: onCards,
         input: { item: { url: 'https://tracker.example.com/t-a' } },
       }),
       await seedRun(fresh.database, project, {
@@ -1887,6 +2018,7 @@ describe('the others port', () => {
         title: 'Card t-b',
         status: 'running',
         created_at: at,
+        settings: onCards,
         input: { item: { url: 'https://tracker.example.com/t-b' } },
       }),
     ].toSorted();
@@ -1922,7 +2054,7 @@ describe('the others port', () => {
     const replay = await carded(project, 'r-own');
     await fresh.database
       .updateTable('runs')
-      .set({ settings: jsonb({ replay: original }) })
+      .set({ settings: jsonb({ ...onCards, replay: original }) })
       .where('id', 'in', [replay, replayed])
       .execute();
     const real = await carded(project, 'r-real');
@@ -1951,7 +2083,7 @@ describe('the others port', () => {
     await carded(project, 'o-after', { minutes: 10 });
     await fresh.database
       .updateTable('runs')
-      .set({ settings: jsonb({ replay: crypto.randomUUID() }) })
+      .set({ settings: jsonb({ ...onCards, replay: crypto.randomUUID() }) })
       .where('id', '=', replay)
       .execute();
     const listed = await transaction(fresh.database, async (open) =>
@@ -2155,6 +2287,42 @@ describe('the claims port', () => {
     if (!listed.ok) throw new Error(listed.error.code);
     return listed.value;
   }
+
+  test("names a claimed machine finding's card by the card filed for its run, never by the finding's own link", async () => {
+    const project = await seedProject(fresh.database, 'claims-named');
+    const asking = await changing(project, 'cn-own', { settings: { tracker: 'board' } });
+    const elsewhere = await changing(project, 'cn-public', { settings: { tracker: 'issues' } });
+    const filed = { key: 'ABC-123', url: 'https://tracker.example.com/issue/ABC-123' };
+    const query = 'https://logs.example.com/query?project=web&q=severity%3DERROR';
+    const claimed = await changing(project, 'cn-filed', {
+      minutes: 2,
+      settings: { source: 'logs', filed, tracker: 'board' },
+    });
+    const unfiled = await changing(project, 'cn-unfiled', {
+      minutes: 1,
+      settings: { source: 'logs', tracker: 'board' },
+    });
+    await fresh.database
+      .updateTable('runs')
+      .set({ input: jsonb({ item: { url: query } }) })
+      .where('id', 'in', [claimed, unfiled])
+      .execute();
+    await transaction(fresh.database, async (open) => {
+      await claimIn(open, claimed);
+      await claimIn(open, unfiled);
+      return ok(undefined);
+    });
+    const named = async (run: RunId) =>
+      (await claimsSeen(run)).map(({ title, key, url }) => ({ title, key, url }));
+    expect(await named(asking)).toEqual([
+      { title: 'Card cn-filed', ...filed },
+      { title: 'Card cn-unfiled', key: undefined, url: undefined },
+    ]);
+    expect(await named(elsewhere)).toEqual([
+      { title: 'Card cn-filed', key: undefined, url: undefined },
+      { title: 'Card cn-unfiled', key: undefined, url: undefined },
+    ]);
+  });
 
   test("lists the open card runs of the project that claimed their branch, or pushed one, with their latest round's lines and pull request", async () => {
     const project = await seedProject(fresh.database, 'claims');
