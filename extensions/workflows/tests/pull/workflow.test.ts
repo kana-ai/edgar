@@ -823,6 +823,28 @@ describe('pullReview', () => {
     ]);
   });
 
+  test.each([
+    ['a non-ASCII name', 'src/caf\\303\\251.ts', 'src/café.ts'],
+    ['a name with a tab', 'src/one\\ttwo.ts', 'src/one\ttwo.ts'],
+  ])(
+    'a finding on lines a hunk shows of a file git quotes for %s becomes a note on its real path',
+    async (_case, quoted, path) => {
+      const state = world();
+      reviewing(state, [{ ...onHunk, path }]);
+      const text = hunked
+        .replace(
+          'diff --git a/src/button.ts b/src/button.ts',
+          `diff --git "a/${quoted}" "b/${quoted}"`,
+        )
+        .replace('--- a/src/button.ts', `--- "a/${quoted}"`)
+        .replace('+++ b/src/button.ts', `+++ "b/${quoted}"`);
+      state.tree = { ...state.tree, text };
+      state.trees.set(head, { ...state.tree, changed: [] });
+      await drive(flow(state), state, team);
+      expect(state.reviews[0]?.notes.map((note) => [note.path, note.start])).toEqual([[path, 11]]);
+    },
+  );
+
   test('a finding on lines a hunk shows becomes a note with its suggestion, one outside a hunk, with no lines, or on a file the base changed does not, and the text lists them all', async () => {
     const state = world();
     const elsewhere = { ...onHunk, id: 'd', path: 'src/menu.ts' };

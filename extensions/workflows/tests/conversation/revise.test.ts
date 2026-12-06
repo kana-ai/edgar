@@ -699,13 +699,24 @@ describe("a revision passes the first change's gates, then hands its push to the
     });
     const driven = await drive(flow(state), state, comment);
     expect(driven.failure).toBeUndefined();
-    const bounce = state.prompts.find((prompt) => prompt.includes('Name every finding above'));
+    const bounce = state.prompts.find((prompt) => prompt.startsWith('Reproduce each finding'));
     expect(bounce).toContain('- left-open-1 src/button.ts [major]: Double submit on Enter');
     expect(bounce).toContain('- left-open-2 src/cache.ts [major]: Stale cache key');
     expect(bounce).not.toContain('Two rounds found the same findings');
     expect(state.handed[0]?.pushed).toMatchObject({
       vetting: { verdict: 'hold', leftOpen: [upheld] },
     });
+  });
+
+  test("a revision's bouncer reads the base to read the change against, its files and size, and the checks with their verdicts on the revised tree", async () => {
+    const state = await revisable();
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    const bounce = state.prompts.find((prompt) => prompt.startsWith('Reproduce each finding'));
+    expect(bounce).toContain('read it with `git diff ');
+    expect(bounce).toContain('Files changed: 1.');
+    expect(bounce).toContain('- src/button.ts\n');
+    expect(bounce).toContain('- unit: `bun test`: passed');
   });
 
   test('the first round reads a left-open finding at the path it keeps, parentheses and all, and gives an id a reviewer already used one of its own', async () => {
@@ -718,7 +729,7 @@ describe("a revision passes the first change's gates, then hands its push to the
       findings: [{ id: 'left-open-1', path: 'src/form.ts', severity: 'major', summary: 'Typo.' }],
     });
     await drive(flow(state), state, comment);
-    const bounce = state.prompts.find((prompt) => prompt.includes('Name every finding above'));
+    const bounce = state.prompts.find((prompt) => prompt.startsWith('Reproduce each finding'));
     expect(bounce).toContain(`- earlier-left-open-1 ${path} [major]: Missing loading state`);
     expect(bounce).toContain('- left-open-1 src/form.ts [major]: Typo.');
   });
@@ -735,7 +746,7 @@ describe("a revision passes the first change's gates, then hands its push to the
     }));
     state.replies.review = JSON.stringify({ findings });
     await drive(flow(state), state, comment);
-    const bounce = state.prompts.find((prompt) => prompt.includes('Name every finding above'));
+    const bounce = state.prompts.find((prompt) => prompt.startsWith('Reproduce each finding'));
     expect(bounce).toContain('- f50 src/form.ts [major]: Finding 50.');
     expect(bounce).not.toContain('left-open-1');
   });

@@ -266,7 +266,7 @@ describe('stage settings in a run', () => {
     expect(bounce).not.toContain('Reproduce each finding in a throwaway copy');
   });
 
-  test('with bounce_reads_first off, the bouncer is told to reproduce every finding as before', async () => {
+  test('with bounce_reads_first off, the bouncer is told to reproduce every finding as before, with the base and the size of the diff too', async () => {
     const state = world();
     await drive(flow(state), state, team);
     const bounce = state.prompts.find((prompt) => prompt.includes('{"upheld": [')) ?? '';
@@ -274,7 +274,7 @@ describe('stage settings in a run', () => {
       bounce.startsWith('Reproduce each finding in a throwaway copy before you uphold it.'),
     ).toBe(true);
     expect(bounce).not.toContain(readFirst);
-    expect(bounce).not.toContain('Files changed:');
+    expect(bounce).toContain('Files changed: 1.');
   });
 
   test('with full_first_review on, round 1 asks for every finding, the next round reviews only what the fix changed, and a full pass comes before the verifier', async () => {

@@ -272,3 +272,24 @@ describe('the commits of the review rounds', () => {
     expect(state.log).not.toContain('forge:commit');
   });
 });
+
+describe('what every bouncer reads of the change', () => {
+  test('each round, the one after a fix too, names the base to read the change against, its files and size on that tree, and the checks with their verdicts', async () => {
+    const state = world();
+    twoRounds(state, (fixing) => {
+      const second = 'diff --git a/src/form.ts b/src/form.ts\n@@ -1 +1 @@\n-a\n+b\n';
+      fixing.tree = { ...fixing.tree, text: `${fixing.tree.text}${second}` };
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const bounces = state.prompts.filter((prompt) => prompt.startsWith('Reproduce each finding'));
+    expect(bounces).toHaveLength(2);
+    for (const prompt of bounces) {
+      expect(prompt).toContain(`read it with \`git diff ${base}\``);
+      expect(prompt).toContain('- unit: `bun test`: passed');
+    }
+    expect(bounces[0]).toContain('Files changed: 1. Lines added: 0. Lines removed: 0.');
+    expect(bounces[1]).toContain('Files changed: 2. Lines added: 1. Lines removed: 1.');
+    expect(bounces[1]).toContain('- src/button.ts\n- src/form.ts\n');
+  });
+});

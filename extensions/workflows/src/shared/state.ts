@@ -11,7 +11,7 @@ import { cardStage, PullWatch } from '@edgar/engine';
 import { z } from 'zod';
 import { FactRef } from '@edgar/agents';
 import { OptionNeeds, Plan, planWaitLimit, type Json } from '../card/plan';
-import { reviewLimits } from '../verdicts/review';
+import { reviewLimits, statPathLimit } from '../verdicts/review';
 import { ProposedClose, waitLimit } from '../verdicts/triage';
 import { prose } from './messages';
 
@@ -559,12 +559,13 @@ export const bouncerFindingLimit = 20;
 /** The most findings one round upholds: every finding the reviewer listed and every problem the bouncer added, so a review that posts them all can always store them. */
 export const upheldLimit = reviewerFindingLimit + bouncerFindingLimit;
 
-/** The size of the change's whole diff against the base, which a round that reviews only a fix keeps too: the files it changes, the lines it adds and removes, and whether it was cut, so the counts cover only its first part. */
+/** The size of the change's whole diff against the base, which a round that reviews only a fix keeps too: the files it changes, the lines it adds and removes, whether it was cut, so the counts cover only its first part, and the paths of the files it changes, up to a limit, which a size stored before they were kept lacks. */
 export const DiffStat = z.strictObject({
   files: z.int().min(0),
   added: z.int().min(0),
   removed: z.int().min(0),
   cut: z.boolean(),
+  paths: z.array(z.string().min(1)).max(statPathLimit).exactOptional(),
 });
 
 /** After the reviewer listed its findings, with the size of the change's whole diff against the base, which a state stored before the size was kept lacks. */
