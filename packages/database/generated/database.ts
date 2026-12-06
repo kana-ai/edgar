@@ -170,6 +170,7 @@ export interface ExtensionState {
 
 export interface FeedItems {
   assigned_to_edgar: boolean | null;
+  assignee_email: string | null;
   author_id: string;
   body: string;
   feed_id: string;

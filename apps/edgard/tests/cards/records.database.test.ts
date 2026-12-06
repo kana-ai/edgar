@@ -33,6 +33,7 @@ import {
   storedOf,
   unfinishedOf,
 } from '../../src/cards/records';
+import { z } from 'zod';
 import { askSubscriber } from '../../src/process/asks';
 import { seedProject, seedRun, seedStep, type RunColumns } from '../handlers/seed';
 
@@ -982,6 +983,249 @@ describe('the owe port for a move', () => {
     expect(
       await movedFor({ workflow: 'card.to-pr', tracker: 'none', statuses }, 'In Progress'),
     ).toEqual([]);
+  });
+});
+
+describe('the owe port for a move that hands the card over', () => {
+  const statuses = { working: 'In Progress', review: 'In Review', waiting: 'Waiting' };
+
+  /** Who asked for a run: their email, and whether they left the workspace. */
+  interface Requester {
+    readonly email: string;
+    readonly left?: boolean;
+  }
+
+  /** How a run to hand a card over for is set up: who asked for it, its feed's settings, and whether a machine wrote its item. */
+  interface Handing {
+    readonly requester?: Requester;
+    readonly feed?: JsonValue;
+    readonly machine?: boolean;
+  }
+
+  /**
+   * Inserts a run of a Linear feed, asked for by a member when one is named.
+   * @param handing Who asked for the run, its feed's settings, and whether a machine wrote its item.
+   * @returns The run.
+   */
+  async function handingRun(handing: Handing): Promise<RunId> {
+    const joined = new Date('2026-01-01T00:00:00Z');
+    const { requester } = handing;
+    const member =
+      requester === undefined
+        ? undefined
+        : await fresh.database
+            .insertInto('members')
+            .values({
+              identity: crypto.randomUUID(),
+              email: requester.email,
+              display_name: 'Ana',
+              created_at: joined,
+              archived_at: requester.left === true ? joined : null,
+            })
+            .returning('id')
+            .executeTakeFirstOrThrow();
+    const project = await seedProject(fresh.database, `handing-${crypto.randomUUID()}`);
+    const feed = handing.feed ?? { workflow: 'card.to-pr', tracker: 'none', statuses };
+    await fresh.database
+      .insertInto('feeds')
+      .values({
+        project_id: project,
+        extension: 'linear',
+        name: 'cards',
+        settings: jsonb(feed),
+        poll_seconds: 60,
+      })
+      .execute();
+    const author = handing.machine === true ? 'finding:acme-scanner:1' : 'person-1';
+    const settings = {
+      mode: 'feeder_team',
+      feed: 'cards',
+      tracker: 'none',
+      intake: { author: { id: author } },
+    };
+    const run = await seedRun(fresh.database, project, {
+      requested_by: member?.id ?? null,
+      settings,
+    });
+    return runIdSchema.parse(run);
+  }
+
+  /**
+   * Owes a move for a run of a Linear feed on a card that may already hold owed writes, and reads back the card's owed status: its state and the assignee the move carries.
+   * @param desired The flow's status write: a stage, or a stage and who the card goes to.
+   * @param handing Who asked for the run, its feed's settings, and whether a machine wrote its item.
+   * @param before The owed writes the card already holds, by slot.
+   * @returns The run and the card's owed state and assignee.
+   */
+  async function handed(
+    desired: string,
+    handing: Handing = {},
+    before: readonly { readonly slot: string; readonly desired: string }[] = [],
+  ): Promise<{ readonly run: RunId; readonly owed: Readonly<Record<string, unknown>> }> {
+    const run = await handingRun(handing);
+    const target = `CARD-${crypto.randomUUID()}`;
+    for (const owed of before)
+      await fresh.database
+        .insertInto('owed_writes')
+        .values({
+          extension: 'linear',
+          target,
+          slot: owed.slot,
+          desired: jsonb(owed.desired),
+          run_id: run,
+        })
+        .execute();
+    const write: OwedWrite = {
+      operationId: 'e'.repeat(32),
+      target: upstreamId.parse(target),
+      slot: 'status',
+      desired,
+      queuedAt: new Date('2026-01-01T00:00:00Z'),
+    };
+    await transaction(fresh.database, async (open) => {
+      await oweOf()({ runId: run, step: 'asked', transaction: open }, write, 'source');
+      return ok(undefined);
+    });
+    const row = await fresh.database
+      .selectFrom('owed_writes')
+      .select('desired')
+      .where('target', '=', target)
+      .where('slot', '=', 'status')
+      .executeTakeFirst();
+    const shown = z.object({ state: z.string(), assignee: z.string().optional() });
+    const status =
+      row === undefined ? undefined : shown.parse(JSON.parse(z.string().parse(row.desired)));
+    const owed =
+      status === undefined
+        ? {}
+        : {
+            status: status.state,
+            ...(status.assignee === undefined ? {} : { assignee: status.assignee }),
+          };
+    return { run, owed };
+  }
+
+  /**
+   * The flow's status write for a move that hands the card over.
+   * @param stage The stage.
+   * @param assignee Who the card goes to.
+   * @returns The desired value.
+   */
+  function move(stage: string, assignee: string): string {
+    return JSON.stringify({ stage, assignee });
+  }
+
+  /**
+   * An earlier owed move on the card that handed it to a person.
+   * @param email The person's email.
+   * @returns The owed write.
+   */
+  function handedTo(email: string): { readonly slot: string; readonly desired: string } {
+    const desired = JSON.stringify({
+      state: 'Waiting',
+      ahead: [],
+      behind: [],
+      stage: 'waiting',
+      assignee: `person:${email}`,
+    });
+    return { slot: 'status', desired };
+  }
+
+  /**
+   * Reads why a run's card kept its assignee, as the run's own journal says it.
+   * @param run The run.
+   * @returns The reasons, oldest first.
+   */
+  async function skipsOf(run: RunId): Promise<readonly string[]> {
+    const rows = await fresh.database
+      .selectFrom('step_events')
+      .select('data')
+      .where('run_id', '=', run)
+      .where('type', '=', 'delivery_skipped')
+      .orderBy('n')
+      .execute();
+    return rows.map((row) => z.object({ reason: z.string() }).parse(row.data).reason);
+  }
+
+  test('moves the card to waiting and hands it to the member who asked for the run, in the same write', async () => {
+    const { owed } = await handed(move('waiting', 'requester'), {
+      requester: { email: 'ana@acme.dev' },
+    });
+    expect(owed).toEqual({ status: 'Waiting', assignee: 'person:ana@acme.dev' });
+  });
+
+  test("leaves the assignee alone when nobody known asked for the run, and says why on the run's own journal", async () => {
+    const { run, owed } = await handed(move('waiting', 'requester'));
+    expect(owed).toEqual({ status: 'Waiting' });
+    expect(await skipsOf(run)).toEqual(['no member to hand the card to']);
+  });
+
+  test('never hands the card to a person who left the workspace', async () => {
+    const left = { email: 'gone@acme.dev', left: true };
+    expect((await handed(move('waiting', 'requester'), { requester: left })).owed).toEqual({
+      status: 'Waiting',
+    });
+    expect(
+      (await handed(move('waiting', 'requester-or-nobody'), { requester: left })).owed,
+    ).toEqual({
+      status: 'Waiting',
+      assignee: 'none',
+    });
+  });
+
+  test("hands a stopped run's card to the member who asked, or to nobody when none did", async () => {
+    const stopped = move('waiting', 'requester-or-nobody');
+    expect((await handed(stopped, { requester: { email: 'bo@acme.dev' } })).owed).toEqual({
+      status: 'Waiting',
+      assignee: 'person:bo@acme.dev',
+    });
+    expect((await handed(stopped)).owed).toEqual({ status: 'Waiting', assignee: 'none' });
+  });
+
+  test("never takes a machine finding's card from its assignee when nobody asked for the run", async () => {
+    const { run, owed } = await handed(move('waiting', 'requester-or-nobody'), { machine: true });
+    expect(owed).toEqual({ status: 'Waiting' });
+    expect(await skipsOf(run)).toEqual(['no member to hand the card to']);
+  });
+
+  test.each([
+    ['a retry or a reply starts working', 'working', 'In Progress'],
+    ['a revision goes back to review', 'review', 'In Review'],
+  ])(
+    'hands the card back to Edgar when %s on a card an EDGAR run handed to a person, only while that person still has it',
+    async (_case, stage, state) => {
+      const { owed } = await handed(move(stage, 'edgar'), {}, [handedTo('ana@acme.dev')]);
+      expect(owed).toEqual({ status: state, assignee: 'back:ana@acme.dev' });
+    },
+  );
+
+  test('leaves the assignee alone on a move back to Edgar when no EDGAR run handed the card to a person', async () => {
+    expect((await handed(move('working', 'edgar'))).owed).toEqual({ status: 'In Progress' });
+    const adopted = { slot: 'assignee', desired: 'self' };
+    expect((await handed(move('working', 'edgar'), {}, [adopted])).owed).toEqual({
+      status: 'In Progress',
+    });
+    const back = JSON.stringify({
+      state: 'In Progress',
+      ahead: [],
+      behind: [],
+      stage: 'working',
+      assignee: 'back:ana@acme.dev',
+    });
+    expect(
+      (await handed(move('working', 'edgar'), {}, [{ slot: 'status', desired: back }])).owed,
+    ).toEqual({
+      status: 'In Progress',
+    });
+  });
+
+  test('changes neither state nor assignee on a feed that names no state for the stage', async () => {
+    const feed = { workflow: 'card.to-pr', tracker: 'none', statuses: { working: 'In Progress' } };
+    const { owed } = await handed(move('waiting', 'requester'), {
+      requester: { email: 'cy@acme.dev' },
+      feed,
+    });
+    expect(owed).toEqual({});
   });
 });
 

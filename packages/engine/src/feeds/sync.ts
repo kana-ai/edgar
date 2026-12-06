@@ -10,6 +10,15 @@ export const cardStage = z.enum(['working', 'review', 'waiting', 'testing', 'don
 /** A column a feeder may move its cards to. */
 export type CardStage = z.infer<typeof cardStage>;
 
+/** Who a move hands its card to: Edgar's own account again, on a card the same run handed to a person; the person who asked for the run, left alone when nobody is known; or that person, and nobody when none is known. */
+const cardAssignee = z.enum(['edgar', 'requester', 'requester-or-nobody']);
+
+/** Who a move hands its card to. */
+export type CardAssignee = z.infer<typeof cardAssignee>;
+
+/** A move that also hands its card over, which a flow owes as a status write in place of the bare stage: the stage, and who the card goes to. */
+export const cardMove = z.strictObject({ stage: cardStage, assignee: cardAssignee });
+
 /** The tracker state a feeder moves its cards to at each stage; a stage it does not name moves nothing. */
 export type FeedStatuses = { readonly [stage in CardStage]?: string | undefined };
 

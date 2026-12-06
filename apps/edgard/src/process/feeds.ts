@@ -30,6 +30,7 @@ import {
   trackerTarget,
   type FeedSync,
   type OwedTarget,
+  type SkipNote,
   type OwedWrite,
   type PollOptions,
   type PollTally,
@@ -88,7 +89,7 @@ function teamOwned(write: OwedWrite): CallFailure {
 }
 
 /**
- * Tells the writes Edgar makes on a mount it feeds from: comments and its seen reaction, which only talk on the run's own item, whose id every flow takes from the run input, the assignee, which only ever takes a card a team member asked Edgar to work on, a group of Edgar's own labels, which says who the card waits on and which stage runs and never touches the team's labels, and a new card, which an `[[investigate]]` entry files and which touches no card a person wrote.
+ * Tells the writes Edgar makes on a mount it feeds from: comments and its seen reaction, which only talk on the run's own item, whose id every flow takes from the run input, the assignee, which only ever takes a card a team member asked Edgar to work on (a move that hands the run's own card to the member it waits on, or back to Edgar, rides on the status write and passes only where status writes do), a group of Edgar's own labels, which says who the card waits on and which stage runs and never touches the team's labels, and a new card, which an `[[investigate]]` entry files and which touches no card a person wrote.
  * @param write The owed write.
  * @returns True for a comment, the seen reaction, the assignee, a group of Edgar's labels or a new card.
  */
@@ -109,15 +110,17 @@ function conversational(write: OwedWrite): boolean {
  * @param trackers The private trackers by mount id.
  * @param conversations The trackers of the mounts Edgar feeds from, by mount id.
  * @param moves The mounts Edgar feeds from whose feeder lets Edgar move its cards.
+ * @param noted Tells a write's run why the write left part of it undone, such as an assignee the tracker has no account for.
  * @returns The owed-write target the engine drains through.
  */
 export function owedTarget(
   trackers: ReadonlyMap<string, Tracker>,
   conversations: ReadonlyMap<string, Tracker> = new Map(),
   moves: ReadonlySet<string> = new Set(),
+  noted?: SkipNote,
 ): OwedTarget {
-  const tracked = trackerTarget(trackers);
-  const talked = trackerTarget(conversations);
+  const tracked = trackerTarget(trackers, noted);
+  const talked = trackerTarget(conversations, noted);
   const pick = (write: OwedWrite): OwedTarget | undefined => {
     if (trackers.has(write.extension)) return tracked;
     if (!conversations.has(write.extension)) return builtInOwedTarget;
@@ -317,12 +320,14 @@ function itemPortsOf(
  * @param mounts The mounted extensions.
  * @param context The host context the capabilities are built with.
  * @param projects The workspace's projects.
+ * @param noted Tells a write's run why the write left part of it undone.
  * @returns The sources, or every capability that failed to build.
  */
 export function sourcesOf(
   mounts: readonly ExtensionMount[],
   context: MountContext,
   projects: readonly Project[],
+  noted?: SkipNote,
 ): Result<Sources, Problems> {
   const { moves, refused, ...feeding } = feederMounts(projects);
   const { feeders, trackers, conversations, ...fed } = itemPortsOf(mounts, context, feeding);
@@ -349,7 +354,7 @@ export function sourcesOf(
     releases: projected.releases,
     evidence: shown.evidence,
     environments: projected.environments,
-    owed: owedTarget(trackers, conversations, moves),
+    owed: owedTarget(trackers, conversations, moves, noted),
     refused,
     notifiers,
     channel,

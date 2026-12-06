@@ -104,7 +104,7 @@ function named(person: Person, role: TicketOwner['role']): TicketOwner {
 }
 
 /**
- * Maps one Linear issue to a feed item, with its text untrusted, its short key such as ENG-412, its priority when it is not normal, and its link rebuilt on linear.app, flagged when it is assigned to the API key's own user.
+ * Maps one Linear issue to a feed item, with its text untrusted, its short key such as ENG-412, its priority when it is not normal, and its link rebuilt on linear.app, flagged when it is assigned to the API key's own user, and naming the email of anyone else it is assigned to.
  * @param issue The issue.
  * @param viewer The id of the API key's user.
  * @returns The feed item.
@@ -113,6 +113,9 @@ function toItem(issue: Issue, viewer: string): FeedItem {
   const priority = priorities.get(issue.priority ?? 0);
   return {
     ...(issue.assignee?.id === viewer ? { assignedToEdgar: true } : {}),
+    ...(issue.assignee === null || issue.assignee.id === viewer
+      ? {}
+      : { assigneeEmail: issue.assignee.email }),
     upstreamId: upstreamId.parse(issue.id),
     ...(issue.identifier === undefined ? {} : { key: issue.identifier }),
     version: issue.updatedAt,

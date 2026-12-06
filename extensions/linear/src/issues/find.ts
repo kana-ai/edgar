@@ -1,4 +1,5 @@
 import {
+  assigneeOf,
   err,
   fromThrowing,
   marker,
@@ -44,9 +45,10 @@ const commentsQuery = `query Find($id: String!, $since: DateTimeOrDuration!, $co
 
 const statusQuery = `query Status($id: String!) { issue(id: $id) { state { name } } }`;
 
-const assigneeQuery = `query Assignee($id: String!) {
+/** Reads who a card is assigned to now, and the API key's own user. */
+export const assigneeQuery = `query Assignee($id: String!) {
   viewer { id }
-  issue(id: $id) { assignee { id } }
+  issue(id: $id) { assignee { id email } }
 }`;
 
 const labelsQuery = `query Labels($id: String!) { issue(id: $id) { labels(first: 100) { nodes { name } } } }`;
@@ -95,9 +97,12 @@ const Seen = z.object({
   }),
 });
 
-const Assignee = z.object({
+/** Who a card is assigned to now, and the API key's own user. */
+export const Assignee = z.object({
   viewer: z.object({ id: z.string().max(100) }),
-  issue: z.object({ assignee: z.object({ id: z.string().max(100) }).nullable() }),
+  issue: z.object({
+    assignee: z.object({ id: z.string().max(100), email: z.string().max(320) }).nullable(),
+  }),
 });
 
 const DesiredLabels = z.array(z.string().min(1).max(200)).max(50);
@@ -107,13 +112,15 @@ const DesiredMove = z.strictObject({
   ahead: z.array(z.string().min(1).max(200)).max(10),
   behind: z.array(z.string().min(1).max(200)).max(10).default([]),
   stage: z.string().min(1).max(20).optional(),
+  assignee: z.string().min(1).max(400).exactOptional(),
 });
 
-/** The state a `status` write moves the card to, the states it leaves a card in, which come after it, and the states it moves a card on from, which come before it. */
+/** The state a `status` write moves the card to, the states it leaves a card in, which come after it, the states it moves a card on from, which come before it, and who the card goes to in the same write, as an assignee write names them, when the move hands it over. */
 export interface StatusMove {
   readonly state: string;
   readonly ahead: readonly string[];
   readonly behind: readonly string[];
+  readonly assignee?: string;
 }
 
 /**
@@ -246,7 +253,7 @@ async function findComment(
 }
 
 /**
- * Reads back a status, labels or "seen" write by comparing the field with the desired value.
+ * Reads back a status, labels or "seen" write by comparing the field with the desired value; a status that also hands the card over is present only once the card's assignee is the one it names too, so a lost assignee change is written again.
  * @param context The key and the fetcher.
  * @param write The owed write.
  * @param signal Cancels the call.
@@ -266,9 +273,10 @@ async function findField(
       signal,
     );
     if (!found.ok) return found;
-    const same =
-      found.value.issue.state.name.toLowerCase() === statusMove(write).state.toLowerCase();
-    return ok(same ? 'present' : 'absent');
+    const move = statusMove(write);
+    const same = found.value.issue.state.name.toLowerCase() === move.state.toLowerCase();
+    if (!same || move.assignee === undefined) return ok(same ? 'present' : 'absent');
+    return findAssignee(context, { ...write, desired: move.assignee }, signal);
   }
   if (write.slot === 'labels') {
     const wanted = labelNames(write);
@@ -301,7 +309,7 @@ async function findField(
 }
 
 /**
- * Reads back an assignee write: present when the card is assigned to the API key's own user.
+ * Reads back an assignee write: present when the card is assigned to whom it names, the API key's own user, the member by their email, or nobody; a hand back is present once the card is Edgar's or no longer with the member it was handed to.
  * @param context The key and the fetcher.
  * @param write The owed write.
  * @param signal Cancels the call.
@@ -320,7 +328,19 @@ async function findAssignee(
     signal,
   );
   if (!found.ok) return found;
-  return ok(found.value.issue.assignee?.id === found.value.viewer.id ? 'present' : 'absent');
+  const now = found.value.issue.assignee;
+  const wanted = assigneeOf(write.desired);
+  const edgar = now?.id === found.value.viewer.id;
+  const holds = (email: string) => now?.email.toLowerCase() === email.toLowerCase();
+  const held =
+    wanted?.kind === 'self'
+      ? edgar
+      : wanted?.kind === 'person'
+        ? holds(wanted.email)
+        : wanted?.kind === 'back'
+          ? edgar || !holds(wanted.email)
+          : now === null;
+  return ok(held ? 'present' : 'absent');
 }
 
 /**

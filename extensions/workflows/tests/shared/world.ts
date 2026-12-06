@@ -2,6 +2,7 @@ import {
   err,
   callKey,
   defaultReviewLevel,
+  fromThrowing,
   ok,
   runId,
   type BodyEdit,
@@ -25,6 +26,7 @@ import {
 import type { Tables } from '@edgar/database';
 import {
   Cancel,
+  cardMove,
   deploySignal,
   Jump,
   type QueuedNotice,
@@ -879,4 +881,22 @@ export function threadPorts(state: World): RevisePorts {
       return state.logTail;
     },
   };
+}
+
+/**
+ * Lists the stages a run moved its card to, each move that hands the card over as its stage and who it goes to, such as `waiting:requester`.
+ * @param state The world.
+ * @returns Each status write's stage, in order.
+ */
+export function moves(state: World): string[] {
+  return state.owed
+    .filter((write) => write.slot === 'status')
+    .map((write) => {
+      const json = fromThrowing(
+        (): unknown => JSON.parse(write.desired),
+        () => undefined,
+      );
+      const move = cardMove.safeParse(json.ok ? json.value : undefined);
+      return move.success ? `${move.data.stage}:${move.data.assignee}` : write.desired;
+    });
 }

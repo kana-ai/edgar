@@ -33,7 +33,17 @@ import { cardAnswers } from '../../src/card/catalog';
 import { cardToPr } from '../../src/card/workflow';
 import { checksSeconds } from '../../src/shared/define';
 import type { TreeFacts } from '../../src/shared/ports';
-import { base, drive, made, ports, run, savedHead, world, type World } from '../shared/world';
+import {
+  base,
+  drive,
+  made,
+  moves,
+  ports,
+  run,
+  savedHead,
+  world,
+  type World,
+} from '../shared/world';
 
 const team = {
   trust: 'team',
@@ -545,10 +555,16 @@ describe('cardToPr', () => {
     expect(driven.failure).toBeUndefined();
     expect(driven.cancelled?.code).toBe('error_flow_declined');
     expect(driven.cancelled?.message).toBe(`Edgar declined the card at triage: ${reason}`);
-    expect(state.log).toEqual(['owe:reaction:seen', 'agent:triage', `owe:comment:ended:${run}`]);
+    expect(state.log).toEqual([
+      'owe:reaction:seen',
+      'agent:triage',
+      `owe:comment:ended:${run}`,
+      'owe:status',
+    ]);
     expect(comments(state)).toEqual([
       [`comment:ended:${run}`, `I won't change any code for this card. ${reason}.`],
     ]);
+    expect(moves(state)).toEqual(['done']);
     expect(state.notified).toEqual([]);
   });
 
@@ -901,7 +917,7 @@ describe('cardToPr', () => {
       ),
     ).toBe(true);
     expect(state.log).toContain('forge:ready');
-    expect(moves(state)[0]).toBe('working');
+    expect(moves(state)[0]).toBe('working:edgar');
   });
 
   describe('a scanner finding triage says is wrong', () => {
@@ -955,6 +971,7 @@ describe('cardToPr', () => {
       ]);
       expect(comments(state).at(-1)?.[1]).toContain(note);
       expect(moves(state)).not.toContain('waiting');
+      expect(moves(state).at(-1)).toBe('done');
       expect(state.log).not.toContain('agent:plan');
     });
 
@@ -1432,29 +1449,26 @@ describe('push', () => {
   });
 });
 
-/**
- * Lists the stages a run moved its card to.
- * @param state The world.
- * @returns Each status write's stage, in order.
- */
-function moves(state: World): readonly string[] {
-  return state.owed.filter((write) => write.slot === 'status').map((write) => write.desired);
-}
-
 describe('card status', () => {
   test('moves a team card to working, review when the pull request is ready, and done on the merge when nothing watches its release, all on its source', async () => {
     const state = world();
     await drive(flow(state), state, team);
-    expect(moves(state)).toEqual(['working', 'review', 'done']);
+    expect(moves(state)).toEqual(['working:edgar', 'review', 'done']);
     expect(state.toSource.filter((slot) => slot === 'status')).toHaveLength(3);
   });
 
-  test('moves the card to waiting while a person is asked, and back to working when the run goes on', async () => {
+  test('moves the card to waiting, handed to the person who asked, while they are asked, and back to working and to Edgar when the run goes on', async () => {
     const state = world();
     state.project = { ...state.project, protected: ['src/**'] };
     state.answers.push({ answer: 'ship' });
     await drive(flow(state), state, team);
-    expect(moves(state)).toEqual(['working', 'waiting', 'working', 'review', 'done']);
+    expect(moves(state)).toEqual([
+      'working:edgar',
+      'waiting:requester',
+      'working:edgar',
+      'review',
+      'done',
+    ]);
   });
 
   test('moves the card to testing on the merge and to done once its merged fix runs, and leaves it in testing when the deploy is overdue', async () => {
@@ -1462,24 +1476,28 @@ describe('card status', () => {
     live.project = { ...live.project, releases };
     live.closed = { ...live.closed, mergeCommit: mergedAs };
     await drive(flow(live), live, team);
-    expect(moves(live)).toEqual(['working', 'review', 'testing', 'done']);
+    expect(moves(live)).toEqual(['working:edgar', 'review', 'testing', 'done']);
     const overdue = world();
     overdue.project = { ...overdue.project, releases };
     overdue.closed = { ...overdue.closed, mergeCommit: mergedAs };
     overdue.heard = { outcome: 'overdue', environment: 'production' };
     await drive(flow(overdue), overdue, team);
-    expect(moves(overdue)).toEqual(['working', 'review', 'testing']);
+    expect(moves(overdue)).toEqual(['working:edgar', 'review', 'testing']);
   });
 
-  test('moves no card for a pull request closed without a merge, nor after a decline', async () => {
+  test('moves the card to waiting, handed to the person who asked, for a pull request a person closed without a merge', async () => {
     const closed = world();
     closed.closed = { ...closed.closed, state: 'closed' };
     await drive(flow(closed), closed, team);
-    expect(moves(closed)).toEqual(['working', 'review']);
-    const stopped = world();
-    stopped.verifyExit = { exitCode: 1, timedOut: false };
-    await drive(flow(stopped), stopped, team);
-    expect(moves(stopped)).toEqual(['working']);
+    expect(moves(closed)).toEqual(['working:edgar', 'review', 'waiting:requester']);
+  });
+
+  test('moves the card to waiting, handed to the person who asked, when its attempts run out and a person must act', async () => {
+    const declined = world();
+    declined.verifyExit = { exitCode: 1, timedOut: false };
+    const driven = await drive(flow(declined), declined, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(moves(declined)).toEqual(['working:edgar', 'waiting:requester']);
   });
 
   test('moves a held change straight to review, since its draft asks nobody', async () => {
@@ -1493,8 +1511,81 @@ describe('card status', () => {
       recommendation: 'stop',
     });
     await drive(flow(state), state, team);
-    expect(moves(state)).toEqual(['working', 'review', 'done']);
+    expect(moves(state)).toEqual(['working:edgar', 'review', 'done']);
   });
+
+  test('moves the card to waiting, handed to the person who asked, when triage says a person must act', async () => {
+    const state = world();
+    const reason = 'The vendor must rotate the key first';
+    state.replies.triage = JSON.stringify({ decision: 'person', reason, facts: [] });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(moves(state)).toEqual(['waiting:requester']);
+  });
+
+  test('moves the card to waiting, handed to the person who asked or to nobody, when a person stops the run', async () => {
+    const state = world();
+    state.project = { ...state.project, protected: ['src/**'] };
+    state.answers.push({ answer: 'stop' });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure?.code).toBe('error_flow_stopped');
+    expect(moves(state)).toEqual([
+      'working:edgar',
+      'waiting:requester',
+      'waiting:requester-or-nobody',
+    ]);
+  });
+
+  test.each([
+    [
+      'done',
+      'needs no code change',
+      JSON.stringify({ decline: 'The setting already does what the card asks' }),
+    ],
+    [
+      'waiting:requester',
+      'leaves only options a person must carry out',
+      JSON.stringify({
+        ask: 'The fix needs a paid plan. I recommend buying the plan.',
+        options: [
+          { id: 'buy', label: 'Buy the paid plan', needs: 'money' },
+          { id: 'keep', label: 'Keep the free plan and accept the risk', needs: 'risk' },
+        ],
+        recommended: 'buy',
+      }),
+    ],
+  ])(
+    "moves the card to %s when the planner's decline %s, by its kind, never by its stage",
+    async (end, _case, reply) => {
+      const state = world();
+      state.replies.plan = reply;
+      const driven = await drive(flow(state), state, team);
+      expect(driven.cancelled?.code).toBe('error_flow_declined');
+      expect(moves(state)).toEqual(['working:edgar', end]);
+    },
+  );
+
+  test('moves the card to waiting, handed to the person who asked, when the implementer declines after its refusals ran out, since a person must act', async () => {
+    const state = world();
+    state.verifyExit = { exitCode: 1, timedOut: false };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(moves(state).at(-1)).toBe('waiting:requester');
+  });
+
+  test.each([
+    ['with triage', true],
+    ['with triage off', false],
+  ])(
+    'takes the card back to Edgar as it starts working it %s, so a card an earlier run handed to a person comes back',
+    async (_case, triage) => {
+      const state = world();
+      const off = { triage: { approval: 'none', enabled: false } } as const;
+      if (!triage) state.project = { ...state.project, stages: off };
+      await drive(flow(state), state, team);
+      expect(moves(state)[0]).toBe('working:edgar');
+    },
+  );
 
   test("never moves an outside author's card", async () => {
     const state = world();
@@ -2550,6 +2641,7 @@ describe('agents can say no', () => {
         "I looked into this and won't change any code. I made no change: the newest release that fits still pins the flagged copy.",
       ],
     ]);
+    expect(moves(state)).toEqual(['working:edgar', 'done']);
   });
 
   test('a plan still found wrong after planning again twice stops the run with a comment', async () => {
@@ -3720,6 +3812,7 @@ describe('cardToPr limits', () => {
     state.paces = [{ lastHour: 2, lastDay: 40, deadline }];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure?.code).toBe('error_pulls_limited');
+    expect(moves(state).at(-1)).toBe('waiting:requester-or-nobody');
     expect(state.drafts).toEqual([]);
     expect(comments(state).at(-1)).toEqual([
       `comment:ended:${run}`,
@@ -4146,7 +4239,7 @@ describe('no question after implementation', () => {
       `comment:draft:${run}`,
       `I opened my pull request ${pullLink} ${heldWhy}`,
     ]);
-    expect(moves(state)).toEqual(['working', 'review', 'done']);
+    expect(moves(state)).toEqual(['working:edgar', 'review', 'done']);
   });
 
   test('a review loop that never gets clean plans again twice, then ends declined with the blocker on the card, asking nobody', async () => {
@@ -4711,7 +4804,7 @@ describe('the verifier judges a held change again once CI passed', () => {
     expect(body).not.toContain('No check ran on this change');
     expect(body).not.toContain('I chose to open this as a draft');
     expect(body).toContain('No CI check builds the image');
-    expect(moves(state)).toEqual(['working', 'review', 'done']);
+    expect(moves(state)).toEqual(['working:edgar', 'review', 'done']);
   });
 
   test("the second judgement's prompt carries the earlier verdict, CI's checks on the head and the card", async () => {

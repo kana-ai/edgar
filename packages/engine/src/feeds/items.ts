@@ -225,6 +225,7 @@ export async function insertItem(
       body: item.body,
       state: item.state,
       assigned_to_edgar: item.assignedToEdgar === true,
+      assignee_email: item.assigneeEmail?.toLowerCase() ?? null,
       ...sightingOf(item),
     })
     .onConflict((conflict) =>

@@ -7,6 +7,7 @@ import { owe } from './owe';
 import { cancelledOf } from './cancelled';
 import { stopKey, turnOf } from './turn';
 import { trackerCard } from '../feeds/mirror';
+import { oweCardMove, stageOfOwed } from '../feeds/moves';
 
 /** What the card is told for each way the engine itself ends a run, as earlier versions handed a card back: why it stopped, whose fault it is, and what a person does next; a failed run can be retried, a parked one waits for a person. */
 const endings = {
@@ -220,7 +221,7 @@ async function tellCard(open: DatabaseTransaction, run: RunId, text: string): Pr
 }
 
 /**
- * Tells a run's card, once, why the engine ended it, in the transaction that ends it, and nobody else: the reporting table tells a stopped run on its card only, never a channel, a thread or a mail; a second pass owes nothing more until a person sends the run back.
+ * Tells a run's card, once, why the engine ended it, and moves it as a stopped run's card moves, in the transaction that ends it, and nobody else: the reporting table tells a stopped run on its card only, never a channel, a thread or a mail; a second pass owes nothing more until a person sends the run back.
  * shortcut: only the run's own card is told, not the other cards its batch carries; tell those too once batched runs end this way often.
  * @param open The transaction that ends the run.
  * @param run The run.
@@ -238,6 +239,45 @@ export async function tellEnded(
   const text = stoppedText(ending, stopped);
   const url = page(run);
   await tellCard(open, run, url === undefined ? text : `${text}\n\n[${linkName(stopped)}](${url})`);
+  await moveStopped(open, run);
+}
+
+/** The part of a run's input that names its cards: its trust, its own card, and the other findings its batch carries. */
+const RunCards = z.object({
+  trust: z.string(),
+  item: z.object({ upstreamId: z.string().min(1) }),
+  riders: z.array(z.object({ upstreamId: z.string().min(1) })).optional(),
+});
+
+/** A stopped run's move: its card waits, with the member who asked for the run, else nobody. */
+const stoppedMove = JSON.stringify({ stage: 'waiting', assignee: 'requester-or-nobody' });
+
+/**
+ * Moves the cards of a team run the engine ended as a step's stop moves them, through the same owed move: to waiting, with the member who asked for the run, else nobody. Only a card the run left working or in review moves, so a run that never took its card, such as a pull request's review, leaves it alone, as it leaves a card a step already handed on, such as to a person for a question; an outside author's card, or a run with no card, never moves.
+ * @param open The transaction that ends the run.
+ * @param run The run.
+ * @returns Once the moves are owed or skipped.
+ */
+async function moveStopped(open: DatabaseTransaction, run: RunId): Promise<void> {
+  const row = await open
+    .selectFrom('runs')
+    .select('input')
+    .where('id', '=', run)
+    .executeTakeFirst();
+  const cards = RunCards.safeParse(row?.input);
+  if (!cards.success || cards.data.trust !== 'team') return;
+  const moved = await open
+    .selectFrom('owed_writes')
+    .select('desired')
+    .where('run_id', '=', run)
+    .where('slot', '=', 'status')
+    .orderBy('id', 'desc')
+    .executeTakeFirst();
+  const stage = stageOfOwed(moved?.desired);
+  if (stage !== 'working' && stage !== 'review') return;
+  const riders = (cards.data.riders ?? []).map((rider) => rider.upstreamId);
+  for (const target of [cards.data.item.upstreamId, ...riders])
+    await oweCardMove(open, run, target, stoppedMove);
 }
 
 /**

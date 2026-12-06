@@ -12,6 +12,7 @@ import {
   type ProviderError,
   type Result,
 } from '@edgar/core';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { graphql } from '../client/graphql';
 import { badAnswer, type Call } from '../client/mapping';
@@ -57,7 +58,10 @@ const Sweep = z.strictObject({
   after: z.string().min(1).max(512).nullable(),
 });
 
-const Position = Sweep.extend({ comments: Sweep.optional() });
+const Position = Sweep.extend({
+  comments: Sweep.optional(),
+  watched: z.string().max(64).optional(),
+});
 
 type Sweep = z.output<typeof Sweep>;
 
@@ -108,17 +112,32 @@ const Answer = z.object({
 const call: Call = { operation: 'issues.list', target: undefined, read: true };
 
 /**
- * Builds the GraphQL comment filter: comments on issues of the configured teams and label, changed after a time; whoever is assigned, so a request to take an unassigned card is read too.
+ * Widens an issue filter to the cards EDGAR runs still work on or wait on, by id, so their assignee or labels never hide them; with none it is the filter as it was.
+ * @param filter The mount's issue filter.
+ * @param watched The cards' ids.
+ * @returns The filter.
+ */
+function orWatched(
+  filter: Record<string, unknown>,
+  watched: readonly string[],
+): Record<string, unknown> {
+  return watched.length === 0 ? filter : { or: [filter, { id: { in: watched } }] };
+}
+
+/**
+ * Builds the GraphQL comment filter: comments on issues of the configured teams and label, and on the cards EDGAR runs still work on or wait on, changed after a time; whoever is assigned, so a request to take an unassigned card is read too.
  * @param options The feeder options.
  * @param updatedAfter The lower bound of the comment sweep, if any.
+ * @param watched The ids of the cards EDGAR runs still work on or wait on.
  * @returns The filter.
  */
 function commentFilterOf(
   options: LinearFeedContext['options'],
   updatedAfter: string | null,
+  watched: readonly string[],
 ): Record<string, unknown> {
   return {
-    issue: filterOf({ ...options, assigned: undefined }, null),
+    issue: orWatched(filterOf({ ...options, assigned: undefined }, null), watched),
     ...(updatedAfter === null ? {} : { updatedAt: { gt: updatedAfter } }),
   };
 }
@@ -139,15 +158,21 @@ function threadOf(comment: Comment, viewer: Viewer): FeedComment['thread'] {
 }
 
 /**
- * Maps one Linear comment to a feed comment, with its text untrusted and its links rebuilt on linear.app, the thread it replies in, and whether it opens by addressing another person; a comment on no issue, or by the API key's own user, is left out. On a mount that takes only the cards assigned to the API key's user, a comment on another card is kept only when it asks that user for work, flagged to adopt the card.
+ * Maps one Linear comment to a feed comment, with its text untrusted and its links rebuilt on linear.app, the thread it replies in, and whether it opens by addressing another person; a comment on no issue, or by the API key's own user, is left out. On a mount that takes only the cards assigned to the API key's user, a comment on another card is kept only when an EDGAR run still works on or waits on that card, or when it asks that user for work, flagged to adopt the card.
  * @param comment The comment.
  * @param viewer The API key's user.
  * @param assigned Whether the mount takes only the cards assigned to that user.
+ * @param watched The ids of the cards EDGAR runs still work on or wait on.
  * @returns The feed comment, or undefined.
  */
-function toComment(comment: Comment, viewer: Viewer, assigned: boolean): FeedComment | undefined {
+function toComment(
+  comment: Comment,
+  viewer: Viewer,
+  assigned: boolean,
+  watched: ReadonlySet<string>,
+): FeedComment | undefined {
   if (comment.issue === null || comment.user?.id === viewer.id) return undefined;
-  const mine = comment.issue.assignee?.id === viewer.id;
+  const mine = comment.issue.assignee?.id === viewer.id || watched.has(comment.issue.id);
   const adopt = assigned && !mine && asksForWork(comment.body, viewer);
   if (assigned && !mine && !adopt) return undefined;
   const thread = threadOf(comment, viewer);
@@ -216,26 +241,72 @@ function advance(
 }
 
 /**
- * Reads one page of issues with the context of its open ones, and one page of comments on those issues, after the saved position; the poll is complete once both sweeps are.
+ * Builds the feed query's variables: the mount's issues and the cards EDGAR runs still work on or wait on, after the issue sweep's lower bound, one page from its cursor, and the comments on them after the comment sweep's.
+ * @param options The feeder options.
+ * @param at Where the issue sweep is.
+ * @param comments Where the comment sweep is.
+ * @param watched The ids of the cards EDGAR runs still work on or wait on.
+ * @returns The variables.
+ */
+function variablesOf(
+  options: LinearFeedContext['options'],
+  at: Sweep,
+  comments: Sweep,
+  watched: readonly string[],
+): Record<string, unknown> {
+  return {
+    filter: {
+      ...orWatched(filterOf(options, null), watched),
+      ...(at.updatedAfter === null ? {} : { updatedAt: { gt: at.updatedAfter } }),
+    },
+    first: pageSize,
+    after: at.after,
+    comments: commentFilterOf(options, comments.updatedAfter, watched),
+    commentsAfter: comments.after,
+  };
+}
+
+/**
+ * Keys the filter a sweep's cursor was read under by the cards it also reads by id.
+ * @param watched The ids, sorted.
+ * @returns A short digest of them, or undefined when there are none, as a position saved before cards were read by id has.
+ */
+function watchedKey(watched: readonly string[]): string | undefined {
+  if (watched.length === 0) return undefined;
+  return createHash('sha256').update(watched.join(',')).digest('hex').slice(0, 32);
+}
+
+/**
+ * Reads where the issue and comment sweeps are; when the watched cards differ from those the saved cursors were read under, each sweep starts again from its lower bound, since a cursor of one filter can skip cards under another.
+ * @param position Where the last page ended.
+ * @param watched The ids of the cards EDGAR runs still work on or wait on, sorted.
+ * @returns Both sweeps, and the key of the filter they now read under.
+ */
+function sweepsOf(position: FeedPosition | null, watched: readonly string[]) {
+  const saved = savedPosition(Position, position, start);
+  const filter = watchedKey(watched);
+  const kept = saved.watched === filter;
+  const at = kept ? saved : { ...saved, after: null };
+  const swept = at.comments ?? { ...start, updatedAfter: at.updatedAfter };
+  return { at, comments: kept ? swept : { ...swept, after: null }, filter };
+}
+
+/**
+ * Reads one page of issues with the context of its open ones, and one page of comments on those issues, after the saved position; the cards EDGAR runs still work on or wait on are read by id in the same page, whatever the mount's filters say, so a card handed to a person or without the label is still heard. The poll is complete once both sweeps are.
  * @param context The options, the key and the fetcher.
  * @param position Where the last page ended.
  * @param signal Cancels the call.
+ * @param watched The ids of the cards EDGAR runs still work on or wait on, sorted, which key the filter the saved cursors were read under.
  * @returns The page, or the classified failure.
  */
 async function pollPage(
   context: LinearFeedContext,
   position: FeedPosition | null,
   signal: AbortSignal,
+  watched: readonly string[],
 ): Promise<Result<PollPage, ProviderError>> {
-  const at = savedPosition(Position, position, start);
-  const comments = at.comments ?? { ...start, updatedAfter: at.updatedAfter };
-  const variables = {
-    filter: filterOf(context.options, at.updatedAfter),
-    first: pageSize,
-    after: at.after,
-    comments: commentFilterOf(context.options, comments.updatedAfter),
-    commentsAfter: comments.after,
-  };
+  const { at, comments, filter } = sweepsOf(position, watched);
+  const variables = variablesOf(context.options, at, comments, watched);
   const token = context.environment.LINEAR_API_KEY;
   const data = await graphql(
     { ...call, fetch: context.fetch, token, query: feedQuery, variables },
@@ -248,7 +319,7 @@ async function pollPage(
   const excluded = new Set(
     (context.options.excludeAssigneeEmails ?? []).map((email) => email.toLowerCase()),
   );
-  const kept = nodes.filter((issue) => !excluded.has(issue.assignee?.email.toLowerCase() ?? ''));
+  const open = nodes.filter((issue) => !excluded.has(issue.assignee?.email.toLowerCase() ?? ''));
   const step = advance(
     at,
     nodes.map((issue) => issue.updatedAt),
@@ -258,20 +329,23 @@ async function pollPage(
     nodes: [],
     pageInfo: { hasNextPage: false, endCursor: null },
   };
-  const swept = advance(
+  const commented = advance(
     comments,
     read.nodes.map((comment) => comment.updatedAt),
     read.pageInfo,
   );
   const viewer = answer.data.viewer;
   const assigned = context.options.assigned === 'me';
-  const items = await itemsOf(context, kept, viewer, signal);
+  const heard = new Set(watched);
+  const items = await itemsOf(context, open, viewer, signal);
   if (!items.ok) return items;
   return ok({
     items: items.value,
-    comments: read.nodes.flatMap((comment) => toComment(comment, viewer, assigned) ?? []),
-    next: feedPosition.parse(JSON.stringify({ ...step.next, comments: swept.next })),
-    complete: step.complete && swept.complete,
+    comments: read.nodes.flatMap((comment) => toComment(comment, viewer, assigned, heard) ?? []),
+    next: feedPosition.parse(
+      JSON.stringify({ ...step.next, comments: commented.next, watched: filter }),
+    ),
+    complete: step.complete && commented.complete,
   });
 }
 
@@ -281,7 +355,8 @@ async function pollPage(
  * @returns The feeder.
  */
 export function linearFeeder(context: LinearFeedContext): Feeder {
-  const poll: Feeder['poll'] = (position, signal) => pollPage(context, position, signal);
+  const poll: Feeder['poll'] = (position, signal, watched = []) =>
+    pollPage(context, position, signal, [...watched].sort());
   const item: Feeder['item'] = (reference, signal) => readCard(context, reference, signal);
   if (context.options.assigned !== 'me') return { poll, item };
   return { poll, item, assignees: (ids, signal) => assigneesOf(context, ids, signal) };

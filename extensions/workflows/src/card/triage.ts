@@ -246,7 +246,7 @@ const unclosedReason =
   'A person chose to close this finding in its scanner, but its mount no longer lets Edgar close findings. A person must close it there';
 
 /**
- * Ends the run on a decline: the reason goes on the card, and for "person" also where questions go.
+ * Ends the run on a decline: the reason goes on the card, and for "person" also where questions go; the card moves to done for "nothing", and to waiting, handed to the person who asked, for "person".
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment and notice join.
  * @param seen The seen state.
@@ -266,7 +266,8 @@ async function declined(
   const found = problem(errors, 'error_flow_declined', { step: 'triage', reason });
   if (decision === 'person')
     await ports.notify(context, declinedNotice(seen.input, reason, ask), 'declined');
-  return halted(ports, context, seen, declinedText('triage', reason), found);
+  const end = decision === 'nothing' ? 'done' : 'person';
+  return halted(ports, context, seen, declinedText('triage', reason), found, undefined, end);
 }
 
 /**
@@ -317,7 +318,7 @@ async function handedToReview(
 }
 
 /**
- * Works the card: it moves to its working stage, and the run goes on to the analysis or the plan.
+ * Works the card: it moves to its working stage and back to Edgar when an EDGAR run handed it to a person who still has it, and the run goes on to the analysis or the plan.
  * @param ports The ports.
  * @param context The step's context, whose transaction the stage joins.
  * @param state The triaged state.
@@ -328,7 +329,7 @@ async function worked(
   context: LocalContext,
   state: z.infer<typeof Triaged>,
 ): Promise<Jump<'analyze' | 'plan', z.infer<typeof Triaged>>> {
-  await moved(ports, context, state, 'working');
+  await moved(ports, context, state, 'working', 'edgar');
   return new Jump(afterTriage(state.project), state);
 }
 
@@ -517,7 +518,7 @@ export async function asked(
     return ok(ended ?? (await declined(ports, context, seen, 'person', unclosedReason)));
   }
   if (answer.answer === 'work') {
-    await moved(ports, context, seen, 'working');
+    await moved(ports, context, seen, 'working', 'edgar');
     const reason =
       answer.text === undefined ? question : `${question}\n\nA person answered: ${answer.text}`;
     return ok(new Jump(afterTriage(seen.project), { ...seen, reason, replan: null }));
