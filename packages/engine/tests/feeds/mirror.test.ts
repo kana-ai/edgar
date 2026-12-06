@@ -118,6 +118,22 @@ describe('filedNotice', () => {
     });
   });
 
+  test('names the source of a review done for its headline, and keeps its card link until the card is filed', () => {
+    const done: Notice = {
+      kind: 'review_done',
+      card: finding,
+      summary: 'Performed the requested review and fixes.',
+      behalf: undefined,
+      pulls: [],
+      risk: undefined,
+    };
+    expect(filedNotice({ source: 'scanner' }, done)).toEqual({
+      ...done,
+      card: { ...finding, source: 'scanner' },
+      source: 'scanner',
+    });
+  });
+
   test("leaves a person's card, a notice with no card, and unreadable settings as they are", () => {
     const health: Notice = { kind: 'health', state: 'daily', summary: 'All good.' };
     expect(filedNotice({ mode: 'feeder_team' }, ready)).toEqual(ready);

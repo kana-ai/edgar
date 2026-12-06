@@ -18,19 +18,19 @@ export type ReportEvent =
   | 'own_fault'
   | 'other';
 
-/** Where one kind of message goes: `none`, the run page and the logs only; `card`, the run's card comment, which the engine owes on its own, so nothing is queued; `channel`, the chat channel the notifier names for its kind, never a mail list, and with `asker` also a direct message to the person who asked for the run, under their choices for that event; `thread`, only the question thread it follows; `person`, only the person who asked for the run, under their choices for `event`: chat when they hear it there and linked an account, and email otherwise, never a channel; with `chat`, a chat message is one the first chat notifier sends and follows in its own thread; `admins`, only the mail list of a mail notifier, which names the workspace's admins. */
+/** Where one kind of message goes: `none`, the run page and the logs only; `card`, the run's card comment, which the engine owes on its own, so nothing is queued; `channel`, the chat channel the notifier names for its kind, never a mail list, and with `asker` also a direct message to the person who asked for the run, under their choices for that event, and with `email` also an email to them when those choices or a missing chat account send it there; `thread`, only the question thread it follows; `person`, only the person who asked for the run, under their choices for `event`: chat when they hear it there and linked an account, and email otherwise, never a channel; with `chat`, a chat message is one the first chat notifier sends and follows in its own thread; `admins`, only the mail list of a mail notifier, which names the workspace's admins. */
 export type Route =
   | { readonly to: 'none' }
   | { readonly to: 'card' }
-  | { readonly to: 'channel'; readonly asker?: NotifyEvent }
+  | { readonly to: 'channel'; readonly asker?: NotifyEvent; readonly email?: true }
   | { readonly to: 'thread' }
   | { readonly to: 'person'; readonly event: NotifyEvent; readonly chat?: true }
   | { readonly to: 'admins' };
 
-/** The one reporting table: where each kind of message goes, so a new kind cannot compile until it chooses, and any kind not here reaches nobody. A ready pull request is announced, and its asker hears it in chat; a review or a request done reaches only its asker; a question only a person can answer, and a decline that needs a person, go to the questions channel once per card, and what follows goes in that thread; a question for a pull request's author reaches them alone by direct message; a stopped run is told on its card only, a cancelled run nowhere; a feed or credential problem a person must fix, and a problem only an admin can fix, such as a reached money cap, a low disk or EDGAR pausing work itself, are mailed to the admins; a self-healing outage, EDGAR's own fault and anything else stay on the run page and in the logs. */
+/** The one reporting table: where each kind of message goes, so a new kind cannot compile until it chooses, and any kind not here reaches nobody. A ready pull request is announced, and its asker hears it in chat; a review done is posted in a thread about its pull request, under its announcement when it has one, and its asker hears it in chat or by email; a request done reaches only its asker; a question only a person can answer, and a decline that needs a person, go to the questions channel once per card, and what follows goes in that thread; a question for a pull request's author reaches them alone by direct message; a stopped run is told on its card only, a cancelled run nowhere; a feed or credential problem a person must fix, and a problem only an admin can fix, such as a reached money cap, a low disk or EDGAR pausing work itself, are mailed to the admins; a self-healing outage, EDGAR's own fault and anything else stay on the run page and in the logs. */
 const reports = {
   pulls_ready: { to: 'channel', asker: 'finished' },
-  review_done: { to: 'person', event: 'finished' },
+  review_done: { to: 'channel', asker: 'finished', email: true },
   run_finished: { to: 'person', event: 'finished' },
   question: { to: 'channel' },
   declined: { to: 'channel' },

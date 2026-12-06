@@ -199,8 +199,14 @@ describe('cardRevise', () => {
         key: 'review_done:c-1',
         notice: {
           kind: 'review_done',
-          summary: 'Applied the changes asked for in review.',
+          summary: 'Performed the requested review and fixes.',
           pulls: [pull],
+          change: 'bug_fix',
+          risk: {
+            level: 'low',
+            reasons: ['The new test covers the only path that changed'],
+            notices: [],
+          },
         },
       },
     ]);
@@ -490,11 +496,11 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(reply).toContain('Double submit on Enter');
     const notice = state.notified.find((each) => each.notice.kind === 'review_done')?.notice;
     const summary = notice?.kind === 'review_done' ? notice.summary : '';
-    expect(summary).not.toBe('Applied the changes asked for in review.');
+    expect(summary).not.toBe('Performed the requested review and fixes.');
     expect(summary).toContain('Double submit on Enter');
   });
 
-  test("a point the reviser did not do is named as not done in the notice, never folded into 'Applied the changes'", async () => {
+  test('a point the reviser did not do is named as not done in the notice, never folded into the line that says all was performed', async () => {
     const state = await revisable();
     state.replies.revise = JSON.stringify({
       ...JSON.parse(doneReply),
@@ -504,7 +510,7 @@ describe("a revision passes the first change's gates, then hands its push to the
     const notice = state.notified.find((each) => each.notice.kind === 'review_done')?.notice;
     const summary = notice?.kind === 'review_done' ? notice.summary : '';
     expect(summary).toContain('Not done: Renaming the module would break two callers.');
-    expect(summary).not.toContain('Applied the changes asked for in review.');
+    expect(summary).not.toContain('Performed the requested review and fixes.');
   });
 
   test('tells the reviser to name every point of the comment as done, answered or not done', async () => {
@@ -554,7 +560,7 @@ describe("a revision passes the first change's gates, then hands its push to the
       `I pushed the change to [octo/example#7](${pull.url}). My verifier held it for a person to check before the merge, since nothing proved this: The new constant. The pull request stays a draft until the checks on that commit pass and I decide again on it.`,
     );
     expect(summaryOf(state)).toBe(
-      'Applied the changes asked for in review. My verifier held it for a person to check before the merge, since nothing proved this: The new constant.',
+      'Performed the requested review and fixes. My verifier held it for a person to check before the merge, since nothing proved this: The new constant.',
     );
   });
 
@@ -642,7 +648,7 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(1);
     expect(state.handed[0]?.pushed).toMatchObject({ vetting: { verdict: 'hold' } });
     expect(replyOf(state)).toContain('My review stopped short of clean:');
-    expect(summaryOf(state)).not.toStartWith('Applied the changes asked for in review.');
+    expect(summaryOf(state)).not.toStartWith('Performed the requested review and fixes.');
   });
 
   test('findings still upheld hold the push with the verifier off, at a fitting risk, are handed over as left open, and the words name the review, never the verifier', async () => {

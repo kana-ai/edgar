@@ -3,6 +3,7 @@ import {
   changeWords,
   endedSaid,
   type HealthState,
+  type MergeRisk,
   type Notice,
   type NoticeCard,
   type NoticePerson,
@@ -80,15 +81,43 @@ function titled(card: NoticeCard): string {
 }
 
 /**
- * The first line of a ready pull request: the kind of change and its summary, then where it came from, as `Bug-fix: summary (source)`.
- * @param notice The pulls ready notice.
+ * The first line of a ready pull request or a review done: the kind of change and its summary, then where it came from, as `Bug-fix: summary (source)`; a review done is summed up by the title of its first pull request, as its announcement was, or by its card's title when it lists none.
+ * @param notice The pulls ready or review done notice.
  * @returns The words.
  */
-function readyWords(notice: Extract<Notice, { readonly kind: 'pulls_ready' }>): string {
+function readyWords(
+  notice: Extract<Notice, { readonly kind: 'pulls_ready' | 'review_done' }>,
+): string {
   const kind = notice.change === undefined ? '' : changeWords[notice.change];
-  const said = notice.summary.trim();
+  const summary =
+    notice.kind === 'pulls_ready'
+      ? notice.summary
+      : (notice.pulls[0]?.title ?? notice.card?.title ?? '');
+  const said = summary.trim();
   const what = kind !== '' && said !== '' ? `${kind}: ${said}` : kind || said;
   return `${what}${fromWords(notice.source ?? notice.card?.source)}`.trim();
+}
+
+/**
+ * The merge risk of a review done, as its chat message says it: the level with each reason, then what a reviewer must know; a low or unrated risk shows only its notices, and nothing without them.
+ * @param risk The risk, if judged.
+ * @returns The lines, one paragraph, or nothing.
+ */
+function riskWords(risk: MergeRisk | undefined): string {
+  if (risk === undefined) return '';
+  const told = [
+    ...new Set(risk.notices.map((notice) => notice.trim()).filter((notice) => notice !== '')),
+  ];
+  const rated = risk.level !== undefined && risk.level !== 'low';
+  if (!rated && told.length === 0) return '';
+  const level = risk.level;
+  const head =
+    level === undefined
+      ? 'Merge risk:'
+      : `Merge risk - ${level.charAt(0).toUpperCase()}${level.slice(1)}:`;
+  const reasons = rated ? risk.reasons.map((reason) => reason.trim()) : [];
+  const lines = [...reasons, ...told].filter((line) => line !== '');
+  return [head, ...lines.map((line) => `- ${line}`)].join('\n');
 }
 
 /**
@@ -125,7 +154,7 @@ function updateLine(update: QuestionUpdate): string {
 }
 
 /**
- * Picks a mail's subject and paragraphs for each kind of notice; a ready pull request or a done review says on whose behalf, by name, and a pull request that stays a draft says so.
+ * Picks a mail's subject and paragraphs for each kind of notice; a ready pull request or a done review leads with the same headline, says on whose behalf, by name, and a pull request that stays a draft says so, and a done review shows its merge risk and ends with what the review did.
  * @param notice The notice.
  * @returns The subject and paragraphs.
  */
@@ -139,12 +168,12 @@ function contentOf(notice: Notice): Content {
       return { subject: `${head}: ${name}`, paragraphs: [name, behalf] };
     }
     case 'review_done': {
-      const name = cardName(notice.card);
+      const name = headline(notice.card, readyWords(notice));
       const asker = notice.behalf === undefined ? 'somebody' : personName(notice.behalf);
       const behalf = asker === 'somebody' ? '' : `On behalf of ${asker}.`;
       return {
         subject: `Review done: ${name || notice.summary}`,
-        paragraphs: [name, behalf, notice.summary],
+        paragraphs: [name, behalf, riskWords(notice.risk), notice.summary],
       };
     }
     case 'question':

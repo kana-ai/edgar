@@ -14,6 +14,7 @@ import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { authorOnlyText, doneText, movedText, unlinkedText } from '../../src/pull/answers';
 import { Posted } from '../../src/pull/state';
+import { performedText } from '../../src/shared/messages';
 import { unjudged } from '../../src/card/revet';
 import { pullReview } from '../../src/pull/workflow';
 import type { TreeFacts } from '../../src/shared/ports';
@@ -556,7 +557,7 @@ describe('pullReview', () => {
     expect(review?.verdict).toBe('comment');
     expect(state.notified.at(-1)).toMatchObject({
       key: `review_done:${run}`,
-      notice: { summary: `I applied F1 and F2 in ${made.slice(0, 7)}.` },
+      notice: { summary: `I applied F1 and F2 in ${made.slice(0, 7)}. ${performedText}` },
     });
     expect(state.unfinished).toEqual([]);
   });
@@ -785,12 +786,14 @@ describe('pullReview', () => {
       key: `review_done:${run}`,
       notice: {
         kind: 'review_done',
-        summary: `I applied F1 in ${made.slice(0, 7)}.`,
+        summary: `I applied F1 in ${made.slice(0, 7)}. ${performedText}`,
+        risk: undefined,
         pulls: [
           { repository: 'octo/example', number: 12, url: team.item.url, title: 'Move the button' },
         ],
       },
     });
+    expect(state.notified.at(-1)?.notice).not.toHaveProperty('change');
   });
 
   test('pushes the fixes as a merge commit with the base when the head does not hold it yet', async () => {
@@ -2142,7 +2145,7 @@ describe('pullReview', () => {
       `I applied F1 and F2 in ${made.slice(0, 7)}. ${doneText}`,
     );
     expect(state.notified.at(-1)).toMatchObject({
-      notice: { summary: `I applied F1 and F2 in ${made.slice(0, 7)}.` },
+      notice: { summary: `I applied F1 and F2 in ${made.slice(0, 7)}. ${performedText}` },
     });
   });
 
@@ -2154,6 +2157,9 @@ describe('pullReview', () => {
     expect(state.commits).toEqual([]);
     expect(state.noteReplies).toEqual([]);
     expect(state.owed.at(-1)?.desired).toBe(`I found nothing to change for F1. ${doneText}`);
+    expect(state.notified.at(-1)).toMatchObject({
+      notice: { summary: 'I found nothing to change for F1.' },
+    });
   });
 
   test("an outside author's pull request is never checked out, reviewed or pushed to, and the run says why on it", async () => {
