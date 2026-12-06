@@ -32,7 +32,7 @@ The tracker can file a new card, and list the open cards that wear a label.
 
 One Linear user for EDGAR, one queue, many projects: a person assigns a card to EDGAR's user, or asks it in a comment, and the card goes to the one project it is about.
 
-- With `assigned: 'me'`, only cards assigned to EDGAR's user become work items, in every team unless `teams` is set.
+- With `assigned: 'me'`, only cards assigned to EDGAR's user become work items, in every team unless `teams` is set. The feeder checks each card's assignee itself, so a card assigned to someone else never becomes one, unless an EDGAR run still works on it.
 - A card assigned to EDGAR's user starts one run. Completed, canceled and duplicate cards start none.
 - A team member can ask EDGAR to take a card not yet assigned to it. The comment mentions EDGAR's user, as `@handle` or a link to its profile, and asks for work with a word such as fix, take, implement, review or change. For example: `@edgar-bot please fix this`, where `edgar-bot` is the handle of EDGAR's Linear user.
 - EDGAR then assigns the card to itself. The assignment is an owed write: it is kept in the database with the comment, sent once, and read back after a lost answer. The next poll takes the card.
