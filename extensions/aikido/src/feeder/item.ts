@@ -245,6 +245,7 @@ function placesOfFiles(issues: readonly Issue[]): Pick<FeedItem, 'places'> {
 
 /**
  * Builds one open work item from issues of a group: its worst issue names it, its newest actionable change versions it, every place listed is fenced as data, a dependency finding may share a change with others and names its fix targets, an item with an issue Aikido gives a patched version for says a fix exists, and says nothing of one otherwise, and its finding is its own id, which the group keeps when it opens again.
+ * shortcut: an issue whose patched_versions is an empty list says nothing of a fix, since Aikido's export does not tell an empty list from an unknown one; set fixable: false for it once Aikido documents that an empty list means no fix exists.
  * @param upstream The item's upstream id.
  * @param group The issue group id.
  * @param listed The issues, at least one, each with the place to name it by.

@@ -182,16 +182,58 @@ function closeRefusal(input: RunInput, close: ProposedClose): string | undefined
 /** What checking a close found: the findings whose own places a proof line quotes, at least one, or why none is closed. */
 export type CloseCheck = { readonly quoted: readonly UpstreamId[] } | { readonly why: string };
 
+/** The file names package managers keep a project's dependencies in, its manifests and lockfiles. */
+const manifests = new Set([
+  'package.json',
+  'package-lock.json',
+  'npm-shrinkwrap.json',
+  'yarn.lock',
+  'pnpm-lock.yaml',
+  'bun.lock',
+  'bun.lockb',
+  'requirements.txt',
+  'pipfile',
+  'pipfile.lock',
+  'poetry.lock',
+  'pyproject.toml',
+  'uv.lock',
+  'go.mod',
+  'go.sum',
+  'cargo.toml',
+  'cargo.lock',
+  'gemfile',
+  'gemfile.lock',
+  'composer.json',
+  'composer.lock',
+  'pom.xml',
+  'build.gradle',
+  'build.gradle.kts',
+  'gradle.lockfile',
+  'packages.lock.json',
+]);
+
 /**
- * Tells whether a proof line is in a place a finding names: the file itself, or a file in its folder, so a manifest at the root names the whole repository.
+ * Splits a path into its folder and its lower-case file name.
+ * @param path The path from the repository's root.
+ * @returns The folder, empty at the root, and the file name.
+ */
+function folderAndName(path: string): readonly [string, string] {
+  const cut = path.lastIndexOf('/');
+  return [cut < 0 ? '' : path.slice(0, cut), path.slice(cut + 1).toLowerCase()];
+}
+
+/**
+ * Tells whether a proof line is in a place a finding names: the file itself, or, when that place is a manifest or lockfile, another manifest beside it, such as the package.json beside a yarn.lock, which says what the project depends on; a code finding's quote must be in the file it flags.
  * @param place The path the finding names.
  * @param path The proof line's path.
  * @returns True when the line is there.
  */
 function inPlace(place: string, path: string): boolean {
   const named = rootPath(place);
-  const folder = named.includes('/') ? named.slice(0, named.lastIndexOf('/')) : '';
-  return path === named || folder === '' || path.startsWith(`${folder}/`);
+  if (path === named) return true;
+  const [folder, name] = folderAndName(named);
+  const [proofFolder, proofName] = folderAndName(path);
+  return manifests.has(name) && manifests.has(proofName) && folder === proofFolder;
 }
 
 /**

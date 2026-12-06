@@ -22,7 +22,7 @@ function findingItem(id: string) {
     url: `https://example.com/${id}`,
     state: 'open',
     findings: [`scanner/${id}`],
-    places: ['src/build/go.mod'],
+    places: ['src/build/image.go'],
   };
 }
 
@@ -267,6 +267,9 @@ describe("the planner's close", () => {
       expect(moves(state).at(-1)).toBe('waiting:requester');
       const said = state.owed.map((write) => write.desired).join('\n');
       expect(said).toContain('What stopped me: No code change is needed');
+      expect(said).not.toContain('accept');
+      expect(moves(state)).not.toContain('done');
+      expect(state.notified).toEqual([]);
     },
   );
 
@@ -361,6 +364,29 @@ describe('the places a finding names', () => {
     const input = { ...finding, item: { ...finding.item, places: ['web/package.json'] } };
     expectWorked(state, await drive(flow(state), state, input));
     expect(state.prompts[1]).toContain('quote code in web/package.json');
+  });
+
+  test('closes a code finding only on a quote in the file it flags, never in a file beside it', async () => {
+    const state = proposing();
+    const input = { ...finding, item: { ...finding.item, places: ['src/build/push.go'] } };
+    expectWorked(state, await drive(flow(state), state, input));
+  });
+
+  test('closes a lockfile finding on a quote in the manifest beside it, and on nothing else beside it', async () => {
+    const manifest = {
+      repository: 'octo/example',
+      path: 'web/package.json',
+      quote: '"lodash": "4.17.21"',
+    };
+    const taken = proposing({ ...close, proof: [manifest] });
+    taken.fileRead = ok('{\n  "dependencies": { "lodash": "4.17.21" }\n}\n');
+    const lockfile = { ...finding, item: { ...finding.item, places: ['web/yarn.lock'] } };
+    const driven = await drive(flow(taken), taken, lockfile);
+    expect(driven.cancelled?.code).toBe('error_flow_decided');
+    const code = { ...manifest, path: 'web/src/index.ts' };
+    const refused = proposing({ ...close, proof: [code] });
+    refused.fileRead = ok('import lodash from "lodash";\n"lodash": "4.17.21"\n');
+    expectWorked(refused, await drive(flow(refused), refused, lockfile));
   });
 
   test('closes nothing for a finding that names no place, as one stored before places were kept', async () => {

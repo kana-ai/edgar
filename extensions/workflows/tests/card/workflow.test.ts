@@ -923,7 +923,7 @@ describe('cardToPr', () => {
   describe('a scanner finding triage says is wrong', () => {
     const finding = {
       ...team,
-      item: { ...team.item, findings: ['scanner/1'], places: ['src/build/go.mod'] },
+      item: { ...team.item, findings: ['scanner/1'], places: ['src/build/image.go'] },
     };
     const note = 'Every caller passes a constant, so no outside text reaches the query';
     const reason = 'I followed the four callers. Each one passes a constant.';
