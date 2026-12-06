@@ -72,7 +72,7 @@ export interface Consented {
 }
 
 /**
- * Settles a question point: Edgar takes the option it decided and the wait reads it the moment it starts, the card hears what it chose and why, and nobody is asked; only a question a person chose to be asked, by their review level or a stage approval their project set, is recorded, posted on the card and sent as a notice. The comment and the decision are keyed on the run, the wait and the count, so each lands once.
+ * Settles a question point: Edgar takes the option it decided and the wait reads it the moment it starts, the card hears what it chose and why, and nobody is asked; only a question a person chose to be asked, by their review level or a stage approval their project set, is recorded, posted on the card and sent as a notice, one asked by a pull request's author's review level for that author alone. The comment and the decision are keyed on the run, the wait and the count, so each lands once.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param item The card the question or the decision goes on.
@@ -110,7 +110,8 @@ export async function raise(
     },
     'source',
   );
-  const shown = { prompt: asked.prompt, brief };
+  const personal = 'consented' in question && question.consented === 'review-level';
+  const shown = { prompt: asked.prompt, brief, personal };
   const { notice, key } = questionNotice(item, asked.waitStep, count, shown, pulls);
   await ports.notify(context, notice, key);
 }

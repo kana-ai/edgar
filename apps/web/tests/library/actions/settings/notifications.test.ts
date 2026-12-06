@@ -9,7 +9,6 @@ const shown = {
   when: {
     waiting: chatOnly,
     finished: chatOnly,
-    failed: { chat: true, email: true },
     keyRefused: { chat: false, email: true },
     dailySummary: { chat: false, email: false },
   },
@@ -59,7 +58,7 @@ beforeEach(() => {
 
 describe('setNotify', () => {
   test('sends the one choice and refreshes Settings', async () => {
-    const outcome = await setNotify({ event: 'failed', channel: 'email', on: true });
+    const outcome = await setNotify({ event: 'finished', channel: 'email', on: true });
     expect([outcome.ok, state.asked, revalidated]).toEqual([
       true,
       ['/v1/account/notifications/when'],
@@ -69,7 +68,7 @@ describe('setNotify', () => {
 
   test('returns the refusal and refreshes nothing', async () => {
     state.answer = refused;
-    const outcome = await setNotify({ event: 'failed', channel: 'email', on: true });
+    const outcome = await setNotify({ event: 'finished', channel: 'email', on: true });
     expect([outcome.ok ? 'ok' : outcome.error.code, revalidated]).toEqual(['not_permitted', []]);
   });
 });

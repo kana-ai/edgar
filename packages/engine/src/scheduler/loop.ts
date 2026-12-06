@@ -27,7 +27,6 @@ import { adoptRuns } from './adopt';
 import { holdRun, type EngineLog, type HolderContext } from './holder';
 import { reap } from './reaper';
 import { purgeExpired, type ReadRetention } from './retention';
-import { summarizeDay } from './summary';
 import { noticeSilentFeeds } from '../feeds/silent';
 import { pauseBarrenFeeds } from '../feeds/barren';
 import type { RunPage } from '../delivery/notify';
@@ -264,14 +263,12 @@ async function adoptAgain(
 }
 
 /**
- * Runs the daily pass: queues the day's summary of runs when it is due, then a notice for each feed that went silent, then pauses each feed whose last cards changed nothing.
+ * Runs the daily pass: queues a notice for each feed that went silent, then pauses each feed whose last cards changed nothing.
  * @param database The typed database.
  * @returns Nothing, or the database failure of the first part that failed.
  */
 async function daily(database: Database): Promise<Result<void, DatabaseFailure>> {
   const now = new Date();
-  const summarized = await summarizeDay(database, now);
-  if (!summarized.ok) return summarized;
   const silent = await noticeSilentFeeds(database, now);
   if (!silent.ok) return silent;
   return pauseBarrenFeeds(database);

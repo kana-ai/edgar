@@ -4,7 +4,7 @@ The `slack` extension lets EDGAR talk with people in Slack, and fills two slots:
 
 ## What it does
 
-- **Notifier.** It posts pull requests ready for review, questions, approvals, cards only a person can resolve, and how a run ended. It also sends a person their own notices as direct messages, such as a review done of a change they asked for.
+- **Notifier.** It posts pull requests ready for review, questions, approvals and cards only a person can resolve, where [Who hears a notice](../concepts/workflows.md#who-hears-a-notice) sends them. It also sends a person their own notices as direct messages, such as a review done of a change they asked for.
 - **Channel.** It hears answers (a button, a reply in the thread, or a direct message) and asks (a mention or a direct message). EDGAR answers an ask in the thread, or files it as work.
 
 It listens with Socket Mode, so EDGAR needs no public URL. The channel runs only when `SLACK_APP_TOKEN` is set.
@@ -15,15 +15,15 @@ It listens with Socket Mode, so EDGAR needs no public URL. The channel runs only
 - An approval has **Approve** and **Deny** buttons, tied to one version of what is approved. EDGAR hears a press on them, but refuses it: recording approvals is not yet built.
 - The message that a pull request is ready for review names the card's key, linked to the card, then the kind of change and its summary, which is never a link, such as `ENG-412 - Bug-fix: Stop the crash`. For a finding a scanner or a log wrote, the summary ends with the mount it came from in plain words, such as `(scanner)`. When the feed files a card on its tracker for the item, the key is that card's key. Until the card is filed, it is the finding's own key, if it has one.
 - A pull request ready for review starts with "On behalf of @person" when a person asked for the card. That is whoever assigned it to EDGAR, or asked EDGAR in a comment to take it, else its author. For a GitHub issue it is the person who opened it, and for a card EDGAR filed from Slack, the colleague who asked. It tags them when Slack knows their address, and names them otherwise. The comment EDGAR leaves on the card when it opens the pull request names them too, without a tag.
-- A question, a card only a person can resolve, and a run that ended on its own share one shape: the card's key linked to the card, its title and where it came from, then what it is and one sentence, never cut: `Requires a human:` and the question for a question, `Needs a person:` and what the person must do for a card only a person can resolve, and `Stopped:`, `Done:` or `Cancelled:` and what happened for a run that ended, which never asks anything. The full text, with any log, the recommended answer and where to answer, stays on the card and the run's page. No message adds a last line of pull requests or a run link.
+- A question, a card only a person can resolve, and a finished run told to the person who asked for it share one shape: the card's key linked to the card, its title and where it came from, then what it is and one sentence, never cut: `Requires a human:` and the question for a question, `Needs a person:` and what the person must do for a card only a person can resolve, and `Done:` and what happened for a finished run, which never asks anything. A pull request ready for review is marked `(draft)` while it is a draft. The full text, with any log, the recommended answer and where to answer, stays on the card and the run's page. No message adds a last line of pull requests or a run link.
 - Every post carries a hidden operation id, so a lost answer is read back instead of posted twice.
 
 ### What a run's thread hears
 
-- When EDGAR ends a run because it failed, ran out of time, waited too long or was parked, it says so once, and once more after each time a person sends the run back, in that run's latest thread when the run posted before. A run that never posted is not announced in any channel: its card comment names the step it stopped at and why, and links its run's page, such as "Open run ENG-412 · Triage". Slack names neither.
-- When a run is cancelled, from its page, by its card being closed, or by EDGAR itself, its latest thread says "No longer needed. Now cancelled." once. A run that never posted is told nothing in Slack, and a quiet stop is told nowhere.
+- When EDGAR ends a run because it failed, ran out of time, waited too long or was parked, Slack hears nothing: its card comment names the step it stopped at and why, and links its run's page, such as "Open run ENG-412 · Triage".
+- When a run's card is closed while its question waits, the question's thread says "No longer needed. Now cancelled." once. Any other cancel, from the run's page or by EDGAR itself, and a quiet stop, are told nowhere.
 - When a member answers a question, from Slack, the web app or a comment on the card, the run's latest thread says "Answered by <name>: <the answer>. Picking it back up." once, when the run takes the answer. An answer given in Slack that EDGAR cannot take gets a reply in its thread saying why, such as a Slack address that is no member's, and that the question is still open. It names the person, never their address. An answer from someone who is not a member names nobody.
-- When the run then asks another question, it goes into the same thread as one message, "Requires a human again (@person): <question>", with that question's buttons. It tags whoever answered there last, or names them when Slack does not know their address. The card is not posted again. A run whose thread no member answered yet posts its next question on its own, as a first question is.
+- When the run then asks another question, it goes into the same thread as one message, "Requires a human again (@person): <question>", with that question's buttons. It tags whoever answered there last, or names them when Slack does not know their address. The card is not posted again, also when nobody answered there yet.
 - A button of an earlier message answers the question the run waits on now when the run asks the same question again, such as one more fix round, and that question still offers the option. Else EDGAR refuses the press and says in the thread "This question is closed: the run already moved on." When the run waits on a different question, it adds "Answer the latest message in this thread." A press on an option the newest question no longer offers changes nothing, and the thread says "This answer is no longer offered. Answer the latest message in this thread." The web app and email answers work the same way.
 - A person who assigns a card to themselves while its run waits on a question takes the card. The run's latest thread says "This has been taken by <name>." once, and EDGAR cancels the run without a second line. A card assigned to EDGAR or to nobody keeps its run waiting. Only a Linear feeder with `assigned: 'me'` notices this today. See [Linear](linear.md#taking-cards-the-way-a-single-queue-does).
 
@@ -57,15 +57,11 @@ Mention EDGAR in a channel it is in, or send it a direct message, with a questio
 
 ### Direct messages for one person
 
-A person who links their Slack account in Settings › Notifications, or with `edgar account notifications chat link`, gets their own notices as direct messages from the EDGAR app. That includes notices about EDGAR's own health, such as a daily summary, which are never posted in a channel. EDGAR finds their account with `users.lookupByEmail` on the address they signed in with. It sends them one direct message to confirm the link, and keeps only the account's user id and handle, once Slack took that message.
+A person who links their Slack account in Settings › Notifications, or with `edgar account notifications chat link`, gets their own notices as direct messages from the EDGAR app. EDGAR finds their account with `users.lookupByEmail` on the address they signed in with. It sends them one direct message to confirm the link, and keeps only the account's user id and handle, once Slack took that message.
 
 A review done goes only to the person who asked for the run, as a direct message when they linked their Slack account and hear finished runs in chat, and by email otherwise. It is never posted in the `requests` channel; see [Who hears a notice](../concepts/workflows.md#who-hears-a-notice).
 
-A question and a card only a person can resolve go to the person who started the run, as a direct message instead of a post in the `questions` channel. How a run ended goes to that person too, and never falls back to a channel. Its buttons and updates are in that message's thread, and a reply typed in the thread is heard as the answer. The `questions` channel gets a question or a card only a person can resolve instead when:
-
-- nobody asked for the run, such as a card a scanner filed;
-- the person linked no Slack account, left, or turned that notice off in Settings › Notifications;
-- Slack refuses the direct message for good.
+A pull request ready for review goes to the `requests` channel and, as a direct message, to the person who asked for the run when they hear finished runs in chat. A question and a card only a person can resolve go to the `questions` channel, also for a run someone asked for. A `pr.review` question goes only to the pull request's author, as a direct message, with its buttons and updates in that message's thread, and a reply typed in the thread is heard as the answer. It is never posted in a channel: when the author linked no Slack account, left, turned that notice off, or Slack refuses the message for good, it reaches nobody and the pull request's own review says what is asked.
 
 A direct message whose answer from Slack was lost is sent again on the retry.
 
@@ -115,8 +111,8 @@ Every mount with a notifier posts every notice. Only the first one, in mount ord
 | `domains`       | list of strings | `[]`    | up to 50 email domains | The email domains of your team.                 |
 | `reminderHours` | integer         | `8`     | 1 to 168               | Hours an open question waits before a reminder. |
 
-- A channel id starts with `C` or `G`. A notice for a channel you left unset fails with `error_slack_channel_unset`.
-- The `questions` channel gets questions, approvals and cards only a person can resolve. Those of a run someone asked for go to that person instead, as in [Direct messages for one person](#direct-messages-for-one-person).
+- A channel id starts with `C` or `G`. Set both: a mount without one still loads, but a notice for a channel you left unset fails with `error_slack_channel_unset` and reaches nobody, and `edgar doctor` warns about it.
+- The `questions` channel gets questions, approvals and cards only a person can resolve. A `pr.review` question goes to the pull request's author instead, as in [Direct messages for one person](#direct-messages-for-one-person).
 - Everyone whose email domain is not in `domains` is outside the team. With none, everyone is outside.
 
 ## Environment variables
@@ -152,7 +148,7 @@ Calls go over https and wss only, and the extension never follows a redirect.
 - An event Slack sends again, such as after a reconnect, is handled once: EDGAR remembers the last 1,000 events it heard.
 - A question shows at most five answer buttons.
 - When Slack drops the connection, EDGAR connects again, waiting longer after each failure, from one second up to five minutes.
-- If listening stops anyway, for example because Slack refuses the app token, EDGAR listens again on its own. It waits 5 seconds, then twice as long after each stop in a row, up to 10 minutes. Each outage sends one `unhealthy` health notice, which [Email](email.md) delivers, and the worker's health check warns while it lasts, without failing.
+- If listening stops anyway, for example because Slack refuses the app token, EDGAR listens again on its own. It waits 5 seconds, then twice as long after each stop in a row, up to 10 minutes. An outage that heals on its own sends no notice: the logs record it, and the worker's health check warns while it lasts, without failing.
 - Each event Slack sends is logged by its type and event type, such as `app_mention`, and each event EDGAR handles by its kind and outcome. The text is never logged.
 - Not yet built: deciding an approval from Slack, saying in the thread that an answer failed (the failure shows in Chat), reading a thread's earlier messages with a mention in it, and editing an answered question in place. EDGAR reads only the mention's own words, so write the whole ask in the mention.
 

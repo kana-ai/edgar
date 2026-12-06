@@ -3,6 +3,7 @@ import {
   logCursor,
   ok,
   problem,
+  sourceMarker,
   untrusted,
   type Gap,
   type LogEntry,
@@ -33,8 +34,14 @@ const Cursor = z.strictObject({ at: z.iso.datetime(), id: z.uuid() });
 
 type Cursor = z.output<typeof Cursor>;
 
-/** The code of a failed run whose stored step input does not match: Edgar wrote it, so it is a bug, though the same code refuses a caller's bad input, which starts no run. */
-const unreadInput = 'error_step_input_invalid';
+/** The codes of a failed run that are Edgar's own fault whatever their kind: a stored step input that does not match, which Edgar wrote, though the same code refuses a caller's bad input, which starts no run; and an agent reply Edgar still could not read after it asked again. */
+const ownCodes: readonly string[] = ['error_step_input_invalid', 'error_flow_answer_invalid'];
+
+/** The start of every code an agent runtime fails with. */
+const runtimeCodes = 'error_runtime_';
+
+/** The kinds of a runtime failure that are the outside's doing, not Edgar's: a refused key, a refusal of access, a rate limit or a money cap. */
+const outsideKinds: readonly string[] = ['rate_limited', 'unauthenticated', 'denied'];
 
 const Failure = z.strictObject({
   code: z.string().min(1).max(200).nullable(),
@@ -43,6 +50,28 @@ const Failure = z.strictObject({
   retry: z.string().max(20).nullable(),
   progress: z.string().max(40).nullable(),
 });
+
+/** A failure as a run stores it. */
+type Failure = z.output<typeof Failure>;
+
+/**
+ * Tells whether a stored failure is Edgar's own fault: never one a retry may still clear; else a bug, a reply or stored input Edgar could not read, an outside call whose retries ran out, or an agent runtime's fault that is not a refused key, a refusal or a limit. A rate limit that recovered failed no run, so it is never read.
+ * @param failure The stored failure.
+ * @returns True when it is Edgar's own fault.
+ */
+function ownFault(failure: Failure): boolean {
+  const { code, kind, retry } = failure;
+  if (retry === 'temporary') return false;
+  if (kind === 'internal' || retry === 'exhausted') return true;
+  if (code === null) return false;
+  return ownCodes.includes(code) || (code.startsWith(runtimeCodes) && !outsideKinds.includes(kind));
+}
+
+/** The same test as {@link ownFault}, in SQL over a run's stored failure, so the read takes only the runs it keeps. */
+const ownFaultSql = sql<boolean>`(r.failure->>'retry' IS DISTINCT FROM 'temporary' AND (
+  r.failure->>'kind' = 'internal' OR r.failure->>'retry' = 'exhausted'
+  OR r.failure->>'code' IN (${sql.join(ownCodes)})
+  OR (starts_with(r.failure->>'code', ${runtimeCodes}) AND r.failure->>'kind' NOT IN (${sql.join(outsideKinds)}))))`;
 
 /** One failed run as the read finds it: its id, project, workflow, the last step that failed, when it ended and its stored failure. */
 export interface FailedRun {
@@ -58,13 +87,13 @@ export interface FailedRun {
  * Turns one failed run into a log line: its workflow and step as the service and its error code as the first line, so an incident groups by code and step, with its message after it, kept untrusted.
  * @param source The mount the lines are for.
  * @param run The failed run.
- * @returns The log line, or undefined when the stored failure is not a bug-class failure Edgar wrote.
+ * @returns The log line, or undefined when the stored failure is not Edgar's own fault.
  */
 export function failureEntry(source: string, run: FailedRun): LogEntry | undefined {
   const failure = Failure.safeParse(run.failure);
   if (!failure.success) return undefined;
-  const { code, kind, message } = failure.data;
-  if (kind !== 'internal' && code !== unreadInput) return undefined;
+  if (!ownFault(failure.data)) return undefined;
+  const { code, message } = failure.data;
   return {
     source,
     service: `${run.workflow}/${run.step ?? 'run'}`,
@@ -93,7 +122,7 @@ function startOf(query: LogQuery): Cursor | undefined {
 }
 
 /**
- * Reads the failed runs after a cursor whose failure is a bug, oldest first: a run's failure kind is internal, or it could not read a step input Edgar stored, it settled, it is no replay, and no feed of this mount started it: its ticket is not one a feed item of this mount holds, which covers the item's own run, its retries and its revisions.
+ * Reads the failed runs after a cursor whose failure is Edgar's own fault, oldest first: it settled, it is no replay, no feed of this mount started it, its ticket being one a feed item of this mount holds, which covers the item's own run, its retries and its revisions, its card is not one this mount's findings filed, whose latest version in a tracker's feed carries the mount's source marker, so a run working on Edgar's own fault ticket never files another, and it is no window run of this mount, so filing that fails never files about itself.
  * shortcut: no index covers failed runs by end time, so each read scans the failed runs; add a partial index if a workspace keeps very many.
  * @param open The read's transaction.
  * @param mountId The edgar-self mount, whose own runs never count.
@@ -120,7 +149,7 @@ async function failedRuns(
     )
     .where('r.status', '=', 'failed')
     .where(notReplay('r'))
-    .where(sql<boolean>`(r.failure->>'kind' = 'internal' OR r.failure->>'code' = ${unreadInput})`)
+    .where(ownFaultSql)
     .where(sql<boolean>`r.finished_at <= now() - make_interval(secs => ${settleSeconds})`)
     .where(sql<boolean>`(r.finished_at, r.id) > (${start.at}::timestamptz, ${start.id}::uuid)`)
     .where(
@@ -128,6 +157,10 @@ async function failedRuns(
     )
     .where(
       sql<boolean>`NOT EXISTS (SELECT 1 FROM feed_items i JOIN feeds f ON f.id = i.feed_id WHERE f.extension = ${mountId} AND i.upstream_id = r.ticket)`,
+    )
+    .where(sql<boolean>`r.input->>'source' IS DISTINCT FROM ${mountId}`)
+    .where(
+      sql<boolean>`NOT EXISTS (SELECT 1 FROM feeds f CROSS JOIN LATERAL (SELECT i.body FROM feed_items i WHERE i.feed_id = f.id AND i.upstream_id = r.ticket ORDER BY i.received_at DESC LIMIT 1) latest WHERE f.extension <> ${mountId} AND strpos(latest.body, ${sourceMarker(mountId)}) > 0)`,
     )
     .orderBy('r.finished_at')
     .orderBy('r.id')
@@ -214,7 +247,7 @@ async function readFailures(
 }
 
 /**
- * Builds the source of Edgar's own failures: failed runs whose failure is a bug, read from the database, leaving out every run the given mount's feeds started, so its incident runs never feed it again.
+ * Builds the source of Edgar's own failures: failed runs whose failure is Edgar's own fault, read from the database, leaving out every run the given mount's feeds started, so its incident runs never feed it again.
  * @param database The worker's database.
  * @param mountId The edgar-self mount.
  * @returns The log source.

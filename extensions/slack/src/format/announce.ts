@@ -37,14 +37,15 @@ function readyLine(notice: Extract<Announced, { readonly kind: 'pulls_ready' }>)
 }
 
 /**
- * Writes an announcement: whose request, the card and the change, every pull request, then the merge risk.
+ * Writes an announcement: whose request, the card and the change, every pull request, marked a draft when it stays one, then the merge risk.
  * @param notice The pulls ready or review done notice.
  * @param mention The Slack user id of whoever asked, when Slack knows them.
  * @returns The message text.
  */
 export function announcement(notice: Announced, mention: string | undefined): string {
   const what = notice.kind === 'pulls_ready' ? readyLine(notice) : escaped(notice.summary.trim());
-  const body = [headline(notice.card, what), pullBullets(notice.pulls)].filter(
+  const draft = notice.kind === 'pulls_ready' && notice.draft === true;
+  const body = [headline(notice.card, what), pullBullets(notice.pulls, draft)].filter(
     (part) => part !== '',
   );
   return behalf(notice.behalf, mention) + body.join('\n') + riskBlock(notice.risk);

@@ -20,8 +20,9 @@ The `linear` extension connects EDGAR to Linear with an API key, and fills two s
 The tracker can file a new card, and list the open cards that wear a label.
 
 - A person who asks EDGAR in chat to file a card gets one filed here, assigned to EDGAR's own user. See [Slack](slack.md#what-it-does).
-- An [`[[investigate]]`](../reference/configuration.md#investigate) entry files what it finds here, unassigned, and a feed with `assigned = "me"` never reads such a card. It lists the open cards that wear its incident label, so the next window knows which incidents are still open.
-- A card goes to the mount's first team in `teams`. A mount with no `teams` cannot file, and answers `error_linear_team_unknown`.
+- An [`[[investigate]]`](../reference/configuration.md#investigate) entry files what it finds here, unassigned unless its source names a person, and a feed with `assigned = "me"` never reads such a card. It lists the open cards that wear its incident label, so the next window knows which incidents are still open.
+- A card goes to the team its request names, such as the `team` option of [`edgar-self`](edgar-self.md#only-open-tickets), else to the mount's first team in `teams`. With neither, it cannot file, and answers `error_linear_team_unknown`.
+- A card whose request names a person by email is assigned to the Linear user with that email. A workspace with no such user answers `error_linear_assignee_unknown`, and nothing is filed.
 - A card is created under an id made from its key, so a retry finds it and never files a second one.
 - A team member's reply on a card EDGAR filed for a run reaches that run, as [Configuration](../reference/configuration.md#feeders) says, only when the project has a feeder of this mount that reads the card: the card is in the mount's first team and assigned to EDGAR's user, so the mount needs that team in `teams` and either `assigned: 'me'` or no `label`. A mount that reads only a label the filed card does not wear never sees the reply.
 - A card wears the labels it asked for. The team's own label is used before the workspace's, and a label the team lacks is created on the team.
@@ -160,21 +161,22 @@ On a mount it also feeds from, `edgard` writes only comments, its "seen" reactio
 
 ## Errors
 
-| Code                           | When                                                    | Fix                                                        |
-| ------------------------------ | ------------------------------------------------------- | ---------------------------------------------------------- |
-| `error_linear_unauthenticated` | Linear refused the API key.                             | Set a valid personal API key.                              |
-| `error_linear_denied`          | The key may not run the call.                           | Use a key whose user can see and edit the teams.           |
-| `error_linear_rate_limited`    | Linear limits the key until a time it names.            | Wait. EDGAR retries after it.                              |
-| `error_linear_invalid`         | Linear refused the call as invalid.                     | Check the team keys, label and card exist in Linear.       |
-| `error_linear_unavailable`     | Linear did not answer.                                  | Wait. The poll tries again.                                |
-| `error_linear_redirected`      | Linear answered with a redirect.                        | Check that no proxy redirects calls to Linear.             |
-| `error_linear_fetch_refused`   | EDGAR refused a URL that is not a declared host.        | Report it. This is a bug in the extension.                 |
-| `error_linear_bad_answer`      | Linear's answer could not be read.                      | Report it with the logged cause.                           |
-| `error_linear_unexpected`      | Linear answered with something EDGAR does not classify. | Report it with the logged cause.                           |
-| `error_linear_team_unknown`    | No team to file a card in.                              | Set `teams` to a team key the API key can see.             |
-| `error_linear_state_unknown`   | The team has no state with that name.                   | Add the state in Linear, or change the name in `statuses`. |
-| `error_linear_label_unknown`   | Linear has no label with that name.                     | Create the label in Linear, or fix its name.               |
-| `error_linear_desired_invalid` | A write holds a value Linear cannot take.               | Report it. The step sent a bad value.                      |
+| Code                            | When                                                    | Fix                                                        |
+| ------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------- |
+| `error_linear_unauthenticated`  | Linear refused the API key.                             | Set a valid personal API key.                              |
+| `error_linear_denied`           | The key may not run the call.                           | Use a key whose user can see and edit the teams.           |
+| `error_linear_rate_limited`     | Linear limits the key until a time it names.            | Wait. EDGAR retries after it.                              |
+| `error_linear_invalid`          | Linear refused the call as invalid.                     | Check the team keys, label and card exist in Linear.       |
+| `error_linear_unavailable`      | Linear did not answer.                                  | Wait. The poll tries again.                                |
+| `error_linear_redirected`       | Linear answered with a redirect.                        | Check that no proxy redirects calls to Linear.             |
+| `error_linear_fetch_refused`    | EDGAR refused a URL that is not a declared host.        | Report it. This is a bug in the extension.                 |
+| `error_linear_bad_answer`       | Linear's answer could not be read.                      | Report it with the logged cause.                           |
+| `error_linear_unexpected`       | Linear answered with something EDGAR does not classify. | Report it with the logged cause.                           |
+| `error_linear_team_unknown`     | No team to file a card in.                              | Set `teams` to a team key the API key can see.             |
+| `error_linear_assignee_unknown` | No user with the assignee's email.                      | Use the email of a Linear user, or leave the assignee out. |
+| `error_linear_state_unknown`    | The team has no state with that name.                   | Add the state in Linear, or change the name in `statuses`. |
+| `error_linear_label_unknown`    | Linear has no label with that name.                     | Create the label in Linear, or fix its name.               |
+| `error_linear_desired_invalid`  | A write holds a value Linear cannot take.               | Report it. The step sent a bad value.                      |
 
 Every code is in [Error codes](../reference/errors.md#linear-extension).
 

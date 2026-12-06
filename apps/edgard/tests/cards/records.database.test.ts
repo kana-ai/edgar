@@ -699,7 +699,7 @@ describe('the hand-over port', () => {
 });
 
 describe('the unfinished port', () => {
-  test("tells whoever asked for the run why, in the step's transaction and once, and no channel", async () => {
+  test("tells whoever asked for the run why, in the step's transaction and once, by email when they linked no chat account, and no channel", async () => {
     const run = await runOf('unfinished');
     const member = await fresh.database
       .insertInto('members')
@@ -724,7 +724,7 @@ describe('the unfinished port', () => {
       .execute();
     expect(rows).toMatchObject([
       {
-        subscriber: `person:${member.id}:chat`,
+        subscriber: `person:${member.id}:email`,
         payload: { kind: 'ended', outcome: 'stopped', text: 'I pushed nothing.' },
       },
     ]);

@@ -47,6 +47,7 @@ async function pauseBarren(open: DatabaseTransaction, feed: BarrenFeed): Promise
   await enqueueHealth(open, {
     runId: null,
     dedupeKey: `health:nothing:${feed.id}:${feed.newest.toISOString()}`,
+    event: 'feed_problem',
     state: 'unhealthy',
     summary: pausedText(feed),
   });

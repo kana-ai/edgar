@@ -7,7 +7,7 @@ Runs and their steps, retries, leases, the outbox, owed writes, feeds and the bu
 - Workflows and steps: `defineWorkflow`, `defineAgentStep`, `defineLocalStep`, `defineRemoteStep`, `defineWaitStep`, `builtInWorkflows` and `demoWorkflow`.
 - Runs: `createRun`, `cancelRun`, `returnRun`, `moveRun`, `claimRuns` and `sendSignal`.
 - The scheduler: `startEngine`, `engineIntervals`, `reap`, `adoptRuns`, `purgeExpired` and `notifyWake`.
-- Delivery: `enqueue`, `drain`, `enqueueNotice`, `owe` and `resendOwed`.
+- Delivery: `enqueue`, `drain`, `report`, `owe` and `resendOwed`.
 - Feeds: `pollFeed`, `syncFeeds`, `serveCards` and `trustOf`.
 - Budgets: `spendCapsOf` and `recordUsage`.
 - `errors`, its error catalog.

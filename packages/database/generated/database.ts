@@ -202,6 +202,17 @@ export interface Feeds {
   status: Generated<string>;
 }
 
+export interface IncidentDays {
+  day: Timestamp;
+  filed: Generated<boolean>;
+  fingerprint: string;
+  noted: Generated<boolean>;
+  reported: Generated<number>;
+  seen: Generated<number>;
+  source: string;
+  tracker: string;
+}
+
 export interface Invitations {
   answered_at: Timestamp | null;
   created_at: Generated<Timestamp>;
@@ -573,6 +584,7 @@ export interface DB {
   extension_state: ExtensionState;
   feed_items: FeedItems;
   feeds: Feeds;
+  incident_days: IncidentDays;
   invitations: Invitations;
   leases: Leases;
   member_grants: MemberGrants;

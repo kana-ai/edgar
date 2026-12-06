@@ -14,17 +14,31 @@ import {
 } from '@edgar/core';
 import { sendgrid } from '../client/api';
 import { mailOf } from '../format/message';
-import { budgetQuietNow, rememberBudget, rememberSent, unrecorded, wasSent } from './sent';
+import { rememberSent, unrecorded, wasSent } from './sent';
+
+/** What `on` may still name that sends nothing any more: the reporting table sends these notice kinds to chat or to one person, and these health states are queued no longer. */
+const retiredTopics: readonly (Notice['kind'] | HealthState)[] = [
+  'pulls_ready',
+  'review_done',
+  'question',
+  'declined',
+  'ended',
+  'ask',
+  'question_update',
+  'started',
+  'stopped',
+  'budget',
+  'daily',
+];
 
 /**
- * Tells whether a mount's on list asks for a notice: its kind, or for a health notice `health` or its own state.
- * @param on The mount's on list.
+ * Says whether the mount mails a notice: a health notice always, since only problems for the admins reach the list, and any other kind only when `on` names it.
+ * @param on The kinds and health states the mount was given.
  * @param notice The notice.
- * @returns True when the notice is sent.
+ * @returns True when it is mailed.
  */
 function wanted(on: readonly (Notice['kind'] | HealthState)[], notice: Notice): boolean {
-  if (on.includes(notice.kind)) return true;
-  return notice.kind === 'health' && on.includes(notice.state);
+  return notice.kind === 'health' || on.includes(notice.kind);
 }
 
 /** What the email notifier needs: who gets the mail and for which notices, the key and sender, the host's fetcher, the mount's state and its logger. */
@@ -77,35 +91,14 @@ async function send(
 }
 
 /**
- * Sends a budget notice at most once an hour: one inside the hour is dropped, and the time is kept only once SendGrid accepted the mail, so a failed send holds nothing back.
- * @param context The addresses, the key, the sender, the fetcher, the state and the logger.
- * @param delivery The budget notice and its operation id.
- * @param signal Cancels the send.
- * @returns Nothing once sent or held back, or the failure.
- */
-async function sendBudget(
-  context: EmailContext,
-  delivery: NoticeDelivery,
-  signal: AbortSignal,
-): Promise<Result<void, ProviderError>> {
-  const quiet = await budgetQuietNow(context.state, Date.now());
-  if (!quiet.ok) return quiet;
-  if (quiet.value) return ok(undefined);
-  const sent = await send(context, delivery, signal);
-  if (!sent.ok) return sent;
-  const kept = await rememberBudget(context.state, Date.now());
-  if (!kept.ok) context.log.warn('email budget send not remembered', { code: kept.error.code });
-  return ok(undefined);
-}
-
-/**
- * Builds the email notifier of one mount: each notice of a kind in `on` is one mail to every address in `to`, and its operation id is remembered once SendGrid accepted it or may have, so a retried notice is read back instead of sent again; a budget notice is sent at most once an hour.
+ * Builds the email notifier of one mount: each notice of a kind in `on` is one mail to every address in `to`, and its operation id is remembered once SendGrid accepted it or may have, so a retried notice is read back instead of sent again.
  * shortcut: a crash between SendGrid's 202 and the record sends one mail twice, and a mail SendGrid dropped after a server fault is not sent again; fix both when SendGrid offers an idempotency key.
  * @param context The addresses, the kinds, the key, the sender, the fetcher, the state and the logger.
  * @returns The notifier; its thread is the operation id, since a mail opens no thread; a person's notice is one mail to the address they signed in with, whatever `on` lists, since they chose it.
  */
 export function emailNotifier(context: EmailContext): Notifier {
   return {
+    retired: context.options.on.filter((topic) => retiredTopics.includes(topic)),
     personal: {
       channel: 'email',
       service: 'Email',
@@ -117,8 +110,7 @@ export function emailNotifier(context: EmailContext): Notifier {
       const thread = { thread: delivery.operationId };
       const notice = delivery.notice;
       if (!wanted(context.options.on, notice)) return ok(thread);
-      const budget = notice.kind === 'health' && notice.state === 'budget';
-      const sent = await (budget ? sendBudget : send)(context, delivery, signal);
+      const sent = await send(context, delivery, signal);
       return sent.ok ? ok(thread) : sent;
     },
     find: async (delivery) => {

@@ -684,7 +684,7 @@ edgar pause --reason <text>
 
 Role: admin.
 
-Pauses new work: runs that never started wait, runs under way carry on, nothing is dropped. A deploy during a pause does not start work either: a run waiting on a person at a question the new version no longer asks keeps waiting until you resume.
+Pauses new work: runs that never started wait, runs under way carry on, nothing is dropped. A deploy during a pause does not start work either: a run waiting on a person at a question the new version no longer asks keeps waiting until you resume. EDGAR also pauses new work by itself, as `the server`, when 4 worker processes crashed within 30 minutes; see [EDGAR self](../guides/edgar-self.md#crash-breaker).
 
 #### edgar pause allow
 

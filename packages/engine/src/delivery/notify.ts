@@ -6,6 +6,7 @@ import {
   type CallFailure,
   type HealthState,
   type Notice,
+  type NoticeCard,
   type NoticeContext,
   type NoticeDelivery,
   type NoticePerson,
@@ -17,14 +18,15 @@ import {
   type StepId,
 } from '@edgar/core';
 import { read, transaction, type Database, type DatabaseTransaction } from '@edgar/database';
-import { sql } from 'kysely';
+import { sql, type RawBuilder } from 'kysely';
 import { z } from 'zod';
 import { deliveryRetryPolicy } from '../budget/budget';
 import { errors } from '../error';
 import { filedNotice } from '../feeds/mirror';
 import { enqueue, type OutboxMessage, type OutboxSent } from './outbox';
 import { outward } from './owe';
-import { askerOf, routeOf } from './people';
+import { askerOf } from './people';
+import { eventOf, routeOf, type HealthEvent, type Route } from './routes';
 
 /** The outbox subscriber that posts notices for people through the first notifier mount, whose threads carry a question's updates. */
 export const notifierSubscriber = 'notifier';
@@ -129,10 +131,18 @@ const queuedNotice: z.ZodType<QueuedNotice> = z.discriminatedUnion('kind', [
       .transform(same),
     source: z.string().optional().transform(same),
     ...announced,
+    draft: z.boolean().exactOptional(),
     context,
   }),
   z.strictObject({ kind: z.literal('review_done'), ...announced, context }),
-  z.strictObject({ kind: z.literal('question'), card, question: z.string(), brief, context }),
+  z.strictObject({
+    kind: z.literal('question'),
+    card,
+    question: z.string(),
+    brief,
+    personal: z.literal(true).exactOptional(),
+    context,
+  }),
   z.strictObject({ kind: z.literal('declined'), card, reason: z.string(), brief, context }),
   z.strictObject({
     kind: z.literal('ended'),
@@ -176,10 +186,10 @@ const queuedNotice: z.ZodType<QueuedNotice> = z.discriminatedUnion('kind', [
 ]);
 
 /**
- * Queues a notice in the transaction of the fact behind it, with every key shape redacted; a repeat of the same dedupe key is kept once.
+ * Queues a notice in the transaction of the fact behind it, with every key shape redacted, unless the reporting table sends its kind of message nowhere or only to the run's card; a repeat of the same dedupe key is kept once.
  * @param open The caller's transaction.
  * @param queued The run it belongs to, its dedupe key and the notice.
- * @returns Once the notice is stored.
+ * @returns Once the notice is stored or skipped.
  */
 export async function enqueueNotice(
   open: DatabaseTransaction,
@@ -189,6 +199,8 @@ export async function enqueueNotice(
     readonly notice: QueuedNotice;
   },
 ): Promise<void> {
+  const route = routeOf(eventOf(queued.notice));
+  if (route.to === 'none' || route.to === 'card') return;
   await enqueue(open, {
     subscriber: notifierSubscriber,
     runId: queued.runId,
@@ -199,41 +211,71 @@ export async function enqueueNotice(
 }
 
 /**
- * Queues a notice about EDGAR's own health in the caller's transaction; its dedupe key makes it fire once.
+ * Queues a notice about EDGAR's own health in the caller's transaction when the reporting table mails its kind of message to the admins, and nothing otherwise; its dedupe key makes it fire once.
  * @param open The caller's transaction.
- * @param health The run it is about, if any, its dedupe key, its state and the plain sentences people read.
- * @returns Once the notice is stored.
+ * @param health The run it is about, if any, its dedupe key, what kind of health message it is, its state and the plain sentences people read.
+ * @returns Once the notice is stored or skipped.
  */
 export async function enqueueHealth(
   open: DatabaseTransaction,
   health: {
     readonly runId: RunId | null;
     readonly dedupeKey: string;
+    readonly event: HealthEvent;
     readonly state: HealthState;
     readonly summary: string;
   },
 ): Promise<void> {
-  const { runId, dedupeKey, state, summary } = health;
+  const { runId, dedupeKey, event, state, summary } = health;
+  if (routeOf(event).to !== 'admins') return;
   await enqueueNotice(open, { runId, dedupeKey, notice: { kind: 'health', state, summary } });
 }
 
 /**
- * Finds the run's latest notice that opened a thread, by its dedupe key.
- * shortcut: a notice still waiting to post has no thread yet and is not followed up; follow it once updates come before their first post lands.
+ * Names a run's card family: the mount its card came from, which the feed named in its settings reads, and the card's id there; a run with no feed or no card, such as a pull request review, is a family of its own.
+ * @param run The run.
+ * @returns The family's name, as SQL.
+ */
+function familyOf(run: RunId): RawBuilder<string> {
+  return sql<string>`COALESCE((SELECT 'card:' || feed.extension || ':' || own.ticket FROM runs own JOIN feeds feed ON feed.project_id = own.project_id AND feed.name = own.settings->>'feed' WHERE own.id = ${run} ORDER BY feed.archived_at DESC NULLS FIRST LIMIT 1), 'run:' || ${run}::text)`;
+}
+
+/**
+ * Holds a run's card family until the caller's transaction ends, so two runs of one card find or queue its question post one after the other.
  * @param open The caller's transaction.
  * @param run The run.
- * @returns The notice's dedupe key, or undefined when the run never posted one.
+ * @returns Once held.
+ */
+export async function holdCard(open: DatabaseTransaction, run: RunId): Promise<void> {
+  await sql`SELECT pg_advisory_xact_lock(hashtextextended(${familyOf(run)}, 0))`.execute(open);
+}
+
+/**
+ * Finds the latest question, decline or ask of the run's card that opened or joined a thread, by its dedupe key, across the card's family: the run's own, its retries, its revisions and a run of the same card in another project, which share its mount and its ticket, never a card with the same id from another mount; an announcement's thread, such as a ready pull request's, is never followed.
+ * shortcut: an update or a close finds only a posted notice; follow one still waiting to post once updates come before their first post lands.
+ * @param open The caller's transaction.
+ * @param run The run.
+ * @param waiting Whether a notice still waiting to post counts, as for a question that will join its thread.
+ * @returns The notice's dedupe key, or undefined when the run's card never posted one.
  */
 export async function postedQuestion(
   open: DatabaseTransaction,
   run: RunId,
+  waiting = false,
 ): Promise<string | undefined> {
   const posted = await open
     .selectFrom('outbox')
     .select('dedupe_key')
     .where('subscriber', '=', notifierSubscriber)
-    .where('run_id', '=', run)
-    .where('thread', 'is not', null)
+    .where(
+      sql<boolean>`(run_id = ${run} OR run_id IN (SELECT card.id FROM runs card JOIN feeds feed ON feed.project_id = card.project_id AND feed.name = card.settings->>'feed' WHERE ${sql<string>`'card:' || feed.extension || ':' || card.ticket`} = ${familyOf(run)}))`,
+    )
+    .where(
+      waiting
+        ? sql<boolean>`(thread IS NOT NULL OR status IN ('pending', 'sending'))`
+        : sql<boolean>`thread IS NOT NULL`,
+    )
+    .where(sql<boolean>`payload->>'kind' in ('question', 'declined', 'ask')`)
     .orderBy('created_at', 'desc')
     .orderBy('id', 'desc')
     .executeTakeFirst();
@@ -263,78 +305,26 @@ export async function followThread(
   });
 }
 
-/** An answer a run's thread heard, as its outbox row keeps it. */
-const AnsweredRow = z.object({ update: z.object({ kind: z.literal('answered'), by: person }) });
-
-/**
- * Finds who last answered in a run's thread, from the answers its outbox kept.
- * @param open The caller's transaction.
- * @param run The run.
- * @returns The person, or undefined when nobody answered there.
- */
-async function lastAnswerer(
-  open: DatabaseTransaction,
-  run: RunId,
-): Promise<NoticePerson | undefined> {
-  const rows = await open
-    .selectFrom('outbox')
-    .select('payload')
-    .where('subscriber', '=', notifierSubscriber)
-    .where('run_id', '=', run)
-    .orderBy('created_at', 'desc')
-    .orderBy('id', 'desc')
-    .execute();
-  return rows.map((row) => AnsweredRow.safeParse(row.payload)).find((read) => read.success)?.data
-    .update.by;
-}
-
-/**
- * Queues a run's question: once a person answered in its thread, as an update held for the ask of its wait, which asks again there in one message, naming whoever answered last, as earlier versions did, so the people who know the card hear it; posted on its own otherwise.
- * @param open The caller's transaction.
- * @param queued The run, the question's dedupe key and the question.
- * @returns Once the question is queued.
- */
-export async function enqueueQuestion(
-  open: DatabaseTransaction,
-  queued: { readonly runId: RunId; readonly dedupeKey: string; readonly notice: AskedNotice },
-): Promise<void> {
-  const thread = await postedQuestion(open, queued.runId);
-  const by = thread === undefined ? undefined : await lastAnswerer(open, queued.runId);
-  if (thread === undefined || by === undefined) return enqueueNotice(open, queued);
-  const { context } = queued.notice;
-  await enqueueNotice(open, {
-    runId: queued.runId,
-    dedupeKey: queued.dedupeKey,
-    notice: {
-      kind: 'question_update',
-      question: thread,
-      update: {
-        kind: 'asked_again',
-        question: queued.notice.question,
-        brief: queued.notice.brief,
-        by,
-      },
-      held: true,
-      ...(context === undefined ? {} : { context }),
-    },
-  });
-}
-
 const recorded = z.array(z.object({ optionId: z.string(), label: z.string() }));
 
+/** The question an ask follows: the key of the row whose thread it joins, the card, the brief, and whoever answered last when it asks again. */
+interface Followed {
+  readonly follows: string;
+  readonly card: NoticeCard;
+  readonly brief: string | undefined;
+  readonly again: NoticePerson | undefined;
+}
+
 /**
- * Reads the question a run asked last, when it was held to be asked again in its thread.
+ * Finds the question the run asked last, which its ask follows: its own question row, or, when it asked again in a card's thread, the row that thread belongs to; a run that queued neither has none, so no ask is queued without the question it belongs to.
  * @param open The caller's transaction.
  * @param run The run.
- * @returns The asked-again update, with its brief and whoever answered last, or undefined when the run's latest question was posted on its own.
+ * @returns What the ask follows, or undefined.
  */
-async function heldAgain(
-  open: DatabaseTransaction,
-  run: RunId,
-): Promise<Extract<QuestionUpdate, { readonly kind: 'asked_again' }> | undefined> {
+async function followedOf(open: DatabaseTransaction, run: RunId): Promise<Followed | undefined> {
   const latest = await open
     .selectFrom('outbox')
-    .select('payload')
+    .select(['dedupe_key', 'payload'])
     .where('subscriber', '=', notifierSubscriber)
     .where('run_id', '=', run)
     .where(sql<boolean>`(payload->>'kind' = 'question' or payload->>'held' = 'true')`)
@@ -342,12 +332,25 @@ async function heldAgain(
     .orderBy('id', 'desc')
     .executeTakeFirst();
   const read = queuedNotice.safeParse(latest?.payload);
-  if (!read.success || read.data.kind !== 'question_update') return undefined;
-  return read.data.update.kind === 'asked_again' ? read.data.update : undefined;
+  if (latest === undefined || !read.success) return undefined;
+  const asked = read.data;
+  if (asked.kind === 'question')
+    return { follows: latest.dedupe_key, card: asked.card, brief: asked.brief, again: undefined };
+  if (asked.kind !== 'question_update' || asked.update.kind !== 'asked_again') return undefined;
+  const thread = await open
+    .selectFrom('outbox')
+    .select('payload')
+    .where('subscriber', '=', notifierSubscriber)
+    .where('dedupe_key', '=', asked.question)
+    .executeTakeFirst();
+  const opened = queuedNotice.safeParse(thread?.payload);
+  const card = opened.success && 'card' in opened.data ? opened.data.card : undefined;
+  if (card === undefined) return undefined;
+  return { follows: asked.question, card, brief: asked.update.brief, again: asked.update.by };
 }
 
 /**
- * Queues the ask of a person wait in the transaction that parks the run on it, so its answers name the wait step; it follows the run's latest question notice, asks again, with the held update's brief and whoever answered last, when the run's latest question was held for it, and a wait with no question recorded, or no question notice, queues none.
+ * Queues the ask of a person wait in the transaction that parks the run on it, so its answers name the wait step; it follows the run's latest question, or the card's thread its question was asked again in, with the brief and whoever answered last, and names every option, an unnamed one by its id; a wait with no question recorded, or a run that queued no question, queues none.
  * shortcut: the ask names nobody to tag, since a run does not record who may answer; name them once it does.
  * @param open The caller's transaction.
  * @param run The run.
@@ -366,39 +369,31 @@ export async function enqueueAsk(
     .where('wait_step', '=', wait.name)
     .orderBy('asked_at', 'desc')
     .executeTakeFirst();
-  const posted = await open
-    .selectFrom('outbox')
-    .select(['dedupe_key', 'payload'])
-    .where('subscriber', '=', notifierSubscriber)
-    .where('run_id', '=', run)
-    .where(sql<boolean>`payload->>'kind' = 'question'`)
-    .orderBy('created_at', 'desc')
-    .orderBy('id', 'desc')
-    .executeTakeFirst();
-  const question = queuedNotice.safeParse(posted?.payload);
   const options = recorded.safeParse(asked?.options);
-  if (asked === undefined || posted === undefined || !options.success) return;
-  if (!question.success || question.data.kind !== 'question') return;
+  const followed = await followedOf(open, run);
+  if (asked === undefined || !options.success || followed === undefined) return;
+  const named = options.data.map(({ optionId, label }) => ({
+    id: optionId,
+    label: label.trim() === '' ? optionId : label,
+  }));
   const ask = {
     kind: 'question',
     questionId: wait.id,
-    options: options.data.map(({ optionId, label }) => ({ id: optionId, label })),
+    options: named,
     recommended: asked.recommendation ?? undefined,
   } as const;
-  const { card } = question.data;
-  const again = await heldAgain(open, run);
   await enqueueNotice(open, {
     runId: run,
     dedupeKey: `${run}:ask:${wait.id}`,
     notice: {
       kind: 'ask',
-      follows: posted.dedupe_key,
-      card,
+      follows: followed.follows,
+      card: followed.card,
       question: asked.prompt,
-      brief: again === undefined ? question.data.brief : again.brief,
+      brief: followed.brief,
       ask,
       people: [],
-      ...(again?.by === undefined ? {} : { again: again.by }),
+      ...(followed.again === undefined ? {} : { again: followed.again }),
     },
   });
 }
@@ -439,7 +434,7 @@ function unsendable(failure: ReturnType<typeof problem>): CallFailure {
 }
 
 /**
- * Turns a queued notice into the one the notifier posts: an update or an ask gets the thread its question's post opened, and an ask whose question opened none is posted on its own.
+ * Turns a queued notice into the one the notifier posts: an update or an ask gets the thread its question's post opened.
  * @param database The typed database.
  * @param queued The queued notice.
  * @returns The notice, error_notice_thread_missing when an update's question has no thread, or the database failure.
@@ -502,22 +497,22 @@ function withRun(notice: Notice, run: string | undefined): Notice {
 }
 
 /**
- * Copies a first notifier's row to the outbox row of each other notifier mount, in one transaction; a repeat of the copy is kept once, and a question's update or ask is never copied, since its thread belongs to the first notifier.
+ * Copies a first notifier's row to the outbox row of each other notifier mount, in one transaction, when its kind of message is posted in a channel or mailed to the admins; a repeat of the copy is kept once, and a thread reply or a message for one person is never copied, since its thread belongs to the first notifier.
  * @param database The typed database.
  * @param message The claimed row of the first notifier.
- * @param kind The kind of its notice.
+ * @param route The route of its kind of message.
  * @param extras The ids of the other notifier mounts, in mount order.
  * @returns Nothing once copied, or the database failure.
  */
 async function copyToExtras(
   database: Database,
   message: OutboxMessage,
-  kind: QueuedNotice['kind'],
+  route: Route,
   extras: readonly string[],
 ): Promise<Result<void, CallFailure>> {
-  if (message.subscriber !== notifierSubscriber || kind === 'question_update' || kind === 'ask')
+  const shared = route.to === 'channel' || route.to === 'admins';
+  if (message.subscriber !== notifierSubscriber || !shared || extras.length === 0)
     return ok(undefined);
-  if (extras.length === 0) return ok(undefined);
   return transaction(database, async (open) => {
     for (const mountId of extras)
       await enqueue(open, {
@@ -564,23 +559,39 @@ export async function deliveryFrom(
 }
 
 /**
- * Finds the one person the first notifier posts a notice to instead of its channel: the person who started the run, when the notifier can hold their thread; an ask in a thread goes there.
- * @param database The typed database.
+ * Says whether a notifier is a mail list rather than a chat: its sender to one person sends email.
+ * @param notifier The notifier.
+ * @returns True for a mail list.
+ */
+function listed(notifier: Notifier): boolean {
+  return notifier.personal?.channel === 'email';
+}
+
+/**
+ * Says whether a notifier mount posts a row, as the reporting table routes its kind of message: a channel post and a thread reply go to a chat, never a mail list; a feed problem goes only to a mail list; a question for one person goes only through the first notifier, when it can post to one person; anything else is posted by no notifier.
  * @param notifier The notifier of the row's mount.
  * @param message The claimed outbox message.
- * @param notice The notice.
- * @returns The person, undefined for the channel, or the database failure.
+ * @param route The route of the row's kind of message.
+ * @returns True when this mount posts it.
  */
-async function postedTo(
-  database: Database,
-  notifier: Notifier,
-  message: OutboxMessage,
-  notice: Notice,
-): Promise<Result<NoticeRecipient | undefined, CallFailure>> {
-  const threaded = notice.kind === 'ask' && notice.thread !== undefined;
-  if (message.subscriber !== notifierSubscriber || threaded || !postsToPeople(notifier))
-    return ok(undefined);
-  return askerOf(database, message.runId, notice.kind);
+function carries(notifier: Notifier, message: OutboxMessage, route: Route): boolean {
+  switch (route.to) {
+    case 'channel':
+    case 'thread':
+      return !listed(notifier);
+    case 'admins':
+      return listed(notifier);
+    case 'person':
+      return (
+        route.chat === true && message.subscriber === notifierSubscriber && postsToPeople(notifier)
+      );
+    case 'none':
+    case 'card':
+      return false;
+    default:
+      route satisfies never;
+      throw new Error('unreachable');
+  }
 }
 
 /**
@@ -593,7 +604,88 @@ export function postsToPeople(notifier: Notifier | undefined): boolean {
 }
 
 /**
- * Delivers one notice once: with no notifier it is skipped, and so is a reply to one person's own request, such as a review done, which never reaches a channel or another notifier mount, since it reaches its person on their own row; a held update is never posted, as the ask after it says it, and settles in its question's thread; a first notifier's row is first copied to every other notifier mount, on each attempt, so its failure never stops theirs; a retried row first asks the notifier whether its operation id was already posted, so a crash between the post and the settle never posts twice; a question, a decline or an ending of a run goes to the person who started it when they hear it in chat, and to the notifier's channel when they cannot be reached there.
+ * Finds the one person a row for one person goes to: the person who asked for its run, when they hear its event in chat and linked an account; any other row goes where its kind posts.
+ * @param database The typed database.
+ * @param message The claimed outbox message.
+ * @param route The route of the row's kind of message.
+ * @returns The person, undefined for nobody or for a row with no one person, or the database failure.
+ */
+async function personOf(
+  database: Database,
+  message: OutboxMessage,
+  route: Route,
+): Promise<Result<NoticeRecipient | undefined, CallFailure>> {
+  if (route.to !== 'person') return ok(undefined);
+  return askerOf(database, message.runId, route.event);
+}
+
+/**
+ * Says whether an ask or an update may be posted: only once the question it follows posted and opened a thread, which it joins; while that question still waits to post, it waits too, as a question of a second run of the card does, and one whose question was never posted, or reached nobody, is skipped, so neither posts on its own.
+ * @param database The typed database.
+ * @param queued The queued notice.
+ * @returns True to post, false to skip, a temporary failure to wait, or the database failure.
+ */
+async function joinable(
+  database: Database,
+  queued: QueuedNotice,
+): Promise<Result<boolean, CallFailure>> {
+  const follows =
+    queued.kind === 'ask'
+      ? queued.follows
+      : queued.kind === 'question_update'
+        ? queued.question
+        : undefined;
+  if (follows === undefined) return ok(true);
+  const found = await read(database, (reader) =>
+    reader
+      .selectFrom('outbox')
+      .select(['thread', 'status'])
+      .where('subscriber', '=', notifierSubscriber)
+      .where('dedupe_key', '=', follows)
+      .executeTakeFirst(),
+  );
+  if (!found.ok) return found;
+  const row = found.value;
+  if (row !== undefined && row.thread !== null) return ok(true);
+  if (row?.status !== 'pending' && row?.status !== 'sending') return ok(false);
+  const waiting = problem(errors, 'error_notice_thread_missing', { question: follows });
+  return err({ ...waiting, retry: 'temporary', progress: 'not_sent' });
+}
+
+/**
+ * Posts a delivery once: a retried row first asks the notifier whether its operation id was already posted, so a crash between the post and the settle never posts twice; an ask whose thread's first message is gone is posted again on its own, as a new post, unless that thread is a direct conversation, which never moves to a channel.
+ * @param notifier The notifier.
+ * @param delivery The delivery.
+ * @param attempts The attempts the row spent, this one included.
+ * @param signal Cancels the call.
+ * @returns The thread the post opened or found, or why it failed.
+ */
+async function postOnce(
+  notifier: Notifier,
+  delivery: NoticeDelivery,
+  attempts: number,
+  signal: AbortSignal,
+): Promise<Result<OutboxSent, CallFailure>> {
+  if (attempts > 1) {
+    const found = await notifier.find(delivery, signal);
+    if (!found.ok) return found;
+    if (found.value !== 'absent') return ok({ thread: found.value.thread });
+  }
+  const posted = await notifier.post(delivery, signal);
+  if (posted.ok) return ok({ thread: posted.value.thread });
+  const { notice } = delivery;
+  if (notice.kind !== 'ask' || notice.thread === undefined || posted.error.kind !== 'not_found')
+    return posted;
+  if (notifier.personal?.holds?.(notice.thread) === true) return posted;
+  const alone = await notifier.post(
+    { ...delivery, notice: { ...notice, thread: undefined } },
+    signal,
+  );
+  return alone.ok ? ok({ thread: alone.value.thread }) : alone;
+}
+
+/**
+ * Delivers one notice once, where the reporting table routes its kind of message: with no notifier, or on a mount that does not carry it, it is skipped, so a mail list never gets a channel post and a chat never gets a mail for the admins; a held update is never posted, as the ask after it says it, and settles in its question's thread; a first notifier's row is first copied to every other notifier mount, on each attempt, so its failure never stops theirs; a retried row first asks the notifier whether its operation id was already posted, so a crash between the post and the settle never posts twice; an ask waits for the question it follows and never posts on its own; a message for one person goes to them in chat, and when they cannot be reached there it fails for good, so the run's journal notes it, never to a channel.
  * @param database The typed database.
  * @param notifier The notifier extension of the row's mount, or undefined when none is mounted.
  * @param message The claimed outbox message, whose id is the operation id.
@@ -613,28 +705,22 @@ export async function deliverNotice(
   if (notifier === undefined) return ok('skipped');
   const queued = queuedNotice.safeParse(message.payload);
   if (!queued.success) return err(unreadable(message));
-  if (routeOf(queued.data.kind).to === 'person') return ok('skipped');
-  const copied = await copyToExtras(database, message, queued.data.kind, extras);
+  const route = routeOf(eventOf(queued.data));
+  const copied = await copyToExtras(database, message, route, extras);
   if (!copied.ok) return copied;
+  if (!carries(notifier, message, route)) return ok('skipped');
+  const posting = await joinable(database, queued.data);
+  if (!posting.ok) return posting;
+  if (!posting.value) return ok('skipped');
   const built = await deliveryFrom(database, message, queued.data, runPage);
   if (!built.ok) return built;
   const { notice } = built.value;
   const held = queued.data.kind === 'question_update' && queued.data.held === true;
   if (held && notice.kind === 'question_update') return ok({ thread: notice.thread });
-  const to = await postedTo(database, notifier, message, notice);
+  const to = await personOf(database, message, route);
   if (!to.ok) return to;
+  if (route.to === 'person' && to.value === undefined)
+    return err(unsendable(problem(errors, 'error_notice_unreachable', { row: message.id })));
   const delivery = to.value === undefined ? built.value : { ...built.value, to: to.value };
-  if (message.attempts > 1) {
-    const found = await notifier.find(delivery, signal);
-    if (!found.ok) return found;
-    if (found.value !== 'absent') return ok({ thread: found.value.thread });
-  }
-  const sent = await notifier.post(delivery, signal);
-  const unreachable =
-    to.value !== undefined &&
-    !sent.ok &&
-    sent.error.retry === 'permanent' &&
-    sent.error.progress === 'refused';
-  const posted = unreachable ? await notifier.post(built.value, signal) : sent;
-  return posted.ok ? ok({ thread: posted.value.thread }) : posted;
+  return postOnce(notifier, delivery, message.attempts, signal);
 }

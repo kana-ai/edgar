@@ -102,6 +102,24 @@ export const errors = {
       'Chat replies are off: the #{mount} mount does not listen with the variables it has, so Edgar cannot hear answers in chat.',
     fix: 'Set the variables the #{mount} mount needs to listen, as its extension guide says.',
   },
+  error_notifier_topics_retired: {
+    kind: 'invalid',
+    description:
+      'The #{mount} mount lists #{topics}, which it no longer sends: chat channels or one person get them.',
+    fix: 'Remove #{topics} from the options of the #{mount} mount.',
+  },
+  error_notifier_channel_unset: {
+    kind: 'invalid',
+    description:
+      'The #{mount} mount sets no #{option} channel, so the notices for it fail with error_slack_channel_unset and reach nobody.',
+    fix: 'Set #{option} in the options of the #{mount} mount to a channel id.',
+  },
+  error_notifier_no_chat: {
+    kind: 'invalid',
+    description:
+      'No chat notifier is mounted, so questions, ready pull requests and their threads reach nobody.',
+    fix: 'Mount a chat extension with its requests and questions channels.',
+  },
   error_stack_helper_missing: {
     kind: 'unavailable',
     description: 'The dev stack helper #{path} cannot be run: #{reason}',

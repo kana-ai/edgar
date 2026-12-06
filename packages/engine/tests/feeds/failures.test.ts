@@ -37,18 +37,47 @@ describe('failureEntry', () => {
     expect(failureEntry('edgar-self', { ...run, step: null })?.service).toBe('card.to-pr/run');
   });
 
-  test('reads a stored step input EDGAR cannot read as its own bug', () => {
-    const stored = { ...failure, code: 'error_step_input_invalid', kind: 'invalid' };
+  test.each([
+    [
+      'a stored step input EDGAR cannot read',
+      { ...failure, code: 'error_step_input_invalid', kind: 'invalid' },
+    ],
+    [
+      "an agent's reply EDGAR still cannot read after asking again",
+      { ...failure, code: 'error_flow_answer_invalid', kind: 'invalid', progress: null },
+    ],
+    [
+      'a runtime fault',
+      { ...failure, code: 'error_runtime_setup_failed', kind: 'unavailable', progress: null },
+    ],
+    [
+      'a vendor fault whose retries ran out',
+      { ...failure, code: 'error_github_unavailable', kind: 'unavailable', retry: 'exhausted' },
+    ],
+    [
+      'a rate limit that never cleared',
+      { ...failure, code: 'error_github_rate_limited', kind: 'rate_limited', retry: 'exhausted' },
+    ],
+  ])('reads %s as its own fault', (_case, stored) => {
     const entry = failureEntry('edgar-self', { ...run, failure: stored });
-    expect(entry?.text.split('\n')[0]).toBe('error_step_input_invalid');
+    expect(entry?.text.split('\n')[0]).toBe(stored.code);
   });
 
   test.each([
-    [
-      'an answer that does not match',
-      { ...failure, code: 'error_flow_answer_invalid', kind: 'invalid' },
-    ],
     ['a failure that is not a bug', { ...failure, kind: 'unavailable' }],
+    [
+      'a vendor fault a retry may still clear',
+      { ...failure, code: 'error_github_unavailable', kind: 'unavailable', retry: 'temporary' },
+    ],
+    ['a bug a retry may still clear', { ...failure, retry: 'temporary' }],
+    [
+      'a refused runtime key',
+      { ...failure, code: 'error_runtime_unauthenticated', kind: 'unauthenticated' },
+    ],
+    [
+      "a runtime's money cap",
+      { ...failure, code: 'error_runtime_budget_stopped', kind: 'rate_limited' },
+    ],
     ['a failure with an unknown field', { ...failure, cause: 'vendor text' }],
     ['no failure at all', null],
   ])('skips %s', (_case, stored: unknown) => {

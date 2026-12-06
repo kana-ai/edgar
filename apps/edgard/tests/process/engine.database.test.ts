@@ -12,7 +12,13 @@ import {
   type WorkerId,
   type Notifier,
 } from '@edgar/core';
-import { createDatabase, defaultSessionLimits, transaction, type Database } from '@edgar/database';
+import {
+  createDatabase,
+  defaultSessionLimits,
+  jsonb,
+  transaction,
+  type Database,
+} from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import {
   builtInDelivery,
@@ -351,7 +357,7 @@ describe('beat', () => {
 });
 
 describe('startDaemonEngine', () => {
-  test('migrates, syncs the projects and their feeds, starts healthy and stops, and tells people once per deploy that a worker started and stopped, again when the same release restarts later', async () => {
+  test('migrates, syncs the projects and their feeds, starts healthy and stops, and tells people nothing that a worker started, stopped or was restarted, which only the logs record', async () => {
     await seedProject('fed');
     const root = mkdtempSync(join(tmpdir(), 'edgar-workspace-'));
     const fed = ProjectFile.parse({
@@ -443,49 +449,7 @@ describe('startDaemonEngine', () => {
       .select('dedupe_key')
       .where('dedupe_key', 'like', 'health:watchdog:%')
       .execute();
-    expect(restarts).toEqual([{ dedupe_key: `health:watchdog:${killed}` }]);
-    expect(health).toEqual([
-      {
-        subscriber: 'notifier',
-        dedupe_key: `health:started:${release}:2099-01-02T10:00`,
-        run_id: null,
-        payload: {
-          kind: 'health',
-          state: 'started',
-          summary: `EDGAR ${release} started. This deployment runs 1 worker process.`,
-        },
-      },
-      {
-        subscriber: 'notifier',
-        dedupe_key: `health:stopped:${release}:2099-01-02T10:00`,
-        run_id: null,
-        payload: {
-          kind: 'health',
-          state: 'stopped',
-          summary: `A worker of EDGAR ${release} is stopping, as it does for a deploy or a restart.`,
-        },
-      },
-      {
-        subscriber: 'notifier',
-        dedupe_key: `health:started:${release}:2099-01-02T10:15`,
-        run_id: null,
-        payload: {
-          kind: 'health',
-          state: 'started',
-          summary: `EDGAR ${release} started. This deployment runs 1 worker process.`,
-        },
-      },
-      {
-        subscriber: 'notifier',
-        dedupe_key: `health:stopped:${release}:2099-01-02T10:15`,
-        run_id: null,
-        payload: {
-          kind: 'health',
-          state: 'stopped',
-          summary: `A worker of EDGAR ${release} is stopping, as it does for a deploy or a restart.`,
-        },
-      },
-    ]);
+    expect([health, restarts]).toEqual([[], []]);
   });
 });
 
@@ -592,6 +556,51 @@ describe('deliveryOf', () => {
     expect(await deliver(gone, signal)).toEqual(ok('skipped'));
     expect(copies).toEqual([{ subscriber: 'notifier:mail', payload }]);
     expect(posted).toEqual(['chat', 'mail']);
+  });
+
+  test("gives a thread's reply to the first chat notifier when a mail list is mounted before it, and a feed problem to the mail list", async () => {
+    const posted: string[] = [];
+    const send = async () => ok(undefined);
+    const mail: Notifier = {
+      ...namedNotifier('mail', posted),
+      personal: { channel: 'email', service: 'Mail', send },
+    };
+    const notifiers = new Map([
+      ['mail', mail],
+      ['chat', namedNotifier('chat', posted)],
+    ]);
+    const deliver = deliveryOf(current().database, notifiers, undefined);
+    const signal = new AbortController().signal;
+    await current()
+      .database.insertInto('outbox')
+      .values({
+        subscriber: notifierSubscriber,
+        dedupe_key: 'asked-1',
+        payload: jsonb({
+          kind: 'question',
+          card: { title: 'Fix the login' },
+          question: 'Keep it?',
+        }),
+        max_attempts: 5,
+        status: 'delivered',
+        delivered_at: new Date(),
+        thread: 'chat',
+      })
+      .execute();
+    const update = {
+      kind: 'question_update',
+      question: 'asked-1',
+      update: { kind: 'answered', by: { name: 'Ada' } },
+    };
+    const reply = { ...messageTo(notifierSubscriber), dedupeKey: 'reply-1', payload: update };
+    expect(await deliver(reply, signal)).toEqual(ok({ thread: 'chat' }));
+    const problem = { kind: 'health', state: 'unhealthy', summary: 'The acme feed failed.' };
+    const health = { ...messageTo(notifierSubscriber), dedupeKey: 'health-1', payload: problem };
+    expect(await deliver(health, signal)).toEqual(ok('skipped'));
+    const copy = { ...messageTo(extraNotifierSubscriber('mail')), payload: problem };
+    expect(await deliver(copy, signal)).toEqual(ok({ thread: 'mail' }));
+    expect(posted).toEqual(['chat', 'mail']);
+    await current().database.deleteFrom('outbox').execute();
   });
 
   test('skips a notice when no notifier is mounted, and refuses a subscriber nobody serves', async () => {

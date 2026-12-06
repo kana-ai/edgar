@@ -316,7 +316,6 @@ export async function launch(
     await sessions.value?.stop();
     return started;
   }
-  if (context.watchdogKilled !== undefined)
-    await reportRestart(database, input.release, context.watchdogKilled, context.logger);
+  if (context.watchdogKilled !== undefined) reportRestart(context.watchdogKilled, context.logger);
   return ok(stoppingBoth(started.value, sessions.value));
 }

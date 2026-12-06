@@ -131,6 +131,15 @@ const unavailable: ProviderError = {
   vendorCode: undefined,
 };
 
+const refused: ProviderError = {
+  ...unavailable,
+  code: 'error_tracker_unauthenticated',
+  kind: 'unauthenticated',
+  message: 'The tracker refused the key.',
+  retry: 'permanent',
+  progress: 'refused',
+};
+
 /**
  * The options of one tick over one fake feeder.
  * @param source The feeder.
@@ -637,11 +646,11 @@ describe('pollFeed', () => {
     expect(stored.runs).toEqual([]);
   });
 
-  test('queues one unhealthy notice on the third failure in a row, naming the code only, and none on the fourth', async () => {
+  test('queues one unhealthy notice for the admins on the third failure in a row a person must fix, naming the code only, and none on the fourth', async () => {
     const project = await oneFeed();
     for (let polls = 0; polls < 4; polls += 1) {
       await due(project);
-      await pollFeed(database(), options(feeder([err(unavailable)]).feeder));
+      await pollFeed(database(), options(feeder([err(refused)]).feeder));
     }
     const feed = await database()
       .selectFrom('feeds')
@@ -664,13 +673,34 @@ describe('pollFeed', () => {
         payload: {
           kind: 'health',
           state: 'unhealthy',
-          summary: `The cards feed cards of project ${feed.slug} failed 3 polls in a row. The last failure was error_tracker_unavailable.`,
+          summary: `The cards feed cards of project ${feed.slug} failed 3 polls in a row. The last failure was error_tracker_unauthenticated.`,
         },
       },
     ]);
-    expect(JSON.stringify(notices)).not.toContain(unavailable.message);
+    expect(JSON.stringify(notices)).not.toContain(refused.message);
     expect(stored.cursor).toMatchObject({ position: null, version: 1, failures: 4 });
     expect(stored.runs).toEqual([]);
+  });
+
+  test('queues no notice for three failures in a row that may pass on their own, a self-healing outage', async () => {
+    const project = await oneFeed();
+    for (let polls = 0; polls < 4; polls += 1) {
+      await due(project);
+      await pollFeed(database(), options(feeder([err(unavailable)]).feeder));
+    }
+    const feed = await database()
+      .selectFrom('feeds')
+      .select('id')
+      .where('project_id', '=', project)
+      .where('archived_at', 'is', null)
+      .executeTakeFirstOrThrow();
+    const notices = await database()
+      .selectFrom('outbox')
+      .select('dedupe_key')
+      .where('dedupe_key', 'like', `health:unhealthy:${feed.id}:%`)
+      .execute();
+    expect(notices).toEqual([]);
+    expect((await storedFor(project)).cursor).toMatchObject({ failures: 4 });
   });
 
   test('keeps the last real failure when a rate limit refuses a poll while failures in a row are counting', async () => {

@@ -1,6 +1,4 @@
-import { fromPromise, ok } from '@edgar/core';
-import { transaction, type Database } from '@edgar/database';
-import { enqueueHealth } from '@edgar/engine';
+import { fromPromise } from '@edgar/core';
 import type { Logger } from './logger';
 
 /** Tells systemd once that the worker is alive, through its notify socket, and resolves the exit code; injected so unit tests stay in process. */
@@ -52,24 +50,10 @@ export function watchdogOf(
 }
 
 /**
- * Queues one health notice that systemd's watchdog restarted a worker; the invocation id of the killed worker keys it, so a later start that reads the same id sends nothing, and a failure to queue it is only logged.
- * @param database The worker's database.
- * @param release The release, which the notice names.
+ * Logs that systemd's watchdog restarted a worker; it tells nobody, since the fault is EDGAR's own and the logs keep it.
  * @param killed The invocation id of the worker the watchdog killed, from EDGAR_WATCHDOG_KILLED.
  * @param logger Where it is logged.
- * @returns Once queued or logged.
  */
-export async function reportRestart(
-  database: Database,
-  release: string,
-  killed: string,
-  logger: Logger,
-): Promise<void> {
+export function reportRestart(killed: string, logger: Logger): void {
   logger.log('warn', 'restarted by the watchdog', { killed });
-  const summary = `A worker of EDGAR ${release} was restarted because it stopped answering its watchdog.`;
-  const dedupeKey = `health:watchdog:${killed}`;
-  const queued = await transaction(database, async (open) =>
-    ok(await enqueueHealth(open, { runId: null, dedupeKey, state: 'unhealthy', summary })),
-  );
-  if (!queued.ok) logger.log('warn', 'health notice not queued', { code: queued.error.code });
 }

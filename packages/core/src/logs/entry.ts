@@ -77,7 +77,16 @@ export interface LogQuery {
   readonly signal: AbortSignal;
 }
 
-/** Reads log lines from one place, such as the containers of a host or a cloud project. */
+/** How the findings of a source are filed on a tracker when the source says: the most new cards a day, the team the cards go to, the person they are assigned to, and one label they wear beside the incident label. */
+export interface Filing {
+  readonly dailyCap: number;
+  readonly team?: string | undefined;
+  readonly assignee?: string | undefined;
+  readonly label?: string | undefined;
+}
+
+/** Reads log lines from one place, such as the containers of a host or a cloud project, and may say how its findings are filed. */
 export interface LogSource {
   readonly read: (query: LogQuery) => Promise<Result<LogPage, ProviderError>>;
+  readonly filing?: Filing | undefined;
 }

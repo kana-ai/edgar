@@ -118,12 +118,14 @@ export interface OwedWrite {
   readonly parentId?: string;
 }
 
-/** A card to file: a key the same ask always gives, so filing it twice files one card, its title, its text, the labels it wears, and whether it goes to Edgar's own account, which it does unless `assign` is false. */
+/** A card to file: a key the same ask always gives, so filing it twice files one card, its title, its text, the labels it wears, the team it goes to when not the tracker's own pick, the person it is assigned to by email, and else whether it goes to Edgar's own account, which it does unless `assign` is false. */
 export const CardRequest = z.strictObject({
   key: z.string().min(1).max(500),
   title: z.string().min(1).max(200),
   body: z.string().min(1).max(60_000),
   labels: z.array(labelName).max(10).optional(),
+  team: z.string().min(1).max(100).optional(),
+  assignee: z.email().max(320).optional(),
   assign: z.boolean().optional(),
 });
 
@@ -225,6 +227,15 @@ export function cardRequestOf(desired: string, key: string): CardRequest | undef
  */
 export function incidentMarker(fingerprint: string): string {
   return `<!-- edgar:incident=${fingerprint} -->`;
+}
+
+/**
+ * The hidden marker a card's body carries to name the log source whose finding it tracks, so a run that works on the card is known to work on that source's own finding.
+ * @param source The log source's mount id.
+ * @returns The marker text.
+ */
+export function sourceMarker(source: string): string {
+  return `<!-- edgar:source=${source} -->`;
 }
 
 /**

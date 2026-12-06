@@ -338,15 +338,13 @@ describe('mayAsk', () => {
 const live: LiveQuestions = async () => ok(new Map());
 
 /**
- * Builds what the listener is cared for with: its log lines, its state, the outages it reported and the pauses it took; a pause aborts the signal once the listener has paused the given number of times.
+ * Builds what the listener is cared for with: its log lines, its state and the pauses it took; a pause aborts the signal once the listener has paused the given number of times.
  * @param controller Stops the listener.
  * @param pauses After how many pauses the listener is stopped.
  * @returns The care and what it recorded.
  */
 function care(controller: AbortController, pauses: number) {
   const lines: string[] = [];
-  const unwell: (string | undefined)[] = [];
-  const well: string[] = [];
   const waited: number[] = [];
   const state: ReplyState = { service: 'Slack', stopped: false, code: undefined };
   const cared: ReplyCare = {
@@ -355,18 +353,12 @@ function care(controller: AbortController, pauses: number) {
     }),
     state,
     live,
-    unwell: async (code) => {
-      unwell.push(code);
-    },
-    well: async () => {
-      well.push('heard again');
-    },
     pause: async (milliseconds) => {
       waited.push(milliseconds);
       if (waited.length >= pauses) controller.abort();
     },
   };
-  return { cared, lines, unwell, well, waited, state };
+  return { cared, lines, waited, state };
 }
 
 describe('hearReplies', () => {
@@ -383,7 +375,7 @@ describe('hearReplies', () => {
     const seen: string[] = [];
     const asked: (LiveQuestions | undefined)[] = [];
     const stopped: boolean[] = [];
-    const { cared, unwell, waited } = care(controller, 1);
+    const { cared, waited } = care(controller, 1);
     const channel: Channel = {
       service: 'Slack',
       listen: async (handler, signal, _connected, given) => {
@@ -402,13 +394,13 @@ describe('hearReplies', () => {
     const hearing = hearReplies(channel, async () => 'accepted', controller.signal, cared);
     controller.abort();
     await hearing;
-    expect([seen, stopped, unwell, waited]).toEqual([['accepted'], [false], [], []]);
+    expect([seen, stopped, waited]).toEqual([['accepted'], [false], []]);
     expect(asked).toEqual([live]);
   });
 
-  test('listens again after a stop, waiting longer each time, and reports the outage once', async () => {
+  test('listens again after a stop, waiting longer each time, and logs each stop', async () => {
     const controller = new AbortController();
-    const { cared, lines, unwell, waited, state } = care(controller, 3);
+    const { cared, lines, waited, state } = care(controller, 3);
     let listens = 0;
     const channel: Channel = {
       service: 'Slack',
@@ -421,7 +413,6 @@ describe('hearReplies', () => {
     await hearReplies(channel, async () => 'refused', controller.signal, cared);
     expect(listens).toBe(3);
     expect(waited).toEqual([5000, 10_000, 20_000]);
-    expect(unwell).toEqual(['error_question_closed']);
     expect(state).toEqual({ service: 'Slack', stopped: true, code: 'error_question_closed' });
     const stops = lines.filter((line) => line.includes('chat replies stopped'));
     expect(stops).toHaveLength(3);
@@ -430,7 +421,7 @@ describe('hearReplies', () => {
 
   test('listens again after a listen that throws, never logging what it threw', async () => {
     const controller = new AbortController();
-    const { cared, lines, unwell } = care(controller, 2);
+    const { cared, lines } = care(controller, 2);
     const channel: Channel = {
       service: 'Slack',
       listen: async () => {
@@ -439,14 +430,13 @@ describe('hearReplies', () => {
       reply: async () => ok(undefined),
     };
     await hearReplies(channel, async () => 'refused', controller.signal, cared);
-    expect(unwell).toEqual([undefined]);
     expect(lines.filter((line) => line.includes('chat replies stopped'))).toHaveLength(2);
     expect(lines.join('\n')).not.toContain('xapp-secret');
   });
 
-  test('stays stopped until a listen connects again, then says once that it hears Slack again', async () => {
+  test('stays stopped until a listen connects again, then logs once that it hears Slack again', async () => {
     const controller = new AbortController();
-    const { cared, unwell, well, state } = care(controller, 5);
+    const { cared, lines, state } = care(controller, 5);
     const seen: boolean[] = [];
     let listens = 0;
     const channel: Channel = {
@@ -464,11 +454,8 @@ describe('hearReplies', () => {
       reply: async () => ok(undefined),
     };
     await hearReplies(channel, async () => 'refused', controller.signal, cared);
-    expect([seen, unwell, well]).toEqual([
-      [true, false],
-      ['error_question_closed'],
-      ['heard again'],
-    ]);
+    expect(seen).toEqual([true, false]);
+    expect(lines.filter((line) => line.includes('chat replies on'))).toHaveLength(1);
     expect(state).toEqual({ service: 'Slack', stopped: false, code: undefined });
   });
 

@@ -28,7 +28,7 @@ afterAll(async () => {
 });
 
 describe('watchSpend', () => {
-  test('queues one unhealthy notice for a reached cap, however many passes see it', async () => {
+  test('queues one notice for the admins for a reached cap, however many passes see it', async () => {
     const { database } = current();
     const first = await watchSpend(database, reached, now);
     const second = await watchSpend(database, reached, now);

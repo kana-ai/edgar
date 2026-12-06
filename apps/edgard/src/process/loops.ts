@@ -4,6 +4,7 @@ import type { AccessSection } from '@edgar/configuration';
 import { read, type Database, type DatabaseFailure } from '@edgar/database';
 import type { Check } from '@edgar/doctor';
 import {
+  breakOnCrashes,
   commitChecksOf,
   pollFeed,
   runSchedules,
@@ -32,7 +33,7 @@ import { sweepBounds, sweepLoop, sweepSlots, type SweepTally } from './sweep';
 import { watchReminders, type ReminderPlan } from './reminders';
 import { windowLoop } from './windows';
 import type { DaemonEngine, EngineContext } from './context';
-import { announce, startedText, startHeartbeat, stopText } from './heartbeat';
+import { startHeartbeat } from './heartbeat';
 import { engineOptionsOf, type RunOptions, slotDaysOf, watchOf } from './options';
 
 /**
@@ -281,7 +282,7 @@ function deployLoop(
 }
 
 /**
- * Starts the engine, the feed poll loop, the pull watch and the hearing of replies on a prepared database, with a heartbeat.
+ * Starts the engine, the feed poll loop, the pull watch, the crash breaker and the hearing of replies on a prepared database, with a heartbeat.
  * @param options The engine's database, URL, release, slots, sources, `[access]`, triage cap, money caps, and the runs' slot environments and stacks.
  * @param context Where the engine logs, and where a bug goes.
  * @returns The engine, or the database failure that kept it from starting.
@@ -297,8 +298,6 @@ export async function run(
   const engine = await startEngine(engineOptionsOf(options, context, signal));
   if (!engine.ok) return err([engine.error]);
   logger.log('info', 'engine started', { worker: engine.value.workerId, release, slots });
-  const summary = startedText(release, context.processes ?? 1);
-  await announce(database, { state: 'started', release, summary }, context);
   const budget = options.runBudget;
   const { feeders, kinds } = sources;
   const feeds = { ...pollBounds, budget, feeders, kinds, workflows, release, signal };
@@ -316,6 +315,7 @@ export async function run(
     sweepOf(root, database, context, options, signal),
     windowLoop(database, options.projects, { ...feeds, ...sources }, logger),
     spendLoop(database, options.spend, signal, logger),
+    watchLoop('crash', () => breakOnCrashes(database), signal, logger),
     ...peopleLoops(database, options.reminders, context, signal),
     scheduleLoop(database, sources.schedules, signal, logger),
   ];
@@ -324,7 +324,6 @@ export async function run(
     check: () => engineCheck(engine.value, listening.state, options.disk),
     stop: async () => {
       clearInterval(heartbeat);
-      await announce(database, { state: 'stopped', release, summary: stopText(release) }, context);
       controller.abort();
       const loops = [...feeding, watching, deploying, listening.heard, ...periodic];
       await Promise.all([engine.value.stopped, ...loops]);

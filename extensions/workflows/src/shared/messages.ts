@@ -42,32 +42,38 @@ export interface Asking {
 /** The most characters a brief holds, as earlier versions kept every question a channel saw. */
 const longestBrief = 240;
 
+/** A sentence break inside a text: an end stop, a space, then more words. */
+const sentenceBreak = /[.!?]\s+\S/;
+
 /**
- * Joins what happened and the choice into the one sentence a chat channel asks, taking the first account of what happened that fits, so a brief is never cut; with none that fits, the choice stands alone.
+ * Joins what happened and the choice into the one sentence a chat channel asks, taking the first account of what happened that fits, and for a question that is one sentence, so a brief is never cut and a question is never a statement with a question after it; with none that fits, the choice stands alone.
  * @param choice The choice, a question such as "Should I try once more, or stop?".
  * @param happened What happened, longest first, each without its full stop.
  * @returns The sentence, ending in the choice's question mark.
  */
 export function briefOf(choice: string, ...happened: readonly string[]): string {
   const ask = `${choice.charAt(0).toLowerCase()}${choice.slice(1)}`;
+  const asking = choice.trim().endsWith('?');
   for (const said of happened) {
     let head = said.replace(/\s+/g, ' ').trim();
     while (head.endsWith('.') || head.endsWith(' ')) head = head.slice(0, -1);
     const joined = `${head}; ${ask}`;
-    if (head !== '' && joined.length <= longestBrief) return joined;
+    const one = !asking || !sentenceBreak.test(head);
+    if (head !== '' && joined.length <= longestBrief && one) return joined;
   }
   return choice;
 }
 
 /**
- * Takes a model's own question as the brief when it is one line that fits and ends in a question mark, and the fallback otherwise, so a brief is never cut.
+ * Takes a model's own question as the brief when it is one sentence on one line that fits and ends in a question mark, and the fallback otherwise, so a brief is never cut.
  * @param question The model's question.
  * @param fallback The brief to use instead.
  * @returns The brief.
  */
 export function ownBrief(question: string, fallback: string): string {
   const folded = question.replace(/\s+/g, ' ').trim();
-  return folded.length <= longestBrief && folded.endsWith('?') ? folded : fallback;
+  const one = folded.endsWith('?') && !sentenceBreak.test(folded.slice(0, -1));
+  return folded.length <= longestBrief && one ? folded : fallback;
 }
 
 /** The choice a parked CI repair or catch-up offers. */
@@ -833,6 +839,7 @@ function cardOf(item: NoticeItem): NoticeCard {
  * @param plan The plan, for the kind of change, the title and the risk.
  * @param pull The ready pull request.
  * @param notices The project's notices whose paths the change touches.
+ * @param draft Whether the pull request stays a draft, when that is known.
  * @returns The notice.
  */
 export function pullsReady(
@@ -840,8 +847,10 @@ export function pullsReady(
   plan: Plan,
   pull: NoticePull,
   notices: readonly string[],
+  draft?: boolean,
 ): QueuedNotice {
   return {
+    ...(draft === undefined ? {} : { draft }),
     kind: 'pulls_ready',
     card: cardOf(input.item),
     change: changes[plan.type],
@@ -944,7 +953,7 @@ export function silencedText(note: string): string {
  * @param item The card the question is about.
  * @param waitStep The wait the question is for.
  * @param count How many questions for that wait were asked, this one included.
- * @param question The question and its one sentence brief.
+ * @param question The question, its one sentence brief, and whether only the person who asked for the run answers it, such as a pull request's author.
  * @param pulls The run's open pull requests, in order, none before the first one opens.
  * @returns The notice and the key that keeps it once.
  */
@@ -952,7 +961,7 @@ export function questionNotice(
   item: NoticeItem,
   waitStep: string,
   count: number,
-  question: Asking,
+  question: Asking & { readonly personal?: boolean },
   pulls: readonly NoticePull[] = [],
 ): { readonly notice: QueuedNotice; readonly key: string } {
   const first = `question:${waitStep}`;
@@ -961,6 +970,7 @@ export function questionNotice(
     card: cardOf(item),
     question: question.prompt,
     brief: question.brief,
+    ...(question.personal === true ? { personal: true as const } : {}),
   };
   return {
     key: count <= 1 ? first : `${first}:${count}`,

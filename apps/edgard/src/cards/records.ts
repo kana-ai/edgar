@@ -47,8 +47,7 @@ import {
   cardStage,
   claimWriter,
   releaseWriter,
-  enqueueRunNotice,
-  tellRequester,
+  report,
   tellRequesterEnded,
   enqueueQuestion,
   feedStatuses,
@@ -779,20 +778,15 @@ export function handOverOf(): CardPorts['handOver'] {
 }
 
 /**
- * Builds the port that queues a notice for people in the step's own transaction, keyed by run so a replayed step queues it once; a reply to one person's own request, such as a review done, goes only to the person who asked for the run; a question goes into the run's thread once a person answered there, and to the person who started the run, on the channels they chose for a run that waits on them.
+ * Builds the port that queues a notice for people in the step's own transaction, keyed by run so a replayed step queues it once, where the engine's reporting table routes it; a later question of the run goes into the thread its first opened.
  * @returns The port.
  */
 export function notifyOf(): CardPorts['notify'] {
   return async (context, notice, key) => {
     const queued = { runId: context.runId, dedupeKey: `${context.runId}:${key}` };
-    if (notice.kind !== 'question')
-      return enqueueRunNotice(context.transaction, { ...queued, notice });
-    await enqueueQuestion(context.transaction, { ...queued, notice });
-    await tellRequester(context.transaction, context.runId, {
-      event: 'waiting',
-      notice,
-      dedupeKey: queued.dedupeKey,
-    });
+    if (notice.kind === 'question')
+      return enqueueQuestion(context.transaction, { ...queued, notice });
+    await report(context.transaction, { ...queued, notice });
   };
 }
 

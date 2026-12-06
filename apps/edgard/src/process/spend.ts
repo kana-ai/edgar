@@ -33,7 +33,7 @@ export function heldNotice(state: SpendState, now: Date): HeldNotice | undefined
 }
 
 /**
- * Looks once whether the workspace reached a money cap, and then queues one `unhealthy` health notice for that window, however many workers look.
+ * Looks once whether the workspace reached a money cap, and then queues one `unhealthy` health notice for the admins for that day or month, however many workers look.
  * @param database The worker's database.
  * @param caps The workspace's money caps.
  * @param now The clock (tests replace it).
@@ -49,7 +49,14 @@ export async function watchSpend(
   const notice = heldNotice(state.value, now());
   if (notice === undefined) return ok({ checked: 0 });
   const queued = await transaction(database, async (open) =>
-    ok(await enqueueHealth(open, { runId: null, state: 'unhealthy', ...notice })),
+    ok(
+      await enqueueHealth(open, {
+        runId: null,
+        event: 'admin_problem',
+        state: 'unhealthy',
+        ...notice,
+      }),
+    ),
   );
   return queued.ok ? ok({ checked: 0 }) : queued;
 }

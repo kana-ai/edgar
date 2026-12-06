@@ -15,16 +15,19 @@ const filedCard = { identifier: 'ENG-7', url: 'https://linear.app/example/issue/
  * @param teams The team ids the key names.
  * @param issues The cards already filed under the derived id.
  * @param labels The team's labels of the card's names.
+ * @param users The users the assignee's email names.
  * @returns The response.
  */
 function filing(
   teams: readonly string[],
   issues: readonly (typeof filedCard)[],
   labels: readonly { readonly id: string; readonly name: string }[] = [],
+  users: readonly string[] = [],
 ): Response {
   return answer(200, {
     data: {
       viewer: { id: 'user-edgar' },
+      users: { nodes: users.map((id) => ({ id })) },
       teams: { nodes: teams.map((id) => ({ id, labels: { nodes: labels } })) },
       issueLabels: { nodes: [] },
       issues: { nodes: issues },
@@ -107,6 +110,31 @@ describe('linearTracker.file', () => {
     const input = sent[2]?.body;
     expect(input).toMatchObject({ variables: { input: { labelIds: ['label-1', 'label-9'] } } });
     expect(JSON.stringify(input)).not.toContain('assigneeId');
+  });
+
+  test('files a card in the team the request names, assigned to the person its email names', async () => {
+    const created = answer(200, { data: { issueCreate: { success: true, issue: filedCard } } });
+    const { tracker, sent } = trackerWith([filing(['team-ops'], [], [], ['user-dana']), created]);
+    const routed = { ...ask, team: 'OPS', assignee: 'dana@acme.example', assign: false };
+    expect(await tracker.file?.(routed, signal)).toEqual({
+      ok: true,
+      value: { key: 'ENG-7', url: filedCard.url },
+    });
+    expect(sent[0]?.body).toMatchObject({
+      variables: { team: 'OPS', assignee: 'dana@acme.example' },
+    });
+    expect(sent[1]?.body).toMatchObject({
+      variables: { input: { teamId: 'team-ops', assigneeId: 'user-dana' } },
+    });
+  });
+
+  test('refuses an assignee Linear has no user for, and files nothing', async () => {
+    const { tracker, sent } = trackerWith([filing(['team-eng'], [])]);
+    const result = await tracker.file?.({ ...ask, assignee: 'nobody@acme.example' }, signal);
+    expect(result?.ok === false ? result.error.code : undefined).toBe(
+      'error_linear_assignee_unknown',
+    );
+    expect(sent).toHaveLength(1);
   });
 
   test('never retries a create whose answer was lost, so the next send finds it first', async () => {

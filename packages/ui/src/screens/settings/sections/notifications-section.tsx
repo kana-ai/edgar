@@ -22,7 +22,6 @@ type Event = readonly [NotifyEvent, string];
 const EVENTS = [
   ['waiting', 'A run waits for your answer'],
   ['finished', 'A run you started finishes'],
-  ['failed', 'A run you started fails or stops'],
   ['keyRefused', 'A model key of yours is refused or limited'],
   ['dailySummary', 'Daily summary at 09:00'],
 ] as const satisfies readonly Event[];

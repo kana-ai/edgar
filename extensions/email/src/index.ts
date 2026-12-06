@@ -18,7 +18,7 @@ const kinds = [
 const topics = [...kinds, ...healthStates] as const;
 
 /**
- * Email: sends the same notices as Slack, and with `health` or a health state such as `started` in `on` EDGAR's own health, one mail per notice to a fixed list of addresses, through SendGrid. `review_done` is still accepted in `on`, but a review done goes only to the person who asked for it, never to the list.
+ * Email: mails the feed and credential problems a person must fix, which the engine's reporting table sends to the admins, one mail per notice to a fixed list of addresses, through SendGrid, and sends a person their own notices to the address they signed in with. The engine never hands the list a channel post, so the other kinds `on` still accepts reach the list no more.
  * The addresses are deployment configuration, set per workspace in its config; nothing in this package names a real address, and its tests use example.com only.
  */
 export const email = defineExtension({
@@ -27,11 +27,7 @@ export const email = defineExtension({
   version: '0.1.0',
   options: z.strictObject({
     to: z.array(z.email()).min(1).max(20),
-    on: z
-      .array(z.enum(topics))
-      .min(1)
-      .max(topics.length)
-      .default(['pulls_ready', 'question', 'declined']),
+    on: z.array(z.enum(topics)).min(1).max(topics.length).default(['health']),
   }),
   environment: z.object({
     SENDGRID_API_KEY: z
