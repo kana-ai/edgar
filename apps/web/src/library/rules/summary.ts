@@ -38,6 +38,7 @@ const cardSteps: ReadonlyMap<string, string> = new Map([
   ['triaged', 'Read the triage'],
   ['plan-ask', 'Asked you to decide before the plan'],
   ['plan-answered', 'Read your decision'],
+  ['plan-wait', 'Waited for the time the plan needs'],
   ['plan', 'Wrote the plan'],
   ['planned', 'Froze the plan'],
   ['slot', 'Made a fresh checkout'],

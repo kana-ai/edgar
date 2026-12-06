@@ -566,3 +566,98 @@ describe('work that belongs to another project of the workspace is moved there, 
     expect(declining.moves).toEqual([]);
   });
 });
+
+/**
+ * A world whose planner first says only time blocks the change, then plans; each timed wait moves the world's clock on by an hour, as the engine wakes the run.
+ * @param minutes How far ahead of the world's clock the planner's `until` is.
+ * @returns The world.
+ */
+function timeBlocked(minutes: number): World {
+  const state = world();
+  const until = new Date(state.now.getTime() + minutes * 60_000).toISOString();
+  const waiting = JSON.stringify({
+    wait: 'The card asks for a release at least a day old, and the fixed one is newer.',
+    until,
+  });
+  state.effects.plan = [
+    (next) => {
+      next.replies.plan = waiting;
+    },
+    (next) => {
+      next.replies.plan = world().replies.plan ?? '';
+    },
+  ];
+  state.effects['plan-wait'] = Array.from({ length: 80 }, () => (next: World) => {
+    next.now = new Date(next.now.getTime() + 3_600_000);
+  });
+  return state;
+}
+
+/**
+ * What a run told anyone: each owed write's slot and words, and each notice's kind.
+ * @param state The world after the run.
+ * @returns The writes and notices.
+ */
+function told(state: World): readonly unknown[] {
+  return [
+    state.owed.map((write) => [write.slot, write.desired]),
+    state.notified.map((entry) => entry.notice.kind),
+  ];
+}
+
+describe('a planner blocked only by time waits for it, never declines', () => {
+  test('a wait inside the cap takes a timed wait, then plans again and builds the change', async () => {
+    const state = timeBlocked(50);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled).toBeUndefined();
+    const planning = driven.reached.filter((step) =>
+      ['plan', 'planned', 'plan-wait', 'plan-again'].includes(step),
+    );
+    expect(planning).toEqual(['plan', 'planned', 'plan-wait', 'plan-again', 'plan', 'planned']);
+    expect(driven.reached).toContain('verify');
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
+    const plan = state.prompts.find((prompt) => prompt.includes('Plan the change.'));
+    expect(plan).toContain('{"wait": string, "until": string}');
+  });
+
+  test('a time still ahead after a wait waits again, and plans once it passed', async () => {
+    const state = timeBlocked(150);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.reached.filter((step) => step === 'plan-wait')).toHaveLength(3);
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
+    expect(driven.reached).toContain('verify');
+  });
+
+  test('a wait past three days ends the run declined, saying the wait would exceed 3 days', async () => {
+    const state = timeBlocked(3 * 24 * 60 + 1);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(driven.reached).not.toContain('plan-wait');
+    const ended = state.owed.find((write) => write.slot === `comment:ended:${run}`)?.desired;
+    expect(ended).toContain('would exceed 3 days');
+  });
+
+  test('the wait is one timed wait the engine moves the deadline for once, on entry', async () => {
+    const state = timeBlocked(50);
+    const built = flow(state);
+    const wait = built.steps.find((step) => step.name === 'plan-wait');
+    expect(wait?.kind).toBe('wait');
+    if (wait?.kind !== 'wait') return;
+    expect(wait.on).toBe('time');
+    expect(wait.stage).toBe(1);
+    expect(wait.outlivesDeadline).toBeUndefined();
+    const driven = await drive(built, state, team);
+    expect(driven.reached.filter((step) => step === 'plan-wait')).toHaveLength(1);
+  });
+
+  test('the wait sends no chat message or email and moves no card status', async () => {
+    const waited = timeBlocked(50);
+    const driven = await drive(flow(waited), waited, team);
+    expect(driven.reached).toContain('plan-wait');
+    const straight = world();
+    await drive(flow(straight), straight, team);
+    expect(told(waited)).toEqual(told(straight));
+    expect(moves(waited)).toEqual(moves(straight));
+  });
+});

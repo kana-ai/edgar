@@ -64,16 +64,18 @@ import {
   Slotted,
   Triaged,
   Vetted,
+  Waiting,
 } from '../shared/state';
 import { verified } from './checks';
 import { implemented, proved, slotted } from './implement';
 import { checkedPlan, PlanChecked } from './proof';
-import { analyzed, consulted, planned, reseen, seen } from './intake';
+import { analyzed, consulted, planned, replanned, reseen, seen } from './intake';
 import { recentRead } from './landed';
 import { bounced, judged, reviewed } from './review';
 import { savedRound } from './history';
 import { Reply } from '../shared/reply';
 import { waitSeconds } from '../verdicts/triage';
+import { planWaitSeconds } from './plan';
 
 /**
  * The gate that skips triage when the project turns it off, triage, the check of the commits a decline cites, and the reading of triage's answer.
@@ -162,7 +164,35 @@ function decisionSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The planner and what reads its reply: `plan-confirmed` checks the proof of a move it answered through the forge, and `planned` follows the reply.
+ * The timed wait a planner blocked only by time takes, and the step after it, which waits again while the time is still ahead and then goes back to the planner; neither tells anyone or moves the card.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function planWaitSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    defineWaitStep({
+      name: 'plan-wait',
+      stage: 1,
+      kind: 'wait',
+      on: 'time',
+      timeoutSeconds: planWaitSeconds,
+      input: Waiting,
+      output: z.unknown(),
+    }),
+    defineLocalStep({
+      name: 'plan-again',
+      stage: 1,
+      kind: 'local',
+      jumps: ['plan', 'plan-wait'],
+      input: z.unknown(),
+      output: z.union([Triaged, Waiting]),
+      run: (context) => replanned(ports, context),
+    }),
+  ];
+}
+
+/**
+ * The planner and what reads its reply: `plan-confirmed` checks the proof of a move it answered through the forge, and `planned` follows the reply, which may jump to the planner's timed wait.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -180,16 +210,16 @@ function planSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       name: 'planned',
       stage: 1,
       kind: 'local',
-      jumps: ['ended', 'plan', 'plan-ask'],
+      jumps: ['ended', 'plan', 'plan-ask', 'plan-wait'],
       input: PlanChecked,
-      output: z.union([Planned, Halt, Triaged, Deciding, Moved]),
+      output: z.union([Planned, Halt, Triaged, Deciding, Moved, Waiting]),
       run: (context, reply) => planned(ports, context, reply),
     }),
   ];
 }
 
 /**
- * The steps from the card to the run's checkout: seen, the read of the pull requests merged or closed lately, triage, the question triage may ask a person first, the wait triage may take for an earlier run to plan, the decision the planner may ask a person for, the analysis a project may turn on, plan, slot.
+ * The steps from the card to the run's checkout: seen, the read of the pull requests merged or closed lately, triage, the question triage may ask a person first, the wait triage may take for an earlier run to plan, the decision the planner may ask a person for, the wait the planner may take for a time, the analysis a project may turn on, plan, slot.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -225,6 +255,7 @@ function changeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
     }),
     ...triageWaitSteps(ports),
     ...decisionSteps(ports),
+    ...planWaitSteps(ports),
     agentStep('analyze', 1, cardAgents.analyze, Triaged, analyzePrompt),
     carry('analyzed', 1, Triaged, (context, reply) => analyzed(ports, context, reply), ['analyze']),
     ...planSteps(ports),
