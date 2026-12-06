@@ -200,7 +200,14 @@ export {
 export { builtInDelivery, builtInOwedTarget, builtInWorkflows } from './workflows/builtin';
 export { demoHoldLimitSeconds, demoSubscriber, demoWorkflow, startDemo } from './workflows/demo';
 export { defaultMentions, mentioned } from './feeds/comments';
-export { trackerMounts, trackerTarget } from './feeds/lanes';
+export {
+  journalSkips,
+  noteSkip,
+  trackerMounts,
+  trackerTarget,
+  type Skip,
+  type SkipNote,
+} from './feeds/lanes';
 export { failureLog } from './feeds/failures';
 export { pollFeed } from './feeds/poll';
 export { commitChecksOf, commitGaps } from './feeds/commits';

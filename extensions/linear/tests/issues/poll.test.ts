@@ -789,7 +789,8 @@ async function pollWith(
     environment: { LINEAR_API_KEY: new Secret('lin_api_key') },
     fetch: fake.fetch,
   });
-  return { result: await feeder.poll(null, signal, watched), sent: fake.sent };
+  const cards = watched.map((id) => upstreamId.parse(id));
+  return { result: await feeder.poll(null, signal, cards), sent: fake.sent };
 }
 
 describe('linearFeeder on a mount that takes the cards assigned to its user', () => {
@@ -870,12 +871,9 @@ describe('linearFeeder on the cards EDGAR runs still work on or wait on', () => 
   });
 
   test("hears an approval answered on a card handed to a person, on a mount that takes only its user's cards", async () => {
-    const { result } = await pollWith(
-      [node('c-1', 'approve', 'ana-1')],
-      true,
-      edgarViewer,
-      ['issue-7'],
-    );
+    const { result } = await pollWith([node('c-1', 'approve', 'ana-1')], true, edgarViewer, [
+      'issue-7',
+    ]);
     const comments = result.ok ? (result.value.comments ?? []) : [];
     expect(comments.map((comment) => [comment.commentId, comment.on, comment.adopt])).toEqual([
       ['c-1', 'issue-7', undefined],
@@ -897,19 +895,20 @@ describe('linearFeeder on the cards EDGAR runs still work on or wait on', () => 
     });
     const result = await feeder.poll(null, signal, [upstreamId.parse('issue-7')]);
     const items = result.ok ? result.value.items : [];
-    expect(items.map((item) => [item.upstreamId, item.state])).toEqual([['issue-7', 'closed']]);
+    expect(items.map((item) => [String(item.upstreamId), item.state])).toEqual([
+      ['issue-7', 'closed'],
+    ]);
     expect(fake.sent[0]?.body).toMatchObject({
-      variables: { filter: { or: [{ assignee: { isMe: { eq: true } } }, { id: { in: ['issue-7'] } }] } },
+      variables: {
+        filter: { or: [{ assignee: { isMe: { eq: true } } }, { id: { in: ['issue-7'] } }] },
+      },
     });
   });
 
   test('still leaves out a comment on a card handed to a person when no EDGAR run works on it', async () => {
-    const { result, sent } = await pollWith(
-      [node('c-1', 'approve', 'ana-1')],
-      true,
-      edgarViewer,
-      ['issue-9'],
-    );
+    const { result, sent } = await pollWith([node('c-1', 'approve', 'ana-1')], true, edgarViewer, [
+      'issue-9',
+    ]);
     expect(result.ok ? result.value.comments : undefined).toEqual([]);
     const { sent: plain } = await pollWith([]);
     expect(JSON.stringify(plain[0]?.body)).not.toContain('"in"');

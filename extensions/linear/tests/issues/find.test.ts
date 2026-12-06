@@ -114,6 +114,7 @@ describe('linearTracker.find', () => {
     ['In Progress', 'absent'],
     [JSON.stringify({ state: 'Done', ahead: [] }), 'present'],
     [JSON.stringify({ state: 'In Testing', ahead: ['Done'] }), 'absent'],
+    [JSON.stringify({ state: 'Done', ahead: [], assignee: 'person:ana@acme.dev' }), 'present'],
   ] as const)('compares the status with %s: %s', async (name, expected) => {
     const { tracker } = trackerWith([
       answer(200, { data: { issue: { state: { name: 'Done' } } } }),

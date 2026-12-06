@@ -18,7 +18,9 @@ import {
 import {
   defaultReviewLevel,
   err,
+  assigneeOf,
   fromThrowing,
+  handBackAssignee,
   personAssignee,
   findingAuthor,
   incidentAuthor,
@@ -52,6 +54,7 @@ import {
   feedStatuses,
   filedCard,
   notReplay,
+  noteSkip,
   owe,
   pullRuns,
   pullSignal,
@@ -903,19 +906,50 @@ function moveOf(desired: string): { readonly stage: string; readonly assignee?: 
   return move.success ? move.data : { stage: desired };
 }
 
-/** The run a move hands a card over for: its id, and the member who asked for it, if any. */
+/** The run a move hands a card over for: its id, the member who asked for it, if any, and its settings, which say whether a machine wrote its item. */
 interface HandingRun {
   readonly id: RunId;
   readonly requested_by: string | null;
+  readonly settings: unknown;
 }
 
 /**
- * Gives the assignee a move owes: Edgar's own account on a card this run handed to a person, the member who asked for the run by the email they signed in with, which links their tracker account as it links them as a requester, or, for a stopped run with no such member, nobody; a person who left the workspace or never was in it is never named.
+ * Reads the member an EDGAR run of the card last handed it to, from the card's owed status, which carries the hand-over in the same write.
  * @param open The step's transaction.
- * @param run The run and who asked for it.
+ * @param card The card.
+ * @returns The member's email, or undefined when no run of the card handed it to a person since.
+ */
+async function handedTo(
+  open: DatabaseTransaction,
+  card: Move['card'],
+): Promise<string | undefined> {
+  const owed = await open
+    .selectFrom('owed_writes')
+    .select('desired')
+    .where('extension', '=', card.extension)
+    .where('target', '=', card.target)
+    .where('slot', '=', 'status')
+    .executeTakeFirst();
+  const desired = typeof owed?.desired === 'string' ? owed.desired : '';
+  const json = fromThrowing(
+    (): unknown => JSON.parse(desired),
+    () => undefined,
+  );
+  const handed = OwedHandOver.safeParse(json.ok ? json.value : undefined);
+  const assignee = handed.success ? assigneeOf(handed.data.assignee) : undefined;
+  return assignee?.kind === 'person' ? assignee.email : undefined;
+}
+
+/** The hand-over an owed status carries. */
+const OwedHandOver = z.object({ assignee: z.string() });
+
+/**
+ * Gives the assignee a move owes: Edgar's own account again, while the member an EDGAR run of the card handed it to still has it, the member who asked for the run by the email they signed in with, which links their tracker account as it links them as a requester, or, for a stopped run of a person's card with no such member, nobody; a person who left the workspace or never was in it is never named, and a machine finding nobody asked for keeps its assignee.
+ * @param open The step's transaction.
+ * @param run The run, who asked for it, and its settings.
  * @param card The card the move goes to.
  * @param assignee Who the flow hands the card to.
- * @returns The assignee write's desired value, or undefined to leave the assignee alone.
+ * @returns The assignee the move carries, or undefined to leave the assignee alone.
  */
 async function assigneeFor(
   open: DatabaseTransaction,
@@ -924,14 +958,8 @@ async function assigneeFor(
   assignee: CardAssignee,
 ): Promise<string | undefined> {
   if (assignee === 'edgar') {
-    const handed = await open
-      .selectFrom('owed_writes')
-      .select(['run_id', 'desired'])
-      .where('extension', '=', card.extension)
-      .where('target', '=', card.target)
-      .where('slot', '=', 'assignee')
-      .executeTakeFirst();
-    return handed?.run_id === run.id && handed.desired !== 'self' ? 'self' : undefined;
+    const email = await handedTo(open, card);
+    return email === undefined ? undefined : handBackAssignee(email);
   }
   const member =
     run.requested_by === null
@@ -943,49 +971,59 @@ async function assigneeFor(
           .where('archived_at', 'is', null)
           .executeTakeFirst();
   if (member !== undefined) return personAssignee(member.email);
-  return assignee === 'requester-or-nobody' ? 'none' : undefined;
+  const nobody = assignee === 'requester-or-nobody' && !machineItem(run.settings);
+  return nobody ? 'none' : undefined;
 }
 
 /**
- * Owes a flow's move on each card movesOf finds, by the state its feed names for the stage, and where the move hands the card over, its assignee on the cards whose state moves; a person the card cannot go to leaves the assignee alone, with a note in the log.
+ * Owes a flow's move on each card movesOf finds, by the state its feed names for the stage, and where the move hands the card over, its assignee in the same status write, so a tracker that leaves the card's state alone, such as for a card further along, leaves its assignee alone too; a person the card cannot go to leaves the assignee alone, and the run's own journal says why.
  * @param open The step's transaction.
  * @param run The run, its project, settings and requester.
  * @param source The run's own feed, if it has one.
  * @param write The flow's status write.
- * @param logger Where the note goes.
  * @returns Nothing.
  */
 async function oweMove(
   open: DatabaseTransaction,
-  run: HandingRun & { readonly project_id: string; readonly settings: unknown },
+  run: HandingRun & { readonly project_id: string },
   source: { readonly extension: string; readonly settings: unknown } | undefined,
   write: Pick<OwedWrite, 'target' | 'desired'>,
-  logger: Logger,
 ): Promise<void> {
   const move = moveOf(write.desired);
-  const runId = run.id;
   for (const { card, settings } of await movesOf(open, run, source, write.target)) {
     const desired = statusMove(settings, move.stage);
     if (desired === undefined || card.extension === 'none') continue;
-    await owe(open, { ...card, slot: 'status', desired, runId });
-    if (move.assignee === undefined) continue;
-    const assignee = await assigneeFor(open, run, card, move.assignee);
-    if (assignee !== undefined)
-      await owe(open, { ...card, slot: 'assignee', desired: assignee, runId });
-    else if (move.assignee !== 'edgar')
-      logger.log('info', 'card assignee left alone: no member to hand it to', {
-        run: run.id,
-        mount: card.extension,
-      });
+    const assignee =
+      move.assignee === undefined ? undefined : await assigneeFor(open, run, card, move.assignee);
+    const handing = assignee === undefined ? desired : withAssignee(desired, assignee);
+    await owe(open, { ...card, slot: 'status', desired: handing, runId: run.id });
+    if (assignee === undefined && move.assignee !== undefined && move.assignee !== 'edgar') {
+      const skip = { mount: card.extension, target: card.target, slot: 'status', reason: noMember };
+      const noted = await noteSkip(open, run.id, skip);
+      if (!noted.ok) throw new Error(`run ${run.id} could not note a skipped hand-over`);
+    }
   }
+}
+
+/** Why a move left the card's assignee alone when no member could take it. */
+const noMember = 'no member to hand the card to';
+
+/**
+ * Adds who the card goes to to an owed status.
+ * @param desired The owed status, a JSON object.
+ * @param assignee Who the card goes to, as an assignee write names them.
+ * @returns The owed status that hands the card over.
+ */
+function withAssignee(desired: string, assignee: string): string {
+  const move = z.looseObject({}).parse(JSON.parse(desired));
+  return JSON.stringify({ ...move, assignee });
 }
 
 /**
  * Builds the port that owes a tracker write in the step's own transaction, to the tracker the run's feed names, on the card Edgar filed there for the run when it filed one, or for a write to the source, to the mount of the feed the run came from, whatever its tracker; a run whose feed writes back nowhere, or that came from no feed, owes nothing there. A status names a stage, or a move that also hands the card over, and owes as oweMove does. The engine derives the write's operation id from its row and version, so the flow's own id and time are not kept.
- * @param logger Where a hand-over that finds nobody to hand the card to is noted.
  * @returns The port.
  */
-export function oweOf(logger: Logger): CardPorts['owe'] {
+export function oweOf(): CardPorts['owe'] {
   return async (context, write, to) => {
     const open = context.transaction;
     const run = await open
@@ -999,7 +1037,7 @@ export function oweOf(logger: Logger): CardPorts['owe'] {
     const source =
       to === 'source' && feed !== undefined ? await feedOf(open, run.project_id, feed) : undefined;
     if (to === 'source' && write.slot === 'status')
-      return oweMove(open, { ...run, id: context.runId }, source, write, logger);
+      return oweMove(open, { ...run, id: context.runId }, source, write);
     const card =
       to === 'source'
         ? source === undefined

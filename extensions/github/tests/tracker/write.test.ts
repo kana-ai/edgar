@@ -157,6 +157,17 @@ describe('githubTracker.write', () => {
     expect(sent[1]?.body).toEqual({ labels: ['edgar: review'] });
   });
 
+  test('moves the label of a move that also hands the card over, and leaves the assignees as they are', async () => {
+    const { tracker, sent } = trackerWith([
+      answer(200, { state: 'open', labels: [{ name: 'Edgar: Working' }] }),
+      answer(200, [{ name: 'Edgar: Working' }, { name: 'edgar: review' }]),
+      answer(200, [{ name: 'edgar: review' }]),
+    ]);
+    const handing = JSON.stringify({ ...JSON.parse(review), assignee: 'person:ana@acme.dev' });
+    expect(await tracker.write(owed('status', handing), signal)).toMatchObject({ ok: true });
+    expect(sent[1]?.body).toEqual({ labels: ['edgar: review'] });
+  });
+
   test('closes the issue as completed on done, after moving its label', async () => {
     const { tracker, sent } = trackerWith([
       answer(200, { state: 'open', labels: [{ name: 'edgar: testing' }] }),

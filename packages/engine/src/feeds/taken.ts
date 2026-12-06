@@ -1,5 +1,6 @@
 import {
   assigneeOf,
+  fromThrowing,
   inBackground,
   ok,
   runId,
@@ -16,6 +17,7 @@ import { followThread } from '../delivery/notify';
 import { stopKey } from '../delivery/turn';
 import { cancelRun } from '../store/cancel';
 import { sql } from 'kysely';
+import { z } from 'zod';
 import type { RunStatus } from '../machine/run';
 import { ofCards } from './family';
 
@@ -91,7 +93,11 @@ export async function watchedCards(
   const rows = await read(database, (open) =>
     open
       .selectFrom('runs')
-      .select(sql<string>`CASE WHEN ${started} THEN runs.ticket ELSE runs.settings->>'card' END`.as('card'))
+      .select(
+        sql<string>`CASE WHEN ${started} THEN runs.ticket ELSE runs.settings->>'card' END`.as(
+          'card',
+        ),
+      )
       .distinct()
       .where('status', 'not in', endedStatuses)
       .where(sql<boolean>`(${started} OR ${filed})`)
@@ -136,8 +142,11 @@ async function endTaken(
   });
 }
 
+/** The hand-over an owed status carries. */
+const OwedHandOver = z.object({ assignee: z.string() });
+
 /**
- * Reads the members Edgar itself handed cards of the mount to, each by the run that handed it over, keyed by that run and the card, so a hand-over an earlier run left never counts for a later one.
+ * Reads the members Edgar itself handed cards of the mount to, each by the run that handed it over, from the card's owed status, which carries the hand-over in the same write, keyed by that run and the card, so a hand-over an earlier run left never counts for a later one.
  * @param database The typed database.
  * @param feed The polled feed.
  * @param tickets The cards.
@@ -153,7 +162,7 @@ async function handedCards(
       .selectFrom('owed_writes')
       .select(['target', 'desired', 'run_id'])
       .where('extension', '=', feed.extension)
-      .where('slot', '=', 'assignee')
+      .where('slot', '=', 'status')
       .where('target', 'in', tickets)
       .where('run_id', 'is not', null)
       .execute(),
@@ -161,7 +170,13 @@ async function handedCards(
   if (!rows.ok) return rows;
   const handed = new Map<string, string>();
   for (const row of rows.value) {
-    const assignee = typeof row.desired === 'string' ? assigneeOf(row.desired) : undefined;
+    const desired = typeof row.desired === 'string' ? row.desired : '';
+    const json = fromThrowing(
+      (): unknown => JSON.parse(desired),
+      () => undefined,
+    );
+    const move = OwedHandOver.safeParse(json.ok ? json.value : undefined);
+    const assignee = move.success ? assigneeOf(move.data.assignee) : undefined;
     if (assignee?.kind === 'person')
       handed.set(`${row.run_id ?? ''}:${row.target}`, assignee.email.toLowerCase());
   }

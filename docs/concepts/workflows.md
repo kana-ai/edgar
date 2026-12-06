@@ -142,17 +142,18 @@ Both queues retry a send that failed for a reason that may pass, such as a rate 
 
 A team run moves its card through the states its feeder's `statuses` name, as an owed write of the status. A stage the feeder names no state for moves nothing, and an outside author's card never moves.
 
-| When                                                                     | State               | Assignee                                                 |
-| ------------------------------------------------------------------------ | ------------------- | -------------------------------------------------------- |
-| Triage decides to work, or a person's answer lets the run go on          | `working`           | Back to EDGAR, when this run handed the card to a person |
-| The pull request is ready                                                | `review`            | Unchanged                                                |
-| A person is asked, such as a stage approval                              | `waiting`           | The member who asked for the run                         |
-| The run ends declined and a person must act                              | `waiting`           | The member who asked for the run                         |
-| The run stops, such as a person answering stop or a limit it reached     | `waiting`           | The member who asked for the run, else nobody            |
-| The run ends with nothing left to do: no change needed, decided, covered | `done`              | Unchanged                                                |
-| The merge, with or without a deploy watch                                | `testing` or `done` | Unchanged                                                |
+| When                                                                     | State               | Assignee                                                                   |
+| ------------------------------------------------------------------------ | ------------------- | -------------------------------------------------------------------------- |
+| A run starts working the card, or a person's answer lets it go on        | `working`           | Back to EDGAR, while the member an EDGAR run handed it to still has it     |
+| A revision of the pull request is released                               | `review`            | Back to EDGAR, while the member an EDGAR run handed it to still has it     |
+| The pull request is ready                                                | `review`            | Unchanged                                                                  |
+| A person is asked, such as a stage approval                              | `waiting`           | The member who asked for the run                                           |
+| The run ends declined and a person must act                              | `waiting`           | The member who asked for the run                                           |
+| The run stops, such as a person answering stop or a limit it reached     | `waiting`           | The member who asked for the run, else nobody; a machine finding unchanged |
+| The run ends with nothing left to do: no change needed, decided, covered | `done`              | Unchanged                                                                  |
+| The merge, with or without a deploy watch                                | `testing` or `done` | Unchanged                                                                  |
 
-The member who asked for the run is its requester. The tracker finds their account by the email they sign in with, the address that made them the requester. A person who left the workspace is never assigned. When nobody can be assigned, the assignee stays as it is and the server's log says `card assignee left alone`. The assignee changes only on a card whose state moves. While a run waits on the member it handed its card to, the card counts as still with EDGAR; another person who takes it ends the run, as before. A run a person cancels leaves its card as it is. Limit: a run the engine itself ends, such as one out of time or out of budget, tells its card why but does not move it.
+A decline moves the card by what it means, whichever step declined: `done` when the card needs no code change, `waiting` with the member when a person must act. The member who asked for the run is its requester. The tracker finds their account by the email they sign in with, the address that made them the requester. A person who left the workspace is never assigned. When nobody can be assigned, the assignee stays as it is and the run's own journal says why in a `delivery_skipped` line. The state and the assignee travel in one status write, so a tracker that leaves the state alone, such as for a card a person closed or one in a later column, leaves the assignee alone too. A move back to EDGAR never takes a card from a person who reassigned it since. While a run waits on the member it handed its card to, the card counts as still with EDGAR, also when that member assigns it to themselves again; that member handing it to another person, or another person taking it, ends the run, as before. A hand-over an earlier run made never counts for a later run. A run a person cancels leaves its card as it is. Limit: a run the engine itself ends, such as one out of time or out of budget, tells its card why but does not move it.
 
 ## Money and time
 

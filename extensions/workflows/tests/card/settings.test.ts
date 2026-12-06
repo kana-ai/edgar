@@ -459,7 +459,7 @@ describe('stage settings in a run', () => {
     expect(parked.asked.map((question) => question.prompt)).toEqual([
       approveQuestion('implement').prompt,
     ]);
-    expect(moves(parked)).toEqual(['working', 'waiting:requester']);
+    expect(moves(parked)).toEqual(['working:edgar', 'waiting:requester']);
     const approved = staged({ implement: { ...running, approval: 'before' } });
     approved.answers.push({ answer: 'go' });
     const driven = await drive(flow(approved), approved, team);
@@ -469,7 +469,11 @@ describe('stage settings in a run', () => {
     ]);
     expect(approved.log).toContain('agent:implement');
     expect(approved.log).toContain('forge:openDraft');
-    expect(moves(approved).slice(0, 3)).toEqual(['working', 'waiting:requester', 'working:edgar']);
+    expect(moves(approved).slice(0, 3)).toEqual([
+      'working:edgar',
+      'waiting:requester',
+      'working:edgar',
+    ]);
   });
 
   test('a stop before an approved stage ends the run without it', async () => {

@@ -17,6 +17,8 @@ import { fileCard, listIncidents } from './file';
 import { findGroup, setGroup } from './group';
 import {
   ask,
+  Assignee,
+  assigneeQuery,
   labelNames,
   readBack,
   recordId,
@@ -25,7 +27,13 @@ import {
   type LinearTrackerContext,
 } from './find';
 
-type Written = Result<{ readonly remoteId: string }, ProviderError>;
+type Written = Result<{ readonly remoteId: string; readonly skipped?: string }, ProviderError>;
+
+/** The assignee fields a write sets, none when it leaves the assignee alone, and why it left a member's hand-over undone. */
+interface AssigneeInput {
+  readonly input: Readonly<Record<string, unknown>>;
+  readonly skipped?: string;
+}
 
 const commentMutation = `mutation Comment($input: CommentCreateInput!) {
   commentCreate(input: $input) { success comment { id } }
@@ -199,11 +207,11 @@ async function update(
 }
 
 /**
- * Moves the card forward to the team's state with the desired name, after reading where it is: a card a person completed, canceled or marked a duplicate, unless its state is one of the move's earlier columns, a card already in that state, or one in a state ahead of it stays where it is, and the write succeeds without a change.
+ * Moves the card forward to the team's state with the desired name, after reading where it is, and when the move hands the card over, sets its assignee in the same update: a card a person completed, canceled or marked a duplicate, unless its state is one of the move's earlier columns, or one in a state ahead of it, stays where it is with its assignee, and the write succeeds without a change; a card already in that state only takes the assignee.
  * @param context The key and the fetcher.
- * @param write The owed write; `desired` is the state name, or a JSON object of `state` and the `ahead` and `behind` names.
+ * @param write The owed write; `desired` is the state name, or a JSON object of `state`, the `ahead` and `behind` names, and an optional `assignee`.
  * @param signal Cancels the call.
- * @returns The card id, or the failure; an unknown name is `error_linear_state_unknown`.
+ * @returns The card id, with why a hand-over was left undone, or the failure; an unknown name is `error_linear_state_unknown`.
  */
 async function setStatus(
   context: LinearTrackerContext,
@@ -211,6 +219,8 @@ async function setStatus(
   signal: AbortSignal,
 ): Promise<Written> {
   const move = statusMove(write);
+  const assignee = move.assignee === undefined ? undefined : assigneeOf(move.assignee);
+  if (move.assignee !== undefined && assignee === undefined) return invalidAssignee(write);
   const variables = { id: write.target, name: move.state };
   const found = await send(
     context,
@@ -223,14 +233,30 @@ async function setStatus(
   const named = (names: readonly string[]) =>
     names.some((name) => name.toLowerCase() === now.name.toLowerCase());
   const closed = settled.has(now.type) && !named(move.behind);
-  if (closed || named([move.state, ...move.ahead])) return ok({ remoteId: write.target });
-  const state = team.states.nodes[0];
-  if (state !== undefined) return update(context, write, { stateId: state.id }, signal);
+  if (closed || named(move.ahead)) return ok({ remoteId: write.target });
+  const state = named([move.state]) ? undefined : team.states.nodes[0];
+  if (state === undefined && !named([move.state])) return err(unknownState(write, move.state));
+  const fields: Result<AssigneeInput, ProviderError> =
+    assignee === undefined
+      ? ok({ input: {} })
+      : await assigneeInput(context, write, assignee, signal);
+  if (!fields.ok) return fields;
+  const input = { ...(state === undefined ? {} : { stateId: state.id }), ...fields.value.input };
+  return updated(context, write, input, fields.value.skipped, signal);
+}
+
+/**
+ * Refuses a state the team does not have, never sent.
+ * @param write The owed write.
+ * @param name The state's name.
+ * @returns The failure.
+ */
+function unknownState(write: OwedWrite, name: string): ProviderError {
   const missing = problem(errors, 'error_linear_state_unknown', {
     target: write.target,
-    state: move.state,
+    state: name,
   });
-  return err(notSent(missing, { operation: 'issue.update', target: write.target, read: false }));
+  return notSent(missing, { operation: 'issue.update', target: write.target, read: false });
 }
 
 /**
@@ -274,30 +300,42 @@ async function setLabels(
 }
 
 /**
- * Reads the Linear user an assignee write names: the API key's own user, or the one active user whose email is the member's; a member with no Linear account, or an address two users share, names nobody.
+ * Reads the API key's own user.
  * @param context The key and the fetcher.
  * @param write The owed write.
- * @param assignee Edgar or a member.
  * @param signal Cancels the call.
- * @returns The user's id, undefined when the member has no account, or the failure.
+ * @returns The user's id, or the failure.
  */
-async function userOf(
+async function viewerOf(
   context: LinearTrackerContext,
   write: OwedWrite,
-  assignee: Exclude<AssigneeWrite, { readonly kind: 'nobody' }>,
   signal: AbortSignal,
-): Promise<Result<string | undefined, ProviderError>> {
-  if (assignee.kind === 'self') {
-    const request = { query: viewerQuery, variables: {}, schema: Viewer };
-    const viewer = await send(
-      context,
-      write,
-      { ...request, operation: 'viewer.read', read: true },
-      signal,
-    );
-    return viewer.ok ? ok(viewer.value.viewer.id) : viewer;
-  }
-  const request = { query: memberQuery, variables: { email: assignee.email }, schema: Members };
+): Promise<Result<string, ProviderError>> {
+  const request = { query: viewerQuery, variables: {}, schema: Viewer };
+  const viewer = await send(
+    context,
+    write,
+    { ...request, operation: 'viewer.read', read: true },
+    signal,
+  );
+  return viewer.ok ? ok(viewer.value.viewer.id) : viewer;
+}
+
+/**
+ * Gives the card to the one active Linear user whose email is the member's; a member with no Linear account, or an address two users share, leaves the assignee alone and says why.
+ * @param context The key and the fetcher.
+ * @param write The owed write.
+ * @param email The member's email.
+ * @param signal Cancels the call.
+ * @returns The assignee fields, or the failure.
+ */
+async function memberInput(
+  context: LinearTrackerContext,
+  write: OwedWrite,
+  email: string,
+  signal: AbortSignal,
+): Promise<Result<AssigneeInput, ProviderError>> {
+  const request = { query: memberQuery, variables: { email }, schema: Members };
   const found = await send(
     context,
     write,
@@ -306,13 +344,112 @@ async function userOf(
   );
   if (!found.ok) return found;
   const [user, other] = found.value.users.nodes;
-  return ok(other === undefined ? user?.id : undefined);
+  if (user === undefined)
+    return ok({ input: {}, skipped: 'no active Linear user has the address' });
+  if (other !== undefined)
+    return ok({ input: {}, skipped: 'several active Linear users share the address' });
+  return ok({ input: { assigneeId: user.id } });
 }
 
 /**
- * Assigns the card to the API key's own user, to the member a run waits on, by their Linear user, or to nobody; a member with no Linear account leaves the card as it is, and the write succeeds without a change.
+ * Gives the card back to the API key's own user while the member an EDGAR run handed it to still has it; a card a person reassigned since, or Edgar holds already, stays as it is.
  * @param context The key and the fetcher.
- * @param write The owed write; `desired` is "self", "none" or "person:" and the member's email.
+ * @param write The owed write.
+ * @param email The email of the member the card was handed to.
+ * @param signal Cancels the call.
+ * @returns The assignee fields, or the failure.
+ */
+async function backInput(
+  context: LinearTrackerContext,
+  write: OwedWrite,
+  email: string,
+  signal: AbortSignal,
+): Promise<Result<AssigneeInput, ProviderError>> {
+  const request = { query: assigneeQuery, variables: { id: write.target }, schema: Assignee };
+  const found = await send(
+    context,
+    write,
+    { ...request, operation: 'assignee.read', read: true },
+    signal,
+  );
+  if (!found.ok) return found;
+  const now = found.value.issue.assignee;
+  const held = now !== null && now.email.toLowerCase() === email.toLowerCase();
+  return ok({ input: held ? { assigneeId: found.value.viewer.id } : {} });
+}
+
+/**
+ * Reads the assignee fields a write sets: the API key's own user, nobody, the member a run waits on by their Linear user, or Edgar again while that member still has the card.
+ * @param context The key and the fetcher.
+ * @param write The owed write.
+ * @param assignee Who the card goes to.
+ * @param signal Cancels the call.
+ * @returns The fields, empty when the assignee stays as it is, or the failure.
+ */
+async function assigneeInput(
+  context: LinearTrackerContext,
+  write: OwedWrite,
+  assignee: AssigneeWrite,
+  signal: AbortSignal,
+): Promise<Result<AssigneeInput, ProviderError>> {
+  switch (assignee.kind) {
+    case 'nobody':
+      return ok({ input: { assigneeId: null } });
+    case 'self': {
+      const viewer = await viewerOf(context, write, signal);
+      return viewer.ok ? ok({ input: { assigneeId: viewer.value } }) : viewer;
+    }
+    case 'person':
+      return memberInput(context, write, assignee.email, signal);
+    case 'back':
+      return backInput(context, write, assignee.email, signal);
+    default:
+      assignee satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
+/**
+ * Refuses an assignee that names nobody Edgar can assign, never sent.
+ * @param write The owed write.
+ * @returns The failure.
+ */
+function invalidAssignee(write: OwedWrite): Written {
+  const found = problem(errors, 'error_linear_desired_invalid', {
+    slot: write.slot,
+    target: write.target,
+  });
+  return err(notSent(found, { operation: 'issue.update', target: write.target, read: false }));
+}
+
+/**
+ * Updates the card's fields when there are any, and tells why a member's hand-over was left undone.
+ * @param context The key and the fetcher.
+ * @param write The owed write.
+ * @param input The fields to set; none leaves the card as it is.
+ * @param skipped Why a hand-over was left undone, if it was.
+ * @param signal Cancels the call.
+ * @returns The card id with the reason, or the failure.
+ */
+async function updated(
+  context: LinearTrackerContext,
+  write: OwedWrite,
+  input: Readonly<Record<string, unknown>>,
+  skipped: string | undefined,
+  signal: AbortSignal,
+): Promise<Written> {
+  const done =
+    Object.keys(input).length === 0
+      ? ok({ remoteId: write.target })
+      : await update(context, write, input, signal);
+  if (!done.ok || skipped === undefined) return done;
+  return ok({ ...done.value, skipped });
+}
+
+/**
+ * Assigns the card to whom the write names: the API key's own user, the member a run waits on by their Linear user, Edgar again while that member still has the card, or nobody; a member with no Linear account leaves the card as it is, and the write succeeds and says why.
+ * @param context The key and the fetcher.
+ * @param write The owed write; `desired` is "self", "none", "person:" or "back:" and the member's email.
  * @param signal Cancels the call.
  * @returns The card id, or the failure; any other desired value is `error_linear_desired_invalid`.
  */
@@ -322,18 +459,10 @@ async function assign(
   signal: AbortSignal,
 ): Promise<Written> {
   const assignee = assigneeOf(write.desired);
-  if (assignee === undefined) {
-    const found = problem(errors, 'error_linear_desired_invalid', {
-      slot: write.slot,
-      target: write.target,
-    });
-    return err(notSent(found, { operation: 'issue.update', target: write.target, read: false }));
-  }
-  if (assignee.kind === 'nobody') return update(context, write, { assigneeId: null }, signal);
-  const user = await userOf(context, write, assignee, signal);
-  if (!user.ok) return user;
-  if (user.value === undefined) return ok({ remoteId: write.target });
-  return update(context, write, { assigneeId: user.value }, signal);
+  if (assignee === undefined) return invalidAssignee(write);
+  const fields = await assigneeInput(context, write, assignee, signal);
+  if (!fields.ok) return fields;
+  return updated(context, write, fields.value.input, fields.value.skipped, signal);
 }
 
 /**

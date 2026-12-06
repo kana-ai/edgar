@@ -114,7 +114,7 @@ export async function triageGate(
 > {
   if (settingsOf(state.project, 'triage').enabled) return ok(state);
   const { reask: _reask, ...seen } = state;
-  await moved(ports, context, seen, 'working');
+  await moved(ports, context, seen, 'working', 'edgar');
   return ok(
     new Jump(afterTriage(seen.project), { ...seen, reason: triageOffReason, replan: null }),
   );

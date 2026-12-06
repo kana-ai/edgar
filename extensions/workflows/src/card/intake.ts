@@ -157,7 +157,13 @@ async function movedOrDeclined(
   }
   if (plan.elsewhere !== true || state.movable.length === 0)
     return ok(
-      await declined(ports, context, state, plan.decline, plan.elsewhere === true ? 'person' : 'done'),
+      await declined(
+        ports,
+        context,
+        state,
+        plan.decline,
+        plan.elsewhere === true ? 'person' : 'done',
+      ),
     );
   const why = `${sentence(plan.decline)} A card goes to another project only by a move with a proof.`;
   return unproved(ports, context, state, why);
@@ -340,7 +346,7 @@ export async function consulted(
   }
   const missing = option?.needs === 'input' && answer.text === undefined ? [noValue] : [];
   const said = [label, answer.text, ...missing].filter((part) => part !== undefined).join('\n\n');
-  await moved(ports, context, state, 'working');
+  await moved(ports, context, state, 'working', 'edgar');
   const decision = { question: question.text, answer: said };
   return ok(new Jump('plan', { ...state, decisions: [...decisions, decision] }));
 }

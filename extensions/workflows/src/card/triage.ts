@@ -318,7 +318,7 @@ async function handedToReview(
 }
 
 /**
- * Works the card: it moves to its working stage, and the run goes on to the analysis or the plan.
+ * Works the card: it moves to its working stage and back to Edgar when an EDGAR run handed it to a person who still has it, and the run goes on to the analysis or the plan.
  * @param ports The ports.
  * @param context The step's context, whose transaction the stage joins.
  * @param state The triaged state.
@@ -329,7 +329,7 @@ async function worked(
   context: LocalContext,
   state: z.infer<typeof Triaged>,
 ): Promise<Jump<'analyze' | 'plan', z.infer<typeof Triaged>>> {
-  await moved(ports, context, state, 'working');
+  await moved(ports, context, state, 'working', 'edgar');
   return new Jump(afterTriage(state.project), state);
 }
 

@@ -11,7 +11,7 @@ import {
   type Result,
 } from '@edgar/core';
 import type { Database } from '@edgar/database';
-import { failureLog, mountState } from '@edgar/engine';
+import { failureLog, journalSkips, mountState } from '@edgar/engine';
 import { resolveHostModule } from '@edgar/extensions';
 import { runEnvironments, type RunEnvironments } from '../cards/environments';
 import type { SessionSettings } from '../configuration';
@@ -154,7 +154,7 @@ export async function prepare(
     mountHost(environment, database, mounts.value, context.logger, workspace.projects),
   );
   if (!host.ok) return host;
-  const sources = sourcesOf(mounts.value, host.value, workspace.projects);
+  const sources = sourcesOf(mounts.value, host.value, workspace.projects, journalSkips(database));
   if (!sources.ok) return sources;
   if (sources.value.refused.length > 0)
     context.logger.log('warn', 'team trackers take comments only', {

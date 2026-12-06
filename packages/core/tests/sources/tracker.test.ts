@@ -6,6 +6,7 @@ import {
   groupChange,
   incidentMarker,
   labelGroupOf,
+  handBackAssignee,
   markedIncident,
   personAssignee,
 } from '../../src/sources/tracker';
@@ -18,6 +19,14 @@ describe('assigneeOf', () => {
       kind: 'person',
       email: 'ana@acme.dev',
     });
+  });
+
+  test('reads a hand back to Edgar that holds only while the card is with the member an EDGAR run handed it to', () => {
+    expect(assigneeOf(handBackAssignee('ana@acme.dev'))).toEqual({
+      kind: 'back',
+      email: 'ana@acme.dev',
+    });
+    expect(assigneeOf('back:ana')).toBeUndefined();
   });
 
   test.each(['', 'ana@acme.dev', 'person:', 'person:ana', 'user:ana@acme.dev'])(

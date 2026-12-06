@@ -55,6 +55,7 @@ const DesiredMove = z.strictObject({
   ahead: z.array(z.string().min(1).max(200)).max(10),
   behind: z.array(z.string().min(1).max(200)).max(10).default([]),
   stage: z.string().min(1).max(20).optional(),
+  assignee: z.string().min(1).max(400).exactOptional(),
 });
 
 /** A move of an issue to the label of a stage: the label it sets, the labels of the later stages it leaves an issue in, the labels of the earlier stages it takes off, and the stage, whose `done` closes the issue. */
@@ -117,7 +118,7 @@ export function labelNames(write: OwedWrite): Result<readonly string[], Provider
 }
 
 /**
- * Parses the move a `status` write makes through its feeder's `statuses`, a JSON object of `state`, `ahead`, `behind` and an optional `stage`.
+ * Parses the move a `status` write makes through its feeder's `statuses`, a JSON object of `state`, `ahead`, `behind`, an optional `stage`, and an optional `assignee`, which GitHub leaves alone, since Edgar sets no assignee there.
  * @param write The owed write.
  * @returns The move, or undefined when `desired` is no move, such as `open` or `closed`.
  */

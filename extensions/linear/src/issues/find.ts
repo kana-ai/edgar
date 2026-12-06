@@ -45,7 +45,8 @@ const commentsQuery = `query Find($id: String!, $since: DateTimeOrDuration!, $co
 
 const statusQuery = `query Status($id: String!) { issue(id: $id) { state { name } } }`;
 
-const assigneeQuery = `query Assignee($id: String!) {
+/** Reads who a card is assigned to now, and the API key's own user. */
+export const assigneeQuery = `query Assignee($id: String!) {
   viewer { id }
   issue(id: $id) { assignee { id email } }
 }`;
@@ -96,7 +97,8 @@ const Seen = z.object({
   }),
 });
 
-const Assignee = z.object({
+/** Who a card is assigned to now, and the API key's own user. */
+export const Assignee = z.object({
   viewer: z.object({ id: z.string().max(100) }),
   issue: z.object({
     assignee: z.object({ id: z.string().max(100), email: z.string().max(320) }).nullable(),
@@ -110,13 +112,15 @@ const DesiredMove = z.strictObject({
   ahead: z.array(z.string().min(1).max(200)).max(10),
   behind: z.array(z.string().min(1).max(200)).max(10).default([]),
   stage: z.string().min(1).max(20).optional(),
+  assignee: z.string().min(1).max(400).exactOptional(),
 });
 
-/** The state a `status` write moves the card to, the states it leaves a card in, which come after it, and the states it moves a card on from, which come before it. */
+/** The state a `status` write moves the card to, the states it leaves a card in, which come after it, the states it moves a card on from, which come before it, and who the card goes to in the same write, as an assignee write names them, when the move hands it over. */
 export interface StatusMove {
   readonly state: string;
   readonly ahead: readonly string[];
   readonly behind: readonly string[];
+  readonly assignee?: string;
 }
 
 /**
@@ -304,7 +308,7 @@ async function findField(
 }
 
 /**
- * Reads back an assignee write: present when the card is assigned to whom it names, the API key's own user, the member by their email, or nobody.
+ * Reads back an assignee write: present when the card is assigned to whom it names, the API key's own user, the member by their email, or nobody; a hand back is present once the card is Edgar's or no longer with the member it was handed to.
  * @param context The key and the fetcher.
  * @param write The owed write.
  * @param signal Cancels the call.
@@ -325,12 +329,16 @@ async function findAssignee(
   if (!found.ok) return found;
   const now = found.value.issue.assignee;
   const wanted = assigneeOf(write.desired);
+  const edgar = now?.id === found.value.viewer.id;
+  const holds = (email: string) => now?.email.toLowerCase() === email.toLowerCase();
   const held =
     wanted?.kind === 'self'
-      ? now?.id === found.value.viewer.id
+      ? edgar
       : wanted?.kind === 'person'
-        ? now?.email.toLowerCase() === wanted.email.toLowerCase()
-        : now === null;
+        ? holds(wanted.email)
+        : wanted?.kind === 'back'
+          ? edgar || !holds(wanted.email)
+          : now === null;
   return ok(held ? 'present' : 'absent');
 }
 

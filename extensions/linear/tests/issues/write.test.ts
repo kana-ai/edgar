@@ -290,17 +290,24 @@ describe('linearTracker.write of the assignee', () => {
   });
 
   test.each([
-    ['no Linear account', []],
-    ['an address two users share', [{ id: 'u-1' }, { id: 'u-2' }]],
-  ])('leaves the card as it is for a member with %s, and succeeds', async (_case, nodes) => {
-    const users = answer(200, { data: { users: { nodes } } });
-    const { tracker, sent } = trackerWith([users]);
-    expect(await tracker.write(owed('assignee', 'person:ana@acme.dev'), signal)).toEqual({
-      ok: true,
-      value: { remoteId: '5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01' },
-    });
-    expect(sent).toHaveLength(1);
-  });
+    ['no Linear account', [], 'no active Linear user has the address'],
+    [
+      'an address two users share',
+      [{ id: 'u-1' }, { id: 'u-2' }],
+      'several active Linear users share the address',
+    ],
+  ])(
+    'leaves the card as it is for a member with %s, and says why',
+    async (_case, nodes, skipped) => {
+      const users = answer(200, { data: { users: { nodes } } });
+      const { tracker, sent } = trackerWith([users]);
+      expect(await tracker.write(owed('assignee', 'person:ana@acme.dev'), signal)).toEqual({
+        ok: true,
+        value: { remoteId: '5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01', skipped },
+      });
+      expect(sent).toHaveLength(1);
+    },
+  );
 
   test('takes the card from everyone for nobody, without reading a user', async () => {
     const updated = answer(200, { data: { issueUpdate: { success: true } } });
@@ -318,5 +325,120 @@ describe('linearTracker.write of the assignee', () => {
       error: { code: 'error_linear_unauthenticated' },
     });
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe('linearTracker.write of a move that hands the card over', () => {
+  const card = '5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01';
+  const updated = () => answer(200, { data: { issueUpdate: { success: true } } });
+
+  /**
+   * A move to Waiting that hands the card over.
+   * @param assignee Who the card goes to, as an assignee write names them.
+   * @returns The desired value.
+   */
+  function waiting(assignee: string): string {
+    return JSON.stringify({
+      state: 'Waiting',
+      ahead: ['In Testing'],
+      behind: ['In Progress', 'In Review'],
+      stage: 'waiting',
+      assignee,
+    });
+  }
+
+  /**
+   * A move back to In Progress that hands the card back to Edgar while the person an EDGAR run handed it to still has it.
+   * @returns The desired value.
+   */
+  function working(): string {
+    return JSON.stringify({
+      state: 'In Progress',
+      ahead: ['In Review', 'In Testing'],
+      behind: ['Waiting'],
+      stage: 'working',
+      assignee: 'back:ana@acme.dev',
+    });
+  }
+
+  test('moves the card and hands it to the member in one update', async () => {
+    const users = answer(200, { data: { users: { nodes: [{ id: 'u-ana' }] } } });
+    const states = statesAnswer({ name: 'In Progress', type: 'started' }, [{ id: 's-wait' }]);
+    const { tracker, sent } = trackerWith([states, users, updated()]);
+    const result = await tracker.write(owed('status', waiting('person:ana@acme.dev')), signal);
+    expect(result).toEqual({ ok: true, value: { remoteId: card } });
+    expect(sent.map((call) => call.body)).toMatchObject([
+      { variables: { name: 'Waiting' } },
+      { variables: { email: 'ana@acme.dev' } },
+      { variables: { input: { stateId: 's-wait', assigneeId: 'u-ana' } } },
+    ]);
+  });
+
+  test('leaves a card in a state ahead of the move, such as testing, in its state and with its assignee', async () => {
+    const states = statesAnswer({ name: 'In Testing', type: 'started' }, [{ id: 's-wait' }]);
+    const { tracker, sent } = trackerWith([states]);
+    const result = await tracker.write(owed('status', waiting('person:ana@acme.dev')), signal);
+    expect(result).toEqual({ ok: true, value: { remoteId: card } });
+    expect(sent).toHaveLength(1);
+  });
+
+  test.each([
+    ['no Linear account', [], 'no active Linear user has the address'],
+    [
+      'an address two users share',
+      [{ id: 'u-1' }, { id: 'u-2' }],
+      'several active Linear users share the address',
+    ],
+  ])(
+    'moves the card but says the assignee was skipped for a member with %s',
+    async (_case, nodes, reason) => {
+      const users = answer(200, { data: { users: { nodes } } });
+      const states = statesAnswer({ name: 'In Progress', type: 'started' }, [{ id: 's-wait' }]);
+      const { tracker, sent } = trackerWith([states, users, updated()]);
+      const result = await tracker.write(owed('status', waiting('person:ana@acme.dev')), signal);
+      expect(result).toEqual({ ok: true, value: { remoteId: card, skipped: reason } });
+      expect(sent[2]?.body).toEqual(
+        expect.objectContaining({ variables: { id: card, input: { stateId: 's-wait' } } }),
+      );
+    },
+  );
+
+  test('hands the card back to Edgar while the member an EDGAR run handed it to still has it', async () => {
+    const held = answer(200, {
+      data: { viewer: { id: 'me-1' }, issue: { assignee: { id: 'u-ana', email: 'Ana@acme.dev' } } },
+    });
+    const states = statesAnswer({ name: 'Waiting', type: 'started' }, [{ id: 's-work' }]);
+    const { tracker, sent } = trackerWith([states, held, updated()]);
+    expect(await tracker.write(owed('status', working()), signal)).toMatchObject({ ok: true });
+    expect(sent[2]?.body).toMatchObject({
+      variables: { input: { stateId: 's-work', assigneeId: 'me-1' } },
+    });
+  });
+
+  test('leaves the assignee a person chose since alone when the card moves back to work', async () => {
+    const taken = answer(200, {
+      data: { viewer: { id: 'me-1' }, issue: { assignee: { id: 'u-bo', email: 'bo@acme.dev' } } },
+    });
+    const states = statesAnswer({ name: 'Waiting', type: 'started' }, [{ id: 's-work' }]);
+    const { tracker, sent } = trackerWith([states, taken, updated()]);
+    expect(await tracker.write(owed('status', working()), signal)).toEqual({
+      ok: true,
+      value: { remoteId: card },
+    });
+    expect(sent[2]?.body).toEqual(
+      expect.objectContaining({ variables: { id: card, input: { stateId: 's-work' } } }),
+    );
+  });
+
+  test('hands the card back to Edgar in a card already in the state of the move', async () => {
+    const held = answer(200, {
+      data: { viewer: { id: 'me-1' }, issue: { assignee: { id: 'u-ana', email: 'ana@acme.dev' } } },
+    });
+    const states = statesAnswer({ name: 'In Progress', type: 'started' }, [{ id: 's-work' }]);
+    const { tracker, sent } = trackerWith([states, held, updated()]);
+    expect(await tracker.write(owed('status', working()), signal)).toMatchObject({ ok: true });
+    expect(sent[2]?.body).toEqual(
+      expect.objectContaining({ variables: { id: card, input: { assigneeId: 'me-1' } } }),
+    );
   });
 });

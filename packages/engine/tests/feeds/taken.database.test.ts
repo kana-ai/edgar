@@ -96,6 +96,15 @@ function feeder(
 }
 
 /**
+ * An owed move that hands a card to a person while its run waits on them.
+ * @param assignee The person, as an assignee write names them.
+ * @returns The status write's desired value.
+ */
+function handOver(assignee: string): string {
+  return JSON.stringify({ state: 'Waiting', ahead: [], behind: [], stage: 'waiting', assignee });
+}
+
+/**
  * The options of one tick over one fake feeder.
  * @param source The feeder.
  * @returns The options.
@@ -274,8 +283,8 @@ describe('pollFeed on cards a person took', () => {
         .values({
           extension: 'cards',
           target: run?.ticket ?? '',
-          slot: 'assignee',
-          desired: jsonb(desired),
+          slot: 'status',
+          desired: jsonb(handOver(desired)),
           run_id: run?.id ?? null,
         })
         .execute();
@@ -299,8 +308,8 @@ describe('pollFeed on cards a person took', () => {
       .values({
         extension: 'cards',
         target: waiting?.ticket ?? '',
-        slot: 'assignee',
-        desired: jsonb('person:lead@example.com'),
+        slot: 'status',
+        desired: jsonb(handOver('person:lead@example.com')),
         run_id: earlier?.id ?? null,
       })
       .execute();
