@@ -1787,8 +1787,16 @@ describe('the others port', () => {
     const query = 'https://logs.example.com/query?project=web&q=severity%3DERROR';
     const filed = { key: 'ABC-123', url: 'https://tracker.example.com/issue/ABC-123' };
     const machine = { item: { url: query, key: 'LOG-9' } };
-    await carded(project, 'n-filed', { minutes: 1, input: machine, settings: { source: 'logs', filed } });
-    await carded(project, 'n-unfiled', { minutes: 2, input: machine, settings: { source: 'logs' } });
+    await carded(project, 'n-filed', {
+      minutes: 1,
+      input: machine,
+      settings: { source: 'logs', filed },
+    });
+    await carded(project, 'n-unfiled', {
+      minutes: 2,
+      input: machine,
+      settings: { source: 'logs' },
+    });
     const card = { url: 'https://tracker.example.com/issue/ENG-412', key: 'ENG-412' };
     await carded(project, 'n-person', { minutes: 3, input: { item: card } });
     const listed = await transaction(fresh.database, async (open) =>
@@ -2196,7 +2204,10 @@ describe('the claims port', () => {
       minutes: 2,
       settings: { source: 'logs', filed },
     });
-    const unfiled = await changing(project, 'cn-unfiled', { minutes: 1, settings: { source: 'logs' } });
+    const unfiled = await changing(project, 'cn-unfiled', {
+      minutes: 1,
+      settings: { source: 'logs' },
+    });
     await fresh.database
       .updateTable('runs')
       .set({ input: jsonb({ item: { url: query } }) })

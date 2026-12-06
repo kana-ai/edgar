@@ -282,7 +282,7 @@ describe('the claim before the branch', () => {
     expect(moves(state).at(-1)).toBe('done');
   });
 
-  test('names the covering run by the card filed for it, never by its finding\'s own link', async () => {
+  test("names the covering run by the card filed for it, never by its finding's own link", async () => {
     const state = world();
     const filed = { key: 'ABC-123', url: 'https://tracker.example.com/issue/ABC-123' };
     const named =

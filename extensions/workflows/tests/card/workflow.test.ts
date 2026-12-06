@@ -3416,7 +3416,7 @@ describe('pull request body', () => {
     }
   });
 
-  test("never names a finding not filed yet by its own key or link, in the title or the body", async () => {
+  test('never names a finding not filed yet by its own key or link, in the title or the body', async () => {
     const state = world();
     state.project = { ...state.project, private: true };
     state.privateRepository = true;
@@ -4105,7 +4105,7 @@ describe('a run that carries a batch of findings', () => {
     expect(slotsOn(state, rider.upstreamId)).toContain('status');
   });
 
-  test("lists a machine finding the change also fixes by its title alone, never by its own link", async () => {
+  test('lists a machine finding the change also fixes by its title alone, never by its own link', async () => {
     const state = world();
     state.naming = { filed: undefined, machine: true };
     await drive(flow(state), state, batched);

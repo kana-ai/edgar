@@ -103,7 +103,9 @@ function cardOf(card: {
   readonly settings: JsonValue;
   readonly url: string | null;
 }): CardFacts {
-  const url = WebLink.safeParse(namedCard(namingOf(card.settings), { url: card.url ?? undefined }).url);
+  const url = WebLink.safeParse(
+    namedCard(namingOf(card.settings), { url: card.url ?? undefined }).url,
+  );
   return url.success ? { key: card.key, url: url.data } : { key: card.key };
 }
 

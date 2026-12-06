@@ -477,7 +477,7 @@ function waitNote(state: z.infer<typeof Seen>): string[] {
           `Every run Edgar waited for has planned or ended: "wait" is no longer allowed, so ${decide}`,
         ];
   return [
-    "These other cards' runs have not planned yet (no planned paths and no pull request), each named as \"run\" names it:",
+    'These other cards\' runs have not planned yet (no planned paths and no pull request), each named as "run" names it:',
     fence(untrusted(open.map(otherName).join('\n')), 'the cards whose runs have not planned'),
     `When one of them may fix the same thing as this card (the same package or fix target, or the same files) and you cannot tell from what you read whether it covers this card, decide "wait" and add "run": that card's name, exactly as listed above. Edgar then waits ${waitSeconds / 60} minutes, tells nobody, and triages again with that run's plan or pull request. Not being able to tell is never a reason to decide "work" and start a second change on the same package. Edgar waits at most ${waitLimit} times a run; ${waitLimit - waits} left.`,
   ];

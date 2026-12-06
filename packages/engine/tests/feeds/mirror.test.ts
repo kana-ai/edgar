@@ -1,13 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Notice } from '@edgar/core';
 import { z } from 'zod';
-import {
-  filedNotice,
-  mirrorOf,
-  namedCard,
-  namingOf,
-  trackerCard,
-} from '../../src/feeds/mirror';
+import { filedNotice, mirrorOf, namedCard, namingOf, trackerCard } from '../../src/feeds/mirror';
 
 describe('trackerCard', () => {
   test("writes back to the card filed for a run, else to the run's own item, and nowhere without a tracker", () => {
@@ -149,7 +143,10 @@ describe('filedNotice', () => {
 });
 
 describe('namedCard', () => {
-  const log = { key: 'LOG-9', url: 'https://logs.example.com/query?project=web&q=severity%3DERROR' };
+  const log = {
+    key: 'LOG-9',
+    url: 'https://logs.example.com/query?project=web&q=severity%3DERROR',
+  };
   const card = { key: 'ENG-412', url: 'https://tracker.example.com/issue/ENG-412' };
   const filed = { key: 'ABC-123', url: 'https://tracker.example.com/issue/ABC-123' };
 

@@ -594,7 +594,8 @@ function detailLines(input: BodyInput, rest: readonly string[]): string[] {
     ...section(
       'Also fixes',
       input.alsoFixes.map(
-        (other) => `- ${code(other.title)}${other.url === undefined ? '' : `: ${scrub(other.url)}`}`,
+        (other) =>
+          `- ${code(other.title)}${other.url === undefined ? '' : `: ${scrub(other.url)}`}`,
       ),
     ),
     ...section('Large change', largeLines(input, changed.length)),
