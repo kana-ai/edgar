@@ -502,7 +502,7 @@ export function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] 
 }
 
 /**
- * The forge's word on the card, and the last step, which ends every run: succeeded on a merge or for a replay the verifier read, or stopped with the problem an earlier step handed on after its comment; a part of a change across repositories that ends declined or covered tells the run that planned the change why.
+ * The forge's word on the card, and the last step, which ends every run: succeeded on a merge or for a replay the verifier read, or stopped with the problem an earlier step handed on after its comment; a member of a change across repositories that ends declined or covered tells every other member why.
  * @param ports The ports.
  * @returns The steps.
  */

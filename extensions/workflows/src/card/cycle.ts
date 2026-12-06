@@ -44,7 +44,7 @@ import { verified } from './checks';
 import { current, teamOnly } from './guards';
 import { announced, comment, halted, moved } from './tracker';
 import { carried } from '../shared/reply';
-import { withOutcomes } from './parts';
+import { siblingsOf, withOutcomes } from './parts';
 import { partHeld } from './vetting';
 import {
   Drafted,
@@ -640,7 +640,7 @@ async function reviewAsked(
  * @param pull The pull request as the forge has it.
  * @returns The marks.
  */
-function marksOf(state: DraftedState, pull: PullRequest): Marks {
+function marksOf(state: DraftedState, pull: Pick<PullRequest, 'draft' | 'headSha'>): Marks {
   const decided = decisionOf(state);
   const now: Marked = pull.draft ? 'draft' : 'ready';
   const changed = state.marked !== undefined && now !== state.marked;
@@ -690,6 +690,7 @@ function watchOf(state: DraftedState): z.infer<typeof PullWatch> {
     repository: state.project.repository,
     number: state.pull.number,
     announce: state.unannounced === true,
+    ...(siblingsOf(state).length === 0 ? {} : { parts: true as const }),
   };
 }
 
@@ -955,7 +956,8 @@ export async function merged(
 > {
   const state = await resting(ports, context);
   if (!state.ok) return state;
-  if (closed.state === 'part_ended') return ok(await partEndedOn(ports, context, state.value));
+  if (closed.state === 'part_ended')
+    return ok(await partEndedOn(ports, context, state.value, closed));
   if (closed.state === 'pushed' || closed.state === 'conflicting' || closed.state === 'ready')
     return ok(await reopened(ports, context, state.value, closed));
   const link = pullLink(state.value.project.repository, closed);
@@ -972,26 +974,54 @@ export async function merged(
 }
 
 /**
- * Judges a resting pull request again once another part of its change told the run that it ended: the endings are taken, how every part stands is read, and a part declined or covered holds the change, as partHeld says, and tells the card why once for each new ending, before ready writes the body again and turns the pull request back into a draft, under the rule a person's mark keeps on the head Edgar last decided on; a word with nothing that holds goes back to the wait.
+ * Judges a resting pull request again once another member of its change told the run that it ended: the endings are taken, how every member stands is read, and a member declined or covered holds the change, as partHeld says, before ready writes the body again and marks the pull request as Edgar decides, under the rule a person's mark keeps on the head Edgar last decided on; the card hears each ending once, with what Edgar does with the pull request; a word with no ending left to hear goes back to the wait.
  * @param ports The ports.
- * @param context The step's context, whose transaction takes the endings and joins the comment.
+ * @param context The step's context, whose transaction takes the endings and joins the comments.
  * @param state The state the wait rests on.
+ * @param word The merge wait's word, with the head and draft mark the forge read.
  * @returns The jump to ready, or back to the wait.
  */
 async function partEndedOn(
   ports: CardPorts,
   context: LocalContext,
   state: DraftedState,
+  word: z.infer<typeof PullPartEnded>,
 ): Promise<Jump<'ready', DraftedState> | Jump<'merge', z.infer<typeof PullWatch>>> {
-  await ports.hearParts(context);
-  const read = await withOutcomes(ports, context, state);
-  const vetting = partHeld(read.vetting, read);
-  const { partEndings } = vetting;
-  if (partEndings === undefined || partEndings === state.vetting.partEndings)
+  const { heard, state: read } = await withOutcomes(ports, context, state);
+  const next = { ...read, vetting: partHeld(read.vetting, read) };
+  if (heard.length === 0 || next.vetting.partEndings === undefined)
     return new Jump('merge', watchOf(state));
-  const event = `part_ended_${partEndings.length}` as const;
-  await comment(ports, context, read, event, partEndedText(partEndings));
-  return new Jump('ready', { ...read, vetting });
+  const done = partMarkText(ports, next, word);
+  for (const ended of heard) {
+    const event: `part_ended_${string}` = `part_ended_${ended.run}`;
+    await comment(ports, context, next, event, partEndedText(ended, done));
+  }
+  return new Jump('ready', next);
+}
+
+/**
+ * Says what ready will do with a pull request held by its parts, as the forge last showed it: kept a draft, turned back into one, left ready for a person who marked it so on the head Edgar decided on, or left ready where the forge cannot turn it back.
+ * @param ports The ports.
+ * @param state The held state.
+ * @param word The merge wait's word, with the head and draft mark the forge read.
+ * @returns The clause.
+ */
+function partMarkText(
+  ports: CardPorts,
+  state: DraftedState,
+  word: z.infer<typeof PullPartEnded>,
+): string {
+  const marks = marksOf(state, {
+    draft: word.draft ?? state.marked === 'draft',
+    headSha: word.head,
+  });
+  if (marks.left !== undefined) return 'a person marked it ready on this head, so I left it ready';
+  if (marks.now === 'draft') return 'I kept the pull request a draft';
+  if (marks.decided === 'ready') return 'I left it ready, as a person asked';
+  const forge = forgeOf(ports, state.project.mount);
+  if (forge.ok && forge.value.toDraft === undefined)
+    return 'this forge cannot turn it back into a draft, so it stays ready';
+  return 'I turned the pull request back into a draft';
 }
 
 /**

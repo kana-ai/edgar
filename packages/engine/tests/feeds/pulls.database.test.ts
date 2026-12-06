@@ -267,11 +267,13 @@ describe('watchPulls', () => {
     expect((await stateOf(quiet)).status).toBe('waiting');
   });
 
-  test('wakes the run resting on an open pull request once for each ending a part of its change kept on it, or on the first attempt it retries, and leaves one whose endings were heard waiting', async () => {
+  test('wakes the run resting on an open pull request once for each ending a part of its change kept on it, or on the first attempt it retries, and leaves waiting one whose endings were heard and one whose watch names no parts', async () => {
     await forgetPullWaits();
-    const told = await waitingOn({ mount: 'github', repository: 'octo/example', number: 10 });
-    const retried = await waitingOn({ mount: 'github', repository: 'octo/example', number: 11 });
-    const heard = await waitingOn({ mount: 'github', repository: 'octo/example', number: 12 });
+    const watch = { mount: 'github', repository: 'octo/example', parts: true };
+    const told = await waitingOn({ ...watch, number: 10 });
+    const retried = await waitingOn({ ...watch, number: 11 });
+    const heard = await waitingOn({ ...watch, number: 12 });
+    const alone = await waitingOn({ mount: 'github', repository: 'octo/example', number: 13 });
     const first = await seedRun(database(), await seedProject(database()));
     await database()
       .updateTable('runs')
@@ -281,6 +283,7 @@ describe('watchPulls', () => {
     await partEnded(told, 'part-1');
     await partEnded(first, 'part-2');
     await partEnded(heard, 'part-3');
+    await partEnded(alone, 'part-4');
     await database()
       .updateTable('signals')
       .set({ status: 'taken' })
@@ -290,6 +293,7 @@ describe('watchPulls', () => {
       [10, 'open'],
       [11, 'open'],
       [12, 'open'],
+      [13, 'open'],
     ]);
     const options = {
       forges: new Map([['github', forgeOf(said)]]),
@@ -299,9 +303,9 @@ describe('watchPulls', () => {
       checkSeconds: 0,
     };
     expect(await watchPulls(database(), options)).toEqual(
-      ok({ checked: 3, closed: 2, failed: 0, failures: [] }),
+      ok({ checked: 4, closed: 2, failed: 0, failures: [] }),
     );
-    const word = { state: 'part_ended', head: 'a'.repeat(40) };
+    const word = { state: 'part_ended', head: 'a'.repeat(40), draft: false };
     const woken = await stateOf(told);
     expect(woken.status).toBe('pending');
     expect(woken.payloads).toContainEqual({
@@ -314,6 +318,7 @@ describe('watchPulls', () => {
       payloads: [{ number: 11, ...word }],
     });
     expect((await stateOf(heard)).status).toBe('waiting');
+    expect((await stateOf(alone)).status).toBe('waiting');
   });
 
   test('signals the run whose pull request was merged or closed, once, and leaves an open one waiting', async () => {

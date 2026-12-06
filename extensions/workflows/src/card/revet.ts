@@ -46,8 +46,7 @@ export async function revetGate(
   context: LocalContext,
   state: DraftedState,
 ): Promise<Result<DraftedState | Jump<'ready', DraftedState>, CallFailure>> {
-  const heard = await ports.hearParts(context);
-  const read = heard.length === 0 ? state : await withOutcomes(ports, context, state);
+  const { state: read } = await withOutcomes(ports, context, state);
   return revetDue({ ...read, vetting: partHeld(read.vetting, read) });
 }
 

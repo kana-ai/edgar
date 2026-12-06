@@ -12,7 +12,7 @@ import { errors } from '../error';
 import { cutAtWord, declinedText } from '../shared/messages';
 import type { CardPorts, HeardPart } from '../shared/ports';
 import { Drafted, Findings, type Halt, Reviewable, Reviewed, Slotted } from '../shared/state';
-import { rejudged, withOutcomes } from './parts';
+import { heardOf, rejudged, withOutcomes } from './parts';
 import { halted } from './tracker';
 import { partHeld } from './vetting';
 
@@ -110,7 +110,7 @@ function hearingOf(
 }
 
 /**
- * Hears what the run's parts told it before an agent step: before the verifier, a part declined or covered sends the plan back to the planner, or, with no replan left, ends the work loop, as each case says; the verifier takes every ending and reads how each part stands, so a part declined or covered holds the change and is judged once; after the pull request opens, the change is held by the parts, and the repair, the catch-up and the second look go on.
+ * Hears what the run's parts told it before an agent step: before the verifier, a part declined or covered sends the plan back to the planner, or, with no replan left or in a part's run, which never plans, ends the work loop, as each case says; the verifier takes every ending and reads how each part stands, so a part declined or covered holds the change and is judged once; after the pull request opens, the change is held by the parts, and the repair, the catch-up and the second look go on.
  * @param ports The ports.
  * @param context The hearing's context, whose transaction takes the endings.
  * @param agent The agent step it comes before.
@@ -143,8 +143,7 @@ async function hearing(
       return heardBefore(ports, context, reviewed, async () => new Jump('collect', reviewed));
     }
     case 'vet':
-      await ports.hearParts(context);
-      return ok(await withOutcomes(ports, context, Reviewed.parse(state)));
+      return ok((await withOutcomes(ports, context, Reviewed.parse(state))).state);
     case 'ci-fix':
     case 'catch-up':
     case 'revet':
@@ -160,7 +159,7 @@ async function hearing(
  * @param ports The ports.
  * @param context The hearing's context.
  * @param state The agent step's input.
- * @param spent What the run does with no replan left.
+ * @param spent What the run does with no replan left, or in a part's run.
  * @returns The input for the agent step, or the jump.
  */
 async function heardBefore<S extends z.infer<typeof Slotted>>(
@@ -169,7 +168,7 @@ async function heardBefore<S extends z.infer<typeof Slotted>>(
   state: S,
   spent: (heard: readonly HeardPart[]) => Promise<unknown>,
 ): Promise<Hearing> {
-  const heard = await ports.hearParts(context);
+  const heard = await heardOf(ports, context, state);
   if (heard.length === 0) return ok(state);
   return ok(rejudged(state, heard) ?? (await spent(heard)));
 }
@@ -240,7 +239,6 @@ async function afterDraft(
   context: LocalContext,
   state: z.infer<typeof Drafted>,
 ): Promise<z.infer<typeof Drafted>> {
-  const heard = await ports.hearParts(context);
-  const read = heard.length === 0 ? state : await withOutcomes(ports, context, state);
+  const { state: read } = await withOutcomes(ports, context, state);
   return { ...read, vetting: partHeld(read.vetting, read) };
 }

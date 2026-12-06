@@ -238,8 +238,7 @@ export async function vetGate(
     CallFailure
   >
 > {
-  await ports.hearParts(context);
-  const read = await withOutcomes(ports, context, state);
+  const { state: read } = await withOutcomes(ports, context, state);
   const gated = await gate(ports, context, 'vet', read);
   if (gated !== undefined) return ok(gated);
   const { reask: _reask, ...reviewed } = read;

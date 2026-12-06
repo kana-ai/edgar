@@ -882,12 +882,13 @@ export const PullReadied = z.strictObject({
   head: commitId,
 });
 
-/** What the merge wait ends with when another part of the change told the run that it ended declined or covered while the pull request stays open: its number, link and the head the forge read. */
+/** What the merge wait ends with when another member of the change told the run that it ended declined or covered while the pull request stays open: its number, link, the head the forge read and whether it was a draft, absent from a word sent before the watch said. */
 export const PullPartEnded = z.strictObject({
   number: z.int(),
   state: z.literal('part_ended'),
   url: z.string(),
   head: commitId,
+  draft: z.boolean().exactOptional(),
 });
 
 /** What the merge wait ends with when the pull request conflicts with its base: its number, link and the head the forge read. */

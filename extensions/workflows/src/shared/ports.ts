@@ -120,8 +120,9 @@ export interface PartEnded {
   readonly reason: string;
 }
 
-/** A part's ending as the run that planned the change hears it, with the part's project. */
+/** Another member's ending as a member of a change across repositories hears it: the run that ended, by which each ending is told once, and its project. */
 export interface HeardPart extends PartEnded {
+  readonly run: string;
   readonly project: string;
 }
 
@@ -192,9 +193,9 @@ export interface CardPorts {
   readonly parts: (context: StepContext) => Promise<Result<readonly PartPull[], CallFailure>>;
   /** Lists the other runs of this run's change as `parts` does, in the step's own transaction. */
   readonly partsNow: (context: LocalContext) => Promise<readonly PartPull[]>;
-  /** Tells the run that planned this run's change, when this run is one of its parts, that it ended declined or covered and why, as a signal kept once on that run, in the step's own transaction; a run that is no part tells nobody. */
+  /** Tells every other member of this run's change across repositories, the run that planned it and each part's run, that this run ended declined or covered and why, as a signal kept once on each, in the step's own transaction; a run in no change tells nobody. */
   readonly endPart: (context: LocalContext, ended: PartEnded) => Promise<void>;
-  /** Takes the endings this run's parts told it, or told an earlier attempt it retries, and it has not heard yet, oldest first, in the step's own transaction, so each is heard once. */
+  /** Takes the endings the other members of this run's change told it, or told an earlier attempt it retries, and it has not heard yet, oldest first, in the step's own transaction, so each is heard once. */
   readonly hearParts: (context: LocalContext) => Promise<readonly HeardPart[]>;
   /** Counts the pull requests opened lately, in the step's own transaction. */
   readonly pace: (context: LocalContext) => Promise<PullPace>;

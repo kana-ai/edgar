@@ -38,7 +38,7 @@ import { attemptsOf, writerUnderWay } from './revisions';
 
 const repositoryPattern = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9_.-]{1,100}$/;
 
-/** The input of a step that waits on `pull.closed`: which forge mount, repository and pull request to watch, and with `announce`, whether nobody was told of the pull request yet, so the wait also ends once a person marks it ready for review; a watch kept before it said so listens too, so its run decides once. */
+/** The input of a step that waits on `pull.closed`: which forge mount, repository and pull request to watch, and with `announce`, whether nobody was told of the pull request yet, so the wait also ends once a person marks it ready for review; a watch kept before it said so listens too, so its run decides once; and with `parts`, that its run is one member of a change across repositories, so the watch also reads the endings the other members kept on it. */
 export const PullWatch = z.strictObject({
   mount: z.string().min(1).max(63),
   repository: z.custom<RepositoryName>(
@@ -46,6 +46,7 @@ export const PullWatch = z.strictObject({
   ),
   number: z.int().min(1),
   announce: z.boolean().exactOptional(),
+  parts: z.literal(true).exactOptional(),
 });
 
 /** What one watch pass did: pull requests read, runs signalled on a merge, a close or a conflict, and the runs whose read or send failed, with why. */
@@ -275,7 +276,7 @@ async function toldClosed(
 }
 
 /**
- * The word an open pull request gets once another part of its run's change kept an ending on the run, or on the first attempt it retries, that no step took yet: one per ending, so the run judges its change again once for each.
+ * The word an open pull request whose watch names parts gets once another member of its run's change kept an ending on the run, or on the first attempt it retries, that no step took yet: one per ending, so the run judges its change again once for each.
  * @param database The typed database.
  * @param row The waiting run.
  * @param pull The pull request as the forge reports it.
@@ -306,7 +307,7 @@ async function partWord(
   const { number, url, headSha } = pull;
   return ok({
     dedupeKey: `${number}:part:${kept.value}`,
-    payload: { number, state: 'part_ended', url, head: headSha },
+    payload: { number, state: 'part_ended', url, head: headSha, draft: pull.draft },
   });
 }
 
@@ -331,7 +332,7 @@ async function taken(
 }
 
 /**
- * Reads one watched pull request and signals its run once the forge says it was merged, closed, conflicts with its base, or, for one nobody was told of yet, is ready for review, or, for one still open, once another part of its run's change kept an ending no step took yet.
+ * Reads one watched pull request and signals its run once the forge says it was merged, closed, conflicts with its base, or, for one nobody was told of yet, is ready for review, or, for one still open whose watch names parts, once another member of its run's change kept an ending no step took yet; a watch with no parts reads no ending.
  * @param database The typed database.
  * @param row The waiting run and its step input.
  * @param options The forges, release and stop signal.
@@ -349,7 +350,10 @@ async function watchOne(
   const pull = await forge.pull(watch.data.repository, watch.data.number, options.signal);
   if (!pull.ok) return faultOf('pull', pull.error);
   const own = wordOf(pull.value, watch.data.announce);
-  const told = own === undefined ? await partWord(database, row, pull.value) : ok(own);
+  const told =
+    own === undefined && watch.data.parts === true
+      ? await partWord(database, row, pull.value)
+      : ok(own);
   if (!told.ok) return faultOf('part_ended', told.error);
   const word = told.value;
   if (word === undefined)

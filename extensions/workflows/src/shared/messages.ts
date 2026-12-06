@@ -392,12 +392,17 @@ export function closedText(link: string, state: 'merged' | 'closed'): string {
 }
 
 /**
- * The comment a card gets when its pull request goes back to a draft because another part of its change across repositories ended without a pull request.
- * @param endings Each such part's repository, ending and reason.
+ * The comment a card gets once for each ending of another member of its change across repositories heard while its pull request waits for its merge, saying what Edgar did with the pull request.
+ * @param ended The member's project, ending and reason.
+ * @param done What Edgar did with the pull request, as a clause.
  * @returns The comment.
  */
-export function partEndedText(endings: readonly string[]): string {
-  return `I turned the pull request back into a draft: another part of this change ended without a pull request (${cutAtWord(endings.join('; '), 1200)}). Check whether this change is still needed before you merge it, or close it.`;
+export function partEndedText(
+  ended: { readonly project: string; readonly ending: string; readonly reason: string },
+  done: string,
+): string {
+  const why = cutAtWord(ended.reason, 600);
+  return `Another part of this change, in ${ended.project}, ended ${ended.ending} without a pull request: ${sentence(why)} ${sentence(done)} Check whether this change is still needed before you merge it, or close it.`;
 }
 
 /**

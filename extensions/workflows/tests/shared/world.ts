@@ -246,6 +246,8 @@ export interface World {
   partPulls: PartPull[];
   /** The endings of this run's parts kept for it and not heard yet, which the next hearing takes. */
   heardParts: HeardPart[];
+  /** How often the run read what its parts told it or how they stand. */
+  partReads: number;
   /** Each ending this run told the run that planned its change. */
   readonly endedParts: PartEnded[];
   filed: FiledCard | undefined;
@@ -434,6 +436,7 @@ export function world(): World {
     moveTaken: false,
     partPulls: [],
     heardParts: [],
+    partReads: 0,
     endedParts: [],
     filed: undefined,
     evidence: new Map(),
@@ -714,11 +717,17 @@ export function ports(state: World): CardPorts {
     },
     filed: async () => ok(state.filed),
     parts: async () => ok(state.partPulls),
-    partsNow: async () => state.partPulls,
+    partsNow: async () => {
+      state.partReads += 1;
+      return state.partPulls;
+    },
     endPart: async (_context, ended) => {
       state.endedParts.push(ended);
     },
-    hearParts: async () => state.heardParts.splice(0),
+    hearParts: async () => {
+      state.partReads += 1;
+      return state.heardParts.splice(0);
+    },
     pace: async () => {
       state.log.push('pace');
       const pace = state.paces.length > 1 ? state.paces.shift() : state.paces[0];

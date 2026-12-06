@@ -37,9 +37,10 @@ function projectNamed(name: string) {
   };
 }
 
-const workspace = [projectNamed('web'), projectNamed('api')];
+const workspace = [projectNamed('web'), projectNamed('api'), projectNamed('docs')];
 const web = await seedProject(fresh.database, 'web');
 const api = await seedProject(fresh.database, 'api');
+await seedProject(fresh.database, 'docs');
 
 /**
  * The input of the api part of a change the run planned.
@@ -294,19 +295,20 @@ describe('a change across repositories', () => {
     );
   });
 
-  test('a part that ends declined tells the run that planned the change once, which hears it once, and a run that is no part tells nobody', async () => {
+  test('a part that ends declined tells the run that planned the change once, which hears it once, and a run in no change tells nobody', async () => {
     const { run, part } = await planWithPart();
+    const alone = runId.parse(await seedRun(fresh.database, web));
     await end(part);
     await end(part);
-    await end(run);
+    await end(alone);
     const kept = await fresh.database
       .selectFrom('signals')
       .select(['run_id', 'name', 'dedupe_key', 'status'])
       .where('name', '=', 'part.ended')
-      .where('run_id', 'in', [run, part])
+      .where('run_id', 'in', [run, part, alone])
       .execute();
     expect(kept).toEqual([{ run_id: run, name: 'part.ended', dedupe_key: part, status: 'kept' }]);
-    expect(await hear(run)).toEqual(ok([{ project: 'api', ...declined }]));
+    expect(await hear(run)).toEqual(ok([{ run: part, project: 'api', ...declined }]));
     expect(await hear(run)).toEqual(ok([]));
   });
 
@@ -363,8 +365,8 @@ describe('a change across repositories', () => {
       .execute();
     expect(await hear(run)).toEqual(
       ok([
-        { project: 'api', ...covered },
-        { project: 'api', ending: 'declined', reason: 'The fault is already fixed.' },
+        { run: again, project: 'api', ...covered },
+        { run: part, project: 'api', ending: 'declined', reason: 'The fault is already fixed.' },
       ]),
     );
     await failed(await retry(again, api), 'The checks broke.');
@@ -383,12 +385,44 @@ describe('a change across repositories', () => {
     const { run, part } = await planWithPart();
     await end(part);
     const again = await retry(run, web);
-    expect(await hear(again)).toEqual(ok([{ project: 'api', ...declined }]));
+    expect(await hear(again)).toEqual(ok([{ run: part, project: 'api', ...declined }]));
     expect(await hear(run)).toEqual(ok([]));
     const listed = await transaction(fresh.database, async (open) =>
       ok(await partsNowOf(workspace)({ runId: again, step: 'vet', transaction: open })),
     );
     expect(listed).toEqual(ok([{ repository: 'octo/api', url: null, ending: declined }]));
     expect(await partsOf(fresh.database, workspace)({ runId: part, step: 'vet' })).toEqual(ok([]));
+  });
+
+  test('an ending of any member reaches every other member of the change: a part tells its sibling and the run that planned it, and that run tells its parts', async () => {
+    const { run, part } = await planWithPart();
+    await start(run, 'docs');
+    const docs = runId.parse(
+      (
+        await fresh.database
+          .selectFrom('runs')
+          .select('id')
+          .where('trigger_key', '=', `part:${run}:docs`)
+          .executeTakeFirstOrThrow()
+      ).id,
+    );
+    await end(part);
+    expect(await hear(docs)).toEqual(ok([{ run: part, project: 'api', ...declined }]));
+    expect(await hear(run)).toEqual(ok([{ run: part, project: 'api', ...declined }]));
+    expect(await hear(part)).toEqual(ok([]));
+    await end(run, 'Nothing to change.');
+    const told = { run, project: 'web', ending: 'declined', reason: 'Nothing to change.' } as const;
+    expect(await hear(docs)).toEqual(ok([told]));
+    expect(await hear(part)).toEqual(ok([told]));
+    expect(await partsOf(fresh.database, workspace)({ runId: docs, step: 'vet' })).toEqual(
+      ok([
+        { repository: 'octo/api', url: null, ending: declined },
+        {
+          repository: 'octo/web',
+          url: null,
+          ending: { ending: 'declined', reason: 'Nothing to change.' },
+        },
+      ]),
+    );
   });
 });

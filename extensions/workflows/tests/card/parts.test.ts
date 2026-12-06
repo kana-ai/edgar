@@ -188,7 +188,12 @@ const declined: Halt = {
 };
 
 /** What the run that planned the change hears of its api part's decline. */
-const heard: HeardPart = { project: 'api', ending: 'declined', reason: declined.halt.message };
+const heard: HeardPart = {
+  run: 'part-run-1',
+  project: 'api',
+  ending: 'declined',
+  reason: declined.halt.message,
+};
 
 describe('a part that ends without a pull request', () => {
   test.each<[PartEnded['ending'], Halt]>([
@@ -490,26 +495,138 @@ describe('a part that ends without a pull request', () => {
     state.log.length = 0;
     state.heardParts = [heard];
     state.partPulls = [declinedApi];
-    const word = {
-      number: 7,
-      state: 'part_ended',
-      url: 'https://example.com/octo/example/pull/7',
-      head: made,
-    };
+    const word = { ...partWord, draft: false };
     const driven = await drive(workflow, state, word, 'merged');
     expect(driven.failure).toBeUndefined();
     expect(state.log).toContain('forge:toDraft');
     expect(state.log).not.toContain('forge:ready');
     expect(state.edits.at(-1)?.body).toContain('is this pull request still needed?');
-    const told = state.owed.filter((write) => write.slot.startsWith('comment:part_ended_1'));
+    const told = state.owed.filter((write) => write.slot.startsWith('comment:part_ended_'));
     expect(told).toHaveLength(1);
-    expect(told[0]?.desired).toContain('another part of this change ended without a pull request');
+    expect(told[0]?.desired).toContain('I turned the pull request back into a draft');
     state.log.length = 0;
     await drive(workflow, state, word, 'merged');
     expect(state.log).not.toContain('forge:toDraft');
     expect(state.owed.filter((write) => write.slot.startsWith('comment:part_ended'))).toHaveLength(
       1,
     );
+  });
+
+  test('a second ending at the merge wait is told on its own, though the parts held stay the same', async () => {
+    const state = twoProjects();
+    state.replies.plan = planWith(state, [{ project: 'api' }]);
+    const workflow = flow(state);
+    await drive(workflow, state, team);
+    state.partPulls = [declinedApi];
+    state.heardParts = [heard];
+    await drive(workflow, state, { ...partWord, draft: false }, 'merged');
+    state.heardParts = [{ ...heard, run: 'part-run-2', reason: 'Declined again on retry.' }];
+    await drive(workflow, state, { ...partWord, draft: true }, 'merged');
+    const told = state.owed.filter((write) => write.slot.startsWith('comment:part_ended_'));
+    expect(told.map((write) => write.desired)).toHaveLength(2);
+    expect(told[1]?.desired).toContain('I kept the pull request a draft');
+  });
+
+  test("a person's ready mark on the head Edgar decided on stands when a part ends at the merge wait, and the card says so", async () => {
+    const state = twoProjects();
+    state.replies.plan = planWith(state, [{ project: 'api' }]);
+    state.replies.vet = JSON.stringify({
+      untested: [],
+      risk: 'medium',
+      riskReason: 'The retry path has no test',
+      verdict: 'hold',
+      question: 'Should a person try the retry path?',
+      recommendation: 'ship',
+    });
+    const workflow = flow(state);
+    await drive(workflow, state, team);
+    expect(state.log).not.toContain('forge:ready');
+    state.open = {
+      number: 7,
+      url: partWord.url,
+      head: `edgar/${run}`,
+      headSha: made,
+      draft: false,
+      state: 'open',
+    };
+    state.log.length = 0;
+    state.partPulls = [declinedApi];
+    state.heardParts = [heard];
+    await drive(workflow, state, { ...partWord, draft: false }, 'merged');
+    expect(state.log).not.toContain('forge:toDraft');
+    const told = state.owed.filter((write) => write.slot.startsWith('comment:part_ended_'));
+    expect(told[0]?.desired).toContain(
+      'A person marked it ready on this head, so I left it ready.',
+    );
+  });
+});
+
+/** The merge wait's word that another part of the change ended. */
+const partWord = {
+  number: 7,
+  state: 'part_ended',
+  url: 'https://example.com/octo/example/pull/7',
+  head: made,
+} as const;
+
+/** The input of a run that is the web part of a change, beside an api part and the run that planned it. */
+const webPart = {
+  ...team,
+  part: {
+    of: run,
+    reason: 'The button submits twice.',
+    plan: {
+      title: 'Submit the form once per click',
+      type: 'bug-fix',
+      paths: ['src/button.ts'],
+      tests: [],
+      risk: 'low',
+      riskReason: "Only the button's click handler changes",
+      summary: 'Submit the form once per click.',
+    },
+    siblings: ['octo/home', 'octo/api'],
+  },
+} as const;
+
+describe('every member of a change across repositories hears the others', () => {
+  test("a part hears a sibling's decline before its implementer and, since a part never plans, ends declined with the reason", async () => {
+    const state = world();
+    state.heardParts = [heard];
+    const driven = await drive(flow(state), state, webPart);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(driven.cancelled?.message).toContain('an earlier commit already fixed the fault');
+    expect(state.log).not.toContain('agent:implement');
+    expect(state.log).not.toContain('agent:plan');
+  });
+
+  test('a part that hears the decline of the run that planned it during review goes straight to the verifier, held as a draft', async () => {
+    const state = world();
+    state.effects.review = [
+      (next) => {
+        next.heardParts = [{ ...heard, project: 'home' }];
+        next.partPulls = [
+          {
+            repository: 'octo/home',
+            url: null,
+            ending: { ending: 'declined', reason: 'Not needed.' },
+          },
+        ];
+      },
+    ];
+    const driven = await drive(flow(state), state, webPart);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).not.toContain('agent:plan');
+    expect(state.log).not.toContain('agent:fix');
+    expect(state.log).toContain('agent:vet');
+    expect(state.log).not.toContain('forge:ready');
+    expect(state.stored.get('ready')).toMatchObject({ vetting: { verdict: 'hold' } });
+  });
+
+  test('a run in one repository never reads what parts told it, nor how they stand', async () => {
+    const state = world();
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.partReads).toBe(0);
   });
 });
 

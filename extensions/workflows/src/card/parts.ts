@@ -152,7 +152,7 @@ const partEndings: ReadonlyMap<string, PartEnded['ending']> = new Map([
 ]);
 
 /**
- * Tells the run that planned the change that this part ended declined or covered, and why; any other ending tells nothing, and the port tells nobody for a run that is no part.
+ * Tells every other member of the run's change that it ended declined or covered, and why; any other ending tells nothing, and the port tells nobody for a run in no change.
  * @param ports The ports.
  * @param context The last step's context, whose transaction the signal joins.
  * @param halt The halt the run ends with.
@@ -187,29 +187,46 @@ function rejudgeText(heard: readonly HeardPart[]): string {
  * Sends the plan back to the planner with the parts' endings and reasons, so it judges again whether the change is still needed.
  * @param state A state past the checkout.
  * @param heard The parts' endings.
- * @returns The jump to the planner, or undefined once the run planned again as often as it may.
+ * @returns The jump to the planner, or undefined once the run planned again as often as it may, and always for a part's run, which never plans.
  */
 export function rejudged(
   state: z.infer<typeof Slotted>,
   heard: readonly HeardPart[],
 ): Jump<'plan', z.infer<typeof Triaged>> | undefined {
+  if (state.input.part !== undefined) return undefined;
   const again = replanOf(state, rejudgeText(heard));
   return again === undefined ? undefined : new Jump('plan', again);
 }
 
 /**
- * Reads how each other part of the run's change stands now, in the step's own transaction, and holds the verdict, when there is one, for a part declined or covered, as partHeld says; a change in one repository reads nothing.
+ * Takes the endings the other members of the run's change told it and reads how each stands now, in the step's own transaction, so each ending is judged once, here; a run in one repository reads nothing.
  * @param ports The ports.
  * @param context The step's context.
  * @param state A reviewed state, or one past the verifier.
- * @returns The state with each part's outcome.
+ * @returns The endings taken, and the state with each other member's outcome.
  */
 export async function withOutcomes<State extends z.infer<typeof Reviewed>>(
   ports: CardPorts,
   context: LocalContext,
   state: State,
-): Promise<State> {
-  if (siblingsOf(state).length === 0) return state;
+): Promise<{ readonly heard: readonly HeardPart[]; readonly state: State }> {
+  if (siblingsOf(state).length === 0) return { heard: [], state };
+  const heard = await ports.hearParts(context);
   const partOutcomes = partsOf(state, await ports.partsNow(context));
-  return { ...state, partOutcomes };
+  return { heard, state: { ...state, partOutcomes } };
+}
+
+/**
+ * Takes the endings the other members of the run's change told it, for a step before the verifier; a run in one repository reads nothing.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state A planned state.
+ * @returns The endings taken, oldest first.
+ */
+export async function heardOf(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Planned>,
+): Promise<readonly HeardPart[]> {
+  return siblingsOf(state).length === 0 ? [] : ports.hearParts(context);
 }
