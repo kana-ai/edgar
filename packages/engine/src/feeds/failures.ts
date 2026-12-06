@@ -23,6 +23,7 @@ import {
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { errors } from '../error';
+import { longestFailureText } from '../store/failure';
 import { notReplay } from '../store/replay';
 
 /** How old a failure must be before it is read, so a transaction that committed after a newer one is not stepped over. */
@@ -47,8 +48,8 @@ const outsideKinds: readonly string[] = ['rate_limited', 'unauthenticated', 'den
 const Failure = z.strictObject({
   code: z.string().min(1).max(200).nullable(),
   kind: z.string().max(40),
-  message: z.string().max(8192).nullable(),
-  fix: z.string().max(8192).nullable().exactOptional(),
+  message: z.string().max(longestFailureText).nullable(),
+  fix: z.string().max(longestFailureText).nullable().exactOptional(),
   retry: z.string().max(20).nullable(),
   progress: z.string().max(40).nullable(),
 });

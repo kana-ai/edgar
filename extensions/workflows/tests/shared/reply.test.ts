@@ -136,6 +136,7 @@ function stepNames(): readonly string[] {
     cardRevise(threadPorts(world())),
     pullReview(ports(world())),
   ];
+  expect(built.every((each) => each.ok)).toBe(true);
   return [
     ...new Set(built.flatMap((each) => (each.ok ? each.value.steps.map((step) => step.name) : []))),
   ];
