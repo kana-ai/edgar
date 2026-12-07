@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
-import { freshDatabase } from '../../src/harness';
+import { asOwner, freshDatabase } from '../../src/harness';
 import { createDatabase, defaultSessionLimits, jsonb } from '../../src/postgres/pool';
 
 const fresh = await freshDatabase();
@@ -31,12 +31,14 @@ describe('a pooled connection', () => {
     const closed = Promise.withResolvers<Error>();
     const solo = createDatabase({
       ...defaultSessionLimits,
-      url: fresh.url,
+      url: fresh.applicationURL,
       poolSize: 1,
       idleFailure: closed.resolve,
     });
     const before = await sql<{ pid: number }>`SELECT pg_backend_pid() AS pid`.execute(solo);
-    await sql`SELECT pg_terminate_backend(${before.rows[0]?.pid ?? 0})`.execute(fresh.database);
+    await asOwner(fresh.database, (open) =>
+      sql`SELECT pg_terminate_backend(${before.rows[0]?.pid ?? 0})`.execute(open),
+    );
     const failure = await closed.promise;
     const after = await sql<{ pid: number }>`SELECT pg_backend_pid() AS pid`.execute(solo);
     await solo.destroy();

@@ -9,7 +9,7 @@ Migrations, table types, connections, transactions and the application role's lo
 - Transactions: `transaction` and `read`.
 - Rows: the table types from `tables/`, and row parsers such as `runRow`, `stepRow` and `parseRow`.
 - Failures: `mapDatabaseFailure`, and `errors`, its error catalog.
-- `@edgar/database/harness`: `freshDatabase`, `race` and `runStatement`, for database tests.
+- `@edgar/database/harness`: `freshDatabase`, `race`, `runStatement` and `asOwner`, for database tests. A fresh database signs in as a login of `edgar_application`, as the server does; `asOwner` runs setup only the owner may run.
 
 ## Depends on
 

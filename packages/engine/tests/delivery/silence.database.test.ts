@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { freshDatabase } from '@edgar/database/harness';
+import { asOwner, freshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import type { JsonValue } from '@edgar/database';
 import type { OutboxMessage } from '../../src/delivery/outbox';
@@ -77,8 +77,10 @@ describe('keepDecision', () => {
   });
 
   test('asks the outbox to try again when the decision cannot be kept', async () => {
-    await sql`ALTER TABLE decisions ADD CONSTRAINT decisions_refused_check CHECK (finding <> 'refused')`.execute(
-      fresh.database,
+    await asOwner(fresh.database, (open) =>
+      sql`ALTER TABLE decisions ADD CONSTRAINT decisions_refused_check CHECK (finding <> 'refused')`.execute(
+        open,
+      ),
     );
     const kept = await keepDecision(fresh.database, messageOf({ ...owed, findings: ['refused'] }));
     expect(kept).toMatchObject({

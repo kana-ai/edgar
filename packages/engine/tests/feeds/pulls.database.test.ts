@@ -14,7 +14,7 @@ import {
   type RunId,
 } from '@edgar/core';
 import { jsonb, transaction } from '@edgar/database';
-import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
+import { asOwner, freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { troubleBound, watchTroubleSignal, type WatchFailure } from '../../src/feeds/faults';
 import { watchPulls } from '../../src/feeds/pulls';
@@ -1152,7 +1152,7 @@ describe('watchPulls on runs that ended with a draft nobody was told of', () => 
     };
     await watchPulls(database(), options);
     expect(announced).toEqual([run]);
-    const back = await transaction(database(), async (open) => {
+    await asOwner(database(), async (open) => {
       await sql`SET LOCAL session_replication_role = replica`.execute(open);
       await open
         .updateTable('runs')
@@ -1166,9 +1166,7 @@ describe('watchPulls on runs that ended with a draft nobody was told of', () => 
         })
         .where('id', '=', run)
         .execute();
-      return ok(undefined);
     });
-    expect(back.ok).toBe(true);
     await seedStep(database(), {
       run_id: run,
       name: 'merge',
@@ -1201,7 +1199,7 @@ describe('watchPulls on runs that ended with a draft nobody was told of', () => 
         })),
       )
       .execute();
-    await watchPulls(database(), {
+    const pass = await watchPulls(database(), {
       forges: new Map([['github', forgeSaying(new Map())]]),
       release,
       signal: new AbortController().signal,
@@ -1214,6 +1212,7 @@ describe('watchPulls on runs that ended with a draft nobody was told of', () => 
       .select('name')
       .where('name', 'in', [`end:${old}`, `end:${stopped}`, `end:${gone}`])
       .execute();
+    expect(pass).toMatchObject({ ok: true });
     expect(left.map((row) => row.name)).toEqual([`end:${stopped}`]);
   });
 });

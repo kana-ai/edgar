@@ -7,7 +7,7 @@ import {
   type MembershipIntent,
 } from '@edgar/core';
 import { AccessSection, ProjectName } from '@edgar/configuration';
-import { freshDatabase } from '@edgar/database/harness';
+import { asOwner, freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
 import { errors } from '../../src/error';
@@ -79,9 +79,11 @@ function recordingGate(admits: boolean): {
  */
 async function lockWaiter(): Promise<void> {
   for (;;) {
-    const waiting = await sql<{ count: number }>`
-      SELECT count(*)::int AS count FROM pg_stat_activity
-      WHERE datname = current_database() AND wait_event_type = 'Lock'`.execute(database);
+    const waiting = await asOwner(database, (open) =>
+      sql<{ count: number }>`
+        SELECT count(*)::int AS count FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`.execute(open),
+    );
     if ((waiting.rows[0]?.count ?? 0) > 0) return;
     await Bun.sleep(10);
   }

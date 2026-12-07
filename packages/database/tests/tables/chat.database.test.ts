@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
-import { freshDatabase, runStatement } from '../../src/harness';
+import { asOwner, freshDatabase, runStatement } from '../../src/harness';
 import { jsonb } from '../../src/postgres/pool';
 
 const fresh = await freshDatabase();
@@ -163,7 +163,9 @@ describe('the chat tables', () => {
         answer_run_id: spent,
       })
       .execute();
-    await database.deleteFrom('runs').where('id', 'in', [purged, spent]).execute();
+    await asOwner(database, (open) =>
+      open.deleteFrom('runs').where('id', 'in', [purged, spent]).execute(),
+    );
     const message = await database
       .selectFrom('chat_messages')
       .select('answer_run_id')

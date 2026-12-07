@@ -19,7 +19,7 @@ const workspace = {
 };
 const environment = {
   EDGAR_DATABASE_URL: 'postgres://owner:owner@127.0.0.1:5432/edgar',
-  EDGAR_APPLICATION_DATABASE_URL: fresh.url,
+  EDGAR_APPLICATION_DATABASE_URL: fresh.applicationURL,
   OPENAI_API_KEY: 'not-a-key',
 };
 

@@ -9,9 +9,13 @@ const templatePrefix = 'edgar_template_';
 
 const migrationFolder = new URL('../../migrations/', import.meta.url);
 
-/** A database of its own for one test file, cloned from the migrated template. */
+/** The owner's pool of each fresh database, for setup only the owner may run. */
+const owners = new WeakMap<Database, Database>();
+
+/** A database of its own for one test file, cloned from the migrated template: `url` signs in as the owner, `applicationURL` as the test's own login of the application role. */
 export interface FreshDatabase {
   readonly url: DatabaseURL;
+  readonly applicationURL: DatabaseURL;
   readonly database: Database;
   readonly drop: () => Promise<void>;
 }
@@ -86,9 +90,63 @@ async function ensureTemplate(
 }
 
 /**
- * Creates a database for one test file from the migrated template.
+ * Finds the owner's pool of a fresh database; a database from anywhere else is a broken test setup.
+ * @param database The fresh database, signed in as its application login.
+ * @returns The same database signed in as the owner.
+ */
+export function ownerPoolOf(database: Database): Database {
+  const owner = owners.get(database);
+  if (owner === undefined) throw new Error('only a database from freshDatabase has an owner');
+  return owner;
+}
+
+/**
+ * Drops the logins of test databases that are gone, as when a test process died before its drop.
+ * @param server A connection to the server holding the template lock.
+ * @returns Once they are dropped.
+ */
+async function dropOrphanLogins(server: Kysely<unknown>): Promise<void> {
+  const orphans = await sql<{ name: string }>`
+    SELECT rolname AS name FROM pg_roles r
+    WHERE starts_with(rolname, 'edgar_test_')
+      AND NOT EXISTS (SELECT 1 FROM pg_database d WHERE d.datname = r.rolname)`.execute(server);
+  for (const row of orphans.rows)
+    await sql`DROP ROLE IF EXISTS ${sql.id(row.name)}`.execute(server);
+}
+
+/**
+ * Creates the login of one test database, a member of edgar_application as the server's own login is, so each query of the test has the application role's rights and sees the sessions of that login, never the owner's.
+ * @param server A connection to the server as the owner.
+ * @param target The URL of the test database as the owner.
+ * @param name The login's name, the database's own.
+ * @returns The URL of the test database as that login; when the login cannot be created, the database is dropped and the failure throws.
+ */
+async function applicationLogin(
+  server: Kysely<unknown>,
+  target: DatabaseURL,
+  name: string,
+): Promise<DatabaseURL> {
+  const password = crypto.randomUUID().replaceAll('-', '');
+  try {
+    await sql`CREATE ROLE ${sql.id(name)} LOGIN PASSWORD ${sql.lit(password)} IN ROLE edgar_application`.execute(
+      server,
+    );
+  } catch (thrown) {
+    await sql`DROP DATABASE ${sql.id(name)} WITH (FORCE)`.execute(server);
+    throw new Error(`no login for the test database ${name}`, { cause: thrown });
+  }
+  const login = new URL(target);
+  login.username = name;
+  login.password = password;
+  const parsed = parseDatabaseURL(login.toString(), 'application login URL');
+  if (!parsed.ok) throw new Error(`no application login URL for ${name}`);
+  return parsed.value;
+}
+
+/**
+ * Creates a database for one test file from the migrated template, whose pool signs in as a login of the application role, as the server does, and whose owner's pool `ownerPoolOf` gives.
  * @param poolSize How many connections its pool may open.
- * @returns The database, its URL, and a function that closes and drops it.
+ * @returns The database, its owner and login URLs, and a function that closes it and drops it with its login, the login even when the rest fails.
  */
 export async function freshDatabase(poolSize: number = 4): Promise<FreshDatabase> {
   const url = serverURL();
@@ -98,15 +156,23 @@ export async function freshDatabase(poolSize: number = 4): Promise<FreshDatabase
   await server.connection().execute(async (connection) => {
     await sql`SELECT pg_advisory_lock(hashtext(${templatePrefix}))`.execute(connection);
     await ensureTemplate(connection, url, template);
+    await dropOrphanLogins(connection);
     await sql`CREATE DATABASE ${sql.id(name)} TEMPLATE ${sql.id(template)}`.execute(connection);
     await sql`SELECT pg_advisory_unlock(hashtext(${templatePrefix}))`.execute(connection);
   });
   const target = databaseURL(url, name);
-  const database = createDatabase({ ...defaultSessionLimits, url: target, poolSize });
+  const login = await applicationLogin(server, target, name);
+  const database = createDatabase({ ...defaultSessionLimits, url: login, poolSize });
+  const owner = createDatabase({ ...defaultSessionLimits, url: target, poolSize: 2 });
+  owners.set(database, owner);
   const drop = async (): Promise<void> => {
-    await database.destroy();
-    await using owner = openMigrationDatabase(url);
-    await sql`DROP DATABASE ${sql.id(name)} WITH (FORCE)`.execute(owner);
+    await using cleanup = openMigrationDatabase(url);
+    try {
+      await Promise.all([database.destroy(), owner.destroy()]);
+      await sql`DROP DATABASE ${sql.id(name)} WITH (FORCE)`.execute(cleanup);
+    } finally {
+      await sql`DROP ROLE IF EXISTS ${sql.id(name)}`.execute(cleanup);
+    }
   };
-  return { url: target, database, drop };
+  return { url: target, applicationURL: login, database, drop };
 }
