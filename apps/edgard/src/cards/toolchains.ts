@@ -26,6 +26,9 @@ const moduleLimit = 32;
 /** The file in a run's folder that records the tools its checkout was readied with. */
 const recordFile = 'toolchains.json';
 
+/** The most module versions one host go command fetches. */
+const versionBatch = 100;
+
 /** How long a module version whose zip could not be fetched waits before the next try. */
 const retryAfterMilliseconds = 86_400_000;
 
@@ -176,14 +179,16 @@ export function mirroredModules(
 }
 
 /**
- * Reads the module path each mirror's go.mod declares on its default branch; a mirror not cloned yet, with no go.mod, or whose module line is not a Go module path keeps none.
+ * Reads the module path each mirror's go.mod declares on its default branch; a mirror not cloned yet, with no go.mod, or whose module line is not a Go module path with at least one path element keeps none. Two mirrors that declare the same path are logged, since that path then comes from neither.
  * @param mirrors The workspace's mirrors.
  * @param read Runs a host command.
+ * @param logger The logger.
  * @returns The mirrors, with the module paths read.
  */
 export async function declaredMirrors(
   mirrors: readonly Mirror[],
   read: ToolchainContext['read'],
+  logger: Logger,
 ): Promise<readonly Mirror[]> {
   const declared: Mirror[] = [];
   for (const mirror of mirrors) {
@@ -192,9 +197,48 @@ export async function declaredMirrors(
     });
     const line = text.ok ? /^module\s+"?([^"\s]+)"?\s*(\/\/.*)?$/m.exec(text.value) : null;
     const module = line?.[1];
-    declared.push(module !== undefined && modulePath.test(module) ? { ...mirror, module } : mirror);
+    const valid = module !== undefined && modulePath.test(module) && module.includes('/');
+    declared.push(valid ? { ...mirror, module } : mirror);
   }
+  const modules = declared.flatMap(({ module }) => (module === undefined ? [] : [module]));
+  for (const module of new Set(modules.filter((path, index) => modules.indexOf(path) !== index)))
+    logger.log('warn', 'workspace mirrors declare the same go module', {
+      module,
+      mirrors: declared
+        .filter((mirror) => mirror.module === module)
+        .map(({ name }) => name)
+        .join(','),
+    });
   return declared;
+}
+
+/**
+ * Keeps the module paths the mirrors declare for the Go module server, so it does not run git on every request: read again after ten minutes, or after 30 seconds while a mirror has none, as before its first clone.
+ * @param mirrors The workspace mirrors.
+ * @param host Runs a host command, logs, and tells the time.
+ * @returns The mirrors with their module paths, as last read.
+ */
+export function freshMirrors(
+  mirrors: readonly Mirror[],
+  host: {
+    readonly read: ToolchainContext['read'];
+    readonly logger: Logger;
+    readonly now: () => number;
+  },
+): () => Promise<readonly Mirror[]> {
+  let last: { readonly at: number; readonly mirrors: Promise<readonly Mirror[]> } | undefined;
+  let incomplete = true;
+  return () => {
+    const age = incomplete ? 30_000 : 600_000;
+    if (last === undefined || host.now() - last.at > age) {
+      const read = declaredMirrors(mirrors, host.read, host.logger).then((found) => {
+        incomplete = found.some(({ module }) => module === undefined);
+        return found;
+      });
+      last = { at: host.now(), mirrors: read };
+    }
+    return last.mirrors;
+  };
 }
 
 /**
@@ -485,7 +529,6 @@ async function zipless(
   fetch: GoFetch,
   folders: readonly string[],
 ): Promise<readonly string[]> {
-  const download = join(goModCache(fetch.cacheRoot), 'cache', 'download');
   const named = new Set<string>();
   for (const folder of folders) {
     const graph = await context.read([fetch.go, '-C', folder, 'mod', 'graph'], fetch.environment);
@@ -496,15 +539,34 @@ async function zipless(
     const [module = '', version = ''] = entry.split('@');
     const mirrored = mirroredModules([module], context.mirrors ?? []).length > 0;
     if (!modulePath.test(module) || !/^v[0-9A-Za-z.+-]+$/.test(version) || mirrored) continue;
-    const base = join(download, escapePath(module), '@v', escapePath(version));
-    const [mod, zip] = [Bun.file(`${base}.mod`), Bun.file(`${base}.zip`)];
+    const [mod, zip] = [
+      cached(fetch.cacheRoot, entry, 'mod'),
+      cached(fetch.cacheRoot, entry, 'zip'),
+    ];
     if ((await mod.exists()) && !(await zip.exists())) versions.push(entry);
   }
   return versions.toSorted();
 }
 
 /**
- * Fetches the zip of every version in the slot's module graphs whose go.mod the cache holds alone, so the cache never holds a go.mod without its zip. A session's go reads the cache it may not write: for a version it lacks entirely it asks the Go module server, but for a version whose go.mod is there it goes straight to the zip and fails on the read-only cache, as after an upgrade that builds a version the graph only named before. A version that fails is logged and tried again only a day later.
+ * Finds one file of a module version in the module cache.
+ * @param cacheRoot The toolchain cache.
+ * @param entry The version, as `module@version`.
+ * @param extension The file: `mod` or `zip`.
+ * @returns The file.
+ */
+function cached(
+  cacheRoot: string,
+  entry: string,
+  extension: 'mod' | 'zip',
+): ReturnType<typeof Bun.file> {
+  const [module = '', version = ''] = entry.split('@');
+  const folder = join(goModCache(cacheRoot), 'cache', 'download', escapePath(module), '@v');
+  return Bun.file(join(folder, `${escapePath(version)}.${extension}`));
+}
+
+/**
+ * Fetches the zip of every version in the slot's module graphs whose go.mod the cache holds alone, so the cache never holds a go.mod without its zip. A session's go reads the cache it may not write: for a version it lacks entirely it asks the Go module server, but for a version whose go.mod is there it goes straight to the zip and fails on the read-only cache, as after an upgrade that builds a version the graph only named before. Versions are fetched 100 to a command; a version whose zip is still missing after its command is logged and tried again only a day later.
  * @param context What the toolchains are readied with.
  * @param fetch The installed go.
  * @param modules The slot's Go module folders, and when each failed version last failed.
@@ -516,15 +578,25 @@ async function fetchZips(
   modules: { readonly folders: readonly string[]; readonly failed: Map<string, number> },
 ): Promise<void> {
   const environment = { ...fetch.environment, GOWORK: 'off' };
-  for (const version of await zipless(context, fetch, modules.folders)) {
-    if (Date.now() - (modules.failed.get(version) ?? 0) < retryAfterMilliseconds) continue;
-    const argv = [fetch.go, '-C', fetch.cacheRoot, 'mod', 'download', version];
-    const fetched = await context.read(argv, environment);
-    if (fetched.ok) modules.failed.delete(version);
-    else {
-      modules.failed.set(version, Date.now());
-      context.logger.log('warn', 'go module zip not fetched', { version, reason: fetched.error });
-    }
+  const due = (await zipless(context, fetch, modules.folders)).filter(
+    (version) => Date.now() - (modules.failed.get(version) ?? 0) >= retryAfterMilliseconds,
+  );
+  for (let start = 0; start < due.length; start += versionBatch) {
+    const batch = due.slice(start, start + versionBatch);
+    const fetched = await context.read(
+      [fetch.go, '-C', fetch.cacheRoot, 'mod', 'download', ...batch],
+      environment,
+    );
+    const missing: string[] = [];
+    for (const version of batch)
+      if (await cached(fetch.cacheRoot, version, 'zip').exists()) modules.failed.delete(version);
+      else missing.push(version);
+    for (const version of missing) modules.failed.set(version, Date.now());
+    if (missing.length > 0)
+      context.logger.log('warn', 'go module zips not fetched', {
+        versions: missing.join(','),
+        reason: fetched.ok ? 'go left no zip' : fetched.error,
+      });
   }
 }
 
@@ -577,7 +649,10 @@ export function toolchainsOf(context: ToolchainContext): Toolchain {
     const texts = [...goFiles.values()];
     const declared =
       folders.length > 0
-        ? { ...context, mirrors: await declaredMirrors(context.mirrors ?? [], context.read) }
+        ? {
+            ...context,
+            mirrors: await declaredMirrors(context.mirrors ?? [], context.read, context.logger),
+          }
         : context;
     if (folders.length > 0) await recordPrivate(declared, slot, texts);
     const search = [join(slot, 'node_modules', '.bin'), context.scripts, context.searchPath]

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   declaredMirrors,
+  freshMirrors,
   goModCache,
   goPrivateFile,
   mirroredModules,
@@ -70,6 +71,30 @@ async function slotWith(
   }
   for (const [path, text] of Object.entries(files)) await writeFile(join(slot, path), text);
   return slot;
+}
+
+/**
+ * Answers a fake `go mod download` of module versions: each version but those of gopkg.in gets its zip in the cache, and the command fails when one does not.
+ * @param versions The versions asked for, as `module@version`.
+ * @param download The module cache's download folder.
+ * @returns What the command printed, or why it failed.
+ */
+async function fetchedZips(
+  versions: readonly string[],
+  download: string,
+): Promise<Result<string, string>> {
+  let failed = false;
+  for (const version of versions) {
+    if (version === 'all') continue;
+    if (version.startsWith('gopkg.in/')) failed = true;
+    else {
+      const [module = '', tag = ''] = version.split('@');
+      const escaped = module.replace(/[A-Z]/g, (letter) => `!${letter.toLowerCase()}`);
+      await mkdir(join(download, escaped, '@v'), { recursive: true });
+      await writeFile(join(download, escaped, '@v', `${tag}.zip`), '');
+    }
+  }
+  return failed ? err('it exited 1: 410 Gone') : ok('');
 }
 
 /** The module path each mirror's own go.mod declares, by mirror folder; a mirror not here has no readable go.mod. */
@@ -342,9 +367,7 @@ describe('toolchainsOf', () => {
       if (argv[3] !== 'mod') return hostWith().read(argv, {});
       commands.push(argv.slice(1).join(' ').replace(slot, '<slot>').replace(cacheRoot, '<cache>'));
       if (argv[4] === 'graph') return Promise.resolve(ok(`${graph}\n`));
-      return Promise.resolve(
-        argv.at(-1)?.startsWith('gopkg.in/') === true ? err('it exited 1: 410 Gone') : ok(''),
-      );
+      return fetchedZips(argv.slice(5), download);
     };
     const mirrors = [
       {
@@ -364,12 +387,37 @@ describe('toolchainsOf', () => {
     const once = ['-C <slot> mod download all', '-C <slot> mod graph'];
     expect(commands).toEqual([
       ...once,
-      '-C <cache> mod download github.com/BurntSushi/toml@v1.4.0',
-      '-C <cache> mod download gopkg.in/check.v1@v0.0.0-20161208181325-20d25e280405',
+      '-C <cache> mod download github.com/BurntSushi/toml@v1.4.0 gopkg.in/check.v1@v0.0.0-20161208181325-20d25e280405',
       ...once,
-      '-C <cache> mod download github.com/BurntSushi/toml@v1.4.0',
     ]);
-    expect(logged.filter((line) => line === 'warn go module zip not fetched')).toHaveLength(1);
+    expect(logged.filter((line) => line === 'warn go module zips not fetched')).toHaveLength(1);
+  });
+
+  test('fetches the zips a graph lacks in commands of at most 100 versions', async () => {
+    const slot = await slotWith('many', ['.']);
+    const download = join(goModCache(cacheRoot), 'cache', 'download');
+    const versions = Array.from(
+      { length: 101 },
+      (_, index) => `example.com/m${String(index).padStart(3, '0')}@v1.0.0`,
+    );
+    for (const version of versions) {
+      const [module = '', tag = ''] = version.split('@');
+      await mkdir(join(download, module, '@v'), { recursive: true });
+      await writeFile(join(download, module, '@v', `${tag}.mod`), '');
+    }
+    const sizes: number[] = [];
+    const read: ToolchainContext['read'] = (argv) => {
+      if (argv[3] !== 'mod') return hostWith().read(argv, {});
+      if (argv[4] === 'graph')
+        return Promise.resolve(
+          ok(versions.map((version) => `example.com/x ${version}`).join('\n')),
+        );
+      if (argv[5] !== 'all') sizes.push(argv.length - 5);
+      return fetchedZips(argv.slice(5), download);
+    };
+    await toolchainsOf(contextWith(read).context)(slot, 'web');
+    await rm(join(goModCache(cacheRoot), 'cache'), { recursive: true, force: true });
+    expect(sizes).toEqual([100, 1]);
   });
 
   test('takes no module path from a go.mod that is not a Go module path, so a hostile go.mod makes nothing private and writes nothing', async () => {
@@ -548,6 +596,7 @@ describe('declaredMirrors', () => {
       const texts: Readonly<Record<string, string>> = {
         '--git-dir=/m/quote.git': 'module "github.com/acme/quote" // old owner\n',
         '--git-dir=/m/bad.git': 'module x,*,y/web\n',
+        '--git-dir=/m/host.git': 'module github.com\n',
       };
       const text = texts[argv[1] ?? ''];
       return Promise.resolve(text === undefined ? err('it exited 128') : ok(text));
@@ -557,12 +606,72 @@ describe('declaredMirrors', () => {
       path: `/m/${name}.git`,
       url: `https://github.com/octo/${name}`,
     });
-    expect(await declaredMirrors([mirror('quote'), mirror('bad'), mirror('gone')], read)).toEqual([
+    const logged: string[] = [];
+    const logger = {
+      log: (level: string, message: string) => {
+        logged.push(`${level} ${message}`);
+      },
+    };
+    expect(
+      await declaredMirrors(
+        [mirror('quote'), mirror('bad'), mirror('host'), mirror('gone')],
+        read,
+        logger,
+      ),
+    ).toEqual([
       { ...mirror('quote'), module: 'github.com/acme/quote' },
       mirror('bad'),
+      mirror('host'),
       mirror('gone'),
     ]);
     expect(asked[0]).toBe('git --git-dir=/m/quote.git show HEAD:go.mod');
+    expect(logged).toEqual([]);
+  });
+
+  test('warns when two mirrors declare the same module path, which then comes from neither', async () => {
+    const read: ToolchainContext['read'] = () =>
+      Promise.resolve(ok('module github.com/acme/quote\n'));
+    const logged: string[] = [];
+    const logger = {
+      log: (level: string, message: string) => {
+        logged.push(`${level} ${message}`);
+      },
+    };
+    const mirror = (name: string) => ({
+      name: `${name}/quote`,
+      path: `/m/${name}.git`,
+      url: `https://github.com/${name}/quote`,
+    });
+    await declaredMirrors([mirror('octo'), mirror('other')], read, logger);
+    expect(logged).toEqual(['warn workspace mirrors declare the same go module']);
+  });
+});
+
+describe('freshMirrors', () => {
+  test('reads the mirrors again after 30 seconds while one has no module path yet, and after 10 minutes once all have one', async () => {
+    let clock = 0;
+    let reads = 0;
+    let cloned = false;
+    const read: ToolchainContext['read'] = () => {
+      reads += 1;
+      return Promise.resolve(cloned ? ok('module github.com/acme/quote\n') : err('it exited 128'));
+    };
+    const mirrors = freshMirrors(
+      [{ name: 'octo/quote', path: '/m/quote.git', url: 'https://github.com/octo/quote' }],
+      { read, logger: { log: () => undefined }, now: () => clock },
+    );
+    const at = async (time: number) => {
+      clock = time;
+      return (await mirrors())[0]?.module;
+    };
+    expect(await at(0)).toBeUndefined();
+    expect(await at(29_000)).toBeUndefined();
+    cloned = true;
+    expect(await at(31_000)).toBe('github.com/acme/quote');
+    expect(await at(500_000)).toBe('github.com/acme/quote');
+    expect(reads).toBe(2);
+    await at(700_000);
+    expect(reads).toBe(3);
   });
 });
 

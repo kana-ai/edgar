@@ -54,7 +54,7 @@ import { errors } from '../error';
 import { hostEffects, releaseSlot, type HostDependencies } from '../sessions/host';
 import type { RunEnvironments } from '../cards/environments';
 import { goModuleServer, type GoModuleContext } from '../cards/modules';
-import { declaredMirrors, goModCache, projectCaches, type Mirror } from '../cards/toolchains';
+import { freshMirrors, goModCache, projectCaches, type Mirror } from '../cards/toolchains';
 import { unofferedTools } from '../sessions/desk';
 import { judgedReviewer } from '../sessions/judge';
 import type { ProjectLog } from '../sessions/logs';
@@ -379,23 +379,6 @@ export function mirrorsOf(workspace: Workspace, mirrorsRoot: string): readonly M
   );
 }
 
-/** How long the module paths read from the mirrors' go.mod files serve before they are read again. */
-const mirrorsMaxAge = 600_000;
-
-/**
- * Reads the module path each mirror's go.mod declares, again once the last read is ten minutes old, so the module server does not run git on every request.
- * @param mirrors The workspace mirrors.
- * @returns The mirrors with their module paths, as last read.
- */
-function freshMirrors(mirrors: readonly Mirror[]): () => Promise<readonly Mirror[]> {
-  let last: { readonly at: number; readonly mirrors: Promise<readonly Mirror[]> } | undefined;
-  return () => {
-    if (last === undefined || Date.now() - last.at > mirrorsMaxAge)
-      last = { at: Date.now(), mirrors: declaredMirrors(mirrors, hostEffects.read) };
-    return last.mirrors;
-  };
-}
-
 /**
  * Builds what the Go module server needs: the toolchain cache, the workspace mirrors whose modules it never asks for, with their declared module paths, the host's commands, a request to the Go proxy that follows no redirect and gives up after a minute, and the logger.
  * @param cacheRoot The toolchain cache.
@@ -410,7 +393,7 @@ function goModuleContext(
 ): GoModuleContext {
   return {
     cacheRoot,
-    mirrors: freshMirrors(mirrors),
+    mirrors: freshMirrors(mirrors, { read: hostEffects.read, logger, now: Date.now }),
     read: hostEffects.read,
     upstream: (url) => fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(60_000) }),
     logger,
