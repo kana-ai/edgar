@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { callKey, err, ok, type CallFailure, type StepId } from '@edgar/core';
+import { callKey, err, ok, type CallFailure, type Result, type StepId } from '@edgar/core';
 import { jsonb, transaction, type DatabaseTransaction } from '@edgar/database';
 import { race } from '@edgar/database/harness';
 import { sql } from 'kysely';
@@ -14,7 +14,7 @@ import {
   type Step,
 } from '../../src/steps/define';
 import { enqueueNotice } from '../../src/delivery/notify';
-import { outageRequeues, rateLimitWaits } from '../../src/machine/decide';
+import { rateLimitWaits } from '../../src/machine/decide';
 import { reap } from '../../src/scheduler/reaper';
 import { wakeDue } from '../../src/scheduler/wake';
 import { executeStep, insertStep } from '../../src/steps/execute';
@@ -126,6 +126,113 @@ async function readStep(id: StepId): Promise<StepRow> {
     callKey: row.call_key === null ? null : callKey.parse(row.call_key),
     input: row.input,
   };
+}
+
+/** An outage of git, which spends no attempt. */
+const gitOutage: CallFailure & { readonly code: string } = {
+  code: 'error_git_failed',
+  kind: 'unavailable',
+  retry: 'temporary',
+  progress: 'not_sent',
+};
+
+/**
+ * A remote step whose call answers as given.
+ * @param name The step name.
+ * @param answer What each call answers.
+ * @returns The step definition.
+ */
+function outageStep(name: string, answer: () => Result<string, CallFailure>) {
+  return defineRemoteStep({
+    name,
+    stage: 0,
+    kind: 'remote',
+    delivery: 'idempotent',
+    retry: defaultRetryPolicy,
+    input: z.string(),
+    output: z.string(),
+    target: (input) => input,
+    call: async () => answer(),
+  });
+}
+
+/**
+ * Journals an outage requeue of a step some minutes ago, as the outcome commit writes it, at an earlier time.
+ * @param fence The holder's fence.
+ * @param step The step.
+ * @param minutes How long ago.
+ * @returns Once journaled.
+ */
+async function requeuedAgo(fence: Fence, step: StepId, minutes: number): Promise<void> {
+  await transaction(database(), async (open) => {
+    const run = await open
+      .updateTable('runs')
+      .set((builder) => ({ event_count: builder('event_count', '+', 1) }))
+      .where('id', '=', fence.runId)
+      .returning(['epoch', 'event_count'])
+      .executeTakeFirstOrThrow();
+    await open
+      .insertInto('step_events')
+      .values({
+        run_id: fence.runId,
+        n: run.event_count,
+        step_id: null,
+        epoch: run.epoch,
+        type: 'run_requeued',
+        actor_kind: 'engine',
+        actor_id: 'scheduler',
+        release,
+        data: jsonb({ afterSeconds: 1, step, kind: 'unavailable', code: 'error_git_failed' }),
+        at: sql<Date>`now() - make_interval(mins => ${minutes})`,
+      })
+      .execute();
+    return ok(undefined);
+  });
+}
+
+/**
+ * Records a model request of a session of the step that completed some minutes ago, which is progress.
+ * @param fence The holder's fence.
+ * @param step The step.
+ * @param minutes How long ago.
+ * @returns Once recorded.
+ */
+async function answeredAgo(fence: Fence, step: StepId, minutes: number): Promise<void> {
+  const run = await database()
+    .selectFrom('runs')
+    .select('project_id')
+    .where('id', '=', fence.runId)
+    .executeTakeFirstOrThrow();
+  const session = await database()
+    .insertInto('sessions')
+    .values({
+      run_id: fence.runId,
+      step_id: step,
+      runtime: 'edgar',
+      model: 'test-model',
+      prefix_sha256: Buffer.alloc(32),
+      definition_sha256: Buffer.alloc(32),
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  await database()
+    .insertInto('usage')
+    .values({
+      session_id: session.id,
+      request_key: crypto.randomUUID(),
+      run_id: fence.runId,
+      project_id: run.project_id,
+      model: 'test-model',
+      input_tokens: 1,
+      output_tokens: 1,
+      cache_read_tokens: 0,
+      cache_write_tokens: 0,
+      price_id: sql<string>`(SELECT id FROM prices ORDER BY id LIMIT 1)`,
+      cost_micro_usd: 0,
+      complete: true,
+      recorded_at: sql<Date>`now() - make_interval(mins => ${minutes})`,
+    })
+    .execute();
 }
 
 /**
@@ -1192,38 +1299,33 @@ describe('executeStep', () => {
     expect((await journal(fence)).at(-1)).toBe('run_requeued');
   });
 
-  test('fails a step whose same outage requeued it as often as it may as exhausted with that outage, so the run ends', async () => {
+  test('waits out an outage that started 45 minutes ago and goes on once it passes', async () => {
     const fence = await runningRun(database());
-    const outage: CallFailure & { readonly code: string } = {
-      code: 'error_git_failed',
-      kind: 'unavailable',
-      retry: 'temporary',
-      progress: 'not_sent',
-    };
-    const stuck = defineRemoteStep({
-      name: 'stuck',
-      stage: 0,
-      kind: 'remote',
-      delivery: 'idempotent',
-      retry: defaultRetryPolicy,
-      input: z.string(),
-      output: z.string(),
-      target: (input) => input,
-      call: async () => err(outage),
-    });
+    const answers: Result<string, CallFailure>[] = [err(gitOutage), ok('done')];
+    const flaky = outageStep('flaky', () => answers.shift() ?? ok('done'));
+    const row = await stepOf(fence, flaky);
+    await requeuedAgo(fence, row.id, 45);
+    expect(await executeStep(execution(fence), flaky, row)).toEqual(
+      ok({ step: 'pending', run: 'pending' }),
+    );
+    await database()
+      .updateTable('runs')
+      .set({ ready_at: sql<Date>`now()` })
+      .where('id', '=', fence.runId)
+      .execute();
+    const again = await claimRun(database(), fence.runId);
+    await startRun(database(), again);
+    expect(await executeStep(execution(again), flaky, await readStep(row.id))).toEqual(
+      ok({ step: 'succeeded', run: 'running' }),
+    );
+  });
+
+  test('fails a step whose outage has kept it waiting for over two hours unbroken as exhausted with that outage, so the run ends', async () => {
+    const fence = await runningRun(database());
+    const stuck = outageStep('stuck', () => err(gitOutage));
     const row = await stepOf(fence, stuck);
-    for (let index = 0; index < outageRequeues; index += 1)
-      await transaction(database(), (open) =>
-        append(open, {
-          runId: fence.runId,
-          actor: { kind: 'engine', id: 'scheduler' },
-          release,
-          event: {
-            type: 'run_requeued',
-            data: { afterSeconds: 1, step: row.id, kind: 'unavailable', code: 'error_git_failed' },
-          },
-        }),
-      );
+    await requeuedAgo(fence, row.id, 121);
+    await requeuedAgo(fence, row.id, 1);
     const outcome = await executeStep(execution(fence), stuck, row);
     expect(outcome).toEqual(ok({ step: 'failed', run: 'failed' }));
     const failed = await database()
@@ -1233,6 +1335,18 @@ describe('executeStep', () => {
       .where('id', '=', row.id)
       .executeTakeFirstOrThrow();
     expect(failed).toEqual({ code: 'error_git_failed', retry: 'exhausted' });
+  });
+
+  test("counts an outage only from the step's last progress, so outages a model answer separated do not add up", async () => {
+    const fence = await runningRun(database());
+    const blip = outageStep('blip', () => err(gitOutage));
+    const row = await stepOf(fence, blip);
+    await requeuedAgo(fence, row.id, 180);
+    await answeredAgo(fence, row.id, 60);
+    await requeuedAgo(fence, row.id, 30);
+    expect(await executeStep(execution(fence), blip, row)).toEqual(
+      ok({ step: 'pending', run: 'pending' }),
+    );
   });
 
   test('backs an outage off longer with each outage requeue of its step, and records why it requeued', async () => {

@@ -4,7 +4,7 @@ import {
   cancelReason,
   decide,
   interruption,
-  outageRequeues,
+  outageWaitSeconds,
   rateLimitWaits,
   shutdownReason,
   type StepSnapshot,
@@ -18,6 +18,7 @@ const lookupStep: StepSnapshot = {
   attempt: 1,
   requeues: 0,
   rateLimited: 0,
+  outageSince: null,
   retry: { attempts: 3, baseSeconds: 1, capSeconds: 30 },
   deadline: later,
 };
@@ -89,11 +90,13 @@ describe('decide', () => {
     });
   });
 
-  test('fails an outage that keeps coming back as exhausted with it once its step was requeued as often as it may, though the deadline is far', async () => {
+  test('waits out an outage that started 45 minutes ago, and fails one unbroken for two hours as exhausted with it, though the deadline is far', () => {
     const outage = { ...failure('unavailable', 'temporary', 'not_sent'), code: 'error_git_failed' };
-    const almost = { ...lookupStep, requeues: outageRequeues - 1 };
-    expect(decide(almost, err(outage), open).do).toBe('requeue');
-    expect(decide({ ...lookupStep, requeues: outageRequeues }, err(outage), open)).toEqual({
+    const minutesAgo = (minutes: number) => new Date(now.getTime() - minutes * 60_000);
+    const recent = { ...lookupStep, requeues: 200, outageSince: minutesAgo(45) };
+    expect(decide(recent, err(outage), open).do).toBe('requeue');
+    const long = { ...lookupStep, requeues: 3, outageSince: minutesAgo(outageWaitSeconds / 60) };
+    expect(decide(long, err(outage), open)).toEqual({
       do: 'fail',
       failure: { ...outage, retry: 'exhausted' },
     });

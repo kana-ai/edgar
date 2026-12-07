@@ -203,6 +203,7 @@ async function retryOrFail(
       delivery: 'idempotent',
       attempt: row.attempt,
       requeues: requeues.outages,
+      outageSince: requeues.outageSince,
       rateLimited: requeues.rateLimits,
       retry: definition.retry,
       deadline: execution.deadline,

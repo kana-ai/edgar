@@ -269,24 +269,26 @@ export async function cancelHeld(
   return ok({ step: 'cancelled', run: 'cancelled' });
 }
 
-/** The requeues a step already had, counted apart: outages, which its next outage backs off from, and the rate limits it waited out. */
+/** The requeues a step already had, counted apart: outages, which its next outage backs off from, the rate limits it waited out, and when its current unbroken outage was first requeued. */
 export interface Requeues {
   readonly outages: number;
   readonly rateLimits: number;
+  readonly outageSince: Date | null;
 }
 
 /**
- * Counts the requeues a step already had, outages apart from rate-limit waits, so neither limits the other; a lookup's requeues count apart from both.
+ * Counts the requeues a step already had, outages apart from rate-limit waits, so neither limits the other, and finds when its current unbroken outage began: its first outage requeue after the step's last progress, a model request of one of its sessions that completed; a step row ends at its success, so a remote step's outages all belong to one. A lookup's requeues count apart from all of them.
  * @param database The database or the step's transaction.
  * @param runId The run.
  * @param stepId The step.
- * @returns How many times an outage requeued the step, and how many rate limits it waited out.
+ * @returns How many times an outage requeued the step, how many rate limits it waited out, and when its current outage began, null before any.
  */
 export async function requeuesOf(
   database: Database,
   runId: RunId,
   stepId: StepId,
 ): Promise<Requeues> {
+  const progress = sql<Date>`coalesce((SELECT max(usage.recorded_at) FROM usage JOIN sessions ON sessions.id = usage.session_id WHERE sessions.step_id = ${stepId} AND usage.complete), '-infinity')`;
   return database
     .selectFrom('step_events')
     .select([
@@ -294,6 +296,9 @@ export async function requeuesOf(
         'outages',
       ),
       sql<number>`(count(*) FILTER (WHERE data->>'kind' = 'rate_limited'))::int`.as('rateLimits'),
+      sql<Date | null>`min(at) FILTER (WHERE data->>'kind' IS DISTINCT FROM 'rate_limited' AND at > ${progress})`.as(
+        'outageSince',
+      ),
     ])
     .where('run_id', '=', runId)
     .where('type', '=', 'run_requeued')
