@@ -63,12 +63,43 @@ function databaseTypes(): pg.TypeOverrides {
 }
 
 /**
- * Binds a value as jsonb; the driver would send a JavaScript array as a Postgres array.
+ * Makes text storable in jsonb, which refuses the NUL character and half of a two-unit character: the NUL is dropped and a half is replaced by U+FFFD.
+ * @param text The text, as a tool or a person wrote it.
+ * @returns The storable text.
+ */
+function storableText(text: string): string {
+  return text.replaceAll('\u0000', '').toWellFormed();
+}
+
+/**
+ * Whether text holds a character jsonb refuses.
+ * @param text The text.
+ * @returns True when it holds a NUL or half of a two-unit character.
+ */
+function refused(text: string): boolean {
+  return text.includes('\u0000') || !text.isWellFormed();
+}
+
+/**
+ * Cleans each string and object key on its way into the JSON text, so a value carrying text a tool printed is stored instead of failing the whole write.
+ * @param _key The key the value sits under, cleaned with its object.
+ * @param value The value.
+ * @returns The value with storable text.
+ */
+function storableJson(_key: string, value: unknown): unknown {
+  if (typeof value === 'string') return refused(value) ? storableText(value) : value;
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
+  if (!Object.keys(value).some(refused)) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [storableText(key), item]));
+}
+
+/**
+ * Binds a value as jsonb; the driver would send a JavaScript array as a Postgres array. Every jsonb write goes through here, so text jsonb refuses is cleaned once for all of them.
  * @param value The JSON value.
  * @returns The bound, cast value.
  */
 export function jsonb(value: JsonValue): RawBuilder<JsonValue> {
-  return sql<JsonValue>`${JSON.stringify(value)}::jsonb`;
+  return sql<JsonValue>`${JSON.stringify(value, storableJson)}::jsonb`;
 }
 
 /**
