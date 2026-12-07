@@ -1,5 +1,6 @@
 import {
   cardIdOf,
+  readable,
   type FoundCard,
   type Notice,
   type NoticeCard,
@@ -26,6 +27,9 @@ const noTracker = 'none';
 
 /** The longest title a filed card takes. */
 const titleLength = 200;
+
+/** The longest text a filed card takes, as `CardRequest` allows. */
+const bodyLength = 60_000;
 
 /** The card a run writes to for an item that is no card on its feed's tracker: the tracker mount, the id the card is filed under, and the card as the owed `file` write stores it, or, for a card the item names that the tracker already holds, that card, by its id, with nothing to file. */
 export type Mirror =
@@ -81,9 +85,22 @@ function filesCard(feed: FilingFeed, machine: boolean): boolean {
 }
 
 /**
- * Plans the card a run files on its feed's tracker when its item is no card there, as filesCard decides: a scanner finding, a log incident, an issue, a report from an application or a pull request handed over for review, as earlier versions filed each finding; the card carries the item's title and link, never its body, and wears the feeder's label; its filing records it, which keeps it from waking a run of its own, so its text carries no hidden marker. An item that names a card the tracker holds, such as a pull request whose title names ENG-412, uses that card, and nothing is filed.
+ * Cuts a filed card's text to what the card takes: at the last whole line that fits, with a closing line saying the rest of the item is in EDGAR and naming the item's link.
+ * @param text The card's text.
+ * @param url The item's link.
+ * @returns The text, or its head with the closing line.
+ */
+function cardText(text: string, url: string): string {
+  if (text.length <= bodyLength) return text;
+  const rest = `\n\nThe rest of this item is in EDGAR: ${url}`;
+  const head = text.slice(0, bodyLength - rest.length + 1);
+  return `${head.slice(0, Math.max(head.lastIndexOf('\n'), 0))}${rest}`;
+}
+
+/**
+ * Plans the card a run files on its feed's tracker when its item is no card there, as filesCard decides: a scanner finding, a log incident, an issue, a report from an application or a pull request handed over for review, as earlier versions filed each finding; the card carries the item's title, a line naming where it came from with its link, and the item's whole text as `readable` leaves it, cut as `cardText` cuts it, and wears the feeder's label; its filing records it, which keeps it from waking a run of its own, so its text carries no hidden marker. An item that names a card the tracker holds, such as a pull request whose title names ENG-412, uses that card, and nothing is filed.
  * @param feed The feed.
- * @param item The item's title, link, whether a machine wrote it, and the card it names on the tracker, if any, or `held` while that could not be read.
+ * @param item The item's title, text, link, whether a machine wrote it, and the card it names on the tracker, if any, or `held` while that could not be read.
  * @param key The card's key: the run's project and the trigger key of the item's card.
  * @returns The card, `held` when the run files one only once a later tick tells whether its item names one, or undefined when the run writes back to its own item or nowhere.
  */
@@ -91,6 +108,7 @@ export function mirrorOf(
   feed: FilingFeed,
   item: {
     readonly title: string;
+    readonly body: string;
     readonly url: string;
     readonly machine: boolean;
     readonly named?: FoundCard | 'held' | undefined;
@@ -102,7 +120,9 @@ export function mirrorOf(
   if (item.named !== undefined)
     return { tracker: feed.tracker, id: item.named.id, named: item.named };
   const title = item.title.trim().slice(0, titleLength) || `An item from ${feed.mount}`;
-  const body = `EDGAR is working on this item from ${feed.mount}: ${item.url}`;
+  const lead = `EDGAR is working on this item from ${feed.mount}: ${item.url}`;
+  const text = readable(item.body);
+  const body = cardText(text.trim() === '' ? lead : `${lead}\n\n${text}`, item.url);
   const labels = feed.label === undefined ? {} : { labels: [feed.label] };
   return {
     tracker: feed.tracker,

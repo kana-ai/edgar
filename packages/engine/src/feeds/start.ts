@@ -82,7 +82,13 @@ function mirrorFor(
   const requested = item.request !== undefined;
   const card = requested ? `${feed.extension}:${item.upstreamId}` : keys.trigger;
   const named = requested ? keys.named : undefined;
-  const mirrored = { title: item.title, url: item.url, machine: machineWritten(item), named };
+  const mirrored = {
+    title: item.title,
+    body: item.body,
+    url: item.url,
+    machine: machineWritten(item),
+    named,
+  };
   return mirrorOf(filing, mirrored, `${feed.project_id}:${card}`);
 }
 
@@ -497,6 +503,7 @@ function lateMirror(
   };
   const item = {
     title: row.title,
+    body: row.body,
     url: row.url,
     machine: machineWritten({ author: { id: row.author, email: undefined } }),
     named,

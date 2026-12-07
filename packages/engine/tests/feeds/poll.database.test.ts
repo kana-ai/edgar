@@ -3,6 +3,7 @@ import {
   cardIdOf,
   err,
   feedPosition,
+  fence,
   isBackground,
   microUsd,
   ok,
@@ -402,14 +403,19 @@ describe('pollFeed', () => {
       .object({ key: z.string(), title: z.string(), body: z.string() })
       .parse(JSON.parse(z.string().parse(filed.find((row) => row.target === id)?.desired)));
     expect(desired).toMatchObject({ key: `${project}:cards:f-1`, title: 'Old lodash' });
-    expect(desired.body).toContain('https://tracker.example.com/f-1');
-    expect(desired.body).not.toContain('<!-- edgar:');
-    expect(desired.body).not.toContain('Please fix it.');
+    expect(desired.body).toBe(
+      'EDGAR is working on this item from cards: https://tracker.example.com/f-1\n\nPlease fix it.',
+    );
   });
 
   test("files a card for each open run an item started before its feed named a tracker, once, whatever the feed's name, and none for an ended run, a replay or a comment's run", async () => {
     const project = await oneFeed({ trust: 'team' });
-    const source = feeder([ok(page([card('c-1'), card('c-2'), card('c-3'), card('c-4')], 'p-1'))]);
+    const fenced = untrusted(
+      `Please fix it.\n${fence(untrusted('at export (export.ts:12)'), 'logs')}`,
+    );
+    const source = feeder([
+      ok(page([card('c-1', { body: fenced }), card('c-2'), card('c-3'), card('c-4')], 'p-1')),
+    ]);
     await pollFeed(database(), options(source.feeder));
     const started = await storedFor(project);
     const byKey = new Map(started.runs.map((run) => [run.trigger_key, run.id]));
@@ -448,7 +454,7 @@ describe('pollFeed', () => {
     ).not.toHaveProperty('card');
     const owed = await database()
       .selectFrom('owed_writes')
-      .select(['extension', 'target', 'run_id'])
+      .select(['extension', 'target', 'run_id', 'desired'])
       .where('slot', '=', 'file')
       .where(
         'run_id',
@@ -456,9 +462,12 @@ describe('pollFeed', () => {
         stored.runs.map((run) => run.id),
       )
       .execute();
-    expect(owed).toEqual([
+    expect(owed).toMatchObject([
       { extension: 'board', target: id, run_id: byKey.get('cards:c-1') ?? null },
     ]);
+    expect(JSON.parse(z.string().parse(owed[0]?.desired))).toMatchObject({
+      body: 'EDGAR is working on this item from cards: https://tracker.example.com/c-1\n\nPlease fix it.\nat export (export.ts:12)',
+    });
   });
 
   test("carries an item's comments and links into its run, cleaned and bounded, and none for an item with neither", async () => {
