@@ -7505,7 +7505,7 @@ describe('a run that ended with a draft nobody was told of', () => {
 });
 
 /** The address PyPI lists av's releases at. */
-const avAddress = 'https://pypi.org/pypi/av/json';
+const avAddress = 'https://pypi.org/simple/av/';
 
 /** av's releases as PyPI listed them when 19.0.2 was the newest. */
 const avReleases = await recorded('pypi.json');
@@ -7529,6 +7529,16 @@ function writesRequirement(state: World, line: string): void {
   };
 }
 
+/** The failures a step's stored input carries for its agent, by code and message. */
+const Unresolved = z.object({
+  failures: z.array(z.object({ code: z.string(), message: z.string() })),
+});
+
+/** The refusal a CI fix's checks hand the next CI fix, as its stored input carries it. */
+const CiFailing = z.object({
+  ci: z.object({ failing: z.object({ check: z.string(), tail: z.string() }) }),
+});
+
 describe('cardToPr dependency versions', () => {
   test('a change that writes a version no release satisfies goes back to the implementer once with the facts, then ends declined with them, and opens no pull request', async () => {
     const state = world();
@@ -7536,15 +7546,15 @@ describe('cardToPr dependency versions', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.cancelled?.code).toBe('error_flow_declined');
     expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(2);
-    const again = state.prompts.filter((prompt) => prompt.includes('av >19.0.2'));
-    expect(again).toHaveLength(1);
-    expect(again[0]).toContain('its newest release is 19.0.2');
+    const [failure] = Unresolved.parse(state.stored.get('implement')).failures;
+    expect(failure?.code).toBe('error_dependency_unresolved');
+    const facts = failure?.message ?? 'no failure';
+    expect(state.prompts.filter((prompt) => prompt.includes(facts))).toHaveLength(1);
     expect(driven.reached).not.toContain('review');
     expect(driven.reached).not.toContain('draft');
     expect(state.commits).toEqual([]);
     const ended = comments(state).find(([slot]) => slot === `comment:ended:${run}`)?.[1] ?? '';
-    expect(ended).toContain('av >19.0.2');
-    expect(ended).toContain('its newest release is 19.0.2');
+    expect(ended).toContain(facts);
   });
 
   test('a change the implementer corrects to a release that exists goes on to its pull request', async () => {
@@ -7606,7 +7616,10 @@ describe('cardToPr dependency versions', () => {
     expect(fixes).toHaveLength(2);
     const between = state.log.slice(fixes[0], fixes[1]);
     expect(between).not.toContain('forge:commit');
-    expect(state.prompts.some((prompt) => prompt.includes('av >19.0.2'))).toBe(true);
+    const { failing } = CiFailing.parse(state.stored.get('ci-fix')).ci;
+    expect(failing.check).toBe('my checks');
+    expect(state.registryCalls).toContain(avAddress);
+    expect(state.prompts.some((prompt) => prompt.includes(failing.tail))).toBe(true);
     expect(state.log.slice(fixes[1])).toContain('forge:commit');
   });
 });

@@ -40,29 +40,62 @@ function treeOf(text: string): TreeFacts {
 }
 
 /**
+ * Builds a diff that adds the given lines to the end of one file.
+ * @param path The file.
+ * @param lines The lines added.
+ * @returns The diff.
+ */
+function addedTo(path: string, lines: readonly string[]): string {
+  const header = [`diff --git a/${path} b/${path}`, `--- a/${path}`, `+++ b/${path}`];
+  return [...header, `@@ -0,0 +1,${lines.length} @@`, ...lines.map((line) => `+${line}`)].join(
+    '\n',
+  );
+}
+
+/**
+ * Builds the check's ports over a checkout's files and a diff, and a registry that answers each address with its status and body.
+ * @param files The checkout's files by path; any other reads as absent.
+ * @param diff The change's diff against the base, or by base commit.
+ * @param answers The registry's answers by address.
+ * @returns The ports and the addresses asked.
+ */
+function portsOver(
+  files: Readonly<Record<string, string>>,
+  diff: string | ReadonlyMap<string, string>,
+  answers: ReadonlyMap<string, (signal: AbortSignal | undefined) => Promise<Response>>,
+) {
+  const asked: string[] = [];
+  const registry: Fetcher = async (url, init) => {
+    asked.push(url);
+    const answer = answers.get(url);
+    if (answer === undefined) throw new Error(`no answer for ${url}`);
+    return answer(init?.signal ?? undefined);
+  };
+  const ports = {
+    tree: async (at: { readonly base: string }) =>
+      ok(treeOf(typeof diff === 'string' ? diff : (diff.get(at.base) ?? ''))),
+    read: async (_slot: unknown, path: string) => {
+      const text = files[path];
+      return ok(text === undefined ? null : new TextEncoder().encode(text));
+    },
+    registry,
+  };
+  return { ports, asked };
+}
+
+/**
  * Builds the check's ports over one requirements file and a registry that answers each address with its status and body.
  * @param line The requirement the change writes on the file's second line.
  * @param answers The registry's answers by address.
  * @returns The ports and the addresses asked.
  */
 function portsFor(line: string, answers: ReadonlyMap<string, () => Promise<Response>>) {
-  const asked: string[] = [];
-  const registry: Fetcher = async (url) => {
-    asked.push(url);
-    const answer = answers.get(url);
-    if (answer === undefined) throw new Error(`no answer for ${url}`);
-    return answer();
-  };
-  const ports = {
-    tree: async () => ok(treeOf(requirementsDiff('av==19.0.2', line))),
-    read: async () => ok(new TextEncoder().encode(`numpy==2.1.0\n${line}\n`)),
-    registry,
-  };
-  return { ports, asked };
+  const files = { 'requirements.txt': `numpy==2.1.0\n${line}\n` };
+  return portsOver(files, requirementsDiff('av==19.0.2', line), answers);
 }
 
 /** The address PyPI lists av's releases at. */
-const avAddress = 'https://pypi.org/pypi/av/json';
+const avAddress = 'https://pypi.org/simple/av/';
 
 /**
  * Answers with av's releases as PyPI listed them when 19.0.2 was the newest.
@@ -132,5 +165,232 @@ describe('unresolvedDependencies', () => {
     expect(asked).toEqual([]);
     const broken = { ...ports, tree: async () => err(unexpected) };
     expect(await unresolvedDependencies(broken, slot, signal)).toEqual(err(unexpected));
+  });
+
+  test('falls back to a pre-release when no final release matches, as pip and uv do', async () => {
+    const listing = JSON.stringify({
+      versions: ['0.2.0a1'],
+      files: [{ filename: 'somepkg-0.2.0a1.tar.gz', yanked: false }],
+    });
+    const answers = new Map([
+      ['https://pypi.org/simple/somepkg/', async () => new Response(listing)],
+    ]);
+    for (const line of ['somepkg', 'somepkg>=0.1']) {
+      const { ports } = portsOver(
+        { 'requirements.txt': line },
+        addedTo('requirements.txt', [line]),
+        answers,
+      );
+      expect(await unresolvedDependencies(ports, slot, signal)).toEqual({
+        ok: true,
+        value: undefined,
+      });
+    }
+    const line = 'somepkg>=0.3';
+    const { ports } = portsOver(
+      { 'requirements.txt': line },
+      addedTo('requirements.txt', [line]),
+      answers,
+    );
+    const found = await unresolvedDependencies(ports, slot, signal);
+    expect(found.ok && found.value?.code).toBe('error_dependency_unresolved');
+  });
+
+  test('asks the Go module proxy about a tagged version its cached list does not show yet, and refuses it only when the proxy does not know it', async () => {
+    const list = 'https://proxy.golang.org/github.com/!burnt!sushi/toml/@v/list';
+    const info = 'https://proxy.golang.org/github.com/!burnt!sushi/toml/@v/v1.7.0.info';
+    const lines = ['require github.com/BurntSushi/toml v1.7.0'];
+    const files = { 'go.mod': ['module example.com/app', '', ...lines].join('\n') };
+    const diff = addedTo('go.mod', ['module example.com/app', '', ...lines]);
+    const fresh = JSON.stringify({ Version: 'v1.7.0', Time: '2026-12-01T00:00:00Z' });
+    const known = new Map([
+      [list, async () => new Response(await recorded('go.txt'))],
+      [info, async () => new Response(fresh)],
+    ]);
+    expect(await unresolvedDependencies(portsOver(files, diff, known).ports, slot, signal)).toEqual(
+      {
+        ok: true,
+        value: undefined,
+      },
+    );
+    const unknown = new Map([
+      [list, async () => new Response(await recorded('go.txt'))],
+      [info, async () => new Response('not found', { status: 404 })],
+    ]);
+    const found = await unresolvedDependencies(portsOver(files, diff, unknown).ports, slot, signal);
+    expect(found.ok && found.value?.code).toBe('error_dependency_unresolved');
+  });
+
+  test('asks at most four registries at once, and every one of them', async () => {
+    const names = ['a-one', 'a-two', 'a-three', 'a-four', 'a-five', 'a-six'];
+    const lines = [
+      '{',
+      '  "dependencies": {',
+      ...names.map((name) => `    "${name}": "1.0.0",`),
+      '  }',
+      '}',
+    ];
+    let open = 0;
+    let most = 0;
+    const answers = new Map(
+      names.map((name) => [
+        `https://registry.npmjs.org/${name}`,
+        async () => {
+          open += 1;
+          most = Math.max(most, open);
+          await Bun.sleep(5);
+          open -= 1;
+          return new Response(JSON.stringify({ versions: { '1.0.0': {} } }));
+        },
+      ]),
+    );
+    const { ports, asked } = portsOver(
+      { 'package.json': lines.join('\n') },
+      addedTo('package.json', lines),
+      answers,
+    );
+    expect(await unresolvedDependencies(ports, slot, signal)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(asked.toSorted()).toEqual([...answers.keys()].toSorted());
+    expect(most).toBe(4);
+  });
+
+  test('stops the other calls at the first failure, and waits for each to end before it fails', async () => {
+    const names = ['a-one', 'a-two', 'a-three'];
+    const lines = [
+      '{',
+      '  "dependencies": {',
+      ...names.map((name) => `    "${name}": "1.0.0",`),
+      '  }',
+      '}',
+    ];
+    const ended: string[] = [];
+    const hanging = (name: string) => async (stop: AbortSignal | undefined) =>
+      new Promise<Response>((_resolve, reject) => {
+        stop?.addEventListener('abort', () => {
+          ended.push(name);
+          reject(new Error('aborted'));
+        });
+      });
+    const answers = new Map([
+      ['https://registry.npmjs.org/a-one', hanging('a-one')],
+      ['https://registry.npmjs.org/a-two', hanging('a-two')],
+      ['https://registry.npmjs.org/a-three', async () => new Response('', { status: 503 })],
+    ]);
+    const { ports } = portsOver(
+      { 'package.json': lines.join('\n') },
+      addedTo('package.json', lines),
+      answers,
+    );
+    const found = await unresolvedDependencies(ports, slot, signal);
+    if (found.ok) throw new Error('an outage was taken as an answer');
+    expect(found.error).toMatchObject({ code: 'error_registry_unavailable', retry: 'temporary' });
+    expect(ended.toSorted()).toEqual(['a-one', 'a-two']);
+  });
+
+  test('fails as temporary when the calls are stopped from outside before they end', async () => {
+    const stop = new AbortController();
+    const answers = new Map([
+      [
+        avAddress,
+        async (signal: AbortSignal | undefined) => {
+          stop.abort();
+          return new Promise<Response>((_resolve, reject) => {
+            if (signal?.aborted === true) reject(new Error('aborted'));
+            signal?.addEventListener('abort', () => reject(new Error('aborted')));
+          });
+        },
+      ],
+    ]);
+    const { ports } = portsOver(
+      { 'requirements.txt': 'av>19.0.2' },
+      addedTo('requirements.txt', ['av>19.0.2']),
+      answers,
+    );
+    const found = await unresolvedDependencies(ports, slot, stop.signal);
+    if (found.ok) throw new Error('a stopped check was taken as an answer');
+    expect(found.error).toMatchObject({
+      code: 'error_dependency_check_stopped',
+      retry: 'temporary',
+    });
+  });
+
+  test('judges no package whose ecosystem the checkout points at another registry or source', async () => {
+    const npm = ['{', '  "dependencies": {', '    "is-number": "^99.0.0"', '  }', '}'];
+    const cases: readonly (readonly [Record<string, string>, string])[] = [
+      [
+        { 'web/package.json': npm.join('\n'), 'web/.npmrc': 'registry=https://example.com/npm/' },
+        addedTo('web/package.json', npm),
+      ],
+      [
+        { 'package.json': npm.join('\n'), '.npmrc': '@acme:registry=https://example.com/npm/' },
+        addedTo('package.json', npm),
+      ],
+      [
+        {
+          'requirements.txt': 'av>19.0.2',
+          'pip.conf': '[global]\nindex-url = https://example.com/simple',
+        },
+        addedTo('requirements.txt', ['av>19.0.2']),
+      ],
+      [
+        {
+          'api/pyproject.toml': '[project]\ndependencies = ["av>19.0.2"]',
+          'uv.toml': '[[index]]\nurl = "https://example.com/simple"',
+        },
+        addedTo('api/pyproject.toml', ['[project]', 'dependencies = ["av>19.0.2"]']),
+      ],
+      [
+        {
+          'Cargo.toml': '[dependencies]\ncfg-if = "9"',
+          '.cargo/config.toml': '[source.crates-io]\nreplace-with = "vendored"',
+        },
+        addedTo('Cargo.toml', ['[dependencies]', 'cfg-if = "9"']),
+      ],
+      [
+        {
+          'go.mod': 'require github.com/BurntSushi/toml v9.0.0',
+          'go.work': 'go 1.23\nreplace github.com/BurntSushi/toml => ./toml',
+        },
+        addedTo('go.mod', ['require github.com/BurntSushi/toml v9.0.0']),
+      ],
+    ];
+    for (const [files, diff] of cases) {
+      const { ports, asked } = portsOver(files, diff, new Map());
+      expect(await unresolvedDependencies(ports, slot, signal)).toEqual({
+        ok: true,
+        value: undefined,
+      });
+      expect(asked).toEqual([]);
+    }
+  });
+
+  test('judges only the lines added since a commit as well as against the base, when given one', async () => {
+    const pull = 'b'.repeat(40);
+    const files = { 'requirements.txt': 'numpy==2.1.0\nav>19.0.2\n' };
+    const whole = requirementsDiff('av==19.0.2', 'av>19.0.2');
+    const untouched = new Map([
+      [slot.base, whole],
+      [pull, ''],
+    ]);
+    const { ports, asked } = portsOver(files, untouched, avListed());
+    expect(await unresolvedDependencies(ports, slot, signal, pull)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(asked).toEqual([]);
+    const touched = new Map([
+      [slot.base, whole],
+      [pull, whole],
+    ]);
+    const again = await unresolvedDependencies(
+      portsOver(files, touched, avListed()).ports,
+      slot,
+      signal,
+      pull,
+    );
+    expect(again.ok && again.value?.code).toBe('error_dependency_unresolved');
   });
 });

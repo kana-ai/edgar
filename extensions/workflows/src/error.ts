@@ -127,6 +127,17 @@ export const errors = {
     description: 'The releases #{registry} listed for #{name} could not be read.',
     fix: 'Retry the run from its page. If it fails again, report the run with this answer.',
   },
+  error_registry_too_large: {
+    kind: 'internal',
+    description:
+      'The releases #{registry} listed for #{name} are larger than #{bytes} bytes, so they were not read.',
+    fix: 'Retry the run from its page. If it fails again, report the run with this answer.',
+  },
+  error_dependency_check_stopped: {
+    kind: 'unavailable',
+    description: 'The dependency check stopped before every registry answered: #{reason}.',
+    fix: 'Nothing to do; the step checks again.',
+  },
   error_registry_fetch_refused: {
     kind: 'internal',
     description: 'The server refused to ask #{registry} for the releases of #{name}.',

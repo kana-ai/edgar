@@ -1,6 +1,6 @@
 import { FetchRefused, type Fetcher } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
-import { listed, probed } from '../../src/dependencies/registries';
+import { dependencyHosts, listed, maximumBytes, probed } from '../../src/dependencies/registries';
 import { recorded } from '../fixtures/registries';
 
 /** A signal no test fires. */
@@ -36,15 +36,40 @@ function found(body: string) {
 }
 
 describe('listed', () => {
-  test("reads av's recorded PyPI releases, a release with only withdrawn files or none as withdrawn", async () => {
+  test("reads av's recorded PyPI Simple API answer: a version whose every file is withdrawn is withdrawn, and one with a file left is not", async () => {
     const fake = registry([found(await recorded('pypi.json'))]);
     const listing = await listed(fake.fetch, 'python', 'av', signal);
     if (!listing.ok || !listing.value.known) throw new Error('av was not listed');
     const releases = new Map(listing.value.releases.map((release) => [release.version, release]));
     expect(releases.get('19.0.2')?.yanked).toBe(false);
     expect(releases.get('19.0.1')?.yanked).toBe(true);
-    expect(releases.get('14.3.0')?.yanked).toBe(true);
-    expect(fake.asked).toEqual(['https://pypi.org/pypi/av/json']);
+    expect(releases.get('18.1.0')?.yanked).toBe(true);
+    expect(releases.get('18.1.1')?.yanked).toBe(false);
+    expect(releases.get('0.1.0')?.yanked).toBe(false);
+    expect(fake.asked).toEqual(['https://pypi.org/simple/av/']);
+  });
+
+  test('asks PyPI for the Simple API in JSON', async () => {
+    const accepted: string[] = [];
+    const fetch: Fetcher = async (_url, init) => {
+      accepted.push(new Headers(init?.headers).get('accept') ?? '');
+      return new Response(await recorded('pypi.json'));
+    };
+    await listed(fetch, 'python', 'av', signal);
+    expect(accepted).toEqual(['application/vnd.pypi.simple.v1+json']);
+  });
+
+  test('takes a version with no file it can read as installable, so a file name it does not know never refuses a release', async () => {
+    const body = JSON.stringify({
+      versions: ['1.0', '2.0'],
+      files: [{ filename: 'odd-1.0-win32.exe', yanked: true }],
+    });
+    const listing = await listed(registry([found(body)]).fetch, 'python', 'odd', signal);
+    if (!listing.ok || !listing.value.known) throw new Error('odd was not listed');
+    expect(listing.value.releases).toEqual([
+      { version: '1.0', yanked: false },
+      { version: '2.0', yanked: false },
+    ]);
   });
 
   test('reads the recorded npm, crates.io and Go module proxy listings', async () => {
@@ -107,8 +132,16 @@ describe('listed', () => {
   test('maps a rate limit and an outage to temporary failures, so the step asks again', async () => {
     const cases = [
       [429, 'error_registry_rate_limited', 'rate_limited'],
+      [408, 'error_registry_unavailable', 'unavailable'],
+      [500, 'error_registry_unavailable', 'unavailable'],
+      [502, 'error_registry_unavailable', 'unavailable'],
       [503, 'error_registry_unavailable', 'unavailable'],
       [504, 'error_registry_unavailable', 'unavailable'],
+      [520, 'error_registry_unavailable', 'unavailable'],
+      [521, 'error_registry_unavailable', 'unavailable'],
+      [522, 'error_registry_unavailable', 'unavailable'],
+      [523, 'error_registry_unavailable', 'unavailable'],
+      [524, 'error_registry_unavailable', 'unavailable'],
     ] as const;
     for (const [status, code, kind] of cases) {
       const listing = await listed(registry([{ status, body: '' }]).fetch, 'python', 'av', signal);
@@ -187,16 +220,60 @@ describe('probed', () => {
     expect(fake.asked[0]).toBe(`https://proxy.golang.org/gopkg.in/check.v1/@v/${pseudo}.info`);
   });
 
-  test('has no question for a tagged Go version or another ecosystem', async () => {
-    const fake = registry([]);
-    expect(await probed(fake.fetch, 'go', 'gopkg.in/check.v1', 'v1.0.0', signal)).toEqual({
+  test("confirms a tagged Go version the proxy's cached list does not show yet, from its facts about that version", async () => {
+    const fake = registry([
+      found(JSON.stringify({ Version: 'v1.5.0', Time: '2026-12-01T00:00:00Z' })),
+    ]);
+    expect(await probed(fake.fetch, 'go', 'github.com/BurntSushi/toml', 'v1.5.0', signal)).toEqual({
       ok: true,
-      value: undefined,
+      value: true,
     });
+    expect(fake.asked).toEqual([
+      'https://proxy.golang.org/github.com/!burnt!sushi/toml/@v/v1.5.0.info',
+    ]);
+  });
+
+  test('has no question for another ecosystem', async () => {
+    const fake = registry([]);
     expect(await probed(fake.fetch, 'python', 'av', '>19.0.2', signal)).toEqual({
       ok: true,
       value: undefined,
     });
     expect(fake.asked).toEqual([]);
+  });
+});
+
+describe('the size cap', () => {
+  test('stops reading an answer past the cap and fails as a bad answer, never as a listing', async () => {
+    const chunk = new Uint8Array(1_048_576).fill(32);
+    let sent = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += chunk.byteLength;
+        if (sent > maximumBytes + chunk.byteLength) controller.close();
+        else controller.enqueue(chunk);
+      },
+    });
+    const fetch: Fetcher = async () => new Response(endless);
+    const listing = await listed(fetch, 'node', 'next', signal);
+    if (listing.ok) throw new Error('an answer past the cap was taken as a listing');
+    expect(listing.error).toMatchObject({
+      code: 'error_registry_too_large',
+      retry: 'permanent',
+      progress: 'bad_answer',
+    });
+  });
+});
+
+describe('dependencyHosts', () => {
+  test('names every host the check asks, so the server guard lets each through and no other', async () => {
+    const fake = registry(Array.from({ length: 5 }, () => ({ status: 404, body: '' })));
+    await listed(fake.fetch, 'python', 'av', signal);
+    await listed(fake.fetch, 'node', 'is-number', signal);
+    await listed(fake.fetch, 'go', 'example.com/module', signal);
+    await listed(fake.fetch, 'rust', 'cfg-if', signal);
+    await probed(fake.fetch, 'go', 'example.com/module', 'v1.0.0', signal);
+    const hosts = new Set(fake.asked.map((url) => new URL(url).hostname));
+    expect([...hosts].toSorted()).toEqual([...dependencyHosts].toSorted());
   });
 });

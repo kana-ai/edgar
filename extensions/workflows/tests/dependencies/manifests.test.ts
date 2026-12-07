@@ -144,6 +144,104 @@ describe('changedRequirements', () => {
     ]);
   });
 
+  test('skips a Cargo dependency from a path or git even when it also names a version, inline or in its own table, and reads the package its own table renames', () => {
+    const found = allAdded('Cargo.toml', [
+      '[dependencies]',
+      'mine = { path = "../mine", version = "0.4.0" }',
+      'foo = { git = "https://example.com/foo", version = "0.4.0" }',
+      'shared = { workspace = true }',
+      '[dependencies.own]',
+      'path = "../own"',
+      'version = "0.4.0"',
+      '[dependencies.gitted]',
+      'version = "0.4.0"',
+      'git = "https://example.com/gitted"',
+      '[dependencies.foo]',
+      'version = "0.4.0"',
+      'package = "bar"',
+    ]);
+    expect(found).toEqual([{ ecosystem: 'rust', name: 'bar', specifier: '0.4.0' }]);
+  });
+
+  test('judges an own Cargo table by every line of it, its path or git written before the change', () => {
+    const lines = ['[dependencies.own]', 'path = "../own"', 'version = "0.4.0"'];
+    expect(changedRequirements('Cargo.toml', lines.join('\n'), new Set([3]))).toEqual([]);
+  });
+
+  test('skips a crate the Cargo.toml patches or replaces, inline or in its own table', () => {
+    const found = allAdded('Cargo.toml', [
+      '[dependencies]',
+      'patched = "0.4.0"',
+      'ownpatch = "1.0"',
+      'replaced = "1.0"',
+      'kept = "1.0"',
+      '[patch.crates-io]',
+      'patched = { git = "https://example.com/patched" }',
+      '[patch.crates-io.ownpatch]',
+      'path = "../ownpatch"',
+      '[replace]',
+      '"replaced:1.0.0" = { git = "https://example.com/replaced" }',
+    ]);
+    expect(found).toEqual([{ ecosystem: 'rust', name: 'kept', specifier: '1.0' }]);
+  });
+
+  test('skips a requirements file that names another index or a folder of files, wherever the line is', () => {
+    for (const option of [
+      '-i https://example.com/simple',
+      '--index-url=https://example.com/simple',
+      '--extra-index-url https://example.com/simple',
+      '--find-links ./wheels',
+      '-f ./wheels',
+      '--no-index',
+    ]) {
+      const text = [option, 'numpy==2.1.0', 'av>19.0.2'].join('\n');
+      expect(changedRequirements('requirements.txt', text, new Set([3]))).toEqual([]);
+    }
+  });
+
+  test('skips a Poetry entry from another source, and every name uv takes from elsewhere', () => {
+    const found = allAdded('pyproject.toml', [
+      '[project]',
+      'dependencies = ["av>19.0.2", "numpy==2.1.0"]',
+      '[tool.uv.sources]',
+      'av = { index = "acme" }',
+      '[tool.poetry.dependencies]',
+      'acme = { version = "^1.0", source = "acme" }',
+      'httpx = "^0.27.0"',
+    ]);
+    expect(found).toEqual([
+      { ecosystem: 'python', name: 'numpy', specifier: '==2.1.0' },
+      { ecosystem: 'python', name: 'httpx', specifier: '>=0.27.0,<0.28' },
+    ]);
+  });
+
+  test('skips every requirement of a Python project file whose packages may come from another index, and keeps those only an explicit index serves aside', () => {
+    const lines = ['[project]', 'dependencies = ["av>19.0.2"]'];
+    for (const source of [
+      ['[[tool.poetry.source]]', 'name = "acme"', 'url = "https://example.com/simple"'],
+      ['[[tool.poetry.source]]', 'name = "acme"', 'priority = "supplemental"'],
+      ['[[tool.uv.index]]', 'name = "acme"', 'url = "https://example.com/simple"'],
+      ['[tool.uv]', 'extra-index-url = ["https://example.com/simple"]'],
+      ['[[tool.pdm.source]]', 'name = "acme"', 'url = "https://example.com/simple"'],
+    ])
+      expect(allAdded('pyproject.toml', [...lines, ...source])).toEqual([]);
+    for (const source of [
+      ['[[tool.poetry.source]]', 'name = "acme"', 'priority = "explicit"'],
+      ['[[tool.uv.index]]', 'name = "acme"', 'explicit = true'],
+    ])
+      expect(allAdded('pyproject.toml', [...lines, ...source])).toEqual([
+        { ecosystem: 'python', name: 'av', specifier: '>19.0.2' },
+      ]);
+  });
+
+  test('reads no requirement from a dependency group that includes another group', () => {
+    const found = allAdded('pyproject.toml', [
+      '[dependency-groups]',
+      'dev = ["pytest>=8", {include-group = "lint"}]',
+    ]);
+    expect(found).toEqual([{ ecosystem: 'python', name: 'pytest', specifier: '>=8' }]);
+  });
+
   test('reads nothing from a lockfile or any other file', () => {
     expect(isManifest('uv.lock')).toBe(false);
     expect(isManifest('package-lock.json')).toBe(false);

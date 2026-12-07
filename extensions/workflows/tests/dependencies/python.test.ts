@@ -32,6 +32,12 @@ describe('pythonVersion', () => {
     expect(order('1!0.1', '99.0')).toBe(1);
   });
 
+  test('reads a local version, its parts joined by dots, dashes or underscores, and orders it as its public version', () => {
+    expect(order('1.0+local-1', '1.0')).toBe(0);
+    expect(order('1.0+ubuntu_2.dev', '1.0')).toBe(0);
+    expect(order('1.0+abc.5', '1.0')).toBe(0);
+  });
+
   test('reads no version from text that is not one', () => {
     expect(pythonVersion('latest')).toBeUndefined();
     expect(pythonVersion('')).toBeUndefined();
@@ -69,6 +75,13 @@ describe('pythonSatisfies', () => {
     expect(pythonSatisfies('20.0.0rc1', '>19.0.2')).toBe(false);
     expect(pythonSatisfies('20.0.0rc1', '>=20.0.0rc1')).toBe(true);
     expect(pythonSatisfies('19.0.2', '')).toBe(true);
+  });
+
+  test('takes a pre-release for any specifier when asked to, as pip does when only pre-releases match', () => {
+    expect(pythonSatisfies('0.2.0a1', '>=0.1')).toBe(false);
+    expect(pythonSatisfies('0.2.0a1', '>=0.1', true)).toBe(true);
+    expect(pythonSatisfies('0.2.0a1', '', true)).toBe(true);
+    expect(pythonSatisfies('0.2.0a1', '>=0.3', true)).toBe(false);
   });
 
   test('takes nothing for a clause it cannot read', () => {

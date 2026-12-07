@@ -15,6 +15,7 @@ import {
 } from '@edgar/core';
 import { z } from 'zod';
 import { errors } from '../error';
+import { pythonKey } from './python';
 import type { Ecosystem, Release } from './versions';
 
 /** What a registry knows of a package: nothing, as for a private package or none at all, or its releases. */
@@ -22,25 +23,29 @@ export type Listing =
   | { readonly known: false }
   | { readonly known: true; readonly releases: readonly Release[] };
 
-/** One ecosystem's registry: its name in messages, the provider name its failures carry, the address that lists a package's releases, the type it answers in, how its answer reads, and, for a version no listing shows, the address whose answer proves it exists. */
+/** One ecosystem's registry: its name in messages, the provider name its failures carry, the one host every address of it is on, the path there that lists a package's releases, the type it answers in, how its answer reads, and, for a version no listing shows, the path whose answer proves it exists. */
 interface Registry {
   readonly title: string;
   readonly provider: string;
+  readonly host: string;
   readonly listing: (name: string) => string;
   readonly accept: string;
   readonly read: (body: string) => readonly Release[] | undefined;
-  readonly probe?: (name: string, version: string) => Probe | undefined;
+  readonly probe?: (name: string, version: string) => Probe;
 }
 
-/** The question that proves one exact version exists: the address asked, and how its answer confirms the version. */
+/** The question that proves one exact version exists: the path asked on the registry's host, and how its answer confirms the version. */
 interface Probe {
-  readonly url: string;
+  readonly path: string;
   readonly confirms: (body: string) => boolean;
 }
 
-/** A PyPI project's JSON: each release with its files; a release with no file left, or only withdrawn ones, cannot be installed. */
+/** A PyPI project's Simple API answer in JSON: every version, and every file with whether it was withdrawn, as false or the reason. */
 const PythonProject = z.object({
-  releases: z.record(z.string(), z.array(z.object({ yanked: z.boolean().catch(false) }))),
+  versions: z.array(z.string()),
+  files: z.array(
+    z.object({ filename: z.string(), yanked: z.union([z.boolean(), z.string()]).catch(false) }),
+  ),
 });
 
 /** An npm package document, abbreviated: every published version by its number. */
@@ -69,17 +74,36 @@ function parsed<T>(body: string, schema: z.ZodType<T>): T | undefined {
 }
 
 /**
- * Reads the releases of a PyPI project's JSON.
+ * Reads the version a PyPI file name carries: the second part of a wheel's or an egg's, the part after the last dash of a source archive's.
+ * @param filename The file name.
+ * @returns The version, or undefined for a file of another kind.
+ */
+function fileVersion(filename: string): string | undefined {
+  if (/\.(?:whl|egg)$/.test(filename)) return filename.split('-')[1];
+  const stem = /^(.+)\.(?:tar\.gz|tar\.bz2|tar\.xz|tar|tgz|zip)$/.exec(filename)?.[1];
+  return stem?.slice(stem.lastIndexOf('-') + 1);
+}
+
+/**
+ * Reads the releases of a PyPI project's Simple API answer: a version is withdrawn when every file of it the answer names is; one with no file whose name reads counts as installable, so a name it cannot read never refuses a release.
  * @param body The body.
  * @returns The releases, or undefined when the body does not match.
  */
 function pythonReleases(body: string): readonly Release[] | undefined {
   const project = parsed(body, PythonProject);
   if (project === undefined) return undefined;
-  return Object.entries(project.releases).map(([version, files]) => ({
-    version,
-    yanked: files.every((file) => file.yanked),
-  }));
+  const filed = new Set<string>();
+  const installable = new Set<string>();
+  for (const file of project.files) {
+    const key = pythonKey(fileVersion(file.filename) ?? '');
+    if (key === undefined) continue;
+    filed.add(key);
+    if (file.yanked === false) installable.add(key);
+  }
+  return project.versions.map((version) => {
+    const key = pythonKey(version) ?? version;
+    return { version, yanked: filed.has(key) && !installable.has(key) };
+  });
 }
 
 /**
@@ -131,19 +155,15 @@ function goEscaped(text: string): string {
   return text.replace(/[A-Z]/g, (letter) => `!${letter.toLowerCase()}`);
 }
 
-/** A Go pseudo-version, which names a commit and is never in a module's list of tagged versions. */
-const pseudoVersion = /[-.]\d{14}-[0-9a-f]{12}(?:\+incompatible)?$/;
-
 /**
- * Builds the question that proves a Go pseudo-version exists: the proxy's facts about that one commit; a tagged version needs none, since the list shows it.
+ * Builds the question that proves a Go version no list shows exists: the proxy's facts about that one version, since its list is cached and leaves out fresh tags and every pseudo-version.
  * @param name The module path.
  * @param version The version.
- * @returns The question, or undefined for a tagged version.
+ * @returns The question.
  */
-function goProbe(name: string, version: string): Probe | undefined {
-  if (!pseudoVersion.test(version)) return undefined;
+function goProbe(name: string, version: string): Probe {
   return {
-    url: `https://proxy.golang.org/${goEscaped(name)}/@v/${goEscaped(version)}.info`,
+    path: `/${goEscaped(name)}/@v/${goEscaped(version)}.info`,
     confirms: (body) => parsed(body, GoVersion)?.Version === version,
   };
 }
@@ -164,21 +184,24 @@ const registries = {
   python: {
     title: 'PyPI',
     provider: 'pypi',
-    listing: (name) => `https://pypi.org/pypi/${encodeURIComponent(name)}/json`,
-    accept: 'application/json',
+    host: 'pypi.org',
+    listing: (name) => `/simple/${encodeURIComponent(name)}/`,
+    accept: 'application/vnd.pypi.simple.v1+json',
     read: pythonReleases,
   },
   node: {
     title: 'the npm registry',
     provider: 'npm',
-    listing: (name) => `https://registry.npmjs.org/${encodeURIComponent(name)}`,
+    host: 'registry.npmjs.org',
+    listing: (name) => `/${encodeURIComponent(name)}`,
     accept: 'application/vnd.npm.install-v1+json',
     read: nodeReleases,
   },
   go: {
     title: 'the Go module proxy',
     provider: 'goproxy',
-    listing: (name) => `https://proxy.golang.org/${goEscaped(name)}/@v/list`,
+    host: 'proxy.golang.org',
+    listing: (name) => `/${goEscaped(name)}/@v/list`,
     accept: 'text/plain',
     read: goReleases,
     probe: goProbe,
@@ -186,11 +209,17 @@ const registries = {
   rust: {
     title: 'crates.io',
     provider: 'crates',
-    listing: (name) => `https://index.crates.io/${cratePath(name.toLowerCase())}`,
+    host: 'index.crates.io',
+    listing: (name) => `/${cratePath(name.toLowerCase())}`,
     accept: 'application/json',
     read: rustReleases,
   },
 } as const satisfies Record<Ecosystem, Registry>;
+
+/** The hosts the check asks, one for each registry, which the server's guard lets through and no other. */
+export const dependencyHosts: readonly string[] = Object.values(registries).map(
+  (registry) => registry.host,
+);
 
 /**
  * Names an ecosystem's registry as messages say it.
@@ -212,9 +241,19 @@ interface Call {
 
 type MappedCode = 'error_registry_rate_limited' | 'error_registry_unavailable';
 
-/** The answers a registry gives that asking again may change; every other status but 200, 404 and 410 is unexpected and permanent. */
-const statusRows: ReadonlyMap<string, MappingRow<MappedCode>> = new Map(
+/** How a status reads: absent, as for a package or version the registry does not know, or a failure asking again may change. */
+type StatusRow = MappingRow<MappedCode> | 'absent';
+
+/** The one table of a registry's statuses besides 200: absent, or a temporary failure; every other status is unexpected and permanent. */
+const statusRows: ReadonlyMap<string, StatusRow> = new Map(
   Object.entries({
+    '404': 'absent',
+    '410': 'absent',
+    '408': {
+      code: 'error_registry_unavailable',
+      retry: 'temporary',
+      progress: 'sent_without_answer',
+    },
     '429': { code: 'error_registry_rate_limited', retry: 'temporary', progress: 'refused' },
     '500': { code: 'error_registry_unavailable', retry: 'temporary', progress: 'bad_answer' },
     '502': { code: 'error_registry_unavailable', retry: 'temporary', progress: 'bad_answer' },
@@ -224,24 +263,41 @@ const statusRows: ReadonlyMap<string, MappingRow<MappedCode>> = new Map(
       retry: 'temporary',
       progress: 'sent_without_answer',
     },
-  } as const satisfies Record<string, MappingRow<MappedCode>>),
+    '520': { code: 'error_registry_unavailable', retry: 'temporary', progress: 'bad_answer' },
+    '521': { code: 'error_registry_unavailable', retry: 'temporary', progress: 'bad_answer' },
+    '522': {
+      code: 'error_registry_unavailable',
+      retry: 'temporary',
+      progress: 'sent_without_answer',
+    },
+    '523': { code: 'error_registry_unavailable', retry: 'temporary', progress: 'bad_answer' },
+    '524': {
+      code: 'error_registry_unavailable',
+      retry: 'temporary',
+      progress: 'sent_without_answer',
+    },
+  } as const satisfies Record<string, StatusRow>),
 );
 
-/** The statuses by which a registry says it knows no such package or version. */
-const absent: ReadonlySet<number> = new Set([404, 410]);
+/** The largest answer body read, above the largest package listing a registry serves; a bigger one is a bad answer. */
+export const maximumBytes = 67_108_864;
 
 /** How long one registry call may take before it counts as unanswered. */
 const callMilliseconds = 30_000;
 
 /**
- * Classifies a registry's answer that was neither a listing nor absent, by the status table.
+ * Classifies a registry's answer that was neither a listing nor absent, by its row of the status table.
  * @param call The call.
  * @param response The answer.
+ * @param row Its row, undefined for a status the table does not name.
  * @returns The provider error.
  */
-function refusedBy(call: Call, response: Response): ProviderError {
+function refusedBy(
+  call: Call,
+  response: Response,
+  row: MappingRow<MappedCode> | undefined,
+): ProviderError {
   const { provider, title: registry } = registries[call.ecosystem];
-  const row = statusRows.get(String(response.status));
   const vendorCode = String(response.status);
   const values = { registry, name: call.name, status: response.status };
   if (row === undefined) {
@@ -280,7 +336,40 @@ function unanswered(call: Call, cause: unknown): ProviderError {
 }
 
 /**
- * Asks a registry once, within the call's own time limit.
+ * Reads a response body as text, stopping once it passes the size cap.
+ * @param response The response.
+ * @returns The text, or why it could not be read: lost when the read itself broke off, as on a timeout.
+ */
+async function boundedText(
+  response: Response,
+): Promise<Result<string, { readonly lost: boolean; readonly cause: unknown }>> {
+  const body = response.body;
+  if (body === null) return ok('');
+  const chunks: Uint8Array[] = [];
+  const read = await fromPromise(
+    async () => {
+      const reader = body.getReader();
+      let size = 0;
+      for (let next = await reader.read(); !next.done; next = await reader.read()) {
+        const chunk: unknown = next.value;
+        size += chunk instanceof Uint8Array ? chunk.byteLength : Infinity;
+        if (!(chunk instanceof Uint8Array) || size > maximumBytes) {
+          await reader.cancel();
+          return false;
+        }
+        chunks.push(chunk);
+      }
+      return true;
+    },
+    (thrown) => ({ lost: true, cause: thrown }),
+  );
+  if (!read.ok) return read;
+  if (!read.value) return err({ lost: false, cause: `the body is over ${maximumBytes} bytes` });
+  return ok(Buffer.concat(chunks).toString('utf8'));
+}
+
+/**
+ * Asks a registry once, within the call's own time limit, reading at most the size cap of its answer.
  * @param fetch The server's fetcher for registries.
  * @param call The call.
  * @param signal Stops the call.
@@ -299,13 +388,19 @@ async function asked(
   );
   if (!sent.ok) return err(unanswered(call, sent.error));
   const response = sent.value;
-  if (absent.has(response.status)) return ok(undefined);
-  if (response.status !== 200) return err(refusedBy(call, response));
-  const body = await fromPromise(
-    () => response.text(),
-    (thrown) => thrown,
-  );
-  return body.ok ? ok(body.value) : err(unanswered(call, body.error));
+  const row = statusRows.get(String(response.status));
+  if (row === 'absent') return ok(undefined);
+  if (response.status !== 200) return err(refusedBy(call, response, row));
+  const body = await boundedText(response);
+  if (body.ok) return ok(body.value);
+  if (body.error.lost) return err(unanswered(call, body.error.cause));
+  const { provider, title: registry } = registries[call.ecosystem];
+  const found = problem(errors, 'error_registry_too_large', {
+    registry,
+    name: call.name,
+    bytes: maximumBytes,
+  });
+  return err(badAnswerError(provider, found, call, body.error.cause));
 }
 
 /**
@@ -327,7 +422,7 @@ export async function listed(
     ecosystem,
     operation: 'releases',
     target: name,
-    url: registry.listing(name),
+    url: `https://${registry.host}${registry.listing(name)}`,
     name,
   };
   const body = await asked(fetch, call, signal);
@@ -340,7 +435,7 @@ export async function listed(
 }
 
 /**
- * Asks whether a registry has one exact version no listing shows, such as a Go pseudo-version.
+ * Asks whether a registry has one exact version no listing shows, such as a fresh Go tag or a pseudo-version.
  * @param fetch The server's fetcher for registries.
  * @param ecosystem The ecosystem.
  * @param name The package's name.
@@ -358,7 +453,7 @@ export async function probed(
   const registry: Registry = registries[ecosystem];
   const probe = registry.probe?.(name, version);
   if (probe === undefined) return ok(undefined);
-  const { url } = probe;
+  const url = `https://${registry.host}${probe.path}`;
   const call = { ecosystem, operation: 'version', target: `${name}@${version}`, url, name };
   const body = await asked(fetch, call, signal);
   if (!body.ok) return body;

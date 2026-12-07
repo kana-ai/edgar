@@ -61,12 +61,16 @@ function strings(line: string): string[] {
   return (line.match(quoted) ?? []).map((text) => text.slice(1, -1));
 }
 
+/** A requirements file's option that points pip at another index or a folder of files, which then may serve any of its packages. */
+const indexOption = /^\s*(?:-[if]|--(?:index-url|extra-index-url|find-links|no-index))/;
+
 /**
- * Reads the requirements a requirements file's added lines ask for.
+ * Reads the requirements a requirements file's added lines ask for; a file that names another index or a folder of files asks nothing of PyPI.
  * @param file The file's lines and the added ones.
  * @returns The requirements.
  */
 function requirementsFile(file: Lines): Requirement[] {
+  if (file.lines.some((line) => indexOption.test(line))) return [];
   return file.lines.flatMap((line, index) => {
     const found = file.added.has(index + 1) ? pythonRequirement(line) : undefined;
     return found === undefined ? [] : [found];
@@ -80,6 +84,38 @@ function requirementsFile(file: Lines): Requirement[] {
  */
 function tableOf(line: string): string | undefined {
   return /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(line)?.[1]?.replace(/["'\s]/g, '');
+}
+
+/** One table of a TOML file: its dotted name, empty before the first, and its lines, each with its number from 1. */
+interface TomlTable {
+  readonly name: string;
+  readonly lines: readonly { readonly text: string; readonly number: number }[];
+}
+
+/**
+ * Splits a TOML file into its tables.
+ * @param lines The file's lines.
+ * @returns The tables, in order.
+ */
+function tomlTables(lines: readonly string[]): TomlTable[] {
+  const tables: { name: string; lines: { text: string; number: number }[] }[] = [
+    { name: '', lines: [] },
+  ];
+  for (const [index, text] of lines.entries()) {
+    const name = tableOf(text);
+    if (name !== undefined) tables.push({ name, lines: [] });
+    else tables.at(-1)?.lines.push({ text, number: index + 1 });
+  }
+  return tables;
+}
+
+/**
+ * Reads the key of a TOML line, as `name = ...`, quoted or not.
+ * @param line The line.
+ * @returns The key, or undefined when the line sets none.
+ */
+function keyOf(line: string): string | undefined {
+  return /^\s*["']?([A-Za-z0-9_.-]+?)["']?\s*(?:[:=]|$)/.exec(line.split('=')[0] ?? '')?.[1];
 }
 
 /**
@@ -98,7 +134,7 @@ function requirementArray(table: string, key: string): boolean {
 }
 
 /**
- * Reads the requirement of a line in a Poetry dependency table, as `name = "^1.2"` or `name = { version = "^1.2" }`; the Python version and a package from a path or git ask nothing of the registry.
+ * Reads the requirement of a line in a Poetry dependency table, as `name = "^1.2"` or `name = { version = "^1.2" }`; the Python version and a package from another source, a path, git or a URL ask nothing of the registry.
  * @param line The line.
  * @returns The requirement, or undefined.
  */
@@ -106,6 +142,7 @@ function poetryLine(line: string): Requirement | undefined {
   const found = /^\s*"?([A-Za-z0-9][A-Za-z0-9._-]*)"?\s*=\s*(.+)$/.exec(line);
   const [, name, value = ''] = found ?? [];
   if (name === undefined || name.toLowerCase() === 'python') return undefined;
+  if (/\b(?:source|path|git|url|develop)\s*=/.test(value)) return undefined;
   const inline = /^\{.*\bversion\s*=\s*["']([^"']*)["']/.exec(value)?.[1];
   const written = inline ?? /^["']([^"']*)["']/.exec(value)?.[1];
   if (written === undefined) return undefined;
@@ -141,20 +178,67 @@ function projectLine(place: TomlPlace, line: string, added: boolean): Requiremen
   const listed = place.array !== undefined;
   if (listed && inside.replace(quoted, '').includes(']')) place.array = undefined;
   if (!added) return [];
-  if (listed) return strings(inside).flatMap((text) => pythonRequirement(text) ?? []);
+  if (listed)
+    return strings(inside.replace(/\{[^}]*\}/g, '')).flatMap(
+      (text) => pythonRequirement(text) ?? [],
+    );
   const poetry = /^tool\.poetry\.(?:group\.[^.]+\.)?(?:dev-)?dependencies$/.test(place.table);
   const found = poetry ? poetryLine(line) : undefined;
   return found === undefined ? [] : [found];
 }
 
 /**
- * Reads the requirements a Python project file's added lines ask for.
+ * Tells whether a Python project file names an index besides PyPI that any of its packages may come from: a Poetry or PDM source, or a uv index, that is not kept for the packages that name it, or an index option of uv.
+ * @param tables The file's tables.
+ * @returns True when any package may come from elsewhere.
+ */
+function otherIndex(tables: readonly TomlTable[]): boolean {
+  return tables.some(({ name, lines }) => {
+    const texts = lines.map((line) => line.text);
+    if (name === 'tool.poetry.source')
+      return !texts.some((text) => /^\s*priority\s*=\s*["']explicit["']/.test(text));
+    if (name === 'tool.uv.index')
+      return !texts.some((text) => /^\s*explicit\s*=\s*true/.test(text));
+    if (name === 'tool.uv' || name === 'tool.uv.pip')
+      return texts.some((text) =>
+        /^\s*(?:index|index-url|extra-index-url|find-links|no-index)\s*=/.test(text),
+      );
+    return name === 'tool.pdm.source';
+  });
+}
+
+/**
+ * Lists the packages a Python project file tells uv to take from elsewhere than PyPI.
+ * @param tables The file's tables.
+ * @returns Their names as the registry knows them.
+ */
+function uvSourced(tables: readonly TomlTable[]): ReadonlySet<string> {
+  return new Set(
+    tables.flatMap(({ name, lines }) => {
+      const own = /^tool\.uv\.sources\.(.+)$/.exec(name)?.[1];
+      if (own !== undefined) return [pythonName(own)];
+      if (name !== 'tool.uv.sources') return [];
+      return lines.flatMap(({ text }) => {
+        const key = keyOf(text);
+        return key === undefined ? [] : [pythonName(key)];
+      });
+    }),
+  );
+}
+
+/**
+ * Reads the requirements a Python project file's added lines ask for; a file whose packages may come from another index asks nothing of PyPI, and a package uv takes from elsewhere is left out.
  * @param file The file's lines and the added ones.
  * @returns The requirements.
  */
 function projectFile(file: Lines): Requirement[] {
+  const tables = tomlTables(file.lines);
+  if (otherIndex(tables)) return [];
+  const sourced = uvSourced(tables);
   const place: TomlPlace = { table: '', array: undefined };
-  return file.lines.flatMap((line, index) => projectLine(place, line, file.added.has(index + 1)));
+  return file.lines
+    .flatMap((line, index) => projectLine(place, line, file.added.has(index + 1)))
+    .filter((requirement) => !sourced.has(requirement.name));
 }
 
 /** The sections of a package.json whose entries the registry serves. */
@@ -234,15 +318,33 @@ function goFile(file: Lines): Requirement[] {
   });
 }
 
+/** A Cargo dependency's key that takes it from elsewhere than crates.io: a path, git, another registry or the workspace's own entry. */
+const cargoSource = /\b(?:path|git|registry|workspace)\s*=/;
+
 /**
- * Reads the requirement of a dependency line of a Cargo.toml, as `name = "1.2"` or `name = { version = "1.2", package = "other" }`; a dependency from a path, git or another registry asks nothing of crates.io.
+ * Lists the crates a Cargo.toml patches or replaces, inline or in a table of their own, which then may come from elsewhere than crates.io; any key of such a table counts, so a crate is left out rather than judged against the wrong source.
+ * @param tables The file's tables.
+ * @returns The crates' names, in small letters.
+ */
+function cargoPatched(tables: readonly TomlTable[]): ReadonlySet<string> {
+  return new Set(
+    tables.flatMap(({ name, lines }) => {
+      if (!name.startsWith('patch.') && name !== 'replace') return [];
+      const keys = lines.flatMap(({ text }) => keyOf(text) ?? []);
+      return [name.slice(name.lastIndexOf('.') + 1), ...keys].map((key) => key.toLowerCase());
+    }),
+  );
+}
+
+/**
+ * Reads the requirement of a dependency line of a Cargo.toml, as `name = "1.2"` or `name = { version = "1.2", package = "other" }`; a dependency from a path, git, another registry or the workspace asks nothing of crates.io, even when it also names a version.
  * @param line The line.
  * @returns The requirement, or undefined.
  */
 function cargoLine(line: string): Requirement | undefined {
   const found = /^\s*"?([A-Za-z0-9_-]+)"?\s*=\s*(.+)$/.exec(line);
   const [, key, value = ''] = found ?? [];
-  if (key === undefined || /\bregistry\s*=/.test(value)) return undefined;
+  if (key === undefined || cargoSource.test(value)) return undefined;
   const version =
     /^\{.*\bversion\s*=\s*"([^"]*)"/.exec(value)?.[1] ?? /^"([^"]*)"/.exec(value)?.[1];
   if (version === undefined) return undefined;
@@ -251,21 +353,44 @@ function cargoLine(line: string): Requirement | undefined {
 }
 
 /**
- * Reads the requirements a Cargo.toml's added lines ask for, from its dependency tables, a target's included, and from a table of one dependency's own.
+ * Reads the requirement of a table of one dependency's own, as `[dependencies.name]`, when the change added its version line: read from every line of the table, so a path, git, another registry or the workspace written anywhere in it takes it from elsewhere, and `package` names the crate.
+ * @param key The dependency's key.
+ * @param table The table.
+ * @param added The numbers of the lines the change added.
+ * @returns The requirement, or undefined.
+ */
+function cargoOwn(
+  key: string,
+  table: TomlTable,
+  added: ReadonlySet<number>,
+): Requirement | undefined {
+  const texts = table.lines.map((line) => line.text);
+  if (texts.some((text) => cargoSource.test(text))) return undefined;
+  const line = table.lines.find((entry) => /^\s*version\s*=/.test(entry.text));
+  const version = /^\s*version\s*=\s*"([^"]*)"/.exec(line?.text ?? '')?.[1];
+  if (line === undefined || version === undefined || !added.has(line.number)) return undefined;
+  const name = texts.map((text) => /^\s*package\s*=\s*"([^"]+)"/.exec(text)?.[1]).find(Boolean);
+  return { ecosystem: 'rust', name: (name ?? key).toLowerCase(), specifier: version.trim() };
+}
+
+/**
+ * Reads the requirements a Cargo.toml's added lines ask for, from its dependency tables, a target's included, and from a table of one dependency's own; a crate the file patches or replaces is left out.
  * @param file The file's lines and the added ones.
  * @returns The requirements.
  */
 function cargoFile(file: Lines): Requirement[] {
-  let table = '';
-  return file.lines.flatMap((line, index) => {
-    table = tableOf(line) ?? table;
-    if (!file.added.has(index + 1) || tableOf(line) !== undefined) return [];
-    if (/(?:^|\.)(?:dev-|build-)?dependencies$/.test(table)) return cargoLine(line) ?? [];
-    const own = /(?:^|\.)(?:dev-|build-)?dependencies\.([A-Za-z0-9_-]+)$/.exec(table)?.[1];
-    const version = /^\s*version\s*=\s*"([^"]*)"/.exec(line)?.[1];
-    if (own === undefined || version === undefined) return [];
-    return [{ ecosystem: 'rust' as const, name: own.toLowerCase(), specifier: version.trim() }];
-  });
+  const tables = tomlTables(file.lines);
+  const patched = cargoPatched(tables);
+  return tables
+    .flatMap((table) => {
+      if (/(?:^|\.)(?:dev-|build-)?dependencies$/.test(table.name))
+        return table.lines.flatMap((line) =>
+          file.added.has(line.number) ? (cargoLine(line.text) ?? []) : [],
+        );
+      const own = /(?:^|\.)(?:dev-|build-)?dependencies\.([A-Za-z0-9_-]+)$/.exec(table.name)?.[1];
+      return own === undefined ? [] : (cargoOwn(own, table, file.added) ?? []);
+    })
+    .filter((requirement) => !patched.has(requirement.name));
 }
 
 /**
@@ -305,4 +430,48 @@ export function changedRequirements(
   added: ReadonlySet<number>,
 ): readonly Requirement[] {
   return readerOf(path)?.({ lines: text.split('\n'), added }) ?? [];
+}
+
+/** A settings file that may point an ecosystem at another registry or source, and the line that shows it does. */
+interface Setting {
+  readonly file: string;
+  readonly points: RegExp;
+}
+
+/** The settings files of each ecosystem that send its packages elsewhere than its public registry: another index, a mirror or a replaced source. */
+const settings: Readonly<Record<Ecosystem, readonly Setting[]>> = {
+  python: [
+    { file: 'pip.conf', points: /^\s*(?:index-url|extra-index-url|find-links|no-index)\s*=/m },
+    {
+      file: 'uv.toml',
+      points: /^\s*(?:index|index-url|extra-index-url|find-links|no-index)\s*=|^\s*\[\[index\]\]/m,
+    },
+  ],
+  node: [
+    { file: '.npmrc', points: /^\s*(?:@[^:\s]+:)?registry\s*=/m },
+    { file: '.yarnrc.yml', points: /^\s*(?:npmRegistryServer|npmScopes)\s*:/m },
+    { file: 'bunfig.toml', points: /^\s*registry\s*=|^\s*\[install\.scopes\]/m },
+  ],
+  go: [{ file: 'go.work', points: /^\s*replace\b/m }],
+  rust: [
+    { file: '.cargo/config.toml', points: /^\s*\[(?:source|patch)\b/m },
+    { file: '.cargo/config', points: /^\s*\[(?:source|patch)\b/m },
+  ],
+};
+
+/**
+ * Lists the settings files that would send a manifest's packages elsewhere than their public registry, beside the manifest and at the checkout's root, each with the line that shows it does.
+ * @param path The manifest's path.
+ * @param ecosystem The manifest's ecosystem.
+ * @returns Each file's path and its line.
+ */
+export function sourceSettings(
+  path: string,
+  ecosystem: Ecosystem,
+): readonly { readonly path: string; readonly points: RegExp }[] {
+  const folder = path.slice(0, path.lastIndexOf('/') + 1);
+  const folders = folder === '' ? [''] : [folder, ''];
+  return folders.flatMap((at) =>
+    settings[ecosystem].map(({ file, points }) => ({ path: `${at}${file}`, points })),
+  );
 }

@@ -2,6 +2,7 @@ import {
   cardAnswer,
   cardRevise,
   cardToPr,
+  dependencyHosts,
   documentWrite,
   pullReview,
   type AnswerPorts,
@@ -28,7 +29,6 @@ import type { Workflow } from '@edgar/engine';
 import {
   gitPortFor,
   readHostFacts,
-  registryHosts,
   slots,
   type Slots,
   type GitPortOptions,
@@ -296,13 +296,13 @@ function comparingOf(
 }
 
 /**
- * Builds the ports a run reads through beyond its checkout's tree: one file of the checkout, and the package registries the dependency check asks, through the same host list the sessions' registry tunnel allows.
+ * Builds the ports a run reads through beyond its checkout's tree: one file of the checkout, and the package registries the dependency check asks, through the hosts its registry table names and no other.
  * @returns The ports.
  */
 function readingOf(): Pick<CardPorts, 'read' | 'registry'> {
   return {
     read: readOf(),
-    registry: guardedFetch([...registryHosts], (url, init) => fetch(url, init)),
+    registry: guardedFetch([...dependencyHosts], (url, init) => fetch(url, init)),
   };
 }
 

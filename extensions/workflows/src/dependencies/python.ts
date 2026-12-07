@@ -19,9 +19,9 @@ const preRanks: Readonly<Record<string, number>> = {
   preview: 2,
 };
 
-/** The forms of a PEP 440 version, with an optional leading v and a local part after `+`. */
+/** The forms of a PEP 440 version, with an optional leading v and a local part after `+`, its parts joined by dots, dashes or underscores. */
 const versionPattern =
-  /^v?(?:(\d+)!)?(\d+(?:\.\d+)*)(?:[-_.]?(a|alpha|b|beta|c|rc|pre|preview)[-_.]?(\d*))?(?:-(\d+)|[-_.]?(?:post|rev|r)[-_.]?(\d*))?(?:[-_.]?dev[-_.]?(\d*))?(?:\+[a-z0-9.]+)?$/;
+  /^v?(?:(\d+)!)?(\d+(?:\.\d+)*)(?:[-_.]?(a|alpha|b|beta|c|rc|pre|preview)[-_.]?(\d*))?(?:-(\d+)|[-_.]?(?:post|rev|r)[-_.]?(\d*))?(?:[-_.]?dev[-_.]?(\d*))?(?:\+[a-z0-9]+(?:[-_.][a-z0-9]+)*)?$/;
 
 /**
  * Reads a Python version as PEP 440 spells it.
@@ -40,6 +40,25 @@ export function pythonVersion(text: string): PythonVersion | undefined {
     post: post === undefined ? undefined : Number(post),
     dev: devNumber === undefined ? undefined : Number(devNumber),
   };
+}
+
+/**
+ * Spells a Python version one way for every way PEP 440 lets it be written, its trailing zeros and local part left out, so a file's version finds the release it belongs to.
+ * @param text The version.
+ * @returns The key, or undefined when it is not a version.
+ */
+export function pythonKey(text: string): string | undefined {
+  const read = pythonVersion(text);
+  if (read === undefined) return undefined;
+  const release = [...read.release];
+  while (release.length > 1 && release.at(-1) === 0) release.pop();
+  return JSON.stringify([
+    read.epoch,
+    release,
+    read.pre ?? null,
+    read.post ?? null,
+    read.dev ?? null,
+  ]);
 }
 
 /**
@@ -170,12 +189,13 @@ function clauseHolds(version: { text: string; read: PythonVersion }, clause: str
 }
 
 /**
- * Tells whether a Python version satisfies a PEP 440 specifier, its clauses joined by commas; an empty specifier takes any version, and a pre-release only one that names a pre-release itself.
+ * Tells whether a Python version satisfies a PEP 440 specifier, its clauses joined by commas; an empty specifier takes any version, and a pre-release only one that names a pre-release itself, unless pre-releases are allowed, as pip and uv allow them when no final release matches.
  * @param text The version.
  * @param specifier The specifier.
+ * @param prereleases Whether any pre-release may satisfy it.
  * @returns True when it satisfies every clause.
  */
-export function pythonSatisfies(text: string, specifier: string): boolean {
+export function pythonSatisfies(text: string, specifier: string, prereleases = false): boolean {
   const read = pythonVersion(text);
   if (read === undefined) return false;
   const clauses = specifier.split(',').filter((clause) => clause.trim() !== '');
@@ -183,7 +203,7 @@ export function pythonSatisfies(text: string, specifier: string): boolean {
     const named = pythonVersion(clause.replace(/^[\s=!~<>]+/, '').replace(/\.\*$/, ''));
     return named !== undefined && pythonPrerelease(named);
   });
-  if (pythonPrerelease(read) && !namesPre) return false;
+  if (pythonPrerelease(read) && !namesPre && !prereleases) return false;
   return clauses.every((clause) => clauseHolds({ text, read }, clause));
 }
 

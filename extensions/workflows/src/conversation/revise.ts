@@ -1085,7 +1085,7 @@ function outcomeOf(state: z.infer<typeof Revised>): RevisedOutcome {
 }
 
 /**
- * The problem a revision whose edits were held back ends with: for a review that still blocks the edits or could not read them, why, each finding still upheld on its own line and the files of the edits not pushed, which the card's ending says before the fix, what a person can do next; the refusal itself when it is not a failing check, such as a protected path or a broken check environment; else the failing checks.
+ * The problem a revision whose edits were held back ends with: for a review that still blocks the edits or could not read them, why, each finding still upheld on its own line and the files of the edits not pushed, which the card's ending says before the fix, what a person can do next; the refusal itself when it is not a failing check, such as a protected path, a broken check environment or a dependency version no registry has; else the failing checks.
  * @param state The revised state.
  * @param outcome What happened to the edits, held back.
  * @returns The problem.
@@ -1106,7 +1106,8 @@ function heldBack(
     case 'error_checks_environment':
     case 'error_check_command_missing':
     case 'error_protected_path':
-    case 'error_revision_stopped': {
+    case 'error_revision_stopped':
+    case 'error_dependency_unresolved': {
       const { kind, fix } = errors[code];
       return { code, kind, message: outcome.kind === 'refused' ? outcome.reason : '', fix };
     }

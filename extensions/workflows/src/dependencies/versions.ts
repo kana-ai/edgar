@@ -54,13 +54,21 @@ function semverSatisfies(version: string, range: string): boolean {
  * @param ecosystem The ecosystem.
  * @param release The release.
  * @param specifier What the manifest asks.
+ * @param prereleases Whether any Python pre-release may satisfy it, as pip and uv allow when no final release matches.
  * @returns True when the release satisfies it; a withdrawn release only an exact pin.
  */
-export function satisfies(ecosystem: Ecosystem, release: Release, specifier: string): boolean {
+export function satisfies(
+  ecosystem: Ecosystem,
+  release: Release,
+  specifier: string,
+  prereleases = false,
+): boolean {
   const { version, yanked } = release;
   switch (ecosystem) {
     case 'python':
-      return (!yanked || /^\s*===?/.test(specifier)) && pythonSatisfies(version, specifier);
+      return (
+        (!yanked || /^\s*===?/.test(specifier)) && pythonSatisfies(version, specifier, prereleases)
+      );
     case 'node':
       return semverSatisfies(version, specifier);
     case 'rust':

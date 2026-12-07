@@ -13,6 +13,7 @@ import {
 } from '@edgar/core';
 import { adoptable, type RecordedStep, type Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
+import { z } from 'zod';
 import { authorOnlyText, doneText, movedText, unlinkedText } from '../../src/pull/answers';
 import { Posted } from '../../src/pull/state';
 import { performedText } from '../../src/shared/messages';
@@ -519,6 +520,9 @@ function pinned(line: string): string {
   return `diff --git a/requirements.txt b/requirements.txt\n--- a/requirements.txt\n+++ b/requirements.txt\n@@ -1,2 +1,2 @@\n numpy==2.1.0\n-av==19.0.1\n+${line}\n`;
 }
 
+/** The refusal the checks hand the step after them, as the run stored it. */
+const RefusedRound = z.object({ refusal: z.object({ code: z.string(), message: z.string() }) });
+
 /**
  * A fixer turn after which the project's checks fail.
  * @param state The world.
@@ -886,7 +890,7 @@ describe('pullReview', () => {
   test("a fix that asks for a dependency version no release satisfies pushes nothing, and the one review says why, while the pull request's own lines were never judged", async () => {
     const state = world();
     reviewing(state, [{ ...onHunk, severity: 'blocker' }]);
-    const asked = 'https://pypi.org/pypi/av/json';
+    const asked = 'https://pypi.org/simple/av/';
     const releases = await recorded('pypi.json');
     state.registry.set(asked, [() => new Response(releases)]);
     state.tree = { ...state.tree, text: `${hunked}\n${pinned('av==19.0.2')}` };
@@ -895,6 +899,7 @@ describe('pullReview', () => {
         fixTo('tree-2')(next);
         next.contents.set('requirements.txt', 'numpy==2.1.0\nav>19.0.2\n');
         next.tree = { ...next.tree, text: `${hunked}\n${pinned('av>19.0.2')}` };
+        next.trees.set(head, { ...next.tree, text: pinned('av>19.0.2') });
       },
     ];
     const driven = await drive(fixing(state), state, team);
@@ -902,8 +907,28 @@ describe('pullReview', () => {
     expect(state.registryCalls).toEqual([asked]);
     expect(state.commits).toEqual([]);
     expect(state.reviews).toHaveLength(1);
-    expect(state.reviews[0]?.body).toContain('I fixed F1, but I pushed nothing.');
-    expect(state.reviews[0]?.body).toContain('av >19.0.2');
+    const { refusal } = RefusedRound.parse(state.stored.get('passed'));
+    expect(refusal.code).toBe('error_dependency_unresolved');
+    expect(state.reviews[0]?.body).toContain(refusal.message);
+  });
+
+  test("a fix judges only the lines it added: a version the pull request's author wrote stays the author's, and the fix is pushed", async () => {
+    const state = world();
+    reviewing(state, [{ ...onHunk, severity: 'blocker' }]);
+    const releases = await recorded('pypi.json');
+    state.registry.set('https://pypi.org/simple/av/', [() => new Response(releases)]);
+    state.contents.set('requirements.txt', 'numpy==2.1.0\nav>19.0.2\n');
+    state.tree = { ...state.tree, text: `${hunked}\n${pinned('av>19.0.2')}` };
+    state.effects.fix = [
+      (next) => {
+        fixTo('tree-2')(next);
+        next.trees.set(head, { ...next.tree, text: hunked });
+      },
+    ];
+    const driven = await drive(fixing(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.registryCalls).toEqual([]);
+    expect(state.log).toContain('forge:commit');
   });
 
   test('at the default level a fix whose checks fail pushes nothing, and the one review says so with every finding open', async () => {

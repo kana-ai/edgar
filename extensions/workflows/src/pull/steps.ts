@@ -27,7 +27,7 @@ import {
   type Pushed,
   type PushTarget,
 } from '../card/push';
-import { bounded, verified } from '../card/checks';
+import { bounded, verified, type DependencyLines } from '../card/checks';
 import { Announcement } from '../card/announce';
 import { comment, halted, moved } from '../card/tracker';
 import { FixAnswer } from '../card/loop';
@@ -516,7 +516,23 @@ export async function pullChecked(
 }
 
 /**
- * Runs the project's checks as card.to-pr does, except that a check the pull request fails before any fix, also one that fails on the base commit too, goes on to the review with the diff, listed for the reviewer, since the review reads the change as its author wrote it; the state then reads as passed, since no such check blocks the review. A check that could not start, and a check a fix made fail, still refuse, so no fix that breaks a check is pushed.
+ * Names the head the last fix started from, so the dependency check judges only the lines the fix added: the newest commit Edgar pushed, else the head the run checked out.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @returns The lines to judge, or the failure to read the fix's state.
+ */
+async function fixedFrom(
+  ports: CardPorts,
+  context: StepContext,
+): Promise<Result<DependencyLines, CallFailure>> {
+  const stored = await carried(ports, context, 'fix', Posted);
+  if (!stored.ok) return stored;
+  const { pull, review } = stored.value;
+  return ok({ since: review.pushed ?? pull.head });
+}
+
+/**
+ * Runs the project's checks as card.to-pr does, except that a check the pull request fails before any fix, also one that fails on the base commit too, goes on to the review with the diff, listed for the reviewer, since the review reads the change as its author wrote it; the state then reads as passed, since no such check blocks the review. A check that could not start, and a check a fix made fail, still refuse, so no fix that breaks a check is pushed. The dependency check judges none of the pull request's own lines, only those a fix added.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The proved or refused state.
@@ -530,7 +546,9 @@ async function pullVerified(
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Reviewable> | z.infer<typeof Refused>, CallFailure>> {
   const fixed = state.rounds.length > 0;
-  const ran = await verified(ports, context, state, signal, fixed);
+  const lines = fixed ? await fixedFrom(ports, context) : ok('none' as const);
+  if (!lines.ok) return lines;
+  const ran = await verified(ports, context, state, signal, lines.value);
   if (!ran.ok || 'refusal' in state || !('refusal' in ran.value)) return ran;
   const { refusal, verify } = ran.value;
   const failed =
