@@ -1,4 +1,4 @@
-import { err, ok, type Fetcher } from '@edgar/core';
+import { err, ok, type Fetcher, type ProviderError } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
 import { unresolvedDependencies } from '../../src/dependencies/check';
 import type { TreeFacts } from '../../src/shared/ports';
@@ -57,14 +57,17 @@ function addedTo(path: string, lines: readonly string[]): string {
  * @param files The checkout's files by path; any other reads as absent.
  * @param diff The change's diff against the base, or by base commit.
  * @param answers The registry's answers by address.
- * @returns The ports and the addresses asked.
+ * @param links The paths that cannot be read, as a link the checkout's reader refuses.
+ * @returns The ports, the addresses asked and the failures heard as not judged.
  */
 function portsOver(
   files: Readonly<Record<string, string>>,
   diff: string | ReadonlyMap<string, string>,
   answers: ReadonlyMap<string, (signal: AbortSignal | undefined) => Promise<Response>>,
+  links: ReadonlySet<string> = new Set(),
 ) {
   const asked: string[] = [];
+  const heard: ProviderError[] = [];
   const registry: Fetcher = async (url, init) => {
     asked.push(url);
     const answer = answers.get(url);
@@ -75,12 +78,16 @@ function portsOver(
     tree: async (at: { readonly base: string }) =>
       ok(treeOf(typeof diff === 'string' ? diff : (diff.get(at.base) ?? ''))),
     read: async (_slot: unknown, path: string) => {
+      if (links.has(path)) return err(unexpected);
       const text = files[path];
       return ok(text === undefined ? null : new TextEncoder().encode(text));
     },
     registry,
+    unread: (failure: ProviderError) => {
+      heard.push(failure);
+    },
   };
-  return { ports, asked };
+  return { ports, asked, heard };
 }
 
 /**
@@ -392,5 +399,103 @@ describe('unresolvedDependencies', () => {
       pull,
     );
     expect(again.ok && again.value?.code).toBe('error_dependency_unresolved');
+  });
+
+  test('skips a manifest whose settings file cannot be read, such as a link, and reads nothing from a manifest that cannot be read', async () => {
+    const cargo = ['[dependencies]', 'cfg-if = "1"'];
+    const linkedSettings = portsOver(
+      { 'Cargo.toml': cargo.join('\n'), '.cargo/config.toml': '[build]\njobs = 2' },
+      addedTo('Cargo.toml', cargo),
+      new Map(),
+      new Set(['.cargo/config']),
+    );
+    expect(await unresolvedDependencies(linkedSettings.ports, slot, signal)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(linkedSettings.asked).toEqual([]);
+    const npm = ['{', '  "dependencies": {', '    "is-number": "^99.0.0"', '  }', '}'];
+    const linkedManifest = portsOver(
+      {},
+      addedTo('packages/x/package.json', npm),
+      new Map(),
+      new Set(['packages/x/package.json']),
+    );
+    expect(await unresolvedDependencies(linkedManifest.ports, slot, signal)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(linkedManifest.asked).toEqual([]);
+  });
+
+  test('judges nothing from a registry answer that says nothing of the releases, and hears why', async () => {
+    const answers = new Map([[avAddress, async () => new Response('blocked', { status: 403 })]]);
+    const { ports, heard } = portsFor('av>19.0.2', answers);
+    expect(await unresolvedDependencies(ports, slot, signal)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(heard.map((failure) => failure.code)).toEqual(['error_registry_unexpected']);
+  });
+
+  test('still judges a package.json whose .npmrc only holds a token for the public registry', async () => {
+    const npm = ['{', '  "dependencies": {', '    "is-number": "^99.0.0"', '  }', '}'];
+    const files = {
+      'package.json': npm.join('\n'),
+      '.npmrc': '//registry.npmjs.org/:_authToken=${NPM_TOKEN}',
+    };
+    const answers = new Map([
+      [
+        'https://registry.npmjs.org/is-number',
+        async () => new Response(await recorded('npm.json')),
+      ],
+    ]);
+    const found = await unresolvedDependencies(
+      portsOver(files, addedTo('package.json', npm), answers).ports,
+      slot,
+      signal,
+    );
+    expect(found.ok && found.value?.code).toBe('error_dependency_unresolved');
+  });
+
+  test('reads settings in every folder from the manifest up to the root, and yarn 1 settings too', async () => {
+    const project = ['[project]', 'dependencies = ["av>19.0.2"]'];
+    const npm = ['{', '  "dependencies": {', '    "is-number": "^99.0.0"', '  }', '}'];
+    const cases: readonly (readonly [Record<string, string>, string])[] = [
+      [
+        {
+          'services/api/pyproject.toml': project.join('\n'),
+          'services/uv.toml': '[[index]]\nurl = "https://example.com/simple"',
+        },
+        addedTo('services/api/pyproject.toml', project),
+      ],
+      [
+        { 'web/package.json': npm.join('\n'), '.yarnrc': 'registry "https://example.com/npm/"' },
+        addedTo('web/package.json', npm),
+      ],
+    ];
+    for (const [files, diff] of cases) {
+      const { ports, asked } = portsOver(files, diff, new Map());
+      expect(await unresolvedDependencies(ports, slot, signal)).toEqual({
+        ok: true,
+        value: undefined,
+      });
+      expect(asked).toEqual([]);
+    }
+  });
+
+  test('skips a module the go.work uses from the checkout, such as a sub-module bumped in lockstep before its tag', async () => {
+    const lines = ['module github.com/acme/repo', '', 'require github.com/acme/repo/sub v1.5.0'];
+    const files = {
+      'go.mod': lines.join('\n'),
+      'go.work': 'go 1.23\n\nuse (\n\t.\n\t./sub\n)',
+      'sub/go.mod': 'module github.com/acme/repo/sub\n\ngo 1.23',
+    };
+    const { ports, asked } = portsOver(files, addedTo('go.mod', lines), new Map());
+    expect(await unresolvedDependencies(ports, slot, signal)).toEqual({
+      ok: true,
+      value: undefined,
+    });
+    expect(asked).toEqual([]);
   });
 });

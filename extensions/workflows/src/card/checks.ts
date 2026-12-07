@@ -1,4 +1,12 @@
-import { err, ok, problem, type CallFailure, type Problem, type Result } from '@edgar/core';
+import {
+  err,
+  ok,
+  problem,
+  type CallFailure,
+  type Problem,
+  type ProviderError,
+  type Result,
+} from '@edgar/core';
 import type { StepContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
@@ -115,6 +123,7 @@ export type DependencyLines = 'change' | 'none' | { readonly since: string };
 /**
  * Refuses a change whose added manifest lines ask for a dependency version no release in its registry satisfies, before any check runs on it.
  * @param ports The ports.
+ * @param context The step's context, which a package left unjudged is heard with.
  * @param state The proved state.
  * @param signal Stops the reads and the registry calls.
  * @param since The commit only lines also added since are judged from, if any.
@@ -122,11 +131,15 @@ export type DependencyLines = 'change' | 'none' | { readonly since: string };
  */
 async function pinned(
   ports: CardPorts,
+  context: StepContext,
   state: z.infer<typeof Proved>,
   signal: AbortSignal,
   since: string | undefined,
 ): Promise<Result<z.infer<typeof Refused> | undefined, CallFailure>> {
-  const found = await unresolvedDependencies(ports, state.slot, signal, since);
+  const unread = (failure: ProviderError) => {
+    ports.unjudged(context, failure);
+  };
+  const found = await unresolvedDependencies({ ...ports, unread }, state.slot, signal, since);
   if (!found.ok) return found;
   if (found.value === undefined) return ok(undefined);
   const { proof: _proof, test: _test, ...slotted } = state;
@@ -156,7 +169,7 @@ export async function verified(
   if (!project.ok) return project;
   const since = typeof dependencies === 'string' ? undefined : dependencies.since;
   const unresolved =
-    dependencies === 'none' ? ok(undefined) : await pinned(ports, state, signal, since);
+    dependencies === 'none' ? ok(undefined) : await pinned(ports, context, state, signal, since);
   if (!unresolved.ok) return unresolved;
   if (unresolved.value !== undefined) return ok(unresolved.value);
   const checked = await checkedOutcome(ports, state, signal);

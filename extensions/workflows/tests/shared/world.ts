@@ -854,6 +854,9 @@ export function ports(state: World): CardPorts {
     unchecked: (_context, failure) => {
       state.log.push(`unchecked:${failure.code}`);
     },
+    unjudged: (_context, failure) => {
+      state.log.push(`unjudged:${failure.code}`);
+    },
     unposted: (_context, failure) => {
       state.log.push(`unposted:${failure.code}`);
     },

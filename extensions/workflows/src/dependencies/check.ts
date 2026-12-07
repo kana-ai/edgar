@@ -11,12 +11,26 @@ import {
 import { errors } from '../error';
 import type { CardPorts, SlotFacts } from '../shared/ports';
 import { addedLines } from './diff';
-import { changedRequirements, isManifest, sourceSettings, type Requirement } from './manifests';
-import { listed, probed, registryTitle, type Listing } from './registries';
+import {
+  changedRequirements,
+  folders,
+  isManifest,
+  joined,
+  sourceSettings,
+  usedFolders,
+  type Requirement,
+} from './manifests';
+import { listed, probed, registryTitle, type Listing, type Unread } from './registries';
 import { newest, satisfies, type Ecosystem } from './versions';
 
-/** The ports the dependency check reads the change and asks the registries through. */
-type CheckPorts = Pick<CardPorts, 'tree' | 'read' | 'registry'>;
+/** The ports the dependency check reads the change and asks the registries through, and where it says which packages it left unjudged and why. */
+type CheckPorts = Pick<CardPorts, 'tree' | 'read' | 'registry'> & { readonly unread: Unread };
+
+/** A checkout file as the check reads it: its text, absent, or unreadable, such as a link the checkout's reader refuses. */
+type FileText =
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'unreadable' };
 
 /** How many packages the check asks about at once. */
 const packagesAtOnce = 4;
@@ -53,53 +67,84 @@ async function addedSince(
 }
 
 /**
- * Reads one file of the checkout as text, once for the whole check.
+ * Reads one file of the checkout as text, once for the whole check; a file the reader refuses, such as a link, reads as unreadable, never as a failure.
  * @param ports The ports.
  * @param slot The run's checkout.
  * @param path The file's path.
- * @param texts The files read so far, undefined for an absent one.
- * @returns The text, undefined when the file is absent, or the failure.
+ * @param texts The files read so far.
+ * @returns The file as read.
  */
 async function textOf(
   ports: CheckPorts,
   slot: SlotFacts,
   path: string,
-  texts: Map<string, string | undefined>,
-): Promise<Result<string | undefined, CallFailure>> {
-  if (texts.has(path)) return ok(texts.get(path));
+  texts: Map<string, FileText>,
+): Promise<FileText> {
+  const known = texts.get(path);
+  if (known !== undefined) return known;
   const read = await ports.read(slot, path);
-  if (!read.ok) return read;
-  const text = read.value === null ? undefined : new TextDecoder().decode(read.value);
+  const text: FileText = !read.ok
+    ? { kind: 'unreadable' }
+    : read.value === null
+      ? { kind: 'absent' }
+      : { kind: 'text', text: new TextDecoder().decode(read.value) };
   texts.set(path, text);
-  return ok(text);
+  return text;
 }
 
 /**
- * Tells whether a settings file beside a manifest or at the checkout's root sends its ecosystem's packages elsewhere than the public registry.
+ * Tells whether a settings file in the manifest's folder or any folder above it sends its ecosystem's packages elsewhere than the public registry; one that cannot be read counts as doing so.
  * @param ports The ports.
  * @param slot The run's checkout.
  * @param path The manifest's path.
  * @param ecosystem The manifest's ecosystem.
  * @param texts The files read so far.
- * @returns True when one does, or the failure to read one.
+ * @returns True when one does or may.
  */
 async function pointedElsewhere(
   ports: CheckPorts,
   slot: SlotFacts,
   path: string,
   ecosystem: Ecosystem,
-  texts: Map<string, string | undefined>,
-): Promise<Result<boolean, CallFailure>> {
+  texts: Map<string, FileText>,
+): Promise<boolean> {
   for (const setting of sourceSettings(path, ecosystem)) {
-    const text = await textOf(ports, slot, setting.path, texts);
-    if (!text.ok) return text;
-    if (text.value !== undefined && setting.points.test(text.value)) return ok(true);
+    const file = await textOf(ports, slot, setting.path, texts);
+    if (file.kind === 'unreadable') return true;
+    if (file.kind === 'text' && setting.points.test(file.text)) return true;
   }
-  return ok(false);
+  return false;
 }
 
 /**
- * Reads the requirements the change's added manifest lines ask for, each package and specifier once; a manifest whose packages settings send elsewhere asks nothing.
+ * Lists the modules a go.work in the manifest's folder or above uses from the checkout itself, by the module line of each used folder's go.mod; such a module is built from the checkout, so its version is never asked of the proxy.
+ * @param ports The ports.
+ * @param slot The run's checkout.
+ * @param path The go.mod's path.
+ * @param texts The files read so far.
+ * @returns The module paths.
+ */
+async function workspaceModules(
+  ports: CheckPorts,
+  slot: SlotFacts,
+  path: string,
+  texts: Map<string, FileText>,
+): Promise<ReadonlySet<string>> {
+  const modules = new Set<string>();
+  for (const folder of folders(path)) {
+    const work = await textOf(ports, slot, `${folder}go.work`, texts);
+    if (work.kind !== 'text') continue;
+    for (const used of usedFolders(work.text)) {
+      const mod = await textOf(ports, slot, `${joined(folder, used)}go.mod`, texts);
+      const name = mod.kind === 'text' ? /^\s*module\s+(\S+)/m.exec(mod.text)?.[1] : undefined;
+      if (name !== undefined) modules.add(name);
+    }
+  }
+  return modules;
+}
+
+/**
+ * Reads the requirements the change's added manifest lines ask for, each package and specifier once; a manifest that cannot be read, or whose packages settings send elsewhere, asks nothing, and a module a go.work uses from the checkout is left out.
  * @param ports The ports.
  * @param slot The run's checkout.
  * @param signal Stops the reads of the tree.
@@ -114,19 +159,22 @@ async function requirementsOf(
 ): Promise<Result<readonly Requirement[], CallFailure>> {
   const added = await addedSince(ports, slot, signal, since);
   if (!added.ok) return added;
-  const texts = new Map<string, string | undefined>();
+  const texts = new Map<string, FileText>();
   const found = new Map<string, Requirement>();
   for (const [path, lines] of added.value) {
     if (!isManifest(path) || lines.size === 0) continue;
-    const text = await textOf(ports, slot, path, texts);
-    if (!text.ok) return text;
-    const requirements = changedRequirements(path, text.value ?? '', lines);
+    const file = await textOf(ports, slot, path, texts);
+    if (file.kind !== 'text') continue;
+    const requirements = changedRequirements(path, file.text, lines);
     const [first] = requirements;
     if (first === undefined) continue;
-    const elsewhere = await pointedElsewhere(ports, slot, path, first.ecosystem, texts);
-    if (!elsewhere.ok) return elsewhere;
-    if (elsewhere.value) continue;
-    for (const requirement of requirements) found.set(JSON.stringify(requirement), requirement);
+    if (await pointedElsewhere(ports, slot, path, first.ecosystem, texts)) continue;
+    const local =
+      first.ecosystem === 'go'
+        ? await workspaceModules(ports, slot, path, texts)
+        : new Set<string>();
+    for (const requirement of requirements)
+      if (!local.has(requirement.name)) found.set(JSON.stringify(requirement), requirement);
   }
   return ok([...found.values()]);
 }
@@ -164,7 +212,7 @@ async function judged(
   const held = (prereleases: boolean) =>
     listing.releases.some((release) => satisfies(ecosystem, release, specifier, prereleases));
   if (held(false) || (ecosystem === 'python' && held(true))) return ok(undefined);
-  const exact = await probed(ports.registry, ecosystem, name, specifier, signal);
+  const exact = await probed(ports.registry, ecosystem, name, specifier, signal, ports.unread);
   if (!exact.ok) return exact;
   if (exact.value === true) return ok(undefined);
   return ok(unresolvedFact(requirement, newest(ecosystem, listing.releases)));
@@ -184,7 +232,7 @@ async function packageFacts(
 ): Promise<Result<readonly string[], CallFailure>> {
   const [first] = group;
   if (first === undefined) return ok([]);
-  const listing = await listed(ports.registry, first.ecosystem, first.name, signal);
+  const listing = await listed(ports.registry, first.ecosystem, first.name, signal, ports.unread);
   if (!listing.ok) return listing;
   const facts: string[] = [];
   for (const requirement of group) {

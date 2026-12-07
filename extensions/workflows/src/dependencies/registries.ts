@@ -34,10 +34,10 @@ interface Registry {
   readonly probe?: (name: string, version: string) => Probe;
 }
 
-/** The question that proves one exact version exists: the path asked on the registry's host, and how its answer confirms the version. */
+/** The question that proves one exact version exists: the path asked on the registry's host, and how its answer confirms the version, undefined when the answer does not read. */
 interface Probe {
   readonly path: string;
-  readonly confirms: (body: string) => boolean;
+  readonly confirms: (body: string) => boolean | undefined;
 }
 
 /** A PyPI project's Simple API answer in JSON: every version, and every file with whether it was withdrawn, as false or the reason. */
@@ -164,7 +164,10 @@ function goEscaped(text: string): string {
 function goProbe(name: string, version: string): Probe {
   return {
     path: `/${goEscaped(name)}/@v/${goEscaped(version)}.info`,
-    confirms: (body) => parsed(body, GoVersion)?.Version === version,
+    confirms: (body) => {
+      const found = parsed(body, GoVersion);
+      return found === undefined ? undefined : found.Version === version;
+    },
   };
 }
 
@@ -403,19 +406,54 @@ async function asked(
   return err(badAnswerError(provider, found, call, body.error.cause));
 }
 
+/** Hears a registry's answer that says nothing of a package's releases, so the check judges it not at all. */
+export type Unread = (failure: ProviderError) => void;
+
+/** The permanent answers that say nothing of a package's releases: a status the table does not name, such as a CDN's 403 or a redirect, a body that does not read, and one past the size cap; a false refusal is worse than a miss, so none of them judges a package. */
+const unjudgedCodes: ReadonlySet<string> = new Set([
+  'error_registry_unexpected',
+  'error_registry_bad_answer',
+  'error_registry_too_large',
+]);
+
+/**
+ * Tells whether a failure says nothing of a package's releases, and hears it if so.
+ * @param failure The failure.
+ * @param unread Hears it.
+ * @returns True when the package is left unjudged.
+ */
+function unjudged(failure: ProviderError, unread: Unread): boolean {
+  if (!unjudgedCodes.has(failure.code)) return false;
+  unread(failure);
+  return true;
+}
+
+/**
+ * Builds the failure of a body that does not match its registry's schema.
+ * @param call The call.
+ * @returns The bad answer.
+ */
+function misread(call: Call): ProviderError {
+  const { provider, title: registry } = registries[call.ecosystem];
+  const found = problem(errors, 'error_registry_bad_answer', { registry, name: call.name });
+  return badAnswerError(provider, found, call, 'the body does not match its schema');
+}
+
 /**
  * Lists the releases an ecosystem's registry has of a package.
  * @param fetch The server's fetcher for registries.
  * @param ecosystem The ecosystem.
  * @param name The package's name as the registry knows it.
  * @param signal Stops the call.
- * @returns The listing, or the failure.
+ * @param unread Hears an answer that says nothing of the releases, which leaves the package unjudged.
+ * @returns The listing, unknown for an answer that says nothing of the releases, or the failure: temporary for an outage, permanent for a host the server refused.
  */
 export async function listed(
   fetch: Fetcher,
   ecosystem: Ecosystem,
   name: string,
   signal: AbortSignal,
+  unread: Unread,
 ): Promise<Result<Listing, ProviderError>> {
   const registry: Registry = registries[ecosystem];
   const call = {
@@ -426,12 +464,12 @@ export async function listed(
     name,
   };
   const body = await asked(fetch, call, signal);
-  if (!body.ok) return body;
+  if (!body.ok) return unjudged(body.error, unread) ? ok({ known: false }) : body;
   if (body.value === undefined) return ok({ known: false });
   const releases = registry.read(body.value);
   if (releases !== undefined) return ok({ known: true, releases });
-  const found = problem(errors, 'error_registry_bad_answer', { registry: registry.title, name });
-  return err(badAnswerError(registry.provider, found, call, 'the body does not match its schema'));
+  unread(misread(call));
+  return ok({ known: false });
 }
 
 /**
@@ -441,7 +479,8 @@ export async function listed(
  * @param name The package's name.
  * @param version The version.
  * @param signal Stops the call.
- * @returns True or false, undefined when the registry has no such question, or the failure.
+ * @param unread Hears an answer that says nothing of the version, which leaves it unjudged.
+ * @returns True or false, undefined when the registry has no such question or its answer says nothing of the version, or the failure.
  */
 export async function probed(
   fetch: Fetcher,
@@ -449,6 +488,7 @@ export async function probed(
   name: string,
   version: string,
   signal: AbortSignal,
+  unread: Unread,
 ): Promise<Result<boolean | undefined, ProviderError>> {
   const registry: Registry = registries[ecosystem];
   const probe = registry.probe?.(name, version);
@@ -456,6 +496,9 @@ export async function probed(
   const url = `https://${registry.host}${probe.path}`;
   const call = { ecosystem, operation: 'version', target: `${name}@${version}`, url, name };
   const body = await asked(fetch, call, signal);
-  if (!body.ok) return body;
-  return ok(body.value !== undefined && probe.confirms(body.value));
+  if (!body.ok) return unjudged(body.error, unread) ? ok(undefined) : body;
+  if (body.value === undefined) return ok(false);
+  const confirmed = probe.confirms(body.value);
+  if (confirmed === undefined) unread(misread(call));
+  return ok(confirmed);
 }

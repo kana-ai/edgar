@@ -450,6 +450,7 @@ const settings: Readonly<Record<Ecosystem, readonly Setting[]>> = {
   node: [
     { file: '.npmrc', points: /^\s*(?:@[^:\s]+:)?registry\s*=/m },
     { file: '.yarnrc.yml', points: /^\s*(?:npmRegistryServer|npmScopes)\s*:/m },
+    { file: '.yarnrc', points: /^\s*["']?(?:@[^:\s"']+:)?registry["']?\s/m },
     { file: 'bunfig.toml', points: /^\s*registry\s*=|^\s*\[install\.scopes\]/m },
   ],
   go: [{ file: 'go.work', points: /^\s*replace\b/m }],
@@ -460,7 +461,54 @@ const settings: Readonly<Record<Ecosystem, readonly Setting[]>> = {
 };
 
 /**
- * Lists the settings files that would send a manifest's packages elsewhere than their public registry, beside the manifest and at the checkout's root, each with the line that shows it does.
+ * Lists the folders from a file's own up to the checkout's root, each as a prefix ending in `/`, the root as an empty one.
+ * @param path The file's path.
+ * @returns The folders, nearest first.
+ */
+export function folders(path: string): readonly string[] {
+  const parts = path.split('/').slice(0, -1);
+  return parts
+    .map((_part, index) => `${parts.slice(0, parts.length - index).join('/')}/`)
+    .concat('');
+}
+
+/**
+ * Joins a relative folder onto a folder, reading `.` and `..`.
+ * @param folder The folder, as a prefix ending in `/` or empty for the root.
+ * @param relative The relative folder.
+ * @returns The folder, as a prefix ending in `/` or empty for the root.
+ */
+export function joined(folder: string, relative: string): string {
+  const parts: string[] = [];
+  for (const part of `${folder}${relative}`.split('/')) {
+    if (part === '..') parts.pop();
+    else if (part !== '' && part !== '.') parts.push(part);
+  }
+  return parts.length === 0 ? '' : `${parts.join('/')}/`;
+}
+
+/**
+ * Lists the folders a go.work uses, from its single `use` lines and its `use ( ... )` blocks.
+ * @param text The go.work.
+ * @returns The folders, relative to the go.work.
+ */
+export function usedFolders(text: string): readonly string[] {
+  const used: string[] = [];
+  let block = false;
+  for (const line of text.split('\n').map((entry) => entry.replace(/\/\/.*$/, '').trim())) {
+    if (/^use\s*\($/.test(line)) {
+      block = true;
+      continue;
+    }
+    if (block && line === ')') block = false;
+    const found = (block ? /^(\S+)$/ : /^use\s+(\S+)$/).exec(line)?.[1];
+    if (found !== undefined) used.push(found.replace(/^"|"$/g, ''));
+  }
+  return used;
+}
+
+/**
+ * Lists the settings files that would send a manifest's packages elsewhere than their public registry, in the manifest's folder and every folder above it up to the checkout's root, each with the line that shows it does.
  * @param path The manifest's path.
  * @param ecosystem The manifest's ecosystem.
  * @returns Each file's path and its line.
@@ -469,9 +517,7 @@ export function sourceSettings(
   path: string,
   ecosystem: Ecosystem,
 ): readonly { readonly path: string; readonly points: RegExp }[] {
-  const folder = path.slice(0, path.lastIndexOf('/') + 1);
-  const folders = folder === '' ? [''] : [folder, ''];
-  return folders.flatMap((at) =>
+  return folders(path).flatMap((at) =>
     settings[ecosystem].map(({ file, points }) => ({ path: `${at}${file}`, points })),
   );
 }
