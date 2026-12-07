@@ -22,7 +22,7 @@ import { halted } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
 
 /**
- * Makes the run's checkout at the base: the run input's when given, else the default branch's head now; a replanned run keeps the checkout, with the work already in it, and the questions it had.
+ * Makes the run's checkout at the base: the run input's when given, else the default branch's head now; a run that starts again after a pull request it waited for merged, or after its checkout did not hold its base, gets its checkout reset to the base over the work in it, which the implementer makes again; a replanned run keeps the checkout, with the work already in it, and the questions it had.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The planned state.
@@ -53,7 +53,8 @@ export async function slotted(
   if (!head.ok) return head;
   if (head.value === undefined)
     return err(stop(problem(errors, 'error_base_missing', { repository, branch: defaultBranch })));
-  const path = await ports.slot(context, repository, head.value, signal);
+  const fresh = state.rebased !== undefined || state.reslotted === true;
+  const path = await (fresh ? ports.place : ports.slot)(context, repository, head.value, signal);
   if (!path.ok) return path;
   const at = state.input.base === null ? { at: ports.now().toISOString() } : {};
   const slot = { path: path.value, base: head.value, ...at };
@@ -173,8 +174,44 @@ export function refused(
   return { ...state, refusal: { code: found.code, message: found.message }, outputs };
 }
 
+/** The code the tree port refuses a checkout with when it does not hold its base commit. */
+export const offBaseCode = 'error_checkout_off_base';
+
+/** The planned state's fields alone: parsing a later stage's state with it drops what that stage added. */
+const plannedFields = z.object(Planned.shape);
+
 /**
- * Refuses a change that changed nothing, so no check, review or fix runs on it; else proves a fix's named test fails on the base commit, for a card with one of the project's bug labels or a fix whose plan names a test; a feature's new test has nothing to fail on. A test that passes there, or could not run, is refused with a sentence the implementer can act on.
+ * Sends a run whose checkout did not hold its base commit back to a fresh checkout of the base, keeping the plan, once a run.
+ * @param state The state past the checkout.
+ * @returns The jump to the checkout.
+ */
+export function reslotOf(state: z.infer<typeof Slotted>): Jump<'slot', z.infer<typeof Planned>> {
+  return new Jump<'slot', z.infer<typeof Planned>>('slot', {
+    ...plannedFields.parse(state),
+    replan: null,
+    reslotted: true,
+  });
+}
+
+/**
+ * Reads the tree port's refusal of a checkout that does not hold its base commit, for a run that has not gone back to a fresh checkout for it yet.
+ * @param state The implemented state.
+ * @param failure The tree port's failure.
+ * @returns The refusal to record, or undefined for any other failure or a run that went back already.
+ */
+function offBase(
+  state: z.infer<typeof Implemented>,
+  failure: CallFailure,
+): z.infer<typeof Refused>['refusal'] | undefined {
+  if (state.reslotted === true || !('code' in failure) || failure.code !== offBaseCode)
+    return undefined;
+  const message =
+    'message' in failure && typeof failure.message === 'string' ? failure.message : '';
+  return { code: offBaseCode, message };
+}
+
+/**
+ * Refuses a change that changed nothing, so no check, review or fix runs on it, and a checkout that does not hold its base commit, which the checks' decision sends back to a fresh checkout once a run and which fails the step after that; else proves a fix's named test fails on the base commit, for a card with one of the project's bug labels or a fix whose plan names a test; a feature's new test has nothing to fail on. A test that passes there, or could not run, is refused with a sentence the implementer can act on.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The implemented state.
@@ -191,7 +228,10 @@ export async function proved(
   if (!project.ok) return project;
   const { test, ...rest } = state;
   const tree = await ports.tree(state.slot, signal);
-  if (!tree.ok) return tree;
+  if (!tree.ok) {
+    const refusal = offBase(state, tree.error);
+    return refusal === undefined ? tree : ok({ ...rest, refusal, outputs: [] });
+  }
   if (tree.value.changed.length === 0)
     return ok(refused(rest, problem(errors, 'error_change_empty')));
   const bugLabels = new Set(project.value.bugLabels.map((label) => label.toLowerCase()));

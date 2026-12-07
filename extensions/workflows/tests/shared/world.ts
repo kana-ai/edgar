@@ -93,6 +93,16 @@ export function savedHead(count: number): string {
 const pullUrl = 'https://example.com/octo/example/pull/7';
 
 /** A forge failure the fakes give where a test expects no call. */
+/** The tree port's refusal of a checkout that does not hold its base commit. */
+const offBase: Problem & CallFailure = {
+  code: 'error_checkout_off_base',
+  kind: 'conflict',
+  message: 'The checkout does not hold its base commit.',
+  fix: 'none',
+  retry: 'permanent',
+  progress: 'not_sent',
+};
+
 export const unexpected: ProviderError = {
   code: 'error_unexpected',
   kind: 'internal',
@@ -154,6 +164,7 @@ export interface World {
   tree: TreeFacts;
   readonly trees: Map<string, TreeFacts>;
   readonly treeFailures: string[];
+  readonly offBase: string[];
   scan: Result<undefined, { readonly reason: string }>;
   readonly scanned: { readonly base: string; readonly paths: readonly string[] }[];
   secretPaths: readonly string[];
@@ -373,6 +384,7 @@ export function world(): World {
     },
     trees: new Map(),
     treeFailures: [],
+    offBase: [],
     scan: ok(undefined),
     scanned: [],
     secretPaths: [],
@@ -801,6 +813,7 @@ export function ports(state: World): CardPorts {
       return ok({ path: `/slots/${run}`, conflicts: state.conflicts });
     },
     tree: async (slot) => {
+      if (state.offBase.includes(slot.base)) return err(offBase);
       const failing = state.treeFailures.indexOf(slot.base);
       if (failing === -1) return ok(state.trees.get(slot.base) ?? state.tree);
       state.treeFailures.splice(failing, 1);

@@ -84,7 +84,7 @@ function gitWith(answers: Readonly<Record<string, Result<string, Problem>>> = {}
   const git: GitPort = {
     run: async (args) => {
       calls.push([...args]);
-      const verb = args.find((arg) => arg === 'add' || arg === 'diff') ?? '';
+      const verb = args.find((arg) => arg === 'add' || arg === 'diff' || arg === 'cat-file') ?? '';
       return answers[verb] ?? ok('');
     },
     exists: async () => false,
@@ -207,6 +207,19 @@ describe('the slot port', () => {
     });
   });
 
+  test('passes on a checkout that holds work at another commit as a refusal for good, never as that checkout', async () => {
+    const held = problem(runtimeErrors, 'error_slot_not_at_base', {
+      run,
+      base,
+      head: moved,
+    });
+    const port = slotOf(contextWith({ slots: slotsWith(err(held)).slots }));
+    expect(await port(step, 'octo/web', base, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_slot_not_at_base', retry: 'permanent' },
+    });
+  });
+
   test('retries a git failure, which leaves no half-made slot, and not a lost run', async () => {
     const failed = problem(runtimeErrors, 'error_git_failed', {
       operation: 'fetch',
@@ -278,6 +291,16 @@ describe('the merge port', () => {
     ]);
     expect(calls.flat()).not.toContain('rebase');
     expect(calls.some((args) => args.includes('diff') && args.includes(moved))).toBe(true);
+  });
+
+  test("asks for the run's checkout as it is, never at the head, so one that holds an earlier merge is reset rather than refused", async () => {
+    const made = slotsWith(ok(slot.path));
+    const { git } = mergeGit(ok(''), '');
+    const port = mergeOf(contextWith({ git, slots: made.slots }));
+    expect(await port(step, 'octo/web', { head: base, base: moved }, signal)).toMatchObject({
+      ok: true,
+    });
+    expect(made.log).toEqual([`create ${run} octo/web `]);
   });
 
   test('readies the checkout once, after the merge, so its tools and setup are those of the merged tree', async () => {
@@ -411,6 +434,30 @@ describe('the tree port', () => {
     const at = { path: join(root, 'slots', '0195f0a0-0000-7000-8000-0000000000a9'), base };
     const tree = await treeOf(contextWith({ git: gitWith({ diff: ok(tabbed) }).git }))(at, signal);
     expect(tree.ok && tree.value.changed).toEqual(['one\ttwo.txt']);
+  });
+
+  test('refuses for good a checkout that does not hold its base commit, as one left at an older commit', async () => {
+    const missing = err(
+      problem(runtimeErrors, 'error_git_failed', { operation: 'diff', target: base }),
+    );
+    const answers = gitWith({ diff: missing, 'cat-file': missing });
+    const tree = await treeOf(contextWith({ git: answers.git }))(slot, signal);
+    expect(tree).toMatchObject({
+      ok: false,
+      error: { code: 'error_checkout_off_base', retry: 'permanent' },
+    });
+    expect(answers.calls.at(-1)?.slice(2)).toEqual(['cat-file', '-e', `${base}^{commit}`]);
+  });
+
+  test('retries a diff git could not read in a checkout that holds its base commit', async () => {
+    const failed = err(
+      problem(runtimeErrors, 'error_git_failed', { operation: 'diff', target: base }),
+    );
+    const tree = await treeOf(contextWith({ git: gitWith({ diff: failed }).git }))(slot, signal);
+    expect(tree).toMatchObject({
+      ok: false,
+      error: { code: 'error_git_failed', retry: 'temporary' },
+    });
   });
 
   test('reads changed paths, diff lines and a fingerprint, with every change recorded before any check', async () => {

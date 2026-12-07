@@ -201,7 +201,7 @@ export interface CardPorts {
   readonly hearParts: (context: LocalContext) => Promise<readonly HeardPart[]>;
   /** Counts the pull requests opened lately, in the step's own transaction. */
   readonly pace: (context: LocalContext) => Promise<PullPace>;
-  /** Makes the run's checkout at a full commit id and readies it, which the signal stops; idempotent per run. */
+  /** Makes the run's checkout at a full commit id and readies it, which the signal stops; idempotent per run. A checkout that already holds work at another commit is never handed back there: it is refused with `error_slot_not_at_base`. */
   readonly slot: (
     context: StepContext,
     repository: RepositoryName,
@@ -236,7 +236,7 @@ export interface CardPorts {
     test: ProjectCheck,
     signal: AbortSignal,
   ) => Promise<Result<CheckExit, Problem>>;
-  /** Reads the slot's tree against its base. */
+  /** Reads the slot's tree against its base; refused for good with `error_checkout_off_base` when the checkout does not hold its base commit. */
   readonly tree: (slot: SlotFacts, signal: AbortSignal) => Promise<Result<TreeFacts, CallFailure>>;
   /** Reads one file of the slot, or null when the change deletes it. */
   readonly read: (slot: SlotFacts, path: string) => Promise<Result<Uint8Array | null, CallFailure>>;
