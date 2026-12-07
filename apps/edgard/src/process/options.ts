@@ -7,15 +7,16 @@ import {
 } from '@edgar/configuration';
 import { ok, type MicroUsd, type Problems, type Result } from '@edgar/core';
 import type { Database, DatabaseURL } from '@edgar/database';
-import type {
-  AgentPort,
-  EngineOptions,
-  PollOptions,
-  RetentionDays,
-  SpendCaps,
-  StageCap,
-  WatchOptions,
-  Workflow,
+import {
+  heldCards,
+  type AgentPort,
+  type EngineOptions,
+  type PollOptions,
+  type RetentionDays,
+  type SpendCaps,
+  type StageCap,
+  type WatchOptions,
+  type Workflow,
 } from '@edgar/engine';
 import type { RunEnvironments } from '../cards/environments';
 import { runPage } from '../configuration';
@@ -89,7 +90,7 @@ export interface RunOptions {
 }
 
 /**
- * Builds what the engine of a worker runs on: its database, workflows, slots, delivery, retention, triage cap, disk floor and money caps.
+ * Builds what the engine of a worker runs on: its database, workflows, slots, delivery, the owed-write target, which checks who holds a run's card before writing to it on a mount Edgar feeds from, retention, triage cap, disk floor and money caps.
  * @param options The worker's run options.
  * @param context Where the engine logs, and the web console's address.
  * @param signal Stops the engine.
@@ -108,7 +109,7 @@ export function engineOptionsOf(
     workflows,
     slots,
     deliver: deliveryOf(database, sources.notifiers, context.web, silencingOf(sources), sources),
-    owed: sources.owed,
+    owed: heldCards(sources.owed, { database, release, feeders: sources.feeders }),
     secrets: options.secrets,
     signal,
     log: context.logger.log,

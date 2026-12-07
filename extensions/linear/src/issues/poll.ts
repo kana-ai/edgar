@@ -374,7 +374,7 @@ async function pollPage(
 }
 
 /**
- * Builds the Linear feeder: issues of the configured teams carrying the label, or assigned to the API key's user, each open one with its newest comments, attachment links and linked issues, and the comments on them, oldest changes first, one page per poll; it also reads one issue by its link, short key or id. On a mount that takes only the cards assigned to that user, it also reads who cards are assigned to now, so a card a person took from it is known; on any other mount a card may be a person's from the start, so it reads none.
+ * Builds the Linear feeder: issues of the configured teams carrying the label, or assigned to the API key's user, each open one with its newest comments, attachment links and linked issues, and the comments on them, oldest changes first, one page per poll; it also reads one issue by its link, short key or id. On a mount that takes only the cards assigned to that user, it also reads who cards are assigned to now, so a card that left it is known; on any other mount a card may be a person's from the start, so it reads none.
  * @param context The options, the API key and the host's fetcher.
  * @returns The feeder.
  */
