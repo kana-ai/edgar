@@ -204,6 +204,7 @@ async function retryOrFail(
       attempt: row.attempt,
       requeues: requeues.outages,
       outageWaited: requeues.outageWaited,
+      outageSince: requeues.outageSince,
       outageTries: requeues.outageTries,
       rateLimited: requeues.rateLimits,
       retry: definition.retry,

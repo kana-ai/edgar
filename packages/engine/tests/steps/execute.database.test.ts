@@ -1353,6 +1353,16 @@ describe('executeStep', () => {
     );
   });
 
+  test('fails a step whose outage began eight hours ago as exhausted, though its calls hung so long that it waited little', async () => {
+    const fence = await runningRun(database());
+    const hung = outageStep('hung', () => err(gitOutage));
+    const row = await stepOf(fence, hung);
+    await requeuedAgo(fence, row.id, { minutes: 8 * 60 + 1, waited: 10 });
+    expect(await executeStep(execution(fence), hung, row)).toEqual(
+      ok({ step: 'failed', run: 'failed' }),
+    );
+  });
+
   test("counts an outage only from the step's last progress, so outages a model answer separated do not add up", async () => {
     const fence = await runningRun(database());
     const blip = outageStep('blip', () => err(gitOutage));
