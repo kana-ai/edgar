@@ -2,6 +2,7 @@ import { defineExtension, incidentFeeder, projectName, secret, severity } from '
 import { z } from 'zod';
 import { tokenSource } from './auth/token';
 import { commitPattern } from './logs/entry';
+import { searchLogs } from './logs/search';
 import { cloudSource } from './logs/source';
 
 export { loggingScope, signAssertion, tokenSource, type TokenSource } from './auth/token';
@@ -10,7 +11,7 @@ export { cloudSource, type CloudContext, type CloudOptions } from './logs/source
 /** How long a kind of error stays one incident after it was last seen. */
 const windowMinutes = 60;
 
-/** Google Cloud Logging: the log entries of one project, read with a service account key, as evidence and as incidents. */
+/** Google Cloud Logging: the log entries of one project, read with a service account key, as evidence, as incidents, and through a search tool for agents. */
 export const googleCloudLogging = defineExtension({
   name: 'google-cloud-logging',
   title: 'Cloud Logging',
@@ -55,4 +56,5 @@ export const googleCloudLogging = defineExtension({
         link: `https://console.cloud.google.com/logs/query?project=${options.projectId}`,
       },
     ),
+  tools: [searchLogs()],
 });
