@@ -11,7 +11,7 @@ import {
 import type { DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { enqueueSilence } from '../delivery/silence';
-import { storeComments } from './comments';
+import { storeComments, storeEdits } from './comments';
 import type { CommitVerdict } from './commits';
 import { feedProject } from './moves';
 import { feedsOf, ownerOf, routeOf, type Route, type RouteNote } from './routes';
@@ -20,6 +20,7 @@ import { intake, rulesOf, trustOf } from './trust';
 import { cancelClosed } from './cancel';
 import { stampedFailure } from './claim';
 import { waits } from './family';
+import { keepCard } from './filed';
 import { cleanedOf, closes, filedOf, insertItem, misfitOf, skippedFacts, wakes } from './items';
 import type { Names } from './mirror';
 import { runFor } from './start';
@@ -172,12 +173,12 @@ async function targetOf(
 }
 
 /**
- * Stores one fitting item once per version under the polled feed, and starts its run, with the trust, workflow and tracker of the project it routes to, when it wakes one there; a replayed version, Edgar's own item, a card Edgar filed that no person handed back to it, a self-wake and a version whose request waits for its card's run to end are skipped, and a run that waits on a person for an older request ends first.
+ * Stores one fitting item once per version under the polled feed, and starts its run, with the trust, workflow and tracker of the project it routes to, when it wakes one there; a replayed version, Edgar's own item, a card Edgar filed that no person handed back to it, a self-wake and a version whose request waits for its card's run to end are skipped, and a run that waits on a person for an older request ends first. What a card Edgar filed says is kept on its record, never as an item, and a filed card no person handed back joins the page's edits, which may pick it back up once the page's comments are read.
  * @param open The page's transaction.
  * @param feed The polled feed.
  * @param raw The item as the feeder read it.
  * @param options The tick's options.
- * @param page Each project's feed on the mount, where an item that routed nowhere or by a label conflict is noted, the page's sightings of fixed cards, and the cards its items name, by tracker.
+ * @param page Each project's feed on the mount, where an item that routed nowhere or by a label conflict is noted, the page's sightings of fixed cards, the cards its items name, by tracker, and the filed cards it read.
  * @returns skipped, stored (no run, routed nowhere, a sighting the fixed card is told of, or an existing run took the new version), or started.
  */
 async function storeItem(
@@ -187,9 +188,12 @@ async function storeItem(
   options: PollOptions,
   page: PageRoutes,
 ): Promise<'skipped' | 'stored' | 'started'> {
-  const trust = intake(raw, rulesOf(feed, options), await filedOf(open, raw.upstreamId));
-  if (trust === 'dropped') return 'skipped';
+  const filed = await filedOf(open, raw.upstreamId);
+  const trust = intake(raw, rulesOf(feed, options), filed);
   const item = cleanedOf(raw);
+  if (filed !== undefined) await keepCard(open, item);
+  if (filed !== undefined && trust === 'dropped') page.edits.push(item);
+  if (trust === 'dropped') return 'skipped';
   const shared = options.routes?.has(feed.extension) === true;
   const place = { extension: feed.extension, projectId: shared ? undefined : feed.project_id };
   const canceller = { name: feed.name, release: options.release };
@@ -219,7 +223,7 @@ async function storeItem(
 }
 
 /**
- * Stores a page's fitting items, then its comments, starting the runs they wake; a mention that a card's item carries into the run it started in this page starts no answer run, since that run reads it.
+ * Stores a page's fitting items, then its comments, then picks back up the filed cards a person edited, starting the runs they wake; a mention that a card's item carries into the run it started in this page starts no answer run, since that run reads it.
  * @param open The page's transaction.
  * @param feed The claimed feed.
  * @param items The items that fit their columns.
@@ -239,11 +243,12 @@ async function storeAll(
   const notes: RouteNote[] = [];
   const untold: UntoldNote[] = [];
   const renewed: string[] = [];
+  const edits: StoredItem[] = [];
   const tally = { stored: 0, started: 0, notes, untold, renewed };
   const routing = options.routes?.get(feed.extension);
   const names = options.workflows.map((workflow) => workflow.name);
   const feeds = await feedsOf(open, feed, routing, names);
-  const page = { feeds, notes, ...decided, untold, renewed };
+  const page = { feeds, notes, ...decided, untold, renewed, edits };
   const outcomes = [];
   const woken = new Map<string, readonly string[]>();
   for (const item of items) {
@@ -252,6 +257,7 @@ async function storeAll(
     outcomes.push(outcome);
   }
   outcomes.push(...(await storeComments(open, feed, comments, options, page.feeds, woken)));
+  outcomes.push(...(await storeEdits(open, feed, edits, options, page.feeds)));
   for (const outcome of outcomes) {
     tally.stored += outcome === 'skipped' ? 0 : 1;
     tally.started += outcome === 'started' ? 1 : 0;

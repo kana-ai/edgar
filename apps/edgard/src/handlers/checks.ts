@@ -8,12 +8,14 @@ import type { Handler } from '../http/pipeline';
 import { shown } from './folder';
 import { findRun } from './record';
 
-/** One check's result as the verify step stores it. */
+/** One check's result as the verify step stores it, with the first lines it fails with on the base commit when it fails there too. */
 const StoredCheck = z.strictObject({
   name: z.string(),
   verdict: z.enum(['passed', 'failed', 'pending', 'unavailable']),
   exitCode: z.int().nullable(),
   failsOnBase: z.literal(true).optional(),
+  failsOnBaseDifferently: z.literal(true).optional(),
+  baseLines: z.string().optional(),
   advisory: z.literal(true).optional(),
   seconds: z.int().nonnegative().optional(),
 });
@@ -81,7 +83,7 @@ function keptOf(output: Extract<z.output<typeof VerifyOutput>, { refusal: unknow
 }
 
 /**
- * What the run page says under a check: why a failure does not block the change, or, for a verify a refusal ended, the end of the failed check's output or the refusal's message.
+ * What the run page says under a check: why a failure does not block the change, with the lines a check failing on the base commit too fails with there, or, for a verify a refusal ended, the end of the failed check's output or the refusal's message.
  * @param check The stored check.
  * @param output The parsed output of the verify step.
  * @returns The text, or undefined for none.
@@ -90,7 +92,10 @@ function errorOf(
   check: z.output<typeof StoredCheck>,
   output: z.output<typeof VerifyOutput>,
 ): string | undefined {
-  if (check.failsOnBase === true) return baseNote;
+  if (check.failsOnBase === true)
+    return check.baseLines === undefined
+      ? baseNote
+      : `${baseNote} There it prints ${check.baseLines}.`;
   if (check.advisory === true) return advisoryNote;
   if (!('refusal' in output) || check.verdict === 'passed') return undefined;
   const kept = output.outputs.find((each) => each.check === check.name);

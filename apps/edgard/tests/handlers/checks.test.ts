@@ -46,6 +46,39 @@ describe('checksOf', () => {
     });
   });
 
+  test('quotes the lines a failed check fails with on the base commit too, and reads a check that fails there another way', () => {
+    const output = VerifyOutput.parse({
+      refusal: {
+        code: 'error_checks_environment',
+        message: 'The checks fail without my change too.',
+      },
+      outputs: [{ check: 'unit', tail: 'Error: reset' }],
+      verify: {
+        verdict: 'failed',
+        checks: [
+          {
+            name: 'suites',
+            verdict: 'failed',
+            exitCode: 1,
+            failsOnBase: true,
+            baseLines: '`FAILED 1 of 12 suites`',
+          },
+          {
+            name: 'unit',
+            verdict: 'failed',
+            exitCode: 1,
+            failsOnBaseDifferently: true,
+            baseLines: '`Error: refused`',
+          },
+        ],
+      },
+    });
+    expect(checksOf(output).failed.map((check) => check.error)).toEqual([
+      'It fails the same way on the base commit, so it does not block this change. There it prints `FAILED 1 of 12 suites`.',
+      'Error: reset',
+    ]);
+  });
+
   test('shows how long a failed check of a refused verify ran', () => {
     const output = VerifyOutput.parse({
       refusal: {

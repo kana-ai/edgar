@@ -21,6 +21,7 @@ import {
 } from '@edgar/database';
 import {
   cancelRun,
+  cardText,
   createRun,
   notEdgars,
   replaying,
@@ -449,7 +450,7 @@ async function retryAllowed(
 }
 
 /**
- * Builds the retry handler: a retry of a replay needs an Admin, as a replay does; a retry of a card run whose card is not assigned to Edgar now, and was not handed by a run of the same retry chain to whoever holds it, is refused; a failed or cancelled run starts again as a new run of the same pinned workflow, from its start or from a stage it reached, with a fresh budget and the deadline window the run kept, never one a wait or an answer stretched. Its trust is decided again from its item with the grants as they stand now, so an author an Admin added or removed since counts; a retry from a later stage whose trust changed is refused, since the stages before ran under the old trust. A run still going or waiting for a person is left alone, so a retry never ships or fails it, and, under a sandbox that protects the checkout's history, a card.to-pr retry from the checks is refused while another run of the same retry chain has not ended, since both would work in one checkout. A run a revision or a review still pushes to is refused, so only one run writes to its branch. A repeat of the same retry finds the run the first made.
+ * Builds the retry handler: a retry of a replay needs an Admin, as a replay does; a retry of a card run whose card is not assigned to Edgar now, and was not handed by a run of the same retry chain to whoever holds it, is refused; a failed or cancelled run starts again as a new run of the same pinned workflow, from its start or from a stage it reached, with a fresh budget and the deadline window the run kept, never one a wait or an answer stretched. Its trust is decided again from its item with the grants as they stand now, so an author an Admin added or removed since counts, and the run of a card Edgar filed takes the card's title and body when a person edited the card after filing; a retry from a later stage whose trust changed is refused, since the stages before ran under the old trust. A run still going or waiting for a person is left alone, so a retry never ships or fails it, and, under a sandbox that protects the checkout's history, a card.to-pr retry from the checks is refused while another run of the same retry chain has not ended, since both would work in one checkout. A run a revision or a review still pushes to is refused, so only one run writes to its branch. A repeat of the same retry finds the run the first made.
  * @param dependencies The database, release, `[access]`, mounts and feeders.
  * @returns The handler.
  */
@@ -475,6 +476,7 @@ export function createRunsRetry(dependencies: RetryDependencies): Handler<'runsR
       if (!decided.ok) return decided;
       if (decided.value.changed && stage !== 0)
         return err(problem(errors, 'error_run_trust_changed', { run: run.id, stage: stage + 1 }));
+      const text = await cardText(open, decided.value.settings, decided.value.input);
       const member = context.scope.principal;
       const triggerKey = `${retryPrefixOf(run)}retry:${run.id}:${input.expectedVersion}:${stage}`;
       const shared =
@@ -496,7 +498,7 @@ export function createRunsRetry(dependencies: RetryDependencies): Handler<'runsR
         budget: run.budget_micro_usd,
         deadline: deadlineOf(run),
         settings: decided.value.settings,
-        input: decided.value.input,
+        input: text.input,
         actor: actorOf(context.scope),
         retry: { of: runId.parse(run.id), fromStage: stage },
       });

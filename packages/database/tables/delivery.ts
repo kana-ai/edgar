@@ -68,7 +68,7 @@ export interface OwnCommentsTable {
   readonly written_at: Generated<Date>;
 }
 
-/** The `filed_cards` table: each card Edgar files on a tracker, by its id there, with the log source and incident it tracks and the short key the tracker gave it. */
+/** The `filed_cards` table: each card Edgar files on a tracker, by its id there, with the log source and incident it tracks, the short key the tracker gave it, and, from 0077, the newest title, body and version a feed read of it with the title and body first read after filing. */
 export interface FiledCardsTable {
   readonly tracker: string;
   readonly card: string;
@@ -76,9 +76,14 @@ export interface FiledCardsTable {
   readonly fingerprint: string | null;
   readonly key: string | null;
   readonly filed_at: Generated<Date>;
+  readonly title: string | null;
+  readonly body: string | null;
+  readonly upstream_version: string | null;
+  readonly baseline_title: string | null;
+  readonly baseline_body: string | null;
 }
 
-/** The tables of migration 0005, with owed_writes.parent_id from 0018, the incident days of 0069, the own comments of 0072 and the filed cards of 0073. */
+/** The tables of migration 0005, with owed_writes.parent_id from 0018, the incident days of 0069, the own comments of 0072 and the filed cards of 0073 with their text from 0077. */
 export interface DeliveryTables {
   readonly outbox: OutboxTable;
   readonly owed_writes: OwedWritesTable;

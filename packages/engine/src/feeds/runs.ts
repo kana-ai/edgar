@@ -3,7 +3,7 @@ import type { Workflow } from '../steps/define';
 import type { NewRun } from '../store/runs';
 import type { CommentFeed, CommentOptions } from './intake';
 import { feedNamed } from './moves';
-import type { Reopening } from './reopen';
+import type { Ended, Reopening } from './reopen';
 import type { Revision } from './revisions';
 import { clean, clipBytes, clipUnits, longestInstruction } from './text';
 
@@ -132,6 +132,31 @@ export function answerRun(
 }
 
 /**
+ * A retry of a filed card's ended run from its start, with its settings, so it writes to the same filed card.
+ * @param ended The ended run, its input already holding the card's text when a person edited the card.
+ * @param feed The run's project's feed.
+ * @param options The release, budget and deadline.
+ * @param start The new run's trigger key and input.
+ * @returns The new run.
+ */
+function restartRun(
+  ended: Ended,
+  feed: CommentFeed,
+  options: CommentOptions,
+  start: Pick<NewRun, 'triggerKey' | 'input'>,
+): NewRun {
+  return {
+    ...baseRun(feed, options),
+    workflow: ended.workflow,
+    title: ended.title,
+    ticket: ended.ticket,
+    settings: ended.settings,
+    ...start,
+    retry: { of: ended.id, fromStage: 0 },
+  };
+}
+
+/**
  * The run a page's team comments on a card Edgar filed start when its run ended without a merged change: a retry of that run from its start, keyed on the newest comment's id, with its settings, so it writes to the same filed card, and with the comments, oldest first and clipped, as its `instruction` when they hold any text, with the time of the newest as its `instructedAt`, in place of any instruction and time the retried run carried, which triage and the plan read as the team's instruction.
  * @param reopening The ended run, its project's feed and the page's comments on its card.
  * @param options The release, budget and deadline.
@@ -151,14 +176,27 @@ export function reopenRun(reopening: Reopening, options: CommentOptions): NewRun
   );
   const written = Date.parse(newest.createdAt);
   const at = Number.isNaN(written) ? {} : { instructedAt: new Date(written).toISOString() };
-  return {
-    ...baseRun(feed, options),
-    workflow: ended.workflow,
+  return restartRun(ended, feed, options, {
     triggerKey: `retry:comment:${newest.commentId}`,
-    title: ended.title,
-    ticket: ended.ticket,
-    settings: ended.settings,
     input: { ...Object.fromEntries(kept), ...(said === '' ? {} : { instruction: said, ...at }) },
-    retry: { of: ended.id, fromStage: 0 },
-  };
+  });
+}
+
+/**
+ * The run a person's edit to the title or description of a card Edgar filed starts when its run ended without a merged change: a retry of that run from its start, keyed on the card and the edited version, so one version never starts two, with its settings and its input, whose item already holds the card's text; none when the run it starts from carried that text already.
+ * @param ended The ended run, with the version of the card's edit its start did not carry.
+ * @param feed The run's project's feed.
+ * @param card The filed card's id.
+ * @param options The release, budget and deadline.
+ * @returns The new run, or undefined when there is no edit to start from.
+ */
+export function editRun(
+  ended: Ended,
+  feed: CommentFeed,
+  card: string,
+  options: CommentOptions,
+): NewRun | undefined {
+  if (ended.edited === undefined) return undefined;
+  const triggerKey = `retry:edit:${card}:${ended.edited}`;
+  return restartRun(ended, feed, options, { triggerKey, input: ended.input });
 }

@@ -2583,6 +2583,9 @@ describe('implementer retry', () => {
     expect(state.log).toContain('base:check');
     expect(state.log.filter((line) => line === 'base:test')).toHaveLength(1);
     expect(state.drafts[0]?.body).toContain('fails the same way on the base commit');
+    expect(state.drafts[0]?.body).toContain(
+      'On the base commit, unit prints `label "ubuntu-26.04" is unknown`.',
+    );
   });
 
   test('a check that fails on the change and on the base commit ends the run with the environment code, never the try-again question', async () => {
@@ -2610,6 +2613,24 @@ describe('implementer retry', () => {
     expect(state.asked).toEqual([]);
     expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(1);
     expect(state.log.filter((entry) => entry === 'base:check')).toHaveLength(1);
+  });
+
+  test('a change that adds a failing line to a check already failing on the base commit goes back to the implementer, not as a broken environment', async () => {
+    const state = world();
+    const missing = 'Error: suite perf/tests is not in this checkout';
+    state.verifyExit = {
+      exitCode: 1,
+      timedOut: false,
+      output: `ℹ tests 13\nℹ fail 1\n${missing}\nAssertionError: expected the widget to render`,
+    };
+    state.baseline = { exitCode: 1, timedOut: false, output: `ℹ tests 12\nℹ fail 0\n${missing}` };
+    const declined = await drive(flow(state), state, team);
+    expect(declined.cancelled?.code).toBe('error_flow_declined');
+    expect(state.stored.get('checked')).toMatchObject({
+      failures: [{ code: 'error_verify_failed' }],
+      refusal: { code: 'error_verify_failed' },
+    });
+    expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(6);
   });
 
   test('a check that fails only on the change goes back to the implementer as today, and runs on the base commit once for each plan', async () => {

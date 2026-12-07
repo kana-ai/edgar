@@ -5,6 +5,7 @@ import {
   runId,
   untrusted,
   upstreamId,
+  type Assignee,
   type FeedComment,
   type MemberId,
   type Result,
@@ -39,10 +40,12 @@ import {
   type Revision,
 } from './revisions';
 import { fedBy } from './moves';
+import { filedEdgars } from './taken';
 import { leadOf, ownerOf, type ProjectFeed } from './routes';
 import { keep, link, type Kept } from './rows';
-import { answerRun, reopenRun, reviseRun } from './runs';
+import { answerRun, editRun, reopenRun, reviseRun } from './runs';
 import { commentIntake, teamEmails, type TrustRules } from './trust';
+import type { StoredItem } from './types';
 
 /** What makes a comment a question for Edgar when its feed names nothing else. */
 export const defaultMentions: readonly string[] = ['@edgar'];
@@ -108,7 +111,7 @@ function workflowFor(options: CommentOptions, trigger: WorkflowTrigger): Workflo
 }
 
 /**
- * Stores a page's comments once per comment id under the polled feed, then acts on each in every project that reads the mount, with that project's feed, as long as it was written after that feed was created, each run keyed on a comment id: a team member's comment on a run waiting on a person answers its question; the page's team comments other than talk between people (a reply in a thread a person started without asking Edgar, or a comment that opens by addressing another person, neither mentioning Edgar) on a run ready to merge or parked after its draft, with no revision of it under way, start one revise run keyed on the newest of them, listing them all, and on a busy run are kept for it until it rests in its merge wait, so only one run writes to the branch at a time; the page's team comments on a card Edgar filed for a run that ended without a merged change, while no run of that card moves, start one retry of that run keyed on the newest of them, carrying them all; otherwise a comment that mentions Edgar starts an answer run, unless its card's item carries it into a run the page started, which reads it there; a team member's request to take a card adopts it. Each run a comment starts records as its requester the member its newest comment's author is, by the grants that put them on the team, so what it says back reaches that person. On a mount several projects share, a comment acts in one project only. Edgar's own comments and old ones never act, and an outside author never revises or adopts.
+ * Stores a page's comments once per comment id under the polled feed, then acts on each in every project that reads the mount, with that project's feed, as long as it was written after that feed was created, each run keyed on a comment id: a team member's comment on a run waiting on a person answers its question; the page's team comments other than talk between people (a reply in a thread a person started without asking Edgar, or a comment that opens by addressing another person, neither mentioning Edgar) on a run ready to merge or parked after its draft, with no revision of it under way, start one revise run keyed on the newest of them, listing them all, and on a busy run are kept for it until it rests in its merge wait, so only one run writes to the branch at a time; the page's team comments on a card Edgar filed for a run that ended without a merged change, while no run of that card moves and the card was still Edgar's when each was read, start one retry of that run keyed on the newest of them, carrying them all; otherwise a comment that mentions Edgar starts an answer run, unless its card's item carries it into a run the page started, which reads it there; a team member's request to take a card adopts it. Each run a comment starts records as its requester the member its newest comment's author is, by the grants that put them on the team, so what it says back reaches that person. On a mount several projects share, a comment acts in one project only. Edgar's own comments and old ones never act, and an outside author never revises or adopts.
  * @param open The page's transaction.
  * @param feed The comments' feed.
  * @param raws The comments as the feeder read them, oldest first.
@@ -167,6 +170,41 @@ async function finished(
 }
 
 /**
+ * Picks cards Edgar filed back up for a person's edit to their title or description, after the page's comments, so a card a comment picked back up in the same page takes the edit in that one run: in each project that reads the mount, where the version is open and newer than that project's feed, the card's run that ended without a merged change, with nothing of the card or its item still moving, starts again from its start as a team comment would start it, its trust decided again and its item taking the card's text, once per edited version, and only when the run it starts from did not carry that text yet. Nobody is recorded as its requester, since the tracker does not say who edited the card.
+ * @param open The page's transaction.
+ * @param feed The polled feed.
+ * @param edits The filed cards the page read, their text cleaned.
+ * @param options The workflows, trust rules, release, budget and deadline.
+ * @param feeds Each project's feed on the mount, by slug.
+ * @returns One outcome per card: started, or skipped.
+ */
+export async function storeEdits(
+  open: DatabaseTransaction,
+  feed: CommentFeed,
+  edits: readonly StoredItem[],
+  options: CommentOptions,
+  feeds: ReadonlyMap<string, ProjectFeed>,
+): Promise<('skipped' | 'started')[]> {
+  const triggered = triggeredNames(options);
+  const speakers = [...feeds.values()].map((found) => ({ ...feed, ...found }));
+  const outcomes: ('skipped' | 'started')[] = [];
+  for (const item of edits) {
+    const newer = speakers.filter((each) => Date.parse(item.version) > each.created_at.getTime());
+    let outcome: 'skipped' | 'started' = 'skipped';
+    const card = { tracker: feed.mount ?? feed.extension, id: item.upstreamId };
+    const picks = item.state === 'open' && (await filedEdgars(open, card, holderOf(item)));
+    for (const speaker of picks ? newer : []) {
+      const ended = await endedRun(open, speaker, item.upstreamId, { ...options, triggered });
+      if (ended === undefined) continue;
+      const run = editRun(ended, homed(speaker, ended.project_id), item.upstreamId, options);
+      if (run !== undefined && (await createRun(open, run)).created) outcome = 'started';
+    }
+    outcomes.push(outcome);
+  }
+  return outcomes;
+}
+
+/**
  * Starts the revise run of one run for its comments, keyed on the newest, recording who asked, and links their feed items to it.
  * @param open The transaction.
  * @param revision The run revised, the feed and the comments.
@@ -198,6 +236,15 @@ export const StoredFeed = z.object({
   settings: feedSettings,
 });
 
+/** Who had the card a kept comment is on when the feeder read it, as its signal keeps it. */
+const HeldHolder = z.union([
+  z.object({ kind: z.enum(['edgar', 'nobody']) }),
+  z.object({
+    kind: z.literal('person'),
+    person: z.object({ name: z.string(), email: z.string().nullable() }),
+  }),
+]);
+
 /** A comment kept for a busy run: its feed item and mount, and what its revision reads besides the stored text. */
 const HeldComment = z.object({
   item: z.string(),
@@ -209,6 +256,7 @@ const HeldComment = z.object({
   url: z.string(),
   createdAt: z.string(),
   source: z.enum(['card', 'pull']),
+  holder: HeldHolder.optional(),
 });
 
 /**
@@ -242,6 +290,7 @@ async function held(
       url: comment.url,
       createdAt: comment.createdAt,
       source: comment.source,
+      ...(comment.holder === undefined ? {} : { holder: keptHolder(comment.holder) }),
     },
     sender: { kind: 'engine', id: 'comments' },
     release,
@@ -454,6 +503,33 @@ function heldComment(entry: Waiting): FeedComment {
     url: entry.url,
     createdAt: entry.createdAt,
     source: entry.source,
+    ...(entry.holder === undefined ? {} : { holder: heldHolder(entry.holder) }),
+  };
+}
+
+/**
+ * Keeps who had a comment's card on the signal that keeps the comment, as JSON holds it.
+ * @param holder Who had the card.
+ * @returns What the signal keeps.
+ */
+function keptHolder(holder: Assignee): z.input<typeof HeldHolder> {
+  if (holder.kind !== 'person') return { kind: holder.kind };
+  return {
+    kind: 'person',
+    person: { name: holder.person.name, email: holder.person.email ?? null },
+  };
+}
+
+/**
+ * Reads who had a kept comment's card back from its signal.
+ * @param kept What the signal keeps.
+ * @returns Who had the card.
+ */
+function heldHolder(kept: z.output<typeof HeldHolder>): Assignee {
+  if (kept.kind !== 'person') return { kind: kept.kind };
+  return {
+    kind: 'person',
+    person: { name: kept.person.name, email: kept.person.email ?? undefined },
   };
 }
 
@@ -631,7 +707,7 @@ function gather<
 }
 
 /**
- * Acts on a team member's comment about a run: it answers the open question of the run it is about, unless it was kept while its run was busy, since that question came after it, or, unless it is talk between people, joins the page's revision of a revisable run that rests, or is kept for one that is busy, or, on a card Edgar filed for a run that ended without a merged change, joins the page's retry of that run.
+ * Acts on a team member's comment about a run: it answers the open question of the run it is about, unless it was kept while its run was busy, since that question came after it, or, unless it is talk between people, joins the page's revision of a revisable run that rests, or is kept for one that is busy, or, on a card Edgar filed for a run that ended without a merged change, joins the page's retry of that run while the card was still Edgar's when the comment was read.
  * @param open The page's transaction.
  * @param feed The comment's feed.
  * @param kept The stored comment.
@@ -663,8 +739,8 @@ async function joinRun(
     const fresh = page.revisions.get(parent.id) ?? (await firstKept(open, parent, at));
     return gather(page.revisions, parent.id, fresh, kept, page.slot);
   }
-  const ended = await endedRun(open, feed, comment, { ...options, triggered });
-  if (ended === undefined) return undefined;
+  const ended = await endedRun(open, feed, comment.on, { ...options, triggered });
+  if (ended === undefined || !(await edgarsCard(open, feed, comment))) return undefined;
   const reopening = {
     ended,
     feed: homed(feed, ended.project_id),
@@ -673,6 +749,34 @@ async function joinRun(
     slot: 0,
   };
   return gather(page.reopenings, ended.id, reopening, kept, page.slot);
+}
+
+/**
+ * Tells who holds a filed card as the feeder read it with the card's text: Edgar's own account, the person it is assigned to, or nobody.
+ * @param item The card as the feeder read it.
+ * @returns Who holds it.
+ */
+function holderOf(item: StoredItem): Assignee {
+  if (item.assignedToEdgar === true) return { kind: 'edgar' };
+  if (item.assigneeEmail === undefined) return { kind: 'nobody' };
+  return { kind: 'person', person: { name: item.assigneeEmail, email: item.assigneeEmail } };
+}
+
+/**
+ * Tells whether the card Edgar filed that a comment is on was still Edgar's when the comment was read, so a person who took the card never has a run start on it: assigned to Edgar, or held by the person, or nobody, that a run of the card handed it to; a comment whose feeder cannot tell who had the card starts nothing, never a run on a guess.
+ * @param open The page's transaction.
+ * @param feed The comment's feed.
+ * @param comment The comment.
+ * @returns True when the card was Edgar's.
+ */
+async function edgarsCard(
+  open: DatabaseTransaction,
+  feed: CommentFeed,
+  comment: FeedComment,
+): Promise<boolean> {
+  if (comment.holder === undefined) return false;
+  const card = { tracker: feed.mount ?? feed.extension, id: comment.on };
+  return filedEdgars(open, card, comment.holder);
 }
 
 /**

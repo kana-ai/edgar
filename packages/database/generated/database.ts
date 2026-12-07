@@ -207,12 +207,17 @@ export interface Feeds {
 }
 
 export interface FiledCards {
+  baseline_body: string | null;
+  baseline_title: string | null;
+  body: string | null;
   card: string;
   filed_at: Generated<Timestamp>;
   fingerprint: string | null;
   key: string | null;
   source: string | null;
+  title: string | null;
   tracker: string;
+  upstream_version: string | null;
 }
 
 export interface IncidentDays {
