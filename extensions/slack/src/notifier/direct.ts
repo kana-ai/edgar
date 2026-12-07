@@ -6,15 +6,15 @@ import {
   type Result,
 } from '@edgar/core';
 import { slack } from '../client/api';
-import type { Accounts, SlackAccess } from './people';
-import { eventType, textOf } from './post';
+import type { Accounts } from './people';
+import { eventType, textOf, type SlackContext } from './post';
 
 const operation = 'chat.postMessage';
 
 /**
  * Sends a notice to one person as a direct message from Edgar's app, written as the channel post is, or as its plain sentences for a notice about EDGAR's own health, such as a daily summary; a person with no linked Slack account gets nothing.
  * shortcut: a direct message whose answer was lost is sent again on the retry, since the history of a person's direct messages is not read back; read it back with conversations.history once a duplicate is reported.
- * @param context The token and the host's fetcher.
+ * @param context The token, the host's fetcher and the mount's logger.
  * @param people The mount's accounts, for the people a notice mentions.
  * @param delivery The notice and its operation id.
  * @param to The person.
@@ -22,7 +22,7 @@ const operation = 'chat.postMessage';
  * @returns Nothing once Slack took it, or Slack's failure.
  */
 export async function direct(
-  context: SlackAccess,
+  context: SlackContext,
   people: Accounts,
   delivery: NoticeDelivery,
   to: NoticeRecipient,
@@ -32,7 +32,9 @@ export async function direct(
   if (channel === undefined) return ok(undefined);
   const notice = delivery.notice;
   const written =
-    notice.kind === 'health' ? ok(notice.summary) : await textOf(notice, people, signal);
+    notice.kind === 'health'
+      ? ok(notice.summary)
+      : await textOf(notice, people, signal, context.log);
   if (!written.ok) return written;
   const body = {
     channel,

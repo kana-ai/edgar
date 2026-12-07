@@ -78,10 +78,11 @@ export const MemberRoleInput = z.strictObject({
   role: z.enum(['viewer', 'operator', 'admin']),
 });
 
-/** Which member an Admin links to a chat account, and the address the chat service knows them by when it is not the one they signed in with. */
+/** Which member an Admin links to a chat account, and the address the chat service knows them by when it is not the one they signed in with; quiet links it without the direct message that confirms the link. */
 export const MemberChatLinkInput = z.strictObject({
   ...MemberTarget.shape,
   chatEmail: MemberTarget.shape.email,
+  quiet: z.boolean().optional(),
 });
 
 /** The member whose chat account an Admin linked, and the handle direct messages now go to; never its user id. */

@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import {
   answerWhere,
   Secret,
+  type LogFields,
+  type Logger,
   type Notice,
   type NoticeCard,
   type NoticeContext,
@@ -22,7 +24,7 @@ const thread = 'C0QUESTION1:1795701157.992089';
  * @param notice The notice.
  * @param answers The fetcher's answers, in order.
  * @param mountOptions The mount's channels.
- * @returns The result and what was sent.
+ * @returns The result, what was sent and every warning logged.
  */
 async function post(
   notice: Notice,
@@ -30,15 +32,26 @@ async function post(
   mountOptions: { readonly requests?: string; readonly questions?: string } = options,
 ) {
   const fake = replay(answers);
+  const warned: (readonly [string, LogFields | undefined])[] = [];
+  const log: Logger = {
+    info: () => undefined,
+    warn: (message, fields) => {
+      warned.push([message, fields]);
+    },
+    error: () => undefined,
+  };
   const notifier = slackNotifier({
     options: mountOptions,
     environment: { SLACK_BOT_TOKEN: new Secret(token) },
     fetch: fake.fetch,
+    log,
   });
   const delivery: NoticeDelivery = { operationId: 'op-1', notice };
   const result = await notifier.post(delivery, new AbortController().signal);
-  return { result, sent: fake.sent };
+  return { result, sent: fake.sent, warned };
 }
+
+const unnamed = 'slack notice names a person with no chat account';
 
 const ready: Notice = {
   kind: 'pulls_ready',
@@ -94,6 +107,16 @@ describe('post', () => {
         text: '_On behalf of *Ada Lovelace*:_\nBug-fix: Stop the crash',
       });
     }
+  });
+
+  test('logs one warning with the address and the notice kind when whoever asked is shown by name only', async () => {
+    const { warned } = await post(ready, [await fixture('nobody'), await fixture('posted')]);
+    expect(warned).toEqual([[unnamed, { email: 'ada@example.com', kind: 'pulls_ready' }]]);
+  });
+
+  test('logs nothing when whoever asked is mentioned', async () => {
+    const { warned } = await post(ready, [await fixture('lookup'), await fixture('posted')]);
+    expect(warned).toEqual([]);
   });
 
   test('mentions the account whoever asked linked in EDGAR, looking nobody up', async () => {
@@ -329,6 +352,17 @@ describe('post', () => {
       expect(JSON.stringify(posts[0]?.body)).not.toContain('Fix the login');
     });
 
+    test('asked again logs one warning when whoever answered is shown by name only', async () => {
+      const notice: Notice = { ...findings, again: { name: 'Ada', email: 'ada@example.com' } };
+      const { sent, warned } = await post(notice, [
+        await fixture('nobody'),
+        await fixture('posted'),
+      ]);
+      const { text } = z.object({ text: z.string() }).parse(sent[1]?.body);
+      expect(text).toStartWith('Requires a human again (Ada):');
+      expect(warned).toEqual([[unnamed, { email: 'ada@example.com', kind: 'ask' }]]);
+    });
+
     test('asked first mentions each person by the account they linked, or else by the account their address finds', async () => {
       const people = [
         { name: 'Ada', email: 'ada@example.com', chatUser: 'U0ADA00009' },
@@ -344,6 +378,20 @@ describe('post', () => {
       ]);
       const { text } = z.object({ text: z.string() }).parse(sent[1]?.body);
       expect(text).toStartWith('For <@U0ADA00009>, <@U0ADA00001>:\n');
+    });
+
+    test('asked first logs one warning for each person shown by name only', async () => {
+      const people = [
+        { name: 'Ada', email: 'ada@example.com', chatUser: 'U0ADA00009' },
+        { name: 'Grace', email: 'grace@example.com' },
+      ];
+      const { sent, warned } = await post({ ...findings, people }, [
+        await fixture('nobody'),
+        await fixture('posted'),
+      ]);
+      const { text } = z.object({ text: z.string() }).parse(sent[1]?.body);
+      expect(text).toStartWith('For <@U0ADA00009>, *Grace*:\n');
+      expect(warned).toEqual([[unnamed, { email: 'grace@example.com', kind: 'ask' }]]);
     });
 
     test('asked first is the full card in the thread, with its buttons', async () => {
@@ -385,7 +433,7 @@ describe('post', () => {
       update: { kind: 'asked_again', question: 'Still?', by },
     };
     const answers = await Promise.all([...fixtures, 'posted'].map((name) => fixture(name)));
-    const { result, sent } = await post(update, answers);
+    const { result, sent, warned } = await post(update, answers);
     expect(result.ok).toBe(true);
     const posted = sent.filter((request) => request.url.endsWith('chat.postMessage'));
     expect(posted).toMatchObject([
@@ -396,6 +444,7 @@ describe('post', () => {
         },
       },
     ]);
+    expect(warned).toEqual([[unnamed, { email: by.email ?? null, kind: 'question_update' }]]);
   });
 
   test.each([['nobody answered before', undefined, []]])(

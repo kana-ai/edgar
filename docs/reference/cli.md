@@ -58,6 +58,7 @@ Checks a workspace (the current folder by default) and prints one line per check
 - `agent runtimes`: that a mounted extension provides the runtime each agent names; it warns with `error_agent_runtime_missing` for one none does, since that agent's sessions cannot start;
 - `agent tools`: that some mode an automated run uses, every mode but `interactive`, allows each tool an agent lists; it warns with `error_agent_tool_unallowed` for a tool no mode allows, since a session holds only the tools its run's mode allows and would silently lack it;
 - `model prices`: that every model an agent names, as `model` or `fallback_model`, has a price in force in the database, since the model proxy refuses a call to a model with no price. A short name such as `sonnet` is read as the model id its mounted provider gives it. An agent on a runtime nothing provides is left to `agent runtimes`.
+- `chat accounts`, when a chat extension that looks people up is mounted: that it finds each active member with no linked chat account by the address they sign in with; it warns with `error_member_chat_unfound` for each member it cannot find, since notices then show their name without a mention, with the `edgar members chat` command that links them, and with `error_chat_lookup_unavailable`, naming nobody, when the lookups fail. It looks up two members at once for at most 15 seconds, and `edgard` reuses each answer for 15 minutes.
 - `checks on the base commit`: each project check that failed on its base commit in a run's checks within the last 7 days, read from what the runs stored. It warns with `error_project_check_fails_on_base` once per project and check, with the first lines the check failed with there and when that was first and last seen, so a check that broke, such as one that still runs a test folder the repository removed, is seen once, the day it breaks, rather than inside each run. It passes when there is none, and skips when the database cannot be read.
 
 It exits with 0 when no check fails, and 1 otherwise.
@@ -562,12 +563,12 @@ Gives a member a workspace role. It applies at their next request. An admin cann
 #### edgar members chat
 
 ```text
-edgar members chat --email <email> --chat-email <email>
+edgar members chat --email <email> --chat-email <email> [--quiet true|false]
 ```
 
 Role: admin.
 
-Links a member's chat account by the address their chat service knows them by, for a person whose chat address is not the one they signed in with. The chat extension looks up the chat email, sends that account one direct message to confirm the link, and keeps the account's user id and handle on the member. Notices then mention that account and send their direct messages there. The link is in the audit log, with the admin who made it, the chat email and the chat account's user id. An email that never signed in, or a chat email no chat account uses, is `not_found`; no chat extension, or a chat service failure, is `unavailable`. API: `POST /v1/members/chat`.
+Links a member's chat account by the address their chat service knows them by, for a person whose chat address is not the one they signed in with. The chat extension looks up the chat email, sends that account one direct message to confirm the link, and keeps the account's user id and handle on the member. Notices then mention that account and send their direct messages there. The link is in the audit log, with the admin who made it, the chat email and the chat account's user id. With `--quiet true` the chat extension still looks the chat email up and only a found account is linked, but nobody gets the direct message, and the audit entry says it was quiet. An email that never signed in, or a chat email no chat account uses, is `not_found`; no chat extension, or a chat service failure, is `unavailable`. API: `POST /v1/members/chat`.
 
 #### edgar members remove
 

@@ -2,6 +2,7 @@ import {
   err,
   ok,
   problem,
+  type Logger,
   type NoticeDelivery,
   type NoticePerson,
   type ProviderError,
@@ -18,9 +19,10 @@ import { noticeLabels, questionText, updateText } from '../format/question';
 import { chatAccountOf, mentions, type Accounts, type SlackAccess } from './people';
 import { conversationPattern, placeOf, threadOf, type Channels, type SlackNotice } from './thread';
 
-/** What posting needs: the token, the fetcher and the mount's channels. */
+/** What posting needs: the token, the fetcher, the mount's channels and, when the host gives one, its logger. */
 export interface SlackContext extends SlackAccess {
   readonly options: Channels;
+  readonly log?: Logger;
 }
 
 /** The event type of the metadata every Edgar post carries, with its operation id. */
@@ -36,11 +38,34 @@ const Posted = z.object({
 });
 
 /**
- * Writes what became of a question, looking up the person asked again; asking again of nobody Slack knows is a typed nothing to post.
+ * Logs one warning for each person a notice names whose Slack account is nobody, since the notice then shows their bare name, so each degraded post is in the logs.
+ * @param log The mount's logger, if the host gives one.
+ * @param kind The notice's kind.
+ * @param named Each person the notice names, with their Slack user id when one was found.
+ */
+function warnUnnamed(
+  log: Logger | undefined,
+  kind: SlackNotice['kind'],
+  named: readonly (readonly [NoticePerson | undefined, string | undefined])[],
+): void {
+  for (const [person, id] of named) {
+    if (person !== undefined && id === undefined)
+      log?.warn('slack notice names a person with no chat account', {
+        email: person.email ?? null,
+        kind,
+      });
+  }
+}
+
+/**
+ * Writes what became of a question, looking up the person asked again; asking again of nobody Slack knows is a typed nothing to post, and asking again of a person shown by name only is logged.
  * @param update What became of the question.
  * @param thread The thread it is said in, if known.
  * @param people The mount's accounts.
  * @param signal Cancels the lookup.
+ * @param said The notice's kind and the mount's logger, if the host gives one.
+ * @param said.kind The notice's kind.
+ * @param said.log The mount's logger.
  * @returns The text, `error_slack_nobody_to_ask`, or the failed lookup.
  */
 async function updateOf(
@@ -48,12 +73,16 @@ async function updateOf(
   thread: string | undefined,
   people: Accounts,
   signal: AbortSignal,
+  said: { readonly kind: SlackNotice['kind']; readonly log: Logger | undefined },
 ): Promise<Result<string, ProviderError>> {
   const person = update.kind === 'asked_again' ? update.by : undefined;
   const mention = await chatAccountOf(people, person, signal);
   if (!mention.ok) return mention;
   const text = updateText(update, mention.value);
-  if (text !== undefined) return ok(text);
+  if (text !== undefined) {
+    warnUnnamed(said.log, said.kind, [[person, mention.value]]);
+    return ok(text);
+  }
   const found = problem(errors, 'error_slack_nobody_to_ask');
   return err(notSent(found, { operation, target: thread, read: false }));
 }
@@ -63,17 +92,19 @@ async function updateOf(
  * @param notice The ask.
  * @param people The mount's accounts.
  * @param signal Cancels the lookups.
+ * @param log Where a person shown by name only is logged.
  * @returns The text, `error_slack_nobody_to_ask`, or the failed lookup.
  */
 async function askOf(
   notice: Extract<SlackNotice, { readonly kind: 'ask' }>,
   people: Accounts,
   signal: AbortSignal,
+  log: Logger | undefined,
 ): Promise<Result<string, ProviderError>> {
   const { again, question, brief } = notice;
   if (again !== undefined) {
     const update: QuestionUpdate = { kind: 'asked_again', question, brief, by: again };
-    return updateOf(update, notice.thread, people, signal);
+    return updateOf(update, notice.thread, people, signal, { kind: notice.kind, log });
   }
   const asked = notice.people.slice(0, askPeopleLimit);
   const ids = await mentions(people, asked, signal);
@@ -82,26 +113,31 @@ async function askOf(
     person,
     ids.value[index],
   ]);
+  warnUnnamed(log, notice.kind, named);
   return ok(askText(notice.card, brief, question, named));
 }
 
 /**
- * Writes a notice's text, looking up the person it mentions; asking again of nobody Slack knows is a typed nothing to post, and a lookup that failed for now fails the post.
+ * Writes a notice's text, looking up the person it mentions; asking again of nobody Slack knows is a typed nothing to post, a lookup that failed for now fails the post, and a person shown by name only is logged.
  * @param notice The notice.
  * @param people The mount's accounts.
  * @param signal Cancels the lookup.
+ * @param log The mount's logger, if the host gives one.
  * @returns The text, `error_slack_nobody_to_ask`, or the failed lookup.
  */
 export async function textOf(
   notice: SlackNotice,
   people: Accounts,
   signal: AbortSignal,
+  log: Logger | undefined,
 ): Promise<Result<string, ProviderError>> {
   switch (notice.kind) {
     case 'pulls_ready':
     case 'review_done': {
       const mention = await chatAccountOf(people, notice.behalf, signal);
-      return mention.ok ? ok(announcement(notice, mention.value)) : mention;
+      if (!mention.ok) return mention;
+      warnUnnamed(log, notice.kind, [[notice.behalf, mention.value]]);
+      return ok(announcement(notice, mention.value));
     }
     case 'question':
       return ok(questionText(notice.card, notice.brief, notice.question));
@@ -110,9 +146,9 @@ export async function textOf(
     case 'ended':
       return ok(questionText(notice.card, notice.brief, notice.text, noticeLabels[notice.outcome]));
     case 'ask':
-      return askOf(notice, people, signal);
+      return askOf(notice, people, signal, log);
     case 'question_update':
-      return updateOf(notice.update, notice.thread, people, signal);
+      return updateOf(notice.update, notice.thread, people, signal, { kind: notice.kind, log });
     default:
       notice satisfies never;
       throw new Error('unreachable');
@@ -136,7 +172,7 @@ export async function post(
   if (delivery.notice.kind === 'health') return ok({ thread: delivery.operationId });
   const place = placeOf(delivery.notice, context.options, operation, delivery.to?.chatUser);
   if (!place.ok) return place;
-  const written = await textOf(delivery.notice, people, signal);
+  const written = await textOf(delivery.notice, people, signal, context.log);
   if (!written.ok) return written;
   const text = written.value;
   const { channel, parent } = place.value;
