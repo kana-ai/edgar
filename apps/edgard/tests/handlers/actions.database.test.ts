@@ -1,6 +1,15 @@
 import { AccessSection } from '@edgar/configuration';
 import { cardWorkflow, pullReviewWorkflow } from '@edgar/extension-workflows';
 import { routes } from '@edgar/contracts';
+import {
+  err,
+  feedPosition,
+  ok,
+  upstreamId,
+  type Assignee,
+  type Feeder,
+  type ProviderError,
+} from '@edgar/core';
 import { jsonb, type JsonValue } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
@@ -29,7 +38,12 @@ const mounts = [
   { mountId: 'board', definition: { name: 'linear' } },
 ];
 const cancel = createRunsCancel(dependencies);
-const retry = createRunsRetry({ ...dependencies, mounts, access: AccessSection.parse({}) });
+const retry = createRunsRetry({
+  ...dependencies,
+  mounts,
+  access: AccessSection.parse({}),
+  feeders: new Map(),
+});
 const sendBack = createRunsReturn(dependencies);
 const remove = createRunsDelete(dependencies);
 const replay = createRunsReplay(dependencies);
@@ -48,6 +62,26 @@ const viewer = await contextOf('viewer@example.com', {
   grants: [{ email: 'viewer@example.com', role: 'viewer', project: 'alpha' }],
 });
 const finished = { started_at: new Date(), finished_at: new Date() };
+
+/**
+ * The failure of a tracker that did not answer who has a card.
+ * @returns The failure.
+ */
+function trackerDown(): ProviderError {
+  return {
+    code: 'error_tracker_unavailable',
+    kind: 'unavailable',
+    message: 'The tracker did not answer.',
+    fix: 'Try again later.',
+    retry: 'temporary',
+    progress: 'sent_without_answer',
+    provider: 'tracker',
+    operation: 'assignees',
+    vendorCode: '503',
+    target: undefined,
+    cause: undefined,
+  };
+}
 const failedRun = {
   status: 'failed',
   failure: { code: 'error_test' },
@@ -749,6 +783,64 @@ describe('runsRetry', () => {
     expect(row.trigger_key).toBe(`answer:ui:retry:${answer}:0:0`);
   });
 
+  test('refuses a retry of a card run whose card is not assigned to Edgar now, read through the feeder of its mount, and lets a card with Edgar or one its chain handed to the holder through', async () => {
+    const holders = new Map<string, Assignee>([
+      ['c-71', { kind: 'person', person: { name: 'Lead', email: 'lead@example.com' } }],
+      ['c-72', { kind: 'edgar' }],
+      ['c-73', { kind: 'person', person: { name: 'Ana', email: 'ana@example.com' } }],
+    ]);
+    const feeder: Feeder = {
+      poll: async () => ok({ items: [], next: feedPosition.parse('p'), complete: true }),
+      assignees: async (ids) =>
+        ids.includes(upstreamId.parse('c-74'))
+          ? err(trackerDown())
+          : ok(
+              new Map(
+                ids.flatMap((id) => {
+                  const held = holders.get(id);
+                  return held === undefined ? [] : [[id, held] as const];
+                }),
+              ),
+            ),
+    };
+    const reading = createRunsRetry({
+      ...dependencies,
+      mounts,
+      access: AccessSection.parse({}),
+      feeders: new Map([['board', { feeder }]]),
+    });
+    const cardRun = (card: string) =>
+      seedRun(database, alpha, { ...failedRun, trigger_key: `board:${card}`, ticket: card });
+    const runs = await Promise.all(['c-71', 'c-72', 'c-73', 'c-74'].map(cardRun));
+    await database
+      .insertInto('owed_writes')
+      .values({
+        extension: 'board',
+        target: 'c-73',
+        slot: 'status',
+        desired: jsonb(
+          JSON.stringify({
+            state: 'Waiting',
+            stage: 'waiting',
+            assignee: 'person:ana@example.com',
+          }),
+        ),
+        run_id: runs[2] ?? null,
+      })
+      .execute();
+    const answers = await Promise.all(
+      runs.map((run) =>
+        reading(routes.runsRetry.input.parse({ runId: run, expectedVersion: 0 }), operator),
+      ),
+    );
+    expect(answers.map((result) => (result.ok ? 'ok' : result.error.code))).toEqual([
+      'error_run_card_not_edgars',
+      'ok',
+      'ok',
+      'error_tracker_unavailable',
+    ]);
+  });
+
   test('leaves a parked run alone, and refuses a stage the run never reached', async () => {
     const parked = await parkedRun();
     const cancelled = await seedRun(database, alpha, { status: 'cancelled', ...finished });
@@ -934,7 +1026,7 @@ describe('runsRetry trust', () => {
    */
   function retryUnder(grants: z.input<typeof AccessSection>['grants']) {
     const access = AccessSection.parse({ default_role: 'none', grants });
-    return createRunsRetry({ ...dependencies, mounts, access });
+    return createRunsRetry({ ...dependencies, mounts, access, feeders: new Map() });
   }
 
   /**

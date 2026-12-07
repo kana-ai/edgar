@@ -1,8 +1,11 @@
 import {
+  err,
   inBackground,
   ok,
   runId,
   upstreamId,
+  type Assignee,
+  type CallFailure,
   type Feeder,
   type NoticePerson,
   type ProviderError,
@@ -12,21 +15,46 @@ import {
 } from '@edgar/core';
 import { read, transaction, type Database, type DatabaseFailure } from '@edgar/database';
 import { followThread } from '../delivery/notify';
+import type { OwedTarget } from '../delivery/owed';
 import { stopKey } from '../delivery/turn';
 import { cancelRun } from '../store/cancel';
 import { sql, type RawBuilder } from 'kysely';
 import type { RunStatus } from '../machine/run';
 import { ofCards } from './family';
+import { journalSkips } from './lanes';
 import { fedBy, handOverOf } from './moves';
 
 /** What the journal keeps as the reason a run was cancelled when a person took its card. */
 const takenReason = 'A person took the card.';
 
+/** What the journal keeps as the reason a run was cancelled when its card left Edgar with no person holding it. */
+const leftReason = 'The card is no longer assigned to EDGAR.';
+
+/** What the journal keeps as the reason a write to a run's card was not sent. */
+const heldReason = 'the card is not assigned to EDGAR now';
+
+/** Who took a card from Edgar: the person who holds it now, or no one when nobody holds it. */
+interface Taken {
+  readonly by: NoticePerson | undefined;
+}
+
+/** Who a run of a card's retry chain handed the card to: a member by their email, lowercased, or nobody. */
+type Handed = { readonly kind: 'person'; readonly email: string } | { readonly kind: 'nobody' };
+
 /**
- * The most waiting runs one tick asks about.
- * shortcut: the oldest 200 runs only, page through them when a mount has more runs waiting on people at once.
+ * The most unended runs one tick asks about.
+ * shortcut: the oldest 200 runs only, page through them when a mount has more unended runs at once.
  */
-const waitingLimit = 200;
+const unendedLimit = 200;
+
+/** The run statuses that end a run, whose card no longer needs watching. */
+const endedStatuses: readonly RunStatus[] = ['succeeded', 'failed', 'cancelled'];
+
+/** The most runs a retry chain is followed up, and then down, so a broken chain never loops. */
+const retryDepth = 20;
+
+/** The failure of a write whose skip could not be noted: nothing was sent, so the drain tries it again later. */
+const unnoted: CallFailure = { kind: 'unavailable', retry: 'temporary', progress: 'not_sent' };
 
 /** The feed whose mount is checked: its mount and its name, which cancels as the feeder. */
 interface CheckedFeed {
@@ -35,12 +63,12 @@ interface CheckedFeed {
 }
 
 /**
- * Reads the unfinished runs that wait on a person for a card of the mount, in every project with a feed on it and every project a card was moved to under one of those feeds: the runs the card started and the retries of a run of the card, never a retry of a ticket the mount did not start, which its feeder would not know.
+ * Reads the unended runs of a card of the mount, whatever they wait on or do, in every project with a feed on it and every project a card was moved to under one of those feeds: the runs the card started and the retries of a run of the card, never a retry of a ticket the mount did not start, which its feeder would not know.
  * @param database The typed database.
  * @param feed The polled feed.
  * @returns Each run with its card, or the database failure.
  */
-async function waitingRuns(
+async function unendedRuns(
   database: Database,
   feed: CheckedFeed,
 ): Promise<
@@ -50,13 +78,12 @@ async function waitingRuns(
     open
       .selectFrom('runs')
       .select(['id', 'ticket'])
-      .where('status', '=', 'waiting')
-      .where('waiting_on', '=', 'person')
+      .where('status', 'not in', endedStatuses)
       .where('ticket', 'is not', null)
       .where(fedBy('runs', mountProjects(feed.extension)))
       .where(ofCards(feed.extension))
       .orderBy('id')
-      .limit(waitingLimit)
+      .limit(unendedLimit)
       .execute(),
   );
 }
@@ -69,9 +96,6 @@ async function waitingRuns(
 function mountProjects(extension: string): RawBuilder<string> {
   return sql<string>`SELECT project_id FROM feeds WHERE extension = ${extension} AND archived_at IS NULL`;
 }
-
-/** The run statuses that end a run, whose card no longer needs watching. */
-const endedStatuses: readonly RunStatus[] = ['succeeded', 'failed', 'cancelled'];
 
 /**
  * The most cards one poll reads by id besides the feed's filters.
@@ -109,33 +133,36 @@ export async function watchedCards(
 }
 
 /**
- * Tells each thread that a person took its card and cancels its run, in one transaction; the taken update is keyed as the run's ending, so the cancel adds no second line that it was cancelled; a run that stopped waiting on a person since it was read is left alone.
+ * Cancels each run whose card left Edgar, in one transaction: when a person took the card, its thread hears who, keyed as the run's ending, so the cancel adds no second line that it was cancelled; when no person holds it, the cancel tells the thread itself; a running run is asked to stop at its next check; a run that ended since it was read is left alone.
  * @param database The typed database.
  * @param feed The polled feed.
- * @param taken Each run and the person who took its card.
+ * @param taken Each run and the person who took its card, if any.
  * @param release The release that writes.
  * @returns Nothing, or the database failure.
  */
 async function endTaken(
   database: Database,
   feed: CheckedFeed,
-  taken: readonly { readonly run: RunId; readonly by: NoticePerson }[],
+  taken: readonly (Taken & { readonly run: RunId })[],
   release: string,
 ): Promise<Result<void, DatabaseFailure>> {
   const by = { kind: 'feeder', id: feed.name } as const;
   return transaction(database, async (open) => {
     for (const each of taken) {
-      const waiting = await open
+      const unended = await open
         .selectFrom('runs')
         .select('id')
         .where('id', '=', each.run)
-        .where('waiting_on', '=', 'person')
+        .where('status', 'not in', endedStatuses)
         .forUpdate()
         .executeTakeFirst();
-      if (waiting === undefined) continue;
-      const key = await stopKey(open, each.run, 'ended');
-      await followThread(open, each.run, key, { kind: 'taken', by: each.by });
-      const cancelled = await cancelRun(open, each.run, by, release, { reason: takenReason });
+      if (unended === undefined) continue;
+      if (each.by !== undefined) {
+        const key = await stopKey(open, each.run, 'ended');
+        await followThread(open, each.run, key, { kind: 'taken', by: each.by });
+      }
+      const reason = each.by === undefined ? leftReason : takenReason;
+      const cancelled = await cancelRun(open, each.run, by, release, { reason });
       if (!cancelled.ok) throw new Error(`run ${each.run} of a taken card could not be cancelled`);
     }
     return ok(undefined);
@@ -143,39 +170,75 @@ async function endTaken(
 }
 
 /**
- * Reads the members Edgar itself handed cards of the mount to, each by the run that handed it over, from the card's owed status, which carries the hand-over in the same write, keyed by that run and the card, so a hand-over an earlier run left never counts for a later one.
+ * Reads who Edgar itself handed each run's card to, from the card's owed status of the mount, which carries the hand-over in the same write, when a run of the same retry chain owed it: one query follows each run's chain up to its first run and down to every retry of that, so a retry counts the hand-over of the run it retries, and a hand-over a run of another chain left never counts. A hand back to Edgar that holds only while the member still has the card counts as handed to that member until it lands.
  * @param database The typed database.
- * @param feed The polled feed.
- * @param tickets The cards.
- * @returns Each handed card's member email, lowercased, by `run:card`, or the database failure.
+ * @param extension The mount.
+ * @param runs The runs.
+ * @returns Who each run's chain handed its card to, by run, or the database failure.
  */
 async function handedCards(
   database: Database,
-  feed: CheckedFeed,
-  tickets: readonly UpstreamId[],
-): Promise<Result<ReadonlyMap<string, string>, DatabaseFailure>> {
+  extension: string,
+  runs: readonly RunId[],
+): Promise<Result<ReadonlyMap<string, Handed>, DatabaseFailure>> {
   const rows = await read(database, (open) =>
-    open
-      .selectFrom('owed_writes')
-      .select(['target', 'desired', 'run_id'])
-      .where('extension', '=', feed.extension)
-      .where('slot', '=', 'status')
-      .where('target', 'in', tickets)
-      .where('run_id', 'is not', null)
-      .execute(),
+    sql<{ readonly run: string; readonly desired: unknown }>`
+      WITH RECURSIVE up (start, ticket, id, retry_of, depth) AS (
+        SELECT id, ticket, id, retry_of, 0 FROM runs WHERE id = ANY(${runs}::uuid[])
+        UNION ALL
+        SELECT up.start, up.ticket, runs.id, runs.retry_of, up.depth + 1
+        FROM runs JOIN up ON runs.id = up.retry_of
+        WHERE up.depth < ${retryDepth}
+      ),
+      first AS (SELECT DISTINCT ON (start) start, ticket, id FROM up ORDER BY start, depth DESC),
+      down (start, ticket, id, depth) AS (
+        SELECT start, ticket, id, 0 FROM first
+        UNION ALL
+        SELECT down.start, down.ticket, runs.id, down.depth + 1
+        FROM runs JOIN down ON runs.retry_of = down.id
+        WHERE down.depth < ${retryDepth}
+      )
+      SELECT down.start::text AS run, owed_writes.desired
+      FROM down JOIN owed_writes ON owed_writes.run_id = down.id AND owed_writes.target = down.ticket
+      WHERE owed_writes.extension = ${extension} AND owed_writes.slot = 'status'`.execute(open),
   );
   if (!rows.ok) return rows;
-  const handed = new Map<string, string>();
-  for (const row of rows.value) {
+  const handed = new Map<string, Handed>();
+  for (const row of rows.value.rows) {
     const assignee = handOverOf(row.desired);
-    if (assignee?.kind === 'person')
-      handed.set(`${row.run_id ?? ''}:${row.target}`, assignee.email.toLowerCase());
+    if (assignee?.kind === 'nobody') handed.set(row.run, { kind: 'nobody' });
+    if (assignee?.kind === 'person' || assignee?.kind === 'back')
+      handed.set(row.run, { kind: 'person', email: assignee.email.toLowerCase() });
   }
   return ok(handed);
 }
 
 /**
- * Asks the feeder who has the cards whose runs wait on a person, and ends the runs of the cards a person took; a card still with Edgar, with nobody, with the member that same waiting run handed it to, or not found is left alone, and a feeder that cannot tell is not asked.
+ * Tells whether a card is not Edgar's: it is Edgar's while it is assigned to Edgar, or held by the person, or by nobody, that a run of its retry chain itself handed it to; any other holder is not. A card the tracker does not find tells nothing, as a tracker that cannot answer does, so a lost access never ends runs.
+ * @param assignee Who has the card now, undefined when the tracker did not find it.
+ * @param handed Who a run of the chain handed the card to, if any.
+ * @returns Who took it, or undefined when the card is Edgar's.
+ */
+function takenFrom(assignee: Assignee | undefined, handed: Handed | undefined): Taken | undefined {
+  if (assignee === undefined) return undefined;
+  switch (assignee.kind) {
+    case 'edgar':
+      return undefined;
+    case 'nobody':
+      return handed?.kind === 'nobody' ? undefined : { by: undefined };
+    case 'person': {
+      const email = assignee.person.email?.toLowerCase();
+      const ours = handed?.kind === 'person' && handed.email === email;
+      return ours ? undefined : { by: assignee.person };
+    }
+    default:
+      assignee satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
+/**
+ * Asks the feeder who has the cards of the unended runs, and ends the runs of the cards that are not Edgar's, whether they are pending, running or waiting: a card a person holds, or nobody holds, unless a run of the same retry chain handed it to them. A card assigned to Edgar, and a card the tracker does not find, is left alone, and a feeder that cannot tell is not asked.
  * @param database The typed database.
  * @param feed The polled feed.
  * @param feeder The feed's feeder.
@@ -193,9 +256,9 @@ export async function endTakenRuns(
   },
 ): Promise<Result<void, ProviderError | DatabaseFailure>> {
   if (feeder?.assignees === undefined) return ok(undefined);
-  const waiting = await waitingRuns(database, feed);
-  if (!waiting.ok) return waiting;
-  const runs = waiting.value.flatMap((run) =>
+  const unended = await unendedRuns(database, feed);
+  if (!unended.ok) return unended;
+  const runs = unended.value.flatMap((run) =>
     run.ticket === null ? [] : [{ run: runId.parse(run.id), ticket: upstreamId.parse(run.ticket) }],
   );
   if (runs.length === 0) return ok(undefined);
@@ -203,14 +266,139 @@ export async function endTakenRuns(
   const tickets = [...new Set(runs.map((each) => each.ticket))];
   const assigned = await feeder.assignees(tickets, signal);
   if (!assigned.ok) return assigned;
-  const handed = await handedCards(database, feed, tickets);
+  const handed = await handedCards(
+    database,
+    feed.extension,
+    runs.map((each) => each.run),
+  );
   if (!handed.ok) return handed;
   const taken = runs.flatMap((each) => {
-    const assignee = assigned.value.get(each.ticket);
-    if (assignee?.kind !== 'person') return [];
-    const to = handed.value.get(`${each.run}:${each.ticket}`);
-    const ours = to !== undefined && to === assignee.person.email?.toLowerCase();
-    return ours ? [] : [{ run: each.run, by: assignee.person }];
+    const left = takenFrom(assigned.value.get(each.ticket), handed.value.get(each.run));
+    return left === undefined ? [] : [{ run: each.run, by: left.by }];
   });
   return taken.length === 0 ? ok(undefined) : endTaken(database, feed, taken, options.release);
+}
+
+/** The feeders of the mounts Edgar feeds from, by mount id; only those that tell who has a card are asked. */
+type CardFeeders = ReadonlyMap<string, { readonly feeder: Feeder }>;
+
+/** What the write check needs: the database, the release that writes, and the feeders of the mounts Edgar feeds from. */
+interface HeldCheck {
+  readonly database: Database;
+  readonly release: string;
+  readonly feeders: CardFeeders;
+}
+
+/** A run's card on a mount: the run, the mount and the card's id there. */
+interface RunCard {
+  readonly run: RunId;
+  readonly extension: string;
+  readonly card: string;
+}
+
+/**
+ * Reads whether a card is the run's own card of the mount: the run was started by the card, or is a retry of a run of it, and its ticket is the card; a card the run filed, and the card of an answer or a revision run, is not.
+ * @param database The typed database.
+ * @param card The run, the mount and the card.
+ * @returns The feed the run came from, null when its settings name none, undefined when it is not the run's own card, or the database failure.
+ */
+async function ownCard(
+  database: Database,
+  card: RunCard,
+): Promise<Result<{ readonly feed: string | null } | undefined, DatabaseFailure>> {
+  return read(database, (open) =>
+    open
+      .selectFrom('runs')
+      .select(sql<string | null>`settings->>'feed'`.as('feed'))
+      .where('id', '=', card.run)
+      .where('ticket', '=', card.card)
+      .where(ofCards(card.extension))
+      .executeTakeFirst(),
+  );
+}
+
+/**
+ * Reads whether a run's own card is not Edgar's now, by asking the mount's feeder who has it.
+ * @param database The typed database.
+ * @param feeders The feeders by mount id.
+ * @param card The run, the mount and the card.
+ * @param signal Cancels the feeder's call.
+ * @returns The run's feed and who took the card, undefined when the card is Edgar's, is not the run's own card, or its feeder cannot tell; or the feeder's failure, marked unsent, or the database failure.
+ */
+async function takenCard(
+  database: Database,
+  feeders: CardFeeders,
+  card: RunCard,
+  signal: AbortSignal,
+): Promise<
+  Result<(Taken & { readonly feed: string }) | undefined, ProviderError | DatabaseFailure>
+> {
+  const assignees = feeders.get(card.extension)?.feeder.assignees;
+  if (assignees === undefined) return ok(undefined);
+  const own = await ownCard(database, card);
+  if (!own.ok) return own;
+  if (own.value === undefined) return ok(undefined);
+  const id = upstreamId.parse(card.card);
+  const assigned = await assignees([id], signal);
+  if (!assigned.ok) return err({ ...assigned.error, progress: 'not_sent' });
+  const assignee = assigned.value.get(id);
+  if (assignee?.kind === 'edgar') return ok(undefined);
+  const handed = await handedCards(database, card.extension, [card.run]);
+  if (!handed.ok) return handed;
+  const taken = takenFrom(assignee, handed.value.get(card.run));
+  return ok(taken === undefined ? undefined : { ...taken, feed: own.value.feed ?? card.extension });
+}
+
+/**
+ * Reads whether the card a run works on is not Edgar's now, through the feeder of the mount the card came from, so a retry never starts on a card Edgar no longer holds: it is Edgar's while assigned to Edgar, or held by the person or nobody a run of the run's retry chain handed it to.
+ * @param database The typed database.
+ * @param feeders The feeders by mount id.
+ * @param run The run and its ticket.
+ * @param run.id The run.
+ * @param run.ticket The card the run works on, null for a run of no card.
+ * @param signal Cancels the feeder's call.
+ * @returns Whether the card is not Edgar's, false for a run of no card a feeder can tell about, or the feeder's failure or the database failure.
+ */
+export async function notEdgars(
+  database: Database,
+  feeders: CardFeeders,
+  run: { readonly id: RunId; readonly ticket: string | null },
+  signal: AbortSignal,
+): Promise<Result<boolean, ProviderError | DatabaseFailure>> {
+  const card = run.ticket;
+  if (card === null) return ok(false);
+  for (const extension of feeders.keys()) {
+    const taken = await takenCard(database, feeders, { run: run.id, extension, card }, signal);
+    if (!taken.ok) return taken;
+    if (taken.value !== undefined) return ok(true);
+  }
+  return ok(false);
+}
+
+/**
+ * Checks a run's card before each write to it on a mount Edgar feeds from: when the card is not Edgar's, the write is not sent, its skip is noted on the run's journal, the run ends as its card left Edgar, and the write counts as done so it is never sent again. A card is Edgar's while it is assigned to Edgar, or held by the person or nobody a run of the run's retry chain handed it to. A new card, and a write to any card other than the run's own, goes as it is. A failed read of who holds the card fails the write unsent, so the drain tries it again later and never posts blindly.
+ * @param target The owed-write target.
+ * @param check The database, the release that writes, and the feeders by mount id.
+ * @returns The same target, checking each write to a run's own card.
+ */
+export function heldCards(target: OwedTarget, check: HeldCheck): OwedTarget {
+  const noted = journalSkips(check.database);
+  return {
+    find: async (write, signal) => target.find(write, signal),
+    ...(target.own === undefined ? {} : { own: target.own }),
+    write: async (write, signal) => {
+      const run = write.runId;
+      if (run === null || write.slot === 'file') return target.write(write, signal);
+      const card = { run, extension: write.extension, card: write.target };
+      const taken = await takenCard(check.database, check.feeders, card, signal);
+      if (!taken.ok) return taken;
+      if (taken.value === undefined) return target.write(write, signal);
+      const told = await noted(write, heldReason);
+      if (!told.ok) return err(unnoted);
+      const feed = { extension: write.extension, name: taken.value.feed };
+      const left = [{ run, by: taken.value.by }];
+      const ended = await endTaken(check.database, feed, left, check.release);
+      return ended.ok ? ok(undefined) : ended;
+    },
+  };
 }

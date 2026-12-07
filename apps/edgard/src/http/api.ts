@@ -8,6 +8,7 @@ import {
   type Authentication,
   type Environment,
   type ExtensionMount,
+  type Feeder,
   type MembershipGate,
   type MountContext,
   type PersonalSender,
@@ -137,6 +138,31 @@ function sendersOf(
     const built = mount.notifier?.(host);
     return built?.ok === true && built.value.personal !== undefined ? [built.value.personal] : [];
   });
+}
+
+/**
+ * Builds the feeder of each mount that tells who has a card, so a retry reads whether its card is still EDGAR's; a mount whose feeder does not build or cannot tell is left out.
+ * @param mounts The mounted extensions.
+ * @param context The API's host context.
+ * @param database The API's database.
+ * @param logger The API's log.
+ * @returns The feeders, by mount id.
+ */
+function feedersOf(
+  mounts: readonly ExtensionMount[],
+  context: MountContext,
+  database: Database,
+  logger: Logger,
+): ReadonlyMap<string, { readonly feeder: Feeder }> {
+  const host = { ...mountHost(context.environment, database, mounts, logger, []), ...context };
+  return new Map(
+    mounts.flatMap((mount) => {
+      const built = mount.feeder?.(host);
+      return built?.ok === true && built.value.assignees !== undefined
+        ? [[mount.mountId, { feeder: built.value }] as const]
+        : [];
+    }),
+  );
 }
 
 /**
@@ -305,6 +331,7 @@ function handlerDependencies(api: Held, runsRoot: string | undefined): HandlerDe
     publicAddress: configuration.publicAddress,
     access: workspace.file.access,
     senders: sendersOf(mounts, api.context, database, logger),
+    feeders: feedersOf(mounts, api.context, database, logger),
     ...(runsRoot === undefined ? {} : { runsRoot }),
     ...workspaceDependencies(workspace, environment, mounts),
   };

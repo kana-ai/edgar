@@ -17,8 +17,9 @@ import {
 import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
+import type { OwedTarget, OwedWrite } from '../../src/delivery/owed';
 import { pollFeed } from '../../src/feeds/poll';
-import { watchedCards } from '../../src/feeds/taken';
+import { heldCards, watchedCards } from '../../src/feeds/taken';
 import type { PollOptions } from '../../src/feeds/types';
 import { syncFeeds } from '../../src/feeds/sync';
 import { placeRun, release, seedProject, sendBack, testWorkflow } from '../seed';
@@ -126,7 +127,7 @@ function options(source: Feeder): PollOptions {
 }
 
 /**
- * Creates one project with one feed, archiving the feeds of earlier tests, and polls it once so each card starts a run, then puts every run on a question asked in a thread.
+ * Creates one project with one feed, archiving the feeds of earlier tests, and polls it once, without asking who has a card, so each card starts a run, then puts every run on a question asked in a thread.
  * @param source The feeder.
  * @returns The project.
  */
@@ -138,7 +139,7 @@ async function waitingOnPeople(source: Feeder): Promise<ProjectId> {
   await transaction(database(), async (open) =>
     ok(await syncFeeds(open, [{ projectId: project, feeders }])),
   );
-  await pollFeed(database(), options(source));
+  await pollFeed(database(), options({ poll: source.poll }));
   const runs = await runsOf(project);
   for (const run of runs) {
     await placeRun(database(), runId.parse(run.id), 'running');
@@ -210,17 +211,38 @@ async function takenOf(project: ProjectId) {
     .execute();
 }
 
+/**
+ * Starts a waiting retry of a run, as the retry route makes one, and ends the run it retries.
+ * @param run The run retried.
+ * @returns The retry's id.
+ */
+async function retryOf(run: string): Promise<string> {
+  const copied = await sql<{ readonly id: string }>`
+    INSERT INTO runs (project_id, workflow, workflow_fingerprint, release, trigger_key, title, ticket, budget_micro_usd, deadline_at, deadline_seconds, settings, input, retry_of, retry_from_stage)
+    SELECT project_id, workflow, workflow_fingerprint, release, 'retry:' || id, title, ticket, budget_micro_usd, deadline_at, deadline_seconds, settings, input, id, 0
+    FROM runs WHERE id = ${run}
+    RETURNING id::text AS id`.execute(database());
+  const retry = runId.parse(copied.rows[0]?.id ?? '');
+  await database()
+    .updateTable('runs')
+    .set({ status: 'cancelled', waiting_on: null, wait_signal: null, finished_at: new Date() })
+    .where('id', '=', run)
+    .execute();
+  await placeRun(database(), retry, 'waiting');
+  return retry;
+}
+
 const lead: Assignee = {
   kind: 'person',
   person: { name: 'Lead', email: 'lead@example.com' },
 };
 
 describe('pollFeed on cards a person took', () => {
-  test('tells the thread a person took the card and cancels its run, in one update and not a second that it was cancelled, and leaves the cards still with EDGAR or with nobody alone', async () => {
+  test('tells the thread a person took the card and cancels its run, in one update and not a second that it was cancelled, and leaves the cards still with EDGAR alone', async () => {
     const answers = new Map<UpstreamId, Assignee>([
       [upstreamId.parse('c-1'), lead],
       [upstreamId.parse('c-2'), { kind: 'edgar' }],
-      [upstreamId.parse('c-3'), { kind: 'nobody' }],
+      [upstreamId.parse('c-3'), { kind: 'edgar' }],
     ]);
     const source = feeder(['c-1', 'c-2', 'c-3'], [ok(answers)]);
     const project = await waitingOnPeople(source.feeder);
@@ -296,10 +318,100 @@ describe('pollFeed on cards a person took', () => {
     ]);
   });
 
+  test('cancels a pending run and asks a running run to stop once a person takes their card', async () => {
+    const source = feeder(
+      ['p-1', 'p-2'],
+      [
+        ok(
+          new Map<UpstreamId, Assignee>([
+            [upstreamId.parse('p-1'), lead],
+            [upstreamId.parse('p-2'), lead],
+          ]),
+        ),
+      ],
+    );
+    const project = await waitingOnPeople(source.feeder);
+    const [pending, running] = await runsOf(project);
+    await placeRun(database(), runId.parse(pending?.id ?? ''), 'pending');
+    await placeRun(database(), runId.parse(running?.id ?? ''), 'running');
+    await pollFeed(database(), options(source.feeder));
+    const rows = await database()
+      .selectFrom('runs')
+      .select(['ticket', 'status', sql<boolean>`cancel_requested_at IS NOT NULL`.as('asked')])
+      .where('project_id', '=', project)
+      .orderBy('ticket')
+      .execute();
+    expect(rows).toEqual([
+      { ticket: 'p-1', status: 'cancelled', asked: false },
+      { ticket: 'p-2', status: 'running', asked: true },
+    ]);
+  });
+
+  test('ends the run of a card nobody holds, leaves one the tracker does not find, and leaves one a run of its retry chain handed to nobody', async () => {
+    const nobody: Assignee = { kind: 'nobody' };
+    const answers = new Map<UpstreamId, Assignee>([
+      [upstreamId.parse('n-1'), nobody],
+      [upstreamId.parse('n-3'), nobody],
+    ]);
+    const source = feeder(['n-1', 'n-2', 'n-3'], [ok(answers)]);
+    const project = await waitingOnPeople(source.feeder);
+    const handing = (await runsOf(project))[2];
+    await database()
+      .insertInto('owed_writes')
+      .values({
+        extension: 'cards',
+        target: 'n-3',
+        slot: 'status',
+        desired: jsonb(handOver('none')),
+        run_id: handing?.id ?? null,
+      })
+      .execute();
+    await pollFeed(database(), options(source.feeder));
+    const reasons = await database()
+      .selectFrom('step_events')
+      .innerJoin('runs', 'runs.id', 'step_events.run_id')
+      .select(['runs.ticket', sql<string>`step_events.data->>'reason'`.as('reason')])
+      .where('runs.project_id', '=', project)
+      .where('step_events.type', '=', 'run_cancelled')
+      .orderBy('runs.ticket')
+      .execute();
+    expect((await runsOf(project)).map((run) => [run.ticket, run.status])).toEqual([
+      ['n-1', 'cancelled'],
+      ['n-2', 'waiting'],
+      ['n-3', 'waiting'],
+    ]);
+    expect(reasons).toEqual([
+      { ticket: 'n-1', reason: 'The card is no longer assigned to EDGAR.' },
+    ]);
+    expect(
+      (await takenOf(project)).filter((row) => JSON.stringify(row.payload).includes('"taken"')),
+    ).toEqual([]);
+  });
+
+  test('leaves the retry of a run that handed its card to the member who holds it now, since that hand-over is its own chain', async () => {
+    const source = feeder(['r-1'], [ok(new Map([[upstreamId.parse('r-1'), lead]]))]);
+    const project = await waitingOnPeople(source.feeder);
+    const first = runId.parse((await runsOf(project))[0]?.id ?? '');
+    await database()
+      .insertInto('owed_writes')
+      .values({
+        extension: 'cards',
+        target: 'r-1',
+        slot: 'status',
+        desired: jsonb(handOver('person:lead@example.com')),
+        run_id: first,
+      })
+      .execute();
+    const retry = await retryOf(first);
+    await pollFeed(database(), options(source.feeder));
+    expect(await statusOf(retry)).toBe('waiting');
+  });
+
   test('cancels the run once a person takes a card an earlier run handed to them, since this run handed it to nobody', async () => {
     const lead3 = { name: 'Lead', email: 'lead@example.com' };
     const answers = new Map<UpstreamId, Assignee>([
       [upstreamId.parse('h-3'), { kind: 'person', person: lead3 }],
+      [upstreamId.parse('h-4'), { kind: 'edgar' }],
     ]);
     const source = feeder(['h-3', 'h-4'], [ok(answers)]);
     const project = await waitingOnPeople(source.feeder);
@@ -520,5 +632,136 @@ describe('pollFeed on a card moved to a project that reads no feed of its mount'
     const moved = await movedOut(project, 'm-2');
     await pollFeed(database(), options(closing));
     expect(await statusOf(moved)).toBe('cancelled');
+  });
+});
+
+/**
+ * An owed write of a run to a card of the cards mount.
+ * @param run The run that owes it.
+ * @param target The card.
+ * @param slot The slot.
+ * @returns The claimed write.
+ */
+function owedOf(run: string, target: string, slot = 'comment:question'): OwedWrite {
+  return {
+    id: '0195f0a0-0000-7000-8000-0000000000aa',
+    extension: 'cards',
+    target,
+    slot,
+    desired: 'I need your answer.',
+    version: 1,
+    runId: runId.parse(run),
+    attempts: 1,
+    possiblySent: false,
+    lease: { epoch: 1, tokenHash: Buffer.from('lease') },
+  };
+}
+
+/**
+ * An owed-write target that records the cards each write was sent to.
+ * @returns The target and the cards written.
+ */
+function recording(): { readonly target: OwedTarget; readonly sent: string[] } {
+  const sent: string[] = [];
+  return {
+    sent,
+    target: {
+      find: async () => ok('absent'),
+      write: async (write) => {
+        sent.push(write.target);
+        return ok(undefined);
+      },
+    },
+  };
+}
+
+/**
+ * Checks writes through the cards mount's feeder.
+ * @param target The owed-write target.
+ * @param source The feeder.
+ * @returns The checking target.
+ */
+function checked(target: OwedTarget, source: Feeder): OwedTarget {
+  return heldCards(target, {
+    database: database(),
+    release,
+    feeders: new Map([['cards', { feeder: source }]]),
+  });
+}
+
+const signal = new AbortController().signal;
+
+describe('heldCards', () => {
+  test('sends nothing to a card a person took, notes why on the run, ends the run and counts the write as done', async () => {
+    const source = feeder(['k-1'], [ok(new Map([[upstreamId.parse('k-1'), lead]]))]);
+    const project = await waitingOnPeople(source.feeder);
+    const run = (await runsOf(project))[0]?.id ?? '';
+    const sink = recording();
+    const written = await checked(sink.target, source.feeder).write(owedOf(run, 'k-1'), signal);
+    const skips = await database()
+      .selectFrom('step_events')
+      .select('data')
+      .where('run_id', '=', run)
+      .where('type', '=', 'delivery_skipped')
+      .execute();
+    expect(written).toEqual(ok(undefined));
+    expect(sink.sent).toEqual([]);
+    expect(skips).toEqual([
+      {
+        data: {
+          mount: 'cards',
+          target: 'k-1',
+          slot: 'comment:question',
+          reason: 'the card is not assigned to EDGAR now',
+        },
+      },
+    ]);
+    expect(await statusOf(run)).toBe('cancelled');
+  });
+
+  test("sends to a card with Edgar, to one the run's retry chain handed to the member who holds it, and to a card other than the run's own without asking", async () => {
+    const answers = new Map<UpstreamId, Assignee>([
+      [upstreamId.parse('s-1'), { kind: 'edgar' }],
+      [upstreamId.parse('s-2'), lead],
+    ]);
+    const source = feeder(['s-1', 's-2'], [ok(answers)]);
+    const project = await waitingOnPeople(source.feeder);
+    const [withEdgar, handed] = await runsOf(project);
+    await database()
+      .insertInto('owed_writes')
+      .values({
+        extension: 'cards',
+        target: 's-2',
+        slot: 'status',
+        desired: jsonb(handOver('person:lead@example.com')),
+        run_id: handed?.id ?? null,
+      })
+      .execute();
+    const retry = await retryOf(handed?.id ?? '');
+    const sink = recording();
+    const target = checked(sink.target, source.feeder);
+    for (const write of [
+      owedOf(withEdgar?.id ?? '', 's-1'),
+      owedOf(retry, 's-2', 'status'),
+      owedOf(withEdgar?.id ?? '', 'filed-1'),
+    ])
+      expect(await target.write(write, signal)).toEqual(ok(undefined));
+    expect(sink.sent).toEqual(['s-1', 's-2', 'filed-1']);
+    expect(source.asked).toEqual([['s-1'], ['s-2']]);
+    expect(await statusOf(retry)).toBe('waiting');
+  });
+
+  test('fails the write unsent, sending nothing, when the tracker cannot tell who has the card', async () => {
+    const source = feeder(['f-1'], [err(rateLimited)]);
+    const project = await waitingOnPeople(source.feeder);
+    const run = (await runsOf(project))[0]?.id ?? '';
+    const sink = recording();
+    const written = await checked(sink.target, source.feeder).write(owedOf(run, 'f-1'), signal);
+    expect(written).toMatchObject({
+      ok: false,
+      error: { code: 'error_tracker_rate_limited', retry: 'temporary', progress: 'not_sent' },
+    });
+    expect(sink.sent).toEqual([]);
+    expect(await statusOf(run)).toBe('waiting');
   });
 });
