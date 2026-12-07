@@ -37,7 +37,7 @@ export interface FoundToken {
   readonly access: 'read' | 'write';
 }
 
-/** Finds the member of a token that is not revoked, by the SHA-256 of its text; undefined when no such token is stored. */
+/** Finds the member of a token that is not revoked or expired, by the SHA-256 of its text; undefined when no such token is stored. */
 export type FindToken = (hash: Buffer) => Promise<Result<FoundToken | undefined, Problem>>;
 
 /**
@@ -45,8 +45,16 @@ export type FindToken = (hash: Buffer) => Promise<Result<FoundToken | undefined,
  * @param token The token's text.
  * @returns Its SHA-256.
  */
-function hashOf(token: string): Buffer {
+export function hashOf(token: string): Buffer {
   return createHash('sha256').update(token).digest();
+}
+
+/**
+ * Makes a new token's text: `edgar_pat_` and 32 random bytes, so logs, transcripts and pushes redact it like every token.
+ * @returns The text.
+ */
+export function mintToken(): string {
+  return `edgar_pat_${randomBytes(32).toString('base64url')}`;
 }
 
 /**
@@ -100,7 +108,7 @@ async function markUsed(database: Database, id: string): Promise<Result<undefine
 }
 
 /**
- * Builds the token store over the database: a token that is not revoked, of a member not taken out, and its last use written at most once a minute by the database clock; a failed lookup is logged and answered, a failed write is logged and never refuses the request.
+ * Builds the token store over the database: a token that is not revoked or expired, of a member not taken out, and its last use written at most once a minute by the database clock; a failed lookup is logged and answered, a failed write is logged and never refuses the request.
  * @param database The typed database.
  * @param log Where a failed lookup or write goes.
  * @returns The store.
@@ -114,6 +122,12 @@ export function createFindToken(database: Database, log: Logger): FindToken {
         .select(['access_tokens.id', 'access_tokens.access', 'members.identity', 'members.email'])
         .where('access_tokens.hash', '=', hash)
         .where('access_tokens.revoked_at', 'is', null)
+        .where((token) =>
+          token.or([
+            token('access_tokens.expires_at', 'is', null),
+            token('access_tokens.expires_at', '>', sql<Date>`now()`),
+          ]),
+        )
         .where('members.archived_at', 'is', null)
         .executeTakeFirst(),
     );
@@ -205,7 +219,7 @@ export function createTokensCreate(
     if (input.access === 'write' && !context.scope.holdsAtLeast('operator')) {
       return err(problem(errors, 'error_token_write_denied'));
     }
-    const token = `edgar_pat_${randomBytes(32).toString('base64url')}`;
+    const token = mintToken();
     const row = await read(database, (writer) =>
       writer
         .insertInto('access_tokens')

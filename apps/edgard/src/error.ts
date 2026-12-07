@@ -536,7 +536,8 @@ export const errors = {
   },
   error_token_invalid: {
     kind: 'unauthenticated',
-    description: 'The request carries no access token EDGAR knows, or the token was revoked.',
+    description:
+      'The request carries no access token EDGAR knows, or the token was revoked or expired.',
     fix: 'Send the header Authorization: Bearer with a token from Settings, Connections that is not revoked.',
   },
   error_token_member_only: {
@@ -554,6 +555,16 @@ export const errors = {
     kind: 'not_found',
     description: 'No access token #{token} is yours.',
     fix: 'Pick one of your own tokens in Settings, Connections.',
+  },
+  error_connection_client_unknown: {
+    kind: 'not_found',
+    description: 'The app that asked to connect is not registered with EDGAR.',
+    fix: 'Start the connection again from your app.',
+  },
+  error_connection_redirect_mismatch: {
+    kind: 'invalid',
+    description: 'The app asked to return to an address it did not register.',
+    fix: 'Start the connection again from your app. If it keeps failing, tell the app maker.',
   },
   error_chat_send_denied: {
     kind: 'denied',

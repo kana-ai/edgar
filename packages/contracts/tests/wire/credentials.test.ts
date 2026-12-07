@@ -3,6 +3,7 @@ import {
   AccessTokenCreated,
   Credential,
   CredentialInput,
+  RedirectUri,
   TokenInput,
   WorkspaceKey,
 } from '../../src/wire/credentials';
@@ -123,5 +124,36 @@ describe('AccessTokenCreated', () => {
       'A'.repeat(53),
     ].map((token) => AccessTokenCreated.safeParse({ ...base, token }).success);
     expect(results).toEqual([true, false, false]);
+  });
+});
+
+describe('RedirectUri', () => {
+  it('takes https, plain http on loopback and an app scheme, and refuses any other address', () => {
+    const results = [
+      'https://chat.example.com/oauth/callback',
+      'http://127.0.0.1:33418/callback',
+      'http://localhost:4000/callback',
+      'http://[::1]/callback',
+      'acme-desk://callback.acme/oauth/callback',
+      'http://example.com/callback',
+      'https://example.com/callback#done',
+      'javascript:alert(1)',
+      'data:text/html,hi',
+      'file:///etc/passwd',
+      'not an address',
+    ].map((address) => RedirectUri.safeParse(address).success);
+    expect(results).toEqual([
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
   });
 });

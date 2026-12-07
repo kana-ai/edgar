@@ -26,12 +26,15 @@ export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
 export interface AccessTokens {
   access: string;
+  client_id: string | null;
   created_at: Generated<Timestamp>;
+  expires_at: Timestamp | null;
   hash: Buffer;
   id: Generated<string>;
   last_used_at: Timestamp | null;
   member_id: string;
   name: string;
+  refresh_hash: Buffer | null;
   revoked_at: Timestamp | null;
 }
 
@@ -299,6 +302,23 @@ export interface MemoryScopes {
   id: Generated<string>;
   project_id: string;
   revision: Generated<number>;
+}
+
+export interface OauthClients {
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  name: string;
+  redirect_uris: string[];
+}
+
+export interface OauthCodes {
+  access: string;
+  challenge: string;
+  client_id: string;
+  expires_at: Timestamp;
+  hash: Buffer;
+  member_id: string;
+  redirect_uri: string;
 }
 
 export interface Outbox {
@@ -609,6 +629,8 @@ export interface DB {
   members: Members;
   memories: Memories;
   memory_scopes: MemoryScopes;
+  oauth_clients: OauthClients;
+  oauth_codes: OauthCodes;
   outbox: Outbox;
   owed_writes: OwedWrites;
   own_comments: OwnComments;

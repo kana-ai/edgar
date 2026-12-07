@@ -1,12 +1,12 @@
 # @edgar/edgard
 
-The `edgard` server. It serves the HTTP API, `/mcp` and `/health`, and runs the engine, the feeds, the model proxy and agent sessions.
+The `edgard` server. It serves the HTTP API, `/mcp`, its OAuth endpoints and `/health`, and runs the engine, the feeds, the model proxy and agent sessions.
 
 ## What it exports
 
 Nothing to import. `bun run edgard <role>` at the root of the repository runs `src/main.ts`. The roles, from `src/process/roles.ts`:
 
-- `serve`: the HTTP API and `/mcp`.
+- `serve`: the HTTP API, `/mcp` and, when `EDGAR_PUBLIC_URL` and `EDGAR_WEB_URL` are set, the OAuth metadata and endpoints MCP clients connect with ([Connect an MCP client](../../docs/guides/mcp.md)).
 - `work`: the engine.
 - `all`: both. It is the default when no role is given, for one process on a laptop.
 - `workers`: prints how many worker processes `[workers] processes` resolves to.

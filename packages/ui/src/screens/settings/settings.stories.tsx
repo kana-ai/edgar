@@ -775,7 +775,7 @@ export const Connections: Story = {
   args: { page: 'connections' },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByRole('heading', { name: 'Your tokens' })).toBeVisible();
+    await expect(canvas.getByRole('heading', { name: 'Your tokens and apps' })).toBeVisible();
     await expect(
       canvas.getByText('Acts with your roles · made Mon · last used 10:02'),
     ).toBeVisible();
@@ -802,10 +802,9 @@ export const MakeToken: Story = {
     await expect(args.onMakeToken).toHaveBeenCalledWith({ name: 'laptop', access: 'write' });
     const shown = await dialogOf(canvasElement);
     await expect(await shown.findByRole('heading', { name: 'Copy your token now' })).toBeVisible();
-    const command = `claude mcp add --transport http edgar https://edgar.acme.dev/mcp --header "Authorization: Bearer ${MADE_TOKEN}"`;
-    await expect(shown.getByText(command)).toBeVisible();
-    await userEvent.click(shown.getByRole('button', { name: 'Copy: Connect Claude Code' }));
-    await expect(args.onCopy).toHaveBeenCalledWith(command);
+    await expect(shown.getByText(MADE_TOKEN)).toBeVisible();
+    await userEvent.click(shown.getByRole('button', { name: 'Copy: Server address' }));
+    await expect(args.onCopy).toHaveBeenCalledWith('https://edgar.acme.dev/mcp');
     await userEvent.click(shown.getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(body(canvasElement).queryByRole('alertdialog')).toBeNull());
   },
@@ -826,11 +825,7 @@ export const ConnectionsEmpty: Story = {
     const dialog = await dialogOf(canvasElement);
     await userEvent.type(dialog.getByLabelText('Name'), 'desk');
     await userEvent.click(dialog.getByRole('button', { name: 'Make token' }));
-    await expect(
-      await dialog.findByText(
-        `claude mcp add --transport http edgar <EDGAR address>/mcp --header "Authorization: Bearer ${MADE_TOKEN}"`,
-      ),
-    ).toBeVisible();
+    await expect(await dialog.findByText('<EDGAR address>/mcp')).toBeVisible();
   },
 };
 
