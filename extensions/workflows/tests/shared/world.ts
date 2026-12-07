@@ -632,7 +632,9 @@ function forge(state: World): Forge {
       state.log.push(`forge:log:${check}`);
       return state.logTail;
     },
-    ready: async () => {
+    ready: async (repository) => {
+      if (repository !== state.project.repository)
+        return logged(state, `forge:ready:${repository}`, undefined);
       state.open = { ...ownPull(state), draft: false };
       return logged(state, 'forge:ready', undefined);
     },

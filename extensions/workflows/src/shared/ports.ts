@@ -120,6 +120,8 @@ export interface PartEnded {
   readonly fix?: string;
   /** Set when the run declined only because it heard another member's decline, which the others then never judge again as a premise of its own. */
   readonly followed?: true;
+  /** The head a ready pull request is ready on, so a part tells ready again after a new commit. */
+  readonly head?: string;
 }
 
 /** Another member's ending as a member of a change across repositories hears it: the run that ended, by which each ending is told once, and its project. */

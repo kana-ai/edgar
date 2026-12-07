@@ -131,10 +131,14 @@ export function siblingsOf(state: z.infer<typeof Planned>): readonly ProjectFact
  * @returns Each part, in the plan's order.
  */
 export function partsOf(state: z.infer<typeof Planned>, pulls: readonly PartPull[]): PartPull[] {
-  return siblingsOf(state).map((repository) => {
-    const pull = pulls.find((entry) => entry.repository === repository);
-    return { repository, url: pull?.url ?? null, ending: pull?.ending ?? null };
-  });
+  return siblingsOf(state).map(
+    (repository) =>
+      pulls.find((entry) => entry.repository === repository) ?? {
+        repository,
+        url: null,
+        ending: null,
+      },
+  );
 }
 
 /**
@@ -296,6 +300,29 @@ export function standOf(members: readonly PartPull[]): ChangeStand {
 export function mergedAll(members: readonly PartPull[]): boolean {
   return members.every((member) =>
     ['merged', 'declined', 'covered'].includes(member.ending?.ending ?? 'open'),
+  );
+}
+
+/**
+ * Tells whether every other member of a change is ready for review together: it told the run that planned the change that its pull request is ready, or it merged or ended declined or covered.
+ * @param members The other members.
+ * @returns True when every one is.
+ */
+export function readyAll(members: readonly PartPull[]): boolean {
+  return members.every((member) => member.ready === true || mergedAll([member]));
+}
+
+/**
+ * Lists the other members whose pull requests the run that planned the change cannot reach, since the forge each is on is mounted nowhere it can use, so each stays as its part left it.
+ * @param ports The forges.
+ * @param members The other members.
+ * @returns Their repositories.
+ */
+export function apartOf(ports: Pick<CardPorts, 'forges'>, members: readonly PartPull[]): string[] {
+  return members.flatMap((member) =>
+    member.url !== null && member.mount !== undefined && !ports.forges.has(member.mount)
+      ? [member.repository]
+      : [],
   );
 }
 

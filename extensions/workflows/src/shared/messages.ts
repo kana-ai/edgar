@@ -352,6 +352,7 @@ function changeList(lines: readonly ChangeLine[]): string[] {
  * The comment a card gets once every repository of its change across repositories opened its pull request or ended declined or covered, in place of each part's own: every repository with its pull request and what it changes, each repository the card did not name with the plan's reason, then what checked the change of the run that planned it, as `openedText` says.
  * @param lines The repositories, the run's own first.
  * @param added The repositories the card does not name.
+ * @param apart The repositories whose pull requests are ready on their own, which the run cannot mark ready.
  * @param ran What Edgar's checks ran in the run's own repository, from `ranOf`.
  * @param ci What CI said there.
  * @param behalf The name of whoever the card is a request of.
@@ -360,6 +361,7 @@ function changeList(lines: readonly ChangeLine[]): string[] {
 export function changeOpenedText(
   lines: readonly ChangeLine[],
   added: readonly AddedRepository[],
+  apart: readonly string[],
   ran: { readonly text: string; readonly any: boolean; readonly onBase?: string },
   ci: 'passed' | 'shown' | 'none',
   behalf: string | undefined,
@@ -380,6 +382,7 @@ export function changeOpenedText(
       (repository) =>
         `The card does not name ${repository.repository}. I added it because the change needs it there: ${sentence(cutAtWord(repository.because, 300))}`,
     ),
+    ...apart.map((repository) => `${repository}'s pull request is ready on its own.`),
     `In ${own}: ${ran.text}${ran.onBase === undefined || ran.onBase === '' ? '' : ` ${ran.onBase}`} ${after}`,
     'They need a review, and they should be merged together, so no repository gets only part of the change.',
   ].join('\n');

@@ -19,6 +19,12 @@ import { failure } from './records';
 /** The pull request a draft step stored. */
 const DraftPull = z.object({ pull: z.object({ url: z.string().min(1) }) });
 
+/** Where a run's drafted pull request is, as its draft step's output keeps it: its number and the forge mount of its project. */
+const DraftWhere = z.object({
+  pull: z.object({ number: PullWatch.shape.number }),
+  project: z.object({ mount: PullWatch.shape.mount }),
+});
+
 /** The part of a run's input that names the run that planned its change. */
 const PartInput = z.object({ part: z.object({ of: runId }) });
 
@@ -172,7 +178,8 @@ export function endPartOf(): CardPorts['endPart'] {
       const sent = await sendSignal(open, {
         runId: member,
         name: partEndedSignal,
-        dedupeKey: ended.ending === 'ready' ? `${context.runId}:ready` : context.runId,
+        dedupeKey:
+          ended.ending === 'ready' ? `${context.runId}:ready:${ended.head ?? ''}` : context.runId,
         payload,
         sender: { kind: 'engine', id: 'parts' },
         release: own.release,
@@ -245,10 +252,11 @@ interface PartRow {
   readonly failure: unknown;
   readonly draft: unknown;
   readonly ended: unknown;
+  readonly ready: boolean;
 }
 
 /**
- * Lists the other runs of a run's change by repository: the run that planned the change and each part's run, the newest run in each project, so a part retried after it ended is judged by its retry, and a part a retry of the run that planned the change started again stands in for the one an earlier attempt started, by the repository of its project, with the address that attempt's latest draft step stored and how it ended without one, as its signal or its failure says; the run's own attempts are left out.
+ * Lists the other runs of a run's change by repository: the run that planned the change and each part's run, the newest run in each project, so a part retried after it ended is judged by its retry, and a part a retry of the run that planned the change started again stands in for the one an earlier attempt started, by the repository of its project, with the address, number and forge mount that attempt's latest draft step stored, how it ended without one, as its signal or its failure says, and whether it told this run its pull request is ready; the run's own attempts are left out.
  * shortcut: the part runs are found by trigger key across projects, with no index on that alone; add one if the runs table grows past a scan per ready step.
  * @param open The transaction.
  * @param projects The workspace's projects.
@@ -281,7 +289,8 @@ async function partsIn(
     )
     SELECT DISTINCT ON (runs.project_id) projects.slug, runs.status, runs.failure,
       (SELECT s.output FROM steps s WHERE s.run_id = runs.id AND s.name = 'draft' AND s.output IS NOT NULL ORDER BY s.seq DESC LIMIT 1) AS draft,
-      (SELECT g.payload FROM signals g WHERE g.run_id = ${self} AND g.name = ${partEndedSignal} AND g.status <> 'refused' AND g.dedupe_key = runs.id::text LIMIT 1) AS ended
+      (SELECT g.payload FROM signals g WHERE g.run_id = ${self} AND g.name = ${partEndedSignal} AND g.status <> 'refused' AND g.dedupe_key = runs.id::text LIMIT 1) AS ended,
+      EXISTS (SELECT 1 FROM signals g WHERE g.run_id = ${self} AND g.name = ${partEndedSignal} AND g.status <> 'refused' AND starts_with(g.dedupe_key, runs.id::text || ':ready:')) AS ready
     FROM members m
     JOIN runs ON runs.id = m.id
     JOIN projects ON projects.id = runs.project_id
@@ -327,6 +336,7 @@ function pullOf(
     readonly status: string;
     readonly failure: unknown;
     readonly ended: unknown;
+    readonly ready: boolean;
   },
 ): PartPull[] {
   const first = projects.find((project) => project.file.project.name === row.slug)?.file
@@ -336,7 +346,15 @@ function pullOf(
   );
   const url = DraftPull.safeParse(row.draft).data?.pull.url ?? null;
   const ending = endingOf(row);
-  return repository.success && (url !== null || ending !== null)
-    ? [{ repository: repository.data, url, ending }]
-    : [];
+  if (!repository.success || (url === null && ending === null)) return [];
+  const where = DraftWhere.safeParse(row.draft).data;
+  return [
+    {
+      repository: repository.data,
+      url,
+      ending,
+      ...(where === undefined ? {} : { number: where.pull.number, mount: where.project.mount }),
+      ...(row.ready ? { ready: true as const } : {}),
+    },
+  ];
 }

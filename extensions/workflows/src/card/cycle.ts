@@ -52,10 +52,13 @@ import { carried } from '../shared/reply';
 import { retaken } from './collect';
 import {
   addedOf,
+  apartOf,
   changeLines,
   isPremise,
   membersOf,
   mergedAll,
+  partsOf,
+  readyAll,
   siblingsOf,
   standOf,
   stoppedOf,
@@ -647,7 +650,7 @@ function askedOn(state: DraftedState): DraftedState['asks'] {
 }
 
 /**
- * Writes CI's outcome into the body, then marks the pull request as Edgar decides: ready once CI decided so, unless the verifier held the change, also after it judged the change again with CI's result; a draft for a held change or one CI stopped, as a later push can find it ready. A pull request merged or closed meanwhile goes straight back to the merge wait, which hears it. A branch head that moved past the head CI and the verifier decided on, as a push nobody handed over yet makes, is held as unjudged, so the pull request stays a draft until the merge wait decides on that head. A draft or ready a person set holds only on the head Edgar last decided on; on every new head Edgar decides afresh, and keeps the choice it overrode for the card. A forge that cannot turn one back into a draft leaves it as it is; a cycle that never decided ends the run.
+ * Writes CI's outcome into the body, then marks the pull request as Edgar decides, as `heldForChange` holds it for a change across repositories, whose pull requests all turn ready together, as `releasedMembers` says: ready once CI decided so, unless the verifier held the change, also after it judged the change again with CI's result; a draft for a held change or one CI stopped, as a later push can find it ready. A pull request merged or closed meanwhile goes straight back to the merge wait, which hears it. A branch head that moved past the head CI and the verifier decided on, as a push nobody handed over yet makes, is held as unjudged, so the pull request stays a draft until the merge wait decides on that head. A draft or ready a person set holds only on the head Edgar last decided on; on every new head Edgar decides afresh, and keeps the choice it overrode for the card. A forge that cannot turn one back into a draft leaves it as it is; a cycle that never decided ends the run.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The drafted state after the CI cycles.
@@ -674,11 +677,17 @@ export async function readied(
   if (pull.value.state !== 'open') return ok(watchOf(state));
   const { overrode: _overrode, ...fresh } = state;
   const judged = pull.value.headSha === state.head ? fresh : heldUnjudged(fresh);
-  const marks = marksOf(judged, pull.value);
+  const members = await changeMembersOf(ports, context, judged);
+  if (!members.ok) return members;
+  const marks = heldForChange(judged, members.value, marksOf(judged, pull.value));
   const edited = await described(ports, context, forge.value, judged, outcome, signal, marks.left);
   if (!edited.ok) return edited;
   await reviewNoted(ports, context, forge.value, judged, pull.value.headSha, signal);
   if (marks.left !== undefined) return ok(judged);
+  if (marks.decided === 'ready' && members.value.length > 0 && readyAll(members.value)) {
+    const released = await releasedMembers(ports, members.value, signal);
+    if (!released.ok) return released;
+  }
   const repository = state.project.repository;
   const marked = await markedAs(forge.value, repository, state.pull.number, marks, signal);
   if (!marked.ok) return marked;
@@ -686,6 +695,64 @@ export async function readied(
   const asked = await reviewAsked(forge.value, context, judged, marked.value, signal);
   if (!asked.ok) return asked;
   return ok({ ...judged, marked: marked.value, markedAt: pull.value.headSha, ...overrode });
+}
+
+/**
+ * Reads the other members of a change across repositories for the run that planned it; a part and a run in one repository read none.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The drafted state.
+ * @returns The members, or the failure.
+ */
+async function changeMembersOf(
+  ports: CardPorts,
+  context: StepContext,
+  state: DraftedState,
+): Promise<Result<PartPull[], CallFailure>> {
+  if (!speaks(state) || siblingsOf(state).length === 0) return ok([]);
+  const pulls = await ports.parts(context);
+  return pulls.ok ? ok(partsOf(state, pulls.value)) : pulls;
+}
+
+/**
+ * Holds the pull request of a change across repositories as a draft while Edgar would mark it ready, so every pull request of the change turns ready together: a part's always, since the run that planned the change marks it, and that run's own until every other member is ready, as `readyAll` says. A part takes a ready mark the run that planned the change made as Edgar's own decision, never as a person's, so a later decision may turn it back.
+ * @param state The drafted state.
+ * @param members The other members, read by the run that planned the change.
+ * @param marks The marks as Edgar reads them for a pull request on its own.
+ * @returns The marks for the change.
+ */
+function heldForChange(state: DraftedState, members: readonly PartPull[], marks: Marks): Marks {
+  const part = !speaks(state);
+  if (!part && members.length === 0) return marks;
+  const own = part ? { ...marks, changed: false, left: undefined } : marks;
+  const waits = part || !readyAll(members);
+  return own.decided === 'ready' && own.now === 'draft' && waits
+    ? { ...own, decided: 'draft' }
+    : own;
+}
+
+/**
+ * Marks ready the pull request of every other member that told the run that planned the change it is ready, on the forge its project uses, before that run marks its own; one already ready, merged or closed is left, and so is one on a forge the run cannot reach or that refuses, which stays as its part left it.
+ * @param ports The forges.
+ * @param members The other members.
+ * @param signal Stops the calls.
+ * @returns Nothing, or a temporary failure, after which the step is tried again.
+ */
+async function releasedMembers(
+  ports: Pick<CardPorts, 'forges'>,
+  members: readonly PartPull[],
+  signal: AbortSignal,
+): Promise<Result<void, CallFailure>> {
+  for (const member of members) {
+    const forge = member.mount === undefined ? undefined : ports.forges.get(member.mount);
+    if (member.ready !== true || member.number === undefined || forge === undefined) continue;
+    const pull = await forge.pull(member.repository, member.number, signal);
+    if (!pull.ok && pull.error.retry === 'temporary') return pull;
+    if (!pull.ok || pull.value.state !== 'open' || !pull.value.draft) continue;
+    const readied = await forge.ready(member.repository, member.number, signal);
+    if (!readied.ok && readied.error.retry === 'temporary') return readied;
+  }
+  return ok(undefined);
 }
 
 /**
@@ -812,7 +879,8 @@ async function announce(
     return state;
   }
   if (first && stand === 'waiting') return state;
-  const announcement = Announcement.decided(first, now, () => firstWords(state, members));
+  const apart = apartOf(ports, members);
+  const announcement = Announcement.decided(first, now, () => firstWords(state, members, apart));
   if (announcement === undefined) return state;
   await announced(ports, context, state, announcement);
   if (!first) return state;
@@ -820,12 +888,12 @@ async function announce(
 }
 
 /**
- * Tells the run that planned a change across repositories, once, that this part's pull request is ready for review, in place of the announcement a part never makes; a draft tells nothing yet.
+ * Tells the run that planned a change across repositories that this part's pull request is ready for review, in place of the announcement a part never makes, once for each head Edgar would mark it ready on, though it stays a draft until that run marks every pull request of the change ready, as `heldForChange` says; once it is ready, the merge wait no longer listens for a ready mark.
  * @param ports The ports.
  * @param context The step's context, whose transaction the signal joins.
  * @param state The part's drafted state.
  * @param now What the pull request is now.
- * @returns The state, marked told once it was.
+ * @returns The state, marked told once its pull request is ready.
  */
 async function toldReady(
   ports: CardPorts,
@@ -833,9 +901,9 @@ async function toldReady(
   state: DraftedState,
   now: Marked,
 ): Promise<DraftedState> {
-  if (now !== 'ready' || state.unannounced !== true) return state;
-  await ports.endPart(context, { ending: 'ready', reason: state.pull.url });
-  return { ...state, unannounced: false };
+  if (decisionOf(state) === 'ready')
+    await ports.endPart(context, { ending: 'ready', reason: state.pull.url, head: state.head });
+  return now === 'ready' && state.unannounced === true ? { ...state, unannounced: false } : state;
 }
 
 /**
@@ -913,9 +981,14 @@ export async function announceEnded(
  * What the first announcement says: the card's comment that the pull request is open, in words that fit what checked it, what CI said and how many images of the change it shows, or for a change across repositories the one comment that lists every repository with its pull request, as `changeOpenedText` says, and the ready notice with the project's notices whose paths the change touched.
  * @param state The drafted state.
  * @param members The other members of a change across repositories, none for a change in one.
+ * @param apart The members whose pull requests are ready on their own, as `apartOf` says.
  * @returns The words.
  */
-function firstWords(state: DraftedState, members: readonly PartPull[] = []): FirstWords {
+function firstWords(
+  state: DraftedState,
+  members: readonly PartPull[] = [],
+  apart: readonly string[] = [],
+): FirstWords {
   const link = pullLink(state.project.repository, state.pull);
   const behalf = state.input.item.requestedBy?.name;
   const images = (state.evidence ?? []).reduce(
@@ -934,6 +1007,7 @@ function firstWords(state: DraftedState, members: readonly PartPull[] = []): Fir
       : changeOpenedText(
           changeLines(state, link, members),
           addedOf(state),
+          apart,
           ranOf(state),
           ciWord(state),
           behalf,
@@ -1226,6 +1300,8 @@ async function partEndedOn(
   const premises = heard.filter(isPremise);
   if (premises.length === 0 || next.vetting.partEndings === undefined) {
     const now = word.draft === undefined ? (state.marked ?? decisionOf(state)) : markOf(word.draft);
+    if (now === 'draft' && decisionOf(next) === 'ready' && (await releasable(ports, context, next)))
+      return new Jump('ready', next);
     return new Jump('merge', watchOf(await announce(ports, context, state, now)));
   }
   const done = partMarkText(ports, next, word);
@@ -1234,6 +1310,22 @@ async function partEndedOn(
     await comment(ports, context, next, event, partEndedText(ended, done));
   }
   return new Jump('ready', next);
+}
+
+/**
+ * Tells whether the run that planned a change across repositories may now mark every pull request of it ready: every other member is ready, as `readyAll` says.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The drafted state.
+ * @returns True when it may.
+ */
+async function releasable(
+  ports: CardPorts,
+  context: LocalContext,
+  state: DraftedState,
+): Promise<boolean> {
+  const members = await membersOf(ports, context, state);
+  return members.length > 0 && readyAll(members);
 }
 
 /**

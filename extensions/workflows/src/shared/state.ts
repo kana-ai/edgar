@@ -641,11 +641,14 @@ const PartEnding = z.strictObject({
   fix: z.string().max(partReasonLimit).exactOptional(),
 });
 
-/** Another part of a change across repositories as the verifier reads it: its repository, the pull request it opened, and how it ended without one. */
+/** Another part of a change across repositories as the verifier reads it: its repository, the pull request it opened, with its number and the forge mount it is on, how it ended without one, and whether it told the run that planned the change that its pull request is ready for review. */
 export const PartOutcome = z.strictObject({
   repository: PullWatch.shape.repository,
   url: z.string().min(1).nullable(),
   ending: PartEnding.nullable(),
+  number: PullWatch.shape.number.exactOptional(),
+  mount: PullWatch.shape.mount.exactOptional(),
+  ready: z.literal(true).exactOptional(),
 });
 
 /** After a review round was recorded, with what the evidence providers gave once it was collected, how the other parts of a change across repositories stood when the verifier was started, and, for a review of a pull request, the level of its author as read once for its pictures and its plan; a state from before either, a workspace that mounts no provider, or a change in one repository, has none. */
