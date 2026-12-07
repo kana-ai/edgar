@@ -184,13 +184,15 @@ async function hear(run: RunId) {
  * Stores the pull request a run's draft step opened.
  * @param run The run.
  * @param url The pull request's address.
+ * @param mount The forge mount of the run's project, when the stored state names it.
  * @returns Once stored.
  */
-async function drafted(run: string, url: string): Promise<void> {
+async function drafted(run: string, url: string, mount?: string): Promise<void> {
   const step = await seedStep(fresh.database, run, { name: 'draft', seq: 30, stage: 9 });
+  const project = mount === undefined ? {} : { project: { mount } };
   await fresh.database
     .updateTable('steps')
-    .set({ output: jsonb({ pull: { number: 3, url } }) })
+    .set({ output: jsonb({ pull: { number: 3, url }, ...project }) })
     .where('id', '=', step)
     .execute();
 }
@@ -468,18 +470,19 @@ describe('a part reports to the run that planned its change', () => {
    * @param ending How it stands.
    * @returns Once told.
    */
-  async function told(run: RunId, ending: 'ready' | 'merged' | 'closed') {
+  async function told(run: RunId, ending: 'ready' | 'merged' | 'closed', head?: string) {
+    const on = head === undefined ? {} : { head };
     return transaction(fresh.database, async (open) =>
       ok(
         await endPartOf()(
           { runId: run, step: 'merged', transaction: open },
-          { ending, reason: 'https://example.com/octo/api/pull/3' },
+          { ending, reason: 'https://example.com/octo/api/pull/3', ...on },
         ),
       ),
     );
   }
 
-  test("a part's ready pull request and its merge reach only the run that planned the change, the ready on its own key, and the list reads the merge", async () => {
+  test("a part's ready pull request and its merge reach only the run that planned the change, the ready once for each head, and the list reads the merge, the readiness and where the pull request is", async () => {
     const { run, part } = await planWithPart();
     await start(run, 'docs');
     const docs = await fresh.database
@@ -487,8 +490,10 @@ describe('a part reports to the run that planned its change', () => {
       .select('id')
       .where('trigger_key', '=', `part:${run}:docs`)
       .executeTakeFirstOrThrow();
-    await drafted(part, 'https://example.com/octo/api/pull/3');
-    await told(part, 'ready');
+    await drafted(part, 'https://example.com/octo/api/pull/3', 'github');
+    await told(part, 'ready', 'aaa');
+    await told(part, 'ready', 'aaa');
+    await told(part, 'ready', 'bbb');
     await told(part, 'merged');
     const kept = await fresh.database
       .selectFrom('signals')
@@ -498,7 +503,8 @@ describe('a part reports to the run that planned its change', () => {
       .orderBy('id')
       .execute();
     expect(kept).toEqual([
-      { run_id: run, dedupe_key: `${part}:ready` },
+      { run_id: run, dedupe_key: `${part}:ready:aaa` },
+      { run_id: run, dedupe_key: `${part}:ready:bbb` },
       { run_id: run, dedupe_key: part },
     ]);
     expect(await partsOf(fresh.database, workspace)({ runId: run, step: 'vet' })).toEqual(
@@ -507,6 +513,9 @@ describe('a part reports to the run that planned its change', () => {
           repository: 'octo/api',
           url: 'https://example.com/octo/api/pull/3',
           ending: { ending: 'merged', reason: 'https://example.com/octo/api/pull/3' },
+          number: 3,
+          mount: 'github',
+          ready: true,
         },
       ]),
     );

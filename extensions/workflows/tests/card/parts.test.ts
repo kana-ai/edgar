@@ -1,4 +1,5 @@
 import type { Workflow } from '@edgar/engine';
+import { ok } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
 import type { z } from 'zod';
 import { announceEnded } from '../../src/card/cycle';
@@ -502,6 +503,7 @@ describe('a part that ends without a pull request', () => {
   test('a ready pull request waiting for its merge hears a part decline once: back to a draft with the body written again, and the card told why', async () => {
     const state = twoProjects();
     state.replies.plan = planWith(state, [{ project: 'api' }]);
+    state.partPulls = [{ ...openApi, ready: true }];
     const workflow = flow(state);
     await drive(workflow, state, team);
     expect(state.log).toContain('forge:ready');
@@ -602,7 +604,7 @@ const webPart = {
 } as const;
 
 describe('every member of a change across repositories hears the others', () => {
-  test("a sibling's cover speaks only for its own slice: a part carries on to a ready pull request that lists it", async () => {
+  test("a sibling's cover speaks only for its own slice: a part carries on to a pull request ready for its change that lists it", async () => {
     const state = world();
     state.heardParts = [
       { ...heard, ending: 'covered', reason: 'Another pull request already makes it.' },
@@ -618,7 +620,7 @@ describe('every member of a change across repositories hears the others', () => 
     expect(driven.failure).toBeUndefined();
     expect(driven.cancelled).toBeUndefined();
     expect(state.log).toContain('agent:implement');
-    expect(state.log).toContain('forge:ready');
+    expect(state.endedParts.map((told) => told.ending)).toContain('ready');
     expect(state.edits.at(-1)?.body).toContain(
       '- `octo/api`: covered: Another pull request already makes it.',
     );
@@ -806,6 +808,27 @@ const openDocs = {
   ending: null,
 } as const;
 
+/** The api and docs parts once each told the run that planned the change that its pull request, on the world's forge, is ready. */
+const readyApi = { ...openApi, number: 3, mount: 'github', ready: true } as const;
+const readyDocs = { ...openDocs, number: 4, mount: 'github', ready: true } as const;
+
+/**
+ * A part's pull request as the forge shows it, still a draft.
+ * @param number Its number.
+ * @param url Its address.
+ * @returns The pull request.
+ */
+function memberDraft(number: number, url: string) {
+  return ok({
+    number,
+    url,
+    head: 'edgar/part',
+    headSha: made,
+    draft: true,
+    state: 'open',
+  } as const);
+}
+
 /** The docs part once its pull request merged. */
 const mergedDocs = {
   ...openDocs,
@@ -837,6 +860,8 @@ function threeProjects(): World {
     ],
   };
   state.replies.plan = planWith(state, [{ project: 'api' }, { project: 'docs' }]);
+  state.pullReads.set(3, memberDraft(3, openApi.url));
+  state.pullReads.set(4, memberDraft(4, openDocs.url));
   state.effects['parts-wait'] = [
     (next) => {
       next.partPulls = [mergedApi, mergedDocs];
@@ -862,11 +887,11 @@ describe('one voice for a change across repositories', () => {
     const state = world();
     const driven = await drive(flow(state), state, webPart);
     expect(driven.failure).toBeUndefined();
-    expect(state.log).toContain('forge:ready');
+    expect(state.log).not.toContain('forge:ready');
     expect(state.owed).toEqual([]);
     expect(state.notified).toEqual([]);
     expect(state.endedParts).toEqual([
-      { ending: 'ready', reason: ownPull },
+      { ending: 'ready', reason: ownPull, head: made },
       { ending: 'merged', reason: ownPull },
     ]);
   });
@@ -924,7 +949,7 @@ describe('one voice for a change across repositories', () => {
 
   test('once every repository has its pull request, the card gets one comment listing all three, with the repositories it did not name, and one move to review', async () => {
     const state = threeProjects();
-    state.partPulls = [openApi, openDocs];
+    state.partPulls = [readyApi, readyDocs];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     const opened = said(state, 'opened');
@@ -936,6 +961,53 @@ describe('one voice for a change across repositories', () => {
     expect(opened[0]).toContain('The card does not name octo/api.');
     expect(opened[0]).toContain('The card does not name octo/docs.');
     expect(moves(state).filter((move) => move === 'review')).toHaveLength(1);
+    expect(state.log.filter((entry) => entry.startsWith('forge:ready'))).toEqual([
+      'forge:ready:octo/api',
+      'forge:ready:octo/docs',
+      'forge:ready',
+    ]);
+  });
+
+  test('a part ready before the others stays a draft, and so does the pull request of the run that planned the change, with nothing told', async () => {
+    const state = threeProjects();
+    state.partPulls = [readyApi, openDocs];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry.startsWith('forge:ready'))).toEqual([]);
+    expect(said(state, 'opened')).toEqual([]);
+    expect(moves(state)).not.toContain('review');
+  });
+
+  test('the last part to be ready turns every pull request of the change ready together, and the change is announced once', async () => {
+    const state = threeProjects();
+    state.partPulls = [readyApi, openDocs];
+    state.pulls = [{ ...partWord, draft: true }];
+    state.effects.merge = [
+      (next) => {
+        next.partPulls = [readyApi, readyDocs];
+        next.heardParts = [{ ...heard, project: 'docs', ending: 'ready', reason: openDocs.url }];
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry.startsWith('forge:ready'))).toEqual([
+      'forge:ready:octo/api',
+      'forge:ready:octo/docs',
+      'forge:ready',
+    ]);
+    expect(said(state, 'opened')).toHaveLength(1);
+    expect(moves(state).filter((move) => move === 'review')).toHaveLength(1);
+  });
+
+  test('a part on a forge the run that planned the change cannot reach is left as its part decided, and the card says so', async () => {
+    const state = threeProjects();
+    state.partPulls = [readyApi, { ...readyDocs, mount: 'gitlab' }];
+    await drive(flow(state), state, team);
+    expect(state.log.filter((entry) => entry.startsWith('forge:ready'))).toEqual([
+      'forge:ready:octo/api',
+      'forge:ready',
+    ]);
+    expect(said(state, 'opened')[0]).toContain("octo/docs's pull request is ready on its own.");
   });
 
   test('a ready change waits silently while a part is still on its way, and is announced once when the part tells it its pull request is open', async () => {

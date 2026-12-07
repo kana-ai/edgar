@@ -176,6 +176,7 @@ describe('openedText', () => {
       changeOpenedText(
         lines,
         [],
+        [],
         { ...ran, onBase: 'On the base commit, unit prints `x`.' },
         'passed',
         undefined,
