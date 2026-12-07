@@ -156,6 +156,24 @@ function landedPulls(state: Pick<z.infer<typeof Seen>, 'recent'>, ask: string): 
 }
 
 /**
+ * Fences the open pull requests of the workspace's repositories, each with its repository, whether Edgar opened it, its files and the start of its description, so a change already under way, even one whose run ended or that lives in another repository, is not made a second time.
+ * @param state Any state with the open pull requests read.
+ * @param ask What the step does with a card one of them already answers.
+ * @returns The note and the fenced pull requests, or nothing when there are none.
+ */
+function openPulls(state: Pick<z.infer<typeof Seen>, 'open'>, ask: string): string[] {
+  if (state.open.length === 0) return [];
+  const lines = state.open.map(
+    ({ repository, title, url, byEdgar, body, paths }) =>
+      `- ${title} (${url}) in ${repository}; ${byEdgar ? 'opened by Edgar' : 'opened by a person or another tool'}; files: ${paths.join(', ') || 'not listed'}; description: ${body.replaceAll('\n', ' ') || 'none'}`,
+  );
+  return [
+    `Open pull requests of this project's repository, and those Edgar opened in the workspace's other repositories (${state.open.length}). An open pull request is a change already under way, whatever became of the run that opened it. ${ask}`,
+    fence(untrusted(lines.join('\n')), 'the open pull requests', { maxBytes: 32_768 }),
+  ];
+}
+
+/**
  * Fences what the analyst found, for the agents after it.
  * @param state A triaged state.
  * @returns The note and the fenced analysis, or nothing when no analyst ran.
@@ -453,6 +471,10 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     ...landedPulls(
       state,
       'When a merged one already makes the change this card asks for, decide "nothing" and name it and its link in the reason. When a person closed one that makes the same change without merging it, decide "nothing" and name it, unless the card says to make that change again.',
+    ),
+    ...openPulls(
+      state,
+      'When one of them already makes the fix this card asks for, such as the same fault handled the same way or the same package moved to a version that ends this card\'s findings, in this repository or another, decide "nothing" and name it and its link in the reason: never start a second change for it. When it makes only part of the fix, decide "work" on only what it leaves.',
     ),
     ...waitNote(state),
   ].join('\n\n');
@@ -769,6 +791,10 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
     ...landedPulls(
       state,
       'Plan only what this card needs beyond a merged one, and decline when a merged one already makes the change.',
+    ),
+    ...openPulls(
+      state,
+      'Plan only what this card needs beyond them, never the same change again, and decline naming it and its link when one of them already makes the change.',
     ),
   ].join('\n\n');
 }

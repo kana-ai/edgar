@@ -462,6 +462,15 @@ export function coveredText(other: {
 }
 
 /**
+ * The comment a card gets when an open pull request of the run's repository, whoever opened it, already makes the same change, so this run pushes nothing.
+ * @param pull The open pull request's title and link.
+ * @returns The comment.
+ */
+export function openCoveredText(pull: { readonly title: string; readonly url?: string }): string {
+  return `I stopped before pushing anything: the open pull request ${pull.url ?? ''} ("${plain(pull.title)}") already makes the same change to the same lines, so a second pull request would only repeat it. Once it merges or closes, start a new run from this card if anything is left to do.`;
+}
+
+/**
  * The comment a card gets when a pull request merged since the run's base, or closed without merging lately, already makes the same change, so this run pushes nothing: merged names it, closed names it and who closed it, and says that a reply naming it asks for the change again.
  * @param pull The pull request.
  * @returns The comment.

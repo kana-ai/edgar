@@ -13,6 +13,7 @@ import {
   type CheckRun,
   type ClosedPull,
   type ClosedPullsRequest,
+  type OpenPulls,
   type CommitRequest,
   type DraftRequest,
   type EvidenceProvider,
@@ -239,6 +240,10 @@ export interface World {
   closedPulls: Result<readonly ClosedPull[], ProviderError>;
   /** Each time the forge was asked for them: what was asked and whether it was background work, kept apart from the log, which the other tests read whole. */
   readonly closedReads: { readonly request: ClosedPullsRequest; readonly background: boolean }[];
+  /** What the forge answers when asked for a repository's open pull requests, by repository; a repository not listed has none. */
+  readonly openLists: Map<string, Result<OpenPulls, ProviderError>>;
+  /** Each repository whose open pull requests the forge was asked for, and whether it was background work. */
+  readonly openReads: { readonly repository: string; readonly background: boolean }[];
   /** What the forge answers when asked whether one commit holds another, when set, in place of the world's commits. */
   containsFailure: ProviderError | undefined;
   /** What the forge answers when asked for a pull request's patches, when set, in place of the files kept for it. */
@@ -441,6 +446,8 @@ export function world(): World {
     claims: [],
     closedPulls: ok([]),
     closedReads: [],
+    openLists: new Map(),
+    openReads: [],
     containsFailure: undefined,
     patchFailure: undefined,
     patches: new Map(),
@@ -555,6 +562,10 @@ function forge(state: World): Forge {
     closedPulls: async (request, signal) => {
       state.closedReads.push({ request, background: isBackground(signal) });
       return state.closedPulls;
+    },
+    openPulls: async (repository, signal) => {
+      state.openReads.push({ repository, background: isBackground(signal) });
+      return state.openLists.get(repository) ?? ok({ pulls: [], complete: true });
     },
     patches: async (_repository, number) =>
       state.patchFailure === undefined

@@ -224,12 +224,28 @@ export const LandedPull = z.strictObject({
 /** A pull request of the project's repository merged or closed lately. */
 export type LandedPull = z.infer<typeof LandedPull>;
 
-/** After the card was marked seen: the run input, the project, and the project's other open cards Edgar has runs for, so triage can spot a duplicate, the project's pull requests merged or closed lately that touch what the card fixes, read after it, and the other projects a finding can be moved to; a state stored before any was read has none. `waits` counts the times triage waited for an earlier run to plan, absent before the first, and `retriaged` is set once triage was sent back about a scanner finding's close or a "person" Edgar should not hand on, absent before, so it is sent back at most once a run, with `retriage` holding what triage hears that time, apart from `reask`, so the format and elsewhere send-backs keep their own once. `rebased` is the merged pull request a run waited for and then started again from on a fresh checkout of the new base, kept through every later jump so that happens at most once a run. */
+/** The most open pull requests triage reads. */
+export const openLimit = 30;
+
+/** An open pull request of a repository of the workspace: the repository, its title and the start of its description, both untrusted, its link, whether Edgar opened it, by the branch prefix of a run, and up to 20 of the files it changes. */
+export const OpenChange = z.strictObject({
+  repository: z.string().max(200),
+  title: z.string().max(1000),
+  url: z.string().max(2000),
+  byEdgar: z.boolean(),
+  body: z.string().max(500),
+  paths: z.array(z.string().max(1000)).max(20),
+});
+/** An open pull request of a repository of the workspace. */
+export type OpenChange = z.infer<typeof OpenChange>;
+
+/** After the card was marked seen: the run input, the project, and the project's other open cards Edgar has runs for, so triage can spot a duplicate, the project's pull requests merged or closed lately that touch what the card fixes, and the open pull requests of the workspace's repositories, each read after it, and the other projects a finding can be moved to; a state stored before any was read has none. `waits` counts the times triage waited for an earlier run to plan, absent before the first, and `retriaged` is set once triage was sent back about a scanner finding's close or a "person" Edgar should not hand on, absent before, so it is sent back at most once a run, with `retriage` holding what triage hears that time, apart from `reask`, so the format and elsewhere send-backs keep their own once. `rebased` is the merged pull request a run waited for and then started again from on a fresh checkout of the new base, kept through every later jump so that happens at most once a run. */
 export const Seen = z.strictObject({
   input: RunInput,
   project: ProjectFacts,
   others: z.array(OtherCard).max(50).default([]),
   recent: z.array(LandedPull).max(landedLimit).default([]),
+  open: z.array(OpenChange).max(openLimit).default([]),
   movable: z.array(z.string().min(1)).max(50).default([]),
   waits: z.int().min(1).max(waitLimit).exactOptional(),
   retriaged: z.int().min(1).max(1).exactOptional(),
@@ -540,11 +556,14 @@ export const diffLimit = 60_000;
 /** A diff for the reviewer, cut at a line within the limit. */
 const ReviewDiff = z.strictObject({ text: z.string().max(diffLimit), cut: z.boolean() });
 
-/** What a check for another change that already makes the run's change keeps on the state, before the first review round and again before the claim: `landed` is a pull request merged since the run's base, or closed without merging lately, that provably makes the same change, `touched` one closed without merging that changed some of the same lines differently, and `moved` one the run waited for that merged with another change. */
+/** What a check for another change that already makes the run's change keeps on the state, before the first review round and again before the claim: `landed` is a pull request merged since the run's base, or closed without merging lately, that provably makes the same change, `touched` one closed without merging that changed some of the same lines differently, `moved` one the run waited for that merged with another change, and `pending` what the open pull requests of the run's repository hold, whoever opened them: the first that provably makes the same change, and those that change some of the same lines differently. */
 const covers = {
   landed: LandedPull.exactOptional(),
   touched: LandedPull.exactOptional(),
   moved: LandedPull.exactOptional(),
+  pending: z
+    .strictObject({ same: NearChange.exactOptional(), near: z.array(NearChange).max(nearLimit) })
+    .exactOptional(),
 };
 
 /** After the checks, with the change's diff against the base for the reviewer, cut at a line within the limit, and, for a round after a fix when the project turns `full_first_review` on, the diff against the commit the last round saved, which a state from before it lacks, and `fixedPaths`, the paths the last fix changed against that commit, which the round keeps; before the first review round, `hunks` holds the lines the change replaces, as a round records them, and the check before review keeps what it found, both dropped once the run goes on to review. */

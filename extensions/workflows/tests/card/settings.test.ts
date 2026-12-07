@@ -437,7 +437,7 @@ describe('stage settings in a run', () => {
     const state = staged({ triage: { ...running, enabled: false } });
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(0, 4)).toEqual(['seen', 'recent', 'stage-triage', 'plan']);
+    expect(driven.reached.slice(0, 5)).toEqual(['seen', 'recent', 'open', 'stage-triage', 'plan']);
   });
 
   test('a disabled vet opens the pull request, and an approval the project asks still holds it first', async () => {

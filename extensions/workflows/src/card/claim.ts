@@ -3,7 +3,7 @@ import { ok, problem, type CallFailure, type Result } from '@edgar/core';
 import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
-import { coveredText, landedText } from '../shared/messages';
+import { coveredText, landedText, openCoveredText } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import {
   changedFilesLimit,
@@ -251,7 +251,7 @@ async function covering(
 }
 
 /**
- * Claims the run's branch before anything is pushed, under the project's claim lock and in the step's own transaction. A pull request the check before found to make the same change ends the run declined as covered, as `landedEnd` says. Another open run that claimed or pushed the very same change on every range this run changes ends it the same way: its card and the person who started it hear which run and pull request make that change, its thread, when it posted one, hears that it was cancelled, and no other channel is told. When a pull request it waited for merged without making the same change, the run goes back to a fresh checkout of the new base, once, and makes there only what is left. An open run that changes some of the same lines differently never covers it: the run waits silently and checks again every 30 minutes, for up to 3 days, then goes on and names it on its pull request. A shared file whose lines cannot be read covers nothing and is noted on the run's log. Any other change records the claim, so the run that claims first pushes and a run that claimed already is never stopped here.
+ * Claims the run's branch before anything is pushed, under the project's claim lock and in the step's own transaction. A pull request the check before found to make the same change ends the run declined as covered, as `landedEnd` says. Another open run that claimed or pushed the very same change on every range this run changes ends it the same way: its card and the person who started it hear which run and pull request make that change, its thread, when it posted one, hears that it was cancelled, and no other channel is told; an open pull request of the run's repository that provably makes the same change, whoever opened it, ends it the same way, naming that pull request. When a pull request it waited for merged without making the same change, the run goes back to a fresh checkout of the new base, once, and makes there only what is left. An open run or open pull request that changes some of the same lines differently never covers it: the run waits silently and checks again every 30 minutes, for up to 3 days, then goes on and names it on its pull request. A shared file whose lines cannot be read covers nothing and is noted on the run's log. Any other change records the claim, so the run that claims first pushes and a run that claimed already is never stopped here.
  * @param ports The ports.
  * @param context The step's context, whose transaction holds the lock and stores the claim.
  * @param state The vetted state.
@@ -265,7 +265,7 @@ export async function claimed(
   if (state.claimed === true) return ok(new Jump('branch', state));
   const found = await covering(ports, context, state, state.rounds.at(-1)?.hunks ?? []);
   if (found instanceof Jump) return ok(found);
-  const { moved: _moved, ...rest } = state;
+  const { moved: _moved, pending: _pending, ...rest } = state;
   return ok(onward(ports, rest, found));
 }
 
@@ -281,7 +281,15 @@ export async function earlyClaimed(
   context: LocalContext,
   state: z.infer<typeof Reviewable>,
 ): Promise<Result<EarlyNext, CallFailure>> {
-  const { hunks, landed: _landed, touched: _touched, moved: _moved, waiting, ...rest } = state;
+  const {
+    hunks,
+    landed: _landed,
+    touched: _touched,
+    moved: _moved,
+    pending: _pending,
+    waiting,
+    ...rest
+  } = state;
   if (hunks === undefined || hunks.length === 0) return ok(new Jump('stage-review', rest));
   const found = await covering(ports, context, state, hunks);
   if (found instanceof Jump) return ok(found);
@@ -301,12 +309,12 @@ export async function earlyClaimed(
 const plannedFields = z.object(Planned.shape);
 
 /**
- * Compares the run's change with the other open runs, as `claimed` says.
+ * Compares the run's change with the other open runs, as `claimed` says, and then with the open pull requests of its repository the read before found, whoever opened them, leaving out those an open run's claim already stands for: one that provably makes the same change ends the run as covered, naming it, and those that change some of the same lines differently are waited for as an open run is.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The checked state.
  * @param own The run's changed lines.
- * @returns The end of a covered run, or the open runs that change some of its lines differently.
+ * @returns The end of a covered run, or the open runs and pull requests that change some of its lines differently.
  */
 async function compared(
   ports: CardPorts,
@@ -327,13 +335,20 @@ async function compared(
   }
   for (const { claim } of claims.filter((entry) => entry.likeness === 'unknown'))
     ports.unchecked(context, problem(errors, 'error_change_unknown', { title: claim.title }));
-  return claims
+  const claimed = new Set(claims.map((entry) => entry.claim.pull));
+  const { same, near = [] } = state.pending ?? {};
+  if (same?.url !== undefined && !claimed.has(same.url)) {
+    const found = problem(errors, 'error_change_covered', { title: same.title, pull: same.url });
+    return halted(ports, context, state, openCoveredText(same), found);
+  }
+  const waited = claims
     .filter((entry) => entry.likeness === 'different')
-    .slice(0, nearLimit)
     .map(({ claim }) => ({
       title: claim.title,
       ...(claim.pull === undefined ? {} : { url: claim.pull }),
     }));
+  const opened = near.filter((change) => change.url === undefined || !claimed.has(change.url));
+  return [...waited, ...opened].slice(0, nearLimit);
 }
 
 /**

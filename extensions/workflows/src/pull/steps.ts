@@ -205,7 +205,16 @@ function openedState(
     summary: `Review pull request ${pull.url} and fix what the review upholds, inside its own change.`,
   };
   const reason = 'A person asked Edgar to review their pull request.';
-  const seen = { input, project, others: [], recent: [], movable: [], reason, replan: null };
+  const seen = {
+    input,
+    project,
+    others: [],
+    recent: [],
+    open: [],
+    movable: [],
+    reason,
+    replan: null,
+  };
   const frozen = freeze(input, project.configuration);
   const loops = { failures: [], rounds: [], asked: [], instructions: [], work: noWork, context };
   return { ...seen, plan, frozen, slot, ...loops, test: null, proof: 'not_a_bug', pull };

@@ -55,6 +55,22 @@ export interface ClosedPull {
   readonly paths: readonly string[];
 }
 
+/** A pull request still open: its number, link and title, the branch it comes from, the start of its description, as many characters as the forge sends, and the files it changes, as many as the forge lists; the title, the description and the paths are the forge's, untrusted. */
+export interface OpenPull {
+  readonly number: number;
+  readonly url: string;
+  readonly title: string;
+  readonly head: string;
+  readonly body: string;
+  readonly paths: readonly string[];
+}
+
+/** A repository's open pull requests, and whether that is all of them, false when the forge stopped at its page limit. */
+export interface OpenPulls {
+  readonly pulls: readonly OpenPull[];
+  readonly complete: boolean;
+}
+
 /** What a list of closed pull requests asks for: the repository, the branch they went into, the earliest close kept, whether a list the forge kept from a moment ago may answer, false when the reader must see every close up to now, and the most pages the forge reads. */
 export interface ClosedPullsRequest {
   readonly repository: RepositoryName;
@@ -241,6 +257,11 @@ export interface Forge {
     request: ClosedPullsRequest,
     signal: AbortSignal,
   ) => Promise<Result<readonly ClosedPull[], ProviderError>>;
+  /** The repository's open pull requests into any branch, oldest first, as far as the forge's page limit goes, and whether that is all of them; optional, since not every forge can list them. */
+  readonly openPulls?: (
+    repository: RepositoryName,
+    signal: AbortSignal,
+  ) => Promise<Result<OpenPulls, ProviderError>>;
   /** The files a pull request changes, each with its patch; optional, since not every forge serves patches. */
   readonly patches?: (
     repository: RepositoryName,

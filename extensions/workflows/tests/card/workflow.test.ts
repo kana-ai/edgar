@@ -660,9 +660,10 @@ describe('cardToPr', () => {
       });
       const driven = await drive(flow(state), state, team);
       expect(driven.cancelled).toBeUndefined();
-      expect(driven.reached.slice(0, 7)).toEqual([
+      expect(driven.reached.slice(0, 8)).toEqual([
         'seen',
         'recent',
+        'open',
         'stage-triage',
         'triage',
         'confirmed',
@@ -682,9 +683,10 @@ describe('cardToPr', () => {
     });
     const driven = await drive(flow(state), state, team);
     expect(driven.cancelled).toBeUndefined();
-    expect(driven.reached.slice(0, 7)).toEqual([
+    expect(driven.reached.slice(0, 8)).toEqual([
       'seen',
       'recent',
+      'open',
       'stage-triage',
       'triage',
       'confirmed',
@@ -785,9 +787,10 @@ describe('cardToPr', () => {
     state.replies.triage = `\`\`\`json\n${reply}\n\`\`\``;
     const driven = await drive(flow(state), state, team);
     expect(driven.cancelled).toBeUndefined();
-    expect(driven.reached.slice(0, 7)).toEqual([
+    expect(driven.reached.slice(0, 8)).toEqual([
       'seen',
       'recent',
+      'open',
       'stage-triage',
       'triage',
       'confirmed',
@@ -808,9 +811,10 @@ describe('cardToPr', () => {
       state.replies.triage = reply;
       const driven = await drive(flow(state), state, team);
       expect(driven.waiting).toBeUndefined();
-      expect(driven.reached.slice(0, 10)).toEqual([
+      expect(driven.reached.slice(0, 11)).toEqual([
         'seen',
         'recent',
+        'open',
         'stage-triage',
         'triage',
         'confirmed',
@@ -838,9 +842,10 @@ describe('cardToPr', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(0, 10)).toEqual([
+    expect(driven.reached.slice(0, 11)).toEqual([
       'seen',
       'recent',
+      'open',
       'stage-triage',
       'triage',
       'confirmed',
@@ -870,7 +875,7 @@ describe('cardToPr', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(6, 13)).toEqual([
+    expect(driven.reached.slice(7, 14)).toEqual([
       'plan',
       'plan-confirmed',
       'planned',
@@ -896,7 +901,7 @@ describe('cardToPr', () => {
       title: 't'.repeat(201),
     });
     const driven = await drive(flow(state), state, team);
-    expect(driven.reached.slice(6)).toEqual([
+    expect(driven.reached.slice(7)).toEqual([
       'plan',
       'plan-confirmed',
       'planned',
@@ -1215,6 +1220,7 @@ describe('the analyst', () => {
     expect(driven.reached.slice(0, driven.reached.indexOf('plan') + 1)).toEqual([
       'seen',
       'recent',
+      'open',
       'stage-triage',
       'triage',
       'confirmed',
@@ -1685,6 +1691,7 @@ describe('who may push', () => {
     await drive(workflow, state, team);
     const remote = workflow.steps.filter((step) => step.kind === 'remote');
     expect(remote.map((step) => (step.kind === 'remote' ? step.delivery : undefined))).toEqual([
+      'idempotent',
       'idempotent',
       'idempotent',
       'idempotent',
@@ -2618,7 +2625,7 @@ describe('implementer retry', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(12, 22)).toEqual([
+    expect(driven.reached.slice(13, 23)).toEqual([
       'implement',
       'implemented',
       'base',
