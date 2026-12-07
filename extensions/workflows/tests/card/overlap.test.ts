@@ -276,6 +276,16 @@ describe('the check after the plan against the open pull requests of its reposit
     );
   });
 
+  test('never waits for one a run of its own card opened, which a retry takes over instead', async () => {
+    const state = holding(stranded());
+    state.family = [stranded().url];
+    const workflow = flow(state, { reason: 'Raise the floors.' });
+    state.others = [];
+    const driven = await drive(workflow, state, finding);
+    expect(driven.reached).not.toContain('plan-overlap-wait');
+    expect(driven.reached).toContain('slot');
+  });
+
   test('waits for one that shares a planned path and names a package the card fixes', async () => {
     const pull = stranded({ title: 'Bump docling', paths: [requirements, 'worker/app/other.txt'] });
     const state = holding(pull);

@@ -78,7 +78,7 @@ export async function listerOf(
   const background = inBackground(signal);
   return ok({
     listPulls: forge.openPulls,
-    family: new Set(family.value),
+    family: new Set(family.value.map((pull) => pull.url)),
     signal: background,
   });
 }

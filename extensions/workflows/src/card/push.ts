@@ -1,6 +1,7 @@
 import {
   err,
   ok,
+  operationId,
   problem,
   protectedPaths,
   recordedPaths,
@@ -214,8 +215,51 @@ export function reviewOf(state: Pick<z.infer<typeof Vetted>, 'rounds' | 'project
   return { rounds: state.rounds, reviewOff: state.project.stages.review?.enabled === false };
 }
 
+/** The open pull request a run takes over: its head branch, its number, its link and the head the branch is at. */
+interface Takeover {
+  readonly branch: string;
+  readonly number: number;
+  readonly url: string;
+  readonly head: string;
+}
+
 /**
- * Creates the run's branch at the base commit, after checking the author and the frozen inputs.
+ * The pull request a run takes over: the newest one a run of its card opened in its project, a retry or an earlier run, whose runs all ended, that is still open in the project's repository from a branch there into its default branch, still a draft, since one marked ready is left exactly as it is, at the head Edgar last pushed to it, so a person's commits on it are never dropped; one the forge no longer finds is passed over. None when the forge cannot set a pull request's description, so the run opens its own as before.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param forge The forge.
+ * @param state The vetted state.
+ * @param signal Stops the calls.
+ * @returns The pull request, none, or the failure.
+ */
+async function takeable(
+  ports: CardPorts,
+  context: StepContext,
+  forge: Forge,
+  state: z.infer<typeof Vetted>,
+  signal: AbortSignal,
+): Promise<Result<Takeover | undefined, CallFailure>> {
+  if (forge.editBody === undefined) return ok(undefined);
+  const family = await ports.family(context);
+  if (!family.ok) return family;
+  const { repository, defaultBranch } = state.project;
+  for (const earlier of family.value.filter((pull) => pull.ended)) {
+    const read = await forge.pull(repository, earlier.number, signal);
+    if (!read.ok && read.error.kind === 'not_found') continue;
+    if (!read.ok) return read;
+    const pull = read.value;
+    const from = (pull.headRepository ?? repository).toLowerCase() === repository.toLowerCase();
+    const into = (pull.base ?? defaultBranch) === defaultBranch;
+    const ours = earlier.head !== undefined && pull.headSha === earlier.head;
+    const open = pull.state === 'open' && pull.draft;
+    if (pull.url === earlier.url && open && from && into && ours)
+      return ok({ branch: pull.head, number: pull.number, url: pull.url, head: pull.headSha });
+  }
+  return ok(undefined);
+}
+
+/**
+ * Creates the run's branch at the base commit, after checking the author and the frozen inputs; a run that takes over an earlier run's open pull request, as `takeable` says, pushes to that pull request's branch instead and creates none.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The vetted state.
@@ -234,6 +278,12 @@ export async function branched(
   if (!project.ok) return project;
   const forge = forgeOf(ports, state.project.mount);
   if (!forge.ok) return forge;
+  const taken = await takeable(ports, context, forge.value, state, signal);
+  if (!taken.ok) return taken;
+  if (taken.value !== undefined) {
+    const { branch, ...takeover } = taken.value;
+    return ok({ ...state, branch, takeover });
+  }
   const branch = branchOf(context);
   const made = await forge.value.branch(state.project.repository, branch, state.slot.base, signal);
   return made.ok ? ok({ ...state, branch }) : made;
@@ -455,7 +505,16 @@ export async function pushFound(
 }
 
 /**
- * Pushes the change on the run's branch with the base as the expected head, in one move of the branch: the commits the review rounds saved, the change and then each round's fixes, or, when none can be read, one commit under the implementer's commit message or else the pull request's title; only the protected paths the question before it showed a person go through; a branch that moved is a conflict that ends the run.
+ * Where a run's first push starts: on the head of the pull request it took over, as a merge commit whose second parent is the checkout's commit and whose tree is the change on that commit, so the branch only moves forward and the earlier run's commits no longer count; from the checkout's commit otherwise.
+ * @param state The branched state.
+ * @returns The commit the push expects the branch at and the commit it merges, or none.
+ */
+function startOf(state: z.infer<typeof Branched>): Pick<PushTarget, 'onto' | 'merge'> {
+  return state.takeover === undefined ? {} : { onto: state.takeover.head, merge: state.slot.base };
+}
+
+/**
+ * Pushes the change on the run's branch with the base as the expected head, in one move of the branch: the commits the review rounds saved, the change and then each round's fixes, or, when none can be read, one commit under the implementer's commit message or else the pull request's title; only the protected paths the question before it showed a person go through; a branch that moved is a conflict that ends the run. A run that took over a pull request pushes the change as one merge commit onto its head, as `startOf` says, since a merge commit carries no commits under it.
  * @param ports The ports.
  * @param state The branched state.
  * @param signal Stops the call.
@@ -466,17 +525,18 @@ export async function committed(
   state: z.infer<typeof Branched>,
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Committed>, CallFailure>> {
-  const target = { ...state, cleared: touchedProtected(state) };
+  const target = { ...state, cleared: touchedProtected(state), ...startOf(state) };
   const message = state.work.commitMessage ?? pullTitle(state.plan);
   const { saved } = state.slot;
-  const history = saved === undefined ? ok([]) : await ports.history(state.slot, saved, signal);
+  const one = saved === undefined || state.takeover !== undefined;
+  const history = one ? ok([]) : await ports.history(state.slot, saved, signal);
   if (!history.ok) return history;
   const head = await pushed(ports, target, message, signal, history.value);
   return head.ok ? ok({ ...state, head: head.value.head, held: [...head.value.held] }) : head;
 }
 
 /**
- * Looks up a commit call whose answer was lost: the branch moved off the base, which only this run does, or it did not.
+ * Looks up a commit call whose answer was lost: the branch moved off the base, or off the head of the pull request the run took over, which only this run does, or it did not.
  * @param ports The ports.
  * @param context The step's context.
  * @param signal Stops the read.
@@ -489,7 +549,7 @@ export async function commitFound(
 ): Promise<Result<z.infer<typeof Committed> | 'absent', CallFailure>> {
   const state = await carried(ports, context, context.step, Branched);
   if (!state.ok) return state;
-  const head = await pushFound(ports, state.value, signal);
+  const head = await pushFound(ports, { ...state.value, ...startOf(state.value) }, signal);
   if (!head.ok) return head;
   if (head.value === 'absent') return ok('absent');
   const held = await heldNow(ports, state.value.slot, signal);
@@ -674,7 +734,47 @@ async function labeled(
 }
 
 /**
- * Opens the draft pull request, or takes the open one from the run's branch, so a crash never opens a second, then labels it.
+ * The title and description a run's pull request opens with, CI not yet done.
+ * @param state The committed state, with the pictures it shows.
+ * @param ports The ports.
+ * @param naming How the run names its cards.
+ * @returns The title and the description.
+ */
+function openingText(
+  state: Texted & Pick<z.infer<typeof Committed>, 'partOutcomes'>,
+  ports: CardPorts,
+  naming: CardNaming,
+): ReturnType<typeof textOf> {
+  const ci: CiState = state.project.ci === 'none' ? { kind: 'none' } : { kind: 'running' };
+  return textOf(state, ports, ci, state.partOutcomes ?? [], naming);
+}
+
+/**
+ * Makes the pull request a run took over, a draft, its own: its description set to the run's, once per run, so a retried step sets it again with no second write. A pull request the run did not take over is left as it is.
+ * @param forge The forge.
+ * @param context The step's context, for the run id.
+ * @param state The committed state.
+ * @param pull The pull request's number.
+ * @param body The run's description.
+ * @param signal Stops the calls.
+ * @returns Nothing, or the failure, which fails the step.
+ */
+async function retaken(
+  forge: Forge,
+  context: StepContext,
+  state: z.infer<typeof Committed>,
+  pull: number,
+  body: string,
+  signal: AbortSignal,
+): Promise<Result<void, CallFailure>> {
+  if (state.takeover === undefined || forge.editBody === undefined) return ok(undefined);
+  const { repository } = state.project;
+  const operation = operationId(`${context.runId}:takeover`, 0);
+  return forge.editBody({ repository, pull, body, operationId: operation }, signal);
+}
+
+/**
+ * Opens the draft pull request, or takes the open one from the run's branch, so a crash never opens a second, then labels it; one the run took over gets the run's description, as `retaken` says.
  * @param ports The ports.
  * @param context The step's context, for the card filed for the run.
  * @param state The committed state.
@@ -697,25 +797,19 @@ export async function drafted(
   const naming = await ports.naming(context);
   if (!naming.ok) return naming;
   const shown = { ...state, ...(await firstShown(ports, state, signal)) };
+  const text = openingText(shown, ports, naming.value);
   const opened =
     found.value === undefined
       ? await forge.value.openDraft(
-          {
-            repository,
-            head: state.branch,
-            base: defaultBranch,
-            ...textOf(
-              shown,
-              ports,
-              state.project.ci === 'none' ? { kind: 'none' } : { kind: 'running' },
-              state.partOutcomes ?? [],
-              naming.value,
-            ),
-          },
+          { repository, head: state.branch, base: defaultBranch, ...text },
           signal,
         )
       : ok(found.value);
   if (!opened.ok) return opened;
+  if (found.value !== undefined) {
+    const taken = await retaken(forge.value, context, state, found.value.number, text.body, signal);
+    if (!taken.ok) return taken;
+  }
   const pull = {
     number: opened.value.number,
     url: opened.value.url,
@@ -727,7 +821,7 @@ export async function drafted(
 }
 
 /**
- * Looks up a draft call whose answer was lost: an open pull request from the run's branch, labeled again since the lost answer may have come before its labels, or none.
+ * Looks up a draft call whose answer was lost: an open pull request from the run's branch, labeled again since the lost answer may have come before its labels, and given the run's description when the run took it over, or none.
  * @param ports The ports.
  * @param context The step's context.
  * @param signal Stops the read.
@@ -749,11 +843,16 @@ export async function draftFound(
   );
   if (!found.ok) return found;
   if (found.value === undefined) return ok('absent');
+  const naming = await ports.naming(context);
+  if (!naming.ok) return naming;
+  const shown = { ...state.value, ...(await firstShown(ports, state.value, signal)) };
+  const { body } = openingText(shown, ports, naming.value);
+  const taken = await retaken(forge.value, context, state.value, found.value.number, body, signal);
+  if (!taken.ok) return taken;
   const tagged = await labeled(forge.value, state.value.project, found.value.number, signal);
   if (!tagged.ok) return tagged;
   return ok({
-    ...state.value,
-    ...(await firstShown(ports, state.value, signal)),
+    ...shown,
     pull: {
       number: found.value.number,
       url: found.value.url,

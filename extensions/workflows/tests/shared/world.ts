@@ -269,8 +269,12 @@ export interface World {
   patchFailure: ProviderError | undefined;
   /** The files of each closed pull request, with their patches, by number. */
   readonly patches: Map<number, readonly FilePatch[]>;
-  /** The links of the pull requests the run's own card's runs opened. */
+  /** The links of the pull requests the run's own card's runs opened, newest first. */
   family: readonly string[];
+  /** The links among them a run of the card that has not ended still holds. */
+  readonly liveFamily: Set<string>;
+  /** The head Edgar last pushed to each of them, by link; one not listed has none stored. */
+  readonly familyHeads: Map<string, string>;
   readonly started: { readonly project: string; readonly input: RunInput }[];
   readonly moves: { readonly project: string; readonly input: RunInput }[];
   movable: readonly string[];
@@ -476,6 +480,8 @@ export function world(): World {
     patchFailure: undefined,
     patches: new Map(),
     family: [],
+    liveFamily: new Set(),
+    familyHeads: new Map(),
     started: [],
     moves: [],
     movable: [],
@@ -598,7 +604,8 @@ function forge(state: World): Forge {
       state.patchFailure === undefined
         ? logged(state, `forge:patches:${number}`, state.patches.get(number) ?? [])
         : err(state.patchFailure),
-    findPull: async () => logged(state, 'forge:findPull', state.open),
+    findPull: async (_repository, branch) =>
+      logged(state, 'forge:findPull', state.open?.head === branch ? state.open : undefined),
     openDraft: async (request) => {
       state.drafts.push(request);
       const opened = {
@@ -865,7 +872,15 @@ export function ports(state: World): CardPorts {
     missed: (_context, mount, failure) => {
       state.log.push(`missed:${mount}:${failure.code}`);
     },
-    family: async () => ok(state.family),
+    family: async () =>
+      ok(
+        state.family.map((url) => ({
+          url,
+          number: Number(url.split('/').at(-1)),
+          ended: !state.liveFamily.has(url),
+          head: state.familyHeads.get(url),
+        })),
+      ),
     unchecked: (_context, failure) => {
       state.log.push(`unchecked:${failure.code}`);
     },

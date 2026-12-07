@@ -678,26 +678,56 @@ function namedOf(
   return { ...(key === undefined ? {} : { key }), ...(url === undefined ? {} : { url }) };
 }
 
-/** The most pull request links of a card's own runs the family port reads. */
+/** The most pull requests of a card's own runs the family port reads. */
 const familyLimit = 100;
 
+/** A pull request of a card's own runs as the family port reads it; a step that stored another shape is left out. */
+const FamilyRow = z.object({
+  url: z.string().min(1),
+  number: z.coerce.number().int().min(1),
+  ended: z.boolean(),
+  head: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/)
+    .nullable()
+    .transform((head) => head ?? undefined),
+});
+
 /**
- * Builds the port that lists the links of the pull requests the runs of this run's card opened in its project, from each run's newest step that names one, this run's retries and earlier runs included, in a local step's own transaction or else in one of its own.
+ * Builds the port that lists the pull requests the runs of this run's card opened in its project, from each run's steps that name one, this run's retries and earlier runs included, newest run first, each with whether every run that holds it has ended and the head Edgar last pushed to it, from the newest step of those runs that stores one, in a local step's own transaction or else in one of its own.
  * @param database The worker's database.
  * @returns The port.
  */
 export function familyOf(database: Database): CardPorts['family'] {
   return (context) =>
     reading(database, context, async (open) => {
-      const rows = await sql<{ readonly url: string }>`
-        SELECT DISTINCT s.output->'pull'->>'url' AS url
-        FROM runs r JOIN runs own ON own.id = ${context.runId}
-          JOIN steps s ON s.run_id = r.id
-        WHERE r.project_id = own.project_id AND r.workflow = ${cardWorkflow}
-          AND r.ticket IS NOT NULL AND r.ticket = own.ticket
-          AND s.output->'pull'->>'url' IS NOT NULL
+      const rows = await sql<{
+        readonly url: string;
+        readonly number: string;
+        readonly ended: boolean;
+        readonly head: string | null;
+      }>`
+        SELECT p.url, p.number, p.ended,
+          (SELECT h.output->>'head' FROM steps h JOIN runs hr ON hr.id = h.run_id
+            WHERE h.run_id = ANY(p.runs) AND h.output->>'head' IS NOT NULL
+            ORDER BY hr.created_at DESC, h.seq DESC LIMIT 1) AS head
+        FROM (
+          SELECT s.output->'pull'->>'url' AS url, s.output->'pull'->>'number' AS number,
+            bool_and(r.status IN ('succeeded', 'failed', 'cancelled')) AS ended,
+            array_agg(DISTINCT r.id) AS runs, max(r.created_at) AS newest
+          FROM runs r JOIN runs own ON own.id = ${context.runId}
+            JOIN steps s ON s.run_id = r.id
+          WHERE r.project_id = own.project_id AND r.workflow = ${cardWorkflow}
+            AND r.ticket IS NOT NULL AND r.ticket = own.ticket
+            AND s.output->'pull'->>'url' IS NOT NULL
+          GROUP BY 1, 2
+        ) p
+        ORDER BY p.newest DESC, p.url
         LIMIT ${familyLimit}`.execute(open);
-      return rows.rows.map((row) => row.url);
+      return rows.rows.flatMap((row) => {
+        const pull = FamilyRow.safeParse(row);
+        return pull.success ? [pull.data] : [];
+      });
     });
 }
 
