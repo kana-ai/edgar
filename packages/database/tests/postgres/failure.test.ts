@@ -158,6 +158,8 @@ describe('mapDatabaseFailure', () => {
     { state: '42501', code: 'error_database_permission_denied', progress: 'refused' },
     { state: '53100', code: 'error_database_unavailable', progress: 'refused' },
     { state: '22P02', code: 'error_database_invalid_value', progress: 'refused' },
+    { state: '22P05', code: 'error_database_invalid_value', progress: 'refused' },
+    { state: '22021', code: 'error_database_invalid_value', progress: 'refused' },
     { state: '42601', code: 'error_database_unexpected', progress: 'refused' },
   ])('maps $state to $code, permanent and $progress', ({ state, code, progress }) => {
     expect(mapDatabaseFailure(serverError(state), 'statement')).toMatchObject({

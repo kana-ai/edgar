@@ -104,6 +104,23 @@ describe('writeEvent', () => {
     expect(rows[1]?.n).toBe((rows[0]?.n ?? 0) + 1);
   });
 
+  test('journals output holding a NUL character or half a character instead of failing the turn', async () => {
+    const written = await writeEvent(
+      target,
+      { type: 'tool.result', callId: 'c9', status: 'ok', artifact: null },
+      'before\u0000after \ud83d',
+    );
+    const rows = await database
+      .selectFrom('session_events')
+      .select('data')
+      .where('session_id', '=', session.id)
+      .where('n', '=', written.ok ? written.value : 0)
+      .execute();
+    expect(rows.map((row) => row.data)).toEqual([
+      { callId: 'c9', status: 'ok', artifact: null, output: 'beforeafter \ufffd' },
+    ]);
+  });
+
   test("journals a failed tool's excerpt and a failure's vendor text, redacted with the session's secrets", async () => {
     const written = [
       await writeEvent(target, {

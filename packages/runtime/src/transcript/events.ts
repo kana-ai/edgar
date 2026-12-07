@@ -1,5 +1,6 @@
 import { ok, type Problem, type Result } from '@edgar/core';
 import {
+  jsonb,
   transaction,
   type Database,
   type DatabaseFailure,
@@ -66,7 +67,7 @@ async function append(
   await sql`SELECT id FROM sessions WHERE id = ${target.sessionId} FOR UPDATE`.execute(open);
   const row = await sql<{ n: number }>`
     INSERT INTO session_events (session_id, n, type, data)
-    SELECT ${target.sessionId}, coalesce(max(n), 0) + 1, ${type}, ${JSON.stringify(data)}::jsonb
+    SELECT ${target.sessionId}, coalesce(max(n), 0) + 1, ${type}, ${jsonb(data)}
     FROM session_events WHERE session_id = ${target.sessionId}
     RETURNING n`.execute(open);
   return row.rows[0]?.n ?? 0;

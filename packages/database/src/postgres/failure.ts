@@ -71,7 +71,9 @@ type SQLState =
   | '42703'
   | '42501'
   | '53100'
-  | '22P02';
+  | '22P02'
+  | '22P05'
+  | '22021';
 
 const sqlStates = {
   '23505': { code: 'error_database_unique_violation', retry: 'permanent', progress: 'refused' },
@@ -130,6 +132,8 @@ const sqlStates = {
   '42501': { code: 'error_database_permission_denied', retry: 'permanent', progress: 'refused' },
   '53100': { code: 'error_database_unavailable', retry: 'permanent', progress: 'refused' },
   '22P02': { code: 'error_database_invalid_value', retry: 'permanent', progress: 'refused' },
+  '22P05': { code: 'error_database_invalid_value', retry: 'permanent', progress: 'refused' },
+  '22021': { code: 'error_database_invalid_value', retry: 'permanent', progress: 'refused' },
 } as const satisfies Record<SQLState, Mapping>;
 
 const lostConnection = {

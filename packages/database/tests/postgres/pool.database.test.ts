@@ -63,4 +63,20 @@ describe('a pooled connection', () => {
       },
     ]);
   });
+
+  test('drops a NUL character from text it binds, which a text column refuses', async () => {
+    const stored = await sql<{ text: string }>`SELECT ${'one\u0000two'}::text AS text`.execute(
+      fresh.database,
+    );
+    expect(stored.rows).toEqual([{ text: 'onetwo' }]);
+  });
+
+  test('cleans keys at every depth, the later of two keys that clean alike winning', async () => {
+    const stored = await sql<{
+      value: unknown;
+    }>`SELECT ${jsonb({ outer: { ['in\u0000ner']: 'x', inner: 'y' } })} AS value`.execute(
+      fresh.database,
+    );
+    expect(stored.rows).toEqual([{ value: { outer: { inner: 'y' } } }]);
+  });
 });
