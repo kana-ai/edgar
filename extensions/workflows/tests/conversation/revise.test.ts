@@ -7,6 +7,7 @@ import { ranOf } from '../../src/shared/messages';
 import { PullPushed } from '../../src/shared/state';
 import { cardToPr } from '../../src/card/workflow';
 import { checksSeconds } from '../../src/shared/define';
+import { recorded } from '../fixtures/registries';
 import {
   drive,
   made,
@@ -339,6 +340,20 @@ describe('cardRevise', () => {
     expect(state.replied.get('reply:c-1')?.text).toStartWith(
       'I made the change but did not push it, because these checks did not pass: unit.',
     );
+  });
+
+  test('a revision that asks for a dependency version no release satisfies pushes nothing, and the thread is told why', async () => {
+    const state = await revisable();
+    const releases = await recorded('pypi.json');
+    state.registry.set('https://pypi.org/simple/av/', [() => new Response(releases)]);
+    state.contents.set('requirements.txt', 'numpy==2.1.0\nav>19.0.2\n');
+    const pinned = `diff --git a/requirements.txt b/requirements.txt\n--- a/requirements.txt\n+++ b/requirements.txt\n@@ -1,2 +1,2 @@\n numpy==2.1.0\n-av==19.0.2\n+av>19.0.2\n`;
+    state.tree = { ...state.tree, text: `${state.tree.text}\n${pinned}` };
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure?.code).toBe('error_dependency_unresolved');
+    expect(state.registryCalls).toEqual(['https://pypi.org/simple/av/']);
+    expect(state.log).not.toContain('forge:commit');
+    expect(state.replied.get('reply:c-1')?.text).toContain(driven.failure?.message ?? 'no failure');
   });
 
   test('checks whose slot environment another run holds wait at verify, with nothing pushed and no reply yet', async () => {

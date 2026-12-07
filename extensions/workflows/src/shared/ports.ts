@@ -2,10 +2,12 @@ import type {
   CallFailure,
   CommitRequest,
   EvidenceProvider,
+  Fetcher,
   Forge,
   LogSource,
   OwedWrite,
   Problem,
+  ProviderError,
   RepositoryName,
   Result,
   ReviewLevel,
@@ -175,6 +177,8 @@ export interface CardPorts {
   readonly family: (context: StepContext) => Promise<Result<readonly string[], CallFailure>>;
   /** Hears why another change could not be compared with the run's, such as a forge that could not be read or lines that could not be, so the run went on without counting it; it never stops the run. */
   readonly unchecked: (context: StepContext, failure: Pick<Problem, 'code' | 'message'>) => void;
+  /** Hears a registry answer that said nothing of a package's releases, such as a CDN's refusal or a body that does not read, so the dependency check left the package unjudged; it never stops the run. */
+  readonly unjudged: (context: StepContext, failure: ProviderError) => void;
   /** Hears why a note on the run's pull request that decides nothing, such as the comment that says what the review did, could not be posted; it never stops the run. */
   readonly unposted: (context: StepContext, failure: Pick<Problem, 'code' | 'message'>) => void;
   /** Starts the run of one part of a change across repositories, on the same card in another project of the workspace, in the step's own transaction; a repeat for the same part finds the run the first made. */
@@ -238,6 +242,8 @@ export interface CardPorts {
   ) => Promise<Result<CheckExit, Problem>>;
   /** Reads the slot's tree against its base; refused for good with `error_checkout_off_base` when the checkout does not hold its base commit. */
   readonly tree: (slot: SlotFacts, signal: AbortSignal) => Promise<Result<TreeFacts, CallFailure>>;
+  /** Fetches from the package registries the dependency check asks, and from no other host. */
+  readonly registry: Fetcher;
   /** Reads one file of the slot, or null when the change deletes it. */
   readonly read: (slot: SlotFacts, path: string) => Promise<Result<Uint8Array | null, CallFailure>>;
   /** Saves the given paths of the slot's tree as one local commit on its HEAD, which nothing pushes until the branch step, and keeps it on the slot's kept ref so a later attempt finds it; HEAD itself when nothing changed since. HEAD must be `after`, the commit the last round saved, or a commit on it the kept ref names, which a save that stopped before its round was stored left and this save then replaces; any other HEAD is `error_history_rewritten`, since something else committed or rewrote the history. The kept ref is trusted because the workflow saves only when `protectsCheckoutHistory` holds, so only Edgar writes it. */

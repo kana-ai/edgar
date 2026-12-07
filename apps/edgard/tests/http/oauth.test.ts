@@ -90,6 +90,20 @@ async function token(oauth: Setup['oauth'], fields: Record<string, string>) {
 }
 
 /**
+ * Posts a form to the revocation endpoint.
+ * @param oauth The endpoints.
+ * @param fields The form's fields.
+ * @returns The status and the parsed body.
+ */
+async function revoke(oauth: Setup['oauth'], fields: Record<string, string>) {
+  return send(oauth, '/oauth/revoke', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(fields).toString(),
+  });
+}
+
+/**
  * Registers a client and has an operator allow it, as the consent page does.
  * @param context The endpoints and the allow handler.
  * @returns The client's id and the code the app gets back.
@@ -157,6 +171,7 @@ describe('the OAuth metadata', () => {
       authorization_endpoint: `${web}/authorize`,
       token_endpoint: `${publicAddress}/oauth/token`,
       registration_endpoint: `${publicAddress}/oauth/register`,
+      revocation_endpoint: `${publicAddress}/oauth/revoke`,
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'],
       grant_types_supported: ['authorization_code', 'refresh_token'],
@@ -361,6 +376,50 @@ describe('the refresh', () => {
     expect([otherClient.body['error'], revoked.body['error']]).toEqual([
       'invalid_grant',
       'invalid_grant',
+    ]);
+  });
+});
+
+describe('the revocation', () => {
+  test('revokes a refresh token, so it no longer refreshes, and only for the client that holds it', async () => {
+    const context = setup();
+    const { clientId, code } = await allowed(context);
+    const first = Tokens.parse((await token(context.oauth, exchangeOf(clientId, code))).body);
+    const otherClient = await revoke(context.oauth, {
+      token: first.refresh_token,
+      client_id: '0195f0a0-0000-7000-8000-0000000000ff',
+    });
+    const stillLive = context.connections.map((held) => held.revoked);
+    const revoked = await revoke(context.oauth, {
+      token: first.refresh_token,
+      token_type_hint: 'refresh_token',
+      client_id: clientId,
+    });
+    const refreshed = await token(context.oauth, {
+      grant_type: 'refresh_token',
+      refresh_token: first.refresh_token,
+      client_id: clientId,
+    });
+    expect([otherClient, stillLive, revoked, refreshed.body['error']]).toEqual([
+      { status: 200, body: {} },
+      [false],
+      { status: 200, body: {} },
+      'invalid_grant',
+    ]);
+  });
+
+  test('answers 200 with an empty body for an unknown token, and refuses a request with no token', async () => {
+    const context = setup();
+    const { clientId } = await allowed(context);
+    const unknown = await revoke(context.oauth, {
+      token: 'edgar_pat_unknown',
+      client_id: clientId,
+    });
+    const missing = await revoke(context.oauth, { client_id: clientId });
+    expect([unknown, missing.status, missing.body['error']]).toEqual([
+      { status: 200, body: {} },
+      400,
+      'invalid_request',
     ]);
   });
 });

@@ -4,6 +4,7 @@ import {
   analyzePrompt,
   bouncePrompt,
   catchUpPrompt,
+  dependencyVersions,
   findingLine,
   fixPrompt,
   implementPrompt,
@@ -491,6 +492,8 @@ describe("card.to-pr's review prompts", () => {
         'Keep the API',
         'data-N>>>',
         '',
+        dependencyVersions,
+        '',
         'Text people read (a title, a summary, a reason) speaks as Edgar in the first person: "I". Never call yourself an agent, a role or "the automated engineer". Keep it short and plain, readable by someone who does not write code, with no internal ids.',
         '',
         'Reply with one JSON object: {"changed": string, "fixes": [{"id": string, "message": string}]} saying what you changed, with each finding you fixed in "fixes" by its id and one line of at most 72 characters for the commit, or {"refusal": string} with the reason when a finding cannot or should not be fixed; your edits stay, and a refusal sends the change back to the planner with your reason and the findings.',
@@ -916,6 +919,15 @@ describe('what people said reaches every agent of card.to-pr', () => {
       },
     });
   }
+
+  test('every agent that edits a manifest is told a dependency version must exist in its registry, and the verifier holds one that does not', () => {
+    const prompts = everyPrompt();
+    for (const agent of ['implement', 'fix', 'repair', 'revise'])
+      expect(prompts[agent]).toContain(dependencyVersions);
+    for (const agent of ['triage', 'plan', 'review', 'bounce', 'catch-up'])
+      expect(prompts[agent]).not.toContain(dependencyVersions);
+    expect(prompts.vet).toContain('an open range such as >1.2.3 written over a pin is never a fix');
+  });
 
   test("the second look with no CI never says Edgar's own checks passed when one failed the same way on the base commit", () => {
     const { diff: _diff, ...verified } = reviewable();

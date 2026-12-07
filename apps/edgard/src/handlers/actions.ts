@@ -1,7 +1,16 @@
 import { authorize, storedAccess, type Action, type Scope } from '@edgar/access';
 import { ProjectName, type AccessSection } from '@edgar/configuration';
 import type { OutputOf } from '@edgar/contracts';
-import { err, ok, problem, projectId, runId, type Problem, type Result } from '@edgar/core';
+import {
+  err,
+  ok,
+  problem,
+  projectId,
+  runId,
+  type Feeder,
+  type Problem,
+  type Result,
+} from '@edgar/core';
 import {
   parseRow,
   runRow,
@@ -13,6 +22,7 @@ import {
 import {
   cancelRun,
   createRun,
+  notEdgars,
   replaying,
   replaySettings,
   resendOwed,
@@ -348,13 +358,44 @@ function retryPrefixOf(run: RunRecord): string {
   return run.trigger_key.startsWith(chatTriggerPrefix) ? chatTriggerPrefix : '';
 }
 
-/** What the retry handler needs beyond the database and release: `[access]`, the seed of the grants a retry reads as they stand now, and the mounted extensions, which name the extension of each feed's mount. */
+/** What the retry handler needs beyond the database and release: `[access]`, the seed of the grants a retry reads as they stand now, the mounted extensions, which name the extension of each feed's mount, and the feeders of the mounts, by mount id, which tell who has a card now. */
 export interface RetryDependencies extends ActionDependencies {
   readonly access: AccessSection;
   readonly mounts: readonly {
     readonly mountId: string;
     readonly definition: { readonly name: string };
   }[];
+  readonly feeders: ReadonlyMap<string, { readonly feeder: Feeder }>;
+}
+
+/** How long a retry waits for the tracker to tell who has the card. */
+const cardReadMilliseconds = 10_000;
+
+/**
+ * Refuses a retry of a card run whose card is not Edgar's now, read live through the feeder of the card's mount: it is Edgar's while assigned to Edgar, or held by the person or nobody a run of the same retry chain handed it to.
+ * @param open The transaction that holds the run's row.
+ * @param feeders The feeders by mount id.
+ * @param run The run retried.
+ * @param signal Stops the read when the caller goes.
+ * @returns Nothing, error_run_card_not_edgars, or the failure of the tracker or of the database.
+ */
+async function cardStillEdgars(
+  open: DatabaseTransaction,
+  feeders: RetryDependencies['feeders'],
+  run: RunRecord,
+  signal: AbortSignal,
+): Promise<Result<void, Problem>> {
+  const limited = AbortSignal.any([signal, AbortSignal.timeout(cardReadMilliseconds)]);
+  const taken = await notEdgars(
+    open,
+    feeders,
+    { id: runId.parse(run.id), ticket: run.ticket },
+    limited,
+  );
+  if (!taken.ok) return taken;
+  return taken.value
+    ? err(problem(errors, 'error_run_card_not_edgars', { run: run.id }))
+    : ok(undefined);
 }
 
 /**
@@ -408,8 +449,8 @@ async function retryAllowed(
 }
 
 /**
- * Builds the retry handler: a retry of a replay needs an Admin, as a replay does; a failed or cancelled run starts again as a new run of the same pinned workflow, from its start or from a stage it reached, with a fresh budget and the deadline window the run kept, never one a wait or an answer stretched. Its trust is decided again from its item with the grants as they stand now, so an author an Admin added or removed since counts; a retry from a later stage whose trust changed is refused, since the stages before ran under the old trust. A run still going or waiting for a person is left alone, so a retry never ships or fails it, and, under a sandbox that protects the checkout's history, a card.to-pr retry from the checks is refused while another run of the same retry chain has not ended, since both would work in one checkout. A run a revision or a review still pushes to is refused, so only one run writes to its branch. A repeat of the same retry finds the run the first made.
- * @param dependencies The database, release, `[access]` and mounts.
+ * Builds the retry handler: a retry of a replay needs an Admin, as a replay does; a retry of a card run whose card is not assigned to Edgar now, and was not handed by a run of the same retry chain to whoever holds it, is refused; a failed or cancelled run starts again as a new run of the same pinned workflow, from its start or from a stage it reached, with a fresh budget and the deadline window the run kept, never one a wait or an answer stretched. Its trust is decided again from its item with the grants as they stand now, so an author an Admin added or removed since counts; a retry from a later stage whose trust changed is refused, since the stages before ran under the old trust. A run still going or waiting for a person is left alone, so a retry never ships or fails it, and, under a sandbox that protects the checkout's history, a card.to-pr retry from the checks is refused while another run of the same retry chain has not ended, since both would work in one checkout. A run a revision or a review still pushes to is refused, so only one run writes to its branch. A repeat of the same retry finds the run the first made.
+ * @param dependencies The database, release, `[access]`, mounts and feeders.
  * @returns The handler.
  */
 export function createRunsRetry(dependencies: RetryDependencies): Handler<'runsRetry'> {
@@ -419,6 +460,8 @@ export function createRunsRetry(dependencies: RetryDependencies): Handler<'runsR
       if (!allowed.ok) return allowed;
       if (run.status !== 'failed' && run.status !== 'cancelled')
         return err(problem(errors, 'error_run_not_retryable', { run: run.id, status: run.status }));
+      const edgars = await cardStillEdgars(open, dependencies.feeders, run, context.signal);
+      if (!edgars.ok) return edgars;
       const stage = (input.fromStage ?? 1) - 1;
       const free = await branchFree(open, run, stage);
       if (!free.ok) return free;

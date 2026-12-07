@@ -152,6 +152,7 @@ const refusedEnds = {
   error_base_unproven: 'stopped',
   error_base_test_missing: 'stopped',
   error_verify_failed: 'stopped',
+  error_dependency_unresolved: 'stopped',
   error_change_empty: 'stopped',
   error_review_unread: 'stopped',
   error_revision_stopped: 'stopped',

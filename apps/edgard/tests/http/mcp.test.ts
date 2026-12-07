@@ -97,6 +97,7 @@ describe('the tool endpoint', () => {
       .parse(parsed(text).result);
     const names = tools.tools.map((tool) => tool.name);
     expect(names).toContain('runs_list');
+    expect(names).toContain('logs_query');
     const admin = names.filter((name) => {
       const route = routeOfTool(name);
       return route === undefined || routes[route].role === 'admin';

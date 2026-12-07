@@ -8,6 +8,7 @@ import {
   type Authentication,
   type Environment,
   type ExtensionMount,
+  type Feeder,
   type MembershipGate,
   type MountContext,
   type PersonalSender,
@@ -19,12 +20,13 @@ import { createDatabase, defaultSessionLimits, type Database } from '@edgar/data
 import { databaseURLs, runDoctor } from '@edgar/doctor';
 import { spendCapsOf } from '@edgar/engine';
 import { resolveHostModule } from '@edgar/extensions';
-import { mountedProviders } from '@edgar/runtime';
+import { mountedProviders, redactor } from '@edgar/runtime';
 import { parseConfiguration } from '../configuration';
 import { createHandlers, type HandlerDependencies } from '../handlers';
 import { createFindName } from '../handlers/access';
 import { variableNames } from '../handlers/extensions';
 import { workspaceKeysOf } from '../handlers/keys';
+import { logSearchesOf } from '../handlers/logs';
 import { createFindShare, createShare, createUnshare, shareSecrets } from '../handlers/shares';
 import {
   createConnectionsAllow,
@@ -137,6 +139,31 @@ function sendersOf(
     const built = mount.notifier?.(host);
     return built?.ok === true && built.value.personal !== undefined ? [built.value.personal] : [];
   });
+}
+
+/**
+ * Builds the feeder of each mount that tells who has a card, so a retry reads whether its card is still EDGAR's; a mount whose feeder does not build or cannot tell is left out.
+ * @param mounts The mounted extensions.
+ * @param context The API's host context.
+ * @param database The API's database.
+ * @param logger The API's log.
+ * @returns The feeders, by mount id.
+ */
+function feedersOf(
+  mounts: readonly ExtensionMount[],
+  context: MountContext,
+  database: Database,
+  logger: Logger,
+): ReadonlyMap<string, { readonly feeder: Feeder }> {
+  const host = { ...mountHost(context.environment, database, mounts, logger, []), ...context };
+  return new Map(
+    mounts.flatMap((mount) => {
+      const built = mount.feeder?.(host);
+      return built?.ok === true && built.value.assignees !== undefined
+        ? [[mount.mountId, { feeder: built.value }] as const]
+        : [];
+    }),
+  );
 }
 
 /**
@@ -292,21 +319,29 @@ interface Held {
 }
 
 /**
- * Builds what the handlers need from what the API holds.
+ * Builds what the handlers need from what the API holds; the log search tools are built with the API's host context, and their answers are redacted of the same secrets no shared page shows.
  * @param api What the API holds.
  * @param runsRoot The runs folder, when the sessions are configured.
  * @returns The handler dependencies.
  */
 function handlerDependencies(api: Held, runsRoot: string | undefined): HandlerDependencies {
   const { workspace, environment, mounts, database, logger, configuration } = api;
+  const declared = workspaceDependencies(workspace, environment, mounts);
+  const host = {
+    ...mountHost(environment, database, mounts, logger, workspace.projects),
+    ...api.context,
+  };
   return {
     database,
     release: configuration.release,
     publicAddress: configuration.publicAddress,
     access: workspace.file.access,
     senders: sendersOf(mounts, api.context, database, logger),
+    logSearches: logSearchesOf(workspace.projects, mounts, host),
+    redact: redactor(shareSecrets(environment, declared.variables)),
+    feeders: feedersOf(mounts, api.context, database, logger),
     ...(runsRoot === undefined ? {} : { runsRoot }),
-    ...workspaceDependencies(workspace, environment, mounts),
+    ...declared,
   };
 }
 
@@ -366,7 +401,7 @@ interface Oauth {
 }
 
 /**
- * Builds OAuth for MCP clients when edgard knows where both it and the console are reached; registering is limited to 30 a minute and the token endpoint to 300 a minute per client address.
+ * Builds OAuth for MCP clients when edgard knows where both it and the console are reached; registering is limited to 30 a minute, and the token and revocation endpoints to 300 a minute together, per client address.
  * @param api What the API holds.
  * @param maxBodyBytes The largest body accepted.
  * @returns OAuth, or undefined when EDGAR_PUBLIC_URL or EDGAR_WEB_URL is not set.
