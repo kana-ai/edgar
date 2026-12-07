@@ -1,5 +1,5 @@
-import type { RunId, Slot } from '@edgar/core';
-import type { DatabaseTransaction } from '@edgar/database';
+import { runId, type RunId, type Slot } from '@edgar/core';
+import { jsonb, type DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { followThread, type RunPage } from './notify';
@@ -8,6 +8,10 @@ import { cancelledOf } from './cancelled';
 import { stopKey, turnOf } from './turn';
 import { trackerCard } from '../feeds/mirror';
 import { oweCardMove, requestedItem, runFeedOf, stageOfOwed } from '../feeds/moves';
+import { append } from '../store/guard';
+
+/** The signal one member of a change across repositories keeps on the first attempt of another, once per ending of its run, to say how it stands: a part's ending, its pull request ready or merged, and the ending of the run that planned the change; no wait takes it, so the run hears it at its next step boundary, and the pull watch reads it while the run rests on its pull request. */
+export const partEndedSignal = 'part.ended';
 
 /** What the card is told for each way the engine itself ends a run, as earlier versions handed a card back: why it stopped, whose fault it is, and what a person does next; a failed run can be retried, a parked one waits for a person. */
 const endings = {
@@ -238,8 +242,160 @@ async function tellCard(open: DatabaseTransaction, run: RunId, text: string): Pr
       await owe(open, { ...each.write, desired: text, runId: run });
 }
 
+/** The trigger key of the run of one part of a change across repositories: the run that planned it, then the part's project. */
+const partKey = /^part:([0-9a-f-]{36}):(.+)$/;
+
+/** The most characters of why a part stopped that its signal keeps, as a part's own ending keeps them. */
+const reasonLimit = 2000;
+
+/** A part of a change across repositories as its ending reads it: the run that planned the change, the part's project, the release and how the part's run stands. */
+interface PartRun {
+  readonly planner: RunId;
+  readonly slug: string;
+  readonly release: string;
+  readonly status: string;
+  readonly declined: boolean;
+}
+
 /**
- * Tells a run's card, once, why the engine ended it, and moves it as a stopped run's card moves, in the transaction that ends it, and nobody else: the reporting table tells a stopped run on its card only, never a channel, a thread or a mail; a second pass owes nothing more until a person sends the run back.
+ * Reads a run as a part of a change across repositories, by its trigger key.
+ * @param open The transaction that ends the run.
+ * @param run The run.
+ * @returns The part, or undefined for a run that is no part.
+ */
+async function partOf(open: DatabaseTransaction, run: RunId): Promise<PartRun | undefined> {
+  const row = await open
+    .selectFrom('runs')
+    .innerJoin('projects', 'projects.id', 'runs.project_id')
+    .select(['runs.trigger_key', 'runs.release', 'runs.status', 'runs.failure', 'projects.slug'])
+    .where('runs.id', '=', run)
+    .executeTakeFirst();
+  const planner = runId.safeParse(partKey.exec(row?.trigger_key ?? '')?.[1]);
+  if (row === undefined || !planner.success) return undefined;
+  const { slug, release, status } = row;
+  return { planner: planner.data, slug, release, status, declined: row.failure !== null };
+}
+
+/**
+ * Keeps, once, on the first attempt of the run that planned a change across repositories, that one of its parts failed, with why and what a person can do, under the part's run, so an ending the part told already stands and the merge wait of the run that planned it hears it.
+ * @param open The transaction that ends the part.
+ * @param run The part's run.
+ * @param part The part.
+ * @param stopped Why it stopped and what fixes it.
+ * @returns Once kept, or skipped when the part told its ending already.
+ */
+async function keptForPlanner(
+  open: DatabaseTransaction,
+  run: RunId,
+  part: PartRun,
+  stopped: { readonly reason: string; readonly fix: string | undefined },
+): Promise<void> {
+  const first = await firstAttemptOf(open, part.planner);
+  const payload = {
+    project: part.slug,
+    ending: 'failed',
+    reason: stopped.reason.slice(0, reasonLimit),
+    ...(stopped.fix === undefined ? {} : { fix: stopped.fix.slice(0, reasonLimit) }),
+  };
+  await open.selectFrom('runs').select('id').where('id', '=', first).forUpdate().execute();
+  const kept = await open
+    .insertInto('signals')
+    .values({
+      run_id: first,
+      name: partEndedSignal,
+      dedupe_key: run,
+      payload: jsonb(payload),
+      sent_by: 'endings',
+    })
+    .onConflict((conflict) =>
+      conflict
+        .columns(['run_id', 'name', 'dedupe_key'])
+        .where('status', '<>', 'refused')
+        .doNothing(),
+    )
+    .returning('id')
+    .executeTakeFirst();
+  if (kept === undefined) return;
+  const journaled = await append(open, {
+    runId: first,
+    actor: { kind: 'engine', id: 'endings' },
+    release: part.release,
+    event: { type: 'signal_kept', data: { signal: kept.id, name: partEndedSignal } },
+  });
+  if (!journaled.ok)
+    throw new Error("a part's ending could not be kept on the run that planned its change", {
+      cause: journaled.error,
+    });
+}
+
+/**
+ * Tells the run that planned a change across repositories that one of its parts failed, as `keptForPlanner` says, in place of the part's card, which only the run that planned the change speaks on; a part parked for a person tells nothing yet. A run that is no part tells nobody.
+ * @param open The transaction that ends the run.
+ * @param run The run.
+ * @param stopped Why it stopped.
+ * @returns True for a part, whose card the engine then leaves alone.
+ */
+async function toldPlanner(
+  open: DatabaseTransaction,
+  run: RunId,
+  stopped: Stopped,
+): Promise<boolean> {
+  const part = await partOf(open, run);
+  if (part === undefined) return false;
+  if (part.status === 'failed')
+    await keptForPlanner(open, run, part, {
+      reason: stopped.cause ?? 'The run stopped.',
+      fix: stopped.fix,
+    });
+  return true;
+}
+
+/** The reason a member or a feeder gave for a cancel, as the journal keeps it. */
+const CancelReason = z.object({ reason: z.string().min(1).optional() });
+
+/**
+ * Tells the run that planned a change across repositories that a person, a feeder or the card's own rule cancelled one of its parts, as a failure with the cancel's reason, so the change is not left waiting on a part that will never open its pull request; a part a step ended, as a decline, told its own ending already.
+ * @param open The transaction that cancels the run.
+ * @param run The run.
+ * @returns Once told or skipped.
+ */
+async function cancelledPart(open: DatabaseTransaction, run: RunId): Promise<void> {
+  const part = await partOf(open, run);
+  if (part === undefined || part.status !== 'cancelled' || part.declined) return;
+  const asked = await open
+    .selectFrom('step_events')
+    .select('data')
+    .where('run_id', '=', run)
+    .where('type', 'in', ['run_cancel_requested', 'run_cancelled'])
+    .where('actor_kind', 'in', ['member', 'feeder'])
+    .orderBy('n', 'desc')
+    .executeTakeFirst();
+  const said = CancelReason.safeParse(asked?.data).data?.reason;
+  const reason = said === undefined ? 'It was cancelled.' : `It was cancelled: ${said}`;
+  await keptForPlanner(open, run, part, { reason, fix: undefined });
+}
+
+/**
+ * Finds the first run of a retry chain, which keeps what the parts of its change tell it.
+ * @param open The transaction.
+ * @param run The run, a retry or not.
+ * @returns The first run.
+ */
+async function firstAttemptOf(open: DatabaseTransaction, run: RunId): Promise<RunId> {
+  const found = await sql<{ readonly id: string }>`
+    WITH RECURSIVE chain(id, retry_of, depth) AS (
+      SELECT id, retry_of, 0 FROM runs WHERE id = ${run}
+      UNION ALL
+      SELECT runs.id, runs.retry_of, chain.depth + 1
+      FROM runs JOIN chain ON runs.id = chain.retry_of
+      WHERE chain.depth < ${retryDepth}
+    )
+    SELECT id FROM chain ORDER BY depth DESC LIMIT 1`.execute(open);
+  return runId.parse(found.rows[0]?.id ?? run);
+}
+
+/**
+ * Tells a run's card, once, why the engine ended it, and moves it as a stopped run's card moves, in the transaction that ends it, and nobody else: the reporting table tells a stopped run on its card only, never a channel, a thread or a mail; a second pass owes nothing more until a person sends the run back. A part of a change across repositories tells the run that planned the change instead, as `toldPlanner` says.
  * shortcut: only the run's own card is told, not the other cards its batch carries; tell those too once batched runs end this way often.
  * @param open The transaction that ends the run.
  * @param run The run.
@@ -254,6 +410,7 @@ export async function tellEnded(
   page: RunPage = () => undefined,
 ): Promise<void> {
   const stopped = await stoppedOf(open, run);
+  if (await toldPlanner(open, run, stopped)) return;
   const text = stoppedText(ending, stopped);
   const url = page(run);
   await tellCard(open, run, url === undefined ? text : `${text}\n\n[${linkName(stopped)}](${url})`);
@@ -299,12 +456,13 @@ async function moveStopped(open: DatabaseTransaction, run: RunId): Promise<void>
 }
 
 /**
- * Tells a cancelled run's question thread, once, that it is no longer needed when the card was closed where it came from, and nobody else: the reporting table tells a cancelled run nowhere, so a member's cancel, a step's decline and a quiet cancel say nothing, and a run with no question thread, such as one that only announced its pull request, is told nothing; a second pass tells nothing until a person sends the run back.
+ * Tells the run that planned a change across repositories of a cancelled part, as `cancelledPart` says, and a cancelled run's question thread, once, that it is no longer needed when the card was closed where it came from, and nobody else: the reporting table tells a cancelled run nowhere, so a member's cancel, a step's decline and a quiet cancel say nothing, and a run with no question thread, such as one that only announced its pull request, is told nothing; a second pass tells nothing until a person sends the run back.
  * @param open The transaction that cancels the run.
  * @param run The run.
  * @returns Once the update is queued or skipped.
  */
 export async function tellCancelled(open: DatabaseTransaction, run: RunId): Promise<void> {
+  await cancelledPart(open, run);
   const why = await cancelledOf(open, run);
   if (why.quiet || !why.closed) return;
   const dedupeKey = await stopKey(open, run, 'ended');

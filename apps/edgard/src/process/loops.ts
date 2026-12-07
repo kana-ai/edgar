@@ -309,7 +309,7 @@ export async function run(
   const grants = { grants: access.grants, bots: [] };
   const polled = { ...feeds, access: grants, routes, fixes, commits, cardNames };
   const feeding = feedLoops(database, polled, access, logger);
-  const watch = watchOf(sources, polled, release, signal);
+  const watch = watchOf(sources, polled, release, signal, options.projects);
   const watching = watchLoop('pull', () => watchPulls(database, watch), signal, logger);
   const fixed = { ...watch, releases: sources.releases, held };
   const deploying = deployLoop(database, fixed, options.projects, logger);

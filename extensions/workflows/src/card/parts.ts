@@ -3,7 +3,12 @@ import { Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { replanOf } from './implement';
 import { freeze, Plan, PlanAsk, PlanDecline, PlanMove, type PlanPart, PlanWait } from './plan';
-import { cutAtWord } from '../shared/messages';
+import {
+  cutAtWord,
+  type AddedRepository,
+  type ChangeLine,
+  type StoppedRepository,
+} from '../shared/messages';
 import type { CardPorts, HeardPart, PartEnded, PartPull } from '../shared/ports';
 import {
   type Halt,
@@ -144,16 +149,17 @@ export function partStatus(part: PartPull, scrubbed: (text: string) => string = 
   return 'not opened yet';
 }
 
-/** The halts a member tells the other members of its change of, by how it ended: a decline, a decline that only followed another member's, a person's decision that nothing needs to change, and a change another run or pull request already makes. */
+/** The halts a member tells the other members of its change of, by how it ended: a decline, a decline that only followed another member's, a person's decision that nothing needs to change, a change another run or pull request already makes, and its pull request closed without a merge; the engine tells every other failure, with its fix, as it ends the run. */
 const partEndings: ReadonlyMap<string, Pick<PartEnded, 'ending' | 'followed'>> = new Map([
   ['error_flow_declined', { ending: 'declined' }],
   ['error_flow_followed', { ending: 'declined', followed: true }],
   ['error_flow_decided', { ending: 'declined' }],
   ['error_change_covered', { ending: 'covered' }],
+  ['error_pull_closed', { ending: 'closed' }],
 ]);
 
 /**
- * Tells every other member of the run's change that it ended declined or covered, and why; any other ending tells nothing, and the port tells nobody for a run in no change.
+ * Tells the other members of the run's change that it ended declined, covered or with its pull request closed, and why; any other ending the engine tells as it ends the run, and the port tells nobody for a run in no change.
  * @param ports The ports.
  * @param context The last step's context, whose transaction the signal joins.
  * @param halt The halt the run ends with.
@@ -240,4 +246,129 @@ export async function premisesOf(
 ): Promise<readonly HeardPart[]> {
   if (siblingsOf(state).length === 0) return [];
   return (await ports.hearParts(context)).filter(isPremise);
+}
+
+/** How a change across repositories stands for its card: whole once every other member opened its pull request or ended declined, covered or merged, stopped once one failed or its pull request closed without a merge, and waiting otherwise. */
+export type ChangeStand = 'whole' | 'stopped' | 'waiting';
+
+/**
+ * Reads how every other member of the run's change stands, in the step's own transaction, for the run that planned it, which alone speaks for the card; a run in one repository and a part read nothing.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state A planned state.
+ * @returns Each other member, in the plan's order.
+ */
+export async function membersOf(
+  ports: Pick<CardPorts, 'partsNow'>,
+  context: LocalContext,
+  state: z.infer<typeof Planned>,
+): Promise<PartPull[]> {
+  if (state.input.part !== undefined || siblingsOf(state).length === 0) return [];
+  return partsOf(state, await ports.partsNow(context));
+}
+
+/**
+ * Tells a member that stopped the change: it failed, or its pull request closed without a merge.
+ * @param member The member.
+ * @returns True when it stopped.
+ */
+function stoppedMember(member: PartPull): boolean {
+  return member.ending?.ending === 'failed' || member.ending?.ending === 'closed';
+}
+
+/**
+ * Tells how a change across repositories stands from its other members, as `ChangeStand` says.
+ * @param members The other members.
+ * @returns How it stands.
+ */
+export function standOf(members: readonly PartPull[]): ChangeStand {
+  if (members.some(stoppedMember)) return 'stopped';
+  return members.every((member) => member.url !== null || member.ending !== null)
+    ? 'whole'
+    : 'waiting';
+}
+
+/**
+ * Tells whether every other member of a change merged its pull request or ended declined or covered, so nothing is left to merge.
+ * @param members The other members.
+ * @returns True when nothing is left.
+ */
+export function mergedAll(members: readonly PartPull[]): boolean {
+  return members.every((member) =>
+    ['merged', 'declined', 'covered'].includes(member.ending?.ending ?? 'open'),
+  );
+}
+
+/**
+ * The part of the plan a member's repository makes.
+ * @param state A planned state.
+ * @param repository The member's repository.
+ * @returns The part, or undefined for one the plan does not name.
+ */
+function planPartOf(state: z.infer<typeof Planned>, repository: string): PlanPart | undefined {
+  const project = state.project.neighbours.find(
+    (neighbour) => neighbour.repository === repository,
+  )?.project;
+  return (state.plan.parts ?? []).find((part) => part.project === project);
+}
+
+/**
+ * The lines a card's comment lists for a change across repositories: the run's own repository first, then each other member, each with how it stands and what the plan changes there.
+ * @param state A planned state.
+ * @param own How the run's own repository stands, such as its pull request's link.
+ * @param members The other members.
+ * @returns The lines.
+ */
+export function changeLines(
+  state: z.infer<typeof Planned>,
+  own: string,
+  members: readonly PartPull[],
+): ChangeLine[] {
+  return [
+    { repository: state.project.repository, stands: own, changes: state.plan.summary },
+    ...members.map((member) => ({
+      repository: member.repository,
+      stands: partStatus(member),
+      changes: member.url === null ? undefined : planPartOf(state, member.repository)?.summary,
+    })),
+  ];
+}
+
+/**
+ * The repositories the plan added though the card names neither them nor their project, each with what the plan changes there as its reason.
+ * @param state A planned state.
+ * @returns The repositories, in the plan's order.
+ */
+export function addedOf(state: z.infer<typeof Planned>): AddedRepository[] {
+  const card = `${state.input.item.title}\n${state.input.item.body}`.toLowerCase();
+  return (state.plan.parts ?? []).flatMap((part) => {
+    const repository = state.project.neighbours.find(
+      (neighbour) => neighbour.project === part.project,
+    )?.repository;
+    if (repository === undefined) return [];
+    const names = [part.project, repository, repository.split('/').at(-1) ?? repository];
+    return names.some((name) => card.includes(name.toLowerCase()))
+      ? []
+      : [{ repository, because: part.summary }];
+  });
+}
+
+/**
+ * The members that stopped the change, each with why and what fixes it.
+ * @param members The other members.
+ * @returns The members that failed or whose pull request closed without a merge.
+ */
+export function stoppedOf(members: readonly PartPull[]): StoppedRepository[] {
+  return members.flatMap((member) => {
+    const ending = member.ending;
+    if (ending === null || (ending.ending !== 'failed' && ending.ending !== 'closed')) return [];
+    return [
+      {
+        repository: member.repository,
+        ending: ending.ending,
+        reason: ending.reason,
+        fix: ending.fix,
+      },
+    ];
+  });
 }

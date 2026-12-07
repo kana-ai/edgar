@@ -112,10 +112,12 @@ export interface PullPace {
 /** Another run of the same change: its repository, the pull request it opened, if any, and how it ended without one, if it did. */
 export type PartPull = z.infer<typeof PartOutcome>;
 
-/** How a part's run ended when it tells the run that planned its change: declined, or covered by another change, with why. */
+/** What one member of a change across repositories tells the others: it ended declined, covered by another change, failed, with what a person can do, its pull request closed without a merge or merged, or its pull request is ready, with why. */
 export interface PartEnded {
-  readonly ending: 'declined' | 'covered';
+  readonly ending: 'declined' | 'covered' | 'failed' | 'closed' | 'merged' | 'ready';
   readonly reason: string;
+  /** What a person can do about a failure, as the failure says it. */
+  readonly fix?: string;
   /** Set when the run declined only because it heard another member's decline, which the others then never judge again as a premise of its own. */
   readonly followed?: true;
 }
@@ -199,7 +201,7 @@ export interface CardPorts {
   readonly parts: (context: StepContext) => Promise<Result<readonly PartPull[], CallFailure>>;
   /** Lists the other runs of this run's change as `parts` does, in the step's own transaction. */
   readonly partsNow: (context: LocalContext) => Promise<readonly PartPull[]>;
-  /** Tells every other member of this run's change across repositories, the run that planned it and each part's run, that this run ended declined or covered and why, as a signal kept once on each, in the step's own transaction; a run in no change tells nobody. */
+  /** Tells the other members of this run's change across repositories how this run stands, as a signal kept once on each, in the step's own transaction: a decline or a cover goes to every member, and anything else a part tells only the run that planned the change, which tells every part; a run in no change tells nobody. */
   readonly endPart: (context: LocalContext, ended: PartEnded) => Promise<void>;
   /** Takes the endings the other members of this run's change told it, or told an earlier attempt it retries, and it has not heard yet, oldest first, in the step's own transaction, so each is heard once. */
   readonly hearParts: (context: LocalContext) => Promise<readonly HeardPart[]>;

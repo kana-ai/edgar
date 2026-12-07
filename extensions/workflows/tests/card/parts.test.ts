@@ -1,11 +1,12 @@
 import type { Workflow } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import type { z } from 'zod';
+import { announceEnded } from '../../src/card/cycle';
 import { planReply } from '../../src/card/parts';
 import { cardToPr } from '../../src/card/workflow';
 import type { HeardPart, PartEnded } from '../../src/shared/ports';
 import { Drafted, type Halt as HaltState, type Vetting } from '../../src/shared/state';
-import { base, drive, made, moves, ports, run, world, type World } from '../shared/world';
+import { base, drive, locally, made, moves, ports, run, world, type World } from '../shared/world';
 
 /** A halt a run ends with. */
 type Halt = z.infer<typeof HaltState>;
@@ -46,8 +47,20 @@ function twoProjects(): World {
     ...state.project,
     neighbours: [{ project: 'api', repository: 'octo/api' }],
   };
+  state.effects['parts-wait'] = [
+    (next) => {
+      next.partPulls = [mergedApi];
+    },
+  ];
   return state;
 }
+
+/** The api part once its pull request merged. */
+const mergedApi = {
+  repository: 'octo/api',
+  url: 'https://example.com/octo/api/pull/3',
+  ending: { ending: 'merged', reason: 'https://example.com/octo/api/pull/3' },
+} as const;
 
 /**
  * The planner's reply for the world's card with parts.
@@ -635,7 +648,7 @@ describe('every member of a change across repositories hears the others', () => 
     state.heardParts = [heard];
     const driven = await drive(flow(state), state, webPart);
     expect(driven.cancelled?.code).toBe('error_flow_followed');
-    expect(moves(state).at(-1)).toBe('waiting:requester');
+    expect(moves(state)).toEqual([]);
     expect(state.endedParts.map(({ ending, followed }) => ({ ending, followed }))).toEqual([
       { ending: 'declined', followed: true },
     ]);
@@ -775,5 +788,269 @@ describe("the planner's wait", () => {
     expect(reply.safeParse(wait).success).toBe(true);
     expect(reply.safeParse({ wait: wait.wait }).success).toBe(false);
     expect(reply.safeParse({ ...wait, until: 'tomorrow' }).success).toBe(false);
+  });
+});
+
+/** The pull request the world's run opens, as the card links it. */
+const ownPull = 'https://example.com/octo/example/pull/7';
+
+/** The api and docs parts with their pull requests open. */
+const openApi = {
+  repository: 'octo/api',
+  url: 'https://example.com/octo/api/pull/3',
+  ending: null,
+} as const;
+const openDocs = {
+  repository: 'octo/docs',
+  url: 'https://example.com/octo/docs/pull/4',
+  ending: null,
+} as const;
+
+/** The docs part once its pull request merged. */
+const mergedDocs = {
+  ...openDocs,
+  ending: { ending: 'merged', reason: openDocs.url },
+} as const;
+
+/** The docs part once its checks failed before it opened a pull request. */
+const failedDocs = {
+  repository: 'octo/docs',
+  url: null,
+  ending: {
+    ending: 'failed',
+    reason: 'The checks fail without my change too.',
+    fix: 'Fix the environment the checks run in, then retry the run from its page.',
+  },
+} as const;
+
+/**
+ * A world whose run plans a change in its own repository and in the api and docs repositories, where both parts merge while the run waits for them after its own merge.
+ * @returns The world.
+ */
+function threeProjects(): World {
+  const state = world();
+  state.project = {
+    ...state.project,
+    neighbours: [
+      { project: 'api', repository: 'octo/api' },
+      { project: 'docs', repository: 'octo/docs' },
+    ],
+  };
+  state.replies.plan = planWith(state, [{ project: 'api' }, { project: 'docs' }]);
+  state.effects['parts-wait'] = [
+    (next) => {
+      next.partPulls = [mergedApi, mergedDocs];
+    },
+  ];
+  return state;
+}
+
+/**
+ * The comments the run owed under one event.
+ * @param state The world.
+ * @param event The event, such as `opened`.
+ * @returns What each comment says.
+ */
+function said(state: World, event: string): string[] {
+  return state.owed
+    .filter((write) => write.slot === `comment:${event}:${run}`)
+    .map((write) => write.desired);
+}
+
+describe('one voice for a change across repositories', () => {
+  test('a part owes nothing on the shared card: it tells the run that planned the change that its pull request is ready, then that it merged', async () => {
+    const state = world();
+    const driven = await drive(flow(state), state, webPart);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain('forge:ready');
+    expect(state.owed).toEqual([]);
+    expect(state.notified).toEqual([]);
+    expect(state.endedParts).toEqual([
+      { ending: 'ready', reason: ownPull },
+      { ending: 'merged', reason: ownPull },
+    ]);
+  });
+
+  test("a part's question to a person still reaches the card, naming its repository, and moves nothing", async () => {
+    const state = world();
+    state.project = { ...state.project, approvals: ['open_pr'] };
+    const driven = await drive(flow(state), state, webPart);
+    expect(driven.waiting).toBe('hold');
+    const asked = state.owed.filter((write) => write.slot.startsWith('comment:question:'));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.desired).toStartWith(
+      'This question is about the octo/example part of this change.\n\n',
+    );
+    expect(state.owed.filter((write) => !write.slot.startsWith('comment:question:'))).toEqual([]);
+    expect(moves(state)).toEqual([]);
+  });
+
+  test('a part that failed holds back the review: one comment names it with its fix and how to retry it, and the card waits on the person who asked', async () => {
+    const state = threeProjects();
+    state.partPulls = [openApi, failedDocs];
+    state.closed = { number: 7, state: 'closed', url: ownPull };
+    await drive(flow(state), state, team);
+    expect(said(state, 'opened')).toEqual([]);
+    const stopped = said(state, 'parts_stopped');
+    expect(stopped).toHaveLength(1);
+    expect(stopped[0]).toContain(`- octo/api: ${openApi.url}`);
+    expect(stopped[0]).toContain(
+      'The octo/docs part failed: The checks fail without my change too. Fix the environment the checks run in, then retry the run from its page. Then retry the octo/docs part from its page.',
+    );
+    expect(moves(state)).not.toContain('review');
+    expect(moves(state)).toContain('waiting:requester');
+    expect(state.notified.filter((entry) => entry.key === 'pulls_ready')).toEqual([]);
+  });
+
+  test('a part a person cancelled holds back the review the same way, with how to retry it', async () => {
+    const state = threeProjects();
+    state.partPulls = [
+      openApi,
+      {
+        repository: 'octo/docs',
+        url: null,
+        ending: { ending: 'failed', reason: 'It was cancelled.' },
+      },
+    ];
+    state.closed = { number: 7, state: 'closed', url: ownPull };
+    await drive(flow(state), state, team);
+    expect(said(state, 'opened')).toEqual([]);
+    expect(said(state, 'parts_stopped')[0]).toContain(
+      'The octo/docs part failed: It was cancelled. Then retry the octo/docs part from its page.',
+    );
+    expect(moves(state)).not.toContain('review');
+    expect(moves(state)).toContain('waiting:requester');
+  });
+
+  test('once every repository has its pull request, the card gets one comment listing all three, with the repositories it did not name, and one move to review', async () => {
+    const state = threeProjects();
+    state.partPulls = [openApi, openDocs];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const opened = said(state, 'opened');
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toContain('This change spans 3 repositories. I opened its pull requests:');
+    expect(opened[0]).toContain(`- octo/example: [octo/example#7](${ownPull}):`);
+    expect(opened[0]).toContain(`- octo/api: ${openApi.url}: Accept one submit per request id.`);
+    expect(opened[0]).toContain(`- octo/docs: ${openDocs.url}: Accept one submit per request id.`);
+    expect(opened[0]).toContain('The card does not name octo/api.');
+    expect(opened[0]).toContain('The card does not name octo/docs.');
+    expect(moves(state).filter((move) => move === 'review')).toHaveLength(1);
+  });
+
+  test('a ready change waits silently while a part is still on its way, and is announced once when the part tells it its pull request is open', async () => {
+    const state = twoProjects();
+    state.replies.plan = planWith(state, [{ project: 'api' }]);
+    state.pulls = [{ ...partWord, draft: false }];
+    state.effects.merge = [
+      (next) => {
+        next.partPulls = [openApi];
+        next.heardParts = [{ ...heard, ending: 'ready', reason: openApi.url }];
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const opened = said(state, 'opened');
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toContain(`- octo/api: ${openApi.url}`);
+    expect(moves(state).filter((move) => move === 'review')).toHaveLength(1);
+  });
+
+  test('a change whose run ended with a draft nobody was told of is announced whole once a person marks it ready, and not while a part is on its way', async () => {
+    const state = threeProjects();
+    state.partPulls = [openApi, openDocs];
+    state.replies.vet = JSON.stringify({
+      untested: [],
+      risk: 'high',
+      riskReason: 'Every connection now requires TLS',
+      verdict: 'hold',
+      question: 'Does every database accept TLS',
+      recommendation: 'stop',
+    });
+    await drive(flow(state), state, team);
+    const stored = state.stored.get('watch');
+    const pull = { number: 7, url: ownPull, head: `edgar/${run}`, headSha: made, draft: false };
+    const waiting = world();
+    waiting.partPulls = [openApi, { repository: 'octo/docs', url: null, ending: null }];
+    const whole = world();
+    whole.partPulls = [openApi, openDocs];
+    const told = await locally('ended', async (context) => [
+      await announceEnded(ports(waiting), context, stored, { ...pull, state: 'open' }),
+      await announceEnded(ports(whole), context, stored, { ...pull, state: 'open' }),
+    ]);
+    expect(told).toEqual([false, true]);
+    expect(waiting.owed).toEqual([]);
+    const opened = said(whole, 'opened');
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toContain('This change spans 3 repositories. I opened its pull requests:');
+    expect(moves(whole)).toEqual(['review']);
+  });
+
+  test('a merge before the parts merged tells the card nothing; once all merged, one comment lists every pull request, then testing and done', async () => {
+    const state = threeProjects();
+    state.partPulls = [openApi, openDocs];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.slice(-4)).toEqual(['merged', 'parts-wait', 'parts-merged', 'ended']);
+    expect(said(state, 'merged')).toEqual([
+      [
+        'Every pull request of this change is merged:',
+        `- octo/example: [octo/example#7](${ownPull})`,
+        `- octo/api: ${openApi.url}`,
+        `- octo/docs: ${openDocs.url}`,
+      ].join('\n'),
+    ]);
+    expect(moves(state).slice(-2)).toEqual(['testing', 'done']);
+  });
+
+  test('a part that merges first moves nothing, and the card waits for the rest', async () => {
+    const state = threeProjects();
+    state.partPulls = [mergedApi, openDocs];
+    state.effects['parts-wait'] = [
+      () => undefined,
+      (next) => {
+        next.partPulls = [mergedApi, mergedDocs];
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'parts-wait')).toHaveLength(2);
+    expect(said(state, 'merged')).toHaveLength(1);
+    expect(moves(state).filter((move) => move === 'testing')).toHaveLength(1);
+  });
+
+  test('a run that planned the change and ends with its pull request closed leaves the parts pull requests as they are, and its one ending comment lists each with how it stands', async () => {
+    const state = threeProjects();
+    state.partPulls = [openApi, mergedDocs];
+    state.closed = { number: 7, state: 'closed', url: ownPull };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure?.code).toBe('error_pull_closed');
+    expect(said(state, 'closed')).toEqual([
+      [
+        `The pull request [octo/example#7](${ownPull}) was closed without a merge, so I stopped here.`,
+        '',
+        'The other repositories of this change keep their pull requests as they are. Do not merge them alone:',
+        `- octo/api: ${openApi.url} (open)`,
+        `- octo/docs: ${openDocs.url} (merged)`,
+      ].join('\n'),
+    ]);
+    expect(state.log).not.toContain('forge:toDraft');
+    expect(state.endedParts.map((told) => told.ending)).toEqual(['closed']);
+  });
+
+  test('a run that planned the change and stops before its merge says so in its one ending comment, and touches no part pull request', async () => {
+    const state = threeProjects();
+    state.partPulls = [openApi, openDocs];
+    state.limits = { ...state.limits, ciWaitMinutes: 0 };
+    state.checks = [[{ id: '1', name: 'build', verdict: 'pending' }]];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure?.code).toBe('error_ci_stopped');
+    const ended = said(state, 'ended');
+    expect(ended).toHaveLength(1);
+    expect(ended[0]).toContain(
+      'The other repositories of this change keep their pull requests as they are. Do not merge them alone:',
+    );
+    expect(ended[0]).toContain(`- octo/api: ${openApi.url} (open)`);
+    expect(state.log).not.toContain('forge:toDraft');
   });
 });

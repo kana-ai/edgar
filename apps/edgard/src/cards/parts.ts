@@ -28,16 +28,20 @@ const partKey = (run: string, project: string) => `part:${run}:${project}`;
 /** The most characters of why a part ended that a signal and a list keep. */
 const reasonLimit = 2000;
 
-/** How a part ended, as its signal keeps it. */
+/** How a member of a change stands, as its signal keeps it: ended declined, covered, failed, with what a person can do, closed or merged, or its pull request ready. */
 const PartEnded = z.strictObject({
   project: z.string().min(1),
-  ending: z.enum(['declined', 'covered']),
+  ending: z.enum(['declined', 'covered', 'failed', 'closed', 'merged', 'ready']),
   reason: z.string().max(reasonLimit),
+  fix: z.string().max(reasonLimit).exactOptional(),
   followed: z.literal(true).exactOptional(),
 });
 
-/** The message a failed run's stored failure holds. */
-const FailureMessage = z.object({ message: z.string().min(1) });
+/** The message a failed run's stored failure holds, and what a person can do about it. */
+const FailureMessage = z.object({
+  message: z.string().min(1),
+  fix: z.string().min(1).optional(),
+});
 
 /**
  * Builds the ports of a change across repositories: start a part's run, list the other runs of the change, in a transaction of its own or the step's, tell the planning run how a part ended, and hear those endings.
@@ -141,7 +145,7 @@ async function membersOf(open: DatabaseTransaction, root: RunId): Promise<RunId[
 }
 
 /**
- * Builds the port that tells every other member of this run's change how this run ended: the run that planned the change and each part's run, a signal kept once per ending on each member's first attempt, in the step's own transaction, which wakes nothing, so a retry of a member hears it too; a run in no change tells nobody.
+ * Builds the port that tells the other members of this run's change how this run stands, a signal kept on each member's first attempt, in the step's own transaction, which wakes nothing, so a retry of a member hears it too: a decline or a cover goes to every member, the run that planned the change and each part's run, since each judges again whether its own slice is needed; anything else a part tells only the run that planned the change, which alone speaks for the card, and that run tells every part. Each ending of a run is kept once, a ready pull request once on its own key; a run in no change tells nobody.
  * @returns The port.
  */
 export function endPartOf(): CardPorts['endPart'] {
@@ -159,14 +163,16 @@ export function endPartOf(): CardPorts['endPart'] {
       project: own.slug,
       ending: ended.ending,
       reason: ended.reason.slice(0, reasonLimit),
+      ...(ended.fix === undefined ? {} : { fix: ended.fix.slice(0, reasonLimit) }),
       ...(ended.followed === true ? { followed: true } : {}),
     };
+    const everyone = ended.ending === 'declined' || ended.ending === 'covered' || self === root;
     for (const member of await membersOf(open, root)) {
-      if (member === self) continue;
+      if (member === self || (!everyone && member !== root)) continue;
       const sent = await sendSignal(open, {
         runId: member,
         name: partEndedSignal,
-        dedupeKey: context.runId,
+        dedupeKey: ended.ending === 'ready' ? `${context.runId}:ready` : context.runId,
         payload,
         sender: { kind: 'engine', id: 'parts' },
         release: own.release,
@@ -242,7 +248,7 @@ interface PartRow {
 }
 
 /**
- * Lists the other runs of a run's change by repository: the run that planned the change and each part's run, each by its newest attempt, so a part retried after it ended is judged by its retry, by the repository of its project, with the address that attempt's latest draft step stored and how it ended without one, as its signal or its failure says; the run's own attempts are left out.
+ * Lists the other runs of a run's change by repository: the run that planned the change and each part's run, the newest run in each project, so a part retried after it ended is judged by its retry, and a part a retry of the run that planned the change started again stands in for the one an earlier attempt started, by the repository of its project, with the address that attempt's latest draft step stored and how it ended without one, as its signal or its failure says; the run's own attempts are left out.
  * shortcut: the part runs are found by trigger key across projects, with no index on that alone; add one if the runs table grows past a scan per ready step.
  * @param open The transaction.
  * @param projects The workspace's projects.
@@ -273,20 +279,20 @@ async function partsIn(
       UNION ALL
       SELECT r.id, m.family, m.depth + 1 FROM runs r JOIN members m ON r.retry_of = m.id WHERE m.depth < 50
     )
-    SELECT DISTINCT ON (m.family) projects.slug, runs.status, runs.failure,
+    SELECT DISTINCT ON (runs.project_id) projects.slug, runs.status, runs.failure,
       (SELECT s.output FROM steps s WHERE s.run_id = runs.id AND s.name = 'draft' AND s.output IS NOT NULL ORDER BY s.seq DESC LIMIT 1) AS draft,
       (SELECT g.payload FROM signals g WHERE g.run_id = ${self} AND g.name = ${partEndedSignal} AND g.status <> 'refused' AND g.dedupe_key = runs.id::text LIMIT 1) AS ended
     FROM members m
     JOIN runs ON runs.id = m.id
     JOIN projects ON projects.id = runs.project_id
     WHERE m.family NOT IN (SELECT family FROM members WHERE id = ${run})
-    ORDER BY m.family, runs.created_at DESC, runs.id DESC`.execute(open);
+    ORDER BY runs.project_id, runs.created_at DESC, runs.id DESC`.execute(open);
   return rows.rows
     .flatMap((row) => pullOf(projects, row))
     .toSorted((left, right) => left.repository.localeCompare(right.repository));
 }
 /**
- * Reads how a run ended without a pull request: declined or covered, as its signal says, or failed, with its failure's message.
+ * Reads how a run ended: declined, covered, failed, closed or merged, as its signal says, or failed, with its failure's message and fix.
  * @param row The run's state, stored failure and kept signal.
  * @returns The ending, or null for a run that has not ended so.
  */
@@ -296,10 +302,15 @@ function endingOf(row: {
   readonly ended: unknown;
 }): PartPull['ending'] {
   const ended = PartEnded.safeParse(row.ended);
-  if (ended.success) return { ending: ended.data.ending, reason: ended.data.reason };
+  if (ended.success && ended.data.ending !== 'ready') {
+    const { ending, reason, fix } = ended.data;
+    return { ending, reason, ...(fix === undefined ? {} : { fix }) };
+  }
   if (row.status !== 'failed') return null;
-  const reason = FailureMessage.safeParse(row.failure).data?.message ?? 'The run failed.';
-  return { ending: 'failed', reason: reason.slice(0, reasonLimit) };
+  const failure = FailureMessage.safeParse(row.failure).data;
+  const reason = (failure?.message ?? 'The run failed.').slice(0, reasonLimit);
+  const fix = failure?.fix?.slice(0, reasonLimit);
+  return { ending: 'failed', reason, ...(fix === undefined ? {} : { fix }) };
 }
 
 /**

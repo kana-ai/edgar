@@ -323,6 +323,123 @@ export function openedText(
   return `I opened a pull request for this${forWhom}: ${link}. ${ran.text}${onBase} ${after}${shows} It needs a review and a merge.`;
 }
 
+/** One repository of a change across repositories as its card's comments list it: the repository, how it stands in a few words, such as its pull request's link, and what it changes there, when the plan says. */
+export interface ChangeLine {
+  readonly repository: string;
+  readonly stands: string;
+  readonly changes?: string | undefined;
+}
+
+/** A repository a change across repositories touches though its card does not name it, with the plan's reason. */
+export interface AddedRepository {
+  readonly repository: string;
+  readonly because: string;
+}
+
+/**
+ * Lists the repositories of a change across repositories, one line each, with how each stands and a short phrase of what it changes.
+ * @param lines The repositories.
+ * @returns The lines.
+ */
+function changeList(lines: readonly ChangeLine[]): string[] {
+  return lines.map((line) => {
+    const changes = line.changes === undefined ? '' : `: ${sentence(cutAtWord(line.changes, 200))}`;
+    return `- ${line.repository}: ${line.stands}${changes}`;
+  });
+}
+
+/**
+ * The comment a card gets once every repository of its change across repositories opened its pull request or ended declined or covered, in place of each part's own: every repository with its pull request and what it changes, each repository the card did not name with the plan's reason, then what checked the change of the run that planned it, as `openedText` says.
+ * @param lines The repositories, the run's own first.
+ * @param added The repositories the card does not name.
+ * @param ran What Edgar's checks ran in the run's own repository, from `ranOf`.
+ * @param ci What CI said there.
+ * @param behalf The name of whoever the card is a request of.
+ * @returns The comment.
+ */
+export function changeOpenedText(
+  lines: readonly ChangeLine[],
+  added: readonly AddedRepository[],
+  ran: { readonly text: string; readonly any: boolean; readonly onBase?: string },
+  ci: 'passed' | 'shown' | 'none',
+  behalf: string | undefined,
+): string {
+  const own = lines[0]?.repository ?? 'this repository';
+  const shown = behalf?.split('@')[0]?.trim() ?? '';
+  const forWhom = shown === '' ? '' : ` on behalf of ${shown}`;
+  const after =
+    ci === 'passed'
+      ? 'CI passed.'
+      : ci === 'shown'
+        ? 'Its pull request shows where its CI stands.'
+        : 'It has no CI.';
+  return [
+    `This change spans ${lines.length} repositories. I opened its pull requests${forWhom}:`,
+    ...changeList(lines),
+    ...added.map(
+      (repository) =>
+        `The card does not name ${repository.repository}. I added it because the change needs it there: ${sentence(cutAtWord(repository.because, 300))}`,
+    ),
+    `In ${own}: ${ran.text}${ran.onBase === undefined || ran.onBase === '' ? '' : ` ${ran.onBase}`} ${after}`,
+    'They need a review, and they should be merged together, so no repository gets only part of the change.',
+  ].join('\n');
+}
+
+/** A repository of a change across repositories that stopped: its repository, whether it failed or its pull request closed without a merge, why, and what a person can do. */
+export interface StoppedRepository {
+  readonly repository: string;
+  readonly ending: 'failed' | 'closed';
+  readonly reason: string;
+  readonly fix?: string | undefined;
+}
+
+/**
+ * The comment a card gets when a repository of its change across repositories failed or its pull request closed without a merge, in place of any review: how every repository stands, then for each that stopped why, what fixes it, and to retry its part from its page, and that the change is announced once it is complete.
+ * @param lines The repositories, the run's own first.
+ * @param stopped The repositories that stopped.
+ * @returns The comment.
+ */
+export function changeStoppedText(
+  lines: readonly ChangeLine[],
+  stopped: readonly StoppedRepository[],
+): string {
+  return [
+    'This change is not complete, so I have not asked for a review. How each repository stands:',
+    ...changeList(lines),
+    ...stopped.map((part) => {
+      const how =
+        part.ending === 'failed'
+          ? 'failed'
+          : 'stopped because its pull request was closed without a merge';
+      const fix = part.fix === undefined ? '' : ` ${sentence(cutAtWord(part.fix, 400))}`;
+      return `The ${part.repository} part ${how}: ${sentence(cutAtWord(part.reason, 600))}${fix} Then retry the ${part.repository} part from its page.`;
+    }),
+    'Once every repository has its pull request, I will say so here and ask for the review.',
+  ].join('\n');
+}
+
+/**
+ * The comment a card gets once every pull request of its change across repositories merged, in place of each one's own.
+ * @param lines The repositories, the run's own first, each with its pull request.
+ * @returns The comment.
+ */
+export function changeMergedText(lines: readonly ChangeLine[]): string {
+  return [
+    'Every pull request of this change is merged:',
+    ...lines.map((line) => `- ${line.repository}: ${line.stands}`),
+  ].join('\n');
+}
+
+/**
+ * The lines the ending comment of the run that planned a change across repositories adds when it ends without its change merged while another repository still has an open pull request: every other repository's pull request with how it stands, left as it is, and not to be merged alone.
+ * @param pulls The other repositories that opened a pull request, each with its link and how it stands.
+ * @returns The lines, after a blank line.
+ */
+export function partsLeftText(pulls: readonly ChangeLine[]): string {
+  const lines = pulls.map((line) => `- ${line.repository}: ${line.stands}`);
+  return `\n\nThe other repositories of this change keep their pull requests as they are. Do not merge them alone:\n${lines.join('\n')}`;
+}
+
 /** What a hold says of a pull request kept a draft, so nobody reads it as asking for a review. */
 const notReady = 'It is a draft, not ready for review.';
 

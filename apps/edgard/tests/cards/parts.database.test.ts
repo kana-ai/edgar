@@ -460,3 +460,93 @@ describe('a change across repositories', () => {
     );
   });
 });
+
+describe('a part reports to the run that planned its change', () => {
+  /**
+   * Tells the other members of the change how a run stands.
+   * @param run The run.
+   * @param ending How it stands.
+   * @returns Once told.
+   */
+  async function told(run: RunId, ending: 'ready' | 'merged' | 'closed') {
+    return transaction(fresh.database, async (open) =>
+      ok(
+        await endPartOf()(
+          { runId: run, step: 'merged', transaction: open },
+          { ending, reason: 'https://example.com/octo/api/pull/3' },
+        ),
+      ),
+    );
+  }
+
+  test("a part's ready pull request and its merge reach only the run that planned the change, the ready on its own key, and the list reads the merge", async () => {
+    const { run, part } = await planWithPart();
+    await start(run, 'docs');
+    const docs = await fresh.database
+      .selectFrom('runs')
+      .select('id')
+      .where('trigger_key', '=', `part:${run}:docs`)
+      .executeTakeFirstOrThrow();
+    await drafted(part, 'https://example.com/octo/api/pull/3');
+    await told(part, 'ready');
+    await told(part, 'merged');
+    const kept = await fresh.database
+      .selectFrom('signals')
+      .select(['run_id', 'dedupe_key'])
+      .where('name', '=', 'part.ended')
+      .where('run_id', 'in', [run, part, runId.parse(docs.id)])
+      .orderBy('id')
+      .execute();
+    expect(kept).toEqual([
+      { run_id: run, dedupe_key: `${part}:ready` },
+      { run_id: run, dedupe_key: part },
+    ]);
+    expect(await partsOf(fresh.database, workspace)({ runId: run, step: 'vet' })).toEqual(
+      ok([
+        {
+          repository: 'octo/api',
+          url: 'https://example.com/octo/api/pull/3',
+          ending: { ending: 'merged', reason: 'https://example.com/octo/api/pull/3' },
+        },
+      ]),
+    );
+  });
+
+  test('a failed part is listed with the fix its failure gives', async () => {
+    const { run, part } = await planWithPart();
+    await fresh.database
+      .updateTable('runs')
+      .set({
+        status: 'failed',
+        finished_at: new Date('2026-01-01T10:00:00Z'),
+        failure: jsonb({ kind: 'unavailable', message: 'The checks fail.', fix: 'Fix them.' }),
+      })
+      .where('id', '=', part)
+      .execute();
+    expect(await partsOf(fresh.database, workspace)({ runId: run, step: 'vet' })).toEqual(
+      ok([
+        {
+          repository: 'octo/api',
+          url: null,
+          ending: { ending: 'failed', reason: 'The checks fail.', fix: 'Fix them.' },
+        },
+      ]),
+    );
+  });
+
+  test('the part a retry of the run that planned the change starts again stands in for the one its earlier attempt started', async () => {
+    const { run, part } = await planWithPart();
+    await drafted(part, 'https://example.com/octo/api/pull/3');
+    const again = await retry(run, web);
+    await start(again, 'api');
+    const fresher = await fresh.database
+      .selectFrom('runs')
+      .select('id')
+      .where('trigger_key', '=', `part:${again}:api`)
+      .executeTakeFirstOrThrow();
+    await drafted(fresher.id, 'https://example.com/octo/api/pull/9');
+    expect(await partsOf(fresh.database, workspace)({ runId: again, step: 'vet' })).toEqual(
+      ok([{ repository: 'octo/api', url: 'https://example.com/octo/api/pull/9', ending: null }]),
+    );
+  });
+});

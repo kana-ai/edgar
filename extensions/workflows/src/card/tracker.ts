@@ -2,8 +2,9 @@ import { operationId, type Problem, type Slot } from '@edgar/core';
 import { Jump, type CardAssignee, type CardStage, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { Announcement } from './announce';
+import { partsLeftText } from '../shared/messages';
 import type { errors } from '../error';
-import type { CardPorts } from '../shared/ports';
+import type { CardPorts, PartPull } from '../shared/ports';
 import type { Halt, RunInput } from '../shared/state';
 
 /**
@@ -55,7 +56,16 @@ export async function comment<E extends string>(
 }
 
 /**
- * Tells everyone of a pull request as its announcement says: the first time, the card's comment that it is open and the ready notice for the channel and the person who asked, and every time, the card's move to review.
+ * Tells whether a run speaks on its card: every run but a part of a change across repositories, which only reports to the run that planned the change, since the card speaks for the whole change.
+ * @param state Any state with the run input.
+ * @returns True when the run writes to its card.
+ */
+export function speaks(state: { readonly input: RunInput }): boolean {
+  return state.input.part === undefined;
+}
+
+/**
+ * Tells everyone of a pull request as its announcement says: the first time, the card's comment that it is open and the ready notice for the channel and the person who asked, and every time, the card's move to review; a part of a change tells nobody, as `speaks` says.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param state Any state with the run input.
@@ -68,6 +78,7 @@ export async function announced(
   state: { readonly input: RunInput },
   announcement: Announcement,
 ): Promise<void> {
+  if (!speaks(state)) return;
   const { words } = announcement;
   if (words !== undefined)
     await owedComment(ports, context, state, { event: 'opened', text: words.opened });
@@ -76,7 +87,7 @@ export async function announced(
 }
 
 /**
- * Owes one comment for an event on the card and on each other card its batch carries.
+ * Owes one comment for an event on the card and on each other card its batch carries; a part of a change owes none, as `speaks` says.
  * @param ports The ports.
  * @param context The step's context, whose transaction the write joins.
  * @param state Any state with the run input.
@@ -91,6 +102,7 @@ async function owedComment(
   said: { readonly event: string; readonly text: string },
   to?: 'source',
 ): Promise<void> {
+  if (!speaks(state)) return;
   const { event, text } = said;
   for (const card of cardsOf(state.input)) {
     const write = {
@@ -105,7 +117,7 @@ async function owedComment(
 }
 
 /**
- * Owes the move of a team run's card, and of each other card its batch carries, to a stage, on its feed's own mount, where the feed's `statuses` name the state; a feed that names none moves nothing, and an outside author's card, whose run never changes code, is never moved. A move that hands the card over names who it goes to, and the card's assignee changes only where its state does.
+ * Owes the move of a team run's card, and of each other card its batch carries, to a stage, on its feed's own mount, where the feed's `statuses` name the state; a feed that names none moves nothing, an outside author's card, whose run never changes code, is never moved, and neither is the card of a part of a change, as `speaks` says. A move that hands the card over names who it goes to, and the card's assignee changes only where its state does.
  * @param ports The ports.
  * @param context The step's context, whose transaction the write joins.
  * @param state Any state with the run input.
@@ -120,7 +132,7 @@ export async function moved(
   to: Exclude<CardStage, 'review'> | Announcement,
   assignee?: CardAssignee,
 ): Promise<void> {
-  if (state.input.trust !== 'team') return;
+  if (state.input.trust !== 'team' || !speaks(state)) return;
   const stage: CardStage = to instanceof Announcement ? 'review' : to;
   const desired = assignee === undefined ? stage : JSON.stringify({ stage, assignee });
   for (const card of cardsOf(state.input)) {
@@ -199,7 +211,7 @@ async function ending(
 }
 
 /**
- * Owes the comment that says why the run ends, under the `ended` slot the engine's own ending uses, so the card is told once, and on the run's own card the move its end makes; then hands the problem to the last step, which stops the run with it; a failing step would roll both back.
+ * Owes the comment that says why the run ends, under the `ended` slot the engine's own ending uses, so the card is told once, with the other pull requests of a change across repositories left open, as `partsLeftOf` says, and on the run's own card the move its end makes; then hands the problem to the last step, which stops the run with it; a failing step would roll both back.
  * @param ports The ports.
  * @param context The step's context.
  * @param state Any state with the run input.
@@ -219,7 +231,54 @@ export async function halted(
   end: CardEnd = endOf(found.code),
 ): Promise<Jump<'ended', z.infer<typeof Halt>>> {
   if (to === 'source') await ending(ports, context, state, end);
-  await comment(ports, context, state, 'ended', text, to);
+  await comment(
+    ports,
+    context,
+    state,
+    'ended',
+    `${text}${await partsLeftOf(ports, context, state)}`,
+    to,
+  );
   if (to === undefined) await ending(ports, context, state, end);
   return new Jump('ended', { halt: found });
+}
+
+/** The part of a state that says its plan spans other repositories. */
+const Spanning = z.object({ plan: z.object({ parts: z.array(z.unknown()).min(1) }) });
+
+/** How a pull request of another repository of a change stands, in words, by how its run ended. */
+const pullStands = {
+  open: 'open',
+  failed: 'open, though its run failed',
+  closed: 'closed without a merge',
+  merged: 'merged',
+  declined: 'open',
+  covered: 'open',
+} as const satisfies Record<NonNullable<PartPull['ending']>['ending'] | 'open', string>;
+
+/**
+ * The lines the ending comment of the run that planned a change across repositories adds when the run ends while another repository still has an open pull request: every other repository's pull request with how it stands, which Edgar leaves as it is, as `partsLeftText` says. A run in one repository, a part and a run that ended before it planned add nothing and read nothing.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state Any state with the run input.
+ * @returns The lines, or nothing.
+ */
+export async function partsLeftOf(
+  ports: Pick<CardPorts, 'partsNow'>,
+  context: LocalContext,
+  state: { readonly input: RunInput },
+): Promise<string> {
+  if (!speaks(state) || !Spanning.safeParse(state).success) return '';
+  const pulls = (await ports.partsNow(context)).flatMap((part) =>
+    part.url === null
+      ? []
+      : [
+          {
+            repository: part.repository,
+            stands: `${part.url} (${pullStands[part.ending?.ending ?? 'open']})`,
+            open: part.ending === null,
+          },
+        ],
+  );
+  return pulls.some((pull) => pull.open) ? partsLeftText(pulls) : '';
 }

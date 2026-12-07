@@ -28,7 +28,11 @@ import { Announcement, type FirstWords } from './announce';
 import { decideCi, type CiAction, type CiInput } from '../verdicts/ci';
 import { unjudged } from './revet';
 import { deployWatchOf } from './deploy';
+import { mergeWaitSeconds, partsPollSeconds } from './catalog';
 import {
+  changeMergedText,
+  changeOpenedText,
+  changeStoppedText,
   ciStoppedText,
   closedText,
   heldText,
@@ -39,14 +43,24 @@ import {
   pullsReady,
   ranOf,
 } from '../shared/messages';
-import type { CardPorts } from '../shared/ports';
+import type { CardPorts, PartPull } from '../shared/ports';
 import { forgeOf, fresh, reviewOf, textOf } from './push';
 import { verified } from './checks';
 import { current, teamOnly } from './guards';
-import { announced, comment, halted, moved } from './tracker';
+import { announced, comment, halted, moved, partsLeftOf, speaks } from './tracker';
 import { carried } from '../shared/reply';
 import { retaken } from './collect';
-import { isPremise, siblingsOf, withOutcomes } from './parts';
+import {
+  addedOf,
+  changeLines,
+  isPremise,
+  membersOf,
+  mergedAll,
+  siblingsOf,
+  standOf,
+  stoppedOf,
+  withOutcomes,
+} from './parts';
 import { partHeld } from './vetting';
 import { everyRound } from '../verdicts/review';
 import {
@@ -59,6 +73,7 @@ import {
   type Halt,
   type Handed,
   type Moved,
+  PartsMerging,
   type PullClosed,
   type PullConflict,
   type PullPartEnded,
@@ -775,7 +790,7 @@ function watchOf(state: DraftedState): z.infer<typeof PullWatch> {
 }
 
 /**
- * Tells everyone of a pull request once it is ready for review, and never while it is a draft, as `Announcement.decided` says: the first time, the card's opened comment, its move to review and the ready notice, each once a run; later, only the card's move to review again, where a CI repair or an answer may have moved it from.
+ * Tells everyone of a pull request once it is ready for review, and never while it is a draft, as `Announcement.decided` says: the first time, the card's opened comment, its move to review and the ready notice, each once a run; later, only the card's move to review again, where a CI repair or an answer may have moved it from. A change across repositories is announced only whole, by the run that planned it, as `standOf` reads its other members: once every one opened its pull request or ended declined, covered or merged, with one comment for all of them; a member that failed or whose pull request closed tells the card so in place of any review, as `stoppedChange` says; and while one is still on its way nothing is told. A part tells only the run that planned it, as `toldReady` says.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param state The drafted state.
@@ -788,12 +803,64 @@ async function announce(
   state: DraftedState,
   now: Marked,
 ): Promise<DraftedState> {
+  if (!speaks(state)) return toldReady(ports, context, state, now);
   const first = state.unannounced === true;
-  const announcement = Announcement.decided(first, now, () => firstWords(state));
+  const members = await membersOf(ports, context, state);
+  const stand = standOf(members);
+  if (stand === 'stopped') {
+    await stoppedChange(ports, context, state, members);
+    return state;
+  }
+  if (first && stand === 'waiting') return state;
+  const announcement = Announcement.decided(first, now, () => firstWords(state, members));
   if (announcement === undefined) return state;
   await announced(ports, context, state, announcement);
   if (!first) return state;
   return { ...state, unannounced: false };
+}
+
+/**
+ * Tells the run that planned a change across repositories, once, that this part's pull request is ready for review, in place of the announcement a part never makes; a draft tells nothing yet.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the signal joins.
+ * @param state The part's drafted state.
+ * @param now What the pull request is now.
+ * @returns The state, marked told once it was.
+ */
+async function toldReady(
+  ports: CardPorts,
+  context: LocalContext,
+  state: DraftedState,
+  now: Marked,
+): Promise<DraftedState> {
+  if (now !== 'ready' || state.unannounced !== true) return state;
+  await ports.endPart(context, { ending: 'ready', reason: state.pull.url });
+  return { ...state, unannounced: false };
+}
+
+/**
+ * Tells the card, in place of any review, that the change across repositories is not complete: how every repository stands, and for each member that failed or whose pull request closed, why, what fixes it and to retry its part from its page; the card waits, handed to the person who asked. The comment is one per run, so a later state rewrites it.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the writes join.
+ * @param state The drafted state of the run that planned the change.
+ * @param members The other members.
+ * @returns Nothing.
+ */
+async function stoppedChange(
+  ports: Pick<CardPorts, 'owe' | 'now'>,
+  context: LocalContext,
+  state: DraftedState,
+  members: readonly PartPull[],
+): Promise<void> {
+  const lines = changeLines(state, pullLink(state.project.repository, state.pull), members);
+  await comment(
+    ports,
+    context,
+    state,
+    'parts_stopped',
+    changeStoppedText(lines, stoppedOf(members)),
+  );
+  await moved(ports, context, state, 'waiting', 'requester');
 }
 
 /**
@@ -816,7 +883,7 @@ async function adopted(
 }
 
 /**
- * Announces the pull request of a run that ended with it a draft nobody was told of, such as when CI stopped or the merge wait timed out, once a person marked it ready on the forge: the card's opened comment, its move to review and the ready notice, once, as `Announcement.decided` says; any other state or pull request announces nothing.
+ * Announces the pull request of a run that ended with it a draft nobody was told of, such as when CI stopped or the merge wait timed out, once a person marked it ready on the forge: the card's opened comment, its move to review and the ready notice, once, as `Announcement.decided` says; any other state or pull request announces nothing. A change across repositories is announced whole, as `announce` says: with every repository once each has its pull request, with the comment that it is not complete when a member failed or its pull request closed, and not at all while one is on its way.
  * @param ports The ports that owe the writes and queue the notice.
  * @param context The transaction the writes join, as the run's.
  * @param stored The run's newest stored state.
@@ -824,7 +891,7 @@ async function adopted(
  * @returns Whether it was announced.
  */
 export async function announceEnded(
-  ports: Pick<CardPorts, 'owe' | 'now' | 'notify'>,
+  ports: Pick<CardPorts, 'owe' | 'now' | 'notify' | 'partsNow'>,
   context: LocalContext,
   stored: unknown,
   pull: PullRequest,
@@ -832,18 +899,23 @@ export async function announceEnded(
   const state = Drafted.safeParse(stored);
   if (!state.success || state.data.unannounced !== true || pull.state !== 'open') return false;
   const now = pull.draft ? 'draft' : 'ready';
-  const announcement = Announcement.decided(true, now, () => firstWords(state.data));
+  const members = now === 'ready' ? await membersOf(ports, context, state.data) : [];
+  const stand = standOf(members);
+  if (stand === 'stopped') await stoppedChange(ports, context, state.data, members);
+  if (stand !== 'whole') return false;
+  const announcement = Announcement.decided(true, now, () => firstWords(state.data, members));
   if (announcement === undefined) return false;
   await announced(ports, context, state.data, announcement);
   return true;
 }
 
 /**
- * What the first announcement says: the card's comment that the pull request is open, in words that fit what checked it, what CI said and how many images of the change it shows, and the ready notice with the project's notices whose paths the change touched.
+ * What the first announcement says: the card's comment that the pull request is open, in words that fit what checked it, what CI said and how many images of the change it shows, or for a change across repositories the one comment that lists every repository with its pull request, as `changeOpenedText` says, and the ready notice with the project's notices whose paths the change touched.
  * @param state The drafted state.
+ * @param members The other members of a change across repositories, none for a change in one.
  * @returns The words.
  */
-function firstWords(state: DraftedState): FirstWords {
+function firstWords(state: DraftedState, members: readonly PartPull[] = []): FirstWords {
   const link = pullLink(state.project.repository, state.pull);
   const behalf = state.input.item.requestedBy?.name;
   const images = (state.evidence ?? []).reduce(
@@ -856,8 +928,18 @@ function firstWords(state: DraftedState): FirstWords {
     url: state.pull.url,
     title: pullTitle(state.plan),
   };
+  const opened =
+    members.length === 0
+      ? openedText(link, ranOf(state), ciWord(state), behalf, images)
+      : changeOpenedText(
+          changeLines(state, link, members),
+          addedOf(state),
+          ranOf(state),
+          ciWord(state),
+          behalf,
+        );
   return {
-    opened: openedText(link, ranOf(state), ciWord(state), behalf, images),
+    opened,
     notice: pullsReady(state.input, state.plan, pull, touchedNotices(state)),
   };
 }
@@ -1010,11 +1092,11 @@ async function reopened(
 }
 
 /**
- * Tells the card the forge's word: merged, which moves the card to testing and waits for the fix to run when the project names its releases and the forge named the merge commit, or else moves it to done, since nothing would ever move it on, and goes to the last step; or closed without a merge, which moves the card to waiting, handed to the person who asked for the run, and hands the problem to the last step. A word that leaves the pull request open goes on as `reopened` says, and another part of the change that ended declined or covered as `partEndedOn` says.
+ * Tells the card the forge's word: merged, which moves the card on as `mergedChange` says once nothing else of the change is left to merge, and otherwise, for the run that planned a change across repositories, waits for the other members to merge, as `partsMerged` says; or closed without a merge, which tells the card, with the other pull requests of a change across repositories left as they are, as `partsLeftOf` says, and moves it to waiting, handed to the person who asked for the run, and hands the problem to the last step. A part tells the run that planned its change that it merged. A word that leaves the pull request open goes on as `reopened` says, and another member of the change that told the run something as `partEndedOn` says.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param closed What the merge wait received.
- * @returns The deploy watch, the jump to the last step with the merge or the halt, the jump to the catch-up, to the handed-over push or back to the wait, or the failure.
+ * @returns The jump to the deploy wait, to the wait for the other members, to the last step with the merge or the halt, to the catch-up, to the handed-over push or back to the wait, or the failure.
  */
 export async function merged(
   ports: CardPorts,
@@ -1027,7 +1109,8 @@ export async function merged(
     | z.infer<typeof PullPartEnded>,
 ): Promise<
   Result<
-    | z.infer<typeof DeployWatch>
+    | Jump<'deploy', z.infer<typeof DeployWatch>>
+    | Jump<'parts-wait', z.infer<typeof PartsMerging>>
     | Jump<'ended', z.infer<typeof PullClosed> | z.infer<typeof Halt>>
     | Jump<'catch-up-merge' | 'pushed-slot' | 'ready', DraftedState>
     | Jump<'merge', z.infer<typeof PullWatch>>,
@@ -1040,22 +1123,92 @@ export async function merged(
     return ok(await partEndedOn(ports, context, state.value, closed));
   if (closed.state === 'pushed' || closed.state === 'conflicting' || closed.state === 'ready')
     return ok(await reopened(ports, context, state.value, closed));
-  const link = pullLink(state.value.project.repository, closed);
-  await comment(ports, context, state.value, closed.state, closedText(link, closed.state));
   if (closed.state !== 'merged') {
+    const link = pullLink(state.value.project.repository, closed);
+    const left = await partsLeftOf(ports, context, state.value);
+    await comment(
+      ports,
+      context,
+      state.value,
+      closed.state,
+      `${closedText(link, closed.state)}${left}`,
+    );
     await moved(ports, context, state.value, 'waiting', 'requester');
     return ok(
       new Jump('ended', { halt: problem(errors, 'error_pull_closed', { number: closed.number }) }),
     );
   }
-  const watch = deployWatchOf(ports, state.value, closed);
-  await moved(ports, context, state.value, 'testing');
-  if (watch === undefined) await moved(ports, context, state.value, 'done');
-  return ok(watch ?? new Jump('ended', closed));
+  if (!speaks(state.value)) await ports.endPart(context, { ending: 'merged', reason: closed.url });
+  const members = await membersOf(ports, context, state.value);
+  if (!mergedAll(members)) return ok(new Jump('parts-wait', { closed, polls: 0 }));
+  return ok(await mergedChange(ports, context, state.value, closed, members));
 }
 
 /**
- * Judges a resting pull request again once another member of its change told the run that it ended: the endings are taken, how every member stands is read, and a member declined holds the change, as partHeld says, before ready writes the body again and marks the pull request as Edgar decides, under the rule a person's mark keeps on the head Edgar last decided on; the card hears each decline that is a premise of its own once, with what Edgar does with the pull request; a word with no such decline left to hear goes back to the wait.
+ * Tells the card once nothing of the change is left to merge: one comment, listing every pull request of a change across repositories, the move to testing, and the wait for the fix to run when the project names its releases and the forge named the merge commit, or else the move to done, since nothing would ever move it on, and the last step.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the writes join.
+ * @param state The drafted state.
+ * @param closed The forge's word on the run's own merged pull request.
+ * @param members The other members of a change across repositories, none for a change in one.
+ * @returns The jump to the deploy wait or to the last step.
+ */
+async function mergedChange(
+  ports: CardPorts,
+  context: LocalContext,
+  state: DraftedState,
+  closed: z.infer<typeof PullClosed>,
+  members: readonly PartPull[],
+): Promise<
+  Jump<'deploy', z.infer<typeof DeployWatch>> | Jump<'ended', z.infer<typeof PullClosed>>
+> {
+  const link = pullLink(state.project.repository, closed);
+  const text =
+    members.length === 0
+      ? closedText(link, 'merged')
+      : changeMergedText(changeLines(state, link, members));
+  await comment(ports, context, state, 'merged', text);
+  const watch = deployWatchOf(ports, state, closed);
+  await moved(ports, context, state, 'testing');
+  if (watch === undefined) await moved(ports, context, state, 'done');
+  return watch === undefined ? new Jump('ended', closed) : new Jump('deploy', watch);
+}
+
+/** How many times the run that planned a change across repositories reads whether the other members merged before it ends with its own merge, as long as the merge wait lasts. */
+const partsPolls = Math.ceil(mergeWaitSeconds / partsPollSeconds);
+
+/**
+ * After the run that planned a change across repositories merged its own pull request first, reads how the other members stand: once nothing is left to merge the card moves on as `mergedChange` says; a member that failed or whose pull request closed tells the card as `stoppedChange` says, and the reads go on, so a retried part that merges still completes the card; otherwise it waits again, until the merge wait's length has passed, when the run ends with its own merge and the card stays as it is.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the writes join.
+ * @returns The jump to the deploy wait, to the last step or back to the wait, or the failure.
+ */
+export async function partsMerged(
+  ports: CardPorts,
+  context: LocalContext,
+): Promise<
+  Result<
+    | Jump<'deploy', z.infer<typeof DeployWatch>>
+    | Jump<'ended', z.infer<typeof PullClosed>>
+    | Jump<'parts-wait', z.infer<typeof PartsMerging>>,
+    CallFailure
+  >
+> {
+  const waited = await carried(ports, context, 'parts-wait', PartsMerging);
+  if (!waited.ok) return waited;
+  const state = await resting(ports, context);
+  if (!state.ok) return state;
+  const members = await membersOf(ports, context, state.value);
+  if (mergedAll(members))
+    return ok(await mergedChange(ports, context, state.value, waited.value.closed, members));
+  if (standOf(members) === 'stopped') await stoppedChange(ports, context, state.value, members);
+  const polls = waited.value.polls + 1;
+  if (polls >= partsPolls) return ok(new Jump('ended', waited.value.closed));
+  return ok(new Jump('parts-wait', { ...waited.value, polls }));
+}
+
+/**
+ * Judges a resting pull request again once another member of its change told the run something: the endings are taken, how every member stands is read, and a member declined holds the change, as partHeld says, before ready writes the body again and marks the pull request as Edgar decides, under the rule a person's mark keeps on the head Edgar last decided on; the card hears each decline that is a premise of its own once, with what Edgar does with the pull request; any other word goes back to the wait once the run that planned the change told the card what the change's state now is, as `announce` says.
  * @param ports The ports.
  * @param context The step's context, whose transaction takes the endings and joins the comments.
  * @param state The state the wait rests on.
@@ -1071,14 +1224,25 @@ async function partEndedOn(
   const { heard, state: read } = await withOutcomes(ports, context, state);
   const next = { ...read, vetting: partHeld(read.vetting, read) };
   const premises = heard.filter(isPremise);
-  if (premises.length === 0 || next.vetting.partEndings === undefined)
-    return new Jump('merge', watchOf(state));
+  if (premises.length === 0 || next.vetting.partEndings === undefined) {
+    const now = word.draft === undefined ? (state.marked ?? decisionOf(state)) : markOf(word.draft);
+    return new Jump('merge', watchOf(await announce(ports, context, state, now)));
+  }
   const done = partMarkText(ports, next, word);
   for (const ended of premises) {
     const event: `part_ended_${string}` = `part_ended_${ended.run}`;
     await comment(ports, context, next, event, partEndedText(ended, done));
   }
   return new Jump('ready', next);
+}
+
+/**
+ * Reads a draft mark as Edgar's marks name it.
+ * @param draft Whether the pull request is a draft.
+ * @returns The mark.
+ */
+function markOf(draft: boolean): Marked {
+  return draft ? 'draft' : 'ready';
 }
 
 /**

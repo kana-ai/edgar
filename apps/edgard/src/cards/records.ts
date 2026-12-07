@@ -933,10 +933,16 @@ export function toldReadyOf(): CardPorts['toldReady'] {
 
 /**
  * Builds what the pull watch calls once a person marks ready the draft of a card run that ended with nobody told of it: the run's newest stored state announces it, in the watch's transaction, as `announceEnded` says.
+ * @param partsNow Reads how the other members of a change across repositories stand.
  * @returns The announcement.
  */
-export function lateAnnounceOf(): LateAnnounce {
-  const ports = { owe: oweOf(), notify: notifyOf(), now: () => new Date() };
+export function lateAnnounceOf(partsNow: CardPorts['partsNow']): LateAnnounce {
+  const ports = {
+    owe: oweOf(),
+    notify: notifyOf(),
+    now: () => new Date(),
+    partsNow,
+  };
   return async (open, run, pull) => {
     const row = await open
       .selectFrom('steps')
