@@ -802,7 +802,7 @@ function node(id: string, body: string, assignee: string | null) {
     issue: {
       id: 'issue-7',
       url: 'https://linear.app/acme/issue/ENG-7/title',
-      assignee: assignee === null ? null : { id: assignee },
+      assignee: assignee === null ? null : { id: assignee, email: `${assignee}@example.com` },
     },
   };
 }
@@ -883,6 +883,22 @@ describe('linearFeeder on a mount that takes the cards assigned to its user', ()
     const comments = result.ok ? (result.value.comments ?? []) : [];
     expect(comments.map((comment) => [comment.commentId, comment.adopt])).toEqual([
       ['c-1', undefined],
+    ]);
+  });
+
+  test('tells who has the card each comment is on: its user, a person, or nobody', async () => {
+    const { result } = await pollWith(
+      [node('c-1', 'thanks', 'me-1'), node('c-2', 'thanks', 'ana-1'), node('c-3', 'thanks', null)],
+      false,
+    );
+    const comments = result.ok ? (result.value.comments ?? []) : [];
+    expect(comments.map((comment) => [comment.commentId, comment.holder])).toEqual([
+      ['c-1', { kind: 'edgar' }],
+      [
+        'c-2',
+        { kind: 'person', person: { name: 'ana-1@example.com', email: 'ana-1@example.com' } },
+      ],
+      ['c-3', { kind: 'nobody' }],
     ]);
   });
 });
