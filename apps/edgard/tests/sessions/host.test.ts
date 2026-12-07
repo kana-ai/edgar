@@ -11,7 +11,7 @@ import {
   stepId as stepIdSchema,
 } from '@edgar/core';
 import { buildPrefix, type SessionSpec } from '@edgar/runtime';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hostEffects, runtimeHost, type HostEffects } from '../../src/sessions/host';
@@ -19,6 +19,7 @@ import { policyOf } from '../../src/sessions/guard';
 
 const sessionId = sessionIdSchema.parse('5f0e2d1c-3b4a-4968-8776-655443322110');
 const token = 'sentinel-session-token';
+const moduleToken = 'sentinel-module-token';
 const spec: SessionSpec = {
   sessionId,
   runId: runIdSchema.parse('0b9f3c1e-7a4d-4c2b-9e8f-1a2b3c4d5e6f'),
@@ -45,7 +46,7 @@ const allProperties = {
 /**
  * Builds a host over fake effects that log what they were asked, in order.
  * @param overrides Effects to replace.
- * @param caches The folder of the project caches and the slot environment variables of each run, if any.
+ * @param caches The folder of the project caches, the slot environment variables of each run, the Go module cache and whether the Go module server runs, if any.
  * @returns The host and the effect log.
  */
 function hostWith(
@@ -53,6 +54,8 @@ function hostWith(
   caches: {
     readonly projectCaches?: string;
     readonly variables?: (run: string) => Readonly<Record<string, string>>;
+    readonly goModCache?: string;
+    readonly goModuleServer?: boolean;
   } = {},
 ): {
   readonly host: ReturnType<typeof runtimeHost>;
@@ -107,6 +110,7 @@ function hostWith(
     {
       proxy: {
         tokenOf: (id) => (id === sessionId ? token : undefined),
+        moduleTokenOf: (id) => (id === sessionId ? moduleToken : undefined),
         providers: [anthropic, openai],
         baseUrl: (provider) => `http://127.0.0.1:7001${provider.base}`,
       },
@@ -138,6 +142,25 @@ describe('runtimeHost processes', () => {
     const none = hostWith();
     none.host.processes({ ...spec, project: 'web' }).launch(['claude', '-p']);
     expect(none.files.get(envPath)).not.toContain('EDGAR_PROJECT_CACHE');
+  });
+
+  test("points a session's go at the Go module server under its own module token, with the slot's private modules kept from the Go proxy and its checksum database", async () => {
+    const slot = await mkdtemp(join(tmpdir(), 'edgar-host-go-'));
+    await mkdir(join(slot, '.git'), { recursive: true });
+    await writeFile(join(slot, '.git', 'edgar-go-private'), 'github.com/acme/go-lancedb\n');
+    const { host, files } = hostWith({}, { goModCache: '/srv/cache/go/mod', goModuleServer: true });
+    const launched = host.processes({ ...spec, slot }).launch(['claude', '-p']);
+    await rm(slot, { recursive: true, force: true });
+    expect(launched.ok).toBe(true);
+    const written = files.get(envPath) ?? '';
+    expect(written).toContain(`GOPROXY="http://127.0.0.1:7001/modules/${moduleToken}/go"\n`);
+    expect(written).not.toContain(`/modules/${token}/`);
+    expect(written).toContain('GOPRIVATE="github.com/acme/go-lancedb"\n');
+    expect(written).toContain('GONOPROXY="github.com/acme/go-lancedb"\n');
+    expect(written).toContain('GONOSUMDB="github.com/acme/go-lancedb"\n');
+    const offline = hostWith({}, { goModCache: '/srv/cache/go/mod' });
+    offline.host.processes(spec).launch(['claude', '-p']);
+    expect(offline.files.get(envPath)).toContain('GOPROXY="off"\n');
   });
 
   test("gives a session its run's slot environment under its own variables, which the environment never replaces", () => {
@@ -256,7 +279,12 @@ describe('runtimeHost spawn', () => {
     const { host } = hostWith();
     const weak = runtimeHost(
       {
-        proxy: { tokenOf: () => token, providers: [], baseUrl: () => 'http://127.0.0.1:7001' },
+        proxy: {
+          tokenOf: () => token,
+          moduleTokenOf: () => moduleToken,
+          providers: [],
+          baseUrl: () => 'http://127.0.0.1:7001',
+        },
         facts: { ...allProperties, agentUser: false },
         sessionRoot: '/srv/sessions',
         searchPath: '/opt/runtimes/bin:/usr/bin:/bin',

@@ -597,6 +597,16 @@ export const errors = {
     description: 'The slots folder #{folder} cannot be read: #{reason}.',
     fix: 'Give the service user read and write access to EDGAR_SLOTS_ROOT.',
   },
+  error_go_module_not_fetched: {
+    kind: 'not_found',
+    description: 'The host could not fetch the Go module #{module}: #{reason}',
+    fix: 'Check that the version exists on the Go proxy and that the module is public; a private module comes only from the workspace mirror at checkout.',
+  },
+  error_go_module_server_busy: {
+    kind: 'rate_limited',
+    description: 'The Go module server did not fetch #{module}: #{reason}.',
+    fix: 'Run the go command again in a moment; a session that needs more than its share of module versions is asking for too many.',
+  },
   error_toolchain_installer_unavailable: {
     kind: 'unavailable',
     description: 'The tool installer, mise #{version}, could not be readied: #{reason}',

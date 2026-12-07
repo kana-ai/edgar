@@ -100,7 +100,7 @@ const shellDenies = {
     'ftp',
     'socat',
   ].map((word) => [word]),
-  'the sandbox has no network, and an install writes outside the slot; dependencies come from the project setup step':
+  'an install runs package code or writes outside the slot; dependencies come from the project setup step, and a Go module version from go get':
     [
       ...['npm', 'pnpm', 'bun'].flatMap((tool) => [
         [tool, 'install'],
@@ -114,7 +114,6 @@ const shellDenies = {
       ['pip3', 'install'],
       ['python', '-m', 'pip', 'install'],
       ['python3', '-m', 'pip', 'install'],
-      ['go', 'get'],
       ['go', 'install'],
       ['cargo', 'install'],
       ['gem', 'install'],

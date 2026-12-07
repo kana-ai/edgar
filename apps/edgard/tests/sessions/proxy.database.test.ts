@@ -44,9 +44,10 @@ describe('startModelProxy with member credentials', () => {
       },
       port: 0,
     });
+    const sessionId = sessionIdSchema.parse(crypto.randomUUID());
     const token = await proxy.register({
       runId: runIdSchema.parse(crypto.randomUUID()),
-      sessionId: sessionIdSchema.parse(crypto.randomUUID()),
+      sessionId,
       model,
       capMicroUsd: microUsd.parse(1_000_000),
       record: () => Promise.resolve(ok({ spent: microUsd.parse(0) })),
@@ -64,6 +65,10 @@ describe('startModelProxy with member credentials', () => {
     await call();
     await call();
     expect(sent).toEqual(['Bearer sentinel-token-1', 'api key', 'api key']);
-    expect(proxy.secrets()).toEqual(['sentinel-token-1', realKey]);
+    expect(proxy.secrets()).toEqual([
+      'sentinel-token-1',
+      realKey,
+      proxy.moduleTokenOf(sessionId) ?? '',
+    ]);
   });
 });
