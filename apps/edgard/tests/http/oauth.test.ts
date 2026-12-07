@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import { createConnectionsAllow } from '../../src/handlers/grants';
-import { hashOf } from '../../src/handlers/tokens';
 import { createOauth } from '../../src/http/oauth';
 import { createLimiter } from '../../src/http/rate';
 import { contextOf, memoryGrantStore } from '../handlers/seed';
@@ -216,19 +215,34 @@ describe('the code exchange', () => {
     const { clientId, code } = await allowed(context);
     const answered = await token(context.oauth, exchangeOf(clientId, code));
     const tokens = Tokens.parse(answered.body);
-    expect([answered.status, tokens.scope, context.connections]).toEqual([
+    const refreshed = await token(context.oauth, {
+      grant_type: 'refresh_token',
+      refresh_token: tokens.refresh_token,
+      client_id: clientId,
+    });
+    const [held] = context.connections;
+    expect([
+      answered.status,
+      tokens.scope,
+      context.connections.length,
+      held?.memberId,
+      held?.clientId,
+      held?.access,
+      [held?.accessHash, held?.refreshHash].map((hash) => /^[0-9a-f]{64}$/.test(hash ?? '')),
+      [held?.accessHash, held?.refreshHash].includes(tokens.access_token),
+      [held?.accessHash, held?.refreshHash].includes(tokens.refresh_token),
+      refreshed.status,
+    ]).toEqual([
       200,
       'write',
-      [
-        {
-          memberId: '0195f0a0-0000-7000-8000-000000000001',
-          clientId,
-          access: 'write',
-          accessHash: hashOf(tokens.access_token).toString('hex'),
-          refreshHash: hashOf(tokens.refresh_token).toString('hex'),
-          revoked: false,
-        },
-      ],
+      1,
+      '0195f0a0-0000-7000-8000-000000000001',
+      clientId,
+      'write',
+      [true, true],
+      false,
+      false,
+      200,
     ]);
   });
 
@@ -315,17 +329,18 @@ describe('the refresh', () => {
       refresh_token: first.refresh_token,
       client_id: clientId,
     });
+    const again = await token(context.oauth, {
+      grant_type: 'refresh_token',
+      refresh_token: second.refresh_token,
+      client_id: clientId,
+    });
     expect([
       second.access_token === first.access_token,
       second.refresh_token === first.refresh_token,
-      context.connections.map((held) => [held.accessHash, held.refreshHash]),
+      context.connections.length,
       replayed.body['error'],
-    ]).toEqual([
-      false,
-      false,
-      [[hashOf(second.access_token).toString('hex'), hashOf(second.refresh_token).toString('hex')]],
-      'invalid_grant',
-    ]);
+      again.status,
+    ]).toEqual([false, false, 1, 'invalid_grant', 200]);
   });
 
   test('refuses the refresh token of a revoked connection, or sent by another client', async () => {
