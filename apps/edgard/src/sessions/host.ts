@@ -79,6 +79,8 @@ export interface HostDependencies {
   readonly searchPath: string;
   readonly registryProxyUrl: string;
   readonly goModCache?: string | undefined;
+  /** The module server that fetches into the Go module cache what a session's go lacks. */
+  readonly goModuleProxyUrl?: string | undefined;
   /** The folder of the project caches, which sessions read their project's folder of. */
   readonly projectCaches?: string | undefined;
   readonly limits: UnitLimits;
@@ -124,6 +126,7 @@ function preparedUnit(
     runtime: runtime.environment,
     registryProxyUrl: dependencies.registryProxyUrl,
     goModCache: dependencies.goModCache,
+    goModuleProxyUrl: dependencies.goModuleProxyUrl,
     projectCache:
       dependencies.projectCaches === undefined || spec.project === undefined
         ? undefined

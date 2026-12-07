@@ -42,7 +42,10 @@ export function projectCaches(cacheRoot: string): string {
  * @param bin The folder of the installed go.
  * @returns The variables.
  */
-function hostGoEnvironment(cacheRoot: string, bin: string): Readonly<Record<string, string>> {
+export function hostGoEnvironment(
+  cacheRoot: string,
+  bin: string,
+): Readonly<Record<string, string>> {
   return {
     PATH: `${bin}:/usr/bin:/bin`,
     HOME: join(cacheRoot, 'home'),

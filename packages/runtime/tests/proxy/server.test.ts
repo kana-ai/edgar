@@ -228,6 +228,36 @@ describe('the model egress proxy', () => {
     expect(proxy.calls).toEqual([]);
   });
 
+  test('sends a GET under /modules/ to the module server with the path after the prefix, and sends nothing upstream', async () => {
+    const asked: string[] = [];
+    const modules = (path: string) => {
+      asked.push(path);
+      return Promise.resolve(new Response('v1.0.0\n'));
+    };
+    const proxy = proxyWith(sse, { modules });
+    const reply = await proxy.handle(call('/modules/go/example.com/m/@v/list', '', '', 'GET'));
+    expect([reply.status, await reply.text(), asked, proxy.calls]).toEqual([
+      200,
+      'v1.0.0\n',
+      ['go/example.com/m/@v/list'],
+      [],
+    ]);
+  });
+
+  test.each([
+    ['a POST under /modules/', '/modules/go/example.com/m/@v/list', 'POST', true],
+    [
+      'a GET under /modules/ with no module server',
+      '/modules/go/example.com/m/@v/list',
+      'GET',
+      false,
+    ],
+  ])('refuses %s as not allow-listed', async (_name, path, method, served) => {
+    const modules = () => Promise.resolve(new Response('served'));
+    const proxy = proxyWith(sse, served ? { modules } : {});
+    expect((await proxy.handle(call(path, 'token-open', '{}', method))).status).toBe(404);
+  });
+
   test('refuses a WebSocket upgrade at once', async () => {
     const proxy = proxyWith(sse);
     const upgrade = new Request('http://127.0.0.1:7001/anthropic/v1/messages', {

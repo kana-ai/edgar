@@ -82,6 +82,8 @@ export interface ProxyDependencies {
   readonly logger: Logger;
   readonly serve: Serve;
   readonly port: number;
+  /** Answers the GET requests under `/modules/`, such as the Go module server; without it they are refused. */
+  readonly modules?: (path: string) => Promise<Response>;
 }
 
 /** The sessions the proxy knows: by token, the token by session id, what each session stands for, and the rests of workspace subscription tokens and the renewals of ChatGPT logins, shared by every session of the worker. */
@@ -314,6 +316,7 @@ function proxyOptions(dependencies: ProxyDependencies, sessions: Sessions): Prox
       logger.log('error', 'usage lost', { requestKey, reason });
     },
     bodyLimit,
+    ...(dependencies.modules === undefined ? {} : { modules: dependencies.modules }),
   };
 }
 

@@ -98,6 +98,24 @@ describe('sessionEnvironment', () => {
     expect(toolchainFolder('/srv/slots/run-1')).toBe('/srv/slots/run-1/.git/edgar-home/bin');
   });
 
+  test('with a module cache and a module server, Go asks that server for what the cache lacks', () => {
+    const environment = sessionEnvironment({
+      slot: '/srv/slots/run-1',
+      providers,
+      sessionToken: 'session-token',
+      registryProxyUrl: 'http://127.0.0.1:7002',
+      goModCache: '/srv/cache/go/mod',
+      goModuleProxyUrl: 'http://127.0.0.1:7001/modules/go',
+    });
+    expect(environment).toMatchObject({
+      GOMODCACHE: '/srv/cache/go/mod',
+      GOPROXY: 'http://127.0.0.1:7001/modules/go',
+      GOSUMDB: 'sum.golang.org',
+      GOTOOLCHAIN: 'local',
+      GOFLAGS: '-mod=mod -buildvcs=false',
+    });
+  });
+
   test('keeps the workspace scripts in the slot git folder, outside the session home', () => {
     expect(scriptsFolder('/srv/slots/run-1')).toBe('/srv/slots/run-1/.git/edgar-scripts');
   });

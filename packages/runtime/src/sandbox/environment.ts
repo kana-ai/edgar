@@ -19,6 +19,8 @@ export interface EnvironmentInput {
   readonly registryProxyUrl?: string;
   /** The Go module cache Edgar filled on the host for this slot; with it Go works offline. */
   readonly goModCache?: string | undefined;
+  /** The module server that fetches into that cache what it lacks; without it Go reads only the cache. */
+  readonly goModuleProxyUrl?: string | undefined;
   /** The project's cache folder, which setup steps fill and sessions read. */
   readonly projectCache?: string | undefined;
 }
@@ -51,14 +53,16 @@ export function scriptsFolder(slot: string): string {
 }
 
 /**
- * The variables that send package managers through the registry tunnel: HTTPS through it and the loopback model proxy around it. Yarn 2 and later read only their own proxy variables, so those are set too. Go needs more than the tunnel allows, since the Go proxy serves its downloads from a storage host the tunnel refuses; so with a cache Edgar filled on the host, Go reads only that cache, verifies modules by go.sum, and uses the toolchain on PATH without switching. With no cache, Go asks the Go proxy and its checksum database only.
+ * The variables that send package managers through the registry tunnel: HTTPS through it and the loopback model proxy around it. Yarn 2 and later read only their own proxy variables, so those are set too. Go needs more than the tunnel allows, since the Go proxy serves its downloads from a storage host the tunnel refuses; so with a cache Edgar filled on the host, Go reads that cache, verifies modules by go.sum and the checksum database, and uses the toolchain on PATH without switching, and it asks the module server, when there is one, for a version the cache lacks, which edgard fetches into the cache on the host; with no module server it reads only the cache. With no cache, Go asks the Go proxy and its checksum database only.
  * @param proxyUrl The registry tunnel's URL.
  * @param goModCache The Go module cache Edgar filled on the host, if any.
+ * @param goModuleProxyUrl The module server that fetches into that cache, if any.
  * @returns The variables.
  */
 export function registryEnvironment(
   proxyUrl: string,
   goModCache?: string,
+  goModuleProxyUrl?: string,
 ): Readonly<Record<string, string>> {
   const local = '127.0.0.1,localhost';
   return {
@@ -73,7 +77,7 @@ export function registryEnvironment(
       ? { GOPROXY: 'https://proxy.golang.org,off', GOFLAGS: '-mod=mod' }
       : {
           GOMODCACHE: goModCache,
-          GOPROXY: 'off',
+          GOPROXY: goModuleProxyUrl ?? 'off',
           GOTOOLCHAIN: 'local',
           GOFLAGS: '-mod=mod -buildvcs=false',
         }),
@@ -103,7 +107,7 @@ export function sessionEnvironment(input: EnvironmentInput): Readonly<Record<str
     ...(input.slot === '' ? {} : slotTrust(input.slot)),
     ...(input.registryProxyUrl === undefined
       ? {}
-      : registryEnvironment(input.registryProxyUrl, input.goModCache)),
+      : registryEnvironment(input.registryProxyUrl, input.goModCache, input.goModuleProxyUrl)),
     ...(input.projectCache === undefined ? {} : { EDGAR_PROJECT_CACHE: input.projectCache }),
   };
 }

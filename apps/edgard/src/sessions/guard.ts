@@ -114,7 +114,6 @@ const shellDenies = {
       ['pip3', 'install'],
       ['python', '-m', 'pip', 'install'],
       ['python3', '-m', 'pip', 'install'],
-      ['go', 'get'],
       ['go', 'install'],
       ['cargo', 'install'],
       ['gem', 'install'],

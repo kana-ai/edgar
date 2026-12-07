@@ -40,7 +40,12 @@ export interface ProxyOptions {
   /** Told of each request the proxy refuses, and of each one its provider answers with an error. */
   readonly refused?: (session: ProxySession, refusal: Problem) => void;
   readonly bodyLimit: number;
+  /** Answers a GET under `/modules/`, such as the Go module proxy, given the path after that prefix; without it those requests are refused like any other. */
+  readonly modules?: (path: string) => Promise<Response>;
 }
+
+/** The path prefix whose GET requests go to the module server. */
+const modulesPrefix = '/modules/';
 
 /**
  * The largest request body the proxy reads, 32 MiB: the Messages API refuses requests over 32 MB, so nothing larger could succeed upstream, and a real Claude Code request (a long conversation with a few base64 images) stays at a few MiB, far under it.
@@ -291,13 +296,20 @@ async function screen(options: ProxyOptions, request: Request): Promise<Admitted
 }
 
 /**
- * Builds the model egress proxy: allow-listed calls only, token to session, budget and in-flight checks, credential swap, exact-host forward, usage metering.
+ * Builds the model egress proxy: a GET under `/modules/` goes to the module server when there is one; otherwise allow-listed calls only, token to session, budget and in-flight checks, credential swap, exact-host forward, usage metering.
  * @param options What the proxy is wired to.
  * @returns The request handler.
  */
 export function proxyHandler(options: ProxyOptions): (request: Request) => Promise<Response> {
   const inFlight = new Map<string, number>();
   return async (request) => {
+    const { pathname } = new URL(request.url);
+    if (
+      options.modules !== undefined &&
+      request.method === 'GET' &&
+      pathname.startsWith(modulesPrefix)
+    )
+      return options.modules(pathname.slice(modulesPrefix.length));
     const admitted = await screen(options, request);
     if (admitted instanceof Response) return admitted;
     const id = admitted.session.sessionId;

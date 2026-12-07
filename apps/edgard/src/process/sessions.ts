@@ -53,6 +53,7 @@ import type { SessionSettings } from '../configuration';
 import { errors } from '../error';
 import { hostEffects, releaseSlot, type HostDependencies } from '../sessions/host';
 import type { RunEnvironments } from '../cards/environments';
+import { goModuleServer, type GoModuleContext } from '../cards/modules';
 import { goModCache, projectCaches } from '../cards/toolchains';
 import { unofferedTools } from '../sessions/desk';
 import { judgedReviewer } from '../sessions/judge';
@@ -363,6 +364,24 @@ async function memberKeysOf(
   });
 }
 
+/** The path of the Go module server on the model proxy. */
+const goModulesBase = '/modules/go';
+
+/**
+ * Builds what the Go module server needs: the toolchain cache, the host's commands, a request to the Go proxy that follows no redirect and gives up after a minute, and the logger.
+ * @param cacheRoot The toolchain cache.
+ * @param logger The logger.
+ * @returns The context.
+ */
+function goModuleContext(cacheRoot: string, logger: Logger): GoModuleContext {
+  return {
+    cacheRoot,
+    read: hostEffects.read,
+    upstream: (url) => fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(60_000) }),
+    logger,
+  };
+}
+
 /**
  * Starts the worker's model proxy: the priced models, member credentials when EDGAR_SECRET_KEY is set, and the workspace keys.
  * @param settings The proxy's port.
@@ -394,6 +413,11 @@ async function modelProxyOf(
         return { port: server.port ?? port, stop: () => server.stop() };
       },
       port: settings.proxyPort,
+      ...(settings.toolchains === undefined
+        ? {}
+        : {
+            modules: goModuleServer(goModuleContext(settings.toolchains.cacheRoot, context.logger)),
+          }),
     }),
   );
 }
@@ -412,15 +436,16 @@ function shareSocket(socket: string): Result<void, string> {
 /**
  * Reads the host's facts and builds what a session unit is made from on it.
  * @param settings The session root, the guard command and the session PATH.
- * @param registryProxyUrl The registry tunnel the units reach package registries through.
+ * @param loopback The registry tunnel the units reach package registries through, and the model proxy, whose Go module server their go fetches missing modules through.
  * @param environments The runs' slot environments, whose variables sessions get.
  * @returns The host dependencies, without the proxy.
  */
 async function hostOf(
   settings: SessionSettings,
-  registryProxyUrl: string,
+  loopback: { readonly registryProxyUrl: string; readonly proxy: Pick<ModelProxy, 'baseUrl'> },
   environments: RunEnvironments,
 ): Promise<Omit<HostDependencies, 'proxy'>> {
+  const { registryProxyUrl, proxy } = loopback;
   return {
     facts: await readHostFacts(),
     sessionRoot: settings.sessionRoot,
@@ -428,6 +453,8 @@ async function hostOf(
     registryProxyUrl,
     goModCache:
       settings.toolchains === undefined ? undefined : goModCache(settings.toolchains.cacheRoot),
+    goModuleProxyUrl:
+      settings.toolchains === undefined ? undefined : proxy.baseUrl({ base: goModulesBase }),
     projectCaches:
       settings.toolchains === undefined ? undefined : projectCaches(settings.toolchains.cacheRoot),
     limits: unitLimits,
@@ -572,7 +599,7 @@ export async function startSessions(
     guardRoot: settings.guardRoot,
     share: shareSocket,
     proxy,
-    host: await hostOf(settings, registryProxyUrl, context.environments),
+    host: await hostOf(settings, { registryProxyUrl, proxy }, context.environments),
     workspace: { workspace: workspace.file.workspace.name },
     agents: agentSettingsOf(workspace.file.agents),
     runsRoot: settings.runsRoot,
