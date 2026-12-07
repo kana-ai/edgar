@@ -137,7 +137,7 @@ function advance(at: Cursor | undefined, entries: readonly CloudEntry[]): Advanc
  * @param signal Cancels the call.
  * @returns The entries, the next page token, the bytes and whether the budget cut the page, or the classified failure.
  */
-async function page(
+export async function page(
   context: CloudContext,
   body: Readonly<Record<string, unknown>>,
   pageToken: string | undefined,
