@@ -223,6 +223,7 @@ export {
   type Skip,
 } from './feeds/moves';
 export { journalSkips, trackerMounts, trackerTarget, type SkipNote } from './feeds/lanes';
+export { heldCards, notEdgars } from './feeds/taken';
 export { failureLog } from './feeds/failures';
 export { pollFeed } from './feeds/poll';
 export { commitChecksOf, commitGaps } from './feeds/commits';

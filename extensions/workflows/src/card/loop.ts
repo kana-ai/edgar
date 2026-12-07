@@ -47,7 +47,7 @@ export const FixAnswer = z.union([
 ]);
 
 /**
- * Decides after verify: an empty change goes back to the planner, and ends declined once the run planned again as often as it may; a check whose program is missing tells the card and ends the run, and checks that fail on the base commit too fail the run as temporary, since no code change can fix either; a verified change no review round recorded yet goes first to the check for another change that already makes it, and any verified change then to review's stage settings, also when no check ran at all, neither the project's nor a CI's, since its pull request then stays a draft that says so; a refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows, which sends the plan back to the planner with the refusal, and ends the run declined with the refusal on the card once the run planned again as often as it may; nobody is asked.
+ * Decides after verify: an empty change goes back to the planner, and ends declined once the run planned again as often as it may; a check whose program is missing tells the card and ends the run, and checks that fail on the base commit too fail the run as temporary, since no code change can fix either; a verified change no review round recorded yet goes first to the check for another change that already makes it, and any verified change then to review's stage settings, also when no check ran at all, neither the project's nor a CI's, since its pull request then stays a draft that says so; a change that asks for a dependency version no registry has goes back to the implementer once with the facts, and a second such refusal in a row ends the run declined with them; any other refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows, which sends the plan back to the planner with the refusal, and ends the run declined with the refusal on the card once the run planned again as often as it may; nobody is asked.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The verified or refused state.
@@ -76,11 +76,34 @@ export async function checked(
   const unfixed = await unfixable(ports, context, slotted, refusal);
   if (unfixed !== undefined) return unfixed;
   const last = slotted.failures.at(-1);
+  if (refusal.code === unresolvedCode && last?.code === unresolvedCode)
+    return ok(await unresolvedOut(ports, context, slotted, refusal));
   const next = { ...slotted, failures: [...slotted.failures, refusal] };
   const repeated = last !== undefined && stalled(last, refusal);
   const spent = next.failures.length >= ports.limits.maxAttempts;
   if (!repeated && !spent) return ok(new Jump('implement', next));
   return ok(await refusedOut(ports, context, next, { refusal, outputs }, repeated));
+}
+
+/** The refusal of a change that asks for a dependency version no registry has, which goes back to the implementer once with the facts. */
+const unresolvedCode = 'error_dependency_unresolved';
+
+/**
+ * Ends the run declined when the change asked for a dependency version no registry has a second time in a row, with the packages, what they ask and the newest real releases on the card, so no pull request opens on a version that does not exist and no plan is paid for again on a release that is not out.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the comment joins.
+ * @param state The state without the refusal.
+ * @param refusal The refusal, which names each requirement.
+ * @returns The end of the run.
+ */
+async function unresolvedOut(
+  ports: CardPorts,
+  context: LocalContext,
+  state: z.infer<typeof Slotted>,
+  refusal: z.infer<typeof Refused>['refusal'],
+): Promise<Jump<'ended', z.infer<typeof Halt>>> {
+  const found = problem(errors, 'error_flow_declined', { reason: refusal.message });
+  return halted(ports, context, state, declinedText('plan', refusal.message), found);
 }
 
 /** How much of each failed check's output the planner reads when the implementer's refusals ran out, in characters. */

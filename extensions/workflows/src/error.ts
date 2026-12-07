@@ -101,6 +101,48 @@ export const errors = {
       'The checks fail without my change too, so their environment is broken, not the change: #{checks} failed on the base commit with #{lines}.',
     fix: 'Fix the environment the checks run in, such as a service or a tool they need, then retry the run from its page.',
   },
+  error_dependency_unresolved: {
+    kind: 'rejected',
+    description:
+      'The change asks for a dependency version that no release in its registry satisfies: #{requirements}',
+    fix: 'Write a version that exists in the registry. When no release fixes the problem yet, leave the version as it was and say so; never write an open range such as >1.2.3 to get past a pin.',
+  },
+  error_registry_unavailable: {
+    kind: 'unavailable',
+    description: '#{registry} did not answer when asked for the releases of #{name}.',
+    fix: 'Nothing to do; the step asks again. If it keeps failing, check that the server reaches #{registry}.',
+  },
+  error_registry_rate_limited: {
+    kind: 'rate_limited',
+    description: '#{registry} limited the requests for the releases of #{name}.',
+    fix: 'Nothing to do; the step asks again later.',
+  },
+  error_registry_unexpected: {
+    kind: 'internal',
+    description: '#{registry} answered #{status} when asked for the releases of #{name}.',
+    fix: 'Retry the run from its page. If it fails again, report the run with this answer.',
+  },
+  error_registry_bad_answer: {
+    kind: 'internal',
+    description: 'The releases #{registry} listed for #{name} could not be read.',
+    fix: 'Retry the run from its page. If it fails again, report the run with this answer.',
+  },
+  error_registry_too_large: {
+    kind: 'internal',
+    description:
+      'The releases #{registry} listed for #{name} are larger than #{bytes} bytes, so they were not read.',
+    fix: 'Retry the run from its page. If it fails again, report the run with this answer.',
+  },
+  error_dependency_check_stopped: {
+    kind: 'unavailable',
+    description: 'The dependency check stopped before every registry answered: #{reason}.',
+    fix: 'Nothing to do; the step checks again.',
+  },
+  error_registry_fetch_refused: {
+    kind: 'internal',
+    description: 'The server refused to ask #{registry} for the releases of #{name}.',
+    fix: 'Report this run; the registry is missing from the hosts the server may reach.',
+  },
   error_change_empty: {
     kind: 'rejected',
     description: 'The change holds no file to commit: the code is as it was.',

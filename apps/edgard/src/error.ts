@@ -169,6 +169,12 @@ export const errors = {
     description: 'Run #{run} never reached stage #{stage}, so a retry cannot start there.',
     fix: 'Choose a stage the run has been through, or retry from the start.',
   },
+  error_run_card_not_edgars: {
+    kind: 'conflict',
+    description:
+      'The card of run #{run} is not assigned to EDGAR now, so a retry would work on a card EDGAR no longer holds.',
+    fix: 'Assign the card to EDGAR, then retry.',
+  },
   error_run_retry_busy: {
     kind: 'conflict',
     description:

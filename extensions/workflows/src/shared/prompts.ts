@@ -31,6 +31,10 @@ import {
   type Triaged,
 } from './state';
 
+/** What every agent that edits a manifest is told about dependency versions, which Edgar checks against each package's registry before any pull request, sending back a version that does not exist. */
+export const dependencyVersions =
+  'A dependency version you write must be a release that exists in its registry, such as PyPI, npm, the Go module proxy or crates.io: look it up before you write it. Never write an open range such as >1.2.3 to get past a pin. When no release fixes the problem yet, leave the version as it is and say so.';
+
 /** v1's voice rules, for every prompt whose text reaches people. */
 export const voice =
   'Text people read (a title, a summary, a reason) speaks as Edgar in the first person: "I". Never call yourself an agent, a role or "the automated engineer". Keep it short and plain, readable by someone who does not write code, with no internal ids.';
@@ -901,6 +905,7 @@ export function implementPrompt(state: z.infer<typeof Slotted>): string {
     ...analysed(state),
     ...refused(state, 'Your last attempt was refused; fix that first.'),
     ...instructed(state.instructions),
+    dependencyVersions,
     voice,
     'Reply with one JSON object: {"test": {"name": string, "run": shell command} | null, "notDone": [string], "commitMessage": string, "notes": string, "proofSkipped": string}, naming the new test. "notDone" lists each part of the plan you did not finish, or is []; anything listed sends the work back to you. "commitMessage" is one line of at most 72 characters for the commit, and "notes" what a reviewer of the pull request should know, in at most 2000 characters; leave either out when you have nothing to say. "proofSkipped" says in one sentence why no test can fail before the change, such as a refactor or a new option; leave it out when your test fails on the base commit. If the plan is wrong and cannot be implemented as it stands, change nothing and reply {"replan": string} with the reason instead.',
     card(state),
@@ -1249,6 +1254,7 @@ export function fixPrompt(state: z.infer<typeof Reviewed>): string {
     ...earlierChanges(state.rounds),
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
+    dependencyVersions,
     voice,
     'Reply with one JSON object: {"changed": string, "fixes": [{"id": string, "message": string}]} saying what you changed, with each finding you fixed in "fixes" by its id and one line of at most 72 characters for the commit, or {"refusal": string} with the reason when a finding cannot or should not be fixed; your edits stay, and a refusal sends the change back to the planner with your reason and the findings.',
     card(state),
@@ -1272,6 +1278,7 @@ export function repairPrompt(state: z.infer<typeof Drafted>): string {
     planned(state),
     fence(untrusted(log), 'the failing CI checks'),
     ...instructed(state.instructions),
+    dependencyVersions,
     voice,
     'Reply with one JSON object: {"changed": string} saying what you changed, or {"refusal": string} with the reason when the failure cannot or should not be fixed in this change; a refusal goes to a person.',
     card(state),
@@ -1403,6 +1410,7 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
     ...ownDecisions(state),
+    'A dependency version the change writes must be a release that exists in its registry, and an open range such as >1.2.3 written over a pin is never a fix: list either as untested and choose "hold".',
     "A changed path whose tests no check's command runs is untested: read each command to see which directories and modules it reaches, and list every changed path outside them.",
     'Choose "hold" only when a person should decide before a pull request opens: a high risk no check covered, or an untested path that could lose or expose data. Otherwise choose "ship"; what is untested still goes into the pull request. With "hold", also write "question": the one question a person must answer to decide, in plain words, and "recommendation": "ship" or "stop", the answer you would give.',
     ...(state.project.ci === 'none'

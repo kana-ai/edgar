@@ -1,0 +1,3 @@
+### Fixed
+
+- On a Linear feeder with `assigned: 'me'`, EDGAR now works only on a card that is still its own: assigned to EDGAR's user, or held by the person or nobody that a run of the card's retry chain handed it to. Every run of a card that is no longer EDGAR's ends, not only one waiting on a person, so a run that waits in the queue or is running stops too. Before each write to a run's own card, EDGAR reads who has the card, and sends nothing to a card that left it. A retry of a run whose card left EDGAR is refused with `error_run_card_not_edgars`. Before, a retried run could start from an old copy of a card a person had since taken and closed, and comment on it. See [Linear](docs/guides/linear.md#taking-cards-the-way-a-single-queue-does).

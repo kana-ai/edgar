@@ -2,6 +2,7 @@ import {
   cardAnswer,
   cardRevise,
   cardToPr,
+  dependencyHosts,
   documentWrite,
   pullReview,
   type AnswerPorts,
@@ -12,7 +13,9 @@ import {
 } from '@edgar/extension-workflows';
 import type { Workspace } from '@edgar/configuration';
 import {
+  describeThrown,
   err,
+  guardedFetch,
   ok,
   problem,
   type Environment,
@@ -294,6 +297,43 @@ function comparingOf(
 }
 
 /**
+ * Builds the port that logs, as a warning, a registry answer the dependency check left a package unjudged on, with the run, the code, the provider, the vendor's raw code and the cause.
+ * @param logger The worker's logger.
+ * @returns The port.
+ */
+function unjudgedOf(logger: CardContext['logger']): CardPorts['unjudged'] {
+  return (step, failure) => {
+    logger.log('warn', 'dependency not judged', {
+      run: step.runId,
+      step: step.step,
+      code: failure.code,
+      provider: failure.provider,
+      vendorCode: failure.vendorCode ?? null,
+      reason: failure.message,
+      cause:
+        typeof failure.cause === 'object' && !(failure.cause instanceof Error)
+          ? JSON.stringify(failure.cause)
+          : describeThrown(failure.cause),
+    });
+  };
+}
+
+/**
+ * Builds the ports a run reads through beyond its checkout's tree: one file of the checkout, the package registries the dependency check asks, through the hosts its registry table names and no other, and the log of a package it left unjudged.
+ * @param logger The worker's logger.
+ * @returns The ports.
+ */
+function readingOf(
+  logger: CardContext['logger'],
+): Pick<CardPorts, 'read' | 'registry' | 'unjudged'> {
+  return {
+    unjudged: unjudgedOf(logger),
+    read: readOf(),
+    registry: guardedFetch([...dependencyHosts], (url, init) => fetch(url, init)),
+  };
+}
+
+/**
  * Builds every outside effect of card.to-pr from the worker's real effects.
  * @param context What the worker holds.
  * @returns The ports.
@@ -338,7 +378,7 @@ export function cardPorts(context: CardContext): CardPorts {
     onBase: onBaseOf(checks),
     baseline: baselineOf(checks),
     tree: treeOf(checkout),
-    read: readOf(),
+    ...readingOf(context.logger),
     scan: scanOf(checkout, secretsOf(context.environment)),
     evidence: context.evidence,
     sandbox: sandboxOf(checks),
