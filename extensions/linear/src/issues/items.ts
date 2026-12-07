@@ -40,6 +40,18 @@ function newest<T extends { readonly createdAt: string }>(entries: readonly T[])
 }
 
 /**
+ * Picks the oldest of some dated entries.
+ * @param entries The entries.
+ * @returns The oldest, or undefined when there are none.
+ */
+function oldest<T extends { readonly createdAt: string }>(entries: readonly T[]): T | undefined {
+  return entries.reduce<T | undefined>(
+    (found, entry) => (found === undefined || entry.createdAt < found.createdAt ? entry : found),
+    undefined,
+  );
+}
+
+/**
  * Says when someone other than the API key's user, a person or another account, last handed an issue to that user; a hand-over that user made itself, such as a run taking its card back, and an assignment nobody made never count.
  * shortcut: reads the newest 50 history entries the context holds, page further back when a card's hand-over is older.
  * @param read The issue's context, if it was read.
@@ -56,16 +68,22 @@ function handedAt(read: IssueContext | undefined, viewer: Viewer): Pick<FeedItem
 }
 
 /**
- * Names who last handed an issue to the API key's user: whoever assigned it, or, when that user took it itself on a mention, the author of the newest comment that asked it for work.
+ * Names who handed an issue to the API key's user: when a person last assigned it, the first person who ever did, so handing a card back to restart it keeps who asked; when that user took it itself on a mention, the author of the newest comment that asked it for work.
  * shortcut: reads the newest 50 history entries and the 50 comments the context holds, page further back when a card's hand-over is older.
  * @param read The issue's context.
  * @param viewer The API key's user.
  * @returns The person, or undefined when nobody handed it over.
  */
 function handedBy(read: IssueContext, viewer: Viewer): Person | undefined {
-  const handover = newest(read.history.nodes.filter((entry) => entry.toAssignee?.id === viewer.id));
+  const handovers = read.history.nodes.filter((entry) => entry.toAssignee?.id === viewer.id);
+  const handover = newest(handovers);
   if (handover === undefined) return undefined;
-  if (handover.actor !== null && handover.actor.id !== viewer.id) return handover.actor;
+  if (handover.actor !== null && handover.actor.id !== viewer.id) {
+    const people = handovers.filter(
+      (entry) => entry.actor !== null && entry.actor.id !== viewer.id,
+    );
+    return oldest(people)?.actor ?? handover.actor;
+  }
   const asks = read.comments.nodes.filter(
     (comment) =>
       comment.user !== null && comment.user.id !== viewer.id && asksForWork(comment.body, viewer),
