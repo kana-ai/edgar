@@ -1025,6 +1025,20 @@ describe('the agent step', () => {
     expect((await requeuesOf(database, fence.runId, step)).outageTries).toBe(1);
   });
 
+  test("counts an agent step's paid outage tries only since its last rate-limit wait", async () => {
+    const fence = await runningRun(database);
+    const step = await stepOf(fence);
+    const outage = { afterSeconds: 1, kind: 'unavailable' };
+    await answered(fence, step);
+    await journaled(fence, step, 'run_requeued', outage);
+    await answered(fence, step);
+    await journaled(fence, step, 'run_requeued', outage);
+    await journaled(fence, step, 'run_requeued', { afterSeconds: 1, kind: 'rate_limited' });
+    await answered(fence, step);
+    await journaled(fence, step, 'run_requeued', outage);
+    expect((await requeuesOf(database, fence.runId, step)).outageTries).toBe(1);
+  });
+
   test('a rate-limited turn waits out the limit without spending an attempt and resumes the same session', async () => {
     const fence = await runningRun(database);
     const step = await stepOf(fence);

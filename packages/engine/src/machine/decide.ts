@@ -36,9 +36,9 @@ export interface StepSnapshot {
   readonly attempt: number;
   /** The outage requeues the step already had; they spend no attempt but lengthen the next outage's backoff. */
   readonly requeues: number;
-  /** The seconds the step waited out its current outage, since it last made progress; the step fails as exhausted once that reaches `outageWaitSeconds`. */
+  /** The seconds the step waited out its current outage, since it last made progress or waited for a resource another run held; the step fails as exhausted once that reaches `outageWaitSeconds`. */
   readonly outageWaited: number;
-  /** When the step's current outage was first requeued, since it last made progress, null before; the step fails as exhausted once that is `outageSeconds` ago, however little it waited. */
+  /** When the step's current outage was first requeued, since it last made progress or waited for a resource another run held, null before; the step fails as exhausted once that is `outageSeconds` ago, however little it waited. */
   readonly outageSince: Date | null;
   /** For an agent step, its tries in a row that paid for a model request and ended in an outage, this one included; the step fails as exhausted at `outageTriesInRow`. Null for any other step. */
   readonly outageTries: number | null;

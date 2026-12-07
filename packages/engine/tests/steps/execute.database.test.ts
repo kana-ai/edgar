@@ -1363,6 +1363,17 @@ describe('executeStep', () => {
     );
   });
 
+  test('starts an outage afresh after a wait for a resource another run held, so a long wait for it does not end the step at the next outage', async () => {
+    const fence = await runningRun(database());
+    const pooled = outageStep('pooled', () => err(gitOutage));
+    const row = await stepOf(fence, pooled);
+    await requeuedAgo(fence, row.id, { minutes: 10 * 60, waited: 10 });
+    await requeuedAgo(fence, row.id, { minutes: 60, waited: 9 * 3600, queued: true });
+    expect(await executeStep(execution(fence), pooled, row)).toEqual(
+      ok({ step: 'pending', run: 'pending' }),
+    );
+  });
+
   test("counts an outage only from the step's last progress, so outages a model answer separated do not add up", async () => {
     const fence = await runningRun(database());
     const blip = outageStep('blip', () => err(gitOutage));
